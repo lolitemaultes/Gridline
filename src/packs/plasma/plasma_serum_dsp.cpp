@@ -31,6 +31,7 @@
 #include "plasma.h"
 #include "plasma_serum.h"
 #include "plasma_vital.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -59,7 +60,7 @@ const char* const kSubShapes[] = {"kSine", "kRoundRect", "kTriangle", "kSaw", "k
 const char* listToken(int list, int q) {
   switch (list) {
     case 1: return serum::warpKey(std::clamp(q, 0, 69));
-    case 2: return serum::filterKey(std::clamp(q, 0, serum::filterKeyCount() - 1));
+    case 2: return serum::filterKey(gl::clampSafe(q, 0, serum::filterKeyCount() - 1));
     case 3: return kLoopModes[std::clamp(q, 0, 4)];
     case 4: return kStacks[std::clamp(q, 0, 8)];
     case 5: return kSubShapes[std::clamp(q, 0, 5)];
@@ -71,7 +72,7 @@ int quantize(double n, int steps, int quant) {
   n = std::clamp(n, 0.0, 1.0);
   if (quant >= 2) n = static_cast<double>(static_cast<float>(n));
   const int q = quant % 2 == 0 ? static_cast<int>(std::floor(n * steps + 0.5)) : static_cast<int>(std::floor(n * (steps + 1)));
-  return std::clamp(q, 0, steps);
+  return gl::clampSafe(q, 0, steps);
 }
 
 // Plain value Serum 2 stores for normalized n.
@@ -558,10 +559,10 @@ void serum1Root(const Serum1& s, Json& meta, Json& root, std::vector<std::string
     putPlain(root, "RoutingSlot" + std::to_string(routeOf[k]), "kParamRoutingDest",
              Json::makeString(P(40 + k) >= 0.5 ? "kRoutingDestFilter" : "kRoutingDestMaster"));
   int used = 0;
-  const int ft = std::clamp(menuIndex(static_cast<float>(P(44)), modern ? std::initializer_list<int>{95, 89, 88} : std::initializer_list<int>{88, 89, 95}, used), 0,
+  const int ft = gl::clampSafe(menuIndex(static_cast<float>(P(44)), modern ? std::initializer_list<int>{95, 89, 88} : std::initializer_list<int>{88, 89, 95}, used), 0,
                             serum::filterKeyCount() - 1);
   putPlain(root, "VoiceFilter0", "kParamType", Json::makeString(serum::filterKey(ft)));
-  const int fxt = std::clamp(menuIndex(static_cast<float>(P(142)), modern ? std::initializer_list<int>{95, 89, 88} : std::initializer_list<int>{88, 89, 95}, used), 0,
+  const int fxt = gl::clampSafe(menuIndex(static_cast<float>(P(142)), modern ? std::initializer_list<int>{95, 89, 88} : std::initializer_list<int>{88, 89, 95}, used), 0,
                              serum::filterKeyCount() - 1);
   fxBody(fx, FxFilter).object["plainParams"].object["kParamType"] = Json::makeString(serum::filterKey(fxt));
   const int dm = menuIndex(static_cast<float>(P(99)), {15, 12}, used);

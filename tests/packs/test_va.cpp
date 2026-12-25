@@ -90,6 +90,32 @@ double zcHz(const std::vector<float>& x, int a, int b) {
     if (x[static_cast<size_t>(i - 1)] <= 0 && x[static_cast<size_t>(i)] > 0) ++z;
   return z * 44100.0 / (b - a);
 }
+// K-481: the repeat period (Hz) of x over [a, b): the lag in [44100/hiHz, 44100/loHz] with the highest normalised
+// autocorrelation (parabolic peak). Unlike zero crossings, it does not depend on the wave's offset or shape.
+double acHz(const std::vector<float>& x, int a, int b, double loHz, double hiHz) {
+  const int lo = static_cast<int>(44100.0 / hiHz), hi = static_cast<int>(44100.0 / loHz) + 1;
+  std::vector<double> r(static_cast<size_t>(hi + 2), 0.0);
+  for (int lag = lo - 1; lag <= hi + 1; ++lag) {
+    double xy = 0, xx = 0, yy = 0;
+    for (int i = a; i + lag < b; ++i) {
+      const double u = x[static_cast<size_t>(i)], v = x[static_cast<size_t>(i + lag)];
+      xy += u * v, xx += u * u, yy += v * v;
+    }
+    r[static_cast<size_t>(lag)] = xx > 0 && yy > 0 ? xy / std::sqrt(xx * yy) : 0.0;
+  }
+  double top = -1;
+  for (int lag = lo; lag <= hi; ++lag) top = std::max(top, r[static_cast<size_t>(lag)]);
+  int best = lo;  // the shortest lag that repeats as well as the best one (not a multiple of the period)
+  for (int lag = lo; lag <= hi; ++lag)
+    if (r[static_cast<size_t>(lag)] >= top - 0.02 && r[static_cast<size_t>(lag)] >= r[static_cast<size_t>(lag - 1)] &&
+        r[static_cast<size_t>(lag)] >= r[static_cast<size_t>(lag + 1)]) {
+      best = lag;
+      break;
+    }
+  const double y0 = r[static_cast<size_t>(best - 1)], y1 = r[static_cast<size_t>(best)], y2 = r[static_cast<size_t>(best + 1)];
+  const double den = y0 - 2 * y1 + y2, off = den != 0 ? 0.5 * (y0 - y2) / den : 0.0;
+  return 44100.0 / (best + off);
+}
 // Goertzel magnitude of frequency f over [a, b) (Hann window).
 double tone(const std::vector<float>& x, int a, int b, double f) {
   const double w = 2 * 3.14159265358979 * f / 44100.0, c = 2 * std::cos(w);
@@ -203,7 +229,14 @@ int main() {
     bool sane = !info->params.empty();
     for (const auto& p : info->params) sane = sane && !p.name.empty() && p.def >= p.min && p.def <= p.max;
     expect(sane, (std::string(type) + ": parameters named, defaults in range").c_str());
-    expect(info->presets.size() >= 2 && info->presets.size() <= 6, (std::string(type) + ": 2-6 factory presets").c_str());
+    // K-481 bank build (handoff/k481-presets-plan.md, appendix): a plugin's count changes only with its bank batch.
+    constexpr size_t kTwinVaPresets = 48, kSawSwarmPresets = 48;  // K-481 batch 5 (target 48 each)
+    if (std::string(type) == "gl.twinva")
+      expect(info->presets.size() == kTwinVaPresets, (std::string(type) + ": 48 factory presets (K-481 batch 5)").c_str());
+    else if (std::string(type) == "gl.sawswarm")
+      expect(info->presets.size() == kSawSwarmPresets, (std::string(type) + ": 48 factory presets (K-481 batch 5)").c_str());
+    else  // gl.fingerbass: 24 (K-481 batch 21; 8 since batch 8)
+      expect(info->presets.size() == 24, (std::string(type) + ": 24 factory presets (K-481 batch 21)").c_str());
     bool presetsSound = true;
     for (const auto& pr : info->presets) {
       PluginState s = defaultPluginState(type);
@@ -271,7 +304,12 @@ int main() {
     expect(hi > 3 * lo, "Twin VA: LFO → pan sweeps the left side");
     PluginState sync = s;
     set(sync, TwSync, 1), set(sync, TwBalance, 1), set(sync, TwBPitch, 7);
-    expect(std::fabs(zcHz(render(sync, kNote, 22050, 256).L, 4000, 20000) - 261.6) < 60, "Twin VA: hard sync keeps the A period");
+    // K-481: the output is DC-free now, so the synced wave (B at +7 st, reset every A period) crosses zero upwards
+    // twice per A period: count the period by autocorrelation, and keep the crossings as a whole number per A period.
+    const Out sy = render(sync, kNote, 22050, 256);
+    expect(std::fabs(acHz(sy.L, 4000, 20000, 100, 1000) - 261.6) < 6, "Twin VA: hard sync keeps the A period");
+    const double perA = zcHz(sy.L, 4000, 20000) / 261.6;
+    expect(perA > 0.9 && std::fabs(perA - std::round(perA)) < 0.1, "Twin VA: hard sync: a whole number of zero crossings per A period");
   }
 
   // ------------------------------------------------------------ Saw Swarm

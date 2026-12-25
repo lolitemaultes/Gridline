@@ -24,6 +24,10 @@
 #include "Json.h"
 #include "TrackReceipt.h"
 
+namespace gl {
+struct Song;
+}
+
 namespace gl::receipt {
 
 // One segment: output [outA, outB) of the derived file played source srcA -> srcB (seconds).
@@ -128,5 +132,23 @@ bool tableFind(const Saved& s, const std::string& hash, OriginV2& o);
 // and the origin of each derived one (sources that are project files named by hash). Entries of
 // files the project no longer uses go. True when anything changed (the caller makes it one edit).
 bool rememberOrigins(Saved& s, const Measurement& m);
+// K-321e: collab stores every file by its hash; the project remembers the name each was added by
+// (names[hash] = "Original name.wav"), so the receipt reads them by that name on every computer.
+// Keys that are not a SHA-256 and empty names are left out; a name already kept stays (the values
+// come from the files, so peers converge). True when Song::trackReceipt changed.
+bool rememberNames(Song& song, const std::map<std::string, std::string>& nameOfHash);
+
+// The receipt of a project whose files move (into a package, into a collab session): every place that names a
+// file by its path (the files table, a file kept on its own in files, songs and merges) names it as `moved`
+// (old path -> new) has it: by "sha256:<hash>" where `hashOf` (given the old path) knows it, else by the new
+// path; a path that is not moved keeps its file name only. Two files of one content that stay two files keep
+// their own fields, by their new paths; fields that come together are joined (the first wins).
+// True when Song::trackReceipt changed.
+bool relinkSavedFiles(Song& song, const std::map<std::string, std::string>& moved, const std::function<std::string(const std::string&)>& hashOf);
+// The same on the receipt's own JSON (a song's "trackReceipt").
+bool relinkSavedFiles(Json& receipt, const std::map<std::string, std::string>& moved, const std::function<std::string(const std::string&)>& hashOf);
+// What the project learned about files (names, origins, matches, kept versions) with every full path in it cut to
+// the file's name. (Gridline writes names there; another program or an assistant may not.) True when one was.
+bool dropPathsFromTrail(Json& receipt);
 
 }  // namespace gl::receipt

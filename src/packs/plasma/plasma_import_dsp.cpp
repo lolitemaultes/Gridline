@@ -22,6 +22,7 @@
 #include "../../core/Platform.h"
 #include "plasma.h"
 #include "plasma_serum.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -914,7 +915,7 @@ struct Importer {
     const ParamDesc& d = info->params[static_cast<size_t>(k)];
     const double hi = d.kind == ParamKind::Choice ? static_cast<double>(d.choices.size() - 1) : d.max;
     if (!std::isfinite(v)) v = d.def;
-    st.params[static_cast<size_t>(k)] = static_cast<float>(std::clamp(v, d.min, hi));
+    st.params[static_cast<size_t>(k)] = static_cast<float>(gl::clampSafe(v, d.min, hi));
     ++rep.mapped;
   }
   static const Json* plain(const Json* mod) {
@@ -1530,7 +1531,12 @@ struct Importer {
       if (num(pp, "kParamEnable", v)) set(subP(S_Enable), v);
       if (num(pp, "kParamPan", v)) set(subP(S_Pan), v / 50.0);
       if (num(pp, "kParamOctave", v)) set(subP(S_Octave), v);
-      if (num(pp, "kParamCoarsePit", v)) set(subP(S_Coarse), v);
+      {
+        // K-485: the sub's fine tune (cents) rides on Plasma's continuous sub offset (semitones)
+        double coarse = 0, fine = 0;
+        const bool hc = num(pp, "kParamCoarsePit", coarse), hf = num(pp, "kParamFine", fine);
+        if (hc || hf) set(subP(S_Coarse), coarse + fine / 100.0);
+      }
       if (num(pp, "kParamPitchTrack", v)) set(subP(S_PitchTrack), v);
       if (num(pp, "kParamKeyZoneMin", v)) m.subKeyMin = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
       if (num(pp, "kParamKeyZoneMax", v)) m.subKeyMax = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
@@ -1643,7 +1649,7 @@ struct Importer {
         const int top = lfoRateDivisionCount() - 1;
         const double u = std::clamp(lfoHzInv(std::clamp(rate, 0.0, 100.0), false), 0.0, 1.0);
         const bool keepCont = st.params[lfoP(l, L_Dot)] >= 0.5f || st.params[lfoP(l, L_Trip)] >= 0.5f || lfoRateMod[static_cast<size_t>(l)];
-        set(lfoP(l, L_Rate), keepCont ? u : std::clamp(std::floor(u * top + 0.168), 0.0, static_cast<double>(top)) / top);
+        set(lfoP(l, L_Rate), keepCont ? u : gl::clampSafe(std::floor(u * top + 0.168), 0.0, static_cast<double>(top)) / top);
       }
       std::string s;
       if (text(pp, "kParamMode", s)) {
@@ -2307,6 +2313,14 @@ struct Importer {
       int dest = destParam(type, id, key);
       const bool noiseKnob = dest == noiseP(N_Pitch) && type == "NoiseOsc";
       if (noiseKnob && (builtinNoise || geigerNoise)) dest = tailP(T_NoiseTone);  // tone filter or Geiger click density
+      // K-485: like the stored value (J-201), a route to an oscillator's Hz offset moves nothing outside Ratio pitch
+      // mode (measured: constant source at 10 / 25 / 50 / 100 / -50 % and LFO 1 at 50 % keep key 60 at 261.63 Hz)
+      if (dest >= 0 && type == "Oscillator" && id >= 0 && id < 3 && key == "kParamHzOffset" &&
+          std::lround(st.params[static_cast<size_t>(oscP(id, O_PitchMode))]) != 3) {
+        if (const Json* pp = plain(slot))
+          for (const auto& kv : pp->object) used.insert(&kv.second);
+        continue;
+      }
       if (ms < 0 || dest < 0 || !modulatable(dest)) {
         note("Matrix: " + (dest < 0 ? type + " " + key + " is not a Plasma destination" : "a source is not available"));
         ++rep.skipped;
@@ -2372,7 +2386,7 @@ struct Importer {
       }
       c.start = static_cast<float>(stB);
       c.len = static_cast<float>(lnB);
-      c.key = std::clamp(static_cast<int>(n.num("noteNum", 60)), allowNeg ? -48 : 0, 127);
+      c.key = gl::clampSafe(static_cast<int>(n.num("noteNum", 60)), allowNeg ? -48 : 0, 127);
       const Json* at = n.find("attributes");
       c.vel = at && at->type == Json::Type::Array && !at->array.empty() ? static_cast<float>(std::clamp(at->array[0].number, 0.0, 1.0)) : 0.8f;
       if (at && at->type == Json::Type::Array && at->array.size() >= 8) {

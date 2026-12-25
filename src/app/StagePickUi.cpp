@@ -228,7 +228,7 @@ void moveAction(App& a, const std::vector<ObjectId>& ids, int room, const std::s
   if (n == 1) {
     std::snprintf(b, sizeof b, i18n::tr("Moved 1 track to %s"), name.c_str());
   } else if (n > 1) {
-    std::snprintf(b, sizeof b, i18n::tr("Moved %d tracks to %s"), n, name.c_str());
+    std::snprintf(b, sizeof b, "%s", i18n::plural(n, "Moved %d track to %s", "Moved %d tracks to %s", name).c_str());
   } else {
     std::snprintf(b, sizeof b, i18n::tr("They are all in %s already"), name.c_str());
   }
@@ -401,7 +401,7 @@ void comboMarkers(const Song& s, const char* id, int* v, bool withTime, bool wit
     }
     return markerLabel(s, k);
   };
-  if (ImGui::BeginCombo(id, label(*v).c_str())) {
+  if (ui::FitBeginCombo(id, label(*v).c_str())) {
     if (withTime || withNext) {
       if (ImGui::Selectable(label(-1).c_str(), *v == -1)) {
         *v = -1;
@@ -454,13 +454,13 @@ void panelBody(App& a) {
     } else {
       const float w = 13.0f * ImGui::GetFontSize();
       ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(i18n::tr("From"));
+      ImGui::TextUnformatted(i18n::tr(C_("range", "From")));
       ImGui::SameLine(4.0f * ImGui::GetFontSize());
       ImGui::SetNextItemWidth(w);
       comboMarkers(s, "##pickfrom", &p.from, hasTimeSelection(a), false, -1);
       if (p.from >= 0) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(i18n::tr("To"));
+        ImGui::TextUnformatted(i18n::tr(C_("range", "To")));
         ImGui::SameLine(4.0f * ImGui::GetFontSize());
         ImGui::SetNextItemWidth(w);
         comboMarkers(s, "##pickto", &p.to, false, true, p.from);
@@ -616,6 +616,8 @@ void playlistItems(App& a, const Set& set, const char* show) {
   }
 }
 }  // namespace
+
+void showTracks(App& a, const std::vector<ObjectId>& ids) { selectOn(a, ids, true); }
 
 void playlistClipItems(App& a, ObjectId clip) {
   const Song& s = a.doc.song();

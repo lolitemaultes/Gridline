@@ -8,12 +8,14 @@
 #include <cmath>
 #include <cstring>
 #include "plasma_dsp.h"
+#include "../../core/ClampSafe.h"
+#include "../../engine/LoopHold.h"
 
 namespace gl::packs::plasma {
 
 // ------------------------------------------------------------------ LR4 crossover
 void Lr4::set(double sr, double f) {
-  const double w = std::tan(3.14159265358979 * std::clamp(f, 10.0, sr * 0.45) / sr);
+  const double w = std::tan(3.14159265358979 * gl::clampSafe(f, 10.0, sr * 0.45) / sr);
   const double w2 = w * w, r = std::sqrt(2.0) * w, d = 1 + r + w2;
   b0 = w2 / d, b1 = 2 * w2 / d, b2 = w2 / d;
   hb0 = 1 / d, hb1 = -2 / d, hb2 = 1 / d;
@@ -75,7 +77,7 @@ struct Line {  // fractional delay line inside the unit's pool
     b[w] = x;
   }
   float tap(float d) const {  // linear
-    d = std::clamp(d, 1.f, static_cast<float>(n - 3));
+    d = gl::clampSafe(d, 1.f, static_cast<float>(n - 3));
     int i = static_cast<int>(d);
     const float fr = d - static_cast<float>(i);
     int a = w - i;
@@ -85,7 +87,7 @@ struct Line {  // fractional delay line inside the unit's pool
     return b[a] + (b[c] - b[a]) * fr;
   }
   float tapCubic(float d) const {
-    d = std::clamp(d, 2.f, static_cast<float>(n - 4));
+    d = gl::clampSafe(d, 2.f, static_cast<float>(n - 4));
     const int i = static_cast<int>(d);
     const float t = d - static_cast<float>(i);
     auto at = [&](int k) {
@@ -99,7 +101,7 @@ struct Line {  // fractional delay line inside the unit's pool
   }
   // first-order allpass (Thiran) interpolation: flat magnitude, so a recirculating line loses no highs
   float tapAp(float d, float& y1) const {
-    d = std::clamp(d, 2.f, static_cast<float>(n - 4));
+    d = gl::clampSafe(d, 2.f, static_cast<float>(n - 4));
     const int i = static_cast<int>(d - 0.5f);
     const float D = d - static_cast<float>(i), a = (1.f - D) / (1.f + D);
     int j0 = w - i;
@@ -110,7 +112,7 @@ struct Line {  // fractional delay line inside the unit's pool
     return y;
   }
   float tapInt(int d) const {
-    d = std::clamp(d, 1, n - 1);
+    d = gl::clampSafe(d, 1, n - 1);
     int a = w - d;
     if (a < 0) a += n;
     return b[a];
@@ -118,13 +120,13 @@ struct Line {  // fractional delay line inside the unit's pool
 };
 struct Op1 {
   float z = 0, a = 0;
-  void lp(double sr, double hz) { a = static_cast<float>(std::exp(-kPi2 * std::clamp(hz, 1.0, sr * 0.49) / sr)); }
+  void lp(double sr, double hz) { a = static_cast<float>(std::exp(-kPi2 * gl::clampSafe(hz, 1.0, sr * 0.49) / sr)); }
   float run(float x) { return z = x + (z - x) * a; }
 };
 struct Bq2 {
   double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1[2]{}, z2[2]{};
   void set(int kind, double sr, double hz, double q, double db) {  // 0 LS, 1 peak, 2 HS, 3 HP, 4 LP, 5 BP
-    const double A = std::pow(10.0, db / 40.0), w = kPi2 * std::clamp(hz, 10.0, sr * 0.49) / sr;
+    const double A = std::pow(10.0, db / 40.0), w = kPi2 * gl::clampSafe(hz, 10.0, sr * 0.49) / sr;
     const double cw = std::cos(w), sw = std::sin(w), al = sw / (2 * std::max(0.05, q)), sq = 2 * std::sqrt(A) * al;
     double B0, B1, B2, A0, A1, A2;
     switch (kind) {
@@ -138,6 +140,11 @@ struct Bq2 {
       default: B0 = 1 + al * A, B1 = -2 * cw, B2 = 1 - al * A, A0 = 1 + al / A, A1 = -2 * cw, A2 = 1 - al / A; break;
     }
     b0 = B0 / A0, b1 = B1 / A0, b2 = B2 / A0, a1 = A1 / A0, a2 = A2 / A0;
+  }
+  // A 2-pole Butterworth-style high-pass (as kind 3) without set()'s 10 Hz floor, for sub-audio corners.
+  void setHpLow(double sr, double hz, double q) {
+    const double w = kPi2 * gl::clampSafe(hz, 0.1, sr * 0.49) / sr, cw = std::cos(w), al = std::sin(w) / (2 * std::max(0.05, q)), A0 = 1 + al;
+    b0 = (1 + cw) / 2 / A0, b1 = -(1 + cw) / A0, b2 = (1 + cw) / 2 / A0, a1 = -2 * cw / A0, a2 = (1 - al) / A0;
   }
   float run(int c, float x) {
     const double y = b0 * x + z1[c];
@@ -240,7 +247,7 @@ struct Hilbert {  // two chains of allpasses in z^-2 whose outputs stay 90 degre
     prevB = v;
   }
   // the same pair with the one-sample delay on the first chain: 90 degrees at every frequency (the imported
-  // frequency shifter; run() keeps Plasma's own shifter as it always sounded)
+  // frequency shifter and Plasma's own since K-611; run() keeps the shifters saved before as they always sounded)
   void runQuad(float x, float& i, float& q) {
     static const float ca[4] = {0.6923878f, 0.9360654f, 0.9882295f, 0.9987488f};
     static const float cb[4] = {0.4021921f, 0.8561711f, 0.9722910f, 0.9952885f};
@@ -266,6 +273,7 @@ class FxUnit {
   // imported distortion output / compressor dry share: two-stage fade-in from the first input (r21)
   bool fadePass = false, fadeWait = true;
   double fade1 = 0, fade2 = 0;
+  int fadeLeft = -1;  // K-485 round 2: samples still silent after the unit's first input (-1: no input yet)
   int quietPre = 0;       // the reverb's pre-delay in samples (sound in it keeps the unit awake)
   float quietTap[256]{};  // |mode-2 L tap| per sample of the chunk being checked (it counts as sound too)
   std::vector<float> pool;
@@ -410,7 +418,7 @@ class FxUnit {
     for (int c = 0; c < 2; ++c) dHold[c] = dsvLp[c] = dsvBp[c] = dsvHp[c] = 0;
     for (auto& e : odEnv) e = 0;
     for (auto& st : odHp) st[0].clear(), st[1].clear();
-    fadeWait = true, fade1 = fade2 = 0, cDel = -1, cOver = 0, cMk = -1, cDc[0] = cDc[1] = 0, cHold = 0, cV = 0, cHoldN = 0, cLimMode = -1;
+    fadeWait = true, fade1 = fade2 = 0, fadeLeft = -1, cDel = -1, cOver = 0, cMk = -1, cDc[0] = cDc[1] = 0, cHold = 0, cV = 0, cHoldN = 0, cLimMode = -1;
     for (auto& e : mbEnv) e[0] = e[1] = e[2] = 0;
     xo1 = Lr4{}, xo2 = Lr4{}, ulf = Lr4{};
     for (auto& f : rvLs) f.z = 0;
@@ -754,7 +762,7 @@ void chorusImported(FxUnit& u, const float* p, float* L, float* R, int n, const 
       if (u.chS1[k] < 0) u.chS1[k] = u.chS2[k] = tgt[k];
       u.chS1[k] += (tgt[k] - u.chS1[k]) * k1;
       u.chS2[k] += (u.chS1[k] - u.chS2[k]) * k2;
-      rd[k] = u.ml[k].tapCubic(static_cast<float>(std::clamp(u.chS2[k] + 0.7, 2.0, maxD)));
+      rd[k] = u.ml[k].tapCubic(static_cast<float>(gl::clampSafe(u.chS2[k] + 0.7, 2.0, maxD)));
     }
     const float io[2] = {L[i], R[i]};
     for (int ch = 0; ch < 2; ++ch) {
@@ -797,7 +805,7 @@ void delayImported(FxUnit& u, const float* p, float* L, float* R, int n, const F
     double sec;
     if (sync) sec = std::exp2(std::round(11.0 * t)) / 128.0 * 60.0 / std::max(20.0, c.tempo);
     else sec = 0.5 * t * t * t * t;
-    return std::clamp(sec * mult * sr - 3.0, 1.0, maxS);  // the source's echo comes 2 samples early
+    return gl::clampSafe(sec * mult * sr - 3.0, 1.0, maxS);  // the source's echo comes 2 samples early
   };
   const double tgtL = samples(N("kParamTimeL"), P("kParamOffsetL"));
   const double tgtR = link ? tgtL : samples(N("kParamTimeR"), P("kParamOffsetR"));
@@ -1276,6 +1284,36 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       return;
     }
   }
+  // K-485 round 2 (measured on the reference's click and sine probes, every unit alone, in chains and at part wet): an
+  // imported unit's whole output (wet and dry) is silent for 9 samples from its first input, then comes in as
+  // 1 - 0.8 e^(-m / 2.5) - 0.2 e^(-m / 20) (m samples later); two units in a row fade twice. The distortion, compressor
+  // and delay keep their own measured starts; the Bode shifter rings differently on the source and the chorus shows no
+  // measurable start, so both stay as they were.
+  if (!u.fadePass && c.imported && u.fade2 < 1.0 &&
+      (type == FxEq || type == FxUtility || type == FxConvolve || type == FxFilter || type == FxHyper || type == FxReverb ||
+       type == FxPhaser || type == FxFlanger)) {
+    float inL[512], inR[512];
+    int i0 = 0;
+    u.fadePass = true;
+    while (i0 < n) {
+      const int m = std::min(512, n - i0);
+      std::copy(L + i0, L + i0 + m, inL);
+      std::copy(R + i0, R + i0 + m, inR);
+      fxProcess(u, type, p, L + i0, R + i0, m, c, aux, slot);
+      const double kf = 1.0 - std::exp(-1.0 / 2.5), ks = 1.0 - std::exp(-1.0 / 20.0);
+      for (int j = 0; j < m; ++j) {
+        if (u.fadeLeft < 0 && (inL[j] != 0.f || inR[j] != 0.f)) u.fadeLeft = 9;
+        if (u.fadeLeft > 0) --u.fadeLeft;
+        else if (u.fadeLeft == 0) u.fade1 += (1.0 - u.fade1) * kf, u.fade2 += (1.0 - u.fade2) * ks;
+        double g = 0.8 * u.fade1 + 0.2 * u.fade2;
+        if (u.fade2 > 1.0 - 1e-7) u.fade1 = u.fade2 = g = 1.0;
+        L[i0 + j] = static_cast<float>(L[i0 + j] * g), R[i0 + j] = static_cast<float>(R[i0 + j] * g);
+      }
+      i0 += m;
+    }
+    u.fadePass = false;
+    return;
+  }
   // K-398 r21 (measured): an imported distortion's output comes in from its first input through two 12-sample one-pole
   // stages (the reference's answer to a click starts ~12 samples late and rises smoothly)
   if (!u.fadePass && type == FxDistortion && (u.fadeWait || u.fade2 < 1.0)) {
@@ -1328,7 +1366,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
         const auto& vd = vs->dist;
         const double driveDb = std::clamp(P("kParamDrive") * 0.6 - 30.0, -30.0, 30.0);
         const double gain = std::pow(10.0, driveDb / 20.0);
-        const double fhz = std::clamp(cutoffHz(N("kParamFreq")), 10.0, sr * 0.46);
+        const double fhz = gl::clampSafe(cutoffHz(N("kParamFreq")), 10.0, sr * 0.46);
         const double q = 0.707 + 8.0 * std::clamp(static_cast<double>(vd.filtReso), 0.0, 1.0);
         const double b = std::clamp(static_cast<double>(vd.filtBlend), 0.0, 2.0);
         const double wl = b <= 1.0 ? 1.0 - b : 0.0;
@@ -1400,7 +1438,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       const int mode = std::clamp(static_cast<int>(std::lround(P("kParamMode"))), 0, 17);
       const float drive = static_cast<float>(std::clamp(P("kParamDrive") / 100.0, 0.0, 1.0));
       const int pp = static_cast<int>(std::lround(P("kParamPrePost")));
-      const double fhz = std::clamp(cutoffHz(N("kParamFreq")), 5.0, sr * 0.45);
+      const double fhz = gl::clampSafe(cutoffHz(N("kParamFreq")), 5.0, sr * 0.45);
       const double q = 0.71 * std::exp(0.46 * std::clamp(P("kParamBW"), 0.0, 10.0));
       const double t = std::clamp(P("kParamLPHP") / 100.0, 0.0, 1.0);
       const float wl = static_cast<float>(t <= 0.5 ? 1 - 2 * t : 0), wb = static_cast<float>(t <= 0.5 ? 2 * t : 2 - 2 * t),
@@ -1501,8 +1539,8 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
           const double d2 = std::max(0.5, P("kParamDelay2")) * sr / 1000.0;
           const double dep = std::max(0.0, static_cast<double>(depth)) * sr / 1000.0;
           const double q = 0.5 + 1.5 / std::max(0.15, static_cast<double>(vc.spread));
-          u.vChBp[0].set(5, sr, std::clamp(static_cast<double>(vc.cutoffHz), 40.0, sr * 0.45), q, 0.0);
-          u.vChBp[1].set(5, sr, std::clamp(static_cast<double>(vc.cutoffHz), 40.0, sr * 0.45), q, 0.0);
+          u.vChBp[0].set(5, sr, gl::clampSafe(static_cast<double>(vc.cutoffHz), 40.0, sr * 0.45), q, 0.0);
+          u.vChBp[1].set(5, sr, gl::clampSafe(static_cast<double>(vc.cutoffHz), 40.0, sr * 0.45), q, 0.0);
           const float vNorm = 1.0f / std::sqrt(std::max(1.0f, static_cast<float>(voices) * 0.5f));
           const float vWetG = std::sin(1.57079633f * std::clamp(wet, 0.f, 1.f)), vDryG = std::cos(1.57079633f * std::clamp(wet, 0.f, 1.f));
           const float maxD = static_cast<float>(u.chLines[0].n - 5);
@@ -1515,7 +1553,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
               const double ph = u.lfoPh + static_cast<double>(v) / static_cast<double>(voices);
               const double m = 0.5 + 0.5 * std::sin(kPi2 * ph);
               const double baseD = (v & 2) ? d2 : d1;
-              const float tap = u.chLines[v].tapCubic(std::clamp(static_cast<float>(baseD + m * dep), 2.f, maxD));
+              const float tap = u.chLines[v].tapCubic(gl::clampSafe(static_cast<float>(baseD + m * dep), 2.f, maxD));
               const float src = (v & 1) ? inR : inL;
               u.chLines[v].push(std::clamp(src + tap * vfb, -4.f, 4.f));
               if (v & 1) wR += tap;
@@ -1557,7 +1595,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       } else if (type == FxFlanger) {
         if (vs && vs->flanger.active) {
           // K-427: Vital Flanger (pitched centerHz delay + bipolar feedback -1..+1)
-          const double ctrD = std::clamp(sr / std::clamp(static_cast<double>(vs->flanger.centerHz), 20.0, sr * 0.25), 2.0, static_cast<double>(u.ml[0].n - 8));
+          const double ctrD = gl::clampSafe(sr / gl::clampSafe(static_cast<double>(vs->flanger.centerHz), 20.0, sr * 0.25), 2.0, static_cast<double>(u.ml[0].n - 8));
           const double dep = ctrD * 0.48 * std::clamp(static_cast<double>(depth), 0.0, 1.0);
           const float vfb = std::clamp(vs->flanger.feedback, -0.98f, 0.98f);
           // equal-power mix (Vital's flanger mix runs 0..0.5)
@@ -1568,7 +1606,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
             float io[2] = {L[i], R[i]};
             for (int ch = 0; ch < 2; ++ch) {
               const double m = std::sin(kPi2 * (u.lfoPh + ch * phOff));
-              const float d = u.ml[ch].tapCubic(static_cast<float>(std::clamp(ctrD + m * dep, 2.0, static_cast<double>(u.ml[ch].n - 5))));
+              const float d = u.ml[ch].tapCubic(static_cast<float>(gl::clampSafe(ctrD + m * dep, 2.0, static_cast<double>(u.ml[ch].n - 5))));
               u.ml[ch].push(std::clamp(io[ch] + d * vfb, -4.f, 4.f));
               io[ch] = io[ch] * fDryG + d * fWetG;
             }
@@ -1616,7 +1654,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
             float x = io[ch] + u.phFb[ch] * fb * 0.97f;
             double fs = f * std::pow(spr, -0.5 * (stages - 1));
             for (int s = 0; s < stages; ++s, fs *= spr) {
-              const double w = std::tan(3.14159265358979 * std::clamp(fs, 10.0, sr * 0.45) / sr);
+              const double w = std::tan(3.14159265358979 * gl::clampSafe(fs, 10.0, sr * 0.45) / sr);
               x = u.ph[ch][s].run(x, static_cast<float>((w - 1) / (w + 1)));
             }
             u.phFb[ch] = std::clamp(x, -4.f, 4.f);
@@ -1667,7 +1705,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
         // K-427: Vital Delay (Mono / Stereo / Ping-Pong / Mid Ping-Pong, bipolar feedback -1..+1, bandpass filter)
         const auto& vd = vs->delay;
         const float vfb = std::clamp(vd.feedback, -0.98f, 0.98f);
-        const double fc = std::clamp(static_cast<double>(vd.cutoffHz), 20.0, sr * 0.45);
+        const double fc = gl::clampSafe(static_cast<double>(vd.cutoffHz), 20.0, sr * 0.45);
         const double bwV = std::max(0.25, static_cast<double>(vd.spread) * 3.0);
         u.dbp.set(4, sr, std::min(sr * 0.48, fc * std::exp2(0.5 * bwV)), 0.7071, 0);
         for (auto& h : u.dhp) h.lp(sr, std::max(10.0, fc * std::exp2(-0.5 * bwV)));
@@ -2092,7 +2130,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
         u.rvHs[k].set(kRvKHi, gH[k] / g[k]);
       }
       const float wetF = static_cast<float>(wet * wetG), dryF = 1.f - wet * wet;
-      const float preD = static_cast<float>(std::clamp(preS * sr, 1.0, static_cast<double>(u.pre[0].n - 8)));
+      const float preD = static_cast<float>(gl::clampSafe(preS * sr, 1.0, static_cast<double>(u.pre[0].n - 8)));
       // early sound: the source's hall speaks at once when small and builds slowly when large; the
       // vintage builds over its first 100 ms or so; the abyss starts loud
       const float early = static_cast<float>(rtype == 1 ? 0.3 * (1 - sz / 100) * (1 - sz / 100) : rtype == 3 ? 1.0 : rtype == 4 ? 0.35 : 0.0);
@@ -2147,7 +2185,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
         const int kLow = ve.lowMode == 1 ? 3 : 0;
         const int kHigh = ve.highMode == 1 ? 4 : 2;
         u.eq1.set(kLow, sr, P("kParamFreq1"), vq(ve.lowReso), P("kParamGain1"));
-        u.eqMid.set(1, sr, std::clamp(static_cast<double>(ve.bandHz), 16.0, sr * 0.45), vq(ve.bandReso),
+        u.eqMid.set(1, sr, gl::clampSafe(static_cast<double>(ve.bandHz), 16.0, sr * 0.45), vq(ve.bandReso),
                     ve.bandMode == 1 ? -24.0 : static_cast<double>(ve.bandGainDb));
         u.eq2.set(kHigh, sr, P("kParamFreq2"), vq(ve.highReso), P("kParamGain2"));
         for (int i = 0; i < n; ++i) {
@@ -2176,7 +2214,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
     case FxFilter: {
       if (vs && vs->filtFx.active) {
         const auto& vf = vs->filtFx;
-        const double hz = std::clamp(cutoffHz(std::clamp(N("kParamFreq"), 0.0, 1.0)), 8.0, sr * 0.48);
+        const double hz = gl::clampSafe(cutoffHz(std::clamp(N("kParamFreq"), 0.0, 1.0)), 8.0, sr * 0.48);
         const double res = std::clamp(P("kParamReso") / 100.0, 0.0, 1.0);
         const double drvDb = std::clamp(P("kParamDrive") * 0.2, 0.0, 20.0);
         const double blend = std::clamp(P("kParamVar") / 50.0, 0.0, 2.0);
@@ -2302,13 +2340,14 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       double shiftHz = P("kParamShift") / 100.0 * P("kParamRange");
       if (sync) shiftHz = (P("kParamShift") / 100.0) * c.tempo / 60.0 * 4.0;
       const float fb = static_cast<float>(P("kParamFeedback") / 100.0);
-      const float dt = static_cast<float>(std::clamp(P("kParamDelayTime") * sr, 1.0, static_cast<double>(u.bd[0].n - 8)));
+      const float dt = static_cast<float>(gl::clampSafe(P("kParamDelayTime") * sr, 1.0, static_cast<double>(u.bd[0].n - 8)));
       const float bal = static_cast<float>(P("kParamDelayBalance") / 100.0);
       const bool swap = N("kParamSwapAB") >= 0.5, mono = N("kParamMonoInput") >= 0.5;
       const float mixUD = static_cast<float>(P("kParamOutputMix") / 100.0);  // -1 down .. 1 up
       const float width = static_cast<float>(P("kParamOutputWidth") / 100.0);
       const float blurAmt = static_cast<float>(P("kParamBlur") / 100.0);
       const double inc = shiftHz / sr;
+      const bool clean = aux && slot >= 0 && slot < kFxSlots && aux->model.fxExtra[static_cast<size_t>(slot)].v >= 2;  // K-611
       for (int i = 0; i < n; ++i) {
         u.bodePh += inc;
         u.bodePh -= std::floor(u.bodePh);
@@ -2320,14 +2359,16 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
           float x = in[ch] + u.bd[ch].tap(dt) * fb * (ch ? (1 + bal) : (1 - bal)) * 0.5f;
           if (blurAmt > 0) x = x * (1 - blurAmt) + u.blur[ch][1].run(u.blur[ch][0].run(x, 0.6f, 0.011f * static_cast<float>(sr)), 0.6f, 0.017f * static_cast<float>(sr)) * blurAmt;
           float I, Q;
-          u.hb[ch].run(x, I, Q);
+          if (clean) u.hb[ch].runQuad(x, I, Q);
+          else u.hb[ch].run(x, I, Q);
           float up = I * cs + Q * sn, down = I * cs - Q * sn;
           if (swap) std::swap(up, down);
           // J-203d, measured on the reference with a held sine: the left side carries the down shift and
           // the right the up shift; DIR m moves the left towards up (m > 0) or the right towards down
           // (m < 0), so m = 0.5 gives left = half down + half up, right = up
           const float o = ch == 0 ? (mixUD >= 0 ? down * (1 - mixUD) + up * mixUD : down) : (mixUD >= 0 ? up : up * (1 + mixUD) - down * mixUD);
-          u.bd[ch].push(o);
+          // K-694: the pair from before adds up to more than the input at some shifts, so its loop is held at a level
+          u.bd[ch].push(clean ? o : static_cast<float>(gl::dsp::holdFeedback(o)));
           y[ch] = o;
         }
         // WIDTH w: mid + w side (w 0: both sides carry half of each shift; 0.5: 0.75 / 0.25)
@@ -2361,7 +2402,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
           pre = 2.5 * std::pow(pd, 5.0);
         }
       }
-      const float preD = static_cast<float>(std::clamp(pre * sr, 1.0, static_cast<double>(u.cpre[0].n - 8)));
+      const float preD = static_cast<float>(gl::clampSafe(pre * sr, 1.0, static_cast<double>(u.cpre[0].n - 8)));
       const double damp = P("kParamDamping") / 100.0;
       u.cdamp[0].lp(sr, 20000.0 * std::pow(0.05, damp)), u.cdamp[1].lp(sr, 20000.0 * std::pow(0.05, damp));
       const double tone = P("kParamTone") / 100.0;
@@ -2374,7 +2415,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       // imported law: TONE is a band-pass (centre 40 * 450^n Hz, 13.65 octaves wide at the middle down to 1.3 at
       // the ends) faded in within 2.6 % of the middle; the impulse already carries attack, decay and damping
       const double tn = std::clamp(N("kParamTone"), 0.0, 1.0), ts = 0.95 - 1.9 * std::fabs(tn - 0.5);
-      const double tf = std::clamp(40.0 * std::pow(450.0, tn), 10.0, sr * 0.49), tg = std::tan(3.14159265358979 * tf / sr);
+      const double tf = gl::clampSafe(40.0 * std::pow(450.0, tn), 10.0, sr * 0.49), tg = std::tan(3.14159265358979 * tf / sr);
       const double tk = 2.0 * std::sinh(0.5 * std::log(2.0) * (13.0 * ts + 1.3)), th = 1.0 / (1.0 + tg * (tg + tk));
       const double tm = std::clamp(19.0 - 20.0 * ts, 0.0, 1.0);
       auto toneBp = [&](int ch, double x) {
@@ -2451,8 +2492,17 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
       // J-203f, measured with stereo saws: the low cut is two 2-pole Butterworth sections in a row
       // (-6 dB at the knob, 24 dB/oct); the high cut stays 2nd order; MIX follows the distortion's
       // law (wet sin^2(pi m / 2), dry 1 - wet^2: +0.3 dB and -4.7 dB width at 50 % with width 0).
-      u.uhp.set(3, sr, std::max(1.0, hpf), 0.707, 0);
-      u.uhp2.set(3, sr, std::max(1.0, hpf), 0.707, 0);
+      // K-485 round 3 (measured): on an import the knob's lowest setting (1 Hz) still cuts: a click through a default
+      // Utility leaves the source's slow 1 Hz tail (-84 / -96 / -90 dB over 0.1-0.5 s). set() floors corners at 10 Hz,
+      // so that cut has its own unfloored sections. Plasma's own patches keep the knob's lowest setting as no cut.
+      const bool lowestCut = c.imported && hpf <= 1.5;
+      if (lowestCut) {
+        u.uhp.setHpLow(sr, 1.0, 0.707);
+        u.uhp2.setHpLow(sr, 1.0, 0.707);
+      } else {
+        u.uhp.set(3, sr, std::max(1.0, hpf), 0.707, 0);
+        u.uhp2.set(3, sr, std::max(1.0, hpf), 0.707, 0);
+      }
       const float uWet = static_cast<float>(std::pow(std::sin(1.5707963267948966 * wet), 2.0)), uDry = 1.f - uWet * uWet;
       u.ulp.set(4, sr, lpf, 0.707, 0);
       const float pl = N("kParamPolarityL") >= 0.5 ? -1.f : 1.f, pr = N("kParamPolarityR") >= 0.5 ? -1.f : 1.f;
@@ -2478,7 +2528,7 @@ void fxProcess(FxUnit& u, int type, const float* p, float* L, float* R, int n, c
             l = lm + static_cast<float>(hi0), r = lm + static_cast<float>(hi1);
           }
         }
-        if (hpf > 1.5) l = u.uhp2.run(0, u.uhp.run(0, l)), r = u.uhp2.run(1, u.uhp.run(1, r));
+        if (hpf > 1.5 || lowestCut) l = u.uhp2.run(0, u.uhp.run(0, l)), r = u.uhp2.run(1, u.uhp.run(1, r));
         if (lpf < 19900) l = u.ulp.run(0, l), r = u.ulp.run(1, r);
         L[i] = (L[i] * uDry + l * uWet) * out;
         R[i] = (R[i] * uDry + r * uWet) * out;

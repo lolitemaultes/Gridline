@@ -13,6 +13,7 @@
 #include "../../engine/Sample.h"
 #include "tracker.h"
 #include "tracker_session.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::trackerpack {
 
@@ -844,26 +845,26 @@ void applyMarker(Edit& e, int k, int marker, int32_t f, int32_t frames) {
   trk::SampleDef& sd = e.text.def.samples[static_cast<size_t>(k)];
   int32_t& cutA = e.cuts.start[static_cast<size_t>(k)];
   int32_t& cutB = e.cuts.end[static_cast<size_t>(k)];
-  const int32_t s0 = std::clamp(cutA, 0, frames - 1);
-  const int32_t s1 = cutB > 0 ? std::clamp(cutB, s0 + 1, frames) : frames;
+  const int32_t s0 = gl::clampSafe(cutA, 0, frames - 1);
+  const int32_t s1 = cutB > 0 ? gl::clampSafe(cutB, s0 + 1, frames) : frames;
   const int32_t ls = sd.loopStart, le = sd.loopStart + sd.loopLength;
   switch (marker) {
-    case 0: cutA = std::clamp(f, 0, s1 - 1); break;
+    case 0: cutA = gl::clampSafe(f, 0, s1 - 1); break;
     case 1: {
-      const int32_t v = std::clamp(f, s0 + 1, frames);
+      const int32_t v = gl::clampSafe(f, s0 + 1, frames);
       cutB = v >= frames ? 0 : v;
       break;
     }
     case 2: {
-      const int32_t v = std::clamp(f, s0, le - 1);
+      const int32_t v = gl::clampSafe(f, s0, le - 1);
       sd.loopStart = v;
       sd.loopLength = le - v;
       break;
     }
-    case 3: sd.loopLength = std::clamp(f, ls + 1, s1) - ls; break;
+    case 3: sd.loopLength = gl::clampSafe(f, ls + 1, s1) - ls; break;
     default: {  // 4: the whole loop to start at f, its length kept (0.7.8)
-      const int32_t len = std::clamp(le - ls, 1, s1 - s0);
-      sd.loopStart = std::clamp(f, s0, s1 - len);
+      const int32_t len = gl::clampSafe(le - ls, 1, s1 - s0);
+      sd.loopStart = gl::clampSafe(f, s0, s1 - len);
       sd.loopLength = len;
       break;
     }
@@ -899,7 +900,7 @@ bool applyEnvMove(Edit& e, bool pan, int i, int x, int y) {
   if (i < 0 || i >= env.count) return false;
   const int lo = i == 0 ? 0 : env.x[static_cast<size_t>(i - 1)] + 1;
   const int hi = i == 0 ? 0 : i + 1 < env.count ? env.x[static_cast<size_t>(i + 1)] - 1 : 32767;
-  const int nx = std::clamp(x, lo, std::max(lo, hi));
+  const int nx = gl::clampSafe(x, lo, std::max(lo, hi));
   const int ny = std::clamp(y, 0, 64);
   if (nx == env.x[static_cast<size_t>(i)] && ny == env.y[static_cast<size_t>(i)]) return false;
   env.x[static_cast<size_t>(i)] = static_cast<int16_t>(nx);
@@ -962,7 +963,7 @@ bool envPointAfter(const trk::Envelope& env, bool pan, int i, int* x, int* y) {
     *y = pan ? 32 : 64;
     return true;
   }
-  i = std::clamp(i, 0, env.count - 1);
+  i = gl::clampSafe(i, 0, env.count - 1);
   const auto at = static_cast<size_t>(i);
   if (i + 1 >= env.count) {
     *x = env.x[at] + 16;
@@ -1041,14 +1042,14 @@ PluginState fromSamplerState(const PluginState& sampler, int32_t frames, double 
   applySampleField(e, 0, SampleField::Fine, std::lround(std::clamp(par(pp::SmpFine, 0.0f), -100.0f, 100.0f) * 1.28f));
   setRootNote(sd, rate, std::clamp(static_cast<int>(std::lround(par(pp::SmpRoot, 60.0f))) - trk::kPitchOffset, 1, 96));
   // Start and end (fractions of the file) become the sample's cuts; the loop its loop points.
-  const int32_t c0 = std::clamp(static_cast<int32_t>(std::lround(std::clamp(par(pp::SmpStart, 0.0f), 0.0f, 1.0f) * frames)), 0, frames - 1);
+  const int32_t c0 = gl::clampSafe(static_cast<int32_t>(std::lround(std::clamp(par(pp::SmpStart, 0.0f), 0.0f, 1.0f) * frames)), 0, frames - 1);
   const float endF = std::clamp(par(pp::SmpEnd, 1.0f), 0.0f, 1.0f);
-  int32_t c1 = endF >= 1.0f ? frames : std::clamp(static_cast<int32_t>(std::lround(endF * frames)), c0 + 1, frames);
+  int32_t c1 = endF >= 1.0f ? frames : gl::clampSafe(static_cast<int32_t>(std::lround(endF * frames)), c0 + 1, frames);
   e.cuts.start[0] = c0;
   e.cuts.end[0] = c1 >= frames ? 0 : c1;
   if (par(pp::SmpLoop, 0.0f) >= 0.5f) {
-    const int32_t ls = std::clamp(static_cast<int32_t>(std::lround(std::clamp(par(pp::SmpLoopStart, 0.0f), 0.0f, 1.0f) * frames)), c0, c1 - 1);
-    const int32_t le = std::clamp(static_cast<int32_t>(std::lround(std::clamp(par(pp::SmpLoopEnd, 1.0f), 0.0f, 1.0f) * frames)), ls + 1, c1);
+    const int32_t ls = gl::clampSafe(static_cast<int32_t>(std::lround(std::clamp(par(pp::SmpLoopStart, 0.0f), 0.0f, 1.0f) * frames)), c0, c1 - 1);
+    const int32_t le = gl::clampSafe(static_cast<int32_t>(std::lround(std::clamp(par(pp::SmpLoopEnd, 1.0f), 0.0f, 1.0f) * frames)), ls + 1, c1);
     sd.loop = par(pp::SmpLoopMode, 0.0f) >= 0.5f ? trk::kLoopPingPong : trk::kLoopForward;
     sd.loopStart = ls;
     sd.loopLength = le - ls;

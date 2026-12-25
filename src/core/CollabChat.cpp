@@ -6,6 +6,7 @@
 #include "Params.h"
 #include "PluginInfo.h"
 #include "Song.h"
+#include "StepNotes.h"
 
 #include <algorithm>
 #include <cctype>
@@ -150,7 +151,7 @@ const char* chatRefKindBadge(ChatRefKind k) {
     case ChatRefKind::Plugin: return i18n::N_("Plugin");
     case ChatRefKind::Param: return i18n::N_("Control");
     case ChatRefKind::MixerTrack: return i18n::N_("Mixer");
-    case ChatRefKind::Notes: return i18n::N_("Notes");
+    case ChatRefKind::Notes: return C_("musical notes", "Notes");
     case ChatRefKind::Marker: return i18n::N_("Marker");
     default: return "";
   }
@@ -254,7 +255,7 @@ ChatRefResolution resolveChatAttachment(const Song& s, const ChatAttachment& att
       if (const Pattern* p = s.pattern(att.id)) {
         res.exists = true;
         res.title = p->name.empty() ? std::string("Pattern") : p->name;
-        res.detail = std::to_string(std::max(1, p->bars)) + (p->bars == 1 ? " bar" : " bars");
+        res.detail = std::to_string(std::max(1, p->bars)) + (p->bars == 1 ? " bar" : " bars");  // count-ok: a shared chat snapshot (English data compared across peers), one/many already
       }
       break;
     }
@@ -274,8 +275,8 @@ ChatRefResolution resolveChatAttachment(const Song& s, const ChatAttachment& att
           res.title = pi ? pi->name : (ch->name.empty() ? std::string("Instrument") : ch->name);
           res.detail = ch->name;
         }
-      } else if (att.sub < kEffectSlots) {
-        if (const MixerTrack* mt = s.mixerTrack(att.id)) {
+      } else if (att.sub < kMaxEffectSlots) {
+        if (const MixerTrack* mt = s.mixerTrack(att.id); mt && static_cast<size_t>(att.sub) < mt->slots.size()) {
           const EffectSlot& es = mt->slots[static_cast<size_t>(att.sub)];
           if (!es.plugin.type.empty()) {
             res.exists = true;
@@ -313,21 +314,13 @@ ChatRefResolution resolveChatAttachment(const Song& s, const ChatAttachment& att
       const Pattern* p = s.pattern(att.id);
       const Channel* ch = s.channel(att.extra);
       if (p && ch) {
-        auto it = p->notes.find(ch->id);
         int matched = 0;
-        if (it != p->notes.end()) {
-          for (const Note& n : it->second) {
-            const Tick nEnd = n.start + std::max<Tick>(1, n.length);
-            const bool timeHit = att.tick1 > att.tick0 ? (n.start < att.tick1 && nEnd > att.tick0) : (n.start == att.tick0);
-            const bool pitchHit = att.pitchHi >= att.pitchLo ? (n.pitch >= att.pitchLo && n.pitch <= att.pitchHi) : true;
-            if (timeHit && pitchHit) ++matched;
-          }
-        }
+        for (const Note& n : stepnotes::view(s, *p, ch->id)) matched += chatNoteHit(att, n) ? 1 : 0;  // K-560: rack steps too
         if (matched > 0) {
           res.exists = true;
           res.title = (ch->name.empty() ? std::string("Channel") : ch->name) + " (" +
                       (p->name.empty() ? std::string("Pattern") : p->name) + ")";
-          res.detail = std::to_string(matched) + (matched == 1 ? " note" : " notes");
+          res.detail = std::to_string(matched) + (matched == 1 ? " note" : " notes");  // count-ok: a shared chat snapshot (English data compared across peers), one/many already
         }
       }
       break;
@@ -358,7 +351,7 @@ ChatRefResolution resolveChatAttachment(const Song& s, const ChatAttachment& att
     default: break;
   }
 
-  if (res.title.empty()) res.title = chatRefKindBadge(att.kind);
+  if (res.title.empty()) res.title = i18n::contextFree(chatRefKindBadge(att.kind));  // (a sense, C_: its English)
   return res;
 }
 
@@ -432,14 +425,19 @@ ChatAttachment makeMixerTrackAttachment(const Song& s, ObjectId mixerId) {
   return a;
 }
 
+bool chatNoteHit(const ChatAttachment& att, const Note& n) {
+  const Tick end = n.start + std::max<Tick>(1, n.length);
+  const bool time = att.tick1 > att.tick0 ? (n.start < att.tick1 && end > att.tick0) : n.start == att.tick0;
+  return time && (att.pitchHi < att.pitchLo || (n.pitch >= att.pitchLo && n.pitch <= att.pitchHi));
+}
+
 ChatAttachment makeNotesAttachment(const Song& s, ObjectId patId, ObjectId chId, const std::vector<size_t>& selectedIndices) {
   ChatAttachment a;
   const Pattern* p = s.pattern(patId);
   const Channel* ch = s.channel(chId);
   if (!p || !ch) return a;
-  auto it = p->notes.find(chId);
-  if (it == p->notes.end() || it->second.empty()) return a;
-  const std::vector<Note>& ns = it->second;
+  const std::vector<Note> ns = stepnotes::view(s, *p, chId);  // K-560: the piano roll's list, as the selection
+  if (ns.empty()) return a;
   Tick t0 = 0, t1 = 0;
   int pLo = 127, pHi = 0, cnt = 0;
   auto take = [&](const Note& n) {

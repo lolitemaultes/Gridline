@@ -59,7 +59,7 @@ jobs:
       - name: Dependencies
         run: |
           sh tools/ci/debian-archive.sh && sh tools/ci/install-deps.sh apt
-          apt-get install -y -q --no-install-recommends weston xwayland
+          apt-get install -y -q --no-install-recommends weston xwayland fonts-wqy-zenhei  # (the font: the window tests look at Japanese pages too)
       - uses: actions/download-artifact@v4
         with:
           name: wayland-build

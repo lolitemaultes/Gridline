@@ -1,0 +1,2649 @@
+--- topic
+id: plugin[gl.enhance]
+kind: window
+title: Enhance
+summary: A one-knob enhancer that brings out and evens the sound.
+keywords: [enhancer, mastering, multiband, loudness]
+tags: [plugins, effects]
+status: draft
+---
+Amount sets how much is heard, and Voicing picks one of four built-in characters (balanced, punchy, airy, dense). Program can instead run an imported three-band program, a reference program or a peak-emphasis limiter.
+
+--- topic
+id: plugin[gl.enhance]/params/amount
+kind: pluginParam
+param: 0
+title: Amount
+summary: The one control: how much of the processed sound you hear (band mix).
+keywords: [amount, mix]
+tags: [plugins, effects]
+status: draft
+---
+In the peak emphasis program it is Emphasis instead.
+
+--- topic
+id: plugin[gl.enhance]/params/voicing
+kind: pluginParam
+param: 1
+title: Voicing
+summary: The built-in voicing: A balanced, B punchy, C airy, D dense.
+keywords: [voicing, character]
+tags: [plugins, effects]
+status: draft
+---
+Built-in voicing program only.
+
+--- topic
+id: plugin[gl.enhance]/params/program
+kind: pluginParam
+param: 2
+title: Program
+summary: What Enhance runs: built-in voicing, an imported or reference program, or peak emphasis.
+keywords: [program, mode]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.enhance]/params/programLowMidSplit
+kind: pluginParam
+param: 3
+title: Program: low / mid split
+summary: Where the low band ends and the mid band begins.
+keywords: [crossover, split]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidHighSplit
+kind: pluginParam
+param: 4
+title: Program: mid / high split
+summary: Where the mid band ends and the high band begins.
+keywords: [crossover, split]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowSplitSlope
+kind: pluginParam
+param: 5
+title: Program: low split slope
+summary: How steep the low/mid crossover is: 6, 12 or 24 dB per octave.
+keywords: [crossover, slope]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighSplitSlope
+kind: pluginParam
+param: 6
+title: Program: high split slope
+summary: How steep the mid/high crossover is: 6, 12 or 24 dB per octave.
+keywords: [crossover, slope]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLookAhead
+kind: pluginParam
+param: 7
+title: Program: look-ahead
+summary: Lets the bands and the master stage see ahead, up to 10 ms; adds twice that latency.
+keywords: [look ahead, latency]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Shown as Delay.
+
+--- topic
+id: plugin[gl.enhance]/params/programBandMix
+kind: pluginParam
+param: 8
+title: Program: band mix
+summary: Blends the dry signal with the band section, before the master stage.
+keywords: [mix, bands]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowCut
+kind: pluginParam
+param: 9
+title: Program: low cut
+summary: Removes rumble below this frequency; at 10 Hz it is off.
+keywords: [low cut, high pass]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programSolo
+kind: pluginParam
+param: 10
+title: Program: solo
+summary: Plays one band only; the master stage is bypassed.
+keywords: [solo, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programOversampling
+kind: pluginParam
+param: 11
+title: Program: oversampling
+summary: Oversamples the saturation, for cleaner highs.
+keywords: [oversampling, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Shown as Saturation oversampling.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowMode
+kind: pluginParam
+param: 12
+title: Program: low mode
+summary: How the low band runs: compressed, uncompressed, passed through, muted or merged.
+keywords: [mode, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Merged (low and high only) folds the band into the mid band. Off passes it through unchanged.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowPreGain
+kind: pluginParam
+param: 13
+title: Program: low pre gain
+summary: Raises or lowers the low band before its compressor, ±24 dB.
+keywords: [gain, pre]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowPostGain
+kind: pluginParam
+param: 14
+title: Program: low post gain
+summary: Raises or lowers the low band after its compressor, ±24 dB.
+keywords: [gain, post]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowAttack
+kind: pluginParam
+param: 15
+title: Program: low attack
+summary: How fast the low band's compressor reacts.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowRelease
+kind: pluginParam
+param: 16
+title: Program: low release
+summary: How fast the low band's compressor recovers.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowThreshold
+kind: pluginParam
+param: 17
+title: Program: low threshold
+summary: The level above which the low band is compressed.
+keywords: [threshold, compression]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowRatio
+kind: pluginParam
+param: 18
+title: Program: low ratio
+summary: How strongly the low band is compressed above the threshold; 30 limits.
+keywords: [ratio, compression]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowKnee
+kind: pluginParam
+param: 19
+title: Program: low knee
+summary: How gradually the low band's compression starts.
+keywords: [knee]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowLowThreshold
+kind: pluginParam
+param: 20
+title: Program: low low threshold
+summary: The level below which the low band's low ratio acts.
+keywords: [low threshold, upward]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowBelowRatio
+kind: pluginParam
+param: 21
+title: Program: low below ratio
+summary: Below the low threshold: under 1 lifts quiet parts, over 1 pushes them down.
+keywords: [upward compression, expansion]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowGate
+kind: pluginParam
+param: 22
+title: Program: low gate
+summary: Below this level the low band is turned down steeply; at −90 dB it is off.
+keywords: [gate, expander]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowSaturation
+kind: pluginParam
+param: 23
+title: Program: low saturation
+summary: Where the low band's soft saturation starts.
+keywords: [saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowCeiling
+kind: pluginParam
+param: 24
+title: Program: low ceiling
+summary: The highest level the low band's saturation lets through.
+keywords: [ceiling, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowStereo
+kind: pluginParam
+param: 25
+title: Program: low stereo
+summary: How wide the low band is: −100 % mono, +100 % twice as wide.
+keywords: [stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowRmsWindow
+kind: pluginParam
+param: 26
+title: Program: low RMS window
+summary: How long the low band's detector averages over; 0 reacts to peaks.
+keywords: [rms, window, detector]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidMode
+kind: pluginParam
+param: 27
+title: Program: mid mode
+summary: How the mid band runs: compressed, uncompressed, passed through, muted or merged.
+keywords: [mode, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Merged (low and high only) folds the band into the mid band. Off passes it through unchanged.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidPreGain
+kind: pluginParam
+param: 28
+title: Program: mid pre gain
+summary: Raises or lowers the mid band before its compressor, ±24 dB.
+keywords: [gain, pre]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidPostGain
+kind: pluginParam
+param: 29
+title: Program: mid post gain
+summary: Raises or lowers the mid band after its compressor, ±24 dB.
+keywords: [gain, post]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidAttack
+kind: pluginParam
+param: 30
+title: Program: mid attack
+summary: How fast the mid band's compressor reacts.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidRelease
+kind: pluginParam
+param: 31
+title: Program: mid release
+summary: How fast the mid band's compressor recovers.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidThreshold
+kind: pluginParam
+param: 32
+title: Program: mid threshold
+summary: The level above which the mid band is compressed.
+keywords: [threshold, compression]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidRatio
+kind: pluginParam
+param: 33
+title: Program: mid ratio
+summary: How strongly the mid band is compressed above the threshold; 30 limits.
+keywords: [ratio, compression]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidKnee
+kind: pluginParam
+param: 34
+title: Program: mid knee
+summary: How gradually the mid band's compression starts.
+keywords: [knee]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidLowThreshold
+kind: pluginParam
+param: 35
+title: Program: mid low threshold
+summary: The level below which the mid band's low ratio acts.
+keywords: [low threshold, upward]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidBelowRatio
+kind: pluginParam
+param: 36
+title: Program: mid below ratio
+summary: Below the low threshold: under 1 lifts quiet parts, over 1 pushes them down.
+keywords: [upward compression, expansion]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidGate
+kind: pluginParam
+param: 37
+title: Program: mid gate
+summary: Below this level the mid band is turned down steeply; at −90 dB it is off.
+keywords: [gate, expander]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidSaturation
+kind: pluginParam
+param: 38
+title: Program: mid saturation
+summary: Where the mid band's soft saturation starts.
+keywords: [saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidCeiling
+kind: pluginParam
+param: 39
+title: Program: mid ceiling
+summary: The highest level the mid band's saturation lets through.
+keywords: [ceiling, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidStereo
+kind: pluginParam
+param: 40
+title: Program: mid stereo
+summary: How wide the mid band is: −100 % mono, +100 % twice as wide.
+keywords: [stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidRmsWindow
+kind: pluginParam
+param: 41
+title: Program: mid RMS window
+summary: How long the mid band's detector averages over; 0 reacts to peaks.
+keywords: [rms, window, detector]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighMode
+kind: pluginParam
+param: 42
+title: Program: high mode
+summary: How the high band runs: compressed, uncompressed, passed through, muted or merged.
+keywords: [mode, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Merged (low and high only) folds the band into the mid band. Off passes it through unchanged.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighPreGain
+kind: pluginParam
+param: 43
+title: Program: high pre gain
+summary: Raises or lowers the high band before its compressor, ±24 dB.
+keywords: [gain, pre]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighPostGain
+kind: pluginParam
+param: 44
+title: Program: high post gain
+summary: Raises or lowers the high band after its compressor, ±24 dB.
+keywords: [gain, post]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighAttack
+kind: pluginParam
+param: 45
+title: Program: high attack
+summary: How fast the high band's compressor reacts.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighRelease
+kind: pluginParam
+param: 46
+title: Program: high release
+summary: How fast the high band's compressor recovers.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighThreshold
+kind: pluginParam
+param: 47
+title: Program: high threshold
+summary: The level above which the high band is compressed.
+keywords: [threshold, compression]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighRatio
+kind: pluginParam
+param: 48
+title: Program: high ratio
+summary: How strongly the high band is compressed above the threshold; 30 limits.
+keywords: [ratio, compression]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighKnee
+kind: pluginParam
+param: 49
+title: Program: high knee
+summary: How gradually the high band's compression starts.
+keywords: [knee]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighLowThreshold
+kind: pluginParam
+param: 50
+title: Program: high low threshold
+summary: The level below which the high band's low ratio acts.
+keywords: [low threshold, upward]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighBelowRatio
+kind: pluginParam
+param: 51
+title: Program: high below ratio
+summary: Below the low threshold: under 1 lifts quiet parts, over 1 pushes them down.
+keywords: [upward compression, expansion]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighGate
+kind: pluginParam
+param: 52
+title: Program: high gate
+summary: Below this level the high band is turned down steeply; at −90 dB it is off.
+keywords: [gate, expander]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighSaturation
+kind: pluginParam
+param: 53
+title: Program: high saturation
+summary: Where the high band's soft saturation starts.
+keywords: [saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighCeiling
+kind: pluginParam
+param: 54
+title: Program: high ceiling
+summary: The highest level the high band's saturation lets through.
+keywords: [ceiling, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighStereo
+kind: pluginParam
+param: 55
+title: Program: high stereo
+summary: How wide the high band is: −100 % mono, +100 % twice as wide.
+keywords: [stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighRmsWindow
+kind: pluginParam
+param: 56
+title: Program: high RMS window
+summary: How long the high band's detector averages over; 0 reacts to peaks.
+keywords: [rms, window, detector]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterMode
+kind: pluginParam
+param: 57
+title: Program: master mode
+summary: How the master stage runs: compressed, uncompressed, passed through, muted or merged.
+keywords: [mode, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Merged (low and high only) folds the band into the mid band. Off passes it through unchanged.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterPreGain
+kind: pluginParam
+param: 58
+title: Program: master pre gain
+summary: Raises or lowers the master stage before its compressor, ±24 dB.
+keywords: [gain, pre]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterPostGain
+kind: pluginParam
+param: 59
+title: Program: master post gain
+summary: Raises or lowers the master stage after its compressor, ±24 dB.
+keywords: [gain, post]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterAttack
+kind: pluginParam
+param: 60
+title: Program: master attack
+summary: How fast the master stage's compressor reacts.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterRelease
+kind: pluginParam
+param: 61
+title: Program: master release
+summary: How fast the master stage's compressor recovers.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterThreshold
+kind: pluginParam
+param: 62
+title: Program: master threshold
+summary: The level above which the master stage is compressed.
+keywords: [threshold, compression]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterRatio
+kind: pluginParam
+param: 63
+title: Program: master ratio
+summary: How strongly the master stage is compressed above the threshold; 30 limits.
+keywords: [ratio, compression]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterKnee
+kind: pluginParam
+param: 64
+title: Program: master knee
+summary: How gradually the master stage's compression starts.
+keywords: [knee]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterLowThreshold
+kind: pluginParam
+param: 65
+title: Program: master low threshold
+summary: The level below which the master stage's low ratio acts.
+keywords: [low threshold, upward]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterBelowRatio
+kind: pluginParam
+param: 66
+title: Program: master below ratio
+summary: Below the low threshold: under 1 lifts quiet parts, over 1 pushes them down.
+keywords: [upward compression, expansion]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterGate
+kind: pluginParam
+param: 67
+title: Program: master gate
+summary: Below this level the master stage is turned down steeply; at −90 dB it is off.
+keywords: [gate, expander]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterSaturation
+kind: pluginParam
+param: 68
+title: Program: master saturation
+summary: Where the master stage's soft saturation starts.
+keywords: [saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterCeiling
+kind: pluginParam
+param: 69
+title: Program: master ceiling
+summary: The highest level the master stage's saturation lets through.
+keywords: [ceiling, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterStereo
+kind: pluginParam
+param: 70
+title: Program: master stereo
+summary: How wide the master stage is: −100 % mono, +100 % twice as wide.
+keywords: [stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterRmsWindow
+kind: pluginParam
+param: 71
+title: Program: master RMS window
+summary: How long the master stage's detector averages over; 0 reacts to peaks.
+keywords: [rms, window, detector]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowRelease2
+kind: pluginParam
+param: 72
+title: Program: low release 2
+summary: How long the low band's gain takes to recover after the level release.
+keywords: [release, drawn curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowAttackCurve
+kind: pluginParam
+param: 73
+title: Program: low attack curve
+summary: How smooth the low band's attack is, from 1 to 8.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowReleaseCurve
+kind: pluginParam
+param: 74
+title: Program: low release curve
+summary: How smooth the low band's release is, from 1 to 8.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowDetector
+kind: pluginParam
+param: 75
+title: Program: low detector
+summary: Whether the low band reacts to peaks or to the average level.
+keywords: [detector, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowSaturationMode
+kind: pluginParam
+param: 76
+title: Program: low saturation mode
+summary: The low band's saturation shape: off, A or B.
+keywords: [saturation, shape]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowEngine
+kind: pluginParam
+param: 77
+title: Program: low engine
+summary: Whether the low band uses thresholds and ratios or a drawn curve.
+keywords: [engine, drawn curve, parametric]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowCurvePoints
+kind: pluginParam
+param: 78
+title: Program: low curve points
+summary: How many points the low band's drawn curve has.
+keywords: [curve, points]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowPoint{n}X
+kind: pluginParam
+param: 79
+title: Program: low point {n} x
+summary: Where point {n} of the low band's curve sits across (the input level).
+keywords: [curve, point, input]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Drag the point on the curve; double-click empty space to add one. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowPoint{n}Y
+kind: pluginParam
+param: 80
+title: Program: low point {n} y
+summary: Where point {n} of the low band's curve sits up (the output level).
+keywords: [curve, point, output]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programLowPoint{n}Tension
+kind: pluginParam
+param: 81
+title: Program: low point {n} tension
+summary: Bends the segment of the low band's curve that ends at point {n}.
+keywords: [curve, tension, bend]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Drag the handle in the middle of the segment. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidRelease2
+kind: pluginParam
+param: 103
+title: Program: mid release 2
+summary: How long the mid band's gain takes to recover after the level release.
+keywords: [release, drawn curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidAttackCurve
+kind: pluginParam
+param: 104
+title: Program: mid attack curve
+summary: How smooth the mid band's attack is, from 1 to 8.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidReleaseCurve
+kind: pluginParam
+param: 105
+title: Program: mid release curve
+summary: How smooth the mid band's release is, from 1 to 8.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidDetector
+kind: pluginParam
+param: 106
+title: Program: mid detector
+summary: Whether the mid band reacts to peaks or to the average level.
+keywords: [detector, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidSaturationMode
+kind: pluginParam
+param: 107
+title: Program: mid saturation mode
+summary: The mid band's saturation shape: off, A or B.
+keywords: [saturation, shape]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidEngine
+kind: pluginParam
+param: 108
+title: Program: mid engine
+summary: Whether the mid band uses thresholds and ratios or a drawn curve.
+keywords: [engine, drawn curve, parametric]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidCurvePoints
+kind: pluginParam
+param: 109
+title: Program: mid curve points
+summary: How many points the mid band's drawn curve has.
+keywords: [curve, points]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidPoint{n}X
+kind: pluginParam
+param: 110
+title: Program: mid point {n} x
+summary: Where point {n} of the mid band's curve sits across (the input level).
+keywords: [curve, point, input]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Drag the point on the curve; double-click empty space to add one. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidPoint{n}Y
+kind: pluginParam
+param: 111
+title: Program: mid point {n} y
+summary: Where point {n} of the mid band's curve sits up (the output level).
+keywords: [curve, point, output]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programMidPoint{n}Tension
+kind: pluginParam
+param: 112
+title: Program: mid point {n} tension
+summary: Bends the segment of the mid band's curve that ends at point {n}.
+keywords: [curve, tension, bend]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Drag the handle in the middle of the segment. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighRelease2
+kind: pluginParam
+param: 134
+title: Program: high release 2
+summary: How long the high band's gain takes to recover after the level release.
+keywords: [release, drawn curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighAttackCurve
+kind: pluginParam
+param: 135
+title: Program: high attack curve
+summary: How smooth the high band's attack is, from 1 to 8.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighReleaseCurve
+kind: pluginParam
+param: 136
+title: Program: high release curve
+summary: How smooth the high band's release is, from 1 to 8.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighDetector
+kind: pluginParam
+param: 137
+title: Program: high detector
+summary: Whether the high band reacts to peaks or to the average level.
+keywords: [detector, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighSaturationMode
+kind: pluginParam
+param: 138
+title: Program: high saturation mode
+summary: The high band's saturation shape: off, A or B.
+keywords: [saturation, shape]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighEngine
+kind: pluginParam
+param: 139
+title: Program: high engine
+summary: Whether the high band uses thresholds and ratios or a drawn curve.
+keywords: [engine, drawn curve, parametric]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighCurvePoints
+kind: pluginParam
+param: 140
+title: Program: high curve points
+summary: How many points the high band's drawn curve has.
+keywords: [curve, points]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighPoint{n}X
+kind: pluginParam
+param: 141
+title: Program: high point {n} x
+summary: Where point {n} of the high band's curve sits across (the input level).
+keywords: [curve, point, input]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Drag the point on the curve; double-click empty space to add one. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighPoint{n}Y
+kind: pluginParam
+param: 142
+title: Program: high point {n} y
+summary: Where point {n} of the high band's curve sits up (the output level).
+keywords: [curve, point, output]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programHighPoint{n}Tension
+kind: pluginParam
+param: 143
+title: Program: high point {n} tension
+summary: Bends the segment of the high band's curve that ends at point {n}.
+keywords: [curve, tension, bend]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Drag the handle in the middle of the segment. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterRelease2
+kind: pluginParam
+param: 165
+title: Program: master release 2
+summary: How long the master stage's gain takes to recover after the level release.
+keywords: [release, drawn curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterAttackCurve
+kind: pluginParam
+param: 166
+title: Program: master attack curve
+summary: How smooth the master stage's attack is, from 1 to 8.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterReleaseCurve
+kind: pluginParam
+param: 167
+title: Program: master release curve
+summary: How smooth the master stage's release is, from 1 to 8.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterDetector
+kind: pluginParam
+param: 168
+title: Program: master detector
+summary: Whether the master stage reacts to peaks or to the average level.
+keywords: [detector, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterSaturationMode
+kind: pluginParam
+param: 169
+title: Program: master saturation mode
+summary: The master stage's saturation shape: off, A or B.
+keywords: [saturation, shape]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterEngine
+kind: pluginParam
+param: 170
+title: Program: master engine
+summary: Whether the master stage uses thresholds and ratios or a drawn curve.
+keywords: [engine, drawn curve, parametric]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterCurvePoints
+kind: pluginParam
+param: 171
+title: Program: master curve points
+summary: How many points the master stage's drawn curve has.
+keywords: [curve, points]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterPoint{n}X
+kind: pluginParam
+param: 172
+title: Program: master point {n} x
+summary: Where point {n} of the master stage's curve sits across (the input level).
+keywords: [curve, point, input]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Drag the point on the curve; double-click empty space to add one. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterPoint{n}Y
+kind: pluginParam
+param: 173
+title: Program: master point {n} y
+summary: Where point {n} of the master stage's curve sits up (the output level).
+keywords: [curve, point, output]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/programMasterPoint{n}Tension
+kind: pluginParam
+param: 174
+title: Program: master point {n} tension
+summary: Bends the segment of the master stage's curve that ends at point {n}.
+keywords: [curve, tension, bend]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Imported program. Drag the handle in the middle of the segment. read only when the stage's engine is Drawn curve. The Reference engine reads the drawn points too.
+
+--- topic
+id: plugin[gl.enhance]/params/inputGain
+kind: pluginParam
+param: 196
+title: Input gain
+summary: How hard the signal is driven into the peak limiter, up to 24 dB.
+keywords: [input, gain, drive]
+tags: [plugins, effects]
+status: draft
+---
+Peak emphasis program only.
+
+--- topic
+id: plugin[gl.enhance]/params/emphasis
+kind: pluginParam
+param: 197
+title: Emphasis
+summary: How strongly peaks are emphasised before limiting.
+keywords: [emphasis, peaks]
+tags: [plugins, effects]
+status: draft
+---
+Peak emphasis program only.
+
+--- topic
+id: plugin[gl.enhance]/params/softClipping
+kind: pluginParam
+param: 198
+title: Soft clipping
+summary: Clips softly instead of hard at the ceiling.
+keywords: [soft clip, clipping]
+tags: [plugins, effects]
+status: draft
+---
+Peak emphasis program only.
+
+--- topic
+id: plugin[gl.enhance]/params/levelMatching
+kind: pluginParam
+param: 199
+title: Level matching
+summary: Matches the output level to the input, to compare fairly.
+keywords: [level, match]
+tags: [plugins, effects]
+status: draft
+---
+Peak emphasis program only.
+
+--- topic
+id: plugin[gl.enhance]/params/outputGain
+kind: pluginParam
+param: 200
+title: Output gain
+summary: The output level of the peak program.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+Peak emphasis program only.
+
+--- topic
+id: plugin[gl.enhance]/params/bypass
+kind: pluginParam
+param: 201
+title: Bypass
+summary: Bypasses the peak program, with a short fade.
+keywords: [bypass]
+tags: [plugins, effects]
+status: draft
+---
+Peak emphasis program only.
+
+--- topic
+id: plugin[gl.enhance]/params/engine
+kind: pluginParam
+param: 202
+title: Engine
+summary: Kept for imported projects; it does not change the sound.
+keywords: [engine, legacy]
+tags: [plugins, effects]
+status: draft
+---
+The Reference program picks the engine.
+
+--- topic
+id: plugin[gl.enhance]/params/lowMidSplitRef
+kind: pluginParam
+param: 203
+title: Low / mid split (reference)
+summary: Where the low band ends and the mid band begins.
+keywords: [crossover, split]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowSlopeRef
+kind: pluginParam
+param: 204
+title: Low slope (reference)
+summary: How steep the low/mid crossover is: 12 or 24 dB per octave.
+keywords: [crossover, slope]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midHighSplitRef
+kind: pluginParam
+param: 205
+title: Mid / high split (reference)
+summary: Where the mid band ends and the high band begins.
+keywords: [crossover, split]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highSlopeRef
+kind: pluginParam
+param: 206
+title: High slope (reference)
+summary: How steep the mid/high crossover is: 12 or 24 dB per octave.
+keywords: [crossover, slope]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/bandLookAheadRef
+kind: pluginParam
+param: 207
+title: Band look-ahead (reference)
+summary: How far the bands look ahead; used while a band compresses.
+keywords: [look ahead, latency]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/bandMixRef
+kind: pluginParam
+param: 208
+title: Band mix (reference)
+summary: Blends the dry signal with the band section, before the master stage.
+keywords: [mix, bands]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowCutRef
+kind: pluginParam
+param: 209
+title: Low cut (reference)
+summary: Removes rumble below this frequency; on by default at about 20 Hz.
+keywords: [low cut, high pass]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowModeRef
+kind: pluginParam
+param: 210
+title: Low mode (reference)
+summary: Whether the low band compresses, passes uncompressed, is muted, or is off.
+keywords: [mode, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPreGainRef
+kind: pluginParam
+param: 211
+title: Low pre gain (reference)
+summary: Raises or lowers the low band before its compressor.
+keywords: [gain, pre]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPostGainRef
+kind: pluginParam
+param: 212
+title: Low post gain (reference)
+summary: Raises or lowers the low band after its compressor.
+keywords: [gain, post]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowSeparationRef
+kind: pluginParam
+param: 213
+title: Low separation (reference)
+summary: Narrows the low band towards mono (positive) or widens it (negative).
+keywords: [stereo, separation, width]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowSaturationRef
+kind: pluginParam
+param: 214
+title: Low saturation (reference)
+summary: The low band's saturation: 0 off; negative and positive pick two shapes.
+keywords: [saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowCeilingRef
+kind: pluginParam
+param: 215
+title: Low ceiling (reference)
+summary: The highest level the low band's saturation lets through.
+keywords: [ceiling]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowAttackRef
+kind: pluginParam
+param: 216
+title: Low attack (reference)
+summary: How fast the low band reacts; 0 matches the look-ahead.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowRelease2Ref
+kind: pluginParam
+param: 217
+title: Low release 2 (reference)
+summary: How long the low band's gain takes to recover; 0 matches the attack.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowAttackCurveRef
+kind: pluginParam
+param: 218
+title: Low attack curve (reference)
+summary: How smooth the low band's attack is, from 1 to 8.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowReleaseRef
+kind: pluginParam
+param: 219
+title: Low release (reference)
+summary: How fast the low band's level release is.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowReleaseCurveRef
+kind: pluginParam
+param: 220
+title: Low release curve (reference)
+summary: How smooth the low band's release is, from 1 to 8.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowWindowRef
+kind: pluginParam
+param: 221
+title: Low window (reference)
+summary: How long the low band's detector looks at the level.
+keywords: [window, detector]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowDetectorRef
+kind: pluginParam
+param: 222
+title: Low detector (reference)
+summary: Whether the low band reacts to peaks or to the average level.
+keywords: [detector, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midModeRef
+kind: pluginParam
+param: 223
+title: Mid mode (reference)
+summary: Whether the mid band compresses, passes uncompressed, is muted, or is off.
+keywords: [mode, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPreGainRef
+kind: pluginParam
+param: 224
+title: Mid pre gain (reference)
+summary: Raises or lowers the mid band before its compressor.
+keywords: [gain, pre]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPostGainRef
+kind: pluginParam
+param: 225
+title: Mid post gain (reference)
+summary: Raises or lowers the mid band after its compressor.
+keywords: [gain, post]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midSeparationRef
+kind: pluginParam
+param: 226
+title: Mid separation (reference)
+summary: Narrows the mid band towards mono (positive) or widens it (negative).
+keywords: [stereo, separation, width]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midSaturationRef
+kind: pluginParam
+param: 227
+title: Mid saturation (reference)
+summary: The mid band's saturation: 0 off; negative and positive pick two shapes.
+keywords: [saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midCeilingRef
+kind: pluginParam
+param: 228
+title: Mid ceiling (reference)
+summary: The highest level the mid band's saturation lets through.
+keywords: [ceiling]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midAttackRef
+kind: pluginParam
+param: 229
+title: Mid attack (reference)
+summary: How fast the mid band reacts; 0 matches the look-ahead.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midRelease2Ref
+kind: pluginParam
+param: 230
+title: Mid release 2 (reference)
+summary: How long the mid band's gain takes to recover; 0 matches the attack.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midAttackCurveRef
+kind: pluginParam
+param: 231
+title: Mid attack curve (reference)
+summary: How smooth the mid band's attack is, from 1 to 8.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midReleaseRef
+kind: pluginParam
+param: 232
+title: Mid release (reference)
+summary: How fast the mid band's level release is.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midReleaseCurveRef
+kind: pluginParam
+param: 233
+title: Mid release curve (reference)
+summary: How smooth the mid band's release is, from 1 to 8.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midWindowRef
+kind: pluginParam
+param: 234
+title: Mid window (reference)
+summary: How long the mid band's detector looks at the level.
+keywords: [window, detector]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midDetectorRef
+kind: pluginParam
+param: 235
+title: Mid detector (reference)
+summary: Whether the mid band reacts to peaks or to the average level.
+keywords: [detector, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highModeRef
+kind: pluginParam
+param: 236
+title: High mode (reference)
+summary: Whether the high band compresses, passes uncompressed, is muted, or is off.
+keywords: [mode, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPreGainRef
+kind: pluginParam
+param: 237
+title: High pre gain (reference)
+summary: Raises or lowers the high band before its compressor.
+keywords: [gain, pre]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPostGainRef
+kind: pluginParam
+param: 238
+title: High post gain (reference)
+summary: Raises or lowers the high band after its compressor.
+keywords: [gain, post]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highSeparationRef
+kind: pluginParam
+param: 239
+title: High separation (reference)
+summary: Narrows the high band towards mono (positive) or widens it (negative).
+keywords: [stereo, separation, width]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highSaturationRef
+kind: pluginParam
+param: 240
+title: High saturation (reference)
+summary: The high band's saturation: 0 off; negative and positive pick two shapes.
+keywords: [saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highCeilingRef
+kind: pluginParam
+param: 241
+title: High ceiling (reference)
+summary: The highest level the high band's saturation lets through.
+keywords: [ceiling]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highAttackRef
+kind: pluginParam
+param: 242
+title: High attack (reference)
+summary: How fast the high band reacts; 0 matches the look-ahead.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highRelease2Ref
+kind: pluginParam
+param: 243
+title: High release 2 (reference)
+summary: How long the high band's gain takes to recover; 0 matches the attack.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highAttackCurveRef
+kind: pluginParam
+param: 244
+title: High attack curve (reference)
+summary: How smooth the high band's attack is, from 1 to 8.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highReleaseRef
+kind: pluginParam
+param: 245
+title: High release (reference)
+summary: How fast the high band's level release is.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highReleaseCurveRef
+kind: pluginParam
+param: 246
+title: High release curve (reference)
+summary: How smooth the high band's release is, from 1 to 8.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highWindowRef
+kind: pluginParam
+param: 247
+title: High window (reference)
+summary: How long the high band's detector looks at the level.
+keywords: [window, detector]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highDetectorRef
+kind: pluginParam
+param: 248
+title: High detector (reference)
+summary: Whether the high band reacts to peaks or to the average level.
+keywords: [detector, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterModeRef
+kind: pluginParam
+param: 249
+title: Master mode (reference)
+summary: Whether the master stage compresses, passes uncompressed, is muted, or is off.
+keywords: [mode, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPreGainRef
+kind: pluginParam
+param: 250
+title: Master pre gain (reference)
+summary: Raises or lowers the master stage before its compressor.
+keywords: [gain, pre]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPostGainRef
+kind: pluginParam
+param: 251
+title: Master post gain (reference)
+summary: Raises or lowers the master stage after its compressor.
+keywords: [gain, post]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterSeparationRef
+kind: pluginParam
+param: 252
+title: Master separation (reference)
+summary: Narrows the master stage towards mono (positive) or widens it (negative).
+keywords: [stereo, separation, width]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterSaturationRef
+kind: pluginParam
+param: 253
+title: Master saturation (reference)
+summary: The master stage's saturation: 0 off; negative and positive pick two shapes.
+keywords: [saturation]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterCeilingRef
+kind: pluginParam
+param: 254
+title: Master ceiling (reference)
+summary: The highest level the master stage's saturation lets through.
+keywords: [ceiling]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterAttackRef
+kind: pluginParam
+param: 255
+title: Master attack (reference)
+summary: How fast the master stage reacts; 0 matches the look-ahead.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterRelease2Ref
+kind: pluginParam
+param: 256
+title: Master release 2 (reference)
+summary: How long the master stage's gain takes to recover; 0 matches the attack.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterAttackCurveRef
+kind: pluginParam
+param: 257
+title: Master attack curve (reference)
+summary: How smooth the master stage's attack is, from 1 to 8.
+keywords: [attack, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterReleaseRef
+kind: pluginParam
+param: 258
+title: Master release (reference)
+summary: How fast the master stage's level release is.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterReleaseCurveRef
+kind: pluginParam
+param: 259
+title: Master release curve (reference)
+summary: How smooth the master stage's release is, from 1 to 8.
+keywords: [release, curve]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterWindowRef
+kind: pluginParam
+param: 260
+title: Master window (reference)
+summary: How long the master stage's detector looks at the level.
+keywords: [window, detector]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterDetectorRef
+kind: pluginParam
+param: 261
+title: Master detector (reference)
+summary: Whether the master stage reacts to peaks or to the average level.
+keywords: [detector, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/soloRef
+kind: pluginParam
+param: 262
+title: Solo (reference)
+summary: Plays only the selected band; the master stage does not compress.
+keywords: [solo, band]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/selectedBandRef
+kind: pluginParam
+param: 263
+title: Selected band (reference)
+summary: The band the editor shows; Solo plays this band.
+keywords: [band, selected]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midOnWholeInputRef
+kind: pluginParam
+param: 264
+title: Mid on whole input (reference)
+summary: Runs the mid band on the whole input; the low and high bands are muted.
+keywords: [mid, whole input]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/noCeilingSafetyRef
+kind: pluginParam
+param: 265
+title: No ceiling safety (reference)
+summary: Lets the curve reach the ceiling exactly, without the small safety margin.
+keywords: [ceiling, safety]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/linearPhaseSplitLegacyRef
+kind: pluginParam
+param: 266
+title: Linear-phase split (older) (reference)
+summary: Splits the bands with an older linear-phase filter.
+keywords: [linear phase, split]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/linearPhaseSplitRef
+kind: pluginParam
+param: 267
+title: Linear-phase split (reference)
+summary: Splits the bands without phase shift, at the cost of latency.
+keywords: [linear phase, split]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPointTypeRef
+kind: pluginParam
+param: 268
+title: Low point type (reference)
+summary: The shape of a segment of the low band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPointTypeRef[#param:269]
+kind: pluginParam
+param: 269
+title: Low point type (reference)
+summary: The shape of a segment of the low band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPointTypeRef[#param:270]
+kind: pluginParam
+param: 270
+title: Low point type (reference)
+summary: The shape of a segment of the low band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPointTypeRef[#param:271]
+kind: pluginParam
+param: 271
+title: Low point type (reference)
+summary: The shape of a segment of the low band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPointTypeRef[#param:272]
+kind: pluginParam
+param: 272
+title: Low point type (reference)
+summary: The shape of a segment of the low band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPointTypeRef[#param:273]
+kind: pluginParam
+param: 273
+title: Low point type (reference)
+summary: The shape of a segment of the low band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPointTypeRef[#param:274]
+kind: pluginParam
+param: 274
+title: Low point type (reference)
+summary: The shape of a segment of the low band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/lowPointTypeRef[#param:275]
+kind: pluginParam
+param: 275
+title: Low point type (reference)
+summary: The shape of a segment of the low band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPointTypeRef
+kind: pluginParam
+param: 276
+title: Mid point type (reference)
+summary: The shape of a segment of the mid band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPointTypeRef[#param:277]
+kind: pluginParam
+param: 277
+title: Mid point type (reference)
+summary: The shape of a segment of the mid band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPointTypeRef[#param:278]
+kind: pluginParam
+param: 278
+title: Mid point type (reference)
+summary: The shape of a segment of the mid band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPointTypeRef[#param:279]
+kind: pluginParam
+param: 279
+title: Mid point type (reference)
+summary: The shape of a segment of the mid band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPointTypeRef[#param:280]
+kind: pluginParam
+param: 280
+title: Mid point type (reference)
+summary: The shape of a segment of the mid band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPointTypeRef[#param:281]
+kind: pluginParam
+param: 281
+title: Mid point type (reference)
+summary: The shape of a segment of the mid band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPointTypeRef[#param:282]
+kind: pluginParam
+param: 282
+title: Mid point type (reference)
+summary: The shape of a segment of the mid band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/midPointTypeRef[#param:283]
+kind: pluginParam
+param: 283
+title: Mid point type (reference)
+summary: The shape of a segment of the mid band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPointTypeRef
+kind: pluginParam
+param: 284
+title: High point type (reference)
+summary: The shape of a segment of the high band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPointTypeRef[#param:285]
+kind: pluginParam
+param: 285
+title: High point type (reference)
+summary: The shape of a segment of the high band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPointTypeRef[#param:286]
+kind: pluginParam
+param: 286
+title: High point type (reference)
+summary: The shape of a segment of the high band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPointTypeRef[#param:287]
+kind: pluginParam
+param: 287
+title: High point type (reference)
+summary: The shape of a segment of the high band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPointTypeRef[#param:288]
+kind: pluginParam
+param: 288
+title: High point type (reference)
+summary: The shape of a segment of the high band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPointTypeRef[#param:289]
+kind: pluginParam
+param: 289
+title: High point type (reference)
+summary: The shape of a segment of the high band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPointTypeRef[#param:290]
+kind: pluginParam
+param: 290
+title: High point type (reference)
+summary: The shape of a segment of the high band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/highPointTypeRef[#param:291]
+kind: pluginParam
+param: 291
+title: High point type (reference)
+summary: The shape of a segment of the high band's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPointTypeRef
+kind: pluginParam
+param: 292
+title: Master point type (reference)
+summary: The shape of a segment of the master stage's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPointTypeRef[#param:293]
+kind: pluginParam
+param: 293
+title: Master point type (reference)
+summary: The shape of a segment of the master stage's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPointTypeRef[#param:294]
+kind: pluginParam
+param: 294
+title: Master point type (reference)
+summary: The shape of a segment of the master stage's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPointTypeRef[#param:295]
+kind: pluginParam
+param: 295
+title: Master point type (reference)
+summary: The shape of a segment of the master stage's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPointTypeRef[#param:296]
+kind: pluginParam
+param: 296
+title: Master point type (reference)
+summary: The shape of a segment of the master stage's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPointTypeRef[#param:297]
+kind: pluginParam
+param: 297
+title: Master point type (reference)
+summary: The shape of a segment of the master stage's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPointTypeRef[#param:298]
+kind: pluginParam
+param: 298
+title: Master point type (reference)
+summary: The shape of a segment of the master stage's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/masterPointTypeRef[#param:299]
+kind: pluginParam
+param: 299
+title: Master point type (reference)
+summary: The shape of a segment of the master stage's curve: single, double, hold, stairs, wave…
+keywords: [curve, shape, segment]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/linearPhaseQualityRef
+kind: pluginParam
+param: 300
+title: Linear-phase quality (reference)
+summary: How accurate the linear-phase split is; higher uses more CPU and latency.
+keywords: [linear phase, quality]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/linearPhaseChangeSpeedRef
+kind: pluginParam
+param: 301
+title: Linear-phase change speed (reference)
+summary: How fast the linear-phase split follows a crossover change.
+keywords: [linear phase, change]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/oversamplingRef
+kind: pluginParam
+param: 302
+title: Oversampling (reference)
+summary: Oversamples the band section, for cleaner saturation.
+keywords: [oversampling]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.
+
+--- topic
+id: plugin[gl.enhance]/params/engineRevisionRef
+kind: pluginParam
+param: 303
+title: Engine revision (reference)
+summary: Older laws or current: older projects keep the sound they were saved with.
+keywords: [revision, legacy]
+tags: [plugins, effects]
+status: draft
+---
+Used by the Reference program.

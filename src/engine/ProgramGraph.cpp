@@ -49,9 +49,10 @@ void ProgramBuilder::compileGraph(Program& prog) {
   // --- latencies ---
   std::vector<int> chanLat(C, 0);
   for (size_t c = 0; c < C; ++c) {
-    const ProgChannel& ch = prog.channels[c];
+    ProgChannel& ch = prog.channels[c];
     if (!ch.rt || !ch.rt->gen) continue;
     chanLat[c] = clampLatency(ch.rt->gen->latencyFor(ch.plugin, sampleRate_));
+    ch.latency = chanLat[c];  // K-471 P2
     if (isHostedType(ch.plugin.type)) liveLatency_.push_back({nullptr, ch.rt, chanLat[c]});
   }
   for (auto& m : prog.mixer) {
@@ -313,6 +314,38 @@ void ProgramBuilder::compileGraph(Program& prog) {
     g.deps[static_cast<size_t>(task)] = static_cast<int>(preds.size());
     for (int t : preds) g.dependents[static_cast<size_t>(t)].push_back(task);
     g.serial.push_back(task);
+  }
+  // K-474 I-5: critical path first. Each task's longest weighted path to the output (g.serial is a
+  // topological order, so walking it backwards sees every dependent first); the ready queue starts
+  // with the heaviest such paths and, when a task unblocks several, queues the heavier first. Ties
+  // keep the serial order, so the same Program always hands out the same order.
+  {
+    double floorW = 0;
+    for (const auto& kv : taskWeights_)
+      if (kv.second > 0 && (floorW == 0 || kv.second < floorW)) floorW = kv.second;
+    auto weightOf = [&](int t) {
+      if (taskWeights_.empty()) return 1.0;
+      const ObjectId id = t < static_cast<int>(C) ? prog.channels[static_cast<size_t>(t)].id : prog.mixer[static_cast<size_t>(t) - C].id;
+      const auto it = taskWeights_.find(id);
+      return it != taskWeights_.end() && it->second > 0 ? it->second : (floorW > 0 ? floorW : 1.0);
+    };
+    g.priority.assign(static_cast<size_t>(g.tasks), 0.0);
+    std::vector<int> rank(static_cast<size_t>(g.tasks), 0);
+    for (size_t k = 0; k < g.serial.size(); ++k) rank[static_cast<size_t>(g.serial[k])] = static_cast<int>(k);
+    for (auto it = g.serial.rbegin(); it != g.serial.rend(); ++it) {
+      double down = 0;
+      for (int d : g.dependents[static_cast<size_t>(*it)]) down = std::max(down, g.priority[static_cast<size_t>(d)]);
+      g.priority[static_cast<size_t>(*it)] = weightOf(*it) + down;
+    }
+    auto heavierFirst = [&](int a, int b) {
+      const double pa = g.priority[static_cast<size_t>(a)], pb = g.priority[static_cast<size_t>(b)];
+      return pa != pb ? pa > pb : rank[static_cast<size_t>(a)] < rank[static_cast<size_t>(b)];
+    };
+    for (auto& ds : g.dependents) std::sort(ds.begin(), ds.end(), heavierFirst);
+    g.seedOrder.clear();
+    for (int t : g.serial)
+      if (g.deps[static_cast<size_t>(t)] == 0) g.seedOrder.push_back(t);
+    std::sort(g.seedOrder.begin(), g.seedOrder.end(), heavierFirst);
   }
   g.active = static_cast<int>(g.serial.size());
   g.pending.reset(new std::atomic<int>[static_cast<size_t>(std::max(1, g.tasks))]);

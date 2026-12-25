@@ -70,7 +70,7 @@ inline void combo(App& a, const PluginTarget& t, int param, float width) {
   ImGui::PushID(param);
   ImGui::SetNextItemWidth(width);
   std::string preview = cur >= 0 && cur < static_cast<int>(d->choices.size()) ? d->choices[static_cast<size_t>(cur)] : "";
-  if (ImGui::BeginCombo("##c", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+  if (gl::ui::FitBeginCombo("##c", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
     for (size_t i = 0; i < d->choices.size(); ++i)
       if (ImGui::Selectable(d->choices[i].c_str(), static_cast<int>(i) == cur)) a.doc.setParam(pid, static_cast<double>(i), false);
     ImGui::EndCombo();

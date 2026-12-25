@@ -1,0 +1,45 @@
+# Gridline - Plasma's on/off chips show their whole word beside the [Off | On] pair (coordinator, b15): the Phrases
+# panel's "Playing" chip and the Arpeggiator's (named "On" until K-575) were sized for the word alone after the pair moved into
+# the chip, and drew "Pl" and "On..." cut by the chip's own clip. In the real app (hidden, isolated config and
+# HOME, SDL's dummy audio), the dev toggle draw-log notes, for every chip drawn on one frame, whether its word fits
+# (fit plasma::chip "<label>" ok|cut); on the phrases and arpeggiator views each named chip must be drawn and fit.
+#   cmake -DAPP=<gridline-app> -DSONG=<song> -DOUT=<dir> -P plasma_chip_fit_app.cmake
+cmake_minimum_required(VERSION 3.18)
+file(REMOVE_RECURSE "${OUT}")
+set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
+set(ENV{GRIDLINE_HIDE_PLUGINS} "all")
+set(fails 0)
+foreach(pair "phrases:Playing" "arp:Playing")
+  string(REPLACE ":" ";" pair "${pair}")
+  list(GET pair 0 view)
+  list(GET pair 1 word)
+  foreach(scale 1 2)
+    set(dir "${OUT}/${view}_${scale}x")
+    file(MAKE_DIRECTORY "${dir}/cfg/gridline" "${dir}/cfg/home")
+    set(ENV{GRIDLINE_CONFIG_HOME} "${dir}/cfg")
+    set(ENV{HOME} "${dir}/cfg/home")
+    set(ENV{GL_PLASMA_VIEW} "${view}")
+    file(WRITE "${dir}/keys.txt" "40 togglelog gl.plasma\n44 quit discard\n")
+    math(EXPR w "1440 * ${scale}")
+    math(EXPR h "900 * ${scale}")
+    execute_process(COMMAND "${APP}" "${SONG}" --hidden --no-ui-sounds --no-update-check --fixed-dt 16 --size ${w}x${h} --ui-scale ${scale}
+                            --frames 70 --plugin gl.plasma --dev-input "${dir}/keys.txt"
+                    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 300)
+    file(WRITE "${dir}/app.log" "${out}\n${err}")
+    if(NOT rc EQUAL 0)
+      message(FATAL_ERROR "gridline-app failed on ${view} (${scale}x, ${rc}): ${err}")
+    endif()
+    string(FIND "${out}" "fit plasma::chip \"${word}\" ok" okAt)
+    string(FIND "${out}" "fit plasma::chip \"${word}\" cut" cutAt)
+    if(okAt LESS 0 OR NOT cutAt LESS 0)
+      message(STATUS "FAIL - ${view} ${scale}x: the \"${word}\" chip's word does not fit beside its pair (ok ${okAt}, cut ${cutAt})")
+      math(EXPR fails "${fails} + 1")
+    else()
+      message(STATUS "ok - ${view} ${scale}x: \"${word}\" fits beside its [Off | On] pair")
+    endif()
+  endforeach()
+endforeach()
+if(fails GREATER 0)
+  message(FATAL_ERROR "FAIL: ${fails} Plasma chip(s) cut")
+endif()

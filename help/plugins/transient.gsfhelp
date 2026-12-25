@@ -1,0 +1,123 @@
+--- topic
+id: plugin[gl.transient]
+kind: window
+title: Transient Shaper
+summary: Boosts or softens the attack and tail of each hit.
+keywords: [transient, attack, punch, dynamics]
+tags: [plugins, effects]
+status: draft
+---
+The attack and release each have a sharp, medium or slow shape. A split frequency leaves the lows untouched, and drive adds soft clipping.
+
+--- topic
+id: plugin[gl.transient]/params/attack
+kind: pluginParam
+param: 0
+title: Attack
+summary: Boosts or softens the start of each hit.
+keywords: [attack, transient, punch]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.transient]/params/release
+kind: pluginParam
+param: 1
+title: Release
+summary: Boosts or shortens the tail after each hit.
+keywords: [release, sustain, tail]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.transient]/params/gain
+kind: pluginParam
+param: 2
+title: Gain
+summary: Boosts or cuts the shaped sound by up to 18 dB.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+At mix 0 or with the effect off it does nothing.
+
+--- topic
+id: plugin[gl.transient]/params/attackShape
+kind: pluginParam
+param: 3
+title: Attack shape
+summary: How quickly the attack reacts: sharp, medium or slow.
+keywords: [attack, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.transient]/params/releaseShape
+kind: pluginParam
+param: 4
+title: Release shape
+summary: How quickly the release reacts: sharp, medium or slow.
+keywords: [release, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.transient]/params/splitFrequency
+kind: pluginParam
+param: 5
+title: Split frequency
+summary: Below this the sound passes untouched; above it is shaped.
+keywords: [split, frequency, crossover]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.transient]/params/splitBalance
+kind: pluginParam
+param: 6
+title: Split balance
+summary: Turns down the lows or the highs.
+keywords: [split, balance]
+tags: [plugins, effects]
+status: draft
+---
+At −100% the highs are gone; at +100% the lows are.
+
+--- topic
+id: plugin[gl.transient]/params/drive
+kind: pluginParam
+param: 7
+title: Drive
+summary: Drives the shaped sound into soft clipping.
+keywords: [drive, clip]
+tags: [plugins, effects]
+status: draft
+---
+Loud hits come out quieter as it rises.
+
+--- topic
+id: plugin[gl.transient]/params/mix
+kind: pluginParam
+param: 8
+title: Mix
+summary: How much of the shaped sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.transient]/params/effect
+kind: pluginParam
+param: 9
+title: Effect
+summary: Turns the shaping on; off, the sound passes unchanged.
+keywords: [effect, bypass]
+tags: [plugins, effects]
+status: draft
+---

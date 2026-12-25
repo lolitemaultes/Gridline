@@ -1,0 +1,101 @@
+--- topic
+id: cmd:pattern.clone
+kind: command
+title: Clone pattern
+summary: Makes a copy of the current pattern right after it and selects the copy.
+keywords: [pattern, clone, copy]
+tags: [patterns]
+status: draft
+---
+
+--- topic
+id: cmd:pattern.delete
+kind: command
+title: Delete pattern
+summary: Deletes the current pattern and its playlist clips; the only pattern stays.
+keywords: [pattern, delete]
+tags: [patterns]
+status: draft
+---
+Undo brings them back.
+
+--- topic
+id: cmd:pattern.findFirstEmpty
+kind: command
+title: Find first empty pattern
+summary: Selects the first empty pattern, or makes a new one, and asks for its name.
+keywords: [pattern, empty]
+tags: [patterns]
+status: draft
+---
+
+--- topic
+id: cmd:pattern.findNextEmpty
+kind: command
+title: Find next empty pattern
+summary: Selects the next empty pattern after the current one, or makes a new one.
+keywords: [pattern, empty]
+tags: [patterns]
+status: draft
+---
+
+--- topic
+id: cmd:pattern.insert
+kind: command
+title: Insert pattern
+summary: Inserts a new empty pattern before the current one and selects it.
+keywords: [pattern, insert]
+tags: [patterns]
+status: draft
+---
+
+--- topic
+id: cmd:pattern.moveDown
+kind: command
+title: Move pattern down
+summary: Moves the current pattern one place down the pattern list.
+keywords: [pattern, move]
+tags: [patterns]
+status: draft
+---
+
+--- topic
+id: cmd:pattern.moveUp
+kind: command
+title: Move pattern up
+summary: Moves the current pattern one place up the pattern list.
+keywords: [pattern, move]
+tags: [patterns]
+status: draft
+---
+
+--- topic
+id: cmd:pattern.new
+kind: command
+title: New pattern
+summary: Creates a new pattern of one bar and selects it.
+keywords: [pattern, new]
+tags: [patterns]
+status: draft
+---
+In the Tracker it is as long as the current pattern.
+
+--- topic
+id: cmd:pattern.next
+kind: command
+title: Next pattern
+summary: Selects the next pattern in the list.
+keywords: [pattern, next]
+tags: [patterns]
+status: draft
+---
+
+--- topic
+id: cmd:pattern.previous
+kind: command
+title: Previous pattern
+summary: Selects the previous pattern in the list.
+keywords: [pattern, previous]
+tags: [patterns]
+status: draft
+---

@@ -1,5 +1,6 @@
 // Gridline - tracker modules (K-76): instrument text. See TrackerData.h.
 #include "TrackerData.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -27,7 +28,7 @@ long num(std::istringstream& in, long lo, long hi, long def) {
   char* end = nullptr;
   const long v = std::strtol(w.c_str(), &end, 10);
   if (end == w.c_str()) return def;
-  return std::clamp(v, lo, hi);
+  return gl::clampSafe(v, lo, hi);
 }
 
 void readEnv(std::istringstream& in, Envelope& e) {

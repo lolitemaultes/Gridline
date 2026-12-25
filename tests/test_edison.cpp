@@ -101,7 +101,7 @@ int main() {
   {
     const PluginInfo* info = findPlugin(kType);
     expect(info && info->kind == PluginKind::Effect && info->params.size() == static_cast<size_t>(EdCount), "gl.edison is an effect with its parameters");
-    expect(info && info->presets.size() >= 2 && info->presets.size() <= 6, "2-6 factory presets");
+    expect(info && info->presets.size() == 10, "10 factory presets (K-481 batch 18)");
     expect(info && info->editorWidth >= 900, "wide editor");
     auto fx = createEffect(kType);
     expect(fx && dynamic_cast<EdisonFx*>(fx.get()), "runtime is EdisonFx");

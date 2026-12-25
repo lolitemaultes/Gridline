@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include "Types.h"
+#include "ClampSafe.h"
 
 namespace gl::vib {
 
@@ -34,8 +35,8 @@ inline void clamp(NoteVibrato& v) {
   auto fin = [](float x, float def) { return std::isfinite(x) ? x : def; };
   v.depth = std::clamp(fin(v.depth, 0), 0.0f, kMaxDepth);
   const float lo = v.sync ? kMinRateBeats : kMinRateHz, hi = v.sync ? kMaxRateBeats : kMaxRateHz;
-  v.rate = std::clamp(fin(v.rate, v.sync ? 0.25f : d.rate), lo, hi);
-  v.rateEnd = fin(v.rateEnd, 0) <= 0 ? 0.0f : std::clamp(v.rateEnd, lo, hi);
+  v.rate = gl::clampSafe(fin(v.rate, v.sync ? 0.25f : d.rate), lo, hi);
+  v.rateEnd = fin(v.rateEnd, 0) <= 0 ? 0.0f : gl::clampSafe(v.rateEnd, lo, hi);
   v.delay = std::clamp(fin(v.delay, 0), 0.0f, 0.95f);
   v.fadeIn = std::clamp(fin(v.fadeIn, d.fadeIn), 0.0f, 1.0f);
   v.fadeOut = std::clamp(fin(v.fadeOut, 0), 0.0f, 1.0f);

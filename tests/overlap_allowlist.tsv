@@ -1,0 +1,2 @@
+# K-539 overlap crawl exceptions: type <TAB> rule (overlap | clip | covered | *) <TAB> text (substring, * any) <TAB> why
+# Only true content (a picture, a waveform's own lettering) with a reason. A line without a reason is refused.

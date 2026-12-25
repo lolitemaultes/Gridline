@@ -49,7 +49,7 @@ void controllerItems(App& a, ParamId pid, const ModLink* cur) {
 //   <source> settings (amount) >     one per source moving it now
 //   Remove all modulation
 //   ---
-//   Open the LFO board        Alt+F9
+//   Open the Modulation board Alt+F9
 // A source kind with nothing for this control is left out (a macro knob's own set, a song parameter).
 void removeAllModulation(App& a, ParamId pid) {
   a.doc.beginGroup("remove all modulation");
@@ -70,13 +70,13 @@ bool drawLinkMenu(App& a, ParamId pid) {
   {
     // What it modulates, a quiet caption (fitted: a long parameter name never widens the menu).
     const ImVec4 dim = ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
-    std::string head = paramDisplayName(s, pid);
+    std::string head = paramShownName(s, pid);
     if (size_t at = head.rfind(" \xE2\x80\xBA "); at != std::string::npos) head = head.substr(at + 5);  // the control's own name
     ImGui::TextColored(dim, "%s", theme::fitText(head.c_str(), 240));
     ImGui::Separator();
   }
   if (board) {
-    for (LfoKind k : {LfoKind::Lfo, LfoKind::Chaos, LfoKind::Random}) {
+    for (LfoKind k : {LfoKind::Lfo, LfoKind::Chaos, LfoKind::Random, LfoKind::Envelope}) {  // (K-476 M2: Envelope)
       ImGui::PushID(static_cast<int>(k));
       // A source of this kind moving it: the submenu's name says so ("LFO" with a dot after it).
       const std::string lb = std::string(i18n::tr(lfoui::sourceMenuName(k))) + (lfoui::movedBy(a, pid, k) ? "  \xE2\x80\xA2" : "");

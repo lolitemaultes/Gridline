@@ -1049,6 +1049,7 @@ enum ImGuiItemStatusFlags_
     ImGuiItemStatusFlags_Checkable          = 1 << 22,  // Item is a checkable (e.g. CheckBox, MenuItem)
     ImGuiItemStatusFlags_Checked            = 1 << 23,  // Checked status
     ImGuiItemStatusFlags_Inputable          = 1 << 24,  // Item is a text-inputable (e.g. InputText, SliderXXX, DragXXX)
+    ImGuiItemStatusFlags_LabelNotShown      = 1 << 25,  // GRIDLINE PATCH (K-475): the item draws no text: its label is an id, not something read on screen
 #endif
 };
 
@@ -4409,17 +4410,26 @@ extern bool         GImGuiGridlineMenuRight;
 // Gridline (K-112b, checkpoint 28): while set, window title bars draw their text in this font (the
 // Tracks layout's bold titles; set per frame by the layout style).
 extern ImFont*      GImGuiGridlineTitleFont;
+// GRIDLINE PATCH (K-570 g): the last slider's track, without the value column at its right.
+extern ImRect       GImGuiGridlineSliderTrack;
+extern void         (*GImGuiGridlineSliderSeen)(const char* label, const ImRect& frame_bb, const ImRect& track_bb, float travel);  // K-570 g
 // Gridline (K-112b, checkpoint 38): while >= 0, a check box's corner radius (the Tracks layout's rounded
 // squares; its pill-round frames would make them circles). Set per frame by the layout style.
 extern float        GImGuiGridlineCheckRounding;
 // Gridline (smooth-radio): while >= 0, a selected radio button is filled with CheckboxSelectedBg and
 // carries a CheckMark dot this fraction of its radius (the Tracks layout's filled radios, as its ticked
 // boxes); < 0: ImGui's own (a CheckMark dot on the frame).
+extern ImU32        GImGuiGridlineButtonEdge, GImGuiGridlineButtonPlain;  // GRIDLINE PATCH (K-628), see ButtonEx
 extern float        GImGuiGridlineRadioDot;
+extern ImU32        GImGuiGridlineTabInk;         // K-544: the name of the shown tab of the focused bar (0 = ImGuiCol_Text)
 extern ImU32        GImGuiGridlineMenuHover;      // K-112B: menu row hover fill in the Tracks layout (0 = the style's)
 // Gridline (K-106): while set, BeginMenu() and MenuItem() show the label it returns (a layout's own
 // words for the same item; it returns its argument when nothing changes). Set per frame by the layout style.
 extern const char* (*GImGuiGridlineMenuLabel)(const char* label);
+extern void (*GImGuiGridlineMenuOpened)(const char* label);  // Gridline patch (K-482): a menu opened (BeginMenu returned true)
+extern void (*GImGuiGridlineMenuEnded)();                     // Gridline patch (K-482): its EndMenu
+extern void (*GImGuiGridlinePopupAsked)(ImGuiID id, const char* str_id);  // Gridline patch (K-678): BeginPopup was called, open or not (tests: two controls that share a popup)
+extern void (*GImGuiGridlinePopupBegun)(const char* str_id);  // Gridline patch (K-482): a popup opened by a string id is the current window
 extern bool         ImGuiGridlineHook_BeginMenu(const char* label, bool enabled);
 extern void         ImGuiGridlineHook_EndMenu();
 extern bool         ImGuiGridlineHook_MenuItem(const char* label, const char* shortcut, bool selected, bool enabled);

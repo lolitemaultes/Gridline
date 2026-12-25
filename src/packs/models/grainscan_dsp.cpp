@@ -13,6 +13,7 @@
 #include "../../engine/pitch/Kernel.h"
 #include "metal.h"
 #include "metal_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models::metal {
 
@@ -230,7 +231,7 @@ class GrainScanGen final : public Generator {
           if (!freeze) v.head += step * smp->sampleRate;
           if (v.head >= frames || v.head < 0) {
             if (loop) v.head = std::fmod(v.head + frames, frames);
-            else v.released = true, v.head = std::clamp(v.head, 0.0, frames - 1);
+            else v.released = true, v.head = gl::clampSafe(v.head, 0.0, frames - 1);
           }
         }
         v.untilNext -= 1;

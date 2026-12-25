@@ -27,10 +27,13 @@
 #include "fixtures/TestSong.h"
 #include "core/Document.h"
 #include "core/Mcp.h"
+#include "core/HeldFeatures.h"
+#include "core/McpInternal.h"
 #include "core/McpTransport.h"
 #include "core/PluginInfo.h"
 #include "core/Project.h"
 #include "core/ProjectScript.h"
+#include "core/VideoSoundFile.h"
 
 using namespace gl;
 using namespace gl::mcp;
@@ -258,7 +261,8 @@ void protocolTests() {
   for (const char* must : {"get_song", "list_channels", "list_patterns", "get_pattern", "get_playlist", "get_mixer", "get_parameters", "get_automation",
                            "get_markers", "list_plugin_catalog", "list_presets", "set_song", "add_channel", "edit_channel", "set_notes", "set_steps",
                            "add_clip", "add_automation", "add_plugin", "remove_plugin", "set_parameter", "add_marker", "run_script", "render_audio",
-                           "analyze_loudness", "export_project", "save_project", "get_job", "cancel_job"})
+                           "analyze_loudness", "export_project", "save_project", "get_job", "cancel_job", "track_receipt",
+                           "track_receipt_compare", "track_receipt_export"})
     expect(std::count(seen.begin(), seen.end(), std::string(must)) == 1, (std::string("tool ") + must).c_str());
 
   // Resources.
@@ -317,7 +321,7 @@ void toolTests() {
   Json mx = Fixture::data(f.call("get_mixer"));
   expect(mx.find("tracks") && mx.find("tracks")->array[0].num("mixer", -1) == 0, "get_mixer: master first");
   Json pc = Fixture::data(f.call("get_parameters", jobj({{"channel", jnum(1)}})));
-  expect(pc.find("params") && pc.find("params")->array.size() > 4 && pc.find("params")->array[0].text("param") == "volume", "get_parameters: channel");
+  expect(pc.find("params") && pc.find("params")->array.size() > 4 && pc.find("params")->array[0].text("param") == "channelVolume", "get_parameters: channel (its Kick has a Volume too)");
   Json ps = Fixture::data(f.call("get_parameters"));
   expect(ps.find("params") && ps.find("params")->array[0].text("param") == "tempo", "get_parameters: song");
   Json pq = Fixture::data(f.call("get_parameters", jobj({{"mixer", jnum(0)}, {"query", jstr("eq")}})));
@@ -355,6 +359,13 @@ void toolTests() {
   Json ap = f.edit("add_pattern", jobj({{"name", jstr("AI beat")}, {"bars", jnum(2)}}), "add_pattern");
   const int pat = static_cast<int>(ap.num("pattern"));
   expect(pat == static_cast<int>(s.patterns.size()) && s.patterns.back().bars == 2, "add_pattern: values");
+  // Without a name: the next free one, also when the count of patterns is a name in use.
+  {
+    f.edit("add_pattern", jobj({{"name", jstr("Pattern " + std::to_string(s.patterns.size() + 2))}}), "add_pattern: a name ahead of the count");
+    f.edit("add_pattern", jobj({}), "add_pattern without a name");
+    expect(s.patterns[s.patterns.size() - 2].name != s.patterns.back().name, "add_pattern: never repeats a name");
+    while (static_cast<int>(s.patterns.size()) > pat) f.env.doc.removePattern(s.patterns.back().id);
+  }
   f.edit("edit_pattern", jobj({{"pattern", jnum(pat)}, {"bars", jnum(4)}, {"name", jstr("AI beat 2")}}), "edit_pattern");
   expect(s.patterns.back().bars == 4 && s.patterns.back().name == "AI beat 2", "edit_pattern: values");
   // K-179: a pattern's own meter, and back to the song's.
@@ -484,6 +495,61 @@ void fileTests() {
     expect(std::string(hdr, 4) == "RIFF", "render_audio: RIFF header");
   }
   expect(f.doc.history().position() == 0, "render: no undo step");
+  {  // K-480 / K-483: a surround project renders for its speakers, for headphones, or folded down (the default)
+    const Json sp = jobj({{"path", jstr("renders/room.wav")}, {"maxSeconds", jnum(2)}, {"surround", jstr("speakers")}});
+    Json r = f.call("render_audio", jobj({{"path", jstr("renders/video.wav")}, {"video_sound", jbool(true)}}));
+    expect(Fixture::isError(r) && Fixture::text(r).find("no video") != std::string::npos && !fs::exists(f.dir / "renders" / "video.wav"), "render_audio: a video's sound without a video says so");
+    {  // K-94: a sound copy still being made is not a missing one: the reply says to try again
+      struct Making : video::SoundFiles {
+        bool busy = true;
+        video::SoundFile find(const std::string&, int) override { return {}; }
+        bool making(const std::string&, int) override { return busy; }
+      };
+      const auto files = std::make_shared<Making>();
+      video::setSoundFiles(files);
+      Fixture v("video");
+      Song s = v.doc.song();
+      VideoSource src;
+      src.name = "Film.mov", src.fingerprint = "film", src.rate = {24, 1, false}, src.frames = 48;
+      src.sounds = {{"", 2, 48000}};
+      s.video.sources = {src};
+      v.doc.reset(s);
+      const Json ask = jobj({{"path", jstr("video.wav")}, {"maxSeconds", jnum(2)}, {"video_sound", jbool(true)}});
+      Json w = v.call("render_audio", ask);
+      expect(Fixture::isError(w) && Fixture::text(w).find("still being prepared: try again") != std::string::npos && !fs::exists(v.dir / "video.wav"),
+             "render_audio: a video's sound still being prepared says to try again");
+      files->busy = false;
+      w = v.call("render_audio", ask);
+      expect(Fixture::isError(w) && Fixture::text(w).find("could not be read") != std::string::npos && Fixture::text(w).find("try again") == std::string::npos,
+             "render_audio: a video's sound nobody prepares could not be read");
+      video::setSoundFiles(nullptr);
+    }
+    r = f.call("render_audio", sp);
+    expect(Fixture::isError(r) && Fixture::text(r).find("no surround") != std::string::npos && !fs::exists(f.dir / "renders" / "room.wav"), "render_audio: speakers without surround says so");
+    Fixture g("surround");
+    const char* layouts[] = {"5.1", "7.1"};
+    for (int k = 0; k < 2; ++k) {
+      Json e = g.call("patch", jobj({{"path", jstr("song")}, {"set", jobj({{"surround", jobj({{"layout", jstr(layouts[k])}})}})}}));
+      expect(!Fixture::isError(e), "surround: patch sets the layout");
+      const std::string file = std::string("s") + (k ? "71" : "51") + ".wav";
+      r = g.call("render_audio", jobj({{"path", jstr(file)}, {"maxSeconds", jnum(2)}, {"surround", jstr("speakers")}}));
+      std::ifstream is(g.dir / file, std::ios::binary);
+      unsigned char h[24] = {};
+      is.read(reinterpret_cast<char*>(h), sizeof h);
+      expect(!Fixture::isError(r) && h[22] == (k ? 8 : 6) && h[20] == 0xFE && h[21] == 0xFF, (std::string("render_audio: every speaker's channel, ") + layouts[k]).c_str());
+      expect(Fixture::data(r).num("channels") == (k ? 8 : 6), "render_audio: the reply names the channels");
+    }
+    // A track straight behind is in the stereo file too (folded down), and the headphone file differs from it.
+    g.call("patch", jobj({{"path", jstr("mixer/1")}, {"set", jobj({{"az", jnum(180)}})}}));
+    Json fold = Fixture::data(g.call("render_audio", jobj({{"path", jstr("fold.wav")}, {"maxSeconds", jnum(2)}})));
+    Json ears = Fixture::data(g.call("render_audio", jobj({{"path", jstr("ears.wav")}, {"maxSeconds", jnum(2)}, {"surround", jstr("headphones")}})));
+    auto bytes = [&](const char* name) {
+      std::ifstream b(g.dir / name, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(b), {});
+    };
+    expect(fold.num("channels") == 2 && fold.num("lufs") > -60 && ears.num("channels") == 2 && ears.num("lufs") > -60 && bytes("fold.wav") != bytes("ears.wav"),
+           "render_audio: folded down and headphones, two channels each");
+  }
   for (auto [fmt, name] : std::vector<std::pair<std::string, std::string>>{{"midi", "song.mid"}, {"flp", "song.flp"}, {"flp_zip", "pack.zip"}}) {
     Json r = f.call("export_project", jobj({{"format", jstr(fmt)}, {"path", jstr("exports/" + name)}}));
     if (Fixture::isError(r)) std::printf("# %s: %s\n", fmt.c_str(), Fixture::text(r).c_str());
@@ -967,11 +1033,97 @@ void cliTests() {
   fs::remove_all(dir, ec);
 }
 
+// K-483: a parameter's name never silently means another parameter ("Mix" of an effect slot and of the effect in it).
+void paramNameTests() {
+  Fixture f("params");
+  const Song& s = f.doc.song();
+  const auto path = [](const std::string& p) { return jobj({{"paths", jarr({jstr(p)})}}); };
+  const auto one = [&](const Json& r) { const Json d = Fixture::data(r); return d.find("params") && !d.find("params")->array.empty() ? d.find("params")->array[0] : Json(); };
+  // -- an effect with a Mix of its own
+  f.doc.setSlotPlugin(s.mixer[2].id, 0, "gl.comp");
+  const auto& cp = findPlugin("gl.comp")->params;
+  size_t own = 0;
+  while (own < cp.size() && std::string(cp[own].name) != "Mix") ++own;
+  expect(own < cp.size(), "the Compressor has a Mix of its own");
+  const std::string num = std::to_string(own + 1);
+  const auto slotMix = [&] { return s.mixer[2].slots[0].mix; };
+  const auto slotArgs = [&](const char* name) { return jobj({{"mixer", jnum(2)}, {"slot", jnum(1)}, {"param", jstr(name)}, {"value", jnum(0.25)}, {"normalized", jbool(true)}}); };
+  const size_t before = f.doc.history().position();
+  for (const char* name : {"Mix", "mix"}) {
+    const Json r = f.call("set_parameter", slotArgs(name));
+    const std::string t = Fixture::text(r);
+    expect(Fixture::isError(r) && slotMix() == 1.0f && f.doc.history().position() == before, "set_parameter: a name for two parameters is refused, nothing changes");
+    expect(contains(t, "mixer/2/slot/1/slotMix") && contains(t, "mixer/2/slot/1/" + num) && contains(t, "\"" + num + "\""), "the refusal gives both ways to write it");
+  }
+  const Json many = f.call("set_parameters", jobj({{"changes", jarr({jobj({{"path", jstr("song/tempo")}, {"value", jnum(77)}}), jobj({{"path", jstr("mixer/2/slot/1/mix")}, {"value", jnum(0.5)}})})}}));
+  expect(Fixture::isError(many) && contains(Fixture::text(many), "change 2") && s.tempo != 77, "set_parameters: one refused name changes nothing");
+  f.edit("set_parameter", slotArgs("slotMix"), "set_parameter slotMix");
+  expect(std::fabs(slotMix() - 0.25f) < 1e-6, "slotMix is the slot's");
+  f.edit("set_parameter", slotArgs(num.c_str()), "set_parameter by the plugin's number");
+  expect(std::fabs(slotMix() - 0.25f) < 1e-6 && std::fabs(s.mixer[2].slots[0].plugin.params[own] - (cp[own].min + 0.25f * (cp[own].max - cp[own].min))) < 1e-3, "the number is the plugin's");
+  expect(one(f.call("get_values", path("mixer/2/slot/1/mix"))).find("error") != nullptr, "get_values: the refusal per entry");
+  // -- a channel's own volume beside the Sampler's
+  f.doc.setChannelPlugin(s.channels[0].id, "gl.sampler");
+  const auto noted = [&](const Json& j) { return contains(j.text("note"), "channel/1/channelVolume"); };
+  expect(noted(f.edit("set_parameter", jobj({{"channel", jnum(1)}, {"param", jstr("volume")}, {"value", jnum(0.5)}}), "set_parameter volume")) && s.channels[0].gain == 0.5f,
+         "a channel's volume stays its own, with a note");
+  expect(noted(f.edit("set_parameters", jobj({{"changes", jarr({jobj({{"path", jstr("channel/1/volume")}, {"value", jnum(0.6)}})})}}), "set_parameters volume").find("params")->array[0]), "set_parameters: the note");
+  expect(noted(one(f.call("get_values", path("channel/1/volume")))), "get_values: the note");
+  expect(noted(f.edit("add_automation", jobj({{"channel", jnum(1)}, {"param", jstr("volume")}, {"points", jarr({jobj({{"position", jnum(0)}, {"value", jnum(0.5)}})})}}), "add_automation volume")), "add_automation: the note");
+  expect(noted(f.edit("modulate", jobj({{"source", jstr("new lfo")}, {"channel", jnum(1)}, {"param", jstr("volume")}}), "modulate volume")), "modulate: the note");
+  expect(noted(f.edit("unmodulate", jobj({{"channel", jnum(1)}, {"param", jstr("volume")}}), "unmodulate volume")), "unmodulate: the note");
+  expect(one(f.call("get_values", path("channel/1/channelVolume"))).find("note") == nullptr, "channelVolume needs no note");
+  // -- every built-in plugin: a name reaches its own parameter, or is refused, or comes with the note; what get_parameters prints works
+  std::string wrong, taken, back;
+  int refused = 0, notes = 0, params = 0;
+  for (const PluginInfo& pi : pluginCatalog()) {
+    if (pi.kind == PluginKind::NoteFx) continue;
+    const bool gen = pi.kind == PluginKind::Generator;
+    if (gen ? !f.doc.setChannelPlugin(s.channels[0].id, pi.type) : !f.doc.setSlotPlugin(s.mixer[2].id, 0, pi.type)) continue;
+    const Json at = gen ? jobj({{"channel", jnum(1)}}) : jobj({{"mixer", jnum(2)}, {"slot", jnum(1)}});
+    const std::string base = gen ? "channel/1/" : "mixer/2/slot/1/";
+    detail::ParamTarget t;
+    std::string err;
+    detail::targetOf(s, at, t, err);
+    const auto ask = [&](const std::string& name, ParamId& id) {
+      Json a = at;
+      a.object["param"] = jstr(name);
+      err.clear();
+      return detail::resolveParam(s, a, id, err);
+    };
+    for (const auto& [api, id] : detail::paramsOf(s, t)) {
+      ParamId got{};
+      if (!ask(api, got) || !(got == id)) back += " " + pi.name + ":" + api;
+      const bool number = std::isdigit(static_cast<unsigned char>(api[0])) != 0;
+      const std::string name = describeParam(s, id)->name;
+      ++params;
+      if (number)
+        for (const char* u : {"slotmix", "slotenabled", "channelvolume", "channelpan", "channelmute", "channelpitch"})
+          if (detail::key(name) == u) taken += " " + pi.name + ":" + name;
+      if (!ask(name, got)) {
+        ++refused;
+        if (!contains(err, base + api)) wrong += " " + pi.name + ":" + name + " (refusal without " + base + api + ")";
+      } else if (!(got == id)) {
+        const Json v = one(f.call("get_values", path(base + name)));
+        if (gen && contains(v.text("note"), base + (number ? api : "channel"))) ++notes;
+        else wrong += " " + pi.name + ":" + name;
+      }
+    }
+  }
+  std::printf("# %d parameters, %d names refused, %d with a note\n", params, refused, notes);
+  expect(wrong.empty(), ("every plugin: no name silently means another parameter" + wrong.substr(0, 600)).c_str());
+  expect(back.empty(), ("every plugin: what get_parameters prints can be sent back" + back.substr(0, 600)).c_str());
+  expect(taken.empty(), ("no plugin parameter has one of the unique names" + taken).c_str());
+  expect(refused > 50 && notes > 40, "the check meets both cases");
+}
+
 }  // namespace
 
 int main() {
+  held::offerVideoForDevelopment();  // held back from 0.8.0 (core/HeldFeatures.h): this test checks its tools too
   protocolTests();
   toolTests();
+  paramNameTests();
   fileTests();
   pathTests();
   safetyTests();

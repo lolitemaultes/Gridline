@@ -1,5 +1,6 @@
 // Gridline — K-85: warp markers (time map). See TimeWarp.h.
 #include "TimeWarp.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -86,7 +87,7 @@ bool normalizeWarp(std::vector<WarpMarker>& m, double maxAt) {
   v.reserve(m.size());
   for (const WarpMarker& k : m)
     if (std::isfinite(k.at) && std::isfinite(k.to) && std::fabs(k.to) < 1e7) v.push_back(k);
-  for (WarpMarker& k : v) k.at = std::clamp(k.at, 0.0, std::max(0.0, maxAt));
+  for (WarpMarker& k : v) k.at = gl::clampSafe(k.at, 0.0, std::max(0.0, maxAt));
   std::stable_sort(v.begin(), v.end(), [](const WarpMarker& a, const WarpMarker& b) { return a.at < b.at; });
   std::vector<WarpMarker> out;
   out.reserve(v.size());

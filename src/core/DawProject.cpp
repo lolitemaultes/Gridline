@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -13,9 +14,12 @@
 #include "NoteBend.h"
 #include "Params.h"
 #include "PluginInfo.h"
+#include "I18n.h"
 #include "Project.h"
+#include "ProjectInterop.h"
 #include "StepNotes.h"
 #include "Zip.h"
+#include "ClampSafe.h"
 
 namespace gl::dawproject {
 
@@ -60,6 +64,14 @@ std::string safeName(std::string s) {
   return s.empty() ? std::string("file") : s;
 }
 
+bool holds(const fs::path& file, const std::vector<uint8_t>& bytes) {
+  std::error_code ec;
+  if (fs::file_size(file, ec) != bytes.size() || ec) return false;
+  std::ifstream in(file, std::ios::binary);
+  const std::vector<char> have((std::istreambuf_iterator<char>(in)), {});
+  return have.size() == bytes.size() && std::equal(have.begin(), have.end(), bytes.begin(), [](char x, uint8_t y) { return static_cast<uint8_t>(x) == y; });
+}
+
 // ------------------------------------------------------------------ export
 
 struct Exporter {
@@ -75,6 +87,11 @@ struct Exporter {
   explicit Exporter(const Song& song) : s(song) {}
   std::string id() { return "id" + std::to_string(nextId++); }
   double beats(Tick t) const { return static_cast<double>(t) / s.ppq; }
+  // K-489: a song position, counted from the arrangement's start (the live area, the clip grid's storage, is left out)
+  double songBeats(Tick t) const {
+    const Tick o = std::max<Tick>(0, s.live.areaEnd);
+    return beats(t >= o ? t - o : t);
+  }
 
   void param(xml::Node& ch, const char* el, ObjectId owner, uint32_t index, double value, double mn, double mx, const char* unit) {
     xml::Node& p = ch.add(el);
@@ -253,7 +270,7 @@ struct Exporter {
       double v = desc->fromNormalized(norm);
       if (pan) v = (v + 1.0) / 2.0;
       xml::Node& r = pts->add("RealPoint");
-      r.set("time", beats(at));
+      r.set("time", songBeats(at));
       r.set("value", v);
       r.set("interpolation", std::string(p.shape == AutoShape::Hold ? "hold" : "linear"));
       if (p.shape != AutoShape::Hold && p.tension != 0) lost.add("automation curve tensions became straight lines");
@@ -328,7 +345,10 @@ struct Exporter {
       xml::Node& devs = ch.add("Devices");
       device(devs, c.plugin, "instrument", true, "channel-" + std::to_string(c.id));
       int k = 0;
-      for (const auto& fx : c.noteFx) device(devs, fx, "noteFX", true, "channel-" + std::to_string(c.id) + "-note-" + std::to_string(k++));
+      for (const auto& fx : c.noteFx) {
+        device(devs, fx, "noteFX", c.noteFxOn(static_cast<size_t>(k)), "channel-" + std::to_string(c.id) + "-note-" + std::to_string(k + 1));
+        ++k;
+      }
       if (devs.children.empty()) ch.children.pop_back();
       xml::Node& mute = ch.add("Mute");
       mute.set("id", id());
@@ -406,7 +426,7 @@ struct Exporter {
         const Tick plen = std::max<Tick>(1, s.patternContentLength(*p));
         const Tick len = c->length > 0 ? c->length : plen;
         xml::Node& x = clips.add("Clip");
-        x.set("time", beats(c->start));
+        x.set("time", songBeats(c->start));
         x.set("duration", beats(len));
         x.set("playStart", beats(c->offset));
         const bool loops = c->loop || (p->loop && len > plen - c->offset);
@@ -431,7 +451,7 @@ struct Exporter {
           parts.files.push_back({name, src});
         }
         xml::Node& x = clips.add("Clip");
-        x.set("time", beats(c->start));
+        x.set("time", songBeats(c->start));
         x.set("duration", beats(c->length));
         x.set("contentTimeUnit", std::string("seconds"));
         x.set("playStart", c->audioStart);
@@ -490,10 +510,12 @@ struct Exporter {
       xml::Node& mk = arr.add("Markers");
       mk.set("id", id());
       for (const Marker& m : s.markers) {
+        if (m.pos < s.live.areaEnd) continue;  // K-489: (the live area's markers go with its clips)
         if (m.isMeter()) loss.add("meter changes became plain markers");
         if (m.isKey()) loss.add("key markers became plain markers");
+        if (m.location > 0 || m.isRange()) loss.add("location numbers and ranges became plain markers");  // K-358 R1
         xml::Node& x = mk.add("Marker");
-        x.set("time", beats(m.pos));
+        x.set("time", songBeats(m.pos));
         x.set("name", m.name);
       }
     }
@@ -685,7 +707,11 @@ struct Importer {
             inst = !c.plugin.type.empty();
           } else if (role == "noteFX") {
             PluginState nf = deviceState(d, nullptr);
-            if (!nf.type.empty()) c.noteFx.push_back(nf);
+            if (!nf.type.empty()) {
+              const xml::Node* en = d.child("Enabled");  // K-630
+              if (en && !en->flag("value", true) && c.noteFx.size() < static_cast<size_t>(kMaxNoteFx)) c.noteFxOff |= 1u << c.noteFx.size();
+              c.noteFx.push_back(nf);
+            }
           } else if (role != "instrument") {
             fx = true;
           }
@@ -858,7 +884,7 @@ struct Importer {
       c.id = s.allocateId();
       c.kind = ClipKind::Audio;
       c.source = audioChannel(track, path);
-      c.track = std::clamp(laneIndex, 0, static_cast<int>(s.tracks.size()) - 1);
+      c.track = gl::clampSafe(laneIndex, 0, static_cast<int>(s.tracks.size()) - 1);
       c.start = time;
       c.length = duration;
       const bool secs = x.get("contentTimeUnit", "beats") == "seconds";
@@ -1026,7 +1052,7 @@ struct Importer {
         p.notes = content;
         const Tick bar = s.barTicks();
         const Tick need = first.loop ? first.loopEnd : contentLen;
-        p.bars = std::max(1, static_cast<int>((need + bar - 1) / bar));
+        p.bars = static_cast<int>(std::clamp<Tick>((need + bar - 1) / bar, 1, kMaxPatternBars));
         s.patterns.push_back(p);
         pat = &s.patterns.back();
         if (first.loop && (first.loopStart != 0 || first.loopEnd % bar != 0)) loss.add("clip loops that do not span whole bars loop the pattern's bars");
@@ -1043,7 +1069,7 @@ struct Importer {
       int lane = 0;
       for (size_t i = 0; i < s.channels.size(); ++i)
         if (s.channels[i].id == first.channel) lane = static_cast<int>(i);
-      c.track = std::clamp(lane, 0, static_cast<int>(s.tracks.size()) - 2);
+      c.track = gl::clampSafe(lane, 0, static_cast<int>(s.tracks.size()) - 2);
       s.playlist.push_back(c);
     }
   }
@@ -1073,20 +1099,41 @@ bool isDawProject(const std::string& path) {
   return e == ".dawproject";
 }
 
-bool exportFile(const Song& song, const std::string& path, Report* report, std::string* err) {
+bool exportFile(const Song& song, const std::string& path, Report* report, std::string* err, const ExportControl* control) {
   Parts p = toParts(song, report);
+  auto stopped = [control] { return control && control->cancelled(); };
+  auto say = [control](double done, const char* status) {
+    if (control && control->progress) control->progress(done, status);
+  };
+  uint64_t total = 0, written = 0;
+  std::error_code sizeErr;
+  for (const auto& [name, file] : p.files)
+    if (const uint64_t n = fs::file_size(file, sizeErr); !sizeErr) total += n;
   ZipWriter z;
   if (!z.open(path, err)) return false;
+  if (control)
+    z.setChunkHook([&](uint64_t bytes) {  // (a stopped writer never replaces the target)
+      if (stopped()) return false;
+      written += bytes;
+      say(total ? 0.95 * std::min(1.0, static_cast<double>(written) / static_cast<double>(total)) : 0.0, i18n::N_("Packing the project's files"));
+      return true;
+    });
   auto bytes = [](const std::string& t) { return std::vector<uint8_t>(t.begin(), t.end()); };
   bool ok = z.add("project.xml", bytes(xml::write(p.project))) && z.add("metadata.xml", bytes(xml::write(p.metadata)));
   for (const auto& [name, data] : p.blobs) ok = ok && z.add(name, bytes(data));
   for (const auto& [name, file] : p.files) {
+    if (stopped()) break;
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) {
       if (report) report->lines.push_back("1 missing audio file left out: " + fs::path(file).filename().string());
       continue;
     }
     ok = ok && z.addFile(name, file, err);
+  }
+  if (ok && !stopped()) say(0.98, i18n::N_("Finishing the archive"));
+  if (stopped()) {
+    if (err) err->clear();
+    return false;
   }
   if (!ok) {
     if (err && err->empty()) *err = "cannot write the archive";
@@ -1127,7 +1174,11 @@ bool importFile(const std::string& path, const std::string& audioDir, Song& out,
       if (!readZipEntry(path, e, b, nullptr)) return "";
       std::error_code ec;
       fs::create_directories(audioDir, ec);
-      const fs::path dst = fs::path(audioDir) / safeName(fs::path(name).filename().string());
+      const fs::path named = safeName(fs::path(name).filename().string());
+      fs::path dst = fs::path(audioDir) / named;
+      for (int k = 2; fs::exists(dst, ec) && !holds(dst, b); ++k)
+        dst = fs::path(audioDir) / (named.stem().string() + "_" + std::to_string(k) + named.extension().string());
+      if (fs::exists(dst, ec)) return extracted[name] = dst.string();
       std::ofstream o(dst, std::ios::binary);
       o.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
       if (!o) return "";

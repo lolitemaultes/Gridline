@@ -14,6 +14,7 @@
 #include "PluginInfo.h"
 #include "TrackerData.h"
 #include "TrackerStream.h"
+#include "ClampSafe.h"
 
 namespace gl::tracker {
 
@@ -96,7 +97,7 @@ struct Sim {
   }
 
   int orderCount() const { return static_cast<int>(m.orders.size()); }
-  const Pattern& pattern(int pos) const { return m.patterns[m.orders[static_cast<size_t>(std::clamp(pos, 0, orderCount() - 1))]]; }
+  const Pattern& pattern(int pos) const { return m.patterns[m.orders[static_cast<size_t>(gl::clampSafe(pos, 0, orderCount() - 1))]]; }
   int rowsOf(int pos) const { return pattern(pos).rows; }
 
   void applyFx(int lane, const SongFx& fx, int rowIndex, int tickInRow) {

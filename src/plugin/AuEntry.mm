@@ -37,6 +37,7 @@
 #include "PluginCore.h"
 #include "PluginView.h"
 #include "../host/ui/ObjcClass.h"
+#include "../core/ClampSafe.h"
 #ifdef GRIDLINE_SUITE
 #include "../core/PluginInfo.h"
 #include "../core/PluginSuite.h"
@@ -201,12 +202,12 @@ class AuPlugin : public AuInterface {
   // others are normalized 0..1 (their text is the real value). No allocation.
   double toNormalized(int k, double v) const {
     const int steps = inst_->paramSteps(k);
-    if (steps > 0) return inst_->paramFromPlain(k, std::clamp(std::round(v), 0.0, static_cast<double>(steps)));
+    if (steps > 0) return inst_->paramFromPlain(k, gl::clampSafe(std::round(v), 0.0, static_cast<double>(steps)));
     return std::clamp(v, 0.0, 1.0);
   }
   float fromNormalized(int k, double n) const {
     const int steps = inst_->paramSteps(k);
-    if (steps > 0) return static_cast<float>(std::clamp(std::round(inst_->paramToPlain(k, n)), 0.0, static_cast<double>(steps)));
+    if (steps > 0) return static_cast<float>(gl::clampSafe(std::round(inst_->paramToPlain(k, n)), 0.0, static_cast<double>(steps)));
     return static_cast<float>(std::clamp(n, 0.0, 1.0));
   }
   void refreshParams() {
@@ -909,7 +910,7 @@ class AuPlugin : public AuInterface {
     a.extraR = xr;
     // Events in time order (stable: arrival order at equal offsets).
     int n = events_.drain(evBuf_, kMaxEvents);
-    for (int i = 0; i < n; ++i) evBuf_[i].offset = std::clamp(evBuf_[i].offset, 0, static_cast<int>(frames) - 1);
+    for (int i = 0; i < n; ++i) evBuf_[i].offset = gl::clampSafe(evBuf_[i].offset, 0, static_cast<int>(frames) - 1);
     for (int i = 1; i < n; ++i) {
       const gl::plugin::Event e = evBuf_[i];
       int j = i;
@@ -1193,6 +1194,9 @@ extern "C" __attribute__((visibility("default"))) void* GRIDLINE_AU_FACTORY(cons
 extern "C" __attribute__((visibility("default"))) void* GRIDLINE_AU_FACTORY(const AudioComponentDescription* desc) {
   const gl::suite::Member* m = desc ? gl::suite::byAu(desc->componentType, desc->componentSubType) : nullptr;
   if (!m || m->suite != GRIDLINE_SUITE) return nullptr;
+#ifdef GRIDLINE_SINGLE
+  if (m->type != gl::plugin::singleType()) return nullptr;  // K-484: a single-plugin file makes its own plugin only
+#endif
   return &(new AuPlugin(m->instrument ? Variant::Instrument : Variant::Effect, m->type, m->auType, m->auSubtype, m->sidechain, m->midiInput))->iface;
 }
 #endif

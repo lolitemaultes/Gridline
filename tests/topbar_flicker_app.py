@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-# Gridline - flick-1119: no part of any layout's top bar alternates between frames. Each layout (Studio, Clips,
-# Smooth, Tracker) runs in the real app (hidden, isolated config folder and HOME, SDL's dummy audio driver, the
+# Gridline - flick-1119: no part of any layout's top bar alternates between frames. Each layout (Studio,
+# Tracker) runs in the real app (hidden, isolated config folder and HOME, SDL's dummy audio driver, the
 # system menu bar as on macOS) with a 2048-frame audio buffer, so most frames finish no audio buffer (as a large
 # buffer or a 120 Hz display does): every frame of the bar is saved, first stopped, then playing.
 #   - stopped, the bar stays as it is from frame to frame (no window drawn on alternate frames, no text or layout
-#     that toggles): only the processing load's figures may change (Studio's and Clips' "CPU n %"), and nothing
+#     that toggles): only the processing load's figures may change (Studio's "CPU n %"), and nothing
 #     flips back;
 #   - playing, nothing flips back: a part that changes in one frame and is back as it was the next (a meter drawn
 #     empty on the frames no audio arrived in, a pill between two widths, a hint) fails. Meters still move: their
 #     level end may step back over a few pixels (rise on a buffer, fall in between).
-# Before flick-1119 Smooth's master volume pill drew the raw peak since the last frame: empty on every frame no
-# audio buffer finished in, so it flashed on and off while the song played.
+# Before flick-1119 a master volume pill (in the since-retired Smooth layout) drew the raw peak since the last frame:
+# empty on every frame no audio buffer finished in, so it flashed on and off while the song played.
 # The readouts that count on their own while playing (the song position, the metronome's beat, the processing load;
 # the app lists where it drew them: "barcounters") are left out while playing: on a slow machine (a software renderer
 # on a loaded runner, frames a fifth of a second or more apart) a counter's digits or a beat light can show again
@@ -25,15 +25,15 @@ import sys
 APP, DEMO, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 ONLY = sys.argv[4] if len(sys.argv) > 4 else ""
 W, H = 1440, 900
-BAR = 64  # the rows checked: every layout's top bar (Smooth's is the tallest, 64 px without its menu row)
+BAR = 64  # the rows checked: every layout's top bar (64 px, the limit kept from when the retired Smooth bar was the tallest)
 IDLE = range(40, 70)
 PLAY = range(100, 140)
 # A flip back larger than this many pixels in one frame is a part flashing (the pill drawn empty was ~580 px);
 # a meter's level end stepping back is a few pixels per bar (rise on a buffer, fall in between).
 FLIP_MAX = 120
-# Stopped: only the load figures may change (a digit of Clips' "CPU n %" is ~100 px); anything bigger fails.
+# Stopped: only the load figures may change (a digit of a "CPU n %" readout is ~100 px); anything bigger fails.
 IDLE_MAX = 200
-# The load figures' box: one line of text a few digits wide (Clips' "CPU n %" is 46 x 9 px).
+# The load figures' box: one line of text a few digits wide (a "CPU n %" readout is about 46 x 9 px).
 LOAD_W, LOAD_H = 90, 16
 failures = []
 
@@ -155,7 +155,7 @@ def run(layout):
     print("%s: stopped max change %d px, playing max flip back %d px, %d of %d frames moved" % (layout, worst, flips, moving, len(play) - 2))
 
 
-for lay in ["studio", "live", "logic", "tracker"]:
+for lay in ["studio", "tracker"]:
     if not ONLY or ONLY == lay:
         run(lay)
 

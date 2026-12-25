@@ -11,8 +11,6 @@
 #include "App.h"
 #include "AudioRecordUi.h"
 #include "LayoutStyleUi.h"
-#include "LiveLook.h"
-#include "LogicPlugins.h"
 #include "MidiArm.h"
 #include "Theme.h"
 #include "Widgets.h"
@@ -77,8 +75,7 @@ void speakerGlyph(ImDrawList* dl, ImVec2 c, ImU32 col, bool waves) {
 void trackMenuItems(App& a, int track) {
   const Song& s = a.doc.song();
   const TrackMode mode = trackmodes::modeOf(s, track);
-  // R06-13: the Tracks layout's tracks have no modes (a track plays what its regions hold)
-  if (!logicplug::active(a) && ImGui::BeginMenu(i18n::tr("Track mode"))) {
+  if (ImGui::BeginMenu(i18n::tr("Track mode"))) {
     if (ImGui::MenuItem(i18n::tr("Ordinary track"), nullptr, mode == TrackMode::Unassigned, mode != TrackMode::Unassigned))
       a.later([&a, track] { trackmodes::unassign(a.doc, track); });
     if (ImGui::BeginMenu(i18n::tr("Audio track"))) {
@@ -153,9 +150,9 @@ void trackMenuItems(App& a, int track) {
     if (ImGui::MenuItem(i18n::tr("Arm for recording"), nullptr, m->armed, !m->armed)) a.later([&a, track] { trackmodes::setArmed(a.doc, track, true); });
     if (ImGui::MenuItem(i18n::tr("Disarm"), nullptr, false, m->armed)) a.later([&a, track] { trackmodes::setArmed(a.doc, track, false); });
     if (ImGui::BeginMenu(i18n::tr("Input monitoring"))) {
-      static const char* names[] = {"Auto (while armed or stopped)", "Always", "Never"};
+      static const char* names[] = {i18n::N_("Auto (while armed or stopped)"), "Always", "Never"};
       for (int k = 0; k < static_cast<int>(InputMonitor::Count); ++k)
-        if (ImGui::MenuItem(names[k], nullptr, m->monitor == k))
+        if (ImGui::MenuItem(i18n::tr(names[k]), nullptr, m->monitor == k))
           a.later([&a, track, k] { trackmodes::setMonitor(a.doc, track, static_cast<InputMonitor>(k)); });
       ImGui::EndMenu();
     }
@@ -176,16 +173,18 @@ void trackMenuItems(App& a, int track) {
   }
 }
 
+constexpr float kNameGlyphW = 16.0f;  // the glyph (12 px as drawn) and 4 px of air to the name, as a track icon's
+
 float drawNameGlyph(App& a, ImDrawList* dl, int track, ImVec2 p, ImU32 ink) {
   const auto& P = pal();
   const TrackMode mode = trackmodes::modeOf(a.doc.song(), track);
   if (mode == TrackMode::Audio) {
     ui::drawIcon(dl, ui::Icon::Wave, ImVec2(p.x + 5, p.y + theme::kFontCaption * 0.5f + 1), 10, ink ? ink : theme::rgb(theme::role::kStamp));
-    return 13;
+    return kNameGlyphW;
   }
   if (mode == TrackMode::Instrument) {
     ui::drawIcon(dl, ui::Icon::Keyboard, ImVec2(p.x + 5, p.y + theme::kFontCaption * 0.5f + 1), 10, ink ? ink : P.textDim);
-    return 13;
+    return kNameGlyphW;
   }
   return 0;
 }
@@ -230,7 +229,7 @@ int drawHeader(App& a, ImDrawList* dl, int track, float x0, float x1, float line
     const Channel* c = trackmodes::linkedChannel(s, track);
     float x1n = x1;
     // K-123 (4.5): the record dot at the right end (as an audio track's arm), shown on hover and while armed.
-    if (c && midiarm::applies(a) && x1 - 12 > x0 + 14) {  // (before the name: the name ellipsizes or hides)
+    if (c && x1 - 12 > x0 + 14) {  // (before the name: the name ellipsizes or hides)
       const bool on = midiarm::armed(a, c->id);
       const ImVec2 dot(x1 - 7, lineY);
       const bool dotHot = hot(dot, 7);
@@ -240,13 +239,17 @@ int drawHeader(App& a, ImDrawList* dl, int track, float x0, float x1, float line
       }
       if (dotHot) over = kNoteArm;
     }
+    // K-593: the channel's name whole or not at all: the icon alone then, the name in its hint. The room is the one beside
+    // the record dot whether it shows or not, so the name does not come and go under the pointer.
     const float ix = x0 + 2, iw = x1n - ix;
-    if (iw > 28 && c) {
-      const bool hotK = hovHead && over == kNone && mouse.x >= ix && mouse.x < x1n && std::fabs(mouse.y - lineY) < 7;
+    if (iw >= 12 && c) {  // (the icon and 2 px: it stays while the record dot shows beside it)
+      const float nameW = a.fontRegular->CalcTextSizeA(theme::kFontCaption - 1, FLT_MAX, 0.0f, c->name.c_str()).x;
+      const bool named = nameW <= (x1 - 12 > x0 + 14 ? x1 - 16 : x1) - ix - 14;
+      const bool hotK = hovHead && over == kNone && mouse.x >= ix && mouse.x < (named ? x1n : std::min(x1n, ix + 16)) && std::fabs(mouse.y - lineY) < 7;
       const bool sel = a.selChannel == c->id;
       ui::drawIcon(dl, ui::Icon::Piano, ImVec2(ix + 5, lineY), 10, hotK || sel ? P.hot : P.textDim);
-      theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption - 1, ImVec2(ix + 14, lineY - theme::kFontCaption * 0.5f), iw - 14,
-                          hotK ? P.text : P.textDim, c->name.c_str());
+      if (named)
+        dl->AddText(a.fontRegular, theme::kFontCaption - 1, ImVec2(ix + 14, lineY - theme::kFontCaption * 0.5f), hotK ? P.text : P.textDim, c->name.c_str());
       if (hotK) over = kKeys;
     }
   }
@@ -288,35 +291,36 @@ void inputPopup(App& a, int track) {
   ImGui::EndPopup();
 }
 
+// `text` with its placeholder `mark` replaced by `value` (a name with a % in it stays as it is).
+static std::string filled(std::string text, const char* mark, const std::string& value) {
+  if (const size_t at = text.find(mark); at != std::string::npos) text.replace(at, 2, value);
+  return text;
+}
+
 const char* headerHint(App& a, int track, int control) {
   static std::string h;
   const Song& s = a.doc.song();
   switch (control) {
-    case kArm: return "Arm / disarm the track's mixer track for recording   (recordings land on this track)";
-    case kMonitor: return "Input monitoring: auto (while armed or stopped) / always / never   (click to step)";
-    case kInput: return "Audio input of the track   (click to choose)";
-    case kKeys: return "Instrument track   (click: select the channel, MIDI input plays it)";
+    case kArm: return i18n::N_("Arm / disarm the track's mixer track for recording   (recordings land on this track)");
+    case kMonitor: return i18n::N_("Input monitoring: auto (while armed or stopped) / always / never   (click to step)");
+    case kInput: return i18n::N_("Audio input of the track   (click to choose)");
+    case kKeys:
+      if (const Channel* c = trackmodes::linkedChannel(s, track)) {  // (its name: the header may show the icon alone)
+        h = filled(i18n::tr("Instrument track \xC2\xB7 %s   (click: select the channel, MIDI input plays it)"), "%s", c->name);
+        return h.c_str();
+      }
+      return i18n::N_("Instrument track   (click: select the channel, MIDI input plays it)");
     case kNoteArm: return midiarm::armed(a, trackmodes::linkedChannel(s, track) ? trackmodes::linkedChannel(s, track)->id : kNoId) ? midiarm::dotHint(true) : midiarm::dotHint(false);
     default: break;
   }
   const TrackMode mode = trackmodes::modeOf(s, track);
-  if (mode == TrackMode::Audio && livelook::active(a) && trackmodes::isGroupTrack(s, track)) {  // checkpoint 52 (N51-11)
-    h = "Group track \xC2\xB7 its tracks play into it   (the triangle folds it; right-click: the group's menu)";
-    return h.c_str();
-  }
-  if (mode == TrackMode::Audio && livelook::active(a)) {
-    h = "Audio track   (audio clips only; right-click: track menu)";
-    return h.c_str();
-  }
   if (mode == TrackMode::Audio) {
-    h = "Audio track \xC2\xB7 mixer insert " + std::to_string(s.mixerIndex(trackmodes::linkedMixer(s, track)->id)) +
-        "   (right-click: track menu \xE2\x86\x92 track mode, input, arm)";
+    h = filled(i18n::tr("Audio track \xC2\xB7 mixer insert %d   (right-click: track menu \xE2\x86\x92 track mode, input, arm)"), "%d",
+               std::to_string(s.mixerIndex(trackmodes::linkedMixer(s, track)->id)));
     return h.c_str();
   }
   if (mode == TrackMode::Instrument) {
-    // N49-14: Clips calls them MIDI tracks, which hold MIDI clips
-    h = livelook::active(a) ? "MIDI track \xC2\xB7 " + trackmodes::linkedChannel(s, track)->name + "   (MIDI clips only; right-click: track menu)"
-                            : "Instrument track \xC2\xB7 " + trackmodes::linkedChannel(s, track)->name + "   (pattern clips only; right-click: track menu)";
+    h = filled(i18n::tr("Instrument track \xC2\xB7 %s   (pattern clips only; right-click: track menu)"), "%s", trackmodes::linkedChannel(s, track)->name);
     return h.c_str();
   }
   return "";
@@ -357,21 +361,27 @@ void devDemo(App& a) {
   if (const char* e = std::getenv("GRIDLINE_PL08_DEMO"); e && *e) {
     a.doc.editSong("PL-08 demo", [](Song& s) {
       if (s.tracks.size() < 8) s.tracks.resize(8);
-      const int t0 = trackmodes::freeTrack(s, 2);
+      // (a free track can be the one after the last: it is added)
+      const auto freeFrom = [&](int from) {
+        const int t = trackmodes::freeTrack(s, from);
+        if (t >= static_cast<int>(s.tracks.size())) s.tracks.resize(static_cast<size_t>(t) + 1);
+        return t;
+      };
+      const int t0 = freeFrom(2);
       if (t0 < 0) return;
       s.tracks[static_cast<size_t>(t0)].name = "Lead vocal";
       s.tracks[static_cast<size_t>(t0)].color = 0xC8724E;
       trackmodes::makeAudioTrack(s, t0);
       trackmodes::setArmed(s, t0, true);
       trackmodes::setInput(s, t0, 0, false);
-      const int t1 = trackmodes::freeTrack(s, t0 + 1);
+      const int t1 = freeFrom(t0 + 1);
       if (t1 >= 0) {
         s.tracks[static_cast<size_t>(t1)].name = "Guitar DI";
         trackmodes::makeAudioTrack(s, t1);
         trackmodes::setInput(s, t1, 0, true);
         trackmodes::setMonitor(s, t1, InputMonitor::Off);
       }
-      const int t2 = trackmodes::freeTrack(s, t1 + 1);
+      const int t2 = freeFrom(t1 + 1);
       for (const auto& c : s.channels)
         if (t2 >= 0 && trackmodes::channelLinkable(s, c.id)) {
           trackmodes::makeInstrumentTrack(s, t2, c.id);

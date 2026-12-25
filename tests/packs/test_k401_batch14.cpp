@@ -35,7 +35,7 @@ using namespace gl;
 namespace {
 
 const char* const kTypes[3] = {"gl.waveprogram", "gl.multisampler", "gl.flex"};
-const size_t kCounts[3] = {32, 33, 49};
+const size_t kCounts[3] = {32, 33, 50};
 
 struct Out {
   std::vector<float> L, R;
@@ -303,6 +303,29 @@ int main(int argc, char** argv) {
     expect(o.finite && o.peak > 1e-3f, "Folio: the edited empty state still plays the built-in tone");
   }
 
+  // K-535: Flex's delay modulation/tone and reverb modulation/rate reach the stand-in's delay and reverb. The
+  // parameter audit renders 0.6 s, before the first echo, so it cannot hear them: here each one is moved from 0.1
+  // to 0.9 over a 3 s render (a note held for 1.5 s, the default two-beat echo and the reverb tail).
+  {
+    using namespace flex;
+    PluginState base = defaultPluginState(kType);
+    base.data = makeData("Test pack", "Test preset");
+    base.params[PTemplate] = static_cast<float>(catOfEngine(EAnalog));
+    base.params[DlyOn] = 1, base.params[RevOn] = 1, base.params[DlyMix] = 0.8f, base.params[RevMix] = 0.8f;
+    const struct { int k; const char* name; } fx4[4] = {
+        {DlyMod, "Delay modulation"}, {DlyColor, "Delay tone"}, {RevMod, "Reverb modulation"}, {RevModSpeed, "Reverb modulation rate"}};
+    for (const auto& c : fx4) {
+      PluginState lo = base, hi = base;
+      lo.params[static_cast<size_t>(c.k)] = 0.1f, hi.params[static_cast<size_t>(c.k)] = 0.9f;
+      if (c.k == RevModSpeed) lo.params[RevMod] = hi.params[RevMod] = 0.9f;  // the rate needs some depth
+      const Out a = render(lo, 144000, 512), b = render(hi, 144000, 512);
+      double diff = 0;
+      for (size_t i = 0; i < a.L.size(); ++i) diff = std::max(diff, static_cast<double>(std::fabs(a.L[i] - b.L[i])));
+      expect(a.finite && b.finite && diff > 1e-4, (std::string("Flex: ") + c.name + " changes the 3 s render (max difference " +
+                                                   std::to_string(diff) + ")").c_str());
+    }
+  }
+
   // The stand-in's table of controls it plays matches the engine, control by control, for every engine. The
   // limiter switch is level dependent (transparent below -6 dBFS): it is checked on a loud stand-in.
   for (int e = 0; e < flex::EngineCount; ++e) {
@@ -310,7 +333,7 @@ int main(int argc, char** argv) {
     int wrong = 0;
     std::string which;
     for (int k = 0; k < flex::PCount; ++k) {
-      if (k == flex::PTemplate) continue;
+      if (k == flex::PTemplate || k == flex::PPlainFx) continue;  // (PPlainFx: hidden, no control)
       const bool plays = packs::flexpack::controlPlays(cat, k);
       if (plays != changesSound(cat, k, k == flex::LimOn)) ++wrong, which += " " + findPlugin(flex::kType)->params[static_cast<size_t>(k)].name;
     }

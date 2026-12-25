@@ -122,4 +122,10 @@ void processNativeSdlEvent(const void* sdlEvent);
 void uninstallNative();
 const char* activeBackendName();
 
+// X11: adds the XInput 2.4 pinch events to `xWindow`'s selection (an X Display* and Window) for all devices,
+// keeping every event already selected there (SDL3 under the SDL2 compatibility library selects its clicks,
+// motion and keys on the same window and device; a replaced mask left the window without them).
+// Linux only (libXi loaded at runtime); false elsewhere.
+bool addX11PinchSelection(void* xDisplay, unsigned long xWindow);
+
 }  // namespace gl::linuxgestures

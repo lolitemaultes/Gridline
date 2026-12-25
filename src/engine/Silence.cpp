@@ -150,6 +150,18 @@ namespace {
 int64_t fadeFrames(const ed::Content& c, const Options& o) {
   return std::max<int64_t>(0, static_cast<int64_t>(std::llround(std::max(0.0, o.fadeMs) / 1000.0 * c.rate())));
 }
+// K-321d: `out` keeps `c`'s trail: the parts kept, one after the other (the fades at the joins and
+// ends move nothing).
+void keepTrail(const ed::Content& c, const std::vector<Span>& keep, ed::Content& out, const char* op) {
+  std::vector<ed::TrailPiece> pieces;
+  const double r = c.rate();
+  int64_t at = 0;
+  for (const Span& k : keep) {
+    pieces.push_back({static_cast<double>(k.a) / r, static_cast<double>(k.b) / r, static_cast<double>(at) / r, static_cast<double>(at + k.len()) / r});
+    at += k.len();
+  }
+  ed::setProv(out, ed::pieceTrail(ed::trailOf(c), pieces, out.a().seconds(), op));
+}
 }  // namespace
 
 ed::Content trimEnds(const ed::Content& c, const Options& o, Span* kept) {
@@ -162,6 +174,7 @@ ed::Content trimEnds(const ed::Content& c, const Options& o, Span* kept) {
   const int64_t f = std::min(fadeFrames(c, o), s.len() / 2);
   if (f > 0 && s.a > 0) out = ed::fadeIn(out, {0, f});
   if (f > 0 && s.b < a.frames()) out = ed::fadeOut(out, {out.frames() - f, out.frames()});
+  keepTrail(c, {s}, out, "Trim silence");
   return out;
 }
 
@@ -191,6 +204,7 @@ ed::Content removeSilence(const ed::Content& c, const Options& o, std::vector<Sp
     if (f > 0 && s.b < a.frames()) out = ed::fadeOut(out, {pos + s.len() - f, pos + s.len()});
     pos += s.len();
   }
+  keepTrail(c, keep, out, "Remove silence");
   return out;
 }
 
@@ -401,12 +415,14 @@ std::string applyToChannel(Song& song, ObjectId id, bool remove, const Options& 
     return "";
   }
   const std::string path = kerfmarks::pathOf(ch->plugin.data);
+  const SampleCache::FoldScope fold(song.surround.foldFiles);  // K-480 Q6: the channel as this song plays it
   SamplePtr smp = sampleCache().get(path);
   if (!smp || smp->frames() < 2) {
     if (why) *why = "The sample cannot be read";
     return "";
   }
-  const ed::Content before = ed::makeContent(ed::fromSample(*smp));
+  ed::Content before = ed::makeContent(ed::fromSample(*smp));
+  ed::setProv(before, ed::provOfFile(path, before.a().seconds()));  // K-321d
   std::vector<Span> keep;
   ed::Content after;
   if (remove) {
@@ -414,7 +430,7 @@ std::string applyToChannel(Song& song, ObjectId id, bool remove, const Options& 
   } else {
     Span k;
     after = trimEnds(before, o, &k);
-    if (k.len() > 0) keep = {k};
+    if (k.len() > 0) keep.assign(1, k);
   }
   if (keep.empty()) {
     if (why) *why = "The sample is all silence";
@@ -428,6 +444,7 @@ std::string applyToChannel(Song& song, ObjectId id, bool remove, const Options& 
   std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
   const std::string stem = std::filesystem::u8path(path).stem().u8string() + (remove ? " silence removed" : " trimmed");
   const std::string out = ed::renderPath(dir, cleanFileName(stem), ed::audioHash(after.a()));
+  // origin: map (the parts kept, from the sample's trail: trimEnds / removeSilence)
   if (!ed::writeWavFile(out, after, 32)) {
     if (why) *why = "The new file could not be written";
     return "";

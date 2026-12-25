@@ -1,0 +1,140 @@
+--- topic
+id: plugin[gl.stereomatrix]
+kind: window
+title: Stereo Matrix
+summary: Routes left and right into each other through a four-gain matrix.
+keywords: [stereo, matrix, routing, phase]
+tags: [plugins, effects]
+status: draft
+---
+A side delay and dephase can act before or after the matrix. It can send what the matrix removes to a mixer route, and it has Legacy and Reference engines.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/leftToLeft
+kind: pluginParam
+param: 0
+title: Left to left
+summary: How much of the left input goes to the left output; negative flips it.
+keywords: [matrix, gain, stereo]
+tags: [plugins, effects]
+status: draft
+---
+In Reference the knob follows a dB curve; the top is +12 dB.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/rightToLeft
+kind: pluginParam
+param: 1
+title: Right to left
+summary: How much of the right input goes to the left output; negative flips it.
+keywords: [matrix, gain, stereo]
+tags: [plugins, effects]
+status: draft
+---
+In Reference the knob follows a dB curve; the top is +12 dB.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/leftToRight
+kind: pluginParam
+param: 2
+title: Left to right
+summary: How much of the left input goes to the right output; negative flips it.
+keywords: [matrix, gain, stereo]
+tags: [plugins, effects]
+status: draft
+---
+In Reference the knob follows a dB curve; the top is +12 dB.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/rightToRight
+kind: pluginParam
+param: 3
+title: Right to right
+summary: How much of the right input goes to the right output; negative flips it.
+keywords: [matrix, gain, stereo]
+tags: [plugins, effects]
+status: draft
+---
+In Reference the knob follows a dB curve; the top is +12 dB.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/sideDelay
+kind: pluginParam
+param: 4
+title: Side delay
+summary: Delays the right side (positive) or the left side (negative), up to 20 ms.
+keywords: [delay, stereo, haas]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/dephase
+kind: pluginParam
+param: 5
+title: Dephase
+summary: Shifts the phase of one side for a wider sound; the sign picks the side.
+keywords: [dephase, phase, width]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/effectsPosition
+kind: pluginParam
+param: 6
+title: Effects position
+summary: Whether the delay and dephase act before or after the matrix.
+keywords: [position, pre, post]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.stereomatrix]/params/delay
+kind: pluginParam
+param: 7
+title: Delay
+summary: Delays one side, up to 500 ms; the sign picks the side.
+keywords: [delay, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/dephase[#param:8]
+kind: pluginParam
+param: 8
+title: Dephase
+summary: Shifts the phase of one side for a wider sound; the sign picks the side.
+keywords: [dephase, phase, width]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/referenceEngine
+kind: pluginParam
+param: 9
+title: Reference engine
+summary: Chooses the Reference or Legacy engine.
+keywords: [engine, reference, legacy]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.stereomatrix]/params/differenceToRoute
+kind: pluginParam
+param: 10
+title: Difference to route
+summary: Sends what the matrix removes to a mixer route, or off.
+keywords: [difference, route, send]
+tags: [plugins, effects]
+status: draft
+---

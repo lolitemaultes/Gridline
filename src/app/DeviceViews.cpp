@@ -5,13 +5,16 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "../../third_party/imgui/imgui_internal.h"
 #include "../core/I18n.h"
+#include "../core/KeyCaps.h"
 #include "../core/PluginInfo.h"
 #include "../core/PluginParams.h"
 #include "../engine/Dsp.h"
 #include "../engine/EqDesign.h"
 #include "../engine/GraphModels.h"
 #include "../engine/LiveGraph.h"
+#include "A11yTree.h"
 #include "App.h"
 #include "PluginEditorsDynFl.h"
 #include "PluginUI.h"
@@ -19,6 +22,7 @@
 #include "Widgets.h"
 #include "../packs/autox/autox.h"
 #include "../packs/samplers/patchplayer.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::devview {
 
@@ -130,7 +134,7 @@ void nudge(App& a, const PluginTarget& t, const PluginInfo& info, const PluginSt
 // The dark inset every view sits in, with a faint grid.
 void well(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int cols, int rows) {
   const auto& P = theme::pal();
-  dl->AddRectFilled(p0, p1, P.dark ? P.field : P.surface950, theme::kRadiusSm);
+  dl->AddRectFilled(p0, p1, P.dark ? P.field : P.surface950, theme::radiusSm());
   const ImU32 g = theme::withAlpha(P.textFaint, 0.18f);
   for (int i = 1; i < cols; ++i) {
     const float x = std::round(p0.x + (p1.x - p0.x) * i / cols) + 0.5f;
@@ -148,12 +152,18 @@ ImU32 ink() { return theme::pal().hot; }
 void curve(ImDrawList* dl, const std::vector<ImVec2>& pts, float baseY, bool fill) {
   if (pts.size() < 2) return;
   const ImU32 c = ink();
+  const ImDrawListFlags keep = dl->Flags;
+  dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;  // no seams between the slices
   if (fill)
     for (size_t i = 0; i + 1 < pts.size(); ++i) {
       ImVec2 q[4] = {pts[i], pts[i + 1], ImVec2(pts[i + 1].x, baseY), ImVec2(pts[i].x, baseY)};
       dl->AddConvexPolyFilled(q, 4, theme::withAlpha(c, 0.16f));
     }
-  dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), c, 1.5f, 0);
+  dl->Flags = keep;
+  // An upright start (a decay) is a line of its own: joined to the steep fall its mitred tip would leave the picture.
+  const int skip = pts[0].x == pts[1].x && pts.size() > 2 ? 1 : 0;
+  if (skip) dl->AddLine(pts[0], pts[1], c, 1.5f);
+  dl->AddPolyline(pts.data() + skip, static_cast<int>(pts.size()) - skip, c, 1.5f, 0);
 }
 
 // ---- frequency responses ----
@@ -193,8 +203,9 @@ bool eqView(App& a, const PluginTarget& t, const PluginInfo& info, const PluginS
     const ImVec2 c(pui::freqToX(pv(st, eqParam(b, EqFreq), 1000), p0.x, w), gainType ? y(pv(st, eqParam(b, EqGain))) : y(0));
     const float dx = mouse.x - c.x, dy = mouse.y - c.y;
     if (dx * dx + dy * dy < nearD) nearD = dx * dx + dy * dy, nearest = b, nearC = c, nearGain = gainType;
-    dl->AddCircleFilled(c, 3.0f, b == cur ? theme::pal().hot : theme::pal().text, 12);
-    if (b == cur) dl->AddCircle(c, 5.5f, theme::pal().hot, 16, 1.2f);
+    const float r = w < 100.0f ? 1.75f : 3.0f;  // (in a narrow picture larger dots hide the curve)
+    dl->AddCircleFilled(c, r, b == cur ? theme::pal().hot : theme::pal().text, 12);
+    if (b == cur) dl->AddCircle(c, r + 2.5f, theme::pal().hot, 16, 1.2f);
   }
   dl->PopClipRect();
   PicDrag& pd = picDrag();
@@ -215,7 +226,7 @@ bool eqView(App& a, const PluginTarget& t, const PluginInfo& info, const PluginS
       const bool legacy = model(st, EqModel) < 0.5f;
       nudge(a, t, info, st, legacy ? eqParam(b, EqQ) : eqFl(b, EqWidth), -io.MouseDelta.y / std::max(20.0f, h));
     } else {
-      const float tx = std::clamp(mouse.x + pd.off.x, p0.x, p1.x), ty = std::clamp(mouse.y + pd.off.y, p0.y, p1.y);
+      const float tx = gl::clampSafe(mouse.x + pd.off.x, p0.x, p1.x), ty = gl::clampSafe(mouse.y + pd.off.y, p0.y, p1.y);
       setAbs(a, t, info, eqParam(b, EqFreq), pui::xToFreq(tx, p0.x, w));
       if (gainType) setAbs(a, t, info, eqParam(b, EqGain), (p0.y + h * 0.5f - ty) / (h * 0.5f) * kRange);
     }
@@ -242,16 +253,18 @@ void filterView(App& a, const PluginTarget& t, const PluginState& st, ImDrawList
 // ---- transfer curves (input across, output up) ----
 template <class F>
 void transfer(ImDrawList* dl, ImVec2 p0, ImVec2 p1, double lo, double hi, F&& out, double markIn = 1e9) {
+  const ImVec2 c0 = p0, c1 = p1;
+  if (markIn < 1e8) p0.x += 4, p0.y += 4, p1.x -= 4, p1.y -= 4;  // the level's point stays whole at the ends of the curve
   const float w = p1.x - p0.x, h = p1.y - p0.y;
   auto X = [&](double v) { return p0.x + static_cast<float>((v - lo) / (hi - lo)) * w; };
-  auto Y = [&](double v) { return p1.y - static_cast<float>((std::clamp(v, lo, hi) - lo) / (hi - lo)) * h; };
+  auto Y = [&](double v) { return p1.y - static_cast<float>((gl::clampSafe(v, lo, hi) - lo) / (hi - lo)) * h; };
   dl->AddLine(ImVec2(p0.x, p1.y), ImVec2(p1.x, p0.y), theme::withAlpha(theme::pal().textFaint, 0.35f));  // unity
   std::vector<ImVec2> pts;
   for (int i = 0; i <= 64; ++i) {
     const double x = lo + (hi - lo) * i / 64.0;
     pts.push_back(ImVec2(X(x), Y(out(x))));
   }
-  dl->PushClipRect(p0, p1, true);
+  dl->PushClipRect(c0, c1, true);
   curve(dl, pts, p1.y, false);
   if (markIn > lo && markIn < hi) dl->AddCircleFilled(ImVec2(X(markIn), Y(out(markIn))), 3.0f, theme::pal().text, 12);
   dl->PopClipRect();
@@ -360,10 +373,9 @@ const char* hintOf(Kind k) {
 }  // namespace
 
 float width(App& a, const PluginTarget& t) {
-  const Song& s = a.doc.song();
-  const PluginState* st = t.state(s);
+  const PluginState* st = t.state(a.doc);
   if (!st) return 0;
-  switch (kindOf(t.info(s), t)) {
+  switch (kindOf(t.info(a.doc), t)) {
     case Kind::None: return 0;
     case Kind::Eq: case Kind::Filter: case Kind::Envelope: case Kind::Crush: return 176;
     default: return 120;
@@ -396,12 +408,27 @@ Axes axesOf(Kind k, const PluginState& st) {
   }
 }
 
+std::string pictureName(const PluginInfo& info) { return keycaps::fill(i18n::N_("Picture of %s"), {info.name}); }
+
 }  // namespace
 
+void drawStill(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
+  // (a window that skips its items adds none; the pictures draw at given places, so they show all the same. No last item
+  // either: the pictures would ask about the one drawn before them)
+  ImGuiContext& g = *ImGui::GetCurrentContext();
+  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  const bool skip = w->SkipItems;
+  const ImGuiLastItemData last = g.LastItemData;
+  w->SkipItems = true;
+  g.LastItemData = ImGuiLastItemData();
+  draw(a, t, p0, p1);
+  g.LastItemData = last;
+  w->SkipItems = skip;
+}
+
 bool draw(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
-  const Song& s = a.doc.song();
-  const PluginState* sp = t.state(s);
-  const PluginInfo* info = t.info(s);
+  const PluginState* sp = t.state(a.doc);
+  const PluginInfo* info = t.info(a.doc);
   const Kind k = kindOf(info, t);
   if (!sp || k == Kind::None) return false;
   const PluginState st = *sp;
@@ -410,18 +437,21 @@ bool draw(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
   if (k == Kind::Envelope) {  // the editors' own envelope widget (draggable points)
     const Env e = envelopeOf(*info);
     ImGui::SetCursorScreenPos(p0);
+    const pui::CardLook look;
     pui::adsrGraph(a, t, e.a, e.d, e.s, e.r, ImVec2(p1.x - p0.x, p1.y - p0.y));
     if (ImGui::IsItemHovered()) a.setHint(i18n::tr(hintOf(k)));
     return dblHere;
   }
   if (k == Kind::Crush) {  // the editor's own preview (it frames itself and takes the drag)
     crushView(a, t, p0, p1);
+    if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID("##crushview"), a11y::Role::Image, pictureName(*info));
     return dblHere;
   }
   // The picture is one invisible button: a press grabs a handle, a drag moves it (one undo step).
   Ptr ptr;
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##picture", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, pictureName(*info));
   ptr.hov = ImGui::IsItemHovered();
   ptr.pressed = ImGui::IsItemActivated();
   ptr.active = ImGui::IsItemActive();
@@ -438,7 +468,7 @@ bool draw(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
   if (ptr.hov || ptr.active) ImGui::SetMouseCursor(k == Kind::Eq ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeAll);
   well(dl, p0, p1, k == Kind::Eq || k == Kind::Filter ? 6 : 4, 4);
   const ImVec2 q0(p0.x + 3, p0.y + 3), q1(p1.x - 3, p1.y - 3);
-  const dynfl::LiveMeters m = t.isChannel() ? dynfl::LiveMeters{} : dynfl::liveMeters(a, t);
+  const dynfl::LiveMeters m = t.isChannel() || t.node ? dynfl::LiveMeters{} : dynfl::liveMeters(a, t);
   bool dbl = ptr.dbl;
   switch (k) {
     case Kind::Eq: dbl = eqView(a, t, *info, st, dl, q0, q1, ptr); break;
@@ -498,9 +528,8 @@ bool draw(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1) {
 }
 
 std::vector<Main> mainParams(App& a, const PluginTarget& t) {
-  const Song& s = a.doc.song();
-  const PluginState* sp = t.state(s);
-  const PluginInfo* info = t.info(s);
+  const PluginState* sp = t.state(a.doc);
+  const PluginInfo* info = t.info(a.doc);
   if (!sp || !info) return {};
   const PluginState& st = *sp;
   const std::string& ty = info->type;
@@ -525,7 +554,8 @@ std::vector<Main> mainParams(App& a, const PluginTarget& t) {
                  packs::autox::AxNatVib, packs::autox::AxMix, packs::autox::AxOutput});
   if (ty == "gl.filter") return model(st, FltModel) >= 0.5f ? list({FltCutK, FltResK, FltMode, FltMix}) : list({FltCutoff, FltReso, FltMode, FltMix});
   if (ty == "gl.comp") return list({CmpThreshold, CmpRatio, CmpAttack, CmpRelease, CmpMakeup, CmpMix});
-  if (ty == "gl.limiter") return list({LimGain, LimCeiling, LimRelease, LimCompThresh});
+  if (ty == "gl.limiter")  // K-535: the Release the limiter reads (a new one's "From 0 ms" range: the wide one)
+    return list({LimGain, LimCeiling, model(st, LimRange) >= 0.5f ? LimReleaseW : LimRelease, LimCompThresh});
   if (ty == "gl.gate") return list({GtThreshold, GtRange, GtAttack, GtRelease});
   if (ty == "gl.dist") return list({DstDrive, DstTone, DstMix, DstOutput});
   if (ty == "gl.bitcrush") return list({BcBits, BcRate, BcMix, BcOutput});

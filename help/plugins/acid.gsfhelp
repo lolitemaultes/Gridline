@@ -1,0 +1,349 @@
+--- topic
+id: plugin[gl.acid]
+kind: window
+title: Acid Bass
+summary: A one-oscillator bass synth with a squelchy filter, accents and slides.
+keywords: [acid, bass, filter, sequencer, slide]
+tags: [plugins, instruments]
+status: draft
+---
+A saw or square oscillator runs through a resonant filter that an envelope sweeps up; accented notes are louder and sweep further. A built-in 16-step sequencer, with note, octave, accent, slide and gate on each step, can play while the song runs, and the keys transpose it. A drive stage with its own tone filter comes after the filter.
+
+--- topic
+id: plugin[gl.acid]/params/wave
+kind: pluginParam
+param: 0
+title: Wave
+summary: The oscillator wave: saw or square.
+keywords: [wave, saw, square, acid]
+tags: [plugins, instruments]
+status: draft
+---
+Wave blend, when above 0, takes over.
+
+--- topic
+id: plugin[gl.acid]/params/cutoff
+kind: pluginParam
+param: 1
+title: Cutoff
+summary: The filter's frequency, from 60 Hz to 8 kHz.
+keywords: [cutoff, filter, acid]
+tags: [plugins, instruments]
+status: draft
+---
+The envelope sweeps it up from here. Drag the filter graph sideways.
+
+--- topic
+id: plugin[gl.acid]/params/resonance
+kind: pluginParam
+param: 2
+title: Resonance
+summary: How much the filter squeals at its cutoff.
+keywords: [resonance, filter, squelch, acid]
+tags: [plugins, instruments]
+status: draft
+---
+Accented notes add to it. Drag the filter graph up or down.
+
+--- topic
+id: plugin[gl.acid]/params/envMod
+kind: pluginParam
+param: 3
+title: Env mod
+summary: How far the filter envelope sweeps the cutoff up, by up to 4.5 octaves.
+keywords: [env mod, envelope, filter, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/decay
+kind: pluginParam
+param: 4
+title: Decay
+summary: How long the filter sweep takes to fall back on normal notes.
+keywords: [decay, filter, envelope, acid]
+tags: [plugins, instruments]
+status: draft
+---
+Accented notes use Accent decay.
+
+--- topic
+id: plugin[gl.acid]/params/accent
+kind: pluginParam
+param: 5
+title: Accent
+summary: How much accented notes stand out: louder, with a bigger, more resonant sweep.
+keywords: [accent, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/slideTime
+kind: pluginParam
+param: 6
+title: Slide time
+summary: How long the pitch slides between slid or overlapping notes.
+keywords: [slide, glide, portamento, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/drive
+kind: pluginParam
+param: 7
+title: Drive
+summary: Saturates the sound after the filter.
+keywords: [drive, distortion, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/volume
+kind: pluginParam
+param: 8
+title: Volume
+summary: The instrument's output level.
+keywords: [volume, level, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/tuning
+kind: pluginParam
+param: 9
+title: Tuning
+summary: Tunes the oscillator by up to ±12 semitones.
+keywords: [tuning, transpose, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/waveBlend
+kind: pluginParam
+param: 10
+title: Wave blend
+summary: Blends the saw into the square; above 0 it replaces Wave.
+keywords: [blend, wave, saw, square, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/vintageSquare
+kind: pluginParam
+param: 11
+title: Vintage square
+summary: Makes the square from the saw, as on vintage hardware.
+keywords: [vintage, square, acid]
+tags: [plugins, instruments]
+status: draft
+---
+Pulse width and PWM do not apply to it.
+
+--- topic
+id: plugin[gl.acid]/params/pulseWidth
+kind: pluginParam
+param: 12
+title: Pulse width
+summary: The width of the square wave, 5 % to 95 %.
+keywords: [pulse width, square, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/pwmRate
+kind: pluginParam
+param: 13
+title: PWM rate
+summary: How fast the pulse width moves.
+keywords: [pwm, rate, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/pwmDepth
+kind: pluginParam
+param: 14
+title: PWM depth
+summary: How far the pulse width moves.
+keywords: [pwm, depth, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/highPass
+kind: pluginParam
+param: 15
+title: High-pass
+summary: Thins the bottom of the oscillator; at 10 Hz it is off.
+keywords: [high pass, filter, low cut, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/accentDecay
+kind: pluginParam
+param: 16
+title: Accent decay
+summary: How long the filter sweep takes to fall back on accented notes.
+keywords: [accent, decay, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/keyFollow
+kind: pluginParam
+param: 17
+title: Key follow
+summary: How much the cutoff follows the note; 100 % follows it exactly.
+keywords: [key follow, cutoff, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/clicks
+kind: pluginParam
+param: 18
+title: Clicks
+summary: Adds a short click at the start of each note.
+keywords: [click, attack, acid]
+tags: [plugins, instruments]
+status: draft
+---
+Not on slid notes.
+
+--- topic
+id: plugin[gl.acid]/params/driveTone
+kind: pluginParam
+param: 19
+title: Drive tone
+summary: A low-pass filter after the drive, to soften it; at its top it is off.
+keywords: [drive, tone, filter, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/accentThreshold
+kind: pluginParam
+param: 20
+title: Accent threshold
+summary: Notes played at this velocity or harder are accented.
+keywords: [accent, velocity, threshold, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/sequencer
+kind: pluginParam
+param: 21
+title: Sequencer
+summary: Plays the built-in 16-step pattern while the song plays; keys transpose it.
+keywords: [sequencer, steps, pattern, acid]
+tags: [plugins, instruments]
+status: draft
+---
+While it is on, keys do not sound: the last key held moves the pattern up or down from middle C. The pattern is also sent out as MIDI.
+
+--- topic
+id: plugin[gl.acid]/params/steps
+kind: pluginParam
+param: 22
+title: Steps
+summary: How many steps the pattern has before it repeats, 1 to 16.
+keywords: [steps, length, pattern, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/shuffle
+kind: pluginParam
+param: 23
+title: Shuffle
+summary: Delays every second step, for a swung pattern.
+keywords: [shuffle, swing, pattern, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/gateLength
+kind: pluginParam
+param: 24
+title: Gate length
+summary: How long each step's note sounds, as a share of the step.
+keywords: [gate, length, step, acid]
+tags: [plugins, instruments]
+status: draft
+---
+A slid step, or one followed by a tie, holds on.
+
+--- topic
+id: plugin[gl.acid]/params/step{n}Note
+kind: pluginParam
+param: 25
+title: Step {n} note
+summary: The note step {n} plays, from C to the C above.
+keywords: [step, note, pitch, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/step{n}Octave
+kind: pluginParam
+param: 26
+title: Step {n} octave
+summary: Plays step {n} an octave down, in the middle or an octave up.
+keywords: [step, octave, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/step{n}Accent
+kind: pluginParam
+param: 27
+title: Step {n} accent
+summary: Accents step {n}.
+keywords: [step, accent, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/step{n}Slide
+kind: pluginParam
+param: 28
+title: Step {n} slide
+summary: Slides from step {n} into the next one, without restarting the filter sweep.
+keywords: [step, slide, glide, acid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.acid]/params/step{n}Gate
+kind: pluginParam
+param: 29
+title: Step {n} gate
+summary: Whether step {n} plays a note, rests, or ties the previous note on.
+keywords: [step, gate, rest, tie, acid]
+tags: [plugins, instruments]
+status: draft
+---
+Click a cell for the next value; right-click or scroll for the previous one.

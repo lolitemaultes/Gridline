@@ -10,10 +10,14 @@
 
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/I18n.h"
+#include "A11yTree.h"  // K-475 A8g
+#include "ButtonFace.h"
 #include "Keys.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "GsfLive.h"
 #include "icons/IconTexture.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::noteedit {
 using i18n::N_;
@@ -224,10 +228,10 @@ void checkboxGlyph(ImDrawList* dl, ImVec2 q0, float k, bool checked, bool lit) {
 void caretGeom(const State& st, Pos p, float* x, float* y, float* hgt) {
   *x = *y = *hgt = 0;
   if (st.layout.lines.empty()) return;
-  p.line = std::clamp(p.line, 0, static_cast<int>(st.layout.lines.size()) - 1);
+  p.line = gl::clampSafe(p.line, 0, static_cast<int>(st.layout.lines.size()) - 1);
   const LLine& L = st.layout.lines[static_cast<size_t>(p.line)];
   const int n = static_cast<int>(L.cells.size());
-  p.cell = std::clamp(p.cell, 0, n);
+  p.cell = gl::clampSafe(p.cell, 0, n);
   int row = 0;
   if (n == 0) {
     *x = L.x0;
@@ -247,7 +251,7 @@ void caretGeom(const State& st, Pos p, float* x, float* y, float* hgt) {
 
 int rowOfPos(const State& st, Pos p) {
   if (st.layout.lines.empty()) return 0;
-  const LLine& L = st.layout.lines[static_cast<size_t>(std::clamp(p.line, 0, static_cast<int>(st.layout.lines.size()) - 1))];
+  const LLine& L = st.layout.lines[static_cast<size_t>(gl::clampSafe(p.line, 0, static_cast<int>(st.layout.lines.size()) - 1))];
   if (L.cells.empty()) return 0;
   if (p.cell >= static_cast<int>(L.cells.size())) return L.cells.back().row;
   return L.cells[static_cast<size_t>(p.cell)].row;
@@ -428,6 +432,9 @@ ImVec4 caretRect(const State& st, Pos p, ImVec2 p0, const Style& s) {
 
 // ---------------------------------------------------------------- the page
 bool page(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, const Host& h) {
+  // K-544 (batch 4, fail-first k544_notes_toolbar_app): a toolbar edit this frame (the toolbar is drawn before the
+  // page) is still unsaved here; it counts as the page's edit, or it stayed unsaved until the next keystroke
+  const bool pending = st.changed;
   st.changed = false;
   reparse(st);
   ImGuiContext& g = *GImGui;
@@ -437,6 +444,7 @@ bool page(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
   ImGui::SetCursorScreenPos(p0);
   ImGui::ItemSize(bb);
   if (!ImGui::ItemAdd(bb, iid)) return false;
+  gsf::live::autoItem(id);  // K-482 H1: the page's text area by its id (##notespage -> noteText; the side panel's ##notes / ##track_notes -> notes / trackNotes)
   const auto& P = theme::pal();
   const float k = s.k;
   ImGuiIO& io = ImGui::GetIO();
@@ -506,7 +514,7 @@ bool page(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
   // ---- scrolling ----
   const float maxScroll = std::max(0.0f, st.layout.height - size.y);
   if (hovered && io.MouseWheel != 0.0f) st.scroll -= io.MouseWheel * 3.0f * kLineBody * k;
-  st.scroll = std::clamp(st.scroll, 0.0f, maxScroll);
+  st.scroll = gl::clampSafe(st.scroll, 0.0f, maxScroll);
 
   // ---- mouse ----
   if (hovered) {
@@ -888,7 +896,7 @@ bool page(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     caretGeom(st, st.caret, &x, &y, &hh);
     if (y < st.scroll) st.scroll = y;
     if (y + hh > st.scroll + size.y) st.scroll = y + hh - size.y;
-    st.scroll = std::clamp(st.scroll, 0.0f, std::max(0.0f, st.layout.height - size.y));
+    st.scroll = gl::clampSafe(st.scroll, 0.0f, std::max(0.0f, st.layout.height - size.y));
     st.scrollToCaret = false;
   }
 
@@ -1081,7 +1089,7 @@ bool page(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     selection(st, a, b);
     const bool sel = hasSelection(st);
     auto shortcut = [](Cmd c) { return keys::label(cmdKeyId(c)); };
-    if (ImGui::MenuItem(i18n::tr("Cut"), keys::shownText("Ctrl+X"), false, sel && !s.readOnly)) {
+    if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), keys::shownText("Ctrl+X"), false, sel && !s.readOnly)) {
       ImGui::SetClipboardText(nt::copySource(st.src, a, b).c_str());
       edit(st, nt::erase(st.src, a, b), "Cut in notes", 14);
       breakBurst(st);
@@ -1119,7 +1127,7 @@ bool page(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
         ImGui::EndMenu();
       }
       if (st.doc.lines[static_cast<size_t>(st.caret.line)].kind == Kind::Task &&
-          ImGui::MenuItem(st.doc.lines[static_cast<size_t>(st.caret.line)].checked ? i18n::tr("Untick") : i18n::tr("Tick"), shortcut(Cmd::Tick)))
+          ImGui::MenuItem(st.doc.lines[static_cast<size_t>(st.caret.line)].checked ? i18n::tr("Untick") : i18n::tr(C_("checkbox", "Tick")), shortcut(Cmd::Tick)))
         run(st, Cmd::Tick, h);
       if (ImGui::MenuItem(i18n::tr("Clear formatting"), shortcut(Cmd::Clear), false, sel)) run(st, Cmd::Clear, h);
       ImGui::Separator();
@@ -1127,7 +1135,7 @@ bool page(const char* id, State& st, ImVec2 p0, ImVec2 size, const Style& s, con
     }
     ImGui::EndPopup();
   }
-  return st.changed;
+  return st.changed || pending;
 }
 
 // ================================================================ commands, toolbar, menus (c)
@@ -1202,7 +1210,7 @@ bool isOn(const State& st, Cmd c) {
     selection(st, a, b);
     return !(a == b && a.cell == 0) && nt::hasMark(st.doc, a, b, nt::kHighlight);
   }
-  if (isBlock(c)) return st.doc.lines[static_cast<size_t>(std::clamp(st.caret.line, 0, static_cast<int>(st.doc.lines.size()) - 1))].kind == kindOf(c);
+  if (isBlock(c)) return st.doc.lines[static_cast<size_t>(gl::clampSafe(st.caret.line, 0, static_cast<int>(st.doc.lines.size()) - 1))].kind == kindOf(c);
   return false;
 }
 
@@ -1306,14 +1314,21 @@ void svgIcon(ImDrawList* dl, const char* label, ImVec2 c, float px, ImU32 col) {
   icons::draw(dl, name.c_str(), c, px, col);
 }
 // A toolbar button: an icon face on the grid, lit while `on`.
-bool toolButton(const char* id, ImVec2 p0, ImVec2 p1, const char* icon, bool on, const char* hint, const Host& h) {
+// K-544 (batch 4): a cell of a toolbar group; the group is one track (the caller draws it) and the cell's face sits
+// inside it, 2 px from the track's ends and 1 px from a joint (`first`/`last`); the buttons were loose boxes 4 px apart.
+bool toolButton(const char* id, ImVec2 p0, ImVec2 p1, const char* icon, bool on, const char* hint, const Host& h, bool first, bool last, float k) {
   ImGui::SetCursorScreenPos(p0);
   const bool click = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) {
+    a11ytree::node(a11y::Role::Button, a11y::firstSentence(hint ? hint : ""));  // without its shortcut
+    a11ytree::states(on ? a11y::state::Pressed : 0);
+  }
   const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  ui::IconFace(dl, p0, p1, hov, held, on);
   const auto& P = theme::pal();
-  svgIcon(dl, icon, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), std::round((p1.y - p0.y) * 0.62f), on ? P.hot : P.text);
+  const ImVec2 f0(p0.x + (first ? 2.0f : 1.0f) * k, p0.y + 2.0f * k), f1(p1.x - (last ? 2.0f : 1.0f) * k, p1.y - 2.0f * k);
+  const theme::FaceLook l = ui::face::segment(dl, f0, f1, 3.0f * k, on, hov, held, false, P.hot, "noteedit::tool");
+  svgIcon(dl, icon, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), std::round((p1.y - p0.y) * 0.62f), on ? l.text : P.text);
   if (hov && hint && h.hint) h.hint(hint);
   if (hov && hint) ImGui::SetTooltip("%s", hint);
   return click;
@@ -1344,20 +1359,24 @@ void toolbar(State& st, ImVec2 p0, ImVec2 p1, const Style& s, const Host& h) {
   reparse(st);
   if (st.doc.lines.empty()) return;
   const float k = s.k;
-  const float bh = p1.y - p0.y, bw = 26.0f * k, gap = 4.0f * k, group = 10.0f * k;
+  const float bh = p1.y - p0.y, bw = 26.0f * k, group = 8.0f * k;
   const auto& P = theme::pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float x = p0.x;
   bool used = false;
+  int gi = 0, gn = 0;  // the cell in the current group, the group's size
+  auto track = [&](int n, float w) {  // K-544 (batch 4): a group of n cells is one track, w wide
+    ui::face::track(dl, ImVec2(x, p0.y), ImVec2(x + w, p1.y), 4.0f * k);
+    gi = 0, gn = n;
+  };
   auto btn = [&](const char* id, const char* icon, Cmd c, const char* what) {
-    if (toolButton(id, ImVec2(x, p0.y), ImVec2(x + bw, p1.y), icon, isOn(st, c), tip(i18n::tr(what), c).c_str(), h)) run(st, c, h), used = true;
+    if (gi >= gn) track(3, bw * 3.0f);
+    if (toolButton(id, ImVec2(x, p0.y), ImVec2(x + bw, p1.y), icon, isOn(st, c), tip(i18n::tr(what), c).c_str(), h, gi == 0, gi == gn - 1, k))
+      run(st, c, h), used = true;
     if (ImGui::IsItemActive()) st.keepFocus = true;
-    x += bw + gap;
+    x += bw, ++gi;
   };
-  auto sep = [&]() {
-    x += group - gap;
-    dl->AddLine(ImVec2(std::round(x - group * 0.5f), p0.y + 5.0f * k), ImVec2(std::round(x - group * 0.5f), p1.y - 5.0f * k), P.line, std::max(1.0f, k));
-  };
+  auto sep = [&]() { x += group; };
   // Text ▾
   {
     const float w = 100.0f * k;
@@ -1366,7 +1385,8 @@ void toolbar(State& st, ImVec2 p0, ImVec2 p1, const Style& s, const Host& h) {
     const bool hov = ImGui::IsItemHovered();
     dl->AddRectFilled(ImVec2(x, p0.y), ImVec2(x + w, p1.y), hov ? P.surface700 : P.field, 3.0f * k);
     dl->AddRect(ImVec2(x, p0.y), ImVec2(x + w, p1.y), P.line, 3.0f * k, 0, std::max(1.0f, k));
-    const Kind kd = st.doc.lines[static_cast<size_t>(std::clamp(st.caret.line, 0, static_cast<int>(st.doc.lines.size()) - 1))].kind;
+    const Kind kd = st.doc.lines[static_cast<size_t>(gl::clampSafe(st.caret.line, 0, static_cast<int>(st.doc.lines.size()) - 1))].kind;
+    a11ytree::node(a11y::Role::ComboBox, i18n::tr("Line type"), i18n::tr(blockName(kd)));
     const float fs = 12.0f * k;
     dl->AddText(s.regular, fs, ImVec2(x + 8.0f * k, std::round((p0.y + p1.y - fs) * 0.5f)), P.text, i18n::tr(blockName(kd)));
     ui::drawIconBox(dl, ui::Icon::ChevronDown, ImVec2(x + w - 11.0f * k, (p0.y + p1.y) * 0.5f), 12.0f * k, P.textDim);
@@ -1392,15 +1412,18 @@ void toolbar(State& st, ImVec2 p0, ImVec2 p1, const Style& s, const Host& h) {
   btn("##ntcl", GL_ICON_LABEL("list-checks", "[]"), Cmd::Checklist, N_("Checklist"));
   sep();
   {  // highlight: the button applies the last colour, the chevron picks one
-    const float w = 38.0f * k;
+    const float w = 40.0f * k;
+    track(2, w);
     if (toolButton("##nthl", ImVec2(x, p0.y), ImVec2(x + bw, p1.y), GL_ICON_LABEL("highlighter", "H"), isOn(st, Cmd::Highlight),
-                   tip(i18n::tr("Highlight"), Cmd::Highlight).c_str(), h))
+                   tip(i18n::tr("Highlight"), Cmd::Highlight).c_str(), h, true, false, k))
       run(st, Cmd::Highlight, h);
     dl->AddRectFilled(ImVec2(x + 6.0f * k, p1.y - 5.0f * k), ImVec2(x + bw - 6.0f * k, p1.y - 3.0f * k), hlSwatch(st.lastHl), 1.0f * k);
     ImGui::SetCursorScreenPos(ImVec2(x + bw, p0.y));
     if (ImGui::InvisibleButton("##nthlc", ImVec2(w - bw, bh))) ImGui::OpenPopup("##nthlmenu");
+    a11ytree::node(a11y::Role::Button, i18n::tr("Highlight colour"));
     const bool hov = ImGui::IsItemHovered();
-    ui::IconFace(dl, ImVec2(x + bw, p0.y), ImVec2(x + w, p1.y), hov, ImGui::IsItemActive(), false);
+    ui::face::segment(dl, ImVec2(x + bw + 1.0f * k, p0.y + 2.0f * k), ImVec2(x + w - 2.0f * k, p1.y - 2.0f * k), 3.0f * k, false, hov, ImGui::IsItemActive(), false,
+                      P.hot, "noteedit::hlMenu");
     ui::drawIconBox(dl, ui::Icon::ChevronDown, ImVec2(x + bw + (w - bw) * 0.5f, (p0.y + p1.y) * 0.5f), 10.0f * k, P.textDim);
     if (hov && h.hint) h.hint(i18n::tr("Highlight colour"));
     if (ImGui::BeginPopup("##nthlmenu")) {
@@ -1421,9 +1444,9 @@ void toolbar(State& st, ImVec2 p0, ImVec2 p1, const Style& s, const Host& h) {
       }
       ImGui::EndPopup();
     }
-    x += w + group;
+    x += w + group, gn = 0;
   }
-  btn("##ntlk", GL_ICON_LABEL("link", "L"), Cmd::Link, N_("Link"));
+  btn("##ntlk", GL_ICON_LABEL("link", "L"), Cmd::Link, C_("hyperlink", "Link"));
   btn("##ntat", GL_ICON_LABEL("at-sign", "@"), Cmd::Mention, N_("Mention a track, pattern or marker"));
   btn("##nttm", GL_ICON_LABEL("clock", "T"), Cmd::Time, N_("Time stamp at the song position"));
   {  // + Insert at the right end
@@ -1431,6 +1454,7 @@ void toolbar(State& st, ImVec2 p0, ImVec2 p1, const Style& s, const Host& h) {
     const ImVec2 q0(p1.x - w, p0.y), q1(p1.x, p1.y);
     ImGui::SetCursorScreenPos(q0);
     if (ImGui::InvisibleButton("##ntins", ImVec2(w, bh))) run(st, Cmd::Insert, h);
+    a11ytree::node(a11y::Role::Button, i18n::tr("Insert"));
     const bool hov = ImGui::IsItemHovered();
     dl->AddRectFilled(q0, q1, theme::withAlpha(P.hot, hov ? 0.30f : 0.18f), 3.0f * k);
     dl->AddRect(q0, q1, theme::withAlpha(P.hot, 0.8f), 3.0f * k, 0, std::max(1.0f, k));
@@ -1464,7 +1488,7 @@ const std::vector<MenuRow>& insertRows() {
       {N_("Code"), GL_ICON_LABEL("code", "<>"), "`", Cmd::CodeBlock, false},
       {N_("Mention"), GL_ICON_LABEL("at-sign", "@"), "@", Cmd::Mention, true},
       {N_("Time stamp"), GL_ICON_LABEL("clock", "T"), nullptr, Cmd::Time, true},
-      {N_("Link"), GL_ICON_LABEL("link", "L"), nullptr, Cmd::Link, true},
+      {C_("hyperlink", "Link"), GL_ICON_LABEL("link", "L"), nullptr, Cmd::Link, true},
   };
   return rows;
 }
@@ -1538,7 +1562,7 @@ void overlays(State& st, const Style& s, const Host& h) {
     for (const MenuRow& r : insertRows())
       if (f.empty() || lower(i18n::tr(r.name)).find(f) != std::string::npos) rows.push_back(&r);
     if (rows.empty() && st.menuFromTyping && f.size() > 12) st.menu = 0;
-    st.menuSel = rows.empty() ? 0 : std::clamp(st.menuSel, 0, static_cast<int>(rows.size()) - 1);
+    st.menuSel = rows.empty() ? 0 : gl::clampSafe(st.menuSel, 0, static_cast<int>(rows.size()) - 1);
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) st.menuSel = rows.empty() ? 0 : (st.menuSel + 1) % static_cast<int>(rows.size());
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) st.menuSel = rows.empty() ? 0 : (st.menuSel + static_cast<int>(rows.size()) - 1) % static_cast<int>(rows.size());
     const MenuRow* chosen = nullptr;
@@ -1579,7 +1603,7 @@ void overlays(State& st, const Style& s, const Host& h) {
       t.label = std::string(i18n::tr("Time stamp")) + " " + t.label;
       refs.push_back(t);
     }
-    st.menuSel = refs.empty() ? 0 : std::clamp(st.menuSel, 0, static_cast<int>(refs.size()) - 1);
+    st.menuSel = refs.empty() ? 0 : gl::clampSafe(st.menuSel, 0, static_cast<int>(refs.size()) - 1);
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) st.menuSel = refs.empty() ? 0 : (st.menuSel + 1) % static_cast<int>(refs.size());
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) st.menuSel = refs.empty() ? 0 : (st.menuSel + static_cast<int>(refs.size()) - 1) % static_cast<int>(refs.size());
     int chosen = -1;
@@ -1693,12 +1717,12 @@ void overlays(State& st, const Style& s, const Host& h) {
     selection(st, a, b);
     float x, y, hh;
     caretGeom(st, a, &x, &y, &hh);
-    const float bh = 26.0f * k, bw = 26.0f * k, gap = 2.0f * k;
+    const float bh = 26.0f * k, bw = 26.0f * k;
     const int n = 6;
-    const float w = n * bw + (n - 1) * gap + 8.0f * k;
+    const float w = n * bw + 8.0f * k;
     ImVec2 pos(st.pageMin.x + x, st.pageMin.y + y - st.scroll - bh - 10.0f * k);
     if (pos.y < st.pageMin.y) pos.y = st.pageMin.y + y - st.scroll + hh + 4.0f * k;
-    pos.x = std::clamp(pos.x, st.pageMin.x, std::max(st.pageMin.x, st.pageMax.x - w));
+    pos.x = gl::clampSafe(pos.x, st.pageMin.x, std::max(st.pageMin.x, st.pageMax.x - w));
     if (pos.y + bh < st.pageMax.y && pos.y > st.pageMin.y - bh) {
       ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
       ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::vec(theme::popupBg(P)));
@@ -1720,11 +1744,15 @@ void overlays(State& st, const Style& s, const Host& h) {
                                {"##fs", GL_ICON_LABEL("strikethrough", "S"), Cmd::Strike, N_("Strikethrough")},
                                {"##fh", GL_ICON_LABEL("highlighter", "H"), Cmd::Highlight, N_("Highlight")},
                                {"##fc", GL_ICON_LABEL("code", "<>"), Cmd::Code, N_("Code")},
-                               {"##fl", GL_ICON_LABEL("link", "L"), Cmd::Link, N_("Link")}};
-        for (const B& bt : kB) {
-          if (toolButton(bt.id, c, ImVec2(c.x + bw, c.y + bh), bt.icon, isOn(st, bt.cmd), tip(i18n::tr(bt.what), bt.cmd).c_str(), h)) run(st, bt.cmd, h);
+                               {"##fl", GL_ICON_LABEL("link", "L"), Cmd::Link, C_("hyperlink", "Link")}};
+        constexpr int nb = static_cast<int>(sizeof kB / sizeof kB[0]);
+        ui::face::track(ImGui::GetWindowDrawList(), c, ImVec2(c.x + bw * nb, c.y + bh), 4.0f * k);  // K-544 (batch 4): one track
+        for (int i = 0; i < nb; ++i) {
+          const B& bt = kB[i];
+          if (toolButton(bt.id, c, ImVec2(c.x + bw, c.y + bh), bt.icon, isOn(st, bt.cmd), tip(i18n::tr(bt.what), bt.cmd).c_str(), h, i == 0, i == nb - 1, k))
+            run(st, bt.cmd, h);
           if (ImGui::IsItemActive()) st.keepFocus = true;
-          c.x += bw + gap;
+          c.x += bw;
         }
         ImGui::SetCursorScreenPos(ImVec2(c.x, c.y));
         ImGui::Dummy(ImVec2(0, bh));

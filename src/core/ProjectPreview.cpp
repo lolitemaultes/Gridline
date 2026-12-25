@@ -11,6 +11,7 @@
 #include "Meter.h"
 #include "Platform.h"
 #include "Project.h"
+#include "ClampSafe.h"
 
 namespace gl::preview {
 
@@ -55,7 +56,7 @@ void arrangement(const Song& s, Sketch& k) {
     b.x0 = static_cast<float>(static_cast<double>(c->start) / static_cast<double>(end));
     b.x1 = static_cast<float>(static_cast<double>(c->start + len) / static_cast<double>(end));
     b.x0 = std::clamp(b.x0, 0.0f, 1.0f);
-    b.x1 = std::clamp(b.x1, b.x0, 1.0f);
+    b.x1 = gl::clampSafe(b.x1, b.x0, 1.0f);
     b.rgb = clipColour(s, *c) & 0xFFFFFF;
     b.muted = c->muted;
     k.blocks.push_back(b);
@@ -105,9 +106,9 @@ void pattern(const Song& s, Sketch& k) {
       for (const Note& n : it->second) {
         if (k.blocks.size() >= kMaxBlocks) break;
         Block b;
-        b.row = std::clamp((hi - n.pitch) * k.rows / span, 0, k.rows - 1);
+        b.row = gl::clampSafe((hi - n.pitch) * k.rows / span, 0, k.rows - 1);
         b.x0 = std::clamp(static_cast<float>(static_cast<double>(n.start) / static_cast<double>(len)), 0.0f, 1.0f);
-        b.x1 = std::clamp(static_cast<float>(static_cast<double>(n.start + n.length) / static_cast<double>(len)), b.x0, 1.0f);
+        b.x1 = gl::clampSafe(static_cast<float>(static_cast<double>(n.start + n.length) / static_cast<double>(len)), b.x0, 1.0f);
         b.rgb = ch.color & 0xFFFFFF;
         k.blocks.push_back(b);
       }
@@ -217,9 +218,9 @@ bool fromJson(const Json& j, Sketch& out) {
   if (const Json* b = j.find("blocks"); b && b->is(Json::Type::Array)) {
     for (size_t i = 0; i + 5 <= b->array.size() && k.blocks.size() < kMaxBlocks; i += 5) {
       Block x;
-      x.row = std::clamp(static_cast<int>(b->array[i].number), 0, std::max(0, k.rows - 1));
+      x.row = gl::clampSafe(static_cast<int>(b->array[i].number), 0, std::max(0, k.rows - 1));
       x.x0 = std::clamp(static_cast<float>(b->array[i + 1].number / 10000.0), 0.0f, 1.0f);
-      x.x1 = std::clamp(static_cast<float>(b->array[i + 2].number / 10000.0), x.x0, 1.0f);
+      x.x1 = gl::clampSafe(static_cast<float>(b->array[i + 2].number / 10000.0), x.x0, 1.0f);
       x.rgb = static_cast<uint32_t>(b->array[i + 3].number) & 0xFFFFFF;
       x.muted = b->array[i + 4].number != 0;
       k.blocks.push_back(x);

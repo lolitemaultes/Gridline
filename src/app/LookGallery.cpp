@@ -146,12 +146,14 @@ void page1(Ctx& c, ImVec2 o, float W) {
     const ImVec2 a0(bx, y + 42), a1(bx + 96, y + 66), b0(bx, y + 76), b1(bx + 96, y + 102);
     P.Painter::button(dl, a0, a1, "Start", Primary, 0);
     P.Painter::button(dl, b0, b1, "Pressed", Primary | Active, 0);
+    const ImVec2 h0(bx, y + 112), h1(bx + 96, y + 136);  // (theme: Light primary buttons take dark text: the hovered face too)
+    P.Painter::button(dl, h0, h1, "Hovered", Primary | Hover, 0);
     static bool told = false;  // dev geometry for the button-language test (once a run)
     if (!told) {
       told = true;
       const float tx = x0 + 110 * 3.0f;  // the On column's text button
-      std::printf("gallery primary %.0f %.0f %.0f %.0f pressed %.0f %.0f %.0f %.0f on %.0f %.0f %.0f %.0f held %.0f %.0f %.0f %.0f\n", a0.x, a0.y, a1.x, a1.y,
-                  b0.x, b0.y, b1.x, b1.y, tx, y + 42, tx + 96, y + 66, x0 + 220, y + 42, x0 + 316, y + 66);
+      std::printf("gallery primary %.0f %.0f %.0f %.0f pressed %.0f %.0f %.0f %.0f on %.0f %.0f %.0f %.0f held %.0f %.0f %.0f %.0f hovered %.0f %.0f %.0f %.0f\n", a0.x, a0.y, a1.x, a1.y,
+                  b0.x, b0.y, b1.x, b1.y, tx, y + 42, tx + 96, y + 66, x0 + 220, y + 42, x0 + 316, y + 66, h0.x, h0.y, h1.x, h1.y);
       std::fflush(stdout);
     }
   }

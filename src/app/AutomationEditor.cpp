@@ -7,13 +7,12 @@
 // separate LFO dialog (start / end value, range and speed, shape, gate), and
 // the clip's target. Drawn entirely with Gridline's palette.
 #include "../core/I18n.h"
+#include "../core/ClipLock.h"
 #include "DialogLayout.h"
 #include "Keys.h"
 #include "AutomationEditor.h"
 #include "SnapMenu.h"
 #include "LayoutShellUi.h"
-#include "LogicPlugins.h"
-#include "LiveLook.h"
 #include "AutomationLane.h"
 #include "PixelGrid.h"
 #include "ScrollBarUi.h"
@@ -33,6 +32,7 @@
 #include "../core/PatternAutomation.h"
 #include "../core/Presets.h"
 #include "../core/Timeline.h"
+#include "../core/TrackModel.h"
 #include "../core/TrackModes.h"
 #include "../core/XmCompat.h"
 #include "App.h"
@@ -40,6 +40,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -252,7 +253,7 @@ void curveModeItems(App& a, const AutomationClip& ac, const ae::Selection& targe
 
 void copySelection(App& a, const AutomationClip& ac) {
   automationClipboard() = ae::copyPoints(ac.points, E.sel);
-  if (!automationClipboard().empty()) a.notify(std::to_string(automationClipboard().size()) + " points copied");
+  if (!automationClipboard().empty()) a.notify(i18n::plural(static_cast<long>(automationClipboard().size()), "%d point copied", "%d points copied"));
 }
 
 void pasteAt(App& a, Tick at, bool replace) {
@@ -294,7 +295,7 @@ void editorMenu(App& a) {
     E.sel = inv;
   }
   ImGui::Separator();
-  if (ImGui::MenuItem(i18n::tr("Cut"), keys::label("auto.cut"), false, !E.sel.empty())) {
+  if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), keys::label("auto.cut"), false, !E.sel.empty())) {
     copySelection(a, *ac);
     deleteSelection(a);
   }
@@ -429,7 +430,7 @@ void targetPicker(App& a, const AutomationClip& ac) {
     for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     if (!f.empty() && low.find(f) == std::string::npos) continue;
     if (++shown > 400) break;
-    ImGui::PushID(static_cast<int>(pid.packed() & 0x7FFFFFFF) ^ static_cast<int>(pid.packed() >> 31));
+    const pui::ParamIds ids(pid);  // K-680
     if (ImGui::Selectable(name.c_str(), pid.owner == ac.owner && pid.index == ac.index)) {
       const std::string oldName = shortTarget(s, {ac.owner, ac.index});
       const Pattern* inPat = E.pattern != kNoId ? s.pattern(E.pattern) : nullptr;
@@ -445,7 +446,6 @@ void targetPicker(App& a, const AutomationClip& ac) {
       }
       ImGui::CloseCurrentPopup();
     }
-    ImGui::PopID();
   }
   ImGui::EndChild();
 }
@@ -468,7 +468,7 @@ void sidePanel(App& a, const AutomationClip& ac, float width) {
     ImGui::InvisibleButton("##target", ImVec2(w, h));
     bool hov = ImGui::IsItemHovered();
     if (ImGui::IsItemClicked()) ImGui::OpenPopup("##targetpop");
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? P.surface700 : P.surface800, theme::kRadius);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? P.surface700 : P.surface800, theme::radius());
     dl->AddRectFilled(ImVec2(p.x + 6, p.y + 8), ImVec2(p.x + 10, p.y + h - 8), theme::rgb(ac.color), 2);
     theme::textEllipsis(dl, a.fontBold, theme::kFontCaption, ImVec2(p.x + 16, p.y + 5), w - 34, P.text, shortTarget(s, pid).c_str());
     std::string now = pid.owner == kNoId ? "Click to choose a parameter" : "Now " + fmtParam(s, pid, describeParam(s, pid) ? describeParam(s, pid)->toNormalized(*getParam(s, pid)) : 0);
@@ -568,12 +568,12 @@ void sidePanel(App& a, const AutomationClip& ac, float width) {
       }
       ui::Hint("Name of the clip (empty: the control's name)");
       const Pattern* inPat = s.pattern(E.pattern);
-      if (!livelook::active(a) && ImGui::Button(i18n::tr("Show the pattern"), ImVec2(w, 0)) && inPat) {  // clips-audit (F1): no rack in Clips
+      if (ImGui::Button(i18n::tr("Show the pattern"), ImVec2(w, 0)) && inPat) {
         a.selectPattern(E.pattern);
         a.showRack = true;
         a.focusWindow = "Channel rack";
       }
-      if (!livelook::active(a)) ui::Hint("Selects the pattern this clip belongs to (its row is in the channel rack)");
+      ui::Hint("Selects the pattern this clip belongs to (its row is in the channel rack)");
     } else if (ImGui::Button(i18n::tr("Select in playlist"), ImVec2(w, 0))) {
       a.playlist.selected.clear();
       for (const auto& c : s.playlist)
@@ -788,7 +788,7 @@ void drawLfoTool(App& a) {
   const bool canLive = lfo::canTarget(s, pid) && static_cast<int>(s.lfos.size()) < kMaxSongLfos;
   ImGui::BeginDisabled(!canLive);
   const bool makeLive = ui::TextButton("Make a live LFO instead", false, 0,
-                                       "A song LFO with this shape and speed moves the parameter as it plays (the LFO board); the clip is left as it is");
+                                       "A song LFO with this shape and speed moves the parameter as it plays (the Modulation board); the clip is left as it is");
   ImGui::EndDisabled();
   if (makeLive) {
     SongLfo l = lfo::makeDefault(s);
@@ -857,11 +857,11 @@ void drawLevelTools(App& a) {
     ImGui::SetNextItemWidth(240);
     if (ImGui::SliderFloat("##tol", &t, 0.1f, 20.0f, "Threshold  %.1f%%")) E.thinTol = t / 100.0;
     // K-171: straight or eased result; only the selection's span when 2+ points are selected.
-    const char* results[2] = {i18n::N_("Linear"), i18n::N_("Smooth")};
+    const char* results[2] = {i18n::N_("Linear"), C_("curve shape", "Smooth")};
     ui::Segmented("##thinshape", results, 2, &E.thinShape, 120);
     ae::thinRange(pv, sel, E.thinTol, E.thinShape == 1 ? AutoShape::Smooth : AutoShape::Curve);
-    ImGui::TextDisabled(i18n::tr("%zu \xE2\x86\x92 %zu points (%s)"), ac->points.size(), pv.size(),
-                        sel.size() >= 2 ? i18n::tr("the selection") : i18n::tr("the whole clip"));
+    ImGui::TextDisabled("%s", i18n::pluralf(static_cast<long>(pv.size()), "%zu \xE2\x86\x92 %zu point (%s)", "%zu \xE2\x86\x92 %zu points (%s)", ac->points.size(), pv.size(),
+                                            sel.size() >= 2 ? i18n::tr("the selection") : i18n::tr("the whole clip")).c_str());
     label = "thin out points";
   }
   E.preview = pv;
@@ -923,7 +923,7 @@ void drawCanvas(App& a, const AutomationClip& ac) {
   ImVec2 pinchPos{};
   const bool pinchZoom = gestureui::consumePinch(hovered, origin.x, origin.y, origin.x + avail.x, origin.y + avail.y, pinchMag, pinchPos);
   if (pinchZoom)
-    timeline::zoomAt(s, E.pxPerTick, E.scrollX, gesture::pinchFactor(pinchMag), std::clamp(pinchPos.x - gMin.x, 0.0f, gridW));
+    timeline::zoomAt(s, E.pxPerTick, E.scrollX, gesture::pinchFactor(pinchMag), gl::clampSafe(pinchPos.x - gMin.x, 0.0f, gridW));
   ImVec2 smartPos{};
   if (gestureui::consumeSmartZoom(hovered, origin.x, origin.y, origin.x + avail.x, origin.y + avail.y, smartPos)) {
     Tick span = std::max<Tick>(vis1 - vis0, s.beatTicks());
@@ -933,7 +933,7 @@ void drawCanvas(App& a, const AutomationClip& ac) {
     }
     const float fitZ = static_cast<float>(timeline::fitZoom(s, span + span / 4, gridW));
     const float fitS = std::max(0.0f, static_cast<float>(vis0) * fitZ - gridW / 40);
-    E.smartZoom.toggle(s, E.pxPerTick, E.scrollX, std::clamp(smartPos.x - gMin.x, 0.0f, gridW), fitZ, fitS);
+    E.smartZoom.toggle(s, E.pxPerTick, E.scrollX, gl::clampSafe(smartPos.x - gMin.x, 0.0f, gridW), fitZ, fitS);
   }
   // An end of the time scroller dragged: the thumb's length sets the zoom, the opposite edge's tick stays put (1:1).
   bool barZoom = false;
@@ -1187,7 +1187,7 @@ void drawCanvas(App& a, const AutomationClip& ac) {
   for (int k = 0; k <= 4; ++k) {
     float y = yOf(k / 4.0);
     std::string t = fmtParam(s, pid, clipToParam(ac, k / 4.0));
-    theme::textEllipsis(dl, a.fontMono, theme::kFontLabel, ImVec2(origin.x + 4, std::clamp(y - 7, gMin.y + 1, std::max(gMin.y + 1, gMax.y - 14))), axisW - 8,
+    theme::textEllipsis(dl, a.fontMono, theme::kFontLabel, ImVec2(origin.x + 4, gl::clampSafe(y - 7, gMin.y + 1, std::max(gMin.y + 1, gMax.y - 14))), axisW - 8,
                         k == 2 ? P.textDim : P.textFaint, t.c_str());
   }
   dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(origin.x + 6, rulerTop + 7), P.textFaint, "VALUE");
@@ -1207,7 +1207,7 @@ void drawCanvas(App& a, const AutomationClip& ac) {
         line[n++] = ImVec2(x, by1 - static_cast<float>(v) * (by1 - by0));
       }
       dl->PushClipRect(hBar.p0, hBar.p1, true);
-      dl->AddPolyline(line, n, theme::withAlpha(col, 0.9f), ImDrawFlags_None, 1.25f);
+      dl->AddPolyline(line, n, scrollbarui::markInk(theme::withAlpha(col, 0.9f)), ImDrawFlags_None, 1.25f);
       dl->PopClipRect();
     }
   }
@@ -1234,7 +1234,7 @@ void drawCanvas(App& a, const AutomationClip& ac) {
   }
 
   // ---- interaction ----
-  const Tick curContent = contentAt(std::clamp(m.x, gMin.x, gMax.x));
+  const Tick curContent = contentAt(gl::clampSafe(m.x, gMin.x, gMax.x));
   // Read-out under the pointer.
   if (hovered && inGrid) {
     double v = hoverPoint >= 0 ? pts[static_cast<size_t>(hoverPoint)].value : valueAtY(m.y);
@@ -1248,8 +1248,8 @@ void drawCanvas(App& a, const AutomationClip& ac) {
     }
     ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, text.c_str());
     ImVec2 tp(std::min(m.x + 14, gMax.x - ts.x - 10), std::max(gMin.y + 4, m.y - 26));
-    dl->AddRectFilled(ImVec2(tp.x - 5, tp.y - 3), ImVec2(tp.x + ts.x + 5, tp.y + ts.y + 3), theme::withAlpha(theme::popupBg(P), 0.95f), theme::kRadiusSm);
-    dl->AddRect(ImVec2(tp.x - 5, tp.y - 3), ImVec2(tp.x + ts.x + 5, tp.y + ts.y + 3), P.dark ? theme::withAlpha(P.ink, 0.6f) : P.line, theme::kRadiusSm);
+    dl->AddRectFilled(ImVec2(tp.x - 5, tp.y - 3), ImVec2(tp.x + ts.x + 5, tp.y + ts.y + 3), theme::withAlpha(theme::popupBg(P), 0.95f), theme::radiusSm());
+    dl->AddRect(ImVec2(tp.x - 5, tp.y - 3), ImVec2(tp.x + ts.x + 5, tp.y + ts.y + 3), P.dark ? theme::withAlpha(P.ink, 0.6f) : P.line, theme::radiusSm());
     dl->AddText(a.fontMono, theme::kFontLabel, tp, P.text, text.c_str());
     if (hoverPoint >= 0 || hoverHandle >= 0) ImGui::SetMouseCursor(hoverHandle >= 0 ? ImGuiMouseCursor_ResizeNS : ImGuiMouseCursor_Hand);
     a.setHint("Click: add a point \xC2\xB7 drag points (Shift+click: add to selection) \xC2\xB7 drag a ring: tension \xC2\xB7 Ctrl+drag: select \xC2\xB7 "
@@ -1509,7 +1509,6 @@ struct Recording {
   bool arrangement = false;
 };
 std::vector<Recording> recs;
-std::vector<Recording> gHeld;  // N58-01: Arrangement takes waiting for the launches' capture to be written
 std::map<uint64_t, double> gLaneBase;  // R06-03: each lane parameter's value before a take (normalized)
 bool recordOn = true;
 bool* gArm = &recordOn;  // N58-01: the one automation arm (App::recOptions.automation once the app runs)
@@ -1526,12 +1525,10 @@ bool observerInstalled = false;
 // renders and exports never see it (their builders are their own). It ends:
 //   Clips  - on Re-enable automation (the control bar's button beside the arm, or Options), as the
 //            session-style reference keeps an override until it is re-enabled (stopping keeps it);
-//   Studio, Tracker - on stop (the next playback reads the automation again) or Re-enable;
-//   Smooth - when the control is let go (its Read convention: a held control follows the hand, a
-//            released one its curve) or Re-enable. Touch, Latch and Write lanes write as before.
+//   Studio, Tracker - on stop (the next playback reads the automation again) or Re-enable.
+// Touch, Latch and Write lanes write as before.
 // A take writing the parameter ends its override; a new or opened project clears them all.
 std::vector<ParamId> gOverride;
-double gOverrideTouch = 0;   // a.now of the last overriding move (Smooth: a controller's moves hold briefly)
 uint64_t gOverrideEpoch = 0;  // the project the overrides belong to (Document::projectEpoch)
 bool gOverrideWasPlaying = false;
 
@@ -1567,7 +1564,6 @@ void holdOverride(App& a, ParamId pid) {
 void overrideTouch(App& a, ParamId pid) {
   if (!hasAutomation(a, pid)) return;
   if (!overridden(pid)) gOverride.push_back(pid);
-  gOverrideTouch = a.now;
   holdOverride(a, pid);
 }
 
@@ -1593,20 +1589,8 @@ void overrideTick(App& a) {
     gOverrideEpoch = a.doc.projectEpoch();
     releaseAllOverrides(a);
   }
-  // K-314 (A-04): Clips' overrides last until re-enabled; leaving Clips ends them, as the layout taken
-  // ends its own at stop (or on release, Smooth) and would otherwise keep Clips' for a whole playback.
-  static bool wasClips = false;
-  const bool clipsNow = livelook::active(a);
-  if (wasClips && !clipsNow) {
-    releaseAllOverrides(a);
-  }
-  wasClips = clipsNow;
   if (gOverride.empty()) return;
-  if (clipsNow) {
-    // Clips: kept until re-enabled
-  } else if (logicplug::active(a)) {
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && a.now - gOverrideTouch > 0.35) releaseAllOverrides(a);
-  } else if (stopped) {
+  if (stopped) {
     releaseAllOverrides(a);
   }
   for (size_t i = 0; i < gOverride.size();) {
@@ -1635,8 +1619,8 @@ int laneTrackOf(const Song& s, ParamId pid, int* mode) {
   for (size_t i = 0; i < s.tracks.size(); ++i) {
     const PlaylistTrack& t = s.tracks[i];
     if (t.autoMode < 2) continue;
-    const MixerTrack* st = logicplug::trackStrip(s, static_cast<int>(i));
-    const Channel* ch = logicplug::trackSound(s, static_cast<int>(i), nullptr);
+    const MixerTrack* st = trackmodel::trackStrip(s, static_cast<int>(i));
+    const Channel* ch = trackmodel::trackSound(s, static_cast<int>(i), nullptr);
     if ((st && st->id == pid.owner) || (ch && ch->id == pid.owner)) {
       if (mode) *mode = t.autoMode;
       return static_cast<int>(i);
@@ -1658,12 +1642,6 @@ void commitRecording(App& a, Recording& r) {
     if (const PatternAutomation* l = findPatternLane(*p, r.pid.owner, r.pid.index)) {
       lane = l->points;
       for (auto& q : rec) q.value = static_cast<float>(paramToAutomation(*l, q.value));  // J-173: into the clip's range
-    }
-    // Checkpoint 60 (N59-02): Clips' Session record: a later move of the same take keeps the curve
-    // before it as it was, up to the tick before the move (no ramp across the pause).
-    if (livelook::active(a) && !lane.empty() && lane.front().pos < from && from > 0) {
-      rec.insert(rec.begin(), AutoPoint{from - 1, static_cast<float>(ae::valueAt(lane, static_cast<double>(from - 1))), 0, AutoShape::Hold});
-      from -= 1;
     }
     ae::mergeRecorded(lane, rec, from, to, tol);
     ParamId pid = r.pid;
@@ -1705,9 +1683,10 @@ void commitRecording(App& a, Recording& r) {
   ParamId pid = r.pid;
   std::string name = paramDisplayName(s, pid);
   // A free playlist track for [start, start + len) (K-112B: a lane's take: the lane's own track).
-  int track = r.laneTrack >= 0 ? r.laneTrack : 0;
-  for (; r.laneTrack < 0; ++track) {
-    bool busy = false;
+  const bool onLane = r.laneTrack >= 0 && !cliplock::locked(s, r.laneTrack);
+  int track = onLane ? r.laneTrack : 0;
+  for (; !onLane; ++track) {
+    bool busy = cliplock::locked(s, track);  // K-581: a take is never lost to a lock
     for (const auto& c : s.playlist) busy = busy || (c.track == track && c.start < start + len && c.start + s.clipLength(c) > start);
     if (!busy) break;
   }
@@ -1731,10 +1710,8 @@ void commitRecording(App& a, Recording& r) {
   });
 }
 
-// Checkpoint 59 (N58-01): whether a recording runs, and where its automation goes. Clips: Session record
-// writes into the recording clip (at its content tick), Arrangement record (F9) into the Arrangement (at
-// the arrangement tick the launches recorded with it land at); the clip grid playing without recording
-// records nothing. (The other layouts record moves with the recording's own takes: onParamSet.)
+// Checkpoint 59 (N58-01): whether a recording runs, and where its automation goes.
+// (The other layouts record moves with the recording's own takes: onParamSet.)
 struct RecordWhere {
   bool on = false;
   bool arrangement = false;
@@ -1742,31 +1719,9 @@ struct RecordWhere {
   ObjectId pattern = kNoId;
   Tick tick = 0;
 };
-// `owner`: the control's owner (a channel or mixer track); Session record takes the moves of its own
-// track's controls (kNoId: any).
-RecordWhere recordWhere(const App& a, ObjectId owner = kNoId) {
+RecordWhere recordWhere(const App& a, ObjectId /*owner*/ = kNoId) {
   RecordWhere w;
   if (!a.engine.playing() || a.engine.countingIn()) return w;
-  if (livelook::active(a)) {
-    ObjectId pat = kNoId;
-    Tick len = 0;
-    double origin = 0;
-    const Clip* sc = a.doc.song().clip(livelook::sessionRecordClip(a));
-    const bool own = sc && (owner == kNoId || trackmodes::controlTrack(a.doc.song(), owner) == sc->track);
-    if (own && livelook::sessionRecordTarget(a, pat, len, origin)) {
-      const Clip* c = sc;
-      const double at = std::fmod(std::max(0.0, a.engine.position() - origin), static_cast<double>(std::max<Tick>(1, len)));
-      w.on = w.session = true;
-      w.pattern = pat;
-      w.tick = static_cast<Tick>(at) + (c ? c->offset : 0);
-      return w;
-    }
-    double t = 0;
-    if (livelook::arrangementRecordTick(a, t)) {
-      w.on = w.arrangement = true;
-      w.tick = static_cast<Tick>(std::llround(t));
-    }
-  }
   return w;
 }
 
@@ -1782,14 +1737,14 @@ void onParamSet(App& a, ParamId pid, double value) {
   // Checkpoint 59 (N58-01): the automation arm records moves while a recording runs, in every layout:
   // one switch (Clips' control-bar arm, Options > Record automation, the record menu's filter).
   // Studio and Tracker: a move joins the recording as a linked controller's does (the recording's
-  // automation target decides where it goes). Smooth: its tracks' automation modes (above) and its
-  // linked controllers record it, as before. Clips: below.
+  // automation target decides where it goes). A track's Touch, Latch or Write lane (above) records it
+  // itself.
   // N59-01: a move no take writes overrides the control's automation; one a take writes ends it.
   // (A linked controller's move is written by the MIDI recorder while a recording runs.)
   const bool controllerWrites = gFromController && *gArm && a.recorder.active();
-  if (!byMode && !livelook::active(a)) {
-    if (*gArm && !gFromController && !logicplug::active(a) && a.recorder.active()) a.recorder.controller(pid, n, a.recordTick());
-    if (controllerWrites || (*gArm && !logicplug::active(a) && a.recorder.active())) releaseOverride(a, pid);
+  if (!byMode) {
+    if (*gArm && !gFromController && a.recorder.active()) a.recorder.controller(pid, n, a.recordTick());
+    if (controllerWrites || (*gArm && a.recorder.active())) releaseOverride(a, pid);
     else overrideTouch(a, pid);
     return;
   }
@@ -1907,12 +1862,6 @@ void recorderTick(App& a) {
       nr.step = a.doc.groupDepth() == 0 ? a.doc.history().stateSerial() : 0;
       recs.push_back(nr);
     }
-  // N58-01: the held Arrangement takes go in once the capture wrote the launches.
-  if (!gHeld.empty() && !livelook::arrangementCapturing(a)) {
-    std::vector<Recording> held = std::move(gHeld);
-    gHeld.clear();
-    for (Recording& r : held) a.doc.amendStep(r.step, [&] { commitRecording(a, r); });
-  }
   // R05-05: Touch writes while the control is held, moving or not (a held mouse button).
   const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
   for (auto& x : recs)  // Latch / Write (and a held Touch): the take holds its last value while the song plays on
@@ -1947,25 +1896,6 @@ void recorderTick(App& a) {
       }
       Recording r = recs[i];
       recs.erase(recs.begin() + static_cast<long>(i));
-      if (r.arrangement && livelook::arrangementCapturing(a)) {
-        // N58-01: a new lane moves the tracks under it, so the take waits until the launches recorded
-        // with it are in the arrangement (when recording stops). Takes of one control join.
-        bool joined = false;
-        for (Recording& h : gHeld) {
-          if (h.pid == r.pid && !joined) {
-            // Checkpoint 60 (N59-02): a hold point, so the curve keeps the last move's value up to the
-            // next move instead of ramping across the pause between them.
-            if (!h.pts.empty() && !r.pts.empty() && r.pts.front().pos - 1 > h.pts.back().pos)
-              h.pts.push_back(AutoPoint{r.pts.front().pos - 1, h.pts.back().value, 0, AutoShape::Hold});
-            h.pts.insert(h.pts.end(), r.pts.begin(), r.pts.end());
-            h.step = r.step;
-            joined = true;
-          }
-        }
-        if (!joined) gHeld.push_back(r);
-        a.doc.endGesture();
-        continue;
-      }
       a.doc.amendStep(r.step, [&] {
         commitRecording(a, r);  // K-141: with the knob move, one undo step
         // R06-03: a lane take writes automation, not the control's own value: that goes back to
@@ -1994,17 +1924,11 @@ void recorderTick(App& a) {
 bool& automationRecording() { return *gArm; }
 void bindAutomationArm(bool* arm) { gArm = arm ? arm : &recordOn; }
 bool& automationFromController() { return gFromController; }
-bool automationCapturing(const App& a) { return *gArm && livelook::active(a) && recordWhere(a).on; }
+bool automationCapturing(const App&) { return false; }
 bool& automationRecordHold() { return recordHold; }
-bool automationTakesPending() { return !gHeld.empty(); }
 bool automationOverridden(ParamId pid) { return overridden(pid); }
 int automationOverrideCount() { return static_cast<int>(gOverride.size()); }
 void reenableAutomation(App& a) { releaseAllOverrides(a); }
-bool automationTakeActive(ParamId pid) {
-  for (const auto& x : recs)
-    if (x.pid == pid) return true;
-  return false;
-}
 
 void closeAutomationEditor() { E.open = false; }
 
@@ -2159,7 +2083,7 @@ ObjectId createAutomationClip(App& a, ParamId pid, bool newLane) {
   int track = 0;
   for (const auto& c : s.playlist) track = std::max(track, c.track + 1);
   for (int t = 0; t < track && !newLane; ++t) {
-    bool busy = false;
+    bool busy = cliplock::locked(s, t);  // K-581
     for (const auto& c : s.playlist) busy = busy || (c.track == t && c.start < start + len && c.start + s.clipLength(c) > start);
     bool hasAuto = false;
     for (const auto& c : s.playlist) hasAuto = hasAuto || (c.track == t && c.kind == ClipKind::Automation);
@@ -2168,19 +2092,10 @@ ObjectId createAutomationClip(App& a, ParamId pid, bool newLane) {
       break;
     }
   }
+  while (cliplock::locked(s, track)) ++track;
   std::string name = paramDisplayName(s, pid);
   ObjectId autoId = kNoId, clipId = kNoId;
-  // N52-10: in Clips a new lane belongs to its track: right under it in the Arrangement (never a clip
-  // grid column), its clip in the arrangement (not in a grid slot).
-  const bool clipsLane = newLane && livelook::active(a);
-  if (clipsLane && start < s.live.areaEnd) {
-    start = std::max(start, s.live.areaEnd);
-    start = mm.barStartAt(start) < start ? mm.addBars(mm.barStartAt(start), 1) : start;
-    len = mm.addBars(start, 4) - start;
-  }
-  a.doc.editSong("create automation clip", [&](Song& x) {
-    if (clipsLane)
-      if (const int lane = trackmodes::addAutomationLane(x, pid.owner, name); lane >= 0) track = lane;
+  const bool made = a.doc.editSong("create automation clip", [&](Song& x) {
     AutomationClip c;
     c.id = x.allocateId();
     c.name = name;
@@ -2202,6 +2117,7 @@ ObjectId createAutomationClip(App& a, ParamId pid, bool newLane) {
     x.automations.push_back(std::move(c));
     x.playlist.push_back(k);
   });
+  if (!made) return kNoId;
   openAutomationEditor(a, autoId, clipId);
   a.notify("Automation clip for " + name);
   return autoId;
@@ -2259,26 +2175,6 @@ void automationMenuItems(App& a, ParamId pid) {
   if (!describeParam(s, pid)) return;
   // J-173: a clip in the playlist or inside the current pattern (the pattern first while
   // pattern mode plays, the arrangement first in song mode).
-  if (livelook::active(a)) {  // N49-11: Clips shows and deletes the control's automation; no pattern or event terms
-    std::vector<ObjectId> ids;
-    for (const auto& c : s.automations)
-      if (c.owner == pid.owner && c.index == pid.index) ids.push_back(c.id);
-    if (ImGui::MenuItem(i18n::tr("Show automation"))) {
-      if (ids.empty()) createAutomationClip(a, pid);
-      else openAutomationEditor(a, ids.front());
-    }
-    if (ImGui::MenuItem(i18n::tr("Delete automation"), nullptr, false, !ids.empty())) {
-      const std::set<ObjectId> gone(ids.begin(), ids.end());
-      a.doc.editSong("delete automation", [&gone](Song& x) {
-        x.playlist.erase(std::remove_if(x.playlist.begin(), x.playlist.end(),
-                                        [&](const Clip& c) { return c.kind == ClipKind::Automation && gone.count(c.source) > 0; }),
-                         x.playlist.end());
-        x.automations.erase(std::remove_if(x.automations.begin(), x.automations.end(), [&](const AutomationClip& c) { return gone.count(c.id) > 0; }),
-                            x.automations.end());
-      });
-    }
-    return;
-  }
   const Pattern* curPat = s.pattern(a.curPattern);
   const bool hasInPat = curPat && findPatternLane(*curPat, pid.owner, pid.index);
   const std::string inPat = curPat ? (hasInPat ? std::string(i18n::tr("Edit automation clip in pattern")) + " \"" + curPat->name + "\""

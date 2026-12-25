@@ -1,8 +1,8 @@
-# Gridline - K-106 (checkpoint 16): a song arranged in the Tracker is the same song in every layout.
+# Gridline - K-106 (checkpoint 16): a song arranged in the Tracker is the same song in Studio.
 #   1. In the Tracker: a song of seven entries built from four patterns on the Song page (append, set,
 #      move, insert, delete, a clone and its length), a note typed into a pattern, a section looped;
-#      saved. The app then switches to Studio, Clips, Smooth and back to the Tracker, saving in
-#      each: every save is byte for byte the Tracker's.
+#      saved. The app then switches to Studio and back to the Tracker, saving in each: every save
+#      is byte for byte the Tracker's.
 #   2. That file opened again (in the Tracker, then in Studio) and saved: the same bytes, and the
 #      order list reads back as it was arranged.
 #   3. The pattern's tracks: one per rack channel, empty ones too, in the rack's order after a move
@@ -14,6 +14,7 @@ file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 set(failures 0)
+include("${CMAKE_CURRENT_LIST_DIR}/project_id_lib.cmake")  # saves at two paths: copies, each with its own project id
 set(runSize 1440x900)
 macro(fail msg)
   message(SEND_ERROR "FAIL: ${msg}")
@@ -104,27 +105,20 @@ string(APPEND S "${f} tracker order dump\n")
 math(EXPR f "${f} + 2")
 string(APPEND S "${f} save \"${OUT}/tracker.gridline.json\"\n")
 set(saveT ${f})
-# The other layouts, each saving once it is on screen; then the Tracker again.
+# Studio, saving once it is on screen; then the Tracker again.
 math(EXPR swS "${f} + 10")
 math(EXPR svS "${f} + 30")
-math(EXPR swC "${f} + 40")
-math(EXPR svC "${f} + 60")
-math(EXPR swL "${f} + 70")
-math(EXPR svL "${f} + 90")
 math(EXPR swT "${f} + 100")
 math(EXPR svT "${f} + 120")
 math(EXPR dT "${f} + 122")
 math(EXPR frames0 "${f} + 128")  # (a run ends by quitting: an idle window waits for events, frames or not)
 string(APPEND S "${svS} save \"${OUT}/studio.gridline.json\"
-${svC} save \"${OUT}/clips.gridline.json\"
-${svL} save \"${OUT}/smooth.gridline.json\"
 ${svT} save \"${OUT}/back.gridline.json\"
 ${dT} tracker order dump
 ${frames0} quit discard
 ")
 math(EXPR frames "${f} + 135")
-run(arrange tracker "${OUT}/base.gridline.json" ${frames} "${S}" --switch-layout studio@${swS} --switch-layout live@${swC} --switch-layout logic@${swL}
-    --switch-layout tracker@${swT})
+run(arrange tracker "${OUT}/base.gridline.json" ${frames} "${S}" --switch-layout studio@${swS} --switch-layout tracker@${swT})
 set(arrangeLog "${out}")
 string(REGEX MATCH "order frame ${saveT} \\(dump\\)[^\n]*" _ "${out}")
 string(REGEX MATCH "order frame [0-9]+ \\(dump\\): n ([0-9]+) \\|([^|]*)\\| patterns ([0-9]+) \\| loop ([0-9-]+)[^\n]*playing 1" playingLine "${out}")
@@ -134,28 +128,20 @@ elseif(NOT CMAKE_MATCH_1 STREQUAL "7" OR NOT CMAKE_MATCH_2 STREQUAL " 01 02 04 0
   fail("the arranged order is not 7 entries 01 02 04 05 02 04 01 of 6 patterns, looped 2-4: ${playingLine}")
 endif()
 # (The clone goes in after its source, so the patterns after it renumber: 03 Theme is 04 now.)
-# Studio's save is the Tracker's, byte for byte. Clips, once shown, keeps its own view in the song
-# (N48-07: "live": {"view": ...}, the one key it adds); past that key Clips, Smooth and the Tracker
-# again save the same bytes.
-file(READ "${OUT}/tracker.gridline.json" tText)
-foreach(tag studio clips smooth back)
+# Studio's save is the Tracker's, byte for byte; the Tracker's again too, past the one key a song can
+# carry from an earlier visit to Clips (N48-07: "live": {"view": ...}), as the check always read.
+song_text(tText "${OUT}/tracker.gridline.json")
+foreach(tag studio back)
   if(NOT EXISTS "${OUT}/${tag}.gridline.json")
     fail("${tag}: nothing saved")
     continue()
   endif()
-  file(READ "${OUT}/${tag}.gridline.json" h)
+  song_text(h "${OUT}/${tag}.gridline.json")
   if(NOT tag STREQUAL "studio")
     string(REGEX REPLACE "\n  \"live\": {\n    \"view\": \"[a-z]+\"\n  }," "" h "${h}")
   endif()
   if(NOT h STREQUAL tText)
     fail("${tag}: the save differs from the Tracker's (diff ${OUT}/tracker.gridline.json ${OUT}/${tag}.gridline.json)")
-  endif()
-endforeach()
-file(SHA256 "${OUT}/clips.gridline.json" c)
-foreach(tag smooth back)
-  file(SHA256 "${OUT}/${tag}.gridline.json" h)
-  if(NOT h STREQUAL c)
-    fail("${tag}: the save differs from Clips' (diff ${OUT}/clips.gridline.json ${OUT}/${tag}.gridline.json)")
   endif()
 endforeach()
 string(REGEX MATCH "order frame ${dT} \\(dump\\): n 7 \\| 01 02 04 05 02 04 01 \\|" back "${arrangeLog}")
@@ -223,4 +209,4 @@ set(runSize 1440x900)
 if(failures GREATER 0)
   message(FATAL_ERROR "${failures} failure(s)")
 endif()
-message(STATUS "ok - arranged in the Tracker; Studio, Clips, Smooth and the Tracker again save the same bytes; reopened, the order holds; the tracks are the rack's channels")
+message(STATUS "ok - arranged in the Tracker; Studio and the Tracker again save the same bytes; reopened, the order holds; the tracks are the rack's channels")

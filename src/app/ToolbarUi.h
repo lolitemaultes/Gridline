@@ -26,9 +26,6 @@ toolbar::Model layoutModel(App& a, layout::Preset p);
 // Something changed (a workspace switch, a settings edit): read the model again.
 void changed();
 
-bool shown(App& a, const char* part);   // the active layout's bar shows this part
-bool always(App& a, const char* part);  // ... and keeps it when the window is narrow
-
 // Edits of a layout's bar or pins: the active workspace's own when it keeps its own, else the layout's.
 // Each is one settings write.
 void setBar(App& a, layout::Preset p, const toolbar::Bar& b);
@@ -98,6 +95,8 @@ class PartDrag {
 // Dev: each bar notes where it drew its parts this frame (the side it laid them in, from x0 to x1) and
 // the edges its left and right groups are laid from ("toolbar parts" prints them, for alignment checks).
 void notePart(const std::string& id, const std::string& side, float x0, float x1);
+// The part `id` noted this frame is drawn inside the part before it ("joined" in "toolbar parts": its gap is 0)
+void notePartJoined(const std::string& id);
 void noteBarEdges(float left, float right);
 
 // Dev: "toolbar dump|parts|hide <part>|show <part>|move <part> <dir>|pin <command> [label]|unpin <command>|run <n>|list|reset|always <part>|rows".

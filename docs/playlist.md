@@ -37,10 +37,29 @@ Groups stay together:
 Each move is one undo step, is saved with the project and reaches collaborators. Moving tracks
 changes only the arrangement you are working on.
 
+## Locking a track
+
+**Lock** in the track menu keeps the track's clips as they are: which clips it has, their place,
+length, audio and sound. An edit of them is not made, and a notice names the track. With clips of
+other tracks selected too, those change and the locked ones stay. **Insert space**, **Delete space**
+and **Duplicate** (time) are refused only when a clip on a locked track would move or be cut. In the
+clip menu and the Audio clip window, everything that changes the clip is greyed out.
+
+You can still open and rename a clip, show its take lanes, render it to a file, edit the notes of its
+pattern, and move, copy or delete the track itself. Undo and redo work as always.
+
+A recording is never lost: a take for a locked track goes to the nearest free track below it, or to a new
+one at the end, and a notice names both. Loop layers recorded over a pad of a locked track go into one new
+clip on such a track, which plays along. Deleting a pattern, or the channel of an audio clip, is refused
+while a locked track uses it, in the arrangement shown or in another one; the notice names that arrangement.
+Commands that choose a track for their new clip (recorded automation, a render, stems, an imported file,
+**Send to playlist**) pass over locked tracks. In a shared project the lock holds for everyone; an edit someone made
+before the lock reached them still arrives. A new tempo, another PPQ and a relinked sample reach locked clips too.
+
 ## Arrangements
 
 A project can hold several arrangements of the same patterns and sounds. The arrangement switcher
-in the header (in Studio, Clips, Smooth and the Tracker alike) shows the arrangement you are on,
+in the header (in Studio and the Tracker alike) shows the arrangement you are on,
 with a dot while it plays. Click it for the list, with each arrangement's length in bars, and pick
 one to switch to it. The same list has **New arrangement**, **Duplicate arrangement**, **Rename
 arrangement**, **Move arrangement up** and **Move arrangement down**, and **Delete arrangement**
@@ -49,9 +68,9 @@ chosen one or every arrangement (see [docs/rendering.md](rendering.md#the-export
 
 ## Playing to the end of the song
 
-In Song mode, playback goes back to the start when it reaches the end of the song (in Clips, the
-end of the arrangement) and plays on. To stop there instead, tick **Stop at end of song** in the
-Stop button's right-click menu. Exports always end at the end of the song.
+In Song mode, playback goes back to the start when it reaches the end of the song and plays on. To
+stop there instead, tick **Stop at end of song** in the Stop button's right-click menu. Exports
+always end at the end of the song.
 
 ## Clip menus
 
@@ -85,8 +104,7 @@ back to 0 unlocks them.
 
 The root note and fine tune of the channel that plays an audio clip (set in the Audio clip window,
 the sampler or the channel rack) change the clip's pitch: it plays higher or lower exactly as the
-channel's notes on C5 do, and keeps its length. This works in every time mode and for clips
-launched in Clips.
+channel's notes on C5 do, and keeps its length. This works in every time mode.
 
 ## Renaming a pattern
 
@@ -100,13 +118,13 @@ plug-in** in the clip's menu. See [docs/ara.md](ara.md).
 
 ## Rendering clips
 
-Right-click a clip, or open an audio clip's header drop-down, and choose **Render clip to audio**. The clip is rendered on its own (its track's effects and its automation included, nothing else in the song) over exactly its length, and replaces itself with an audio clip on the same track, at the same start and of the same length, muted if it was muted. The new audio plays on a sampler channel named after the clip with "(rendered)", and the render is sample for sample what the clip played. **Render clip to file...** saves the same render as a WAV file instead.
+Right-click a clip, or open an audio clip's header drop-down, and choose **Render clip to audio**. The clip is rendered on its own (its track's effects and its automation included, nothing else in the song) over exactly its length, and replaces itself with an audio clip on the same track, at the same start and of the same length, muted if it was muted. The new audio plays on a sampler channel named after the clip with "(rendered)", and the render is sample for sample what the clip played, at the rate your sound device runs at. **Render clip to file...** saves the same render as a WAV file instead.
 
 With several clips selected the rows are **Render each clip to audio** (each clip becomes its own audio clip, all in one undo step) and **Render each clip to a file...**, which asks for a folder and writes one WAV file per clip, named after the clips ("Name", "Name 2" and so on), never overwriting a file already there.
 
 ## Silence
 
-An audio clip's menu has **Silence** (in Clips, its rows are in the menu itself): **Trim silence at the ends** moves the clip's start and end in to its first and last sound, and **Remove silence** cuts the clip into its parts with sound and takes out the silences between them. The first part keeps the clip's identity; each cut gets a short fade, and the clip's own fades stay at its ends. With **Close the gaps** on, the parts are packed one after the other from the clip's start and the later clips on the track move left by the time taken out. A looping clip is left alone (turn its loop off first).
+An audio clip's menu has **Silence**: **Trim silence at the ends** moves the clip's start and end in to its first and last sound, and **Remove silence** cuts the clip into its parts with sound and takes out the silences between them. The first part keeps the clip's identity; each cut gets a short fade, and the clip's own fades stay at its ends. With **Close the gaps** on, the parts are packed one after the other from the clip's start and the later clips on the track move left by the time taken out. A looping clip is left alone (turn its loop off first).
 
 **Silence settings** (in the same menu, and in Loupe) holds the detection, shared by the playlist, Loupe and the instruments:
 
@@ -121,7 +139,7 @@ Short clicks in a silence count as silence. Every change is one undo step and re
 
 ## Audio tools
 
-An audio clip's menu has **Audio tools**, in every layout (Studio's playlist, the Clips arrangement and its clip slots, Smooth's regions and the Tracker's clip pages), with Loupe's tools for the clip:
+An audio clip's menu has **Audio tools**, in every layout (Studio's playlist and the Tracker's clip pages), with Loupe's tools for the clip:
 
 - Repair: **Clean up...** (noise reduction), **Declick...**, **Declip...**, **Deverb...** and **Noise gate...**
 - Sound: **Equalize...**, **Reverb...** and **Blur...**

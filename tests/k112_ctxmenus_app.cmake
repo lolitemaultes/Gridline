@@ -1,8 +1,6 @@
 # Gridline - K-112: the order of the track header and clip context menus, pinned per menu style.
-#   Live orders these menus its own way (the object menu skeleton: edit rows, rename, freeze, insert,
-#   content, look last); Studio keeps the order it had. For Studio and Live the app opens each menu
-#   (--menu <name>, ContextMenus.cpp drawDevMenu: track, clip, patclip; Live also device: the device band's
-#   title bar menu) and writes its rows as drawn
+#   Studio keeps the order it had. For Studio the app opens each menu
+#   (--menu <name>, ContextMenus.cpp drawDevMenu: track, clip, patclip, knob, mixer: insert 1) and writes its rows as drawn
 #   (MENUDUMP: one row per line, separators as dashed lines) and its whole tree (MENUTREE: every
 #   submenu entered). Both must equal the committed text (tests/k112/ctxmenu_<style>_<menu>.txt), so a
 #   change to Studio's order fails here, not only by eye.
@@ -14,11 +12,8 @@ set(ENV{SDL_AUDIODRIVER} "dummy")
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 
 set(failures 0)
-foreach(L studio live)
-  foreach(M track clip patclip device knob)
-    if(L STREQUAL "studio" AND M STREQUAL "device")
-      continue()  # the device band (and its menu) is the Live layout's
-    endif()
+foreach(L studio)
+  foreach(M track clip patclip knob mixer)
     set(cfg "${OUT}/cfg_${L}_${M}")
     file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
     file(WRITE "${cfg}/gridline/settings.json"

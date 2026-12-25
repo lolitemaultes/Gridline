@@ -1,0 +1,130 @@
+--- topic
+id: cmd:mixer.deselect
+kind: command
+title: Deselect tracks (keeps the focused one)
+summary: Clears the mixer track selection, keeping the focused track.
+keywords: [deselect, tracks]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.inspector
+kind: command
+title: Show or hide the inspector
+summary: Shows or hides the mixer inspector with the track's effects, sends and EQ.
+keywords: [inspector]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.moveLeft
+kind: command
+title: Move track left
+summary: Moves the selected mixer tracks one place left.
+keywords: [move, tracks]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.moveRight
+kind: command
+title: Move track right
+summary: Moves the selected mixer tracks one place right.
+keywords: [move, tracks]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.renderArmed
+kind: command
+title: Render armed tracks
+summary: Renders each armed mixer track to its own WAV file, in the background.
+keywords: [render, stems, armed]
+tags: [mixer]
+status: draft
+---
+It asks for a folder and a base name first.
+
+--- topic
+id: cmd:mixer.renderSelected
+kind: command
+title: Render selected tracks
+summary: Renders each selected mixer track to its own WAV file, in the background.
+keywords: [render, stems]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.routeFromHere
+kind: command
+title: Route selected channels from this track on
+summary: Routes the selected channels to tracks in a row, starting at the focused one.
+keywords: [route, channels]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.routeHere
+kind: command
+title: Route selected channels to this track
+summary: Routes the selected channels to the focused mixer track.
+keywords: [route, channels]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.selectAll
+kind: command
+title: Select all insert tracks
+summary: Selects every insert track that is not hidden.
+keywords: [select, tracks]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.selectRoutedChannels
+kind: command
+title: Select the channels routed to the focused track
+summary: Selects the channels routed to the focused track and shows the channel rack.
+keywords: [select, channels, route]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.selectRoutedTo
+kind: command
+title: Select the tracks routed to the focused track
+summary: Selects the tracks that route into the focused track.
+keywords: [select, route]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.solo
+kind: command
+title: Solo selected track
+summary: Solos the focused mixer track on its own, or ends the solo.
+keywords: [solo]
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: cmd:mixer.waveforms
+kind: command
+title: Show waveforms
+summary: Shows or hides waveforms on the mixer strips.
+keywords: [waveforms]
+tags: [mixer]
+status: draft
+---

@@ -3,34 +3,40 @@
 Gridline can speak. In the channel rack, open the add menu (the **+** under the channels, or
 right-click an empty part of the rack) and choose **Speech...**.
 
-1. **Text**: type (or paste) what it should say. A comma makes a short pause; a full stop,
-   question mark or new line ends a phrase, and the voice falls at its end. Digits are spoken one
-   by one. **Channel name** names the channel it adds (empty: the
-   first words of the text).
-2. **Voice**: pick one of the chips: Narrator, Deep, Bright, Child, Whisper and Singer, or one of the
-   robots (Robot, Old robot, Toy robot).
-3. **Shape** and **Character**: knobs, each with its value and unit under it.
+1. **Voice** (the list at the left; in a small window a menu at the top): Narrator, Deep, Bright,
+   Child, Whisper and Singer, or one of the robots (Robot, Old robot, Toy robot). Over it stands
+   which voice says it: **New**, clearer, or **Classic**, as Speech has always sounded. New
+   channels start with New and Narrator; channels you already have keep their sound.
+2. **Text**: type (or paste) what it should say. A comma makes a short pause; a full stop,
+   question mark or new line ends a phrase, and the voice falls at its end. The New voice reads
+   numbers, times and money as words; Classic says digits one by one. **Channel name** names the
+   channel it adds (empty: the first words of the text).
+3. **Shape**, **Throat** and **Robot**: knobs, each with its value and unit under it.
    - **Pitch**: how high the voice starts (Hz).
    - **Speed**: how fast it talks.
    - **Intonation**: from flat to lively.
    - **Voice size**: a larger voice to the left, a smaller one to the right.
    - **Breath**: from clear to whispered.
    - **Vibrato**: a waver in the pitch (cents).
+   - **Age** (New only): from steady to old; the voice trembles and breath comes through.
+   - **Roughness** (New only): from clear to hoarse.
    - **Robot**: a flat pitch, a buzzier tone and ring modulation.
-   - **Ring**: the ring modulation's rate for robot voices.
+   - **Ring**: the ring modulation's rate for robot voices. With **Ring in tune** on (New only) it
+     is a multiple of the pitch the voice sings, so a robot stays in tune.
 
    Drag a knob, double-click it to go back to the voice's own value, or right-click it to reset it
    or type a value. **Reset to voice defaults** puts every knob back to the chosen voice.
-4. **Preview** (the play button, or Enter) plays it and draws its waveform; press it again to stop.
-   **Add channel** (Ctrl+Enter, Cmd+Enter on macOS) saves it as a WAV file in Gridline's `Speech`
-   folder and adds a sampler channel that plays it. Escape closes the dialog. The last voice and its
-   settings are remembered for next time.
+4. **Preview** (the play button, or Enter) plays it and draws its waveform with the words under it
+   (a long text has marks where its words start); press it again to stop. The waveform turns grey
+   when something has changed since. **Add channel** (Ctrl+Enter, Cmd+Enter on macOS) saves it as a
+   WAV file in Gridline's `Speech` folder and adds a sampler channel that plays it. Escape closes
+   the window. The last voice and its settings are remembered for next time.
 
 The added channel is an ordinary sample: play it from the piano roll or steps, drag the file from
 the browser to the playlist as an audio clip, open it in Loupe, slice it, and render it like any
 other sound.
 
-The voice is Gridline's own small formant synthesizer, with English spelling rules: it sounds
+Both voices are Gridline's own small synthesizers, made for English: they sound
 synthetic on purpose, which suits robot voices, vocoder effects and spoken hooks. Unusual names
 may come out as they are spelled.
 

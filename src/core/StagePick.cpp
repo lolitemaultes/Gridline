@@ -7,6 +7,7 @@
 #include "NoteTools.h"
 #include "Params.h"
 #include "StageRoomOps.h"
+#include "ClampSafe.h"
 
 namespace gl::stagepick {
 
@@ -299,8 +300,8 @@ std::vector<stage::Pos> arrange(const std::vector<stage::Pos>& in, Arrange how) 
     }
   };
   auto shift = [&](double dPan, double dDepth) {
-    dPan = std::clamp(dPan, -1.0 - lo, 1.0 - hi);
-    dDepth = std::clamp(dDepth, -near, 1.0 - far);
+    dPan = gl::clampSafe(dPan, -1.0 - lo, 1.0 - hi);
+    dDepth = gl::clampSafe(dDepth, -near, 1.0 - far);
     for (stage::Pos& p : out) {
       p.pan = std::clamp(p.pan + dPan, -1.0, 1.0);
       p.depth = std::clamp(p.depth + dDepth, 0.0, 1.0);

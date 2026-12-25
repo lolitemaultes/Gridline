@@ -115,6 +115,9 @@ int recordTrack(const Song& s, ObjectId mixer);
 std::vector<int> armedTracks(const Song& s);
 
 // ---- edits on a Song ----
+// A new empty track at `at` (0: the top), the tracks from there moving down one with their clips; a group around it grows,
+// tracks named by their place are renamed. False when every track is in use.
+bool insertTrackAt(Song& s, int at);
 // Audio track linked to `mixer` (kNoId: the first free insert, a new insert
 // when there is none). The mixer track takes the track's name / colour when
 // it has none, and the reverse. A previous link of the track is dropped (its
@@ -266,6 +269,10 @@ ObjectId recordArrangementAutomation(Song& s, ObjectId owner, uint32_t index, co
 // its markers move down / along). deleteScene: scene k's clips go, the later scenes move up and the
 // arrangement back. duplicateScene: a copy of scene k under it. Each keeps the scene names and colours
 // with their scenes. The scene's name and colour (an empty name and colour 0: just its number).
+// The song-time marks at or after `from` (the loop range, Project End, the chord lane's keys and chords) move
+// by `shift` with the arrangement (clips and markers are the caller's). K-489: every edit that moves the
+// arrangement past the clip grid's storage uses it, so a grid never leaves them behind.
+void shiftAfterArea(Song& s, Tick from, Tick shift);
 void insertScene(Song& s, int k, Tick len);
 bool deleteScene(Song& s, int k, Tick len);
 bool duplicateScene(Song& s, int k, Tick len);

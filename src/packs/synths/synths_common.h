@@ -12,6 +12,7 @@
 #include "../../engine/EffectRest.h"
 #include "../../engine/Generators.h"
 #include "synths.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -149,8 +150,8 @@ struct MultiFilter {
     reso = std::clamp(reso, 0.0, 1.0);
     auto stage = [&](double r, int kind, double& mag) {
       double kk = 2.0 - 1.98 * r;
-      double g = std::tan(dsp::kPi * std::clamp(cutoff, 10.0, sr * 0.49) / sr);
-      double w = std::tan(dsp::kPi * std::clamp(hz, 1.0, sr * 0.49) / sr) / g;  // prewarped normalized frequency
+      double g = std::tan(dsp::kPi * gl::clampSafe(cutoff, 10.0, sr * 0.49) / sr);
+      double w = std::tan(dsp::kPi * gl::clampSafe(hz, 1.0, sr * 0.49) / sr) / g;  // prewarped normalized frequency
       double re = 1.0 - w * w, im = kk * w;
       double den = std::sqrt(re * re + im * im);
       double num = kind == 0 ? 1.0 : kind == 1 ? w : kind == 2 ? w * w : std::fabs(1.0 - w * w);
@@ -176,8 +177,8 @@ struct MultiFilter {
       case FltNotch: stage(r12, 3, mag); break;
       case FltPeak: {
         double kk = 2.0 - 1.98 * r12;
-        double g = std::tan(dsp::kPi * std::clamp(cutoff, 10.0, sr * 0.49) / sr);
-        double w = std::tan(dsp::kPi * std::clamp(hz, 1.0, sr * 0.49) / sr) / g;
+        double g = std::tan(dsp::kPi * gl::clampSafe(cutoff, 10.0, sr * 0.49) / sr);
+        double w = std::tan(dsp::kPi * gl::clampSafe(hz, 1.0, sr * 0.49) / sr) / g;
         // 1 + 3k·BP(s): numerator s² + 4k s + 1 over s² + k s + 1.
         double re = 1 - w * w, imN = 4 * kk * w, imD = kk * w;
         mag = std::sqrt((re * re + imN * imN) / std::max(re * re + imD * imD, 1e-12));

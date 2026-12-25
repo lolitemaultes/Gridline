@@ -19,9 +19,6 @@ The project keeps a reference to the SF2 file itself, never a copy.
   Dragging the file itself makes a channel playing its first patch.
 - **Add > Patch Player** (under Samplers) makes an empty one; click **Choose an SF2 file...** in its
   window and pick **Open an SF2 file...** (the same list offers the SF2 files you used lately).
-- In the Smooth layout the Library lists the patches of the SF2 files you used lately, each under
-  its kind of sound (Keys, Bass, Leads, Drum kit and so on), and the inspector shows the patch
-  a track plays. In the Clips layout the device band shows the patch, level, sends and filter.
 
 ## The window
 

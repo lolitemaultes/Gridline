@@ -5,6 +5,7 @@
 #pragma once
 #include "../../core/SfzMap.h"
 #include "../../core/ThreadName.h"  // (included at the top of samplers_ui.cpp too: this file is read inside a namespace)
+#include "../../core/ClampSafe.h"
 
 struct SfzView {
   std::string key;
@@ -166,7 +167,7 @@ void sfzRegionMap(App& a, const PluginTarget& t, const gl::sfz::Instrument& ins,
   ImGui::InvisibleButton("##sfzkeys", ImVec2(std::max(1.f, p1.x - p0.x), std::max(1.f, ky1 - ky0)));
   {  // held, the key under the pointer plays: a drag glides from key to key (KeyGlide.h)
     static keyglide::Held glide;
-    const int under = std::clamp(lo + static_cast<int>(std::floor((ImGui::GetIO().MousePos.x - p0.x) / kw)), lo, hi);
+    const int under = gl::clampSafe(lo + static_cast<int>(std::floor((ImGui::GetIO().MousePos.x - p0.x) / kw)), lo, hi);
     const int held = keyglide::followItem(a, t.isChannel() ? t.owner : kNoId, under, glide, 0.8f);
     keyglide::devNoteStrip("sfz", ImVec2(p0.x, ky0), ImVec2(p1.x, ky1), lo, p0.x, kw, held);
   }
@@ -187,12 +188,13 @@ void sfzPanels(App& a, const PluginTarget& t, const iskin::Skin& k, ZoneMap& m) 
   iskin::bevel(k, 7, 40, 722, 352, theme::pal().surface800, k.c.panelLine, 3);
   iskin::text(k, 14, 42, 300, 16, i18n::tr("SFZ INSTRUMENT"), 10, k.c.label, 0, false, true);
   char counts[160];
-  std::snprintf(counts, sizeof counts, i18n::tr("%d regions \xC2\xB7 %d groups \xC2\xB7 %d samples"), static_cast<int>(ins.regions.size()), rep.groups, rep.samples);
+  std::snprintf(counts, sizeof counts, "%s \xC2\xB7 %s \xC2\xB7 %s", i18n::plural(static_cast<long>(ins.regions.size()), "%d region", "%d regions").c_str(),
+                  i18n::plural(rep.groups, "%d group", "%d groups").c_str(), i18n::plural(rep.samples, "%d sample", "%d samples").c_str());
   iskin::text(k, 150, 42, 300, 16, counts, 10, k.c.text, 0);
   const int missing = static_cast<int>(rep.missingSamples.size() + rep.missingIncludes.size());
   if (missing > 0) {
     char miss[80];
-    std::snprintf(miss, sizeof miss, i18n::tr("%d files missing"), missing);
+    std::snprintf(miss, sizeof miss, "%s", i18n::plural(missing, "%d file missing", "%d files missing").c_str());
     iskin::text(k, 455, 42, 130, 16, miss, 10, theme::lit(theme::pal().danger), 0, false, true);
   }
   PluginTarget tt = t;
@@ -204,7 +206,7 @@ void sfzPanels(App& a, const PluginTarget& t, const iskin::Skin& k, ZoneMap& m) 
     } else {
       gMs[tt.key()].sel = 0;
       commitMap(a, tt, z, "convert SFZ to zones");
-      if (dropped > 0) a.notify(std::to_string(dropped) + " " + i18n::tr("regions used controllers, filters or modulators that zones do not keep"));
+      if (dropped > 0) a.notify(i18n::plural(dropped, "%d region used controllers, filters or modulators that zones do not keep", "%d regions used controllers, filters or modulators that zones do not keep"));
     }
   }
   auto vit = gSfzView.find(t.key());
@@ -264,7 +266,7 @@ void sfzPanels(App& a, const PluginTarget& t, const iskin::Skin& k, ZoneMap& m) 
   for (size_t n = 0; n < notes.size() && n < 5; ++n, ny += 14) iskin::text(k, 452, ny, 232, 13, notes[n].c_str(), 9, n == 0 && notes.size() == 1 ? k.c.textDim : k.c.text, 0);
   if (notes.size() > 5) {
     char more[48];
-    std::snprintf(more, sizeof more, i18n::tr("and %d more"), static_cast<int>(notes.size() - 5));
+    std::snprintf(more, sizeof more, "%s", i18n::plural(static_cast<long>(notes.size() - 5), "and %d more", "and %d more").c_str());
     iskin::text(k, 452, ny, 232, 13, more, 9, k.c.textDim, 0);
   }
 }

@@ -1,5 +1,6 @@
 // Gridline — piano roll event lane editing (Q-4). See NoteLaneEdit.h.
 #include "NoteLaneEdit.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <limits>
 
@@ -118,7 +119,7 @@ const char* gridSettingKey(tools::NoteProp p) {
 int clampGridMode(tools::NoteProp p, int mode) {
   const auto& opts = gridOptions(p);
   if (opts.empty()) return 0;
-  return std::clamp(mode, 0, static_cast<int>(opts.size()) - 1);
+  return gl::clampSafe(mode, 0, static_cast<int>(opts.size()) - 1);
 }
 
 int gridSteps(tools::NoteProp p, int mode) {

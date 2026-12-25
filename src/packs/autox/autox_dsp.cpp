@@ -7,6 +7,7 @@
 #include "../Packs.h"
 #include "autox.h"
 #include "autox_core.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::autox {
 
@@ -42,7 +43,30 @@ class AutoxFx final : public Effect {
     }
     core::Settings s;
     const int key = std::clamp(ipar(st, AxKey, 0), 0, 11), scale = std::clamp(ipar(st, AxScale, 0), 0, kScaleCount - 1);
-    const uint16_t scalePcs = scalePitchClasses(key, scale);
+    const uint16_t ownPcs = scalePitchClasses(key, scale);
+    // K-477 H5: Key from the song (song mode): the key at the playhead, and with Song chords the chord's
+    // tones preferred. A change waits for the next note (unvoiced input) or kKeyChangeHoldS, never a jump
+    // at once in the middle of a note.
+    uint16_t wantScale = ownPcs, wantPrefer = 0;
+    const int keyFrom = std::clamp(ipar(st, AxKeyFrom, KfOwn), 0, KfCount - 1);
+    if (keyFrom != KfOwn && ctx.harmony) {
+      if (const HarmonySpan* sp = ctx.harmonyAt(ctx.tick)) {
+        if (sp->hasKey()) wantScale = sp->keyMask;
+        if (keyFrom == KfSongChords && sp->hasChord()) {
+          wantPrefer = sp->pcMask;
+          wantScale = static_cast<uint16_t>((sp->hasKey() ? sp->keyMask : 0) | sp->pcMask);
+        }
+      }
+    }
+    if (wantScale != songScale_ || wantPrefer != songPrefer_) {
+      if (wantScale != pendScale_ || wantPrefer != pendPrefer_) pendScale_ = wantScale, pendPrefer_ = wantPrefer, pendAge_ = 0;
+      if (!haveSong_ || !proc_.controller().voiced() || pendAge_ >= kKeyChangeHoldS * sr) {
+        songScale_ = wantScale, songPrefer_ = wantPrefer, haveSong_ = true;
+      } else {
+        pendAge_ += n;
+      }
+    }
+    const uint16_t scalePcs = keyFrom == KfOwn ? ownPcs : songScale_;
     s.tunePcs = s.passPcs = 0;
     for (int k = 0; k < 12; ++k) {
       const int e = effectiveNoteState(ipar(st, AxNote0 + k, NsScale), scalePcs, k);
@@ -78,6 +102,7 @@ class AutoxFx final : public Effect {
     s.vibShape = std::clamp(ipar(st, AxVibShape, VsSine), 0, static_cast<int>(VsCount) - 1);
     s.vibOnsetS = std::clamp(par(st, AxVibOnset, 150), 0.0, 1000.0) / 1000.0;
     s.vibVariation = std::clamp(par(st, AxVibVariation, 0), 0.0, 1.0);
+    if (keyFrom == KfSongChords) s.preferPcs = songPrefer_, s.preferBias = kChordPreferSemis;
     core::Frame f;
     f.engine = engine;
     f.voice = voice;
@@ -91,17 +116,19 @@ class AutoxFx final : public Effect {
     f.vibLevel = std::clamp(par(st, AxVibLevel, 0), 0.0, 1.0);
     f.vibFormant = engine != EnLive ? std::clamp(par(st, AxVibFormant, 0), 0.0, 1.0) : 0.0;
     f.harm.mode = std::clamp(ipar(st, AxHarmMode, HmOff), 0, static_cast<int>(HmCount) - 1);
-    f.harm.iv[0] = std::clamp(ipar(st, AxHarm1, HiThirdUp), 0, static_cast<int>(HiNone) - 1);
-    f.harm.iv[1] = std::clamp(ipar(st, AxHarm2, HiNone), 0, static_cast<int>(HiNone));
+    f.harm.iv[0] = gl::clampSafe(ipar(st, AxHarm1, HiThirdUp), 0, static_cast<int>(HiNone) - 1);
+    f.harm.iv[1] = gl::clampSafe(ipar(st, AxHarm2, HiNone), 0, static_cast<int>(HiNone));
     f.harm.gain = std::pow(10.0, std::clamp(par(st, AxHarmLevel, -6), -24.0, 6.0) / 20.0);
     f.harm.spread = std::clamp(par(st, AxHarmSpread, 0.5), 0.0, 1.0);
     f.harm.humanize = std::clamp(par(st, AxHarmHumanize, 0.3), 0.0, 1.0);
     f.harm.scalePcs = scalePcs;
     if (f.harm.mode == HmMidi && ctx.ports) {  // the held notes, lowest first (up to two)
       int got = 0;
+      const int port = std::clamp(ipar(st, AxMidiPort, -1), -1, MidiPortBus::kPorts - 1);  // K-535: honour MIDI port
+      const int q0 = port < 0 ? 0 : port, q1 = port < 0 ? MidiPortBus::kPorts : port + 1;
       for (int k = 0; k < 128 && got < 2; ++k) {
         bool held = false;
-        for (int q = 0; q < MidiPortBus::kPorts && !held; ++q)
+        for (int q = q0; q < q1 && !held; ++q)
           held = ctx.ports->used[static_cast<size_t>(q)].load(std::memory_order_relaxed) && ctx.ports->get(q, k);
         if (held) f.harm.midiNotes[got++] = k;
       }
@@ -113,6 +140,7 @@ class AutoxFx final : public Effect {
   }
   void reset() override {
     if (sr_ > 0) proc_.configure(sr_, fmin_, fmax_, engine_);
+    haveSong_ = false;
   }
   int latencyFor(const PluginState& st, double sampleRate) const override {
     return autox::latencyFor(std::clamp(ipar(st, AxEngine, EnLive), 0, EnCount - 1), std::clamp(ipar(st, AxVoice, VcAltoTenor), 0, VcCount - 1),
@@ -124,6 +152,10 @@ class AutoxFx final : public Effect {
   void forgetHeard() { tel_.forgetHeard.store(true, std::memory_order_relaxed); }
 
  private:
+  // K-477 H5: the song key / chord in use, and a change waiting for the next note
+  uint16_t songScale_ = 0xFFF, songPrefer_ = 0, pendScale_ = 0xFFF, pendPrefer_ = 0;
+  double pendAge_ = 0;
+  bool haveSong_ = false;
   void publish(double sr, int n) {
     const core::Controller& c = proc_.controller();
     const bool v = c.voiced();

@@ -746,8 +746,8 @@ gl.analog	15	Osc 1 coarse	working	-36
 gl.analog	16	Osc 1 fine	working	100	
 gl.analog	17	Osc 1 level	working	0	
 gl.analog	18	Osc 1 pulse width	combination	0.0500000007	14=3
-gl.analog	19	Osc 1 mod by osc 3	working	2	
-gl.analog	20	Osc 1 mod depth	combination	0	19=2
+gl.analog	19	Osc 1 mod by osc 3	combination	1	29=1
+gl.analog	20	Osc 1 mod depth	combination	0	29=1;19=2
 gl.analog	21	Osc 2 on	working	0	
 gl.analog	22	Osc 2 wave	working	3	
 gl.analog	23	Osc 2 coarse	working	-36	
@@ -852,6 +852,7 @@ gl.arp	6	Velocity	working	1
 gl.arp	7	Fixed velocity	combination	0	6=1
 gl.arp	8	Latch	working	1	
 gl.arp	9	Transpose	working	24	
+gl.arp	10	Notes from	verified	0		VERIFIED: plays the chord lane's tones in song mode; the audit plays no song, so it acts under a chord lane (test_k477_notefx)
 gl.autopan	0	Shape	combination	1	12=0
 gl.autopan	1	Tempo sync	combination	0	12=0
 gl.autopan	2	Rate	combination	0	12=0
@@ -928,6 +929,7 @@ gl.autox	58	Harmony level	combination	-24	15=1;55=1
 gl.autox	59	Harmony spread	combination	0	15=1;55=1
 gl.autox	60	Harmony humanize	combination	1	15=1;55=1
 gl.autox	61	View	inert	0	
+gl.autox	62	Key from	verified	0		VERIFIED: tunes to the song's key or chords in song mode; the audit plays no song, so it acts under a song key (test_k477_keys)
 gl.banddelay	0	Max time	working	0.05	
 gl.banddelay	1	Tempo sync	working	1	
 gl.banddelay	2	Synced time	combination	0	1=1
@@ -2465,6 +2467,7 @@ gl.dcosynth	170	Matrix 8 target	combination	5	99=1;162=24
 gl.dcosynth	171	Panel	combination	1	85=1;89=2
 gl.dcosynth	172	Arp quantize first step	inert	0	
 gl.dcosynth	173	Engine	working	0	
+gl.dcosynth	174	Output level	working	0	
 gl.delay	0	Tempo sync	working	0	
 gl.delay	1	Time	combination	0	30=0;17=0
 gl.delay	2	Time (free)	combination	1	0=0
@@ -3758,6 +3761,7 @@ gl.flex	45	Stand-in	working	14
 gl.flex	46	Stand-in tone	working	-1	
 gl.flex	47	Stand-in level	working	12	
 gl.flex	48	Stand-in octave	working	-2	
+gl.flex	49	Effects as before 0.8	working	1	
 gl.fm	0	Op 1 ratio	working	16	
 gl.fm	1	Op 1 fine	working	-100	
 gl.fm	2	Op 1 level	working	0	
@@ -3854,6 +3858,7 @@ gl.fmduo	18	Mod 2 sustain	working	1
 gl.fmduo	19	Mod 2 release	combination	0	16=1
 gl.fmduo	20	Mod 2 velocity	combination	0	16=1
 gl.fmduo	21	Octave	working	-3	
+gl.fmduo	22	Level	working	0	
 gl.formulactl	0	a	working	1	
 gl.formulactl	1	b	inert	0		used only by a formula that refers to b (the default formula uses a)
 gl.formulactl	2	c	inert	0		used only by a formula that refers to c (the default formula uses a)
@@ -3884,6 +3889,123 @@ gl.freqshift	15	L/R phase	working	1
 gl.freqshift	16	Feedback	working	0	
 gl.freqshift	17	Start phase	working	0	
 gl.freqshift	18	Shift law	working	0	
+gl.furrow	0	Motion	working	1	
+gl.furrow	1	Rate	working	-20	
+gl.furrow	2	Clock	working	1	
+gl.furrow	3	Note	combination	0	2=1
+gl.furrow	4	Feel	combination	1	2=1
+gl.furrow	5	Direction	combination	1	2=1
+gl.furrow	6	Restart	working	2	
+gl.furrow	7	Phase	working	180	
+gl.furrow	8	Stereo	working	1	
+gl.furrow	9	Notches	working	32	
+gl.furrow	10	Focus	working	20000	
+gl.furrow	11	Pinch	working	0	
+gl.furrow	12	Sharpness	working	0.5	
+gl.furrow	13	Spacing	working	0.75	
+gl.furrow	14	Skew	working	2000	
+gl.furrow	15	Offset	working	-10	
+gl.furrow	16	Layers	working	3	
+gl.furrow	17	Spread	combination	1	16=1
+gl.furrow	18	Feedback	working	1	
+gl.furrow	19	Feedback amount	combination	0.995000005	18=1
+gl.furrow	20	Feedback time	combination	0.100000001	18=1
+gl.furrow	21	Feedback damp	combination	1	18=1
+gl.furrow	22	Feedback polarity	combination	1	18=1
+gl.furrow	23	Feedback soft clip	combination	0	18=1
+gl.furrow	24	Feedback ceiling	combination	-24	18=1
+gl.furrow	25	Feedback DC filter	combination	0	18=1
+gl.furrow	26	Keep lows	working	1	
+gl.furrow	27	Low edge	combination	2000	26=1
+gl.furrow	28	Keep highs	working	1	
+gl.furrow	29	High edge	combination	1000	28=1
+gl.furrow	30	Kept bands bypass	combination	1	18=1;23=1;25=1;26=1;28=1;34=1;37=1;45=1;50=1;53=1;62=1;76=1;77=1;87=1;97=1;107=1
+gl.furrow	31	Edge slope	combination	1	26=1
+gl.furrow	32	Wet	working	12	
+gl.furrow	33	Mix	working	0	
+gl.furrow	34	Auto level	working	0	
+gl.furrow	35	Output	working	12	
+gl.furrow	36	Effect order	combination	23	18=1;23=1;25=1;26=1;28=1;34=1;37=1;45=1;50=1;53=1;62=1;76=1;77=1;87=1;97=1;107=1
+gl.furrow	37	Filter	working	1	
+gl.furrow	38	Filter type	combination	1	37=1
+gl.furrow	39	Filter cutoff	combination	20	37=1
+gl.furrow	40	Filter resonance	combination	1	37=1
+gl.furrow	41	Filter drive	combination	24	37=1
+gl.furrow	42	Filter key track	verified	0		VERIFIED: acts with notes from a MIDI input or port; the audit plays an effect none (test_furrow_fx)
+gl.furrow	43	Filter spread	combination	-12	37=1
+gl.furrow	44	Filter mix	combination	0	37=1
+gl.furrow	45	Drive	working	1	
+gl.furrow	46	Drive type	combination	1	45=1
+gl.furrow	47	Drive amount	combination	36	45=1
+gl.furrow	48	Drive tone	combination	-6	45=1
+gl.furrow	49	Drive bias	combination	-1	45=1
+gl.furrow	50	Drive oversampling	combination	0	45=1
+gl.furrow	51	Drive output	combination	-24	45=1
+gl.furrow	52	Drive mix	combination	0	45=1
+gl.furrow	53	Span	working	1	
+gl.furrow	54	Span low split	combination	40	53=1
+gl.furrow	55	Span high split	combination	12000	53=1
+gl.furrow	56	Span depth	combination	0	53=1
+gl.furrow	57	Span lift	combination	1	53=1
+gl.furrow	58	Span tame	combination	1	53=1
+gl.furrow	59	Span speed	combination	0	53=1
+gl.furrow	60	Span output	combination	-24	53=1
+gl.furrow	61	Span mix	combination	0	53=1
+gl.furrow	62	EQ	combination	1	64=18
+gl.furrow	63	Low shelf frequency	combination	1000	64=18;62=1
+gl.furrow	64	Low shelf gain	combination	-18	62=1
+gl.furrow	65	Bell frequency	combination	100	62=1;66=18
+gl.furrow	66	Bell gain	combination	-18	62=1
+gl.furrow	67	Bell Q	combination	6	62=1;66=18
+gl.furrow	68	High shelf frequency	combination	1000	62=1;69=18
+gl.furrow	69	High shelf gain	combination	-18	62=1
+gl.furrow	70	EQ output	combination	-24	62=1
+gl.furrow	71	Trigger source	combination	1	6=2
+gl.furrow	72	Trigger sensitivity	combination	1	6=2
+gl.furrow	73	Trigger attack	combination	0.100000001	6=2
+gl.furrow	74	Trigger release	combination	5	6=2
+gl.furrow	75	Trigger hold	combination	1000	6=2;72=1
+gl.furrow	76	Focus follows notes	verified	0		VERIFIED: acts with notes from a MIDI input or port; the audit plays an effect none (test_furrow)
+gl.furrow	77	LFO 1	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	78	LFO 1 clock	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	79	LFO 1 rate	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	80	LFO 1 note	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	81	LFO 1 feel	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	82	LFO 1 phase	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	83	LFO 1 offset	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	84	LFO 1 smooth	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	85	LFO 1 restart	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	86	LFO 1 play	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	87	LFO 2	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	88	LFO 2 clock	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	89	LFO 2 rate	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	90	LFO 2 note	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	91	LFO 2 feel	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	92	LFO 2 phase	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	93	LFO 2 offset	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	94	LFO 2 smooth	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	95	LFO 2 restart	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	96	LFO 2 play	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	97	LFO 3	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	98	LFO 3 clock	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	99	LFO 3 rate	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	100	LFO 3 note	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	101	LFO 3 feel	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	102	LFO 3 phase	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	103	LFO 3 offset	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	104	LFO 3 smooth	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	105	LFO 3 restart	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	106	LFO 3 play	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	107	LFO 4	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	108	LFO 4 clock	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	109	LFO 4 rate	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	110	LFO 4 note	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	111	LFO 4 feel	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	112	LFO 4 phase	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	113	LFO 4 offset	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	114	LFO 4 smooth	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	115	LFO 4 restart	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
+gl.furrow	116	LFO 4 play	verified	0		VERIFIED: acts when a link leads from the LFO to a knob; a fresh instance has none (test_furrow_lfo, every control of every LFO)
 gl.gate	0	Threshold	working	0	
 gl.gate	1	Attack	working	0.1	
 gl.gate	2	Hold	combination	1	0=0
@@ -3983,14 +4105,14 @@ gl.gms	74	DIST LFO shape	combination	1	70=1;76=1
 gl.gms	75	DIST LFO x4	combination	1	70=1;76=1
 gl.gms	76	DIST LFO amount	combination	-1	70=1
 gl.gms	77	CRUSH on	working	1	
-gl.gms	78	CRUSH Crush	combination	0	77=1;83=1
+gl.gms	78	CRUSH Resolution	combination	0	77=1;83=1
 gl.gms	79	CRUSH Tone	combination	0	77=1;83=1
 gl.gms	80	CRUSH LFO division	combination	0	77=1;83=1
 gl.gms	81	CRUSH LFO shape	combination	1	77=1;83=1
 gl.gms	82	CRUSH LFO x4	combination	1	77=1;83=1
 gl.gms	83	CRUSH LFO amount	combination	-1	77=1
 gl.gms	84	FLANGE on	working	1	
-gl.gms	85	FLANGE Time	combination	0	84=1;90=1
+gl.gms	85	FLANGE Pitch	combination	0	84=1;90=1
 gl.gms	86	FLANGE Fdbk	combination	0	84=1;90=1
 gl.gms	87	FLANGE LFO division	combination	0	84=1;90=1
 gl.gms	88	FLANGE LFO shape	combination	1	84=1;90=1
@@ -4020,7 +4142,7 @@ gl.gms	111	HIGH PASS LFO amount	combination	-1	105=1
 gl.gms	112	DELAY on	working	1	
 gl.gms	113	DELAY Feedback	combination	0	112=1;118=1
 gl.gms	114	DELAY Tone	verified	0		VERIFIED: filters the feedback, audible from the second echo on
-gl.gms	115	DELAY LFO division	combination	0	112=1;113=1
+gl.gms	115	DELAY Echo time	combination	0	112=1;113=1
 gl.gms	116	DELAY LFO shape	combination	1	112=1;118=1
 gl.gms	117	DELAY LFO x4	combination	1	112=1;113=1
 gl.gms	118	DELAY LFO amount	combination	-1	112=1;113=1
@@ -4040,7 +4162,7 @@ gl.gms	131	PAN LFO x4	combination	1	126=1
 gl.gms	132	PAN LFO amount	combination	-1	126=1
 gl.gms	133	GATE on	working	1	
 gl.gms	134	GATE Release	combination	0	133=1;139=1
-gl.gms	135	GATE Depth	combination	0	133=1;139=1
+gl.gms	135	GATE Floor	combination	0	133=1;139=1
 gl.gms	136	GATE LFO division	combination	0	133=1;139=1
 gl.gms	137	GATE LFO shape	combination	1	133=1;139=1
 gl.gms	138	GATE LFO x4	combination	1	133=1;139=1
@@ -4831,6 +4953,7 @@ gl.keymap	14	Snap	combination	1	13=1
 gl.keymap	15	Transpose	working	-24	
 gl.keymap	16	Octave	working	4	
 gl.keymap	17	Mode	working	1	
+gl.keymap	18	Key from	verified	0		VERIFIED: snaps to the song's key or chord in song mode; the audit plays no song, so it acts under a key or chord lane (test_k477_notefx)
 gl.keys	0	Decay	working	0.3	
 gl.keys	1	Release	working	0.02	
 gl.keys	2	Hardness	working	1	
@@ -10586,8 +10709,8 @@ gl.patchplayer	0	Bank	working	129
 gl.patchplayer	1	Patch	working	4	
 gl.patchplayer	2	Volume	working	12	
 gl.patchplayer	3	Pan	working	1	
-gl.patchplayer	4	Reverb	working	1	
-gl.patchplayer	5	Chorus	working	1	
+gl.patchplayer	4	Reverb	combination	0.5	31=1
+gl.patchplayer	5	Chorus	combination	0.5	35=1
 gl.patchplayer	6	Transpose	working	-48	
 gl.patchplayer	7	Fine	working	-100	
 gl.patchplayer	8	Bend range	working	0	
@@ -10612,6 +10735,16 @@ gl.patchplayer	26	Vibrato depth	combination	200	25=1
 gl.patchplayer	27	Vibrato rate	combination	0.100000001	25=1
 gl.patchplayer	28	Vibrato delay	combination	5000	25=1
 gl.patchplayer	29	Mod wheel	working	200	
+gl.patchplayer	30	Reverb on	combination	0	31=1;4=1
+gl.patchplayer	31	Reverb route	combination	1	2=-6;3=0.5;4=0.75;5=0.75;6=24;7=50;8=18;9=1500;10=96.25;13=0.5;14=0.5;15=1.5;17=3.16227766;18=3.16227766;19=1.5;20=3.16227766;21=1;22=2.99069756;23=0.75;24=2.51486686;26=150;27=5.3182959;28=3750;29=150;30=1;32=1.5;33=0.75;34=1;36=1.5;37=1.58113883;38=0.75;39=0.75
+gl.patchplayer	32	Reverb amount	verified	0		VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)
+gl.patchplayer	33	Reverb room	verified	0		VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)
+gl.patchplayer	34	Chorus on	combination	0	35=1;5=1
+gl.patchplayer	35	Chorus route	combination	1	2=-6;3=0.5;4=0.75;5=0.75;6=24;7=50;8=18;9=1500;10=96.25;13=0.5;14=0.5;15=1.5;17=3.16227766;18=3.16227766;19=1.5;20=3.16227766;21=1;22=2.99069756;23=0.75;24=2.51486686;26=150;27=5.3182959;28=3750;29=150;30=1;32=1.5;33=0.75;34=1;36=1.5;37=1.58113883;38=0.75;39=0.75
+gl.patchplayer	36	Chorus amount	verified	0		VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)
+gl.patchplayer	37	Chorus rate	verified	0		VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)
+gl.patchplayer	38	Chorus depth	verified	0		VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)
+gl.patchplayer	39	Reverb tone	verified	0		VERIFIED: a built-in effect takes each zone's own send (SoundFont generators 15 / 16); the audit's patch sends none, so it acts with a patch that does (test_k499_patchplayer_fx)
 gl.peakctl	0	Peak base	combination	1	15=0
 gl.peakctl	1	Peak amount	combination	-1	15=0
 gl.peakctl	2	Peak tension	combination	-1	15=0
@@ -11126,7 +11259,7 @@ gl.plasma	369	Filter 1 Freq	combination	0	367=1
 gl.plasma	370	Filter 1 Res	combination	1	367=1
 gl.plasma	371	Filter 1 Drive	combination	1	367=1
 gl.plasma	372	Filter 1 Var	combination	1	367=1
-gl.plasma	373	Filter 1 Pan	combination	0	367=1
+gl.plasma	373	Filter 1 Stereo	combination	0	367=1
 gl.plasma	374	Filter 1 Mix	combination	0	367=1
 gl.plasma	375	Filter 1 Level	combination	0	367=1
 gl.plasma	376	Filter 1 Key Track	combination	1	367=1
@@ -11138,7 +11271,7 @@ gl.plasma	381	Filter 2 Freq	verified	0		VERIFIED: acts with the filter on and a 
 gl.plasma	382	Filter 2 Res	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
 gl.plasma	383	Filter 2 Drive	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
 gl.plasma	384	Filter 2 Var	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
-gl.plasma	385	Filter 2 Pan	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
+gl.plasma	385	Filter 2 Stereo	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
 gl.plasma	386	Filter 2 Mix	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
 gl.plasma	387	Filter 2 Level	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
 gl.plasma	388	Filter 2 Key Track	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
@@ -11165,11 +11298,11 @@ gl.plasma	408	Sub Filter Balance	verified	0		VERIFIED: acts with the sub on (and
 gl.plasma	409	Sub Bus 1 Send	combination	1	11=1;347=1
 gl.plasma	410	Sub Bus 2 Send	combination	1	11=1;347=1
 gl.plasma	411	Filter 1 Output	working	3	
-gl.plasma	412	Filter 1 Filter Balance	inert	0		a filter output goes whole into the other filter (serial), so the F1 / F2 balance of the filter routes is unused
+gl.plasma	412	Filter 1 Balance	inert	0		a filter output goes whole into the other filter (serial), so the F1 / F2 balance of the filter routes is unused
 gl.plasma	413	Filter 1 Bus 1 Send	working	1	
 gl.plasma	414	Filter 1 Bus 2 Send	working	1	
 gl.plasma	415	Filter 2 Output	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
-gl.plasma	416	Filter 2 Filter Balance	inert	0		a filter output goes whole into the other filter (serial), so the F1 / F2 balance of the filter routes is unused
+gl.plasma	416	Filter 2 Balance	inert	0		a filter output goes whole into the other filter (serial), so the F1 / F2 balance of the filter routes is unused
 gl.plasma	417	Filter 2 Bus 1 Send	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
 gl.plasma	418	Filter 2 Bus 2 Send	verified	0		VERIFIED: acts with the filter on and a source routed into it (parameter coverage test)
 gl.plasma	419	Env 1 Attack	working	1	
@@ -12969,6 +13102,7 @@ gl.plasma	2212	Noise Key Min	combination	127	11=1;356=1
 gl.plasma	2213	Noise Key Max	combination	0	11=1;356=1
 gl.plasma	2214	Noise Key Fold	verified	0		VERIFIED: acts on a key-tracking noise whose key range leaves out the played key (parameter coverage test)
 gl.plasma	2215	Noise Pitch Law	verified	0		VERIFIED: acts on a fixed noise pitched away from the centre (parameter coverage test)
+gl.plasma	2216	Key from	verified	0		VERIFIED: the arp and scale steps follow the song's key in song mode; the audit plays no song, so it acts under a song key (test_k477_keys)
 gl.platter	0	A channel fader	working	0	
 gl.platter	1	A trim	working	12	
 gl.platter	2	A EQ high	working	-26	
@@ -13059,6 +13193,7 @@ gl.plucker	1	Colour	working	0
 gl.plucker	2	Even decay	working	0	
 gl.plucker	3	Gate	working	1	
 gl.plucker	4	Widen	working	0	
+gl.plucker	5	Level	working	0	
 gl.pocketrack	0	Slot 1 module	working	3	
 gl.pocketrack	1	Slot 1 on	working	0	
 gl.pocketrack	2	Slot 1 control 1	working	0	
@@ -13242,6 +13377,7 @@ gl.pocketsynth	39	Phaser width	combination	1	37=1
 gl.pocketsynth	40	Phaser feedback	combination	1	37=1
 gl.pocketsynth	41	Phaser mix	combination	0	37=1
 gl.pocketsynth	42	Phaser center	combination	0	37=1
+gl.pocketsynth	43	Level	working	0	
 gl.reverb	0	Pre-delay	working	96	
 gl.reverb	1	Room size	working	0	
 gl.reverb	2	Decay (legacy)	inert	0	
@@ -13374,7 +13510,7 @@ gl.sawswarm	13	Unison restart	working	1
 gl.sawswarm	14	Unison	working	3	
 gl.sawswarm	15	Unison detune	combination	1	14=1
 gl.sawswarm	16	Unison spread	combination	1	14=1
-gl.sawswarm	17	Sub phase	combination	0.5	19=1
+gl.sawswarm	17	Sub phase	combination	0	19=1
 gl.sawswarm	18	Sub octave	combination	0	19=1
 gl.sawswarm	19	Sub level	working	1	
 gl.sawswarm	20	Sub detune	combination	1	19=1
@@ -16078,6 +16214,7 @@ gl.sweepkick	4	Click	working	64
 gl.sweepkick	5	Distortion	working	128	
 gl.sweepkick	6	Seed	inert	0	
 gl.sweepkick	7	Engine	working	0	
+gl.sweepkick	8	Level	working	0	
 gl.swirl	0	Voices	working	1	
 gl.swirl	1	Depth	combination	0	15=0
 gl.swirl	2	Speed	combination	10	15=0
@@ -16183,6 +16320,9 @@ gl.timegate	37	Attack (ref.)	combination	10000	36=1;20=1
 gl.timegate	38	Release (ref.)	combination	10000	36=1;21=1
 gl.timegate	39	Scratch (ref.)	combination	-1	36=1
 gl.timegate	40	Latency law	inert	0		what the mixer is told: the engine's own delay doesn't change
+gl.timegate	41	Follow Kerf	inert	0		the link writes volume slot 36 from a Kerf channel's regions (needs a Kerf channel; covered by test_k504_shuttle_kerf)
+gl.timegate	42	Kerf channel	inert	0		the channel the link follows (routing; covered by test_k504_shuttle_kerf)
+gl.timegate	43	Gate open	inert	0		shapes the pattern the link writes (needs a Kerf channel; covered by test_k504_shuttle_kerf)
 gl.transient	0	Attack	working	1	
 gl.transient	1	Release	working	-1	
 gl.transient	2	Gain	working	18	
@@ -16386,6 +16526,7 @@ gl.twinstring	111	String B ratio	working	0
 gl.twinstring	112	Delay sync	combination	1	63=1
 gl.twinstring	113	Octave	working	0	
 gl.twinstring	114	Engine	working	0	
+gl.twinstring	115	Low cut as before 0.8	combination	1	114=0
 gl.twinva	0	Osc A shape	working	1	
 gl.twinva	1	Osc A width	combination	0	0=1
 gl.twinva	2	Osc B sync	combination	1	8=1
@@ -17105,7 +17246,7 @@ gl.miniinterval	0	Pitch	working	24
 gl.miniinterval	1	Fine	working	100	
 gl.miniinterval	2	Grain	working	63.2455532	
 gl.miniinterval	3	Jitter	combination	1	0=24
-gl.miniinterval	4	Mix	working	0	
+gl.miniinterval	4	Mix	combination	0	0=24
 gl.minidouble	0	Delay	working	6.32455532	
 gl.minidouble	1	Depth	working	0	
 gl.minidouble	2	Rate	working	0.05	
@@ -17347,3 +17488,6 @@ gl.scribe	1	Follow song	working	0
 gl.scribe	2	Level	working	12	
 gl.scribe	3	Start beat	working	16384	
 gl.scribe	4	Audio offset	working	3600	
+gl.scribe	5	Audio end	inert	0		VERIFIED: stops the file at this time; the audit's values (15 minutes and up) lie past its test file, so it acts on a file that long or a clip's trimmed end (test_scribe_song, the audio end)
+gl.scribe	6	Fade in	working	10000	
+gl.scribe	7	Fade out	inert	0		VERIFIED: fades out before the audio end; with no end set (the audit's case) there is nothing to fade to, so it acts on a sent clip's trimmed end (test_scribe_take, the fades)

@@ -1,6 +1,7 @@
 // Gridline — "models" pack: editor helpers (drawable bar editors, combos,
 // knob rows, small graphs) shared by the pack's editors. UI thread only.
 #pragma once
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #include "../../app/Widgets.h"
 #include "../PacksUi.h"
 #include "models.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models::ui2 {
 
@@ -31,7 +33,7 @@ inline void combo(App& a, const PluginTarget& t, int param, float width, const c
   const PluginInfo* info = t.info(a.doc.song());
   if (!st || !info || static_cast<size_t>(param) >= info->params.size()) return;
   const ParamDesc& d = info->params[static_cast<size_t>(param)];
-  int cur = std::clamp(ival(*st, param), 0, static_cast<int>(d.choices.size()) - 1);
+  int cur = gl::clampSafe(ival(*st, param), 0, static_cast<int>(d.choices.size()) - 1);
   ImGui::PushID(param);
   if (label) {
     ImGui::PushFont(a.fontMono, 10.0f);
@@ -39,7 +41,7 @@ inline void combo(App& a, const PluginTarget& t, int param, float width, const c
     ImGui::PopFont();
   }
   ImGui::SetNextItemWidth(width);
-  if (ImGui::BeginCombo("##c", d.choices[static_cast<size_t>(cur)].c_str())) {
+  if (gl::ui::FitBeginCombo("##c", d.choices[static_cast<size_t>(cur)].c_str())) {
     for (size_t i = 0; i < d.choices.size(); ++i)
       if (ImGui::Selectable(d.choices[i].c_str(), static_cast<int>(i) == cur)) a.doc.setParam(t.pid(param), static_cast<double>(i), false);
     ImGui::EndCombo();
@@ -85,13 +87,14 @@ inline int barEditor(App& a, const PluginTarget& t, const PluginState& st, int b
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::PushID(id);
   ImGui::InvisibleButton("##bars", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  gsf::live::autoItem(id);
   bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   if (bg != 1) dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg ? bg : P.surface950, 6);  // 1: the caller drew it
   for (int g = 1; g < 4; ++g) dl->AddLine(ImVec2(p.x, p.y + size.y * g / 4), ImVec2(p.x + size.x, p.y + size.y * g / 4), grid ? grid : P.gridStep);
   float cw = size.x / static_cast<float>(count);
   int hovered = -1;
   ImVec2 m = ImGui::GetIO().MousePos;
-  if (hov) hovered = std::clamp(static_cast<int>((m.x - p.x) / cw), 0, count - 1);
+  if (hov) hovered = gl::clampSafe(static_cast<int>((m.x - p.x) / cw), 0, count - 1);
   for (int k = 0; k < count; ++k) {
     float v = std::clamp(val(st, base + k, rest), 0.0f, 1.0f);
     float x0 = p.x + k * cw;
@@ -116,7 +119,7 @@ inline int barEditor(App& a, const PluginTarget& t, const PluginState& st, int b
   }
   static int lastK = -1;  // right-drag reset strokes
   if (act && right) {
-    int k = std::clamp(static_cast<int>((m.x - p.x) / cw), 0, count - 1);
+    int k = gl::clampSafe(static_cast<int>((m.x - p.x) / cw), 0, count - 1);
     if (ImGui::IsItemActivated()) lastK = -1;
     PluginState ns = st;
     const int lo = std::min(lastK < 0 ? k : lastK, k), hi = std::max(lastK < 0 ? k : lastK, k);

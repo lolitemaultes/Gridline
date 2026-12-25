@@ -1,0 +1,838 @@
+--- topic
+id: settings/ui/animations
+kind: setting
+title: Animations
+summary: Turns decorative motion on or off: lights fading, gliding drags, smooth scroll and zoom.
+keywords: [animations, motion, cpu]
+tags: [settings]
+status: draft
+---
+Off uses a little less processor time and also turns off the smooth snapping, scrolling and zooming below it. It is greyed out
+while the system asks for reduced motion.
+
+--- topic
+id: settings/ui/autoScroll
+kind: setting
+title: Auto scrolling
+summary: The playlist follows the song position while the song plays.
+keywords: [follow, scroll, playhead]
+tags: [settings]
+status: draft
+---
+Only in song mode, and not while you hold the left mouse button. Off: the view stays where you put it.
+
+--- topic
+id: settings/ui/autoScrollPattern
+kind: setting
+title: Auto scrolling in pattern editors
+summary: The piano roll and channel rack follow the pattern position while it plays.
+keywords: [follow, scroll, pattern]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/braid/studio
+kind: setting
+title: Braid view in Studio
+summary: The device chain shows the Braid board of cards and cables instead of the row.
+keywords: [braid, row, device chain]
+tags: [settings]
+status: draft
+---
+Set with the Row and Braid switch on the device chain. The Tracker keeps its own choice.
+
+--- topic
+id: settings/ui/braid/tracker
+kind: setting
+title: Braid view in the Tracker
+summary: The Tracker's device chain shows the Braid board instead of the row.
+keywords: [braid, row, device chain, tracker]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/channelHeader
+kind: setting
+title: Channel header
+summary: Shows the header row of the channel window: colour, name, instrument and route.
+keywords: [channel, header]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/clipDoubleClick
+kind: setting
+title: Double-click an audio clip
+summary: What double-clicking an audio clip opens: its Clip page, its Playback page or Loupe.
+keywords: [audio clip, double-click, loupe]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/clipWindowView
+kind: setting
+title: Audio clip window view
+summary: The audio clip window opens on its Main page or on the Advanced tabs.
+keywords: [audio clip, main, advanced]
+tags: [settings]
+status: draft
+---
+Main shows the sample, how it plays, its envelope, filter, LFO and effects on one page. Advanced has every clip, sample and
+channel setting in tabs, with the waveform editor.
+
+--- topic
+id: settings/ui/clipWindowPanel
+kind: setting
+title: Audio clip panel height
+summary: The height you last dragged the audio clip window's settings panel to.
+keywords: [audio clip, panel, height]
+tags: [settings]
+status: draft
+---
+Kept as a share of the window's height. 0: it sizes itself to what it shows.
+
+--- topic
+id: settings/ui/confirmAutoRevert
+kind: setting
+title: Confirm changes
+summary: Size, theme, language and audio changes not kept within 15 seconds undo themselves.
+keywords: [confirm, revert, safety]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/cornerScale
+kind: setting
+title: Corners
+summary: How round the corners of buttons, fields, panels and windows are: square, default, round.
+keywords: [corners, round, theme]
+tags: [settings]
+status: draft
+---
+Round is twice the default. The Tracker and the plugin editors keep their own corners.
+
+--- topic
+id: settings/ui/darkTheme
+kind: setting
+title: Dark theme (earlier setting)
+summary: The dark or light choice from earlier versions; Theme decides unless it is empty.
+keywords: [theme, dark, light]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/detachWindows
+kind: setting
+title: Windows outside the main window
+summary: Lets you drag a window out of Gridline by its title bar, even onto another screen.
+keywords: [detach, windows, monitor]
+tags: [settings]
+status: draft
+---
+Off: every window stays inside the main window. It is greyed out where the system cannot do it.
+
+--- topic
+id: settings/ui/devchain/natural/studio
+kind: setting
+title: Device chain natural size
+summary: Devices in Studio's device chain show at their own size instead of filling the panel.
+keywords: [device chain, natural size, zoom]
+tags: [settings]
+status: draft
+---
+Built-in editors show at most 100 %. Set with Plugins at 100 % in the menu of the device chain.
+
+--- topic
+id: settings/ui/devchain/natural/tracker
+kind: setting
+title: Device chain natural size in the Tracker
+summary: Devices in the Tracker's device chain show at their own size.
+keywords: [device chain, natural size, tracker]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/editorZoom
+kind: setting
+title: Editor size per plugin
+summary: The editor size you chose for each kind of plugin, over the global plugin window size.
+keywords: [editor size, plugin, zoom]
+tags: [settings]
+status: draft
+---
+Chosen in a plugin window's menu, Editor size: Automatic, or 100 % to 200 %.
+
+--- topic
+id: settings/ui/elasticEdges
+kind: setting
+title: Elastic edges
+summary: Scrolling past the start or end of a view stretches it a little, then it springs back.
+keywords: [scroll, elastic, motion]
+tags: [settings]
+status: draft
+---
+Off while animations are off or the system asks for reduced motion.
+
+--- topic
+id: settings/ui/hintDelay
+kind: setting
+title: Tooltip delay
+summary: How long the mouse rests on a control before its tooltip shows, 0 to 2 seconds.
+keywords: [tooltip, delay, hint]
+tags: [settings]
+status: draft
+---
+The hint bar changes at once, whatever this is.
+
+--- topic
+id: settings/ui/layout
+kind: setting
+title: Layout
+summary: Which window layout Gridline uses: Studio or the Tracker.
+keywords: [layout, studio, tracker]
+tags: [settings]
+status: draft
+---
+A saved Clips or Smooth choice opens Studio, with a notice once.
+
+--- topic
+id: settings/ui/layoutChosen
+kind: setting
+title: Layout chosen
+summary: Set once a layout was picked or setup finished; the first-run choice is not offered again.
+keywords: [layout, first run]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/layoutDev
+kind: setting
+title: Developer layouts
+summary: Turns on the developer layout commands in development builds only; releases ignore it.
+keywords: [layout, developer]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/layoutLinkKeys
+kind: setting
+title: Matching shortcuts
+summary: Choosing a layout also switches to that layout's own shortcut set.
+keywords: [layout, shortcuts, keys]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/layoutLinkMenus
+kind: setting
+title: Matching menus
+summary: Choosing a layout also switches to that layout's own menu bar style.
+keywords: [layout, menus]
+tags: [settings]
+status: draft
+---
+It never changes the theme or the colours.
+
+--- topic
+id: settings/ui/layoutVersion
+kind: setting
+title: Studio layout version
+summary: Which default workspace Studio's saved window layout was built from.
+keywords: [layout, version, workspace]
+tags: [settings]
+status: draft
+---
+When a newer default arrives, the saved layout is replaced once by it.
+
+--- topic
+id: settings/ui/layoutVersion/tracker
+kind: setting
+title: Tracker layout version
+summary: Which default workspace the Tracker's saved window layout was built from.
+keywords: [layout, version, tracker]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/lfoHideOnKnobs
+kind: setting
+title: Song LFOs on knobs
+summary: Hides the swing range and moving dot of song LFOs on the knobs they move.
+keywords: [lfo, knobs, modulation]
+tags: [settings]
+status: draft
+---
+Set with Show on knobs in the LFO menu: this is on when that is unticked.
+
+--- topic
+id: settings/ui/loupePinned
+kind: setting
+title: Audio editor docked
+summary: Loupe, the audio editor, sits as a panel in the main layout instead of a floating window.
+keywords: [loupe, audio editor, dock]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/menuStyle
+kind: setting
+title: Menu style
+summary: Which layout's menu bar style is used, Studio's or the Tracker's.
+keywords: [menus, layout]
+tags: [settings]
+status: draft
+---
+Set by choosing a layout with Matching menus on. A saved Clips or Smooth style uses the current layout's menus.
+
+--- topic
+id: settings/ui/mix/roomFilter
+kind: setting
+title: Mixer room filter
+summary: The Mix view shows every track, or only those in the room the Stage shows.
+keywords: [mixer, room, stage]
+tags: [settings]
+status: draft
+---
+The button on the mixer toolbar appears only when the song has more than one room.
+
+--- topic
+id: settings/ui/mixer/fold/effects
+kind: setting
+title: Inspector effects folded
+summary: Whether the mixer inspector's Effects section is folded.
+keywords: [mixer, inspector, fold]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixer/fold/eq
+kind: setting
+title: Inspector EQ folded
+summary: Whether the mixer inspector's EQ section is folded; unset, it folds while the EQ is flat.
+keywords: [mixer, inspector, eq, fold]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixer/fold/sends
+kind: setting
+title: Inspector sends folded
+summary: Whether the mixer inspector's Sends section is folded.
+keywords: [mixer, inspector, sends, fold]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixer/fold/strip
+kind: setting
+title: Inspector strip folded
+summary: Whether the mixer inspector's Strip section is folded.
+keywords: [mixer, inspector, fold]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixerInspector
+kind: setting
+title: Mixer inspector
+summary: Shows or hides the mixer inspector with the selected track's effects, sends and EQ.
+keywords: [mixer, inspector]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixerInspectorH
+kind: setting
+title: Inspector height under the strips
+summary: The height you dragged the mixer inspector to while it is below the strips (0: automatic).
+keywords: [mixer, inspector, height]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixerInspectorW
+kind: setting
+title: Inspector width, normal strips
+summary: The width you dragged the mixer inspector to with normal strips (0: automatic).
+keywords: [mixer, inspector, width]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixerInspectorW/compact
+kind: setting
+title: Inspector width, compact strips
+summary: The width you dragged the mixer inspector to with compact strips (0: automatic).
+keywords: [mixer, inspector, width]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixerInspectorW/wide
+kind: setting
+title: Inspector width, wide strips
+summary: The width you dragged the mixer inspector to with wide strips (0: automatic).
+keywords: [mixer, inspector, width]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixerLayout
+kind: setting
+title: Mixer strip width
+summary: How wide the mixer strips are: compact, normal or wide.
+keywords: [mixer, strips, width]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixerView
+kind: setting
+title: Mixer view
+summary: Whether the mixer window shows the strips (Mix) or the Stage.
+keywords: [mixer, mix, stage]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/mixerWheel
+kind: setting
+title: Wheel over controls
+summary: What the wheel does over mixer and rack controls in panes that scroll.
+keywords: [wheel, scroll, mixer]
+tags: [settings]
+status: draft
+---
+Adjust the control, scroll the pane, or Auto: scroll only when the pane can scroll. While it scrolls, turn the wheel with Ctrl
+held to change a control.
+
+--- topic
+id: settings/ui/layoutBefore
+kind: setting
+title: Previous layout
+summary: The Clips or Smooth layout you used before; kept for when both return.
+keywords: [layout, clips, smooth]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/notice/k534
+kind: setting
+title: Layout notice pending
+summary: Set when a saved Clips or Smooth choice opened Studio; the next start shows a notice once.
+keywords: [layout, notice]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/paletteRecent
+kind: setting
+title: Recent commands
+summary: The command palette's recent entries, newest first.
+keywords: [palette, recent, commands]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/plasmaFull
+kind: setting
+title: Plasma full view
+summary: The Plasma synth's editor opens in its Full view instead of Simple.
+keywords: [plasma, editor, view]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/playlistTrackHeight
+kind: setting
+title: Playlist track height
+summary: The playlist's vertical zoom, as the track height in pixels from 24 to 120.
+keywords: [playlist, zoom, height]
+tags: [settings]
+status: draft
+---
+Set by zooming vertically: turn the wheel with Alt held, or drag the scroller's ends. Default track height resets it.
+
+--- topic
+id: settings/ui/playlistTrackHeightSet
+kind: setting
+title: Track height chosen
+summary: Set once you chose a track height; until then each layout uses its own.
+keywords: [playlist, height]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/playlistTrackPlus
+kind: setting
+title: Track plus button
+summary: Shows a + on the playlist track header under the mouse, to give the track an instrument.
+keywords: [playlist, track, instrument]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/pluginWindowFit
+kind: setting
+title: Larger small plugin windows
+summary: Small built-in plugin windows open larger on big screens.
+keywords: [plugin, window, size]
+tags: [settings]
+status: draft
+---
+Installed plugins, and kinds of plugin with a chosen editor size, keep their own size.
+
+--- topic
+id: settings/ui/pluginWindowSize
+kind: setting
+title: Plugin window size
+summary: Size of the built-in instrument and effect windows, 60 % to 150 %.
+keywords: [plugin, window, size, zoom]
+tags: [settings]
+status: draft
+---
+It applies on top of the interface scale; a plugin's own Editor size wins over it. Right-click resets it to 100 %.
+
+--- topic
+id: settings/ui/pluginsInDeviceChain
+kind: setting
+title: Channel plugins in the Device chain
+summary: In Studio, a channel click shows its plugin in the Device chain, not in a window.
+keywords: [plugins, window, channel, rack, device chain]
+tags: [settings]
+status: draft
+---
+It applies while the Device chain is in view in its Row view, to clicks in the Channel rack and to new instruments. Otherwise, and for a plugin that cannot open inside Gridline, the window opens as before. Off at first.
+
+--- topic
+id: settings/ui/pluginsInside
+kind: setting
+title: Open installed plugins
+summary: Installed plugins open inside Gridline's plugin windows or in windows of their own.
+keywords: [plugins, window, vst]
+tags: [settings]
+status: draft
+---
+A choice made in a plugin window's menu is kept for that plugin.
+
+--- topic
+id: settings/ui/rack/nameW
+kind: setting
+title: Rack name width
+summary: Width of the channel rack's name column, 64 to 320 pixels (0: automatic).
+keywords: [channel rack, name, width]
+tags: [settings]
+status: draft
+---
+Drag the column's edge; double-click it, or choose Automatic name width, to reset.
+
+--- topic
+id: settings/ui/rack/size
+kind: setting
+title: Rack size
+summary: Size of the channel rack: normal, large or extra large; knobs and steps grow with it.
+keywords: [channel rack, size]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/scale
+kind: setting
+title: Interface scale
+summary: Scales the whole interface, 75 % to 200 %; it asks whether to keep a new size.
+keywords: [scale, size, zoom]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/scaleAuto
+kind: setting
+title: Follow the system's display scale
+summary: The interface scale is multiplied by the scale in the system's display settings.
+keywords: [scale, display, hidpi]
+tags: [settings]
+status: draft
+---
+Not on macOS. Off: the interface scale is used as it is.
+
+--- topic
+id: settings/ui/setupDone
+kind: setting
+title: Setup finished
+summary: Set once the first-run setup was finished or dismissed, so it is not offered again.
+keywords: [setup, first run]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/showHints
+kind: setting
+title: Hints for the control under the mouse
+summary: The hint bar shows the hint for the control under the mouse.
+keywords: [hints, status bar]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/showPlayedChords
+kind: setting
+title: Played chords in the hint bar
+summary: The hint bar names the chord you hold on a MIDI keyboard.
+keywords: [chords, midi, hint bar]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/smoothScroll
+kind: setting
+title: Smooth scrolling
+summary: Wheel scroll steps glide into place; trackpads still follow the fingers.
+keywords: [scroll, smooth, motion]
+tags: [settings]
+status: draft
+---
+Off while animations are off or the system asks for reduced motion.
+
+--- topic
+id: settings/ui/smoothSnap
+kind: setting
+title: Smooth snapping
+summary: Snapped drags glide from grid line to grid line instead of jumping.
+keywords: [snap, smooth, drag]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/smoothZoom
+kind: setting
+title: Smooth zooming
+summary: Zoom steps glide, keeping the point under the pointer in place.
+keywords: [zoom, smooth, motion]
+tags: [settings]
+status: draft
+---
+In the playlist, the piano roll and the automation editor. Trackpads follow the fingers.
+
+--- topic
+id: settings/ui/smpteRate
+kind: setting
+title: Timecode frame rate
+summary: The frame rate the timecode song position counts in, 23.976 to 120 fps.
+keywords: [timecode, smpte, fps]
+tags: [settings]
+status: draft
+---
+The default is 24 fps.
+
+--- topic
+id: settings/ui/stage/compactGroups
+kind: setting
+title: Compact groups
+summary: Tracks sharing a spot on the Stage rest as a chip that opens when clicked.
+keywords: [stage, groups]
+tags: [settings]
+status: draft
+---
+Off: their trays are always open.
+
+--- topic
+id: settings/ui/stage/labels
+kind: setting
+title: Stage names
+summary: Shows track names under the tokens on the Stage.
+keywords: [stage, names, labels]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/stage/pickBuses
+kind: setting
+title: Include the buses they play into
+summary: Tracks taken onto the Stage bring the buses and groups they send into.
+keywords: [stage, buses, pick]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/stage/pickMuted
+kind: setting
+title: Include muted clips
+summary: Muted clips and muted tracks count when picking tracks for the Stage.
+keywords: [stage, muted, pick]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/stage/roomHinted
+kind: setting
+title: Room hint shown
+summary: Set once the Stage's hint about picking a room has been shown.
+keywords: [stage, room, hint]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/stage/roomsList
+kind: setting
+title: Rooms column
+summary: Whether the rooms column beside the Stage is open.
+keywords: [stage, rooms]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/stage/roomsWidth
+kind: setting
+title: Rooms column width
+summary: Width of the Stage's rooms column, 240 to 360 pixels.
+keywords: [stage, rooms, width]
+tags: [settings]
+status: draft
+---
+Dragged narrower than 150 pixels, it folds to a slim rail.
+
+--- topic
+id: settings/ui/stage/snap
+kind: setting
+title: Stage snap
+summary: Stage drags land on five distances and stick to the centre.
+keywords: [stage, snap]
+tags: [settings]
+status: draft
+---
+Hold Ctrl while dragging to place freely.
+
+--- topic
+id: settings/ui/stage/trackerFold
+kind: setting
+title: Tracker Stage boxes folded
+summary: Which of the Tracker's Stage boxes are open, folded or automatic.
+keywords: [stage, tracker, fold]
+tags: [settings]
+status: draft
+---
+One letter per box (Arrange, Track, Place, Level): a for automatic, o for open, f for folded.
+
+--- topic
+id: settings/ui/stage/tracks
+kind: setting
+title: Every insert track
+summary: The Stage shows every insert track, or only the tracks in use.
+keywords: [stage, tracks]
+tags: [settings]
+status: draft
+---
+In use: a track with a channel, effects, an input, a name or a place.
+
+--- topic
+id: settings/ui/stage/welcomed
+kind: setting
+title: Stage welcome card
+summary: Set once the Stage's welcome card was answered or closed.
+keywords: [stage, welcome]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/systemMenuBar
+kind: setting
+title: Menus in the system menu bar
+summary: Layouts with a menu row move their menus to the system menu bar where there is one.
+keywords: [menus, menu bar, macos]
+tags: [settings]
+status: draft
+---
+The macOS menu bar, or a Linux desktop's global menu. Studio keeps its menus in its top bar.
+
+--- topic
+id: settings/ui/timeFormat
+kind: setting
+title: Song position format
+summary: How the song position shows: bars, minutes and seconds, or timecode.
+keywords: [time, song position, smpte]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/timeSteps
+kind: setting
+title: Bars, steps and ticks
+summary: With the bars format, the song position shows bars, steps and ticks instead of beats.
+keywords: [time, steps, song position]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/trackPlusPattern
+kind: setting
+title: Start a pattern with it
+summary: An instrument added from a track's + button also gets a first pattern in the piano roll.
+keywords: [track, pattern, instrument]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/ui/windowSystem
+kind: setting
+title: Window system
+summary: On Linux: run through X11 (XWayland) or native Wayland; applies on the next start.
+keywords: [wayland, x11, linux]
+tags: [settings]
+status: draft
+---
+Automatic uses X11 when there is one, so plugin interfaces sit inside plugin windows and panels can be detached. Native Wayland
+puts plugin interfaces in their own windows and keeps panels inside the main window.
+
+--- topic
+id: settings/ui/workspaceStrip
+kind: setting
+title: Workspace strip
+summary: When the workspace strip shows: always, with two or more workspaces, or never.
+keywords: [workspaces, strip]
+tags: [settings]
+status: draft
+---

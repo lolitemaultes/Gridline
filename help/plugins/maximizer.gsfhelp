@@ -1,0 +1,457 @@
+--- topic
+id: plugin[gl.maximizer]
+kind: window
+title: Maximizer
+summary: A three-band compressor feeding a limiter, to make a mix louder and denser.
+keywords: [maximizer, limiter, loudness, multiband, mastering]
+tags: [plugins, effects]
+status: draft
+---
+Two crossovers split the sound, and each band has its own gain, compressor, width and saturation. Drive pushes the result into a look-ahead limiter set by Ceiling and Release, and Amount blends the dry signal back in. Solo band changes what you hear, while Edit stage only changes which stage the editor highlights.
+
+--- topic
+id: plugin[gl.maximizer]/params/lowMid
+kind: pluginParam
+param: 0
+title: Low / mid
+summary: Where the low band ends and the mid band begins.
+keywords: [crossover, low, mid, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+Drag the split line in the spectrum.
+
+--- topic
+id: plugin[gl.maximizer]/params/midHigh
+kind: pluginParam
+param: 1
+title: Mid / high
+summary: Where the mid band ends and the high band begins.
+keywords: [crossover, mid, high, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+It stays at least half an octave above Low / mid.
+
+--- topic
+id: plugin[gl.maximizer]/params/low
+kind: pluginParam
+param: 2
+title: Low gain
+summary: Raises or lowers the low band before its compressor, ±12 dB.
+keywords: [gain, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+More gain pushes the band harder into its threshold.
+
+--- topic
+id: plugin[gl.maximizer]/params/mid
+kind: pluginParam
+param: 3
+title: Mid gain
+summary: Raises or lowers the mid band before its compressor, ±12 dB.
+keywords: [gain, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+More gain pushes the band harder into its threshold.
+
+--- topic
+id: plugin[gl.maximizer]/params/high
+kind: pluginParam
+param: 4
+title: High gain
+summary: Raises or lowers the high band before its compressor, ±12 dB.
+keywords: [gain, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+More gain pushes the band harder into its threshold.
+
+--- topic
+id: plugin[gl.maximizer]/params/drive
+kind: pluginParam
+param: 5
+title: Drive
+summary: How hard the signal is pushed into the limiter, up to 24 dB: louder and denser.
+keywords: [drive, gain, loudness, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/release
+kind: pluginParam
+param: 6
+title: Release
+summary: How fast the limiter recovers.
+keywords: [release, limiter, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/ceiling
+kind: pluginParam
+param: 7
+title: Ceiling
+summary: The highest level the output approaches.
+keywords: [ceiling, limit, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+A soft curve shapes the signal near it, so peaks stay a little under it.
+
+--- topic
+id: plugin[gl.maximizer]/params/lowCut
+kind: pluginParam
+param: 8
+title: Low cut
+summary: Removes rumble below this frequency before the bands.
+keywords: [low cut, high pass, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/lowThreshold
+kind: pluginParam
+param: 9
+title: Low threshold
+summary: The level above which the low band is compressed.
+keywords: [threshold, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/midThreshold
+kind: pluginParam
+param: 10
+title: Mid threshold
+summary: The level above which the mid band is compressed.
+keywords: [threshold, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/highThreshold
+kind: pluginParam
+param: 11
+title: High threshold
+summary: The level above which the high band is compressed.
+keywords: [threshold, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/lowRatio
+kind: pluginParam
+param: 12
+title: Low ratio
+summary: How strongly the low band is compressed.
+keywords: [ratio, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/midRatio
+kind: pluginParam
+param: 13
+title: Mid ratio
+summary: How strongly the mid band is compressed.
+keywords: [ratio, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/highRatio
+kind: pluginParam
+param: 14
+title: High ratio
+summary: How strongly the high band is compressed.
+keywords: [ratio, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/lowAttack
+kind: pluginParam
+param: 15
+title: Low attack
+summary: How fast the low band's compressor reacts.
+keywords: [attack, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/midAttack
+kind: pluginParam
+param: 16
+title: Mid attack
+summary: How fast the mid band's compressor reacts.
+keywords: [attack, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/highAttack
+kind: pluginParam
+param: 17
+title: High attack
+summary: How fast the high band's compressor reacts.
+keywords: [attack, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/lowRelease
+kind: pluginParam
+param: 18
+title: Low release
+summary: How fast the low band's compressor recovers.
+keywords: [release, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/midRelease
+kind: pluginParam
+param: 19
+title: Mid release
+summary: How fast the mid band's compressor recovers.
+keywords: [release, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/highRelease
+kind: pluginParam
+param: 20
+title: High release
+summary: How fast the high band's compressor recovers.
+keywords: [release, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/lowMode
+kind: pluginParam
+param: 21
+title: Low mode
+summary: Whether the low band is compressed, passed through (Off) or muted.
+keywords: [mode, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/midMode
+kind: pluginParam
+param: 22
+title: Mid mode
+summary: Whether the mid band is compressed, passed through (Off) or muted.
+keywords: [mode, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/highMode
+kind: pluginParam
+param: 23
+title: High mode
+summary: Whether the high band is compressed, passed through (Off) or muted.
+keywords: [mode, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/lowWidth
+kind: pluginParam
+param: 24
+title: Low width
+summary: How wide the low band is: 0 is mono, 200 % doubles the width.
+keywords: [width, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/midWidth
+kind: pluginParam
+param: 25
+title: Mid width
+summary: How wide the mid band is: 0 is mono, 200 % doubles the width.
+keywords: [width, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/highWidth
+kind: pluginParam
+param: 26
+title: High width
+summary: How wide the high band is: 0 is mono, 200 % doubles the width.
+keywords: [width, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/lowSaturation
+kind: pluginParam
+param: 27
+title: Low saturation
+summary: Saturates the low band, for warmth and density.
+keywords: [saturation, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/midSaturation
+kind: pluginParam
+param: 28
+title: Mid saturation
+summary: Saturates the mid band, for warmth and density.
+keywords: [saturation, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/highSaturation
+kind: pluginParam
+param: 29
+title: High saturation
+summary: Saturates the high band, for warmth and density.
+keywords: [saturation, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/crossoverSlope
+kind: pluginParam
+param: 30
+title: Crossover slope
+summary: How steeply the bands are split: 12 or 24 dB per octave.
+keywords: [crossover, slope, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/lookAhead
+kind: pluginParam
+param: 31
+title: Look-ahead
+summary: Lets the limiter see up to 10 ms ahead, to catch fast peaks; adds latency.
+keywords: [look ahead, latency, limiter, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/bandMix
+kind: pluginParam
+param: 32
+title: Band mix
+summary: Blends the dry signal with the band section; at 0 the bands are skipped.
+keywords: [mix, bands, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+Drive and the limiter still act at 0.
+
+--- topic
+id: plugin[gl.maximizer]/params/masterAttack
+kind: pluginParam
+param: 33
+title: Master attack
+summary: How fast the limiter reacts.
+keywords: [attack, limiter, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/release2
+kind: pluginParam
+param: 34
+title: Release 2
+summary: A second, slower release that holds back recovery; 0 is off.
+keywords: [release, limiter, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/releaseCurve
+kind: pluginParam
+param: 35
+title: Release curve
+summary: The release's shape, from 1 (exponential) to 8 (linear).
+keywords: [release, curve, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/masterWidth
+kind: pluginParam
+param: 36
+title: Master width
+summary: How wide the output is: 0 is mono, 200 % doubles the width.
+keywords: [width, stereo, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/amount
+kind: pluginParam
+param: 37
+title: Amount
+summary: Blends the dry signal with the maximized one.
+keywords: [amount, mix, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/soloBand
+kind: pluginParam
+param: 38
+title: Solo band
+summary: Plays only one band: this changes what you hear, not just monitoring.
+keywords: [solo, band, maximizer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.maximizer]/params/editStage
+kind: pluginParam
+param: 39
+title: Edit stage
+summary: Which band, or the master, the editor highlights; it does not change the sound.
+keywords: [edit, stage, view, maximizer]
+tags: [plugins, effects]
+status: draft
+---

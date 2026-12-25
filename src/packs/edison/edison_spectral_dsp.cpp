@@ -10,6 +10,7 @@
 #include "../../engine/pitch/Kernel.h"
 #include "edison.h"
 #include "edison_internal.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -227,8 +228,8 @@ Content stretch(const Content& c, Range r, double timeFactor, double semitones, 
 NoiseProfile acquireNoise(const Audio& a, Range r) {
   NoiseProfile p;
   p.rate = a.rate;
-  r.a = std::clamp<int64_t>(r.a, 0, a.frames());
-  r.b = std::clamp<int64_t>(r.b, r.a, a.frames());
+  r.a = gl::clampSafe<int64_t>(r.a, 0, a.frames());
+  r.b = gl::clampSafe<int64_t>(r.b, r.a, a.frames());
   if (r.len() < p.fft) return p;
   const Fft F(p.fft);
   const std::vector<double> w = hannWindow(p.fft);

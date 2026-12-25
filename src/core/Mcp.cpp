@@ -1,9 +1,11 @@
 // Gridline — MCP protocol session, JSON helpers, path policy, argument
 // validation, resources and prompts (see Mcp.h). The tools are in McpTools.cpp.
 #include "GridlineVersion.h"
+#include "HeldFeatures.h"
 #include "ThreadJoin.h"
 #include "ThreadName.h"
 #include "Mcp.h"
+#include "McpInternal.h"
 #include "SongDiff.h"
 #include <algorithm>
 #include <cmath>
@@ -188,6 +190,37 @@ bool discardProposal(Environment& env, uint64_t id) {
   return false;
 }
 
+namespace {
+
+// K-483: a proposal names channels, patterns, tracks and slots by number. Accepted after the project moved on it runs again, so
+// the lists it speaks of must still begin as they did: else its numbers would mean something else. What moved, or "".
+std::string numbersMoved(const Json& args, const Song& was, const Song& now) {
+  const std::string text = dump(args);
+  const auto says = [&](std::initializer_list<const char*> words) {
+    return std::any_of(words.begin(), words.end(), [&](const char* w) { return text.find(w) != std::string::npos; });
+  };
+  const auto moved = [](const auto& a, const auto& b, const auto& same) { return a.size() > b.size() || !std::equal(a.begin(), a.end(), b.begin(), same); };
+  const auto ids = [](const auto& a, const auto& b) { return a.id == b.id; };
+  const bool param = says({"param", "plugin"});
+  if (says({"channel"}) && moved(was.channels, now.channels, [&](const Channel& a, const Channel& b) { return a.id == b.id && (!param || a.plugin.type == b.plugin.type); }))
+    return "channels";
+  if (says({"pattern"}) && moved(was.patterns, now.patterns, ids)) return "patterns";
+  const bool slots = param || says({"slot"});
+  if (says({"mixer", "slot", "track", "insert"}) && moved(was.mixer, now.mixer, [&](const MixerTrack& a, const MixerTrack& b) {
+        return a.id == b.id && (!slots || std::equal(a.slots.begin(), a.slots.end(), b.slots.begin(), b.slots.end(),
+                                                     [](const EffectSlot& x, const EffectSlot& y) { return x.plugin.type.empty() || x.plugin.type == y.plugin.type; }));
+      }))
+    return "mixer tracks or their effects";
+  if (says({"automation"}) && moved(was.automations, now.automations, ids)) return "automation clips";
+  if (says({"lfo", "source"}) && moved(was.lfos, now.lfos, ids)) return "modulation sources";
+  if (says({"marker"}) && moved(was.markers, now.markers, [](const Marker& a, const Marker& b) { return a.pos == b.pos && a.name == b.name; })) return "markers";
+  if (says({"arrangement"}) && moved(was.arrangements, now.arrangements, [](const Arrangement& a, const Arrangement& b) { return a.name == b.name; })) return "arrangements";
+  if (says({"arrangement", "copyCurrent", "playlist", "clip", "track", "marker", "position", "start"}) && was.currentArrangement != now.currentArrangement) return "arrangements";
+  return "";
+}
+
+}  // namespace
+
 bool acceptProposal(Environment& env, uint64_t id, std::string& err) {
   auto it = std::find_if(env.proposals.begin(), env.proposals.end(), [&](const Proposal& p) { return p.id == id; });
   if (it == env.proposals.end()) {
@@ -204,6 +237,10 @@ bool acceptProposal(Environment& env, uint64_t id, std::string& err) {
     const Tool* t = findTool(p.tool);
     if (!t || !t->run) {
       err = "the tool is gone";
+      return false;
+    }
+    if (const std::string what = numbersMoved(p.args, p.before, doc.song()); !what.empty()) {
+      err = "the " + what + " are not the ones it was made for any more. Ask the assistant to propose it again.";
       return false;
     }
     doc.endGesture();
@@ -268,6 +305,28 @@ std::string lower(std::string s) {
 }
 }  // namespace
 
+namespace detail {
+namespace {
+// The server of \\server\share or //server/share, in lower case; "" for any other path.
+std::string serverOf(const std::string& p) {
+  auto slash = [](char c) { return c == '/' || c == '\\'; };
+  if (p.size() < 3 || !slash(p[0]) || !slash(p[1])) return {};
+  size_t from = 2;
+  while (from < p.size() && slash(p[from])) ++from;
+  size_t to = from;
+  while (to < p.size() && !slash(p[to])) ++to;
+  return lower(p.substr(from, to - from));
+}
+}  // namespace
+bool onOtherComputer(const std::string& path, const std::vector<std::string>& roots) {
+  const std::string server = serverOf(path);
+  if (server.empty()) return false;
+  return std::none_of(roots.begin(), roots.end(), [&](const std::string& r) { return serverOf(r) == server; });
+}
+
+bool heldTool(const std::string& name) { return !held::video() && (name == "set_video" || name == "separate_video_audio"); }
+}  // namespace detail
+
 bool resolveWritePath(const std::string& requested, const std::vector<std::string>& roots, const std::vector<std::string>& exts,
                       std::string& out, std::string& err) {
   if (roots.empty()) {
@@ -281,7 +340,8 @@ bool resolveWritePath(const std::string& requested, const std::vector<std::strin
   std::error_code ec;
   fs::path req(requested);
   fs::path full = req.is_absolute() ? req : fs::path(roots.front()) / req;
-  fs::path canon = fs::weakly_canonical(full, ec);
+  const bool elsewhere = detail::onOtherComputer(requested, roots) || detail::onOtherComputer(full.string(), roots);
+  fs::path canon = elsewhere ? fs::path() : fs::weakly_canonical(full, ec);  // (not even a look at another computer)
   if (ec) {
     err = "invalid path";
     return false;
@@ -289,7 +349,7 @@ bool resolveWritePath(const std::string& requested, const std::vector<std::strin
   bool inside = false;
   for (const auto& r : roots) {
     fs::path rc = fs::weakly_canonical(fs::path(r), ec);
-    if (!ec && within(canon, rc)) inside = true;
+    if (!ec && !elsewhere && within(canon, rc)) inside = true;
   }
   if (!inside) {
     std::string list;
@@ -424,7 +484,7 @@ std::vector<Resource> resources() {
       {"gridline://project/summary", "project-summary", "Project summary",
        "The open project: song settings, channels, patterns, playlist, mixer and markers (JSON).", "application/json"},
       {"gridline://plugins/catalog", "plugin-catalog", "Plugin catalogue",
-       "Every built-in instrument, effect and note processor with its type id, parameters and factory presets (JSON).",
+       "Every built-in instrument, effect and note effect with its type id, parameters and factory presets (JSON).",
        "application/json"},
       {"gridline://docs/scripting", "scripting-reference", "Scripting reference",
        "Gridline's Lua scripting reference (docs/scripting.md): the sandbox and the `project` API used by run_script.",
@@ -699,6 +759,31 @@ void logCall(Environment& env, const std::string& client, const std::string& too
 void finalizeJob(Environment& env, Job& j) {
   if (j.finalized || !j.done.load(std::memory_order_acquire)) return;
   const Tool* t = findTool(j.tool);
+  if (j.result.apply && j.result.error.empty()) {  // K-483
+    const auto apply = std::move(j.result.apply);
+    if (j.cancel.load()) {
+      j.result.error = "cancelled in Gridline (nothing was changed)";
+    } else if (!env.allowEdits || env.propose) {
+      j.result.error = env.propose ? "changes are only proposed now: nothing was changed" : env.editsOffMessage;
+    } else {
+      Document& doc = env.doc;
+      const Document::QuietPlacements quiet(doc);
+      const size_t depth = doc.groupDepth();
+      doc.endGesture();
+      doc.beginGroup("AI: " + j.title);
+      try {
+        j.result = apply(env);
+      } catch (const std::exception& e) {
+        j.result.error = std::string("internal error: ") + e.what();
+      }
+      while (doc.groupDepth() > depth + 1) doc.endGroup();
+      if (j.result.error.empty()) doc.endGroup(false);
+      else doc.cancelGroup();
+      doc.endGesture();
+      j.result.changed = j.result.error.empty();
+    }
+  }
+  j.result.apply = nullptr;
   logCall(env, j.client, j.tool, j.started, j.result, t ? t->readOnly : false);
   j.reply = resultJson(j.result, j.protocol);
   j.finalized = true;
@@ -807,7 +892,7 @@ Json Session::callTool(const Json& params, bool& ok, int& code, std::string& msg
   };
   const std::string name = params.text("name");
   const Tool* tool = findTool(name);
-  if (!tool) return fail(kInvalidParams, "Unknown tool: " + name + " (tools/list lists them; the help tool explains them)");
+  if (!tool) return fail(kInvalidParams, (detail::heldTool(name) ? name + ": " + detail::kHeldTool : "Unknown tool: " + name + " (tools/list lists them; the help tool explains them)"));
   Json args = params.find("arguments") ? *params.find("arguments") : Json::makeObject();
   if (args.is(Json::Type::Null)) args = Json::makeObject();
   if (!args.is(Json::Type::Object)) return fail(kInvalidParams, "Invalid params: arguments must be an object");
@@ -819,6 +904,8 @@ Json Session::callTool(const Json& params, bool& ok, int& code, std::string& msg
   ToolResult r;
   if (!tool->readOnly && !env_.allowEdits && !tool->checksEdits) {
     r.error = env_.editsOffMessage;
+  } else if (env_.propose && !tool->readOnly && tool->writesFiles) {  // before a job is prepared: a render or an export writes too
+    r.error = detail::kNoFilesProposed;
   } else if (tool->prepare) {
     // J-61: a job. Prepared here (snapshot, paths), worked on a worker thread
     // in the app; inline otherwise.
@@ -866,9 +953,8 @@ Json Session::callTool(const Json& params, bool& ok, int& code, std::string& msg
       if (protocol_ >= "2025-06-18") result.object["structuredContent"] = jobJson(*job);
       return result;
     }
-  } else if (env_.propose && !tool->readOnly && (tool->writesFiles || !tool->grouped)) {
-    r.error = tool->writesFiles ? "Files are not written while changes are proposed: ask the user to choose \"Allow changes\" in the AI assistant panel."
-                                : "This tool cannot be proposed (the user reviews changes in the AI assistant panel).";
+  } else if (env_.propose && !tool->readOnly && !tool->grouped) {
+    r.error = "This tool cannot be proposed (the user reviews changes in the AI assistant panel).";
   } else {
     Document& doc = env_.doc;
     const bool proposing = env_.propose && !tool->readOnly;
@@ -882,22 +968,38 @@ Json Session::callTool(const Json& params, bool& ok, int& code, std::string& msg
       doc.endGesture();
       doc.beginGroup("AI: " + tool->title);
     }
-    try {
-      r = tool->run(env_, args);
-    } catch (const std::exception& e) {
-      r.error = std::string("internal error: ") + e.what();
+    std::function<void(const std::string&, const std::string&)> warning;  // K-581: a refused edit is the assistant's error, not a notice to the person
+    std::swap(warning, doc.onLocked);
+    const EditResult made = doc.attempt([&] {
+      try {
+        r = tool->run(env_, args);
+      } catch (const std::exception& e) {
+        r.error = std::string("internal error: ") + e.what();
+      }
+    });
+    std::swap(warning, doc.onLocked);
+    if (!made) {
+      const int t = doc.lockedTrack();
+      const bool shown = doc.lockedArrangement() < 0;
+      r.error = "playlist track " + std::to_string(t + 1) + (shown ? "" : " of an arrangement that is not shown") + " (" + doc.lockedText() +
+                ") is locked: its clips stay as they are (" + (shown ? "" : "show that arrangement, then ") + "unlock it with patch, path track/" +
+                std::to_string(t + 1) + ", locked false)";
     }
+    Song after;
     if (grouped) {
       while (doc.groupDepth() > depth + 1) doc.endGroup();  // a tool left a group open
-      if (r.error.empty())
+      if (proposing) after = doc.song();
+      if (r.error.empty() && !proposing)  // (K-483: a proposal is never a step: no undo step, no redo lost, nothing sent to collaborators)
         doc.endGroup(false);  // K-141: never folded into the step of a mouse the user still holds
       else
         doc.cancelGroup();
+      if (proposing && doc.song().nextId != before.nextId)  // (in a shared project ids are taken in steps; the count is sent)
+        doc.patchSong([&](Song& song) { song.nextId = before.nextId; });
       doc.endGesture();
     }
     r.changed = r.changed || doc.history().stateSerial() != serial;
-    // K-92: measured, then undone and kept for the user.
-    if (proposing && r.error.empty() && r.changed && doc.history().stateSerial() != serial) {
+    // K-92: measured, taken back and kept for the user.
+    if (proposing && r.error.empty() && !(after == before)) {
       Proposal p;
       p.id = env_.nextProposal++;
       p.client = client_;
@@ -905,10 +1007,8 @@ Json Session::callTool(const Json& params, bool& ok, int& code, std::string& msg
       p.title = tool->title;
       p.args = args;
       p.time = now;
-      p.after = doc.song();
-      doc.undo();
-      doc.dropRedo();
-      p.before = before;
+      p.after = std::move(after);
+      p.before = std::move(before);
       p.diff = songDiff(p.before, p.after);
       Json lines = Json::makeArray();
       for (const auto& l : p.diff) lines.array.push_back(jstr(l));
@@ -921,6 +1021,8 @@ Json Session::callTool(const Json& params, bool& ok, int& code, std::string& msg
       r.changed = false;
       env_.proposals.push_back(std::move(p));
       if (env_.proposals.size() > 50) env_.proposals.erase(env_.proposals.begin());
+    } else if (proposing) {
+      r.changed = false;
     }
   }
   logCall(env_, client_, name, now, r, tool->readOnly);

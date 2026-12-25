@@ -54,12 +54,18 @@ enum DcoParam {
   DcPanel = DcMxDst1 + 8,                        // 0 two-DCO panel, 1 classic one-DCO panel
   DcArpQuantize,                                 // classic panel option: first arpeggio step on the beat
   DcModel,                                       // J-33: 0 = J-22 engine (older states), 1 = reference laws
+  DcOutLevel,                                    // reference engine: the output's scale (1; older states: kDcLevel079)
   DcCount
 };
 static_assert(DcLfo1Rate == 48 && DcEnv1A == 61 && DcVolume == 72 && DcArpOn == 85 && DcEqOn == 100 &&
                   DcDlyOn == 110 && DcRevOn == 121 && DcSatOn == 134 && DcEnsOn == 137 && DcXOffset == 149 &&
                   DcHpfOn == 154,
               "DCO Synth indices must equal the reference control tags");
+// Velocity / volume curve of the reference.
+constexpr double dcVelCurve(double v) { return 0.247223 * v - 0.231573 * v * v + 0.98435 * v * v * v; }
+// The volume curve at the default volume. K-481 divides the reference engine's output by it, so that the default volume
+// plays at 1. States saved until 0.7.9 and imported songs keep the unscaled curve: their Output level is this value.
+inline constexpr double kDcCurveAtDefault = dcVelCurve(0.6311), kDcLevel079 = kDcCurveAtDefault;
 inline constexpr int kDcTags = 155;
 inline constexpr int kDcMatrix = 8;
 inline constexpr int kDcSources = 24;  // matrix sources (choice index 1..24)
@@ -102,6 +108,7 @@ enum DuoParam {
   FdAttack, FdDecay, FdRelease, FdM1Coarse, FdM1Fine, FdM1Init, FdM1Time, FdM1Sustain, FdM1Release, FdM1Vel,
   FdVibrato, FdWaveform, FdModThru, FdLfoRate, FdM2Coarse, FdM2Fine, FdM2Init, FdM2Time, FdM2Sustain, FdM2Release,
   FdM2Vel, FdOctave,
+  FdLevel,  // K-481: Gridline's output level, 0..200 % (100 %: as before); not in the reference's state
   FdCount
 };
 

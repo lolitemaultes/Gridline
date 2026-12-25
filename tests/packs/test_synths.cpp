@@ -9,6 +9,9 @@
 #include "../../src/core/PluginInfo.h"
 #include "../../src/engine/Generators.h"
 #include "../../src/packs/synths/synths.h"
+#include "../../src/packs/synths/analog_laws.h"
+#include "../../src/app/AcidText.h"
+#include "../../src/engine/Dsp.h"
 #include "../Check.h"
 
 using namespace gl;
@@ -128,7 +131,15 @@ void testCatalog() {
     if (!info) continue;
     int expected = std::string(type) == "gl.analog" ? static_cast<int>(AnCount) : static_cast<int>(WtCount);
     expect(static_cast<int>(info->params.size()) == expected, (std::string(type) + " parameter count").c_str());
-    expect(info->presets.size() >= 6 && info->presets.size() <= 12, (std::string(type) + " has 6-12 presets").c_str());
+    // K-481 bank build (handoff/k481-presets-plan.md, appendix): a plugin's count changes only with its bank batch.
+    constexpr size_t kAnalogPresets = 48;     // K-481 batch 5 (target 48)
+    constexpr size_t kWavetablePresets = 48;  // K-481 batch 6 (target 48)
+    if (std::string(type) == "gl.analog")
+      expect(info->presets.size() == kAnalogPresets, (std::string(type) + " has 48 presets (K-481 batch 5)").c_str());
+    else if (std::string(type) == "gl.wavetable")
+      expect(info->presets.size() == kWavetablePresets, (std::string(type) + " has 48 presets (K-481 batch 6)").c_str());
+    else
+      expect(info->presets.size() >= 6 && info->presets.size() <= 12, (std::string(type) + " has 6-12 presets").c_str());
     expect(info->editorWidth >= 900, (std::string(type) + " has a wide editor").c_str());
     bool namesOk = true, inRange = true, defaultsOk = true;
     for (const auto& d : info->params) {
@@ -414,9 +425,38 @@ void reportCpu() {
   }
 }
 
+// K-535 (help fact pass): what Analog's and Acid's editors draw is what the sound does.
+void testDisplays() {
+  namespace an = gl::packs::synths::analog;
+  // The filter graph's envelope shadow reaches 7 octaves at full amount, as the voice's cutoff does.
+  expect(std::fabs(an::envPeakCutoffHz(1000.0, 0.5) - 1000.0 * std::pow(2.0, 3.5)) < 0.01, "analog: filter graph envelope reach is the sound's 7 octaves");
+  expect(std::fabs(an::envPeakCutoffHz(1000.0, -0.25) - 1000.0 * std::pow(2.0, -1.75)) < 0.01, "analog: filter graph negative envelope reach (7 octaves)");
+  // The unison fan's label: the outermost voices sit 0.6 semitones away at full detune.
+  expect(std::lround(an::unisonSpreadCents(1.0)) == 60, "analog: unison label reads +/-60 ct at full detune");
+  expect(std::lround(an::unisonSpreadCents(0.5)) == 30, "analog: unison label reads +/-30 ct at half detune");
+  // The oscillator preview's Sync: the sound's sync resets at the other oscillator's cycle; depth plays no part.
+  expect(an::syncPreviewRatio(2.0, 0.0) == an::syncPreviewRatio(2.0, 1.0), "analog: sync preview does not follow Mod depth");
+  // The amp card's curve readout: dsp::Adsr's attack is a straight line (halfway in time: half level).
+  {
+    gl::dsp::Adsr env;
+    env.set(1000.0, 0.1, 0.1, 0.5, 0.1);
+    env.gate(true);
+    double half = 0;
+    for (int i = 0; i < 50; ++i) half = env.next();
+    expect(std::fabs(half - 0.5) < 0.02, "analog: the amp envelope's attack is linear");
+    expect(std::string(an::kAmpCurve).rfind("Lin", 0) == 0, "analog: the amp card's curve readout says the attack is linear");
+  }
+  // Acid's header badge: the steps the sequencer plays.
+  expect(gl::acidui::stepsBadge(8.0) == "8 STEPS", "acid: badge reads 8 STEPS at Steps 8");
+  expect(gl::acidui::stepsBadge(16.0) == "16 STEPS", "acid: badge reads 16 STEPS at Steps 16");
+  expect(gl::acidui::stepsBadge(1.0) == "1 STEP", "acid: badge reads 1 STEP at Steps 1");
+  expect(gl::acidui::stepsBadge(12.4) == "12 STEPS", "acid: badge rounds Steps");
+}
+
 }  // namespace
 
 int main() {
+  testDisplays();
   reportCpu();
   testCatalog();
   testPresetsSound();

@@ -1,6 +1,7 @@
 // Gridline - K-25: per-note pitch bend lines (see NoteBend.h).
 #include "NoteBend.h"
 #include "NoteVibrato.h"
+#include "SingWords.h"
 #include <cstdint>
 #include <algorithm>
 
@@ -79,6 +80,7 @@ void split(const Note& n, Tick cut, Note& left, Note& right) {
   right.pressure = tail(n.pressure, at);
   left.timbre = head(n.timbre, at);
   right.timbre = tail(n.timbre, at);
+  singing::afterCut(right.word);  // K-603: the first part keeps the word, the second holds its vowel
   if (n.vib.active() && n.length > 0) {  // K-262: each part keeps its stretch of the vibrato
     const double f = std::clamp(at / static_cast<double>(n.length), 0.0, 1.0);
     left.vib = vib::part(n.vib, 0.0, f);

@@ -112,7 +112,7 @@ class RefMembraneVoice {
     mv_ = 1.0;
     const double ma = 1.0 - x[MdMidAttack];
     mr_ = ma * ma * ma * ma * 0.01 + 1e-5;
-    repeats_ = std::clamp(static_cast<int>(std::trunc(3.0 * x[MdRetrig])), 0, 3);
+    repeats_ = std::clamp(static_cast<int>(std::lround(x[MdRetrig])), 0, 3);  // K-535: the choice index (2x/3x/4x = 1/2/3 restarts), as Modal
     mcount_ = 0;
     mG0_ = 32.0 * x[MdMidLevel] - 16.0, mGm_ = 48.0 * x[MdMidLevelMod] - 24.0;
     mFm_ = 32.0 * x[MdMidFreqMod] - 16.0, mF_ = std::exp2(9.0 * x[MdMidFreq] + 5.0);

@@ -1,13 +1,14 @@
-# Gridline - K-112: switching layouts keeps everything and never shows a blank frame, fast on a big project.
+# Gridline - K-112: switching between Studio and Tracker keeps everything and never shows a blank frame, fast
+# on a big project.
 #   1. state: during playback, with a selection (channel, clips, a note, a mixer track), the layouts switch
-#      Studio -> Live -> Logic -> Tracker -> Studio -> Logic -> Studio (the region shells, as development
-#      layouts). On every frame from each switch on: the project is the same (hash), the selection is the
+#      Studio -> Tracker -> Studio -> Tracker -> Studio -> Tracker -> Studio (as development layouts).
+#      On every frame from each switch on: the project is the same (hash), the selection is the
 #      same, playback goes on and moves, and the frame is either fully laid out or covered by the
 #      snapshot of the frame before the switch (shown at full strength on the two frames the new
 #      layout settles in). Back in Studio, the windows open before are open again. The song saved at
 #      exit equals the one saved by a run that never switched.
 #   2. speed: a generated big project (400 channels more, 100 mixer tracks, 2000 clips) switches
-#      through every layout in under 50 ms each, the whole frame included (first visits too); a
+#      between Studio and Tracker six times in under 50 ms each, the whole frame included (first visits too); a
 #      software renderer has its own budget (see below).
 #   cmake -DAPP=<gridline-app> -DDEMO=<song> -DOUT=<dir> -P k112_switch_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -47,8 +48,8 @@ endfunction()
 # (k106_tracker covers Follow).
 set(sel "5 toasts clear\n6 tracker follow off\n8 layout select\n15 layout state\n")
 run(still "${sel}" --play --frames 150)
-run(switched "${sel}" --play --frames 150 --switch-check --switch-layout live@20 --switch-layout logic@40
-    --switch-layout tracker@60 --switch-layout studio@80 --switch-layout logic@100 --switch-layout studio@120)
+run(switched "${sel}" --play --frames 150 --switch-check --switch-layout tracker@20 --switch-layout studio@40
+    --switch-layout tracker@60 --switch-layout studio@80 --switch-layout tracker@100 --switch-layout studio@120)
 file(SHA256 "${OUT}/still.saved.gridline.json" a)
 file(SHA256 "${OUT}/switched.saved.gridline.json" b)
 if(NOT a STREQUAL b)
@@ -98,16 +99,11 @@ foreach(l IN LISTS lines)
     fail("frame ${f} (${lay}): a window was not laid out (${check}) and no snapshot covered it (${alpha})")
   endif()
   string(FIND "${open}" "Playlist" at)
-  # N45-10: Clips opens a set in the view it was saved in (the clip grid unless saved in the
-  # arrangement): its main view there is the clip grid (Live pads), in place of the playlist.
-  if(at LESS 0 AND lay STREQUAL "live")
-    string(FIND "${open}" "Live pads" at)
-  endif()
   if(at LESS 0)
     fail("frame ${f} (${lay}): the playlist is not open")
   endif()
 endforeach()
-foreach(want live logic tracker studio)
+foreach(want tracker studio)
   list(FIND layoutsSeen ${want} at)
   if(at LESS 0)
     fail("the ${want} layout was never on screen")
@@ -149,7 +145,7 @@ endif()
 # own CPU time without it. There the wall time also carries the rasteriser (its threads share the
 # runner with ctest -j4; a texture changed while the last frame is still being rasterised waits for
 # it in whatever part of the frame changes it), and the runners' interface CPU time measured 1.25 to
-# 1.6 times a developer Mac's for the same frames (first CI run, d179fb8: Smooth's first visit 64 ms
+# 1.6 times a developer Mac's for the same frames (first CI run, d179fb8: a first visit 64 ms
 # against 41 ms on the Intel Mac these budgets were set on). So with a software renderer:
 # the interface's own CPU time under 100 ms (a doubling still fails), every frame under 400 ms and
 # the median under 200 ms (the CI runners measured 58 to 199 ms, median 73 to 113 ms).
@@ -180,8 +176,8 @@ set(loadNote "")
 foreach(attempt 1 2 3)
   set(attempts ${attempt})
   machine_load(loadBefore)
-  run(big${attempt} "5 toasts clear\n8 layout big\n" --frames 90 --switch-check --switch-layout live@30 --switch-layout logic@40
-      --switch-layout tracker@50 --switch-layout studio@60 --switch-layout live@70 --switch-layout tracker@80)
+  run(big${attempt} "5 toasts clear\n8 layout big\n" --frames 90 --switch-check --switch-layout tracker@30 --switch-layout studio@40
+      --switch-layout tracker@50 --switch-layout studio@60 --switch-layout tracker@70 --switch-layout studio@80)
   machine_load(loadAfter)
   string(APPEND loadNote "run ${attempt}: load average before ${loadBefore}, after ${loadAfter}; ")
   message(STATUS "big project run ${attempt}: load average before ${loadBefore}, after ${loadAfter}")

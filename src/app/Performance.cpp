@@ -12,13 +12,17 @@
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/PluginInfo.h"
+#include "A11yKeys.h"
+#include "A11yTree.h"
 #include "App.h"
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
+#include "PluginReportUi.h"
 #include "Theme.h"
 #include "TrackerLook.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -43,7 +47,7 @@ int consumerName(const Song& s, const App::PerfStats::Key& key, std::string* nam
     } else {
       *kind = mi == 0 ? "Master" : "Insert " + std::to_string(mi);
     }
-    if (key.kind == App::PerfStats::Slot) {
+    if (key.kind == App::PerfStats::Slot && key.slot >= 0 && static_cast<size_t>(key.slot) < s.mixer[static_cast<size_t>(mi)].slots.size()) {
       const auto& slot = s.mixer[static_cast<size_t>(mi)].slots[static_cast<size_t>(key.slot)];
       const PluginInfo* info = findPlugin(slot.plugin.type);
       if (translated) {
@@ -63,6 +67,51 @@ int consumerName(const Song& s, const App::PerfStats::Key& key, std::string* nam
 }
 
 // A click on a consumer: its channel selected, or its mixer track (and the effect's editor) shown.
+struct Row {
+  App::PerfStats::Key key;
+  float load;
+};
+int gDevPhase = -1;  // dev: see updatePerformance
+std::vector<App::PerfStats::Key> gOrder;  // K-475: the rows as last drawn
+int gFocusFrame = -1;                     // ... and the last frame the keyboard focus was on one of them
+
+// The ten that cost most, the most first. K-475: while the keyboard focus is on a row the list keeps its order and its
+// devices (one that is idle for a moment shows 0): sorted every half second, the row went away under the focus.
+std::vector<Row> topConsumers(const App& a) {
+  auto same = [](const App::PerfStats::Key& x, const App::PerfStats::Key& y) { return !(x < y) && !(y < x); };
+  const bool held = a11ykeys::controlFocus() && gFocusFrame >= ImGui::GetFrameCount() - 1;
+  std::vector<Row> rows, rest;
+  if (held)
+    for (const auto& k : gOrder)
+      if (a.perf.lastNs.count(k)) rows.push_back({k, a.perf.get(k.kind, k.id, k.slot)});
+  for (const auto& [k, l] : a.perf.load)
+    if (std::none_of(rows.begin(), rows.end(), [&, key = k](const Row& r) { return same(r.key, key); })) rest.push_back({k, l});
+  std::sort(rest.begin(), rest.end(), [](const Row& x, const Row& y) { return x.load > y.load; });
+  rows.insert(rows.end(), rest.begin(), rest.end());
+  if (rows.size() > 10) rows.resize(10);
+  gOrder.clear();
+  for (const Row& r : rows) gOrder.push_back(r.key);
+  return rows;
+}
+
+float highest(const std::vector<Row>& rows) {  // (not always the first: see above)
+  float m = 0.01f;
+  for (const Row& r : rows) m = std::max(m, r.load);
+  return m;
+}
+
+// A row's id is its device's, not its place in the list (the keys went on with another device after a new order).
+void pushRow(const App::PerfStats::Key& k) {
+  ImGui::PushID(k.kind);
+  ImGui::PushID(static_cast<int>(k.id));
+  ImGui::PushID(k.slot);
+}
+void popRow(const std::string& name, const std::string& kind) {  // (after the row's button)
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, name + " (" + kind + ")");  // (four effects of one kind are four names)
+  if (a11ykeys::controlFocus() && a11ykeys::focusedItem() == ImGui::GetItemID()) gFocusFrame = ImGui::GetFrameCount();
+  for (int i = 0; i < 3; ++i) ImGui::PopID();
+}
+
 void showConsumer(App& a, const App::PerfStats::Key& key, int mi) {
   if (key.kind == App::PerfStats::Channel) {
     a.selChannel = key.id;
@@ -89,6 +138,7 @@ float gHist[kHistN] = {};
 int gHistAt = 0, gHistCount = 0;
 double gHistT = -1;
 double gListScroll = 0;
+bool gOpenPlugins = false;  // K-473: the next draw selects the Plugins tab
 
 // What the last Tracker draw laid out (the dev report and the tests).
 struct TrkReport {
@@ -112,7 +162,9 @@ void noteFit(const char* kind, const char* text, float need, float room) {
 }
 
 // The Threads note when some worker threads lack real-time priority (in the Tracker, on its own line).
-const char* const kThreadNote = i18n::N_("%d of %d workers without real-time priority");
+std::string threadNote(int without, int workers) {
+  return i18n::pluralf(workers, "%d of %d worker without real-time priority", "%d of %d workers without real-time priority", without, workers);
+}
 const char* const kEngineLabels[] = {i18n::N_("Audio load"), i18n::N_("Processing"), i18n::N_("Threads"), i18n::N_("Delay compensation")};
 float engineLabelW(App& a) {
   return trackerview::labelColumn(a, {kEngineLabels[0], kEngineLabels[1], kEngineLabels[2], kEngineLabels[3]}, 2 * sp::kGroup);
@@ -123,7 +175,7 @@ float widestValue(App& a) {
   const float fs = ImGui::GetFontSize();
   char b[200];
   float w = 0;
-  std::snprintf(b, sizeof b, i18n::tr("on   %d samples (%.1f ms)"), 9999, 999.9);
+  std::snprintf(b, sizeof b, "%s", i18n::pluralf(9999, "on   %d sample (%.1f ms)", "on   %d samples (%.1f ms)", 9999, 999.9).c_str());
   w = std::max(w, mono->CalcTextSizeA(fs, FLT_MAX, 0, b).x);
   std::snprintf(b, sizeof b, i18n::tr("%d%%   peak %.0f%%"), 100, 100.0);
   w = std::max(w, mono->CalcTextSizeA(fs, FLT_MAX, 0, b).x);
@@ -279,7 +331,7 @@ void drawPerformanceTracker(App& a) {
   ry = readout(a, dl, ix0, fx, ix1, ry, kEngineLabels[2], buf, noRt ? P.danger : trackerview::valueInk(), nullptr) + sp::kGap;
   gTrk.rtNote = noRt;
   if (noRt) {  // the note on a line of its own under the field, the box's full width (a system without real-time limits)
-    std::snprintf(buf, sizeof buf, i18n::tr(kThreadNote), wk - rtw, wk);
+    std::snprintf(buf, sizeof buf, "%s", threadNote(wk - rtw, wk).c_str());
     const float room = ix1 - ix0;
     noteFit("wrap", buf, a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, buf).x, room);
     const float th = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, std::max(1.0f, room), buf).y;
@@ -292,7 +344,7 @@ void drawPerformanceTracker(App& a) {
   }
   const int ol = a.engine.outputLatency();
   if (a.settings.getBool("audio.pdc"))
-    std::snprintf(buf, sizeof buf, i18n::tr("on   %d samples (%.1f ms)"), ol, 1000.0 * ol / sr);
+    std::snprintf(buf, sizeof buf, "%s", i18n::pluralf(ol, "on   %d sample (%.1f ms)", "on   %d samples (%.1f ms)", ol, 1000.0 * ol / sr).c_str());
   else
     std::snprintf(buf, sizeof buf, "%s", i18n::tr("off"));
   ry = readout(a, dl, ix0, fx, ix1, ry, kEngineLabels[3], buf, trackerview::valueInk(), nullptr);
@@ -343,14 +395,7 @@ void drawPerformanceTracker(App& a) {
   const ImVec2 w0(ix0, std::round(l0 + titleH + capH + sp::kGroup)), w1(ix1, l1 - sp::kGroup);
   trackerview::bevelBox(dl, w0, w1, true);
   gTrk.list = ImRect(ImVec2(bx0, l0), ImVec2(bx1, l1));
-  struct Row {
-    App::PerfStats::Key key;
-    float load;
-  };
-  std::vector<Row> rows;
-  for (const auto& [k, l] : a.perf.load) rows.push_back({k, l});
-  std::sort(rows.begin(), rows.end(), [](const Row& x, const Row& q) { return x.load > q.load; });
-  if (rows.size() > 10) rows.resize(10);
+  const std::vector<Row> rows = topConsumers(a);
   gTrk.rows = static_cast<int>(rows.size());
   if (rows.empty()) {
     const char* msg = (a.engine.playing() ? i18n::tr("Measuring...") : i18n::tr("Start playback to measure."));
@@ -363,26 +408,28 @@ void drawPerformanceTracker(App& a) {
     const bool bar = total > view + 0.5f;
     const float barW = std::round(std::max(12.0f, fs + 1));
     const float rx0 = w0.x + 1, rx1 = w1.x - 1 - (bar ? barW + sp::kLine : 0.0f);
-    gListScroll = std::clamp(gListScroll, 0.0, static_cast<double>(std::max(0.0f, total - view)));
+    gListScroll = gl::clampSafe(gListScroll, 0.0, static_cast<double>(std::max(0.0f, total - view)));
     if (bar) {
       if (ImGui::IsMouseHoveringRect(w0, w1) && ImGui::GetIO().MouseWheel != 0) gListScroll -= ImGui::GetIO().MouseWheel * listRowH * 2;
       trackerview::vScrollBar(a, "##perfsb", ImVec2(w1.x - 1 - barW, w0.y + 1), ImVec2(w1.x - 1, w1.y - 1), &gListScroll, view, total, listRowH);
-      gListScroll = std::clamp(gListScroll, 0.0, static_cast<double>(std::max(0.0f, total - view)));
+      gListScroll = gl::clampSafe(gListScroll, 0.0, static_cast<double>(std::max(0.0f, total - view)));
     }
     const float pctW = std::ceil(mono->CalcTextSizeA(fs, FLT_MAX, 0, "100.0%").x) + 2 * sp::kPad;
     const float barCol = std::round(std::clamp((rx1 - rx0) * 0.26f, 40.0f, 140.0f));
-    const float maxLoad = std::max(rows[0].load, 0.01f);
+    const float maxLoad = highest(rows);
     dl->PushClipRect(ImVec2(rx0, w0.y + 1), ImVec2(rx1, w1.y - 1), true);
     int n = 0;
     for (const Row& row : rows) {
       const float yy = std::round(w0.y + 1 + listRowH * static_cast<float>(n) - static_cast<float>(gListScroll));
       std::string name, kind;
       const int mi = consumerName(s, row.key, &name, &kind, true);
-      ImGui::PushID(n++);
+      ++n;
       if (yy + listRowH > w0.y && yy < w1.y) {
+        pushRow(row.key);
         ImGui::SetCursorScreenPos(ImVec2(rx0, yy));
         const bool click = ImGui::InvisibleButton("##cons", ImVec2(std::max(1.0f, rx1 - rx0), listRowH));
         const bool hov = ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(w0, w1);
+        popRow(name, kind);
         if (hov) dl->AddRectFilled(ImVec2(rx0, yy), ImVec2(rx1, yy + listRowH), theme::withAlpha(P.surface600, 0.6f));
         if (click) showConsumer(a, row.key, mi);
         const std::string tip = name + "  (" + kind + ")";
@@ -420,10 +467,12 @@ float performanceTrackerWidth(App& a) {
   // the label column, the widest readout in its field, the box's and the panel's edges; at least the
   // Threads note on one line across the box (measured always, so the width does not hang on the system)
   char b[200];
-  std::snprintf(b, sizeof b, i18n::tr(kThreadNote), 99, 99);
+  std::snprintf(b, sizeof b, "%s", threadNote(99, 99).c_str());
   const float note = a.fontRegular->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0, b).x;
   return std::ceil(std::max(engineLabelW(a) + widestValue(a) + 2 * sp::kPad, note) + 2 * (sp::kPad + sp::kGroup) + 2);
 }
+
+void performanceDevPhase(int phase) { gDevPhase = phase; }
 
 void performanceDevReport(App& a, int frame) {
   const TrkReport& t = gTrk;
@@ -437,11 +486,18 @@ void performanceDevReport(App& a, int frame) {
   std::fflush(stdout);
 }
 
+void openPerformancePlugins(App& a) {
+  a.showPerformance = true;
+  gOpenPlugins = true;
+}
+
 void updatePerformance(App& a) {
   // Counting costs two clock reads per object per block: only while someone looks.
   const bool want = a.showPerformance || a.showMixer;
   if (a.engine.profiling() != want) a.engine.setProfiling(want);
   auto& pf = a.perf;
+  // K-474 I-1: the counts when playback began (every frame, shown or not: "since play" is since then).
+  pf.drops.update(a.engine.playing(), a.engine.deadlineMisses(), static_cast<uint64_t>(std::max(0, a.jack.xruns)));
   if (!want) {
     pf.load.clear();
     pf.lastNs.clear();
@@ -452,6 +508,10 @@ void updatePerformance(App& a) {
   const double dt = pf.lastT < 0 ? 0.0 : a.now - pf.lastT;
   pf.lastT = a.now;
   pf.cpuPeak = a.engine.takeCpuPeak();
+  if (AudioEngine::devStillCpu()) {  // (K-534 dev: still pictures, no measured loads)
+    pf.load.clear();
+    return;
+  }
   if (!a.audioClockRealtime) pf.cpuPeak = 0;  // c080-hype-bugs: no deadline, no peak either
   const auto& prog = a.engine.program();
   if (!prog) return;
@@ -471,19 +531,73 @@ void updatePerformance(App& a) {
       const float l = static_cast<float>(static_cast<double>(v - it->second) / (dt * 1e9));
       if (l > 0) pf.load[key] = l;
     }
+  if (gDevPhase >= 0) {  // (dev: "perfpanel phase N": the devices' loads by turns, one of them idle)
+    pf.load.clear();
+    size_t i = 0;
+    for (const auto& [key, v] : ns)
+      if (const size_t turn = (i++ + static_cast<size_t>(gDevPhase)) % ns.size()) pf.load[key] = 0.001f * static_cast<float>(turn);
+  }
   pf.lastNs = std::move(ns);
+  // K-474 I-5: what each channel and mixer track (its strip and effects) cost, smoothed, for the order the
+  // next builds hand parallel work out in (critical path first). The order only: never the sound.
+  if (!pf.load.empty()) {
+    std::map<ObjectId, double> now;
+    for (const auto& [key, l] : pf.load) now[key.id] += l;
+    for (const auto& [id, l] : now) {
+      double& e = pf.taskWeight[id];
+      e = e > 0 ? 0.8 * e + 0.2 * l : l;
+    }
+    // Handed to the builder at most 4 times a second, and only when a weight moved by more than 5 %
+    // (or the tracks changed): the smoothed measure moves a little every frame.
+    const double t = ImGui::GetTime();
+    if ((pf.taskWeightSentAt < 0 || t - pf.taskWeightSentAt >= 0.25) && ProgramBuilder::taskWeightsDiffer(pf.taskWeightSent, pf.taskWeight)) {
+      a.builder.setTaskWeights(pf.taskWeight);
+      pf.taskWeightSent = pf.taskWeight;
+      pf.taskWeightSentAt = t;
+    }
+  }
 }
 
 void drawPerformance(App& a) {
   if (!a.showPerformance) return;
   ImGui::SetNextWindowSize(ImVec2(440, 420), ImGuiCond_FirstUseEver);
   const bool trk = trackerLook(a);  // the Tracker: its own panel (it lays itself out in place, nothing scrolls)
-  if (!ImGui::Begin(ui::windowTitle("Performance").c_str(), &a.showPerformance, trk ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0)) {
+  if (!ImGui::Begin(ui::windowTitle("Performance").c_str(), &a.showPerformance, ImGuiWindowFlags_NoCollapse | (trk ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0))) {  // K-537
+    ImGui::End();
+    return;
+  }
+  // K-473: two tabs, the engine (as before) and every plugin with where it runs, CPU and latency.
+  static int page = 0;
+  if (gOpenPlugins) page = 1;
+  gOpenPlugins = false;
+  static const char* const kTabs[] = {i18n::N_("Engine"), i18n::N_("Plugins")};
+  if (trk) ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().WindowPadding.y + 2);  // (its low panel: no room to spare)
+  ui::TabStrip("##perftabs", kTabs, 2, &page, nullptr, !trk || page == 1);  // K-595: the app's own tabs; on the Tracker's Engine page they stand on its frame (the open page's one is lit)
+  const bool pluginsTab = page == 1;
+  // The Plugins tab's table wants more width than the engine page: the window grows once as the tab
+  // opens (a docked window keeps its dock's size; the table then scrolls sideways).
+  static bool wasPlugins = false;
+  if (pluginsTab && !wasPlugins && !trk && !ImGui::IsWindowDocked()) {
+    const float want = 780.0f * ImGui::GetFontSize() / theme::kFontBody;
+    if (ImGui::GetWindowWidth() < want) ImGui::SetWindowSize(ImVec2(want, std::max(ImGui::GetWindowHeight(), 420.0f)));
+  }
+  wasPlugins = pluginsTab;
+  if (pluginsTab) {
+    pluginreportui::drawTab(a, trk);
     ImGui::End();
     return;
   }
   if (trk) {
+    // The page fills the panel edge to edge below the tab row, as it did before the tabs (it lays
+    // itself out on its window's inner rectangle, padding included).
+    const ImRect inner = ImGui::GetCurrentWindow()->InnerRect;
+    // K-595: right under the tabs' line (the strip's own bottom gap goes: a low panel needs it for the load history).
+    const float top = ImGui::GetItemRectMin().y + 1;
+    ImGui::SetCursorScreenPos(ImVec2(inner.Min.x, top));
+    ImGui::BeginChild("##perftracker", ImVec2(inner.GetWidth(), std::max(1.0f, inner.Max.y - top)), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     drawPerformanceTracker(a);
+    ImGui::EndChild();
     ImGui::End();
     return;
   }
@@ -528,6 +642,18 @@ void drawPerformance(App& a) {
     ImGui::Dummy(ImVec2(w, h));
   }
   ui::Hint("Time spent rendering each audio buffer (on every thread, including waiting for worker threads) against the buffer's duration (same as the top bar)");
+  // K-474 I-1: buffers handed back too late since playback began (and JACK's own count when on JACK).
+  // Only with a real-time audio clock: without a deadline (hidden runs, a test driver) nothing is late.
+  if (a.audioClockRealtime) {
+    const uint64_t drops = a.perf.drops.dropouts(a.engine.deadlineMisses());
+    if (a.jack.active)
+      std::snprintf(buf, sizeof buf, i18n::tr("%llu (since play)   JACK xruns %llu"), static_cast<unsigned long long>(drops),
+                    static_cast<unsigned long long>(a.perf.drops.xruns(static_cast<uint64_t>(std::max(0, a.jack.xruns)))));
+    else
+      std::snprintf(buf, sizeof buf, i18n::tr("%llu (since play)"), static_cast<unsigned long long>(drops));
+    stat(i18n::tr("Dropouts"), buf, drops > 0 ? P.danger : P.text);
+    ui::Hint("Audio buffers Gridline handed back after their time was up since playback began: each one is a gap or click you may hear");
+  }
   {
     float sum = 0;
     for (const auto& kv : a.perf.load) sum += kv.second;
@@ -555,32 +681,24 @@ void drawPerformance(App& a) {
   ImGui::PushTextWrapPos(0);  // (hunt-clips-1119: wrapped in a narrow panel)
   ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Share of one core's real time over the last half second."));
   ImGui::PopTextWrapPos();
-  struct Row {
-    App::PerfStats::Key key;
-    float load;
-  };
-  std::vector<Row> rows;
-  for (const auto& [k, l] : a.perf.load) rows.push_back({k, l});
-  std::sort(rows.begin(), rows.end(), [](const Row& x, const Row& y) { return x.load > y.load; });
-  if (rows.size() > 10) rows.resize(10);
+  const std::vector<Row> rows = topConsumers(a);
   if (rows.empty()) {
     ImGui::Dummy(ImVec2(0, theme::kS2));
     ImGui::TextColored(theme::vec(P.textFaint), a.engine.playing() ? "Measuring..." : "Start playback to measure.");
   }
-  const float maxLoad = rows.empty() ? 1.0f : std::max(rows[0].load, 0.01f);
-  if (!rows.empty() && ImGui::BeginTable("##top", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+  const float maxLoad = highest(rows);
+  if (!rows.empty() && ui::BeginRowTable("##top", 3, ImGuiTableFlags_SizingStretchProp)) {
     ImGui::TableSetupColumn(i18n::tr("name"), ImGuiTableColumnFlags_WidthStretch, 3.0f);
     ImGui::TableSetupColumn(i18n::tr("bar"), ImGuiTableColumnFlags_WidthStretch, 2.0f);
     ImGui::TableSetupColumn(i18n::tr("pct"), ImGuiTableColumnFlags_WidthFixed, 54.0f);
-    int n = 0;
     for (const auto& r : rows) {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       std::string name, kind;
       const int mi = consumerName(s, r.key, &name, &kind);
-      ImGui::PushID(n++);
-      if (ImGui::Selectable(name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) showConsumer(a, r.key, mi);
-      ImGui::PopID();
+      pushRow(r.key);
+      if (ImGui::Selectable((name + "###row").c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) showConsumer(a, r.key, mi);
+      popRow(name, kind);
       ImGui::SameLine();
       ImGui::TextColored(theme::vec(P.textFaint), "%s", kind.c_str());
       ImGui::TableNextColumn();

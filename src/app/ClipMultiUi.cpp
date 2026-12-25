@@ -51,7 +51,7 @@ bool multiDrag(App& a, ObjectId id, clipmulti::Param p, const char* label, float
     a.doc.endGesture();
   }
   if (ImGui::IsItemHovered())
-    ImGui::SetTooltip(i18n::tr("%d selected clips: each moves by the same amount"), static_cast<int>(ids.size()));
+    ImGui::SetTooltip("%s", i18n::plural(static_cast<long>(ids.size()), "%d selected clip: each moves by the same amount", "%d selected clips: each moves by the same amount").c_str());
   return true;
 }
 

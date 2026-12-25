@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     for (const std::string& l : trackerGolden()) std::printf("%s\n", l.c_str());
     return 0;
   }
-  // ---- Studio, Live, Logic: unchanged ----
+  // ---- Studio: unchanged (K-534: the Live and Logic rows went with Clips and Smooth) ----
   std::ifstream in(std::string(GL_SOURCE_DIR) + "/tests/k112/key_sets.tsv");
   expect(in.good(), "golden key sets readable");
   std::map<std::string, std::string> golden;  // "<set>\t<id>" -> chords
@@ -85,10 +85,14 @@ int main(int argc, char** argv) {
     std::getline(ls, chords);
     golden[set + "\t" + id] = chords;
   }
-  expect(golden.size() > 1000, "golden has every set");
+  {  // K-534: Studio's two sets and the Tracker's (the Live and Logic rows went with Clips and Smooth)
+    std::map<std::string, int> perSet;
+    for (const auto& [k, v] : golden) ++perSet[k.substr(0, k.find('\t'))];
+    expect(perSet["studio"] >= 250 && perSet["studio+cmd"] >= 250 && perSet["tracker"] >= 250, "golden has every set");
+  }
   int compared = 0, differ = 0;
   for (int sep = 0; sep < 2; ++sep)
-    for (Profile p : {Profile::Studio, Profile::Live, Profile::Logic}) {
+    for (Profile p : {Profile::Studio}) {
       Keymap k;
       k.setProfile(p, sep != 0);
       const std::string set = std::string(profileId(p)) + (sep ? "+cmd" : "");
@@ -114,7 +118,7 @@ int main(int argc, char** argv) {
   int studioRows = 0;
   for (const auto& [k, v] : golden) studioRows += startsWith(k, "tracker") ? 0 : 1;
   expect(compared == studioRows, "every golden row compared");
-  expect(differ == 0, "no binding changed in Studio, Live or Logic");
+  expect(differ == 0, "no binding changed in Studio");
 
   // ---- Tracker ----
   Keymap studio, tracker;
@@ -141,7 +145,7 @@ int main(int argc, char** argv) {
   for (const std::string& c : clashes(tracker)) expect(sc.count(c) != 0, ("Tracker clash: " + c).c_str());
   // The macOS menu bar's own keys (Hide, Hide others) never take a chord a set binds, in every
   // set, Command told apart or not, with the person's own overrides too.
-  for (Profile p : {Profile::Studio, Profile::Live, Profile::Logic, Profile::Tracker})
+  for (Profile p : {Profile::Studio, Profile::Tracker})
     for (bool sep : {false, true}) {
       Keymap km;
       km.setProfile(p, sep);
@@ -152,22 +156,6 @@ int main(int argc, char** argv) {
                                   " clashes with " + c.id)
                                      .c_str());
     }
-  {
-    Keymap live;
-    live.setProfile(Profile::Live);
-    bool hide = false;
-    for (const SystemMenuKey& k : systemMenuKeys(live)) hide = hide || std::string(k.item) == "hide";
-    expect(hide, "Live: Command+H is free (checkpoint 59, N58-12: Stop all sound is Command+Alt+.), Hide keeps it");
-    Keymap logic;
-    logic.setProfile(Profile::Logic, true);
-    hide = false;
-    for (const SystemMenuKey& k : systemMenuKeys(logic)) hide = hide || std::string(k.item) == "hide";
-    expect(hide, "Logic on macOS: Command+H is free, Hide keeps it");
-    logic.set("tools.stopSound", {Chord{Key::H, kCmd}});  // the person binds it
-    hide = false;
-    for (const SystemMenuKey& k : systemMenuKeys(logic)) hide = hide || std::string(k.item) == "hide";
-    expect(!hide, "Logic: a person's own Command+H binding wins over Hide");
-  }
   // Every chord Tracker adds opens, shows or picks (never deletes, clears or rewrites).
   for (const Command& c : commands()) {
     const auto& sb = studio.bindings(c.id);
@@ -276,7 +264,7 @@ int main(int argc, char** argv) {
   // K-256: the workspace keys of every set: each of the nine has a key in the Studio, Clips and Tracker
   // sets (Command told apart or not), and no other command of the set takes it in any context.
   // The Tracker's are Ctrl+Alt+Shift+1 .. 9 (Ctrl+digit is its edit step, Ctrl+Alt+digit its screens).
-  for (Profile p : {Profile::Studio, Profile::Live, Profile::Logic, Profile::Tracker})
+  for (Profile p : {Profile::Studio, Profile::Tracker})
     for (bool sep : {false, true}) {
       Keymap km;
       km.setProfile(p, sep);
@@ -284,8 +272,7 @@ int main(int argc, char** argv) {
       for (int i = 1; i <= 9; ++i) {
         const std::string id = "view.workspace" + std::to_string(i);
         const auto& b = km.bindings(id);
-        // (Smooth keeps Ctrl+1 .. 4 and 6 .. 8 for its windows: those workspaces go without a key there)
-        if (p != Profile::Logic) expect(!b.empty(), (set + ": " + id + " has a key").c_str());
+        expect(!b.empty(), (set + ": " + id + " has a key").c_str());
         for (const Chord& ch : b)
           for (const Command& c : commands()) {
             if (id == c.id) continue;

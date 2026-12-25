@@ -1,0 +1,114 @@
+--- topic
+id: plugin[gl.overdrive]
+kind: window
+title: Overdrive
+summary: A distortion that drives a chosen band of the sound, then darkens it.
+keywords: [overdrive, distortion, drive, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Pre band, Colour, Pre amp and the x100 boost set the drive, and Post filter and Post gain shape the output. There are two engines: Reference, used by new instances, and Legacy. Each has its own post gain, and only Legacy uses oversampling.
+
+--- topic
+id: plugin[gl.overdrive]/params/preBand
+kind: pluginParam
+param: 0
+title: Pre band
+summary: Narrows which part of the sound drives the distortion.
+keywords: [band, filter, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.overdrive]/params/colour
+kind: pluginParam
+param: 1
+title: Colour
+summary: Sets the tone of the distortion.
+keywords: [colour, tone]
+tags: [plugins, effects]
+status: draft
+---
+In Legacy it adds asymmetry and warmth.
+
+--- topic
+id: plugin[gl.overdrive]/params/preAmp
+kind: pluginParam
+param: 2
+title: Pre amp
+summary: How hard the sound is driven.
+keywords: [gain, drive]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.overdrive]/params/x100Boost
+kind: pluginParam
+param: 3
+title: x100 boost
+summary: Drives the sound much harder.
+keywords: [boost, drive]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.overdrive]/params/postFilter
+kind: pluginParam
+param: 4
+title: Post filter
+summary: Darkens the distorted sound.
+keywords: [filter, low-pass, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.overdrive]/params/postGain
+kind: pluginParam
+param: 5
+title: Post gain
+summary: Boosts or cuts the output.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.overdrive]/params/oversampling
+kind: pluginParam
+param: 6
+title: Oversampling
+summary: Runs the distortion at a higher rate for a cleaner sound.
+keywords: [oversampling, quality]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.overdrive]/params/engine
+kind: pluginParam
+param: 7
+title: Engine
+summary: Legacy or Reference engine.
+keywords: [engine, reference, legacy]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.overdrive]/params/postGain[#param:8]
+kind: pluginParam
+param: 8
+title: Post gain
+summary: Turns the output down; at the top it is unchanged.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.

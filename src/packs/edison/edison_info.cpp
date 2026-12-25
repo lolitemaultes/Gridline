@@ -1,6 +1,7 @@
 // Gridline — "edison" pack: catalogue entry for the audio editor / recorder.
 #include "../Packs.h"
 #include "edison.h"
+#include "../../core/I18n.h"
 
 namespace gl::packs::edison {
 
@@ -25,8 +26,8 @@ double recMaxSeconds(int choice) {
 void appendInfos(std::vector<PluginInfo>& v) {
   PluginInfo p{kType, "Loupe", "Misc", PluginKind::Effect, {}, false, {}};
   p.params.resize(EdCount);
-  p.params[EdRecMode] = ch("Record start", {"Now", "On signal", "While signal", "On playback"}, RecOnInput);
-  p.params[EdRecMax] = ch("Record limit", {"Unlimited", "1 min", "3 min", "5 min", "10 min", "30 min", "60 min"}, 4);
+  p.params[EdRecMode] = ch("Record start", {i18n::N_("Now"), i18n::N_("On signal"), i18n::N_("While signal"), i18n::N_("On playback")}, RecOnInput);
+  p.params[EdRecMax] = ch("Record limit", {i18n::N_("Unlimited"), i18n::N_("1 min"), i18n::N_("3 min"), i18n::N_("5 min"), i18n::N_("10 min"), i18n::N_("30 min"), i18n::N_("60 min")}, 4);
   p.params[EdThreshold] = lin("Trigger level", "dB", -80, 0, -40);
   p.params[EdPreRoll] = lin("Pre-roll", "s", 0, 5, 0.5);
   p.params[EdMuteInput] = tog("Mute input", 0);
@@ -42,6 +43,11 @@ void appendInfos(std::vector<PluginInfo>& v) {
       {"Arm with transport", {{EdRecMode, static_cast<float>(RecOnPlay)}, {EdFollowHost, 1.f}, {EdPreRoll, 0.f}}},
       {"Input logger 3 min", {{EdRecMode, static_cast<float>(RecInput)}, {EdRecMax, 2.f}, {EdThreshold, -50.f}}},
       {"Transport logger 3 min", {{EdRecMode, static_cast<float>(RecOnPlay)}, {EdRecMax, 2.f}, {EdAppend, 1.f}}},
+      {"Record now", {{EdRecMode, 0.f}}},
+      {"Short takes", {{EdRecMode, 1.f}, {EdRecMax, 1.f}}},
+      {"Loop playback", {{EdLoop, 1.f}}},
+      {"Quiet trigger", {{EdRecMode, 1.f}, {EdThreshold, -60.f}, {EdPreRoll, 2.f}}},
+      {"Session logger", {{EdRecMode, 3.f}, {EdRecMax, 4.f}, {EdAppend, 1.f}, {EdFollowHost, 1.f}}},
   };
   v.push_back(p);
 }

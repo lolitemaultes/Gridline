@@ -86,6 +86,10 @@ bool forEachStateFileRef(PluginState& state, const std::function<void(std::strin
 // moves references as they are; a folder in a shared project is a manifest file (see below).
 int forEachRef(Song& song, const std::function<void(std::string& path, bool folder)>& fn);
 bool forEachStateRef(PluginState& state, const std::function<void(std::string& path, bool folder)>& fn);
+// A path that says where a file is on some computer: from a root ("/..."), a drive ("C:\..."; also on another
+// system) or a network share. And the name at its end ("a/b/" -> "b").
+bool isFullPath(const std::string& path);
+std::string nameInPath(const std::string& path);
 // Unique referenced paths, in first-seen order.
 std::vector<std::string> referencedFiles(const Song& song);
 // Referenced files that do not exist (relative paths count as missing).
@@ -172,8 +176,10 @@ struct BonesReport {
 };
 BonesReport exportProjectBones(const Song& song, const std::string& folder, const std::string& name, const ExportControl* control = nullptr);
 // Zipped project: the project (relative references) + its files in one .zip. A failure or a Cancel
-// leaves the target as it was (ZipWriter).
-CollectReport exportZippedProject(const Song& song, const std::string& zipPath, const std::string& name, const ExportControl* control = nullptr);
+// leaves the target as it was (ZipWriter). The song's video (K-94) stays out, named but not where it is, unless
+// `withVideo` asks for it.
+CollectReport exportZippedProject(const Song& song, const std::string& zipPath, const std::string& name, const ExportControl* control = nullptr,
+                                  bool withVideo = false);
 // Absolute paths to files that exist on this computer, found anywhere in a project's text.
 std::vector<std::string> absolutePathsInProject(const std::string& projectText);
 // Extracts a zipped project into `dir` and returns the project file inside it

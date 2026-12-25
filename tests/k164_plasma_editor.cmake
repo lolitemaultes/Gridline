@@ -1,10 +1,10 @@
 # Gridline — Plasma's editor (hidden, off-screen, isolated config, no preset library):
 #  1. every parameter has a control: the reach driver (GL_PLASMA_REACH) steps through every view
 #     and its sub-states, in the Synth and Effects tabs and (GL_PLASMA_REACH=patch) in the Patch view, and reports
-#     the parameters no control was drawn for;
+#     the parameters no control was drawn for; the two that change nothing (hidden) must have none (K-583);
 #  2. no overlapping text, no text cut by its field or card, no control over another, in any view
-#     (Simple, Full, Patch, the keyboard drawer out) at 60 %, 75 % and 100 % editor zoom, at
-#     1280x800, 1440x900 and 1920x1080, in the dark and the light theme;
+#     (Simple, Full, Patch, the keyboard drawer out) at 60 %, 75 %, 100 % and 200 % editor zoom, in
+#     windows from 1280x800 to 2700x1800 that show the whole editor, in the dark and the light theme;
 #  3. opening a saved Plasma sound in the editor changes nothing: for three factory sounds with
 #     notes, the project saved after the editor drew each view holds the same plugin state, and
 #     renders (gridline render, -DCLI) to the same bytes, as the project saved before;
@@ -40,6 +40,10 @@ if(err MATCHES "PLASMA_REACH_MISSING" OR NOT got EQUAL total)
   string(REPLACE ";" "\n" miss "${miss}")
   message(FATAL_ERROR "FAIL: ${mode}: ${got} of ${total} parameters have a control; missing:\n${miss}")
 endif()
+if(err MATCHES "PLASMA_REACH_HIDDEN")
+  string(REGEX MATCHALL "PLASMA_REACH_HIDDEN [^\n]*" miss "${err}")
+  message(FATAL_ERROR "FAIL: ${mode}: parameters that change nothing have a control: ${miss}")
+endif()
 endforeach()
 message(STATUS "ok - every one of Plasma's ${total} parameters has a control, in the panels and in the Patch view")
 if(NOT err MATCHES "PLASMA_MENUS ok")
@@ -61,10 +65,13 @@ foreach(theme dark light)
   if(theme STREQUAL "light")
     set(themeArg "--light")
   endif()
-  foreach(size 1280x800 1440x900 1920x1080)
-    set(scales 0.6 0.75 1)
+  foreach(size 1280x800 1440x900 1920x1080 2700x1800)
+    # Each size only with the zooms at which the whole editor is visible: what a scrolled window cuts off is not checked.
+    set(scales 0.6 0.75)
     if(size STREQUAL "1920x1080")
-      list(APPEND scales 2)  # 200%: the editor scrolls inside its window; nothing overlaps or is cut
+      list(APPEND scales 1)
+    elseif(size STREQUAL "2700x1800")
+      set(scales 1 2)
     endif()
     foreach(scale ${scales})
       # one run shows every view in turn (eight frames each), the layout check tagged per view
@@ -72,13 +79,20 @@ foreach(theme dark light)
       set(ENV{GL_PLASMA_VIEWS} "${vlist}")
       set(tag "${scale}/${size}/${theme}")
       set(ENV{GL_PLASMA_LAYOUT_TAG} "${tag}")
-      file(WRITE "${OUT}/zoom.txt" "1 edzoomset gl.plasma ${scale}\n")
       list(LENGTH views nv)
       math(EXPR frames "${nv} * 8 + 4")
+      math(EXPR last "${nv} * 8 - 2")
+      file(WRITE "${OUT}/zoom.txt" "1 edzoomset gl.plasma ${scale}\n${last} edzoom channelsettings\n")
       execute_process(COMMAND "${APP}" --hidden --no-ui-sounds --fixed-dt 16 ${themeArg} --plugin gl.plasma --size ${size} --frames ${frames}
                               --dev-input "${OUT}/zoom.txt" --screenshot "${OUT}/zoom.ppm" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
       if(NOT rc EQUAL 0)
         message(FATAL_ERROR "FAIL: ${tag}: gridline-app failed (${rc}):\n${out}\n${err}")
+      endif()
+      string(REGEX REPLACE "^([12])$" "\\1.00" z "${scale}")
+      string(REGEX REPLACE "^0[.]6$" "0.60" z "${z}")
+      if(NOT out MATCHES "edzoom channelsettings: type gl.plasma zoom ${z} [^\n]* scroll 0 ")
+        string(REGEX MATCH "edzoom channelsettings[^\n]*" zl "${out}")
+        message(FATAL_ERROR "FAIL: ${tag}: the window should hold the whole editor at that size, without scrolling:\n${zl}")
       endif()
       foreach(v ${views})
         string(REPLACE "+" "[+]" vre "${v}")

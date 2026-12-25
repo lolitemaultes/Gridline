@@ -43,6 +43,8 @@ void saveKeymap(App& a);
 
 // View > Window layout: the presets (each with its glyph, the one in use checked) and the layout commands.
 void viewLayoutMenu(App& a);
+void layoutItems(App& a);         // its two parts: the layouts and the line under them,
+void layoutSettingsItem(App& a);  // and "Layout settings..."
 
 // ---- the chooser (K-130): one card component for the welcome screen and Settings > Interface ----
 // A faithful miniature of a preset's window: its control bar, panes and status bar drawn from the
@@ -63,8 +65,11 @@ CardGrid cardGrid(float width, int count, float maxCardW, float minCardW);
 // One card at `pos` (the miniature, name, preview badge and one line; the layout in use has the
 // accent ring and a check badge; `focused` + `keyNav` draws the keyboard ring). True when clicked.
 bool card(App& a, int index, ImVec2 pos, const CardGrid& g, bool focused, bool keyNav);
-// Every preset's card from the cursor, at most `maxCardW` wide each. A click chooses the preset
-// at once (with the options below). Returns the preset index picked this frame, or -1.
+// K-534 D1b: the presets the cards and the launcher's layout page offer (Studio and the Tracker: the
+// retired Clips and Smooth are left out), in order; returns how many (at most layout::kPresetCount).
+int offered(layout::Preset* out);
+// Every offered preset's card from the cursor, at most `maxCardW` wide each. A click chooses the preset
+// at once (with the options below). `focus` and the result are preset indices; -1 when none is picked.
 int cards(App& a, float width, float maxCardW, int focus = -1, bool keyNav = false);
 // The two options of a choice (matching shortcuts, matching menus) as switches with a hint each,
 // side by side when `width` has room.
@@ -75,9 +80,6 @@ std::string devCards(const App& a);
 
 // The windows a preset opens with (its default arrangement, the first time it is built).
 void showPresetWindows(App& a, layout::Preset p);
-// After a switch: the open windows stay open; only what the preset itself needs is added
-// (the live layout's pads view behind the playlist).
-void enterPreset(App& a, layout::Preset p);
 // A short fade over the main window after a switch (call before ImGui::Render).
 void noteSwitched(double now);
 void drawSwitchFade(double now);
@@ -86,14 +88,10 @@ void drawSwitchFade(double now);
 std::string switchCheck(App& a);
 // The open main windows, as short ids ("playlist,mixer,..."), for the same check.
 std::string openWindows(App& a);
-// Per frame, before the windows draw: the logic preset keeps one window open in each pane
-// group (bottom: mixer, piano roll, channel rack; right: undo history), with the mixer and
-// the editors keeping separate pane heights.
-void paneGroupsFrame(App& a);
 // view.editors: the editors in the bottom pane on / off (the last one used comes back).
 void toggleEditors(App& a);
-// view.toggleMain: the main view between the playlist and the live pads (Studio and Smooth: tabs of the main
-// area; Smooth remembers which in "ui.layout.logic.view").
+// view.toggleMain: the main view between the playlist and the live pads (tabs of Studio's main area; the
+// dock layout keeps which one is in front).
 void toggleMainView(App& a);
 // c080-pads-dock: a docked window brought to the front of its node (its tab selected; a node with no tab bar
 // shows its first window, so it goes first).

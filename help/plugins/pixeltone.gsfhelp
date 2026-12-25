@@ -1,0 +1,98 @@
+--- topic
+id: plugin[gl.pixeltone]
+kind: window
+title: Pixel Tone
+summary: A synth that plays a picture column by column, with each row as a pitch.
+keywords: [picture, image, additive, synth]
+tags: [plugins, instruments]
+status: draft
+---
+Its rows are spread by pitch, by Hz or as harmonics, and the picture's blue can bend each row's pitch. When the picture ends it can loop, and a grainy texture and stereo widening can be added.
+
+--- topic
+id: plugin[gl.pixeltone]/params/frequencySpan
+kind: pluginParam
+param: 0
+title: Frequency span
+summary: How far apart the picture's rows are spread in pitch.
+keywords: [span, range, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pixeltone]/params/columnLength
+kind: pluginParam
+param: 1
+title: Column length
+summary: How long each column of the picture plays.
+keywords: [column, time, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pixeltone]/params/scale
+kind: pluginParam
+param: 2
+title: Scale
+summary: How rows are spread: by pitch, by Hz, or as harmonics.
+keywords: [scale, log, harmonics]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pixeltone]/params/blueBendsPitch
+kind: pluginParam
+param: 3
+title: Blue bends pitch
+summary: Lets the picture's blue bend each row's pitch.
+keywords: [blue, pitch, colour]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pixeltone]/params/grainy
+kind: pluginParam
+param: 4
+title: Grainy
+summary: Adds a pulsing, grainy texture.
+keywords: [grainy, texture]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pixeltone]/params/loop
+kind: pluginParam
+param: 5
+title: Loop
+summary: Starts again at the end of the picture; off, the note ends.
+keywords: [loop]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pixeltone]/params/widen
+kind: pluginParam
+param: 6
+title: Widen
+summary: Gives the right side a different phase for a wider sound.
+keywords: [widen, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pixeltone]/params/maxRows
+kind: pluginParam
+param: 7
+title: Max rows
+summary: The most rows of the picture that play; taller pictures are averaged down.
+keywords: [rows, detail]
+tags: [plugins, instruments]
+status: draft
+---

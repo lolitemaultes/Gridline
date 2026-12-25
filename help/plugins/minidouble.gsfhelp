@@ -1,0 +1,77 @@
+--- topic
+id: plugin[gl.minidouble]
+kind: window
+title: Double
+summary: A chorus of two to four voices with swept delays.
+keywords: [chorus, doubling, modulation, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Delay, Depth and Rate set each voice's delay and how it sweeps. Spread places the voices across the stereo field, starting from a mono copy.
+
+--- topic
+id: plugin[gl.minidouble]/params/delay
+kind: pluginParam
+param: 0
+title: Delay
+summary: The base delay of each voice.
+keywords: [delay, chorus]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minidouble]/params/depth
+kind: pluginParam
+param: 1
+title: Depth
+summary: How far each voice's delay sweeps.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minidouble]/params/rate
+kind: pluginParam
+param: 2
+title: Rate
+summary: How fast the voices sweep.
+keywords: [rate, speed]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minidouble]/params/voices
+kind: pluginParam
+param: 3
+title: Voices
+summary: How many voices: 2, 3 or 4.
+keywords: [voices]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minidouble]/params/spread
+kind: pluginParam
+param: 4
+title: Spread
+summary: How widely the voices are spread across the stereo field.
+keywords: [spread, width]
+tags: [plugins, effects]
+status: draft
+---
+The voices start from a mono copy of the sound.
+
+--- topic
+id: plugin[gl.minidouble]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

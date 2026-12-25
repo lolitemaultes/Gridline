@@ -58,9 +58,10 @@ if [ -n "${GRIDLINE_PACKAGE:-}" ]; then
   cmake --install build --prefix "$PWD/dist/$name"
   cmake --install build --prefix "$PWD/dist/$name" --component plugins
   rm -rf "dist/$name/share/gridline/assets/sounds/src"
-  # Gridline Suite (installed with the programs: lib/vst3, lib/clap)
-  test -f "dist/$name/lib/clap/Gridline Suite.clap"
-  test -d "dist/$name/lib/vst3/Gridline Suite.vst3"
+  # K-484: the archive carries no Gridline Suite or Suite Mini (Gridline downloads the ticked plugins).
+  if find "dist/$name/lib" -name 'Gridline Suite*' 2>/dev/null | grep -q .; then
+    echo "the archive must not carry the Gridline Suite:" >&2; find "dist/$name/lib" -name 'Gridline Suite*' >&2; exit 1
+  fi
   deps="sndio for MIDI"
   sed -e "s/@VERSION@/$GRIDLINE_PACKAGE/g" -e "s/@SYSTEM@/$(uname -s) $(uname -r)/g" -e "s/@ARCH@/$arch/g" -e "s/@DEPS@/$deps/g" \
     tools/release/README-unix.txt > "dist/$name/README.txt"
@@ -69,6 +70,12 @@ if [ -n "${GRIDLINE_PACKAGE:-}" ]; then
   "dist/$name/bin/gridline" --version
   (cd dist && tar czf "$name.tar.gz" "$name")
   ls -l "dist/$name.tar.gz"
+  # Every Gridline Suite and Suite Mini plugin as its own file, for the plugin downloads (made into
+  # installers and zips by release.yml outside the VM; not part of the archive above). xz with a large
+  # dictionary: the files share most of their bytes, and the VM copies everything back to the runner.
+  cmake --build build -j"$JOBS" --target gridline_singles
+  (cd build/plugins/singles && tar cf - . | xz -T0 --lzma2=preset=3,dict=192MiB > "../../../dist/$name-singles.tar.xz")
+  ls -l "dist/$name-singles.tar.xz"
   # The VM action copies the whole tree back to the runner; a 4 GB build there can drop the
   # connection (seen on FreeBSD after all tests had passed), and only the archive is needed.
   rm -rf build "dist/$name"

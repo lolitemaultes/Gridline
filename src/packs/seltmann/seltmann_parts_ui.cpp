@@ -260,8 +260,8 @@ void drawLayoutPicker(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float w, 
   const bool hv = ImGui::IsItemHovered();
   if (hv) ui::Tooltip(i18n::tr("The layout: pick another one (hold the play button of a row to hear it first)"));
   const ImVec2 p1(p0.x + w, p0.y + h);
-  skin::raisedFace(dl, p0, p1, hv ? P.surface700 : P.surface800, theme::kRadius);
-  dl->AddRect(p0, p1, P.line, theme::kRadius);
+  skin::raisedFace(dl, p0, p1, hv ? P.surface700 : P.surface800, theme::kRadiusBase);
+  dl->AddRect(p0, p1, P.line, theme::kRadiusBase);
   const std::string cur = e.m.preset.empty() ? std::string(i18n::tr("Your sequence")) : e.m.preset;
   theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(p0.x + 9, p0.y + (h - theme::kFontCaption) * 0.5f - 1), w - 30, P.text, cur.c_str());
   ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(p1.x - 12, (p0.y + p1.y) * 0.5f), 10, P.textDim);

@@ -1,0 +1,51 @@
+# K-542 sweep: the old toggle-face lines still allowed (tests/k542_oldface_lint.py: U underline, E lit edge),
+# exactly: file <TAB> the line's text (coordinator 12-17). Shrink-only: a line not listed fails, a listed line that
+# is gone fails until it is taken off (--write), so a fixed line never makes room for a new one.
+# A line only the K-633 rules find carries a third column: why it is still here, and who takes it (--write keeps it).
+src/app/Browser.cpp	dl->AddRectFilled(ImVec2(q.x + 4, q.y + h - 3), ImVec2(q.x + tw[i] - 4, q.y + h - 1), P.hot);
+src/app/BrowserDrop.cpp	if (!on) dl->AddRect(p0, p1, theme::withAlpha(P.hot, 0.5f), (p1.y - p0.y) * 0.5f);
+src/app/ClipGridView.cpp	if (on) dl->AddRect(r0, r1, recording ? P.arm : P.launch, 0.0f, 2.0f, 0);  // checkpoint 48: red while it records
+src/app/CollabUi.cpp	dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), active ? P.accent : P.lineStrong, theme::radius(), 0, active ? 1.5f : 1.0f);
+src/app/CollabUiTracker.inc	gT.dl->AddRect(ImVec2(p.x, p.y), ImVec2(p.x + w, p.y + gT.rowH), theme::withAlpha(P.hot, 0.7f));
+src/app/CurveUi.cpp	dl->AddRect(t0, t1, P.accent, tl ? 0.0f : 4.0f);
+src/app/DeviceChainUi.cpp	dl->AddRect(p0, p1, selected ? P.hot : P.line, theme::radius(), 0, selected ? 1.5f : 1.0f);
+src/app/DeviceChainUi.cpp	dl->AddRect(p0, p1, selected ? P.hot : P.line, theme::radius(), 0, selected ? 1.5f : 1.0f);
+src/app/HarmonyUi.cpp	if (sel) dl->AddRect(pr.min, pr.max, selectCol(0.85f), 3.0f);
+src/app/LayoutChooser.cpp	dl->AddRect(ImVec2(pos.x + 0.5f, pos.y + 0.5f), ImVec2(p1.x - 0.5f, p1.y - 0.5f), P.accent, r, 0, 2.0f);
+src/app/LayoutParts.cpp	if (lit) dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.hot, theme::radiusSm());
+src/app/LayoutParts.cpp	if (lit) dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.hot, theme::radiusSm());
+src/app/LfoUi.cpp	if (sel) dl->AddRect(mn, mx, c, 0, 0, 1.5f);
+src/app/LookGraphite.cpp	if (i == sel) dl->AddRectFilled(ImVec2((a.x + b.x) * 0.5f - 6, b.y - 3), ImVec2((a.x + b.x) * 0.5f + 6, b.y - 1.5f), tk.hot, 1);
+src/app/LookHairline.cpp	dl->AddRect(ImVec2(q.x - s, q.y - s), ImVec2(q.x + s, q.y + s), i == sel ? tk.hot : tk.text);
+src/app/LookHairline.cpp	if (i == sel) dl->AddLine(ImVec2(a.x + 8, b.y - 2.5f), ImVec2(b.x - 8, b.y - 2.5f), tk.hot, 2.0f);
+src/app/LookHairline.cpp	if (i == sel) dl->AddRectFilled(ImVec2(x + 6, p1.y - 2), ImVec2(x + w - 6, p1.y), tk.hot);
+src/app/LookHairline.cpp	if (on) dl->AddLine(ImVec2(p0.x + 6, p1.y - 0.5f), ImVec2(p1.x - 6, p1.y - 0.5f), roleOr(role, tk.hot), 1.0f);
+src/app/LookHairline.cpp	if (playing) dl->AddRectFilled(ImVec2(p0.x + 2, p1.y - 3), ImVec2(p1.x - 2, p1.y - 1), tk.hot);  // J-137: inside the pad	the pad that plays now: a state mark of this control style (GSF)
+src/app/LookLumen.cpp	dl->AddLine(ImVec2(p0.x + 8, p1.y - 1), ImVec2(p1.x - 8, p1.y - 1), tipOf(col), 1.5f);	this control style's own button face (GSF)
+src/app/LookLumen.cpp	dl->AddRect(ImVec2(p0.x + 1.5f, p0.y + 1.5f), ImVec2(p1.x - 1.5f, p1.y - 1.5f), alpha(col, 0.18f), std::max(0.0f, tk.radius - 1), 0, 2.0f);  // J-137: inside	this control style's own button face (GSF)
+src/app/LookLumen.cpp	dl->AddRect(p0, p1, alpha(col, 0.7f), tk.radius);	this control style's own button face (GSF)
+src/app/LookSlate.cpp	dl->AddRectFilled(ImVec2(p0.x + 4, p1.y - 3), ImVec2(p1.x - 4, p1.y - 1.5f), c, 1);
+src/app/MixerView.cpp	ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x + 2, p.y + h - 3), ImVec2(p.x + w - 2, p.y + h - 1), theme::content(roomops::roomColor(s, r)), 1.0f);	the colour of the room a strip belongs to: information, not a lit state (stays)
+src/app/NoteEdit.cpp	dl->AddRect(q0, q1, lit ? P.hot : P.textDim, 3.0f * k, 0, std::max(1.0f, 1.4f * k));
+src/app/PianoRoll.cpp	dl->AddRect(ImVec2(n0.x + rimIn, n0.y + rimIn), ImVec2(n1.x - rimIn, n1.y - rimIn), sel ? P.hot : theme::withAlpha(P.ink, 0.55f), nr,
+src/app/PianoRoll.cpp	dl->AddRect(b0, b1, lit ? P.hot : theme::withAlpha(P.accent, 0.9f), theme::radius(), 0, 1.0f);
+src/app/Playlist.cpp	dl->AddRect(b0, b1, sel ? P.hot : c.muted ? theme::withAlpha(base, 0.35f) : theme::mix(base, P.paper, 0.35f), 2.0f, 0, c.muted ? 1.0f : 1.5f);
+src/app/Playlist.cpp	if (sel) pdl->AddRect(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(P.hot, 0.55f), theme::radiusSm());
+src/app/PluginEditorsFl.cpp	cv.dl->AddRect(c0, c1, on ? litCol : C.fieldBorder, cv.d(2.0f), 0, 1.0f);
+src/app/PluginEditorsInstrPads.cpp	if (sel) cv.dl->AddRect(ImVec2(b0.x - 1.0f, b0.y - 1.0f), ImVec2(b1.x + 1.0f, b1.y + 1.0f), C.hot, cv.d(2.0f), 0, 1.1f);
+src/app/PluginSkin.cpp	dl->AddRect(s0, s1, theme::withAlpha(k.select, 0.55f), 2.5f, 0, 1.0f);
+src/app/SettingsKeysTheme.cpp	dl->AddRect(v2(L.ring.x0 + th * 0.5f, L.ring.y0 + th * 0.5f), v2(L.ring.x1 - th * 0.5f, L.ring.y1 - th * 0.5f), selected ? P.accent : P.lineStrong,
+src/app/TopBar.cpp	dl->AddRectFilled(ImVec2(wp.x, wp.y + h - 1), ImVec2(wp.x + W, wp.y + h), P.surface950);
+src/app/TrackerEditors.cpp	dl->AddRectFilled(ImVec2(kb.p0.x + 1, kb.p1.y - 5), ImVec2(kb.p1.x - 1, kb.p1.y - 1), theme::withAlpha(P.led, std::min(1.0f, lit)));
+src/app/TrackerPages.cpp	else if (sel) cl->AddRect(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), P.text, 0, 0, 1.0f);
+src/app/Widgets.cpp	dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), active ? P.accent : P.line, theme::radius());
+src/app/WorkspacesUi.cpp	dl->AddRect(c0, c1, w.active ? P.accent : hov ? P.lineStrong : P.line, 6.0f, 0, w.active ? 1.5f : 1.0f);
+src/packs/chater/chater_ui.cpp	c.dl->AddRect(p0, p1, theme::withAlpha(tn, P.dark ? 0.68f : 0.80f), rr, 0, 1.0f);	Chater's choice rows: after K-484's colours (K-633)
+src/packs/chater/chater_ui.cpp	c.dl->AddRectFilled(ImVec2(p0.x + c.s(4), p1.y - c.s(2.6f)), ImVec2(p1.x - c.s(4), p1.y - c.s(0.8f)), tn, 1.0f);	Chater's choice rows: after K-484's colours (K-633)
+src/packs/plasma/plasma_fx_ui.cpp	c.dl->AddRect(a, b, c.P.accent, c.s(4), 0, std::max(1.f, c.s(1.5f)));
+src/packs/platter/platter_console_ui.cpp	if (sel) cv.dl->AddRect(cv.p(xx, yy), cv.p(xx + cardW, yy + cardH), cv.c.accent, cv.d(5.0f), 0, cv.d(2.0f));
+src/packs/platter/platter_deck_ui.cpp	if (!set) dl->AddRectFilled(ImVec2(q0.x + 6, q1.y - 5), ImVec2(q1.x - 6, q1.y - 3), theme::withAlpha(hc, 0.45f), 1);	an empty hot-cue pad shows the colour its cue will get: information (stays)
+src/packs/scribe/scribe_canvas_ui.cpp	if (lit) dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), c, rr);
+src/packs/scribe/scribe_canvas_ui.cpp	if (sel) dl->AddRect(b.a, b.b, hot, rnd, 0, 1.5f);
+src/packs/seltmann/seltmann_seq_ui.cpp	dl->AddRectFilled(ImVec2(q0.x + 1, q1.y - 3), ImVec2(q1.x - 1, q1.y - 1), regionColor(k, 0.95f), 1.0f, ImDrawFlags_RoundCornersBottom);
+src/packs/seltmann/seltmann_tracker_ui.cpp	if (r >= 0) dl->AddRectFilled(ImVec2(q0.x + 1, q1.y - 4), ImVec2(q1.x - 1, q1.y - 1), sui::regionColor(r));

@@ -619,7 +619,11 @@ inline constexpr int TgMidiTrigger = TgSmooth + 17;
 inline constexpr int TgModel = TgSmooth + 18, TgRAttack = TgSmooth + 19, TgRRelease = TgSmooth + 20, TgRScratch = TgSmooth + 21;
 // K-41: 1 = the reference engine's 15-sample delay is reported to the mixer (FL imports); older states stay at 0.
 inline constexpr int TgLatencyLaw = TgSmooth + 22;
-inline constexpr int TgCount = TgSmooth + 23;
+// K-504 (GitHub #49): follow a Kerf channel (engine/ShuttleKerf.h): the link (off by default, so
+// older states play as they did), the Kerf channel's id (0 = none) and how long the gate stays
+// open in each region (share of the region).
+inline constexpr int TgFollowKerf = TgSmooth + 23, TgKerfChannel = TgSmooth + 24, TgKerfOpen = TgSmooth + 25;
+inline constexpr int TgCount = TgSmooth + 26;
 // "gl.maximizer" — three-band upward/downward compression + saturating ceiling
 enum Maximizer {
   MxLowFreq, MxHighFreq, MxLowGain, MxMidGain, MxHighGain, MxDrive, MxRelease, MxCeiling, MxLowCut,

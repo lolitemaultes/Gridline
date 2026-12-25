@@ -23,6 +23,7 @@
 #include "turntable.h"
 #include "vxcarrier.h"
 #include "../dynamics/maximus_ref.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spectral {
 
@@ -406,9 +407,12 @@ class VocRef {
   }
 
   void design(const Params& p, const VocMapsAux& mp, double sr) {
-    float key[16] = {static_cast<float>(sr),     p[VxBands],     p[VxOrder],       p[VxFlatness], p[VxWidth],      p[VxModWidth],
+    // (K-535: the modulator high-pass, carrier low-pass and noise high-pass are designed here too, so they are part of the
+    // key; without them moving only one of those knobs changed nothing)
+    float key[19] = {static_cast<float>(sr),     p[VxBands],     p[VxOrder],       p[VxFlatness], p[VxWidth],      p[VxModWidth],
                      p[VcFormant],               p[VxUnison],    p[VxUnisonShift], p[VxUnisonPan], p[VxHoldMs],    p[VxAttackMs],
-                     p[VxReleaseMs],             p[VxHoldMode],  p[VxMinTimes],    static_cast<float>(mp.hash & 0xFFFFFF)};
+                     p[VxReleaseMs],             p[VxHoldMode],  p[VxMinTimes],    static_cast<float>(mp.hash & 0xFFFFFF),
+                     p[VxModHp],                 p[VxCarLp],     p[VxNoiseHp]};
     if (sr == sr_ && std::memcmp(key, key_, sizeof key) == 0 && &mp == lastMaps_) return;
     const bool topo = sr != sr_ || key[1] != key_[1] || key[2] != key_[2] || key[7] != key_[7];
     std::memcpy(key_, key, sizeof key);
@@ -554,7 +558,7 @@ class VocRef {
   std::array<Band, kVxMaxBands> b_{};
   int nb_ = 47, ord_ = 2, uni_ = 1;
   double sr_ = 0;
-  float key_[16] = {};
+  float key_[19] = {};
   const VocMapsAux* lastMaps_ = nullptr;
   blk::Bq modHp_, carLp_, noiseHp_, sib_, enhHp_[2];
   double osc_[16 * 4 * 3] = {};
@@ -1073,7 +1077,7 @@ class PhaseVocoder {
     for (int k = 0; k <= Half; ++k) {
       float m = 0;
       for (int d = -W; d <= W; ++d) {
-        int j = std::clamp(k + d, 0, Half);
+        int j = gl::clampSafe(k + d, 0, Half);
         m = std::max(m, mag_[static_cast<size_t>(j)]);
       }
       tmp_[static_cast<size_t>(k)] = m;
@@ -1248,7 +1252,7 @@ class PitchFx final : public SpectralFx {
     const int glaw = std::clamp(p.choice(PsMusicLaw), 0, 1);
     double dTarget = p.on(PsDelaySync) ? std::clamp(static_cast<double>(p[PsDelaySteps]), 0.0, 16.0) * 15.0 * sr / std::max(10.0, ctx.tempo)
                                        : std::clamp(static_cast<double>(p[PsDelay]), 0.0, 1000.0) * 0.001 * sr;
-    dTarget = std::clamp(dTarget, 1.0, static_cast<double>(delay_[0].size() - 8));
+    dTarget = gl::clampSafe(dTarget, 1.0, static_cast<double>(delay_[0].size() - 8));
     if (dSm_ < 0) dSm_ = dTarget;
     const double dA = std::exp(-1.0 / (0.05 * sr));
     const double fb = std::clamp(static_cast<double>(p[PsFeedback]), 0.0, 1.0);
@@ -1407,7 +1411,7 @@ class PitchFx final : public SpectralFx {
     // J-92: tempo-synced delay (steps) as in the other engines; the Hi-fi engine ignored the sync switch.
     const double dlyRaw = p.on(PsDelaySync) ? std::clamp(static_cast<double>(p[PsDelaySteps]), 0.0, 16.0) * 15.0 * h->rate / std::max(10.0, tempo)
                                             : static_cast<double>(p[PsDelay]) * 0.001 * h->rate;
-    const double dly = std::clamp(dlyRaw, 1.0, static_cast<double>(delay_[0].size() - 8));
+    const double dly = gl::clampSafe(dlyRaw, 1.0, static_cast<double>(delay_[0].size() - 8));
     if (!h->started) {
       for (int k = 0; k < h->delay; ++k) {
         const auto i = static_cast<size_t>(h->w % h->cap);
@@ -2043,7 +2047,7 @@ class ScratchFx final : public SpectralFx {
     }
     const double minLag = 4.0;
     const double maxLag = std::min(static_cast<double>(buf_[0].size()) - 16.0, kMaxSeconds * sr - 16.0);
-    const double range = std::clamp(p[ScRange] * sr, 1.0, maxLag - minLag);
+    const double range = gl::clampSafe(p[ScRange] * sr, 1.0, maxLag - minLag);
     const double smooth = coefFor(sr, p[ScSmooth]);
     const int pattern = p.choice(ScPattern);
     const bool held = p.on(ScGrab) || pattern > 0;
@@ -2092,7 +2096,7 @@ class ScratchFx final : public SpectralFx {
         s1_ = s2_ = lag_;
       }
       wasHeld_ = held;
-      lag_ = std::clamp(lag_, minLag, maxLag);
+      lag_ = gl::clampSafe(lag_, minLag, maxLag);
       lagPrev_ = lag_;
       angle_ += vel_ / turn;
       // Deck output: playback speed sets the level (moving-coil cartridge).
@@ -2320,8 +2324,8 @@ class SplitterFx final : public SpectralFx {
     const int nb = std::clamp(p.choice(SpBands), 0, 2) + 2;
     const int slope = std::clamp(p.choice(SpSlope), 0, 2);
     double f[3] = {p[SpFreq1], p[SpFreq2], p[SpFreq3]};
-    f[0] = std::clamp(f[0], 20.0, sr * 0.45);
-    for (int k = 1; k < 3; ++k) f[k] = std::clamp(std::max(f[k], f[k - 1] * 1.01), 20.0, sr * 0.45);
+    f[0] = gl::clampSafe(f[0], 20.0, sr * 0.45);
+    for (int k = 1; k < 3; ++k) f[k] = gl::clampSafe(std::max(f[k], f[k - 1] * 1.01), 20.0, sr * 0.45);
     float key[6] = {static_cast<float>(sr), static_cast<float>(nb), static_cast<float>(slope), static_cast<float>(f[0]),
                     static_cast<float>(f[1]), static_cast<float>(f[2])};
     if (std::memcmp(key, key_, sizeof key) != 0) {
@@ -2433,7 +2437,7 @@ class SplitterFx final : public SpectralFx {
     double v[3] = {p[SpFreq1], p[SpFreq2], p[SpFreq3]};
     for (int i = 1; i < nb - 1; ++i)
       for (int j = i; j > 0 && v[j] < v[j - 1]; --j) std::swap(v[j], v[j - 1]);
-    for (int k = 0; k < 3; ++k) f[k] = std::clamp(v[k], 10.0, sr * 0.49);
+    for (int k = 0; k < 3; ++k) f[k] = gl::clampSafe(v[k], 10.0, sr * 0.49);
     sl[0] = std::clamp(p.choice(SpSlopeA), 0, kSplitSlopes - 1);
     sl[1] = std::clamp(p.choice(SpSlopeB), 0, kSplitSlopes - 1);
     sl[2] = std::clamp(p.choice(SpSlopeC), 0, kSplitSlopes - 1);
@@ -2858,7 +2862,7 @@ class SpreadFx final : public SpectralFx {
       enS_ = p.on(SrEnabled) ? 1.0 : 0.0;
       dcx_[0] = dcx_[1] = dcy_[0] = dcy_[1] = 0;
     }
-    const double f = std::clamp(static_cast<double>(p[SrLowFreq]), 10.0, std::min(10000.0, 0.45 * sr));
+    const double f = gl::clampSafe(static_cast<double>(p[SrLowFreq]), 10.0, std::min(10000.0, 0.45 * sr));
     if (f != xf_) {
       xf_ = f;
       for (auto& x : xo_) {

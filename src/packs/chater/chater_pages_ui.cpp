@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstring>
 #include "../../app/App.h"
+#include "../../core/Motion.h"  // K-475 A1
+#include "../../app/LayoutAudit.h"
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "../../core/Presets.h"
@@ -40,18 +42,9 @@ void section(Ctx& c, float x, float w, const char* title, const char* sub, ImU32
   text(c, fBold(), 13, ImVec2(x + 31, kTop + 19), dusk::colors().textHi, title);
   const float tw = textSize(c, fBold(), 13, title).x;
   const float room = w - 28 - 17 - tw - 8 - (x + w > 1060 ? 30 : 0);  // the last column leaves room for the close cross
-  if (room > 20 && sub) {
-    std::string s = sub;
-    if (textSize(c, fReg(), 11, s.c_str()).x > room) {  // cut with an ellipsis (c080: it was cut without one)
-      while (!s.empty() && textSize(c, fReg(), 11, (s + "...").c_str()).x > room) {
-        s.pop_back();
-        while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();
-      }
-      while (!s.empty() && (s.back() == ' ' || s.back() == ',')) s.pop_back();
-      s += "...";
-    }
-    text(c, fReg(), 11, ImVec2(x + 31 + tw + 8, kTop + 21), L.text3, s.c_str());
-  }
+  // The subtitle shows whole or not at all, never cut (a translation may be longer).
+  if (sub && textSize(c, fReg(), 11, sub).x <= room) text(c, fReg(), 11, ImVec2(x + 31 + tw + 8, kTop + 21), L.text3, sub);
+  else if (sub) ++c.u.tight;
 }
 
 void graphBox(Ctx& c, float x, float y, float w, float h) { well(c, x, y, w, h); }
@@ -61,6 +54,7 @@ template <typename F>
 void closeCross(Ctx& c, const char* id, float x, float y, const char* hint, F onClose) {
   bool hov = false;
   if (hit(c, id, x, y, 22, 22, &hov)) onClose();
+  a11yName(c, a11y::Role::Button, hint);
   face(c, x, y, 22, 22, false, hov, pink(c.L));
   const ImVec2 m = c.p(x + 11, y + 11);
   const float k = c.s(4.5f);
@@ -82,7 +76,10 @@ void knobGrid(Ctx& c, const int* ks, int n, float x, float w, float y, int cols,
   for (int i = 0; i < n; ++i) {
     const float cx = x + 14 + cw * (static_cast<float>(i % cols) + 0.5f);
     const float cy = y + rowH * static_cast<float>(i / cols);
-    knob(c, ks[i], cx, cy, r, col, KnobArc, tr(shortLabel(ks[i])));
+    // K-545b: shortLabel (chater_model_dsp.cpp, not read by the extractor) is English; its two-sense words get their sense here
+    const char* sl = shortLabel(ks[i]);
+    knob(c, ks[i], cx, cy, r, col, KnobArc,
+         tr(std::strcmp(sl, "Smooth") == 0 ? C_("smoothing", "Smooth") : std::strcmp(sl, "Time") == 0 ? C_("duration", "Time") : sl));
   }
 }
 
@@ -103,7 +100,7 @@ void fracture(Ctx& c) {
   // Catch: the latest captured stretch of the input and where the loop sits
   {
     const float x = xs[0], w = xs[1] - xs[0];
-    section(c, x, w, tr("Catch"), tr("Rolling capture"), L.b[0], false);
+    section(c, x, w, tr("Catch"), tr("Rolling capture"), pink(L), false);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 190;
     graphBox(c, gx, gy, gw, gh);
     const double lenBeats = lengthBars(vi(c, PLength)) * (c.hasLive ? c.live.barBeats : 4.0);
@@ -122,16 +119,16 @@ void fracture(Ctx& c) {
     }
     const bool hold = c.v(PHold) >= 0.5;
     const float px = gx + gw * (hold ? 0.5f : 0.33f);
-    c.dl->AddLine(c.p(px, gy), c.p(px, gy + gh), L.accent, c.s(1.5f));
+    c.dl->AddLine(c.p(px, gy), c.p(px, gy + gh), pink(L), c.s(1.5f));
     if (hold) text(c, fMono(), 9.5f, ImVec2(gx + 6, gy + 6), L.accentInk, tr("held"));
     const int ks[3] = {PLength, PQuantise, PSmooth};
-    knobGrid(c, ks, 3, x, w, kTop + 257, 3, 78, L.b[0]);
+    knobGrid(c, ks, 3, x, w, kTop + 257, 3, 78, pink(L));
     ledToggle(c, PHold, x + 14, kTop + 316, tr("Hold"));
   }
   // Events: the odds of each break, as rows
   {
     const float x = xs[1], w = xs[2] - xs[1];
-    section(c, x, w, tr("Events"), tr("Odds of each break"), L.ev[0], true);
+    section(c, x, w, tr("Events"), tr("Odds of each break"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 301;
     graphBox(c, gx, gy, gw, gh);
     const PluginInfo* in = findPlugin(kType);
@@ -142,7 +139,7 @@ void fracture(Ctx& c) {
       const float bx = gx + 80, bw2 = gw - 80 - 42;
       double val = c.v(k);
       rect(c, bx, ry + 6, bw2, 6, L.cellLine, 3);
-      rect(c, bx, ry + 6, bw2 * static_cast<float>(val / 100.0), 6, L.ev[i], 3);
+      rect(c, bx, ry + 6, bw2 * static_cast<float>(val / 100.0), 6, pink(L), 3);
       char n[8];
       std::snprintf(n, sizeof n, "%d", static_cast<int>(std::lround(val)));
       textR(c, fMono(), 10.5f, gx + gw - 10, ry + 2, L.text2, n);
@@ -160,7 +157,7 @@ void fracture(Ctx& c) {
   // Repeat: the slices shrinking and rising toward the end of a break
   {
     const float x = xs[2], w = xs[3] - xs[2];
-    section(c, x, w, tr("Repeat"), tr("Stutter and retrigger"), L.ev[0], true);
+    section(c, x, w, tr("Repeat"), tr("Short stutters"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 144;
     graphBox(c, gx, gy, gw, gh);
     const double accel = c.eff(PAccel), gate = c.eff(PGate), ramp = c.eff(PRamp);
@@ -175,7 +172,7 @@ void fracture(Ctx& c) {
       const float sw = unit * static_cast<float>(len);
       const float lift = static_cast<float>(ramp / 24.0) * 10.0f * static_cast<float>(i) / n;
       const float top = gy + 10 + 6 * static_cast<float>(i) / n * 2 - lift, bot = gy + gh - 18;
-      rect(c, sx, std::max(gy + 4, top), sw, bot - std::max(gy + 4, top), theme::withAlpha(L.ev[0], 0.22f), 2);
+      rect(c, sx, std::max(gy + 4, top), sw, bot - std::max(gy + 4, top), theme::withAlpha(pink(L), 0.22f), 2);
       const float on = sw * static_cast<float>(gate);
       const int lines = std::max(2, static_cast<int>(on / 3));
       for (int j = 0; j < lines; ++j) {
@@ -183,19 +180,19 @@ void fracture(Ctx& c) {
         const float amp = (0.25f + 0.75f * r01(static_cast<uint32_t>(i * 97 + j), 5)) * (1 - t * 0.5f) * (bot - top) * 0.45f;
         const float lx = sx + 1.5f + t * (on - 3);
         const float cy = (top + bot) * 0.5f;
-        c.dl->AddLine(c.p(lx, cy - amp), c.p(lx, cy + amp), L.ev[0], c.s(1.2f));
+        c.dl->AddLine(c.p(lx, cy - amp), c.p(lx, cy + amp), pink(L), c.s(1.2f));
       }
       sx += sw + 4;
     }
     text(c, fMono(), 9, ImVec2(gx + 8, gy + gh - 14), L.text3, display(PDivision, c.v(PDivision)).c_str());
     textR(c, fMono(), 9, gx + gw - 8, gy + gh - 14, L.text3, accel >= 0 ? tr("faster") : tr("slower"));
     const int ks[4] = {PDivision, PAccel, PRamp, PGate};
-    knobGrid(c, ks, 4, x, w, kTop + 207, 2, 78, L.ev[0]);
+    knobGrid(c, ks, 4, x, w, kTop + 207, 2, 78, pink(L));
   }
   // Tape and scrub: the speed through a tape break
   {
     const float x = xs[3], w = xs[4] - xs[3];
-    section(c, x, w, tr("Tape and scrub"), tr("Stops, rises, scrubs"), L.ev[2], true);
+    section(c, x, w, tr("Tape and scrub"), tr("Stops, rises"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 144;
     graphBox(c, gx, gy, gw, gh);
     const double curve = c.eff(PTapeCurve);
@@ -216,20 +213,20 @@ void fracture(Ctx& c) {
       pts[i] = c.p(gx + 8 + static_cast<float>(t) * (gw - 16), bot - static_cast<float>(std::clamp(sp + wob * sp, 0.0, 1.0)) * (bot - top));
     }
     for (int i = 0; i < 95; ++i)
-      c.dl->AddQuadFilled(pts[i], pts[i + 1], ImVec2(pts[i + 1].x, c.p(0, bot).y), ImVec2(pts[i].x, c.p(0, bot).y), theme::withAlpha(L.ev[2], 0.14f));
-    c.dl->AddPolyline(pts, 96, L.ev[2], 0, c.s(2));
+      c.dl->AddQuadFilled(pts[i], pts[i + 1], ImVec2(pts[i + 1].x, c.p(0, bot).y), ImVec2(pts[i].x, c.p(0, bot).y), theme::withAlpha(pink(L), 0.14f));
+    c.dl->AddPolyline(pts, 96, pink(L), 0, c.s(2));
     text(c, fMono(), 9, ImVec2(gx + 8, gy + gh - 14), L.text3, tr("stop"));
     textR(c, fMono(), 9, gx + gw - 8, gy + gh - 14, L.text3, tr("rise"));
     const int ks[4] = {PTapeTime, PTapeCurve, PScrubDepth, PScrubRate};
-    knobGrid(c, ks, 4, x, w, kTop + 207, 2, 78, L.ev[2]);
+    knobGrid(c, ks, 4, x, w, kTop + 207, 2, 78, pink(L));
   }
   // Triggers: where breaks fire (the grid's chance and the input's hits)
   {
     const float x = xs[4], w = xs[5] - xs[4];
     const int mode = vi(c, PTrigMode);
-    section(c, x, w, tr("Triggers"), mode == TrigHits ? tr("On the input's hits") : mode == TrigBoth ? tr("Grid and hits") : tr("By chance on the grid"), L.b[2], true);
+    section(c, x, w, tr("Triggers"), mode == TrigHits ? tr("On hits") : mode == TrigBoth ? tr("Grid, hits") : tr("By chance"), pink(L), true);
     const int ks[6] = {PGrid, PDensity, PVariation, PSpan, PSensitivity, PHitChance};
-    knobGrid(c, ks, 6, x, w, kTop + 56, 2, 72, L.b[2], 15);
+    knobGrid(c, ks, 6, x, w, kTop + 56, 2, 72, pink(L), 15);
     dropdown(c, PLean, x + 14, kTop + 266, w - 28, 24, tr("Lean"));
     static const char* modes[3] = {i18n::N_("Grid"), i18n::N_("Hits"), i18n::N_("Both")};
     const char* lab[3] = {tr(modes[0]), tr(modes[1]), tr(modes[2])};
@@ -245,7 +242,7 @@ void glitter(Ctx& c) {
   // Grains: the live cloud (pan across, pitch up)
   {
     const float x = xs[0], w = xs[1] - xs[0];
-    section(c, x, w, tr("Grains"), tr("The sparkle cloud"), L.g[2], false);
+    section(c, x, w, tr("Grains"), tr("The sparkle cloud"), pink(L), false);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 112;
     graphBox(c, gx, gy, gw, gh);
     gridLines(c, gx, gy, gw, gh, 8, 4);
@@ -259,7 +256,7 @@ void glitter(Ctx& c) {
         const float py = gy + gh * (0.85f - 0.75f * std::clamp((g.semis + 12) / 43.0f, 0.0f, 1.0f));
         const float life = std::clamp(g.life, 0.0f, 1.0f);
         const float rr = 2 + 4 * std::sin(life * kPi) * std::min(1.0f, 0.4f + g.level);
-        const ImU32 col = g.semis >= 18 ? L.g[4] : g.semis >= 6 ? L.g[1] : g.semis >= 0 ? L.g[2] : L.g[3];
+        const ImU32 col = theme::mix(pink(L), L.text, g.semis >= 18 ? 0.55f : g.semis >= 6 ? 0.35f : g.semis >= 0 ? 0.0f : 0.15f);  // higher grains are lighter
         sparkle(c, c.p(px, py), c.s(rr), col);
       }
     if (!alive) {
@@ -268,18 +265,18 @@ void glitter(Ctx& c) {
       for (int i = 0; i < n; ++i) {
         const float px = gx + 10 + (gw - 20) * r01(static_cast<uint32_t>(i), 1);
         const float py = gy + 10 + (gh - 20) * r01(static_cast<uint32_t>(i), 2);
-        sparkle(c, c.p(px, py), c.s(2 + 2 * r01(static_cast<uint32_t>(i), 3)), theme::withAlpha(L.g[i % 4 + 1], 0.35f + 0.35f * static_cast<float>(c.eff(PGrLevel))));
+        sparkle(c, c.p(px, py), c.s(2 + 2 * r01(static_cast<uint32_t>(i), 3)), theme::withAlpha(pink(L), 0.35f + 0.35f * static_cast<float>(c.eff(PGrLevel))));
       }
     }
     c.dl->PopClipRect();
     const int ks[5] = {PGrDensity, PGrSize, PGrScatter, PGrReverse, PGrLevel};
-    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, L.g[2]);
+    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, pink(L));
     dropdown(c, PGrWindow, x + 14, kTop + 316, 104, 24, tr("Window"));
   }
   // Pitch: the intervals a grain may take
   {
     const float x = xs[1], w = xs[2] - xs[1];
-    section(c, x, w, tr("Pitch"), tr("Intervals each grain may take"), L.g[3], true);
+    section(c, x, w, tr("Pitch"), tr("Intervals each grain may take"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 222;
     graphBox(c, gx, gy, gw, gh);
     const int mask = vi(c, PIntervals);
@@ -293,27 +290,30 @@ void glitter(Ctx& c) {
       std::snprintf(lab, sizeof lab, kChipSemis[static_cast<size_t>(i)] > 0 ? "+%d" : "%d", kChipSemis[static_cast<size_t>(i)]);
       bool hov = false;
       if (hit(c, id, cx, cy, cw, chh, &hov)) setParam(c, PIntervals, static_cast<double>(mask ^ (1 << i)));
-      face(c, cx, cy, cw, chh, on, hov, L.g[3]);
+      a11yName(c, a11y::Role::Toggle, lab, tr("Intervals each grain may take"), on ? a11y::state::Pressed : 0);
+      face(c, cx, cy, cw, chh, on, hov, pink(L));
       textC(c, on ? fMonoBold() : fMono(), 10.5f, cx + cw * 0.5f, cy + 5, on ? L.text : hov ? L.text2 : L.text3, lab);
     }
     const int ks[2] = {PReach, PDetune};
-    knobGrid(c, ks, 2, x, w, kTop + 286, 2, 78, L.g[3]);
+    knobGrid(c, ks, 2, x, w, kTop + 286, 2, 78, pink(L));
   }
   // Scale: a keyboard of the notes grains snap to
   {
     const float x = xs[2], w = xs[3] - xs[2];
-    section(c, x, w, tr("Scale"), tr("Snaps grains to a key"), L.g[1], true);
+    // K-535: the DSP snaps each grain's shift (in semitones from the input) to the scale's steps; Root
+    // tunes only Crystal, so the keyboard shows the step pattern from the input note (step 0).
+    section(c, x, w, tr("Scale"), tr("Snaps grain shifts to its steps"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 190;
     graphBox(c, gx, gy, gw, gh);
-    const int scale = vi(c, PScale), root = vi(c, PRoot);
+    const int scale = vi(c, PScale);
     const int mask = scaleMask(scale);
-    auto inScale = [&](int pc) { return scale != 0 && (mask >> (((pc - root) % 12 + 12) % 12) & 1); };
+    auto inScale = [&](int st) { return scale != 0 && (mask >> st & 1); };
     static const int white[7] = {0, 2, 4, 5, 7, 9, 11};
-    static const char* names[7] = {"C", "D", "E", "F", "G", "A", "B"};
+    static const char* names[7] = {"0", "+2", "+4", "+5", "+7", "+9", "+11"};  // semitones from the input
     const float kx = gx + 6, ky = gy + 6, kw = (gw - 12) / 7, kh = gh - 46;
     for (int i = 0; i < 7; ++i) {
       const bool on = inScale(white[i]);
-      rect(c, kx + i * kw + 1, ky, kw - 2, kh, on ? theme::mix(L.g[1], L.white, i == 0 || white[i] == root ? 0.0f : 0.35f) : theme::rgb(0xD9E1E5), 2);
+      rect(c, kx + i * kw + 1, ky, kw - 2, kh, on ? theme::mix(pink(L), L.white, i == 0 ? 0.0f : 0.35f) : theme::rgb(0xD9E1E5), 2);
       rectLine(c, kx + i * kw + 1, ky, kw - 2, kh, theme::withAlpha(L.ink, 0.25f), 2);
       textC(c, fBold(), 9.5f, kx + i * kw + kw * 0.5f, ky + kh - 15, L.ink, names[i]);
     }
@@ -322,17 +322,16 @@ void glitter(Ctx& c) {
     for (int i = 0; i < 5; ++i) {
       const bool on = inScale(black[i]);
       const float bx = kx + bpos[i] * kw - kw * 0.3f;
-      rect(c, bx, ky, kw * 0.6f, kh * 0.6f, on ? theme::mix(L.g[1], L.ink, 0.35f) : L.ink, 2);
+      rect(c, bx, ky, kw * 0.6f, kh * 0.6f, on ? theme::mix(pink(L), L.ink, 0.35f) : L.ink, 2);
     }
-    dropdown(c, PScale, gx + 6, gy + gh - 34, gw * 0.56f, 24);
-    dropdown(c, PRoot, gx + 12 + gw * 0.56f, gy + gh - 34, gw * 0.44f - 18, 24, tr("Root"));
+    dropdown(c, PScale, gx + 6, gy + gh - 34, gw - 12, 24);
     const int ks[1] = {PSnap};
-    knobGrid(c, ks, 1, x, w, kTop + 254, 1, 78, L.g[1]);
+    knobGrid(c, ks, 1, x, w, kTop + 254, 1, 78, pink(L));
   }
   // Shimmer: the feedback climbing up the interval
   {
     const float x = xs[3], w = xs[4] - xs[3];
-    section(c, x, w, tr("Shimmer"), tr("Feedback up an interval"), L.g[4], true);
+    section(c, x, w, tr("Shimmer"), tr("Feedback up an interval"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 190;
     graphBox(c, gx, gy, gw, gh);
     const double fb = c.eff(PShFeedback);
@@ -342,14 +341,14 @@ void glitter(Ctx& c) {
     for (int i = 0; i < 6; ++i) {
       const float bh = static_cast<float>(lvl) * (gh - 34);
       const float bx = gx + 10 + i * bw + bw * 0.3f;
-      rect(c, bx, gy + gh - 10 - bh, bw * 0.4f, bh, theme::mix(L.g[4], L.tape, i * 0.1f), 1);
+      rect(c, bx, gy + gh - 10 - bh, bw * 0.4f, bh, theme::mix(pink(L), L.tape, i * 0.1f), 1);
       char lab[8];
       std::snprintf(lab, sizeof lab, "+%d", step * i);
       textC(c, fMono(), 8.5f, bx + bw * 0.2f, gy + gh - 22 - bh, L.text3, lab);
       lvl *= std::max(0.04, fb);
     }
     const int ks[3] = {PShFeedback, PShTone, PShSpread};
-    knobGrid(c, ks, 3, x, w, kTop + 254, 3, 78, L.g[4]);
+    knobGrid(c, ks, 3, x, w, kTop + 254, 3, 78, pink(L));
     footLabel(c, x + 14, kTop + 316, tr("Interval"));
     const char* lab[3] = {"+7", "+12", "+19"};
     segmented(c, PShInterval, x + 14 + textSize(c, fReg(), 11, tr("Interval")).x + 8, kTop + 316, 22, lab, 3);
@@ -364,7 +363,7 @@ void colour(Ctx& c) {
   // Crystal: six resonator peaks
   {
     const float x = xs[0], w = xs[1] - xs[0];
-    section(c, x, w, tr("Crystal"), tr("Six tuned resonators"), L.b[3], false);
+    section(c, x, w, tr("Crystal"), tr("Six tuned resonators"), pink(L), false);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 112;
     graphBox(c, gx, gy, gw, gh);
     gridLines(c, gx, gy, gw, gh, 6, 3);
@@ -385,9 +384,14 @@ void colour(Ctx& c) {
       }
       pts[i] = c.p(gx + 4 + t * (gw - 8), base - y * (gh - 22));
     }
-    c.dl->AddPolyline(pts, 160, L.b[3], 0, c.s(2));
+    c.dl->AddPolyline(pts, 160, pink(L), 0, c.s(2));
     const int ks[5] = {PCrDecay, PCrBright, PCrStrike, PCrSpread, PCrMix};
-    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, L.b[3]);
+    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, pink(L));
+    {  // K-535: Root tunes the resonators only, so it sits here in the knob grid's free cell
+      const float cw = (w - 28) / 3, cx = x + 14 + cw * 2.5f, cy = kTop + 177 + 78;
+      dropdown(c, PRoot, cx - 30, cy - 13, 60, 26);
+      textC(c, fReg(), 11, cx, cy + 17 + 6, L.text2, tr("Root"));
+    }
     footLabel(c, x + 14, kTop + 316, tr("Chord"));
     const char* lab[5] = {tr("Octaves"), tr("Fifths"), tr("Triad"), tr("Sus"), tr("Ninth")};
     segmented(c, PCrChord, x + 14 + textSize(c, fReg(), 11, tr("Chord")).x + 8, kTop + 316, 22, lab, 5);
@@ -395,7 +399,7 @@ void colour(Ctx& c) {
   // Halo: the lifted highs over a spectrum
   {
     const float x = xs[1], w = xs[2] - xs[1];
-    section(c, x, w, tr("Halo"), tr("Lifts and twinkles the highs"), L.b[4], true);
+    section(c, x, w, tr("Halo"), tr("Lifts and twinkles the highs"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 112;
     graphBox(c, gx, gy, gw, gh);
     const double from = c.v(PHaFrom), lift = c.eff(PHaLift), twk = c.eff(PHaTwinkle);
@@ -410,19 +414,19 @@ void colour(Ctx& c) {
       a[i] = c.p(gx + t * gw, gy + gh * (1 - std::min(0.95f, sp + up)));
     }
     c.dl->AddPolyline(b, 120, theme::withAlpha(L.text3, 0.7f), 0, c.s(1));
-    c.dl->AddPolyline(a, 120, L.b[4], 0, c.s(1.8f));
-    for (float dy = gy; dy < gy + gh; dy += 6) c.dl->AddLine(c.p(gx + fx * gw, dy), c.p(gx + fx * gw, dy + 3), theme::withAlpha(L.b[4], 0.6f), c.s(1));
+    c.dl->AddPolyline(a, 120, pink(L), 0, c.s(1.8f));
+    for (float dy = gy; dy < gy + gh; dy += 6) c.dl->AddLine(c.p(gx + fx * gw, dy), c.p(gx + fx * gw, dy + 3), theme::withAlpha(pink(L), 0.6f), c.s(1));
     const int stars = static_cast<int>(twk * 10);
     for (int i = 0; i < stars; ++i)
-      sparkle(c, c.p(gx + (fx + (1 - fx) * r01(static_cast<uint32_t>(i), 11)) * gw - 4, gy + 10 + 30 * r01(static_cast<uint32_t>(i), 12)), c.s(3), L.b[4]);
+      sparkle(c, c.p(gx + (fx + (1 - fx) * r01(static_cast<uint32_t>(i), 11)) * gw - 4, gy + 10 + 30 * r01(static_cast<uint32_t>(i), 12)), c.s(3), pink(L));
     const int ks[5] = {PHaLift, PHaFrom, PHaTwinkle, PHaSmear, PHaMix};
-    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, L.b[4]);
+    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, pink(L));
     ledToggle(c, PHaFreeze, x + 14, kTop + 316, tr("Freeze"));
   }
   // Grit: a sine through the bits and the rate
   {
     const float x = xs[2], w = xs[3] - xs[2];
-    section(c, x, w, tr("Grit"), tr("Bits and rate, cleanly"), L.b[5], true);
+    section(c, x, w, tr("Grit"), tr("Bits and rate, cleanly"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 112;
     graphBox(c, gx, gy, gw, gh);
     const double bits = c.eff(PGtBits), rate = c.eff(PGtRate);
@@ -445,12 +449,12 @@ void colour(Ctx& c) {
       prevY = y;
     }
     c.dl->AddPolyline(s, 160, theme::withAlpha(L.text3, 0.6f), 0, c.s(1));
-    c.dl->AddPolyline(q, nq, L.b[5], 0, c.s(2));
+    c.dl->AddPolyline(q, nq, pink(L), 0, c.s(2));
     const int ks[5] = {PGtBits, PGtRate, PGtJitter, PGtDrive, PGtMix};
-    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, L.b[5]);
-    footLabel(c, x + 14, kTop + 316, tr("Smooth"));
+    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, pink(L));
+    footLabel(c, x + 14, kTop + 316, tr(C_("smoothing", "Smooth")));
     const char* lab[3] = {tr("Raw"), tr("Soft"), tr("Clean")};
-    segmented(c, PGtSmooth, x + 14 + textSize(c, fReg(), 11, tr("Smooth")).x + 8, kTop + 316, 22, lab, 3);
+    segmented(c, PGtSmooth, x + 14 + textSize(c, fReg(), 11, tr(C_("smoothing", "Smooth"))).x + 8, kTop + 316, 22, lab, 3);
   }
 }
 
@@ -461,7 +465,7 @@ void space(Ctx& c) {
   const float xs[5] = {14, 282, 550, 818, 1086};
   {
     const float x = xs[0], w = xs[1] - xs[0];
-    section(c, x, w, tr("Spray"), tr("Where sparkles land"), L.b[6], false);
+    section(c, x, w, tr("Spray"), tr("Where sparkles land"), pink(L), false);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 144;
     graphBox(c, gx, gy, gw, gh);
     c.dl->AddLine(c.p(gx + gw * 0.5f, gy + 6), c.p(gx + gw * 0.5f, gy + gh - 6), theme::withAlpha(L.text, 0.08f), c.s(1));
@@ -471,14 +475,14 @@ void space(Ctx& c) {
     for (int i = 0; i < 40; ++i) {
       const float pan = (r01(static_cast<uint32_t>(i), 21) * 2 - 1) * spread;
       const float py = gy + 10 + (gh - 20) * r01(static_cast<uint32_t>(i), 22);
-      sparkle(c, c.p(gx + gw * (0.5f + 0.45f * pan), py), c.s(2 + 2 * r01(static_cast<uint32_t>(i), 23)), L.g[i % 4 + 1]);
+      sparkle(c, c.p(gx + gw * (0.5f + 0.45f * pan), py), c.s(2 + 2 * r01(static_cast<uint32_t>(i), 23)), pink(L));
     }
     const int ks[4] = {PWidth, PPanScatter, PMicroDelay, POrbit};
-    knobGrid(c, ks, 4, x, w, kTop + 207, 2, 78, L.b[6]);
+    knobGrid(c, ks, 4, x, w, kTop + 207, 2, 78, pink(L));
   }
   {
     const float x = xs[1], w = xs[2] - xs[1];
-    section(c, x, w, tr("Room"), tr("A long, soft hall"), L.b[7], true);
+    section(c, x, w, tr("Room"), tr("A long, soft hall"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 112;
     graphBox(c, gx, gy, gw, gh);
     const double dec = c.eff(PRmDecay), size = c.eff(PRmSize), damp = c.eff(PRmDamping);
@@ -488,7 +492,7 @@ void space(Ctx& c) {
       const float env = static_cast<float>(std::exp(-t * 12 / std::max(0.2, dec)));
       const float hh = env * (gh - 20) * (0.35f + 0.65f * r01(static_cast<uint32_t>(i), 31)) * static_cast<float>(1 - damp * 0.4);
       const float bx = gx + 4 + t * (gw - 8) * static_cast<float>(0.5 + 0.5 * size) + 2;
-      c.dl->AddLine(c.p(bx, base), c.p(bx, base - hh), theme::withAlpha(L.b[7], 0.55f), c.s(2));
+      c.dl->AddLine(c.p(bx, base), c.p(bx, base - hh), theme::withAlpha(pink(L), 0.55f), c.s(2));
     }
     ImVec2 pts[100];
     for (int i = 0; i < 100; ++i) {
@@ -497,22 +501,22 @@ void space(Ctx& c) {
       const float env = rise * static_cast<float>(std::exp(-t * 12 / std::max(0.2, dec)));
       pts[i] = c.p(gx + 4 + t * (gw - 8), base - env * (gh - 18));
     }
-    c.dl->AddPolyline(pts, 100, L.b[7], 0, c.s(2));
+    c.dl->AddPolyline(pts, 100, pink(L), 0, c.s(2));
     const double shim = c.eff(PRmShimmer);
     for (int i = 0; i < static_cast<int>(shim * 12); ++i)  // shimmer: sparks rising out of the tail
-      sparkle(c, c.p(gx + 18 + (gw - 36) * r01(static_cast<uint32_t>(i), 33), gy + 10 + (gh * 0.45f) * r01(static_cast<uint32_t>(i), 34)), c.s(2.5f), L.g[4]);
+      sparkle(c, c.p(gx + 18 + (gw - 36) * r01(static_cast<uint32_t>(i), 33), gy + 10 + (gh * 0.45f) * r01(static_cast<uint32_t>(i), 34)), c.s(2.5f), pink(L));
     if (c.v(PRmFreeze) >= 0.5) {  // frozen: the tail held as a band, glowing with the live level
       const float glow = c.hasLive ? std::min(1.0f, c.live.room * 4) : 0.5f;
-      c.dl->AddRectFilled(c.p(gx + 2, gy + 2), c.p(gx + gw - 2, gy + gh - 2), theme::withAlpha(L.b[7], 0.08f + 0.12f * glow), c.s(5));
-      textR(c, fBold(), 9.5f, gx + gw - 8, gy + 6, L.b[7], tr("FROZEN"));
+      c.dl->AddRectFilled(c.p(gx + 2, gy + 2), c.p(gx + gw - 2, gy + gh - 2), theme::withAlpha(pink(L), 0.08f + 0.12f * glow), c.s(5));
+      textR(c, fBold(), 9.5f, gx + gw - 8, gy + 6, pink(L), tr("FROZEN"));
     }
     const int ks[6] = {PRmSize, PRmDecay, PRmDamping, PRmShimmer, PRmMod, PRmMix};
-    knobGrid(c, ks, 6, x, w, kTop + 177, 3, 78, L.b[7]);
+    knobGrid(c, ks, 6, x, w, kTop + 177, 3, 78, pink(L));
     ledToggle(c, PRmFreeze, x + 14, kTop + 316, tr("Freeze"));
   }
   {
     const float x = xs[2], w = xs[3] - xs[2];
-    section(c, x, w, tr("Echo"), tr("Tempo echo"), L.b[8], true);
+    section(c, x, w, tr("Echo"), tr("Tempo echo"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 112;
     graphBox(c, gx, gy, gw, gh);
     const float mid = gy + gh * 0.5f;
@@ -527,16 +531,16 @@ void space(Ctx& c) {
       const float bx = gx + 12 + i * stepX;
       const float hh = static_cast<float>(lv) * (gh * 0.45f - 6);
       const bool down = pp && (i % 2 == 1);
-      rect(c, bx - 3, down ? mid : mid - hh, 6, hh, i == 0 ? L.b[8] : theme::withAlpha(L.b[8], 0.75f), 1);
+      rect(c, bx - 3, down ? mid : mid - hh, 6, hh, i == 0 ? pink(L) : theme::withAlpha(pink(L), 0.75f), 1);
       lv *= fb;
     }
     const int ks[5] = {PEcTime, PEcFeedback, PEcTone, PEcDiffuse, PEcMix};
-    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, L.b[8]);
+    knobGrid(c, ks, 5, x, w, kTop + 177, 3, 78, pink(L));
     ledToggle(c, PEcPingPong, x + 14, kTop + 316, tr("Ping-pong"));
   }
   {
     const float x = xs[3], w = xs[4] - xs[3];
-    section(c, x, w, tr("Tone and output"), tr("Last stage"), L.b[9], true);
+    section(c, x, w, tr("Tone and output"), tr("Last stage"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 112;
     graphBox(c, gx, gy, gw, gh);
     gridLines(c, gx, gy, gw, gh, 5, 4);
@@ -549,9 +553,9 @@ void space(Ctx& c) {
       db += tilt * std::log2(f / 1000.0) / 5.0;
       pts[i] = c.p(gx + static_cast<float>(t) * gw, gy + gh * 0.32f - static_cast<float>(std::clamp(db, -30.0, 9.0)) / 30.0f * gh * 0.62f);
     }
-    c.dl->AddPolyline(pts, 120, L.b[9], 0, c.s(2));
+    c.dl->AddPolyline(pts, 120, pink(L), 0, c.s(2));
     const int ks[6] = {PLowCut, PHighCut, PTilt, PDuck, PMix, POutput};
-    knobGrid(c, ks, 6, x, w, kTop + 177, 3, 78, L.b[9]);
+    knobGrid(c, ks, 6, x, w, kTop + 177, 3, 78, pink(L));
     ledToggle(c, PSafety, x + 14, kTop + 316, tr("Safety limit"));
   }
 }
@@ -561,11 +565,11 @@ void space(Ctx& c) {
 void haze(Ctx& c) {
   const Look& L = c.L;
   const float xs[5] = {14, 282, 550, 818, 1086};
-  const ImU32 hz = L.tile[PHaze], mem = L.tile[PMemory];
+  const ImU32 col = pink(L);
   // Damp: the wet path's high cut and warmth over a soft spectrum
   {
     const float x = xs[0], w = xs[1] - xs[0];
-    section(c, x, w, tr("Damp"), tr("Softer, warmer wet sound"), hz, false);
+    section(c, x, w, tr("Damp"), tr("Softer, warmer wet sound"), col, false);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 144;
     graphBox(c, gx, gy, gw, gh);
     gridLines(c, gx, gy, gw, gh, 5, 4);
@@ -579,15 +583,15 @@ void haze(Ctx& c) {
       pts[i] = c.p(gx + static_cast<float>(t) * gw, gy + gh * 0.3f - static_cast<float>(std::clamp(db, -30.0, 9.0)) / 30.0f * gh * 0.62f);
     }
     for (int i = 0; i < 119; ++i)
-      c.dl->AddQuadFilled(pts[i], pts[i + 1], ImVec2(pts[i + 1].x, c.p(0, gy + gh).y), ImVec2(pts[i].x, c.p(0, gy + gh).y), theme::withAlpha(hz, 0.10f));
-    c.dl->AddPolyline(pts, 120, hz, 0, c.s(2));
+      c.dl->AddQuadFilled(pts[i], pts[i + 1], ImVec2(pts[i + 1].x, c.p(0, gy + gh).y), ImVec2(pts[i].x, c.p(0, gy + gh).y), theme::withAlpha(col, 0.10f));
+    c.dl->AddPolyline(pts, 120, col, 0, c.s(2));
     const int ks[2] = {PDamp, PWarmth};
-    knobGrid(c, ks, 2, x, w, kTop + 207, 2, 78, hz);
+    knobGrid(c, ks, 2, x, w, kTop + 207, 2, 78, col);
   }
   // Soft breaks: a break's shape with its edges and its washed tail
   {
     const float x = xs[1], w = xs[2] - xs[1];
-    section(c, x, w, tr("Soft breaks"), tr("Glitches that blur"), hz, true);
+    section(c, x, w, tr("Soft breaks"), tr("Glitches that blur"), col, true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 144;
     graphBox(c, gx, gy, gw, gh);
     const float soft = static_cast<float>(c.eff(PSoftness)), wash = static_cast<float>(c.eff(PWash));
@@ -601,8 +605,8 @@ void haze(Ctx& c) {
       const float sx = x0 + r * sw, e = std::min(edge, sw * 0.45f);
       const float hy = base - (base - top) * lv;
       const ImVec2 q[4] = {c.p(sx, base), c.p(sx + e, hy), c.p(sx + sw - e, hy), c.p(sx + sw, base)};
-      c.dl->AddConvexPolyFilled(q, 4, theme::withAlpha(L.ev[0], 0.35f + 0.15f * (1 - r / 4.0f)));
-      c.dl->AddPolyline(q, 4, L.ev[0], 0, c.s(1.5f));
+      c.dl->AddConvexPolyFilled(q, 4, theme::withAlpha(col, 0.35f + 0.15f * (1 - r / 4.0f)));
+      c.dl->AddPolyline(q, 4, col, 0, c.s(1.5f));
     }
     // the washed tail into the space
     if (wash > 0.01f) {
@@ -612,22 +616,22 @@ void haze(Ctx& c) {
         const float a = wash * std::exp(-u * 3.0f) * (0.8f + 0.2f * r01(static_cast<uint32_t>(i), 41));
         t[i] = c.p(x1 + u * (gx + gw - 10 - x1), base - (base - top) * 0.75f * a);
       }
-      c.dl->AddPolyline(t, 40, L.b[7], 0, c.s(1.8f));
+      c.dl->AddPolyline(t, 40, col, 0, c.s(1.8f));
       footLabel(c, x1 + 6, gy + 4, tr("into the space"));
     }
     const int ks[2] = {PSoftness, PWash};
-    knobGrid(c, ks, 2, x, w, kTop + 207, 2, 78, hz);
+    knobGrid(c, ks, 2, x, w, kTop + 207, 2, 78, col);
   }
   // Wow and flutter: the tape's pitch line, live
   {
     const float x = xs[2], w = xs[3] - xs[2];
-    section(c, x, w, tr("Wow and flutter"), tr("A tape that wavers"), mem, true);
+    section(c, x, w, tr("Wow and flutter"), tr("A tape that wavers"), col, true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 112;
     graphBox(c, gx, gy, gw, gh);
     const float mid = gy + gh * 0.5f;
     c.dl->AddLine(c.p(gx + 4, mid), c.p(gx + gw - 4, mid), theme::withAlpha(L.text, 0.1f), c.s(1));
     const double wow = c.eff(PWow), fl = c.eff(PFlutter), rate = c.eff(PWowRate), ens = c.eff(PEnsemble);
-    const float ph = static_cast<float>(ImGui::GetTime() * 0.4);
+    const float ph = static_cast<float>(motion::clock(ImGui::GetTime()) * 0.4);  // K-475 A1
     for (int v = 0; v < (ens > 0.01 ? 3 : 1); ++v) {
       ImVec2 pts[120];
       for (int i = 0; i < 120; ++i) {
@@ -635,7 +639,7 @@ void haze(Ctx& c) {
         const float y = static_cast<float>(wow * 0.8 * std::sin((t * 4 * rate + ph) * 2 * kPi + v * 2.1f) + fl * 0.25 * std::sin(t * 60 + v));
         pts[i] = c.p(gx + 4 + t * (gw - 8), mid - y * (gh * 0.42f) + (v ? (v == 1 ? -8.f : 8.f) * static_cast<float>(ens) : 0.f));
       }
-      c.dl->AddPolyline(pts, 120, v ? theme::withAlpha(mem, 0.45f) : mem, 0, c.s(v ? 1.2f : 2));
+      c.dl->AddPolyline(pts, 120, v ? theme::withAlpha(col, 0.45f) : col, 0, c.s(v ? 1.2f : 2));
     }
     if (c.hasLive) {
       char s[24];
@@ -643,23 +647,23 @@ void haze(Ctx& c) {
       textR(c, fMono(), 9.5f, gx + gw - 6, gy + 4, L.text3, s);
     }
     const int ks[4] = {PWow, PWowRate, PFlutter, PEnsemble};
-    knobGrid(c, ks, 4, x, w, kTop + 177, 2, 78, mem);
+    knobGrid(c, ks, 4, x, w, kTop + 177, 2, 78, col);
   }
   // Tape: age, hiss and crackle
   {
     const float x = xs[3], w = xs[4] - xs[3];
-    section(c, x, w, tr("Tape"), tr("Worn, warm, a little noisy"), mem, true);
+    section(c, x, w, tr("Tape"), tr("Worn, warm, a little noisy"), col, true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 144;
     graphBox(c, gx, gy, gw, gh);
     const double age = c.eff(PAge), hiss = c.eff(PHiss), crk = c.eff(PCrackle);
-    // two reels and the tape between them, yellowing with age
-    const ImU32 reel = theme::mix(L.text2, theme::rgb(0xD9B26A), static_cast<float>(age));
+    // two reels and the tape between them, coloured as it ages
+    const ImU32 reel = theme::mix(L.text2, col, static_cast<float>(age));
     const float ry = gy + gh * 0.42f, rr = gh * 0.26f;
     for (int s = 0; s < 2; ++s) {
       const ImVec2 ctr = c.p(gx + gw * (s ? 0.72f : 0.28f), ry);
       c.dl->AddCircle(ctr, c.s(rr), reel, 32, c.s(2));
       c.dl->AddCircle(ctr, c.s(rr * 0.3f), reel, 16, c.s(1.5f));
-      const float a = static_cast<float>(ImGui::GetTime() * 0.8) + s;
+      const float a = static_cast<float>(motion::clock(ImGui::GetTime()) * 0.8) + s;  // K-475 A1: still reels
       for (int k = 0; k < 3; ++k) {
         const float an = a + k * 2.094f;
         c.dl->AddLine(ImVec2(ctr.x + std::cos(an) * c.s(rr * 0.32f), ctr.y + std::sin(an) * c.s(rr * 0.32f)),
@@ -672,9 +676,9 @@ void haze(Ctx& c) {
       c.dl->AddCircleFilled(c.p(gx + 6 + (gw - 12) * r01(static_cast<uint32_t>(i), 51), gy + gh - 22 + 16 * r01(static_cast<uint32_t>(i), 52)), c.s(0.8f),
                             theme::withAlpha(L.text2, 0.6f));
     for (int i = 0; i < static_cast<int>(crk * 14); ++i)
-      c.dl->AddCircleFilled(c.p(gx + 6 + (gw - 12) * r01(static_cast<uint32_t>(i), 53), gy + gh - 22 + 16 * r01(static_cast<uint32_t>(i), 54)), c.s(1.8f), mem);
+      c.dl->AddCircleFilled(c.p(gx + 6 + (gw - 12) * r01(static_cast<uint32_t>(i), 53), gy + gh - 22 + 16 * r01(static_cast<uint32_t>(i), 54)), c.s(1.8f), col);
     const int ks[3] = {PAge, PHiss, PCrackle};
-    knobGrid(c, ks, 3, x, w, kTop + 207, 3, 78, mem);
+    knobGrid(c, ks, 3, x, w, kTop + 207, 3, 78, col);
   }
 }
 
@@ -696,7 +700,7 @@ float swayValue(int shape, double ph) {
 
 void swayColumn(Ctx& c, int sw, float x, float w) {
   const Look& L = c.L;
-  const ImU32 col = L.l[sw];
+  const ImU32 col = pink(L);
   char sub[64];
   std::snprintf(sub, sizeof sub, "%s, %s", tr("Tempo"), display(swayParam(sw, SwRate), c.v(swayParam(sw, SwRate))).c_str());
   section(c, x, w, sw == 0 ? tr("Sway A") : tr("Sway B"), sub, col, sw != 0);
@@ -732,7 +736,7 @@ void motion(Ctx& c) {
   // Follower
   {
     const float x = xs[2], w = xs[3] - xs[2];
-    section(c, x, w, tr("Follower"), tr("Input loudness"), L.l[2], true);
+    section(c, x, w, tr("Follower"), tr("Input loudness"), pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 144;
     graphBox(c, gx, gy, gw, gh);
     if (c.hasLive && c.now - c.u.foLast > 1.0 / 30) {
@@ -746,9 +750,9 @@ void motion(Ctx& c) {
       pts[i] = c.p(gx + 4 + (gw - 8) * i / 119.0f, gy + gh - 8 - v * (gh - 16));
       c.dl->AddLine(ImVec2(pts[i].x, c.p(0, gy + gh - 8).y), pts[i], theme::withAlpha(L.text3, 0.35f), c.s(1.0f));
     }
-    c.dl->AddPolyline(pts, 120, L.l[2], 0, c.s(2));
+    c.dl->AddPolyline(pts, 120, pink(L), 0, c.s(2));
     const int ks[4] = {PFoAttack, PFoRelease, PFoGain, PFoFloor};
-    knobGrid(c, ks, 4, x, w, kTop + 207, 2, 78, L.l[2]);
+    knobGrid(c, ks, 4, x, w, kTop + 207, 2, 78, pink(L));
   }
   // Links
   {
@@ -757,11 +761,10 @@ void motion(Ctx& c) {
     for (int l = 0; l < kLinks; ++l) used += vi(c, linkParam(l, LkSource)) != SrcOff;
     char sub[32];
     std::snprintf(sub, sizeof sub, "%d %s %d %s", used, tr("of"), kLinks, tr("used"));
-    section(c, x, w, tr("Links"), sub, L.l[3], true);
+    section(c, x, w, tr("Links"), sub, pink(L), true);
     const float gx = x + 14, gy = kTop + 39, gw = w - 28, gh = 301;
     graphBox(c, gx, gy, gw, gh);
     static const char* srcN[SrcCount] = {"", i18n::N_("Sway A"), i18n::N_("Sway B"), i18n::N_("Follower"), i18n::N_("Breaks")};
-    const ImU32 srcC[SrcCount] = {L.text3, L.l[0], L.l[1], L.l[2], L.l[4]};
     const PluginInfo* in = findPlugin(kType);
     float ry = gy + 8;
     for (int l = 0; l < kLinks && in; ++l) {
@@ -770,7 +773,7 @@ void motion(Ctx& c) {
       const int tgt = vi(c, linkParam(l, LkTarget));
       const int dk = linkParam(l, LkDepth);
       c.dl->AddLine(c.p(gx + 8, ry + 27), c.p(gx + gw - 8, ry + 27), L.cellLine, c.s(1));
-      c.dl->AddCircleFilled(c.p(gx + 14, ry + 13.5f), c.s(3.5f), srcC[src], 12);
+      c.dl->AddCircleFilled(c.p(gx + 14, ry + 13.5f), c.s(3.5f), pink(L), 12);
       text(c, fReg(), 11, ImVec2(gx + 24, ry + 7), L.text2, tr(srcN[src]));
       text(c, fReg(), 11, ImVec2(gx + 100, ry + 7), L.text3, "\xE2\x86\x92");
       const char* tn = tgt >= 0 && tgt < PCount ? in->params[static_cast<size_t>(tgt)].name.c_str() : "";
@@ -778,7 +781,7 @@ void motion(Ctx& c) {
       double dv = c.v(dk);
       char n[16];
       std::snprintf(n, sizeof n, "%+d%%", static_cast<int>(std::lround(dv * 100)));
-      textR(c, fMono(), 10.5f, gx + gw - 32, ry + 8, dv >= 0 ? L.led : theme::lit(theme::rgb(0xFF6F6F)), n);
+      textR(c, fMono(), 10.5f, gx + gw - 32, ry + 8, L.text, n);
       if (!c.u.settings && !c.u.dice) {
         ImGui::PushID(dk);
         ImGui::SetCursorScreenPos(c.p(gx + gw - 90, ry + 2));
@@ -795,6 +798,7 @@ void motion(Ctx& c) {
         p[static_cast<size_t>(dk)] = 0;
         setState(c, p, tr("Remove link"));
       }
+      a11yName(c, a11y::Role::Button, std::string(tr("Remove link")) + " " + std::to_string(l + 1));
       textC(c, fBold(), 12, gx + gw - 17, ry + 5, hov ? L.text : L.text3, "\xC3\x97");
       ry += 30;
     }
@@ -816,10 +820,11 @@ void drawDrawer(Ctx& c, float y0) {
   (void)y0;
   const Look& L = c.L;
   const int tile = shownTile(c.u);
-  const ImU32 col = tile >= 0 ? tone(L, tile) : L.l[0];
+  const ImU32 col = tile >= 0 ? tone(L, tile) : pink(L);
   const dusk::Canvas cv = canvas(c);
   dusk::card(cv, 14, kTop, 1072, kBottom - kTop);
-  dusk::cardStripe(cv, 14, kTop, 1072, col);
+  if (tile >= 0) macroBox(c, tile, 14, kTop - 9, 1072, 16);
+  dusk::cardStripe(cv, 14, kTop, 1072, tile >= 0 ? col : cv.c.cardBorder);
   if (tile >= 0) {  // the pointer up to the open card (Motion has none: it opens from the top bar)
     const float cx = 14 + tile * 135 + 63.5f;
     c.dl->AddTriangleFilled(c.p(cx - 8, kTop + 1), c.p(cx + 8, kTop + 1), c.p(cx, kTop - 7), col);
@@ -840,7 +845,7 @@ void drawDrawer(Ctx& c, float y0) {
 
 namespace {
 
-float segLabels(Ctx& c, const char* id, float right, float y, const char* const* labels, int count, int cur, int* picked) {
+float segLabels(Ctx& c, const char* id, float right, float y, const char* const* labels, int count, int cur, int* picked, const char* name) {
   const Look& L = c.L;
   float widths[8], total = -3;
   for (int i = 0; i < count; ++i) widths[i] = textSize(c, fMono(), 10.5f, labels[i]).x + 16, total += widths[i] + 3;
@@ -852,6 +857,7 @@ float segLabels(Ctx& c, const char* id, float right, float y, const char* const*
     std::snprintf(bid, sizeof bid, "##%d", i);
     bool hov = false;
     if (hit(c, bid, cx, y, widths[i], h, &hov)) *picked = i;
+    a11yName(c, a11y::Role::Radio, labels[i], name, i == cur ? a11y::state::Selected : 0);
     face(c, cx, y, widths[i], h, i == cur, hov, pink(L));
     textC(c, i == cur ? fMonoBold() : fMono(), 10.5f, cx + widths[i] * 0.5f, y + 5, i == cur ? pink(L) : hov ? L.text : L.text2,
           labels[i]);
@@ -861,14 +867,15 @@ float segLabels(Ctx& c, const char* id, float right, float y, const char* const*
   return total;
 }
 
-void switchToggle(Ctx& c, int k, float right, float y) {
+void switchToggle(Ctx& c, int k, float right, float y, const char* name) {
   const Look& L = c.L;
   const bool on = c.v(k) >= 0.5;
   bool hov = false;
   ImGui::PushID(k);
   if (hit(c, "##sw", right - 30, y, 30, 16, &hov)) setParam(c, k, on ? 0.0 : 1.0);
+  a11yName(c, a11y::Role::Toggle, name, {}, on ? a11y::state::Pressed : 0);
   ImGui::PopID();
-  rect(c, right - 30, y, 30, 16, on ? L.accent : L.cellLine, 8);
+  rect(c, right - 30, y, 30, 16, on ? pink(L) : L.cellLine, 8);
   c.dl->AddCircleFilled(c.p(on ? right - 8 : right - 22, y + 8), c.s(5.5f), on ? L.white : L.text3, 16);
 }
 
@@ -883,6 +890,7 @@ void drawSettings(Ctx& c) {
   const Look& L = c.L;
   // dim everything else (a click there closes the sheet: drawEditor)
   c.dl->AddRectFilled(c.p(0, 50), c.p(690, kH), ImGui::GetColorU32(ImGuiCol_ModalWindowDimBg));  // the theme's own dimming colour
+  audit::overlay(c.p(690, 50), c.p(kW, kH), c.dl);  // (the page under the sheet is hidden there on purpose)
   rect(c, 690, 50, kW - 690, kH - 50, L.side, 0);
   c.dl->AddLine(c.p(690, 50), c.p(690, kH), L.line, c.s(1));
   text(c, fBold(), 16, ImVec2(708, 63), L.text, tr("Settings"));
@@ -892,10 +900,10 @@ void drawSettings(Ctx& c) {
   int pick = -1;
   head(93, tr("SOUND"));
   {
-    rowLabel(c, 109, tr("Quality"), tr("High adds 2x oversampling to Grit"));
+    rowLabel(c, 109, tr("Quality"), tr("Grain cap: Light 24, Normal 48, High all 64"));
     const char* l[3] = {tr("Light"), tr("Normal"), tr("High")};
     pick = -1;
-    segLabels(c, "q", R, 112, l, 3, vi(c, PQuality), &pick);
+    segLabels(c, "q", R, 112, l, 3, vi(c, PQuality), &pick, tr("Quality"));
     if (pick >= 0) setParam(c, PQuality, pick);
   }
   {
@@ -904,53 +912,53 @@ void drawSettings(Ctx& c) {
     rowLabel(c, 141, tr("Halo engine"), sub);
     const char* l[3] = {tr("Off"), tr("Low"), tr("Full")};
     pick = -1;
-    segLabels(c, "h", R, 144, l, 3, vi(c, PHaloEngine), &pick);
+    segLabels(c, "h", R, 144, l, 3, vi(c, PHaloEngine), &pick, tr("Halo engine"));
     if (pick >= 0) setParam(c, PHaloEngine, pick);
   }
   {
     rowLabel(c, 180, tr("Capture up to"), nullptr);
     const char* l[3] = {tr("2 bars"), tr("4 bars"), tr("8 bars")};
     pick = -1;
-    segLabels(c, "cap", R, 176, l, 3, vi(c, PCaptureUpTo), &pick);
+    segLabels(c, "cap", R, 176, l, 3, vi(c, PCaptureUpTo), &pick, tr("Capture up to"));
     if (pick >= 0) setParam(c, PCaptureUpTo, pick);
   }
   {
     rowLabel(c, 205, tr("Tempo"), tr("Free runs at its own BPM"));
     const char* l[2] = {tr("Song"), tr("Free")};
     pick = -1;
-    const float sw = segLabels(c, "tm", R, 208, l, 2, vi(c, PTempoMode), &pick);
+    const float sw = segLabels(c, "tm", R, 208, l, 2, vi(c, PTempoMode), &pick, tr("Tempo"));
     if (pick >= 0) setParam(c, PTempoMode, pick);
-    if (vi(c, PTempoMode) == 1) knob(c, PFreeBpm, R - sw - 22, 220, 10, L.accent, KnobArc);
+    if (vi(c, PTempoMode) == 1) knob(c, PFreeBpm, R - sw - 22, 220, 10, pink(L), KnobArc);
   }
   head(245, tr("BREAKS"));
   {
     rowLabel(c, 262, tr("Hit gap"), tr("Shortest time between two hits"));
-    knob(c, PHitGap, R - 12, 272, 11, L.b[2], KnobArc);
+    knob(c, PHitGap, R - 12, 272, 11, pink(L), KnobArc);
     textR(c, fMono(), 10.5f, R - 30, 266, L.text2, display(PHitGap, c.v(PHitGap)).c_str());
   }
   {
     rowLabel(c, 296, tr("Seed"), tr("Same seed, same breaks"));
-    knob(c, PSeed, R - 12, 306, 11, L.b[2], KnobArc);
+    knob(c, PSeed, R - 12, 306, 11, pink(L), KnobArc);
     textR(c, fMono(), 10.5f, R - 30, 300, L.text2, display(PSeed, c.v(PSeed)).c_str());
   }
   rowLabel(c, 332, tr("Restart breaks on play"), nullptr);
-  switchToggle(c, PRestart, R, 333);
+  switchToggle(c, PRestart, R, 333, tr("Restart breaks on play"));
   rowLabel(c, 356, tr("Dice keeps the vibe"), tr("Rolls stay near the current sound"));
-  switchToggle(c, PKeepVibe, R, 360);
+  switchToggle(c, PKeepVibe, R, 360, tr("Dice keeps the vibe"));
   head(395, tr("LOOK"));
   Prefs& pr = prefs(c.a);
   {
     rowLabel(c, 411, tr("Visuals"), tr("Calm and Still for light-sensitive eyes"));
     const char* l[3] = {tr("Full"), tr("Calm"), tr("Still")};
     pick = -1;
-    segLabels(c, "vis", R, 414, l, 3, pr.visuals, &pick);
+    segLabels(c, "vis", R, 414, l, 3, pr.visuals, &pick, tr("Visuals"));
     if (pick >= 0 && pick != pr.visuals) pr.visuals = pick, savePrefs(c.a);
   }
   {
     rowLabel(c, 450, tr("Knob drag"), nullptr);
     const char* l[2] = {tr("Circular"), tr("Up and down")};
     pick = -1;
-    segLabels(c, "kd", R, 446, l, 2, pr.knobDrag, &pick);
+    segLabels(c, "kd", R, 446, l, 2, pr.knobDrag, &pick, tr("Knob drag"));
     if (pick >= 0 && pick != pr.knobDrag) pr.knobDrag = pick, savePrefs(c.a);
   }
   c.dl->AddLine(c.p(708, 482), c.p(R, 482), L.line, c.s(1));
@@ -967,6 +975,7 @@ void drawSettings(Ctx& c) {
         c.u.lastPreset = 0, c.u.presetName = in->presets[0].name;
       }
     }
+    a11yName(c, a11y::Role::Button, lab);
     face(c, 708, 494, bw, 28, false, hov, pink(L));
     textC(c, fReg(), 12, 708 + bw * 0.5f, 500, hov ? L.text : L.text2, lab);
   }
@@ -1008,14 +1017,16 @@ void drawPresets(Ctx& c, float y0) {
     rect(c, 28, y0 + 14, 294, 30, L.cell, 3);
     rectLine(c, 28, y0 + 14, 294, 30, L.line, 3);
     ImGui::SetCursorScreenPos(ImVec2(p0.x + c.s(6), p0.y + c.s(4)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0);  // the box drawn above is its frame
     ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
     ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(L.text));
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, theme::vec(L.text3));
     ImGui::SetNextItemWidth(c.s(282));
     char hint[64];
-    std::snprintf(hint, sizeof hint, tr("Search %d sounds and tags"), static_cast<int>(in->presets.size()) - 1);
+    std::snprintf(hint, sizeof hint, "%s", i18n::plural(static_cast<long>(in->presets.size()) - 1, "Search %d sound and tags", "Search %d sounds and tags").c_str());
     ImGui::InputTextWithHint("##chsearch", hint, c.u.search, sizeof c.u.search);
     ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
   }
   const std::string root = presetRoot(c.a.configDir());
   static std::vector<PresetEntry> users;
@@ -1045,13 +1056,14 @@ void drawPresets(Ctx& c, float y0) {
     const float sx = 1072 - cw - 8 - sw;
     if (c.u.saving) {
       rect(c, sx - 218, y0 + 14, 210, 30, L.cell, 6);
-      rectLine(c, sx - 218, y0 + 14, 210, 30, L.accent, 6);
+      rectLine(c, sx - 218, y0 + 14, 210, 30, pink(L), 6);
       ImGui::SetCursorScreenPos(c.p(sx - 212, y0 + 18));
       ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
       ImGui::SetNextItemWidth(c.s(198));
       if (c.u.saveName[0] == 0 && ImGui::IsWindowAppearing()) std::snprintf(c.u.saveName, sizeof c.u.saveName, "%s", c.u.presetName.c_str());
       ImGui::SetKeyboardFocusHere();
       const bool enter = ImGui::InputText("##chsave", c.u.saveName, sizeof c.u.saveName, ImGuiInputTextFlags_EnterReturnsTrue);
+      if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID("##chsave"), a11y::Role::TextField, i18n::tr("Preset name"), c.u.saveName);  // K-475
       ImGui::PopStyleColor();
       if (enter || button(c, "##psave", sx, y0 + 14, sw, 30, sl, true)) {
         const std::string clean = safePresetName(c.u.saveName);
@@ -1066,8 +1078,7 @@ void drawPresets(Ctx& c, float y0) {
       std::snprintf(c.u.saveName, sizeof c.u.saveName, "%s", c.u.presetName.c_str());
     }
   }
-  static const int bankTile[kBanks] = {6, 1, 4, 0, 3, 7, 2, 5};
-  const float colW = 124, gap = (1072 - 28 - colW * kBanks) / (kBanks - 1);
+  const float colW = 125, gap = (1072 - 28 - colW * kBanks) / (kBanks - 1);
   if (c.u.presetTab == 1) {
     // the user's own presets, in columns
     float x = 28, y = y0 + 64;
@@ -1089,18 +1100,18 @@ void drawPresets(Ctx& c, float y0) {
           pui::presetLoaded(c.t, kType, users[i].name);
         }
       }
-      rect(c, x, y, colW, 34, cur ? L.accent : (hov ? theme::mix(L.card, L.text, 0.05f) : L.card), 6);
-      text(c, fBold(), 12.5f, ImVec2(x + 12, y + 9), cur ? L.ink : L.text, users[i].name.c_str());
+      a11yName(c, a11y::Role::ListItem, users[i].name, {}, cur ? a11y::state::Selected : 0);
+      rect(c, x, y, colW, 34, cur ? pink(L) : (hov ? theme::mix(L.card, L.text, 0.05f) : L.card), 6);
+      text(c, fBold(), 12.5f, ImVec2(x + 12, y + 9), cur ? onLit(L) : L.text, users[i].name.c_str());
       y += 40;
     }
     return;
   }
   for (int b = 0; b < kBanks; ++b) {
     const float x = 28 + b * (colW + gap);
-    const ImU32 bc = L.tile[bankTile[b]];
     std::string bn = tr(bankName(b));
-    for (auto& ch : bn) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    text(c, fBold(), 12, ImVec2(x, y0 + 56), bc, bn.c_str());
+    bn = i18n::upper(bn);
+    text(c, fBold(), 12, ImVec2(x, y0 + 56), L.text2, bn.c_str());
     float y = y0 + 79;
     int count = 0;
     for (size_t i = 1; i < in->presets.size() && i < presetMeta().size(); ++i) {
@@ -1115,23 +1126,28 @@ void drawPresets(Ctx& c, float y0) {
       std::snprintf(id, sizeof id, "##fp%d", static_cast<int>(i));
       bool hov = false;
       if (hit(c, id, x, y, colW - 22, h, &hov)) loadFactory(c, static_cast<int>(i));
-      rect(c, x, y, colW, h, cur ? bc : (hov ? theme::mix(L.card, L.text, 0.05f) : L.card), 6);
-      if (!cur) c.dl->AddRectFilled(c.p(x, y), c.p(x + 3, y + h), bc, c.s(6), ImDrawFlags_RoundCornersLeft);
-      const ImU32 ink = cur ? L.ink : L.text, ink2 = cur ? theme::withAlpha(L.ink, 0.75f) : L.text3;
-      text(c, fBold(), 12.5f, ImVec2(x + 14, y + 10), ink, m.name);
-      c.dl->AddText(fReg(), c.s(10.5f * kTextScale), c.p(x + 14, y + 30), ink2, tr(m.description), nullptr, c.s(colW - 26));
-      macroBars(c, x + 14, y + h - 21, colW - 28, presetState(*in, i).params, cur ? theme::withAlpha(L.ink, 0.7f) : theme::withAlpha(bc, 0.85f));
-      // favourite star
+      a11yName(c, a11y::Role::ListItem, m.name, tr(m.description), cur ? a11y::state::Selected : 0);
+      rect(c, x, y, colW, h, cur ? pink(L) : (hov ? theme::mix(L.card, L.text, 0.05f) : L.card), 6);
+      if (!cur) c.dl->AddRectFilled(c.p(x, y), c.p(x + 3, y + h), L.cellLine, c.s(6), ImDrawFlags_RoundCornersLeft);
+      const ImU32 on = onLit(L), ink = cur ? on : L.text;
+      const ImU32 ink2 = cur ? (theme::pal().dark ? theme::withAlpha(on, 0.75f) : on) : L.text3;
+      constexpr float kCardPad = 9;  // (as far from the edge strip as the longest name ends from the right edge)
+      text(c, fBold(), 12.5f, ImVec2(x + kCardPad, y + 10), ink, m.name);
+      if (kCardPad + textSize(c, fBold(), 12.5f, m.name).x > colW - 8) ++c.u.tight;
+      c.dl->AddText(fReg(), c.s(10.5f * kTextScale), c.p(x + kCardPad, y + 30), ink2, tr(m.description), nullptr, c.s(colW - 26));
+      macroBars(c, x + kCardPad, y + h - 21, colW - 37, presetState(*in, i).params, cur ? theme::withAlpha(on, 0.7f) : theme::withAlpha(L.text2, 0.85f));
+      // favourite star, beside the bars (over the name it covered the long ones)
       {
         const bool fav = pr.favourites.count(m.name) > 0;
         bool sh = false;
         std::snprintf(id, sizeof id, "##fav%d", static_cast<int>(i));
-        if (hit(c, id, x + colW - 22, y + 6, 16, 16, &sh)) {
+        if (hit(c, id, x + colW - 22, y + h - 24, 16, 16, &sh)) {
           if (fav) pr.favourites.erase(m.name);
           else pr.favourites.insert(m.name);
           savePrefs(c.a);
         }
-        if (fav || hov || sh) sparkle(c, c.p(x + colW - 14, y + 14), c.s(5.5f), fav ? (cur ? L.ink : L.tile[4]) : theme::withAlpha(ink, 0.35f));
+        a11yName(c, a11y::Role::Toggle, std::string(tr("Favourite")) + ": " + m.name, {}, fav ? a11y::state::Pressed : 0);
+        if (fav || hov || sh) sparkle(c, c.p(x + colW - 14, y + h - 15), c.s(5.5f), fav ? (cur ? on : pink(L)) : theme::withAlpha(ink, 0.35f));
       }
       y += h + 6;
     }

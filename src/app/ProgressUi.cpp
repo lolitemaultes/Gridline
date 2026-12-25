@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/I18n.h"
@@ -74,8 +75,15 @@ void WrappedRows(const char* text, float w, int rows, ImU32 col) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float h = RowsHeight(rows);
   if (text && *text) {
-    const ImVec4 clip(p.x, p.y, p.x + w, p.y + h);
-    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), p, col, text, nullptr, w, &clip);
+    // K-373: the text ends where the last row does, it is not clipped there: a clip at the row's end ran through the
+    // tails of its y, p and g.
+    ImFont* const font = ImGui::GetFont();
+    const float size = ImGui::GetFontSize();
+    const char* const whole = text + std::strlen(text);
+    const char* end = text;
+    for (int r = 0; r < std::max(1, rows) && end < whole; ++r)
+      end = font->CalcWordWrapPosition(size, r ? ImTextCalcWordWrapNextLineStart(end, whole) : end, whole, w);
+    ImGui::GetWindowDrawList()->AddText(font, size, p, col, text, end, w);
   }
   ImGui::Dummy(ImVec2(w, h));
 }

@@ -1,10 +1,6 @@
-# Gridline - K-112: in the Live layout the notes editor's envelope is drawn over the notes.
+# Gridline - K-112: the notes editor's envelope lane in Studio.
 # Runs the app hidden (isolated config, fixed frame time) with the demo pattern lane (`--show autolane`)
-# in the Live and Studio layouts, and checks:
-#   A. Live: the envelope is drawn over the notes grid, with its choosers and draw-curve chip in a band
-#      under it (not in the key column);
-#   B. Live: a drag across the grid with the draw tool redraws the envelope's points in one undo step
-#      (the notes are not edited: no second step), and the envelope keeps the keyboard (focus);
+# in the Studio layout, and checks:
 #   C. Studio: the lane stays a strip under the grid, with the chip in the key column beside it.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P k112_envelope_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -64,27 +60,6 @@ function(alane out frame prefix)
   endforeach()
   set(${prefix}_pts "${pts}" PARENT_SCOPE)
 endfunction()
-
-# ---- A. Live: the envelope over the whole grid
-run(live live 24 "4 clipsel 39\n20 alane\n")  # (C44-26: Clips' clip band shows the selected clip only: clip 39 plays the current pattern)
-set(last_out "${live_out}")
-alane("${live_out}" 20 L)
-check("Live: the demo envelope has points (${L_points})" L_points GREATER 2)
-check("Live: the envelope is drawn over the notes grid, above the band of its choosers (${L_y1} <= ${L_cy0})" L_y1 LESS_EQUAL L_cy0)
-check("Live: ... and the draw-curve chip sits in that band under the grid, not in the key column (${L_cx0} > ${L_x0})" L_cx0 GREATER L_x0)
-
-# ---- B. Live: a drag across the grid redraws the envelope, in one undo step, and keeps the keyboard
-math(EXPR xa "${L_x0} + (${L_x1} - ${L_x0}) / 8")
-math(EXPR xb "${L_x0} + (${L_x1} - ${L_x0}) / 3")
-math(EXPR ya "${L_y0} + (${L_y1} - ${L_y0}) / 5")
-run(draw live 44 "4 clipsel 39\n20 alane\n22 pianotool draw\n24 move ${xa} ${ya}\n26 down 0\n28 move ${xb} ${ya}\n30 move ${xb} ${ya}\n32 up 0\n36 alane\n")
-set(last_out "${draw_out}")
-alane("${draw_out}" 20 D0)
-alane("${draw_out}" 36 D1)
-math(EXPR steps "${D1_undo} - ${D0_undo}")
-check("Live: the drag redrew the envelope's points" NOT "${D0_pts}" STREQUAL "${D1_pts}")
-check("Live: ... in one undo step, the notes untouched (${steps})" steps EQUAL 1)
-check("Live: the envelope keeps the keyboard after a click on the grid (${D1_focus})" D1_focus EQUAL 1)
 
 # ---- C. Studio: the lane stays a strip under the grid
 run(studio studio 24 "20 alane\n")

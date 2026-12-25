@@ -1,5 +1,6 @@
 // Gridline — playlist chop / stutter / region editing UI (PL-13). See ChopUi.h.
 #include "ChopUi.h"
+#include "ClipLockUi.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -17,7 +18,7 @@
 #include "App.h"
 #include "AudioRecordUi.h"
 #include "Keys.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -349,7 +350,7 @@ void sliceControls(const App& a) {
     q.parts = std::clamp(static_cast<int>(std::lround(parts)), 2, 32);
     ImGui::SameLine(0, theme::kS3);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(theme::vec(pal().textDim), i18n::tr("%d pieces per clip"), q.parts);
+    ImGui::TextColored(theme::vec(pal().textDim), "%s", i18n::plural(q.parts, "%d piece per clip", "%d pieces per clip").c_str());
   } else if (q.sliceMode == kFileSlices) {
     // The file is read when the selection changes, not every frame.
     static std::set<ObjectId> seen;
@@ -361,7 +362,9 @@ void sliceControls(const App& a) {
     }
     ImGui::AlignTextToFramePadding();
     if (marked > 0)
-      ImGui::TextColored(theme::vec(pal().textDim), i18n::tr("%d of %d clips have slices in their file"), marked, static_cast<int>(q.clips.size()));
+      ImGui::TextColored(theme::vec(pal().textDim), "%s",
+                         i18n::pluralf(static_cast<long>(q.clips.size()), "%d of %d clip has slices in its file", "%d of %d clips have slices in their file", marked,
+                                       static_cast<int>(q.clips.size())).c_str());
     else
       ImGui::TextColored(theme::vec(pal().textDim), "%s", i18n::tr("No slices in these files: speech samples and sliced loops have them"));
   } else {
@@ -416,6 +419,7 @@ void open(App& a, ObjectId clip, int mode, int preset) {
   if (q.open) close(a, previewLive(a));  // a new target: keep what the window showed
   Tick ra = 0, rb = 0;
   q.clips = targetOf(a, clip, ra, rb);
+  if (!q.clips.empty() && !cliplock::pick(a.doc, q.clips)) return;
   if (q.clips.empty() || rb <= ra) {
     a.notify(i18n::tr("Select clips or a time selection to chop"), true);
     return;
@@ -509,13 +513,14 @@ void draw(App& a) {
 
 void sliceSelectedAtGrid(App& a, Tick grid) {
   std::set<ObjectId> sel = a.playlist.selected;
-  if (sel.empty() || grid <= 0) return;
+  if (sel.empty() || grid <= 0 || !cliplock::pick(a.doc, sel)) return;
   std::vector<ObjectId> out;
   a.doc.editSong("chop clips", [&](Song& s) { out = chop::sliceAtGrid(s, sel, grid); });
   a.playlist.selected = std::set<ObjectId>(out.begin(), out.end());
 }
 
 void clipMenu(App& a, ObjectId clip) {
+  const cliplockui::Rows lock(a, clip);  // K-581
   if (!a.doc.song().clip(clip) || !ImGui::BeginMenu(i18n::tr("Chop"))) return;
   clipMenuItems(a, clip);
   ImGui::EndMenu();
@@ -532,10 +537,11 @@ void clipMenuItems(App& a, ObjectId clip) {
   if (!sel.count(clip)) sel = ops::expandClipGroups(s, {clip});
   auto run = [&](const char* label, const std::function<std::vector<ObjectId>(Song&)>& fn) {
     std::vector<ObjectId> out;
-    a.doc.editSong(label, [&](Song& x) { out = fn(x); });
+    if (!cliplock::pick(a.doc, sel)) return;
+    if (!a.doc.editSong(label, [&](Song& x) { out = fn(x); })) return;
     a.playlist.selected = std::set<ObjectId>(out.begin(), out.end());
     char msg[96];
-    std::snprintf(msg, sizeof msg, i18n::tr("Chopped into %d pieces"), static_cast<int>(out.size()));
+    std::snprintf(msg, sizeof msg, "%s", i18n::plural(static_cast<long>(out.size()), "Chopped into %d piece", "Chopped into %d pieces").c_str());
     a.notify(msg);
   };
   ImGui::SeparatorText(i18n::tr("At the grid"));
@@ -549,7 +555,7 @@ void clipMenuItems(App& a, ObjectId clip) {
   if (ImGui::BeginMenu(i18n::tr("Into equal parts"))) {
     for (int n : {2, 3, 4, 6, 8, 12, 16}) {
       char l[32];
-      std::snprintf(l, sizeof l, i18n::tr("%d parts"), n);
+      std::snprintf(l, sizeof l, i18n::tr("%d parts"), n);  // count-ok: n is 2 to 16
       if (ImGui::MenuItem(l)) run("chop clips", [&](Song& x) { return chop::sliceEqual(x, sel, n); });
     }
     ImGui::EndMenu();
@@ -583,18 +589,6 @@ void duplicateTime(App& a) {
   if (!hasTimeSel(a)) return;
   const Tick lo = a.playlist.selStart, hi = a.playlist.selEnd;
   const auto tracks = regionTracks(a);
-  // N52-03: in Clips a selection with no material on its tracks duplicates nothing: an empty copy would
-  // overwrite (delete) what follows the selection.
-  bool material = false;  // (N53-02: a clip grid clip reaching past the grid's storage is no arrangement material)
-  for (ObjectId id : chop::clipsInRange(a.doc.song(), lo, hi, tracks))
-    if (const Clip* c = a.doc.song().clip(id); c && livelook::arrangementClip(a, *c)) material = true;
-  if (livelook::active(a) && !material) {
-    // N53-09 (checkpoint 54): the selection moves on over the range a copy would take, as the reference's,
-    // so Cmd+D again keeps building forward (nothing is written).
-    a.playlist.selStart = hi, a.playlist.selEnd = hi + (hi - lo);
-    a.notify(i18n::tr("Nothing to duplicate in the time selection"));
-    return;
-  }
   std::vector<ObjectId> out;
   // N53-02: in Clips the clip grid's clips stay out of the arrangement's range edits.
   a.doc.editSong("duplicate time selection", [&](Song& s) { livelook::withoutGridClips(a, s, [&](Song& x) { out = chop::duplicateRange(x, lo, hi, tracks); }); });
@@ -603,44 +597,18 @@ void duplicateTime(App& a) {
   a.playlist.selStart = hi, a.playlist.selEnd = hi + (hi - lo);  // the next duplicate follows on
 }
 
-// Checkpoint 52: the reference's Duplicate Time (Cmd+Shift+D in Clips): the copy is inserted after the
-// selection on every track (markers too), so what followed moves right instead of being overwritten.
-void duplicateTimeInsert(App& a) {
-  if (!hasTimeSel(a)) return;
-  const Tick lo = a.playlist.selStart, hi = a.playlist.selEnd;
-  std::vector<ObjectId> out;
-  a.doc.editSong("duplicate time", [&](Song& song) {
-    livelook::withoutGridClips(a, song, [&](Song& s) {  // N53-02: the clip grid's clips stay as they are
-      chop::insertSpace(s, hi, hi - lo, {});
-      out = chop::duplicateRange(s, lo, hi, {});
-    });
-  });
-  a.playlist.selected = std::set<ObjectId>(out.begin(), out.end());
-  a.playlist.selStart = hi, a.playlist.selEnd = hi + (hi - lo);  // the next one follows on
-}
-
-void splitAtSelection(App& a) {
-  if (!hasTimeSel(a)) return;
-  const Tick lo = a.playlist.selStart, hi = a.playlist.selEnd;
-  const auto tracks = regionTracks(a);
-  if (chop::clipsInRange(a.doc.song(), lo, hi, tracks).empty()) return;
-  a.doc.editSong("split clips", [&](Song& s) { livelook::withoutGridClips(a, s, [&](Song& x) { chop::isolateRange(x, lo, hi, tracks); }); });
-}
-
 void insertSpace(App& a) {
   if (!hasTimeSel(a)) return;
   const Tick lo = a.playlist.selStart, len = a.playlist.selEnd - a.playlist.selStart;
-  // Checkpoint 52 (S12): Clips' Insert Silence / Delete Time act on every track, as the reference's.
-  const auto tracks = livelook::active(a) ? std::set<int>{} : regionTracks(a);
+  const auto tracks = regionTracks(a);
   a.doc.editSong("insert space", [&](Song& s) { livelook::withoutGridClips(a, s, [&](Song& x) { chop::insertSpace(x, lo, len, tracks); }); });
 }
 
 void deleteSpace(App& a) {
   if (!hasTimeSel(a)) return;
   const Tick lo = a.playlist.selStart, hi = a.playlist.selEnd;
-  // Checkpoint 52 (S12): Clips' Insert Silence / Delete Time act on every track, as the reference's.
-  const auto tracks = livelook::active(a) ? std::set<int>{} : regionTracks(a);
-  a.doc.editSong("delete space", [&](Song& s) { livelook::withoutGridClips(a, s, [&](Song& x) { chop::deleteSpace(x, lo, hi, tracks); }); });
+  const auto tracks = regionTracks(a);
+  if (!a.doc.editSong("delete space", [&](Song& s) { livelook::withoutGridClips(a, s, [&](Song& x) { chop::deleteSpace(x, lo, hi, tracks); }); })) return;
   a.playlist.selected.clear();
 }
 
@@ -651,7 +619,7 @@ void consolidateTime(App& a) {
   const std::string dir = renderedDir(a);
   const double sr = a.engine.sampleRate();
   ObjectId id = kNoId;
-  a.doc.editSong("consolidate playlist selection", [&](Song& s) { id = chop::consolidateRange(s, lo, hi, tracks, dir, sr); });
+  if (!a.doc.editSong("consolidate playlist selection", [&](Song& s) { id = chop::consolidateRange(s, lo, hi, tracks, dir, sr); })) return;
   if (id == kNoId) {
     a.notify(i18n::tr("Nothing to render in the time selection"), true);
     return;
@@ -667,7 +635,7 @@ void chopTimeToSlicer(App& a, Tick grid) {
   const std::string dir = renderedDir(a);
   const double sr = a.engine.sampleRate();
   chop::ChopResult r;
-  a.doc.editSong("chop selection to a slicer", [&](Song& s) { r = chop::chopRangeToSlicer(s, lo, hi, tracks, grid, 0.5, dir, sr); });
+  if (!a.doc.editSong("chop selection to a slicer", [&](Song& s) { r = chop::chopRangeToSlicer(s, lo, hi, tracks, grid, 0.5, dir, sr); })) return;
   if (r.clip == kNoId) {
     a.notify(i18n::tr("Nothing to render in the time selection"), true);
     return;
@@ -675,19 +643,14 @@ void chopTimeToSlicer(App& a, Tick grid) {
   a.playlist.selected = {r.clip};
   a.selectPattern(r.pattern);
   char msg[96];
-  std::snprintf(msg, sizeof msg, i18n::tr("Chopped into %d slices on a new slicer channel"), r.slices);
+  std::snprintf(msg, sizeof msg, "%s", i18n::plural(r.slices, "Chopped into %d slice on a new slicer channel", "Chopped into %d slices on a new slicer channel").c_str());
   a.notify(msg);
 }
 
 void timeSelectionItems(App& a) {
   const bool sel = hasTimeSel(a);
-  if (livelook::active(a)) {  // checkpoint 52: Clips' Duplicate Time inserts
-    if (ImGui::MenuItem(i18n::tr("Duplicate time"), keys::label("playlist.duplicateTime"), false, sel)) duplicateTimeInsert(a);
-    ui::Hint(i18n::tr("Inserts a copy of the selected time right after it on every track: what follows moves right"));
-  } else {
-    if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::label("playlist.duplicateTime"), false, sel)) duplicateTime(a);
-    ui::Hint(i18n::tr("Copies the selected time right after it (on the selected clips' tracks, else on all)"));
-  }
+  if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::label("playlist.duplicateTime"), false, sel)) duplicateTime(a);
+  ui::Hint(i18n::tr("Copies the selected time right after it (on the selected clips' tracks, else on all)"));
   if (ImGui::MenuItem(i18n::tr("Insert space"), keys::label("playlist.insertSpace"), false, sel)) insertSpace(a);
   ui::Hint(i18n::tr("Moves everything from the selection start right by the selection length"));
   if (ImGui::MenuItem(i18n::tr("Delete space"), keys::label("playlist.deleteSpace"), false, sel)) deleteSpace(a);
@@ -717,7 +680,7 @@ void timeSelectionItems(App& a) {
 void shortcuts(App& a) {
   if (keys::pressed("playlist.chopWindow")) open(a);
   if (keys::pressed("playlist.sliceGrid")) sliceSelectedAtGrid(a, gridTicks(a, kGridCount - 1));
-  if (keys::pressed("playlist.duplicateTime")) livelook::active(a) ? duplicateTimeInsert(a) : duplicateTime(a);
+  if (keys::pressed("playlist.duplicateTime")) duplicateTime(a);
   if (keys::pressed("playlist.insertSpace")) insertSpace(a);
   if (keys::pressed("playlist.deleteSpace")) deleteSpace(a);
   if (keys::pressed("playlist.consolidateTime")) consolidateTime(a);
@@ -747,6 +710,7 @@ void devDemo(App& a) {
   }
   std::error_code ec;
   const std::string path = (std::filesystem::temp_directory_path(ec) / "gridline-pl13-demo-loop.wav").string();
+  // exempt: a demo loop made here (it plays no file)
   ed::writeWavFile(path, ed::makeContent(au), 32);
   ObjectId clip = kNoId;
   a.doc.editSong("PL-13 demo", [&](Song& s) {

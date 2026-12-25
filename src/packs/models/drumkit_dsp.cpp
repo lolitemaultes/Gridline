@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include "models_rt.h"
+#include "../rest_render.h"
 
 namespace gl::packs::models {
 
@@ -24,6 +25,10 @@ class DrumGen final : public Generator {
       if (v.on) return true;
     return false;
   }
+  // K-142 / K-481: at rest its idle render runs on unheard (packs/rest_render.h), so the control grid, the lo-fi
+  // sample-and-hold count and held value, the limiter and the EQ are where they would have been when the next note
+  // comes (a lo-fi kit froze its hold phase while resting, and played its next hits differently).
+  void rested(int n) override { packs::restRender(n, [this](float* l, float* r, int m) { render(l, r, m); }); }
 
  protected:
   struct Voice {

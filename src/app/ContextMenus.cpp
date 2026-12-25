@@ -2,6 +2,10 @@
 // mixer track/slot, knob, plugin window) and the editing helpers they share
 // with the main menu. Window files open these popups and call the bodies here.
 #include "SpeechUi.h"
+#include "SessionRecord.h"
+#include "ClipLockUi.h"
+#include "LocationsUi.h"
+#include "A11yTree.h"
 #include "FreezeUi.h"
 #include "ClipRenderUi.h"
 #include "RenderSheetUi.h"
@@ -9,7 +13,10 @@
 #include "SilenceUi.h"
 #include "EditorZoomUi.h"
 #include "../packs/modulation/modulation_ui.h"
+#include "../core/HeldFeatures.h"
+#include "../core/EffectSlots.h"
 #include "../core/ClipLoop.h"
+#include "../core/KeyCaps.h"
 #include "../core/Secrets.h"
 #include "../core/ClipSources.h"
 #include "../core/I18n.h"
@@ -30,8 +37,7 @@
 #include "../core/ProjectArchive.h"
 #include "PluginFavsUi.h"
 #include "ExportUi.h"
-#include "LogicNewTracks.h"
-#include "LogicPlugins.h"
+#include "TrackMemo.h"
 #include "UrlImportUi.h"
 #include "../core/UrlImport.h"
 #include <algorithm>
@@ -50,6 +56,7 @@
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/Json.h"
 #include "../core/MenuOpsExtra.h"
+#include "../core/Perform.h"
 #include "../core/Project.h"
 #include "../core/XmCompat.h"
 #include "../core/TrackModes.h"
@@ -84,20 +91,25 @@
 #include "LayoutPresets.h"
 #include "TrackerLook.h"
 #include "ChopUi.h"
+#include "../packs/Packs.h"
 #include "../packs/PacksUi.h"
 #include "PatternAutoUi.h"
 #include "TrackPlusUi.h"
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
 #include "CommandPaletteUi.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
 #include "LayoutStyleUi.h"
 #include "../core/Platform.h"
 #include "../core/MeterEdit.h"
 #include "MeterUi.h"
+#include "FitChordsUi.h"
 #include "HarmonyUi.h"
 #include "NoteRefs.h"
+#include "core/GsfPath.h"
 #include "imgui_hooks/ImGuiItemHook.h"
+#include "GsfLive.h"
+#include "ScorePanel.h"
 
 namespace gl {
 
@@ -121,6 +133,7 @@ bool colorGrid(uint32_t* out) {
       picked = true;
     }
     bool hov = ImGui::IsItemHovered();
+    gsf::live::item(("swatch[#option:" + std::to_string(i) + "]").c_str());  // K-482 H1: a palette colour, by its index in ui::contentPalette
     ImGui::GetWindowDrawList()->AddRectFilled(q, ImVec2(q.x + 20, q.y + 20), theme::rgb(cols[i]), 4);
     if (hov) ImGui::GetWindowDrawList()->AddRect(q, ImVec2(q.x + 20, q.y + 20), pal().paper, 4, 0, 1.5f);
     ImGui::PopID();
@@ -209,6 +222,7 @@ void drawPrompt() {
     }
     ImGui::SetNextItemWidth(kFieldW);
     bool enter = ImGui::InputText("##p", prompt.buf, sizeof prompt.buf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::TextField, i18n::tr(prompt.title.c_str()), prompt.buf);  // K-475
     if (classic) {
       ImGui::PopStyleVar();  // (no focus glow)
     } else {
@@ -325,12 +339,27 @@ bool pianoEdit(App& a, const char* label, const std::function<void(std::vector<N
   return true;
 }
 
+void pianoStretchPrompt(App& a) {
+  openPrompt(i18n::tr("Stretch selection (x2: twice as slow)"), "x1.5", [&a](const std::string& t) {
+    double f = 1.0;
+    if (!tools::parseScaleFactor(t, &f)) {
+      a.setHint(i18n::tr("Not a stretch factor: type a number from 0.0625 to 16, such as 1.5, 3/2 or 150%"));
+      return;
+    }
+    pianoEdit(a, "stretch notes", [f](auto& n, auto& s) {
+      Tick first = 0, last = 0;
+      tools::timeSpan(n, s, first, last);
+      tools::scaleTime(n, s, first, f);
+    });
+  });
+}
+
 void pianoToolItems(App& a) {
   bool ok = pianoHasTarget(a);
   const SnapGrid grid = pianoGrid(a);
   const Tick step = stepTicks(a);
   if (ImGui::MenuItem(i18n::tr("Quick quantize"), keys::label("piano.quickQuantize"), false, ok))
-    pianoEdit(a, "quantize notes", [&](auto& n, auto& s) { ops::quantize(n, s, grid, false); });
+    if (!pianoQuickQuantize(a)) pianoEdit(a, "quantize notes", [&](auto& n, auto& s) { ops::quantize(n, s, grid, false); });
   if (ImGui::MenuItem(i18n::tr("Quantize starts and ends"), nullptr, false, ok))
     pianoEdit(a, "quantize notes", [&](auto& n, auto& s) { ops::quantize(n, s, grid, true); });
   if (ImGui::MenuItem(i18n::tr("Quantize..."), keys::label("piano.quantize"), false, ok)) openNoteTool(a, NoteTool::Quantize);
@@ -344,7 +373,7 @@ void pianoToolItems(App& a) {
     if (ImGui::MenuItem(i18n::tr("Into snap grid"))) pianoEdit(a, "chop notes", [&](auto& n, auto& s) { ops::chop(n, s, grid); });
     ImGui::EndMenu();
   }
-  if (ImGui::MenuItem(i18n::tr("Glue"), keys::label("piano.glue"), false, ok)) pianoEdit(a, "glue notes", [](auto& n, auto& s) { ops::glue(n, s); });
+  if (ImGui::MenuItem(i18n::tr(C_("join notes", "Glue")), keys::label("piano.glue"), false, ok)) pianoEdit(a, "glue notes", [](auto& n, auto& s) { ops::glue(n, s); });
   if (ImGui::MenuItem(i18n::tr("Discard lengths"), nullptr, false, ok))
     pianoEdit(a, "discard note lengths", [&](auto& n, auto& s) { ops::discardLengths(n, s, step); });
   // GitHub #74: every selected note (none selected: every note) resized at once, one undo step.
@@ -362,13 +391,16 @@ void pianoToolItems(App& a) {
     if (ImGui::MenuItem(i18n::tr("Note lengths..."))) openNoteTool(a, NoteTool::Lengths);
     ImGui::EndMenu();
   }
+  // K-499 (GitHub #93): starts and lengths times a typed factor, around the selection's first start
+  // (none selected: every note); the same as dragging the selection's time-scale handle.
+  if (ImGui::MenuItem(i18n::tr("Stretch selection..."), nullptr, false, ok)) pianoStretchPrompt(a);
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Strum..."), keys::label("piano.strum"), false, ok)) openNoteTool(a, NoteTool::Strum);
   if (ImGui::MenuItem(i18n::tr("Arpeggiate..."), keys::label("piano.arpeggiate"), false, ok)) openNoteTool(a, NoteTool::Arpeggiate);
   if (ImGui::MenuItem(i18n::tr("Grace notes..."), keys::label("piano.flam"), false, ok)) openNoteTool(a, NoteTool::Flam);
   if (ImGui::BeginMenu(i18n::tr("Quick strum"), ok)) {
     for (int div : {1, 2, 4}) {
-      std::string l = div == 1 ? "Wide (1/4 step)" : div == 2 ? "Medium (1/8 step)" : "Tight (1/16 step)";
+      const std::string l = div == 1 ? i18n::tr("Wide (1/4 step)") : div == 2 ? i18n::tr("Medium (1/8 step)") : i18n::tr("Tight (1/16 step)");
       if (ImGui::MenuItem(l.c_str())) pianoEdit(a, "strum", [&](auto& n, auto& s) { ops::strum(n, s, std::max<Tick>(1, step / (4 * div))); });
     }
     ImGui::EndMenu();
@@ -423,12 +455,12 @@ void pianoToolItems(App& a) {
     const bool sv = a.doc.song().slidesVelocity;
     if (ImGui::MenuItem(i18n::tr("Slides glide velocity"), nullptr, sv))
       a.doc.editSong(sv ? "slides keep velocity" : "slides glide velocity", [sv](Song& x) { x.slidesVelocity = !sv; });
-    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Slide notes fade the notes they slide from their velocity to the slide's own (a 0% note fades in)"));
+    if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Slide notes fade the notes they slide from their velocity to the slide's own (from 0%, a note fades in)"));
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu(i18n::tr("Colour group"), ok)) {
     for (int k = 0; k < kNoteColors; ++k) {
-      std::string l = "Group " + std::to_string(k + 1) + (k == 0 ? " (channel colour)" : "");
+      const std::string l = keycaps::fill(k == 0 ? i18n::N_("Group %s (channel colour)") : i18n::N_("Group %s"), {std::to_string(k + 1)});
       if (ImGui::MenuItem(l.c_str())) pianoEdit(a, "colour notes", [k](auto& n, auto& s) { tools::setNotesColor(n, s, k); });
     }
     ImGui::EndMenu();
@@ -458,7 +490,7 @@ void pianoSelectItems(App& a) {
   if (ImGui::MenuItem(i18n::tr("Muted notes"), nullptr, false, ok)) pianoEdit(a, "", [](auto& n, auto& s) { tools::selectMuted(n, s); });
   if (ImGui::BeginMenu(i18n::tr("Colour group"), ok)) {
     for (int k = 0; k < kNoteColors; ++k) {
-      std::string l = "Group " + std::to_string(k + 1);
+      const std::string l = keycaps::fill(i18n::N_("Group %s"), {std::to_string(k + 1)});
       if (ImGui::MenuItem(l.c_str())) pianoEdit(a, "", [k](auto& n, auto& s) { tools::selectColor(n, s, k); });
     }
     ImGui::EndMenu();
@@ -481,7 +513,7 @@ void progressionItems(App& a, bool riff) {
   }
   ImGui::Separator();
   for (const auto& p : ops::progressions()) {
-    if (!ImGui::MenuItem(p.name, nullptr, false, ok)) continue;
+    const bool hit = ImGui::MenuItem(p.name, nullptr, false, ok); gsf::live::item(("progression[#option:" + gsf::camel(p.name) + "]").c_str()); if (!hit) continue;  // K-482 H1: progression[#option:anthem] (the table's name, numerals in parentheses dropped)
     const Song& s = a.doc.song();
     const Pattern* pat = s.pattern(a.curPattern);
     int bars = std::max(4, pat->bars);
@@ -515,23 +547,6 @@ std::vector<EffectSlot> fxChainClip;
 // copy it keeps it, so closing that project does not take the sound away from a later paste.
 std::vector<archive::CopyHold> fxChainHolds;
 
-// K-112D D7 (R13-01): a whole effect chain replaced (cleared, pasted, loaded) as one step; a Smart
-// Control mapped to a plugin that is gone or replaced in its slot is dropped, never retargeted.
-void replaceChain(App& a, ObjectId id, const char* label, const std::function<void(MixerTrack&)>& fn) {
-  const MixerTrack* cur = a.doc.song().mixerTrack(id);
-  if (!cur) return;
-  MixerTrack after = *cur;
-  fn(after);
-  a.doc.beginGroup(label);
-  for (int k = 0; k < kEffectSlots && k < static_cast<int>(after.slots.size()); ++k) {
-    if (cur->slots[static_cast<size_t>(k)].plugin.type != after.slots[static_cast<size_t>(k)].plugin.type) {
-      a.doc.dropSmartControls(id, k, label);
-    }
-  }
-  a.doc.editMixerTrack(id, label, fn);
-  a.doc.endGroup();
-}
-
 std::vector<archive::CopyHold> holdsForChain(const std::vector<EffectSlot>& slots) {
   Song refs;
   MixerTrack t;
@@ -547,16 +562,6 @@ std::vector<ObjectId> selectedChannels(const App& a) {
   return out;
 }
 }  // namespace
-
-const char* editTargetName(const App& a) {
-  switch (a.editFocus) {
-    case App::EditFocus::Piano: return "notes";
-    case App::EditFocus::Playlist: return "clips";
-    case App::EditFocus::Rack: return "channel steps";
-    case App::EditFocus::Mixer: return "effect chain";
-    default: return "notes";
-  }
-}
 
 void editCopy(App& a) {
   const Song& s = a.doc.song();
@@ -591,7 +596,7 @@ void editCopy(App& a) {
       a.piano.clipboard.clear();
       for (size_t i = 0; i < notes.size(); ++i)
         if (!any || sel[i]) a.piano.clipboard.push_back(notes[i]);
-      a.notify(std::to_string(a.piano.clipboard.size()) + " notes copied");
+      a.notify(i18n::plural(static_cast<long>(a.piano.clipboard.size()), "%d note copied", "%d notes copied"));
     }
   }
 }
@@ -600,12 +605,7 @@ void editDelete(App& a) {
   const Song& s = a.doc.song();
   switch (a.editFocus) {
     case App::EditFocus::Playlist:
-      if (livelook::active(a) && a.playlist.selected.empty() && !a.playlist.trackSel.empty()) {
-        livelook::deleteTracks(a, -1);  // K-395: Edit > Delete deletes selected tracks when no clip is selected
-        break;
-      }
       a.doc.beginGroup("delete clips");
-      logicplug::keepTrackSounds(a, a.playlist.selected);  // R08-07
       ops::removeClips(a.doc, a.playlist.selected);
       a.doc.endGroup();
       a.playlist.selected.clear();
@@ -617,7 +617,7 @@ void editDelete(App& a) {
       break;
     case App::EditFocus::Mixer:
       if (const MixerTrack* t = s.mixerTrack(a.selMixer))
-        replaceChain(a, t->id, "clear effects", [](MixerTrack& m) { m.slots.assign(kEffectSlots, EffectSlot{}); });
+        mixops::replaceChain(a.doc, t->id, "clear effects", [](MixerTrack& m) { m.slots.assign(kDefaultEffectSlots, EffectSlot{}); });
       break;
     default:
       if (pianoSelectionCount(a)) pianoEdit(a, "delete notes", [](auto& n, auto& sel) { ops::deleteNotes(n, sel); });
@@ -649,10 +649,6 @@ void editPaste(App& a) {
     case App::EditFocus::Playlist: {
       auto& src = a.playlist.clipboard;
       if (src.empty()) return;
-      if (logicplug::active(a)) {  // R10-08: Smooth pastes at the playhead onto the selected track
-        logicplug::pasteRegions(a);
-        break;
-      }
       Tick lo = src[0].start, hi = 0;
       for (const auto& c : src) lo = std::min(lo, c.start), hi = std::max(hi, c.start + s.clipLength(c));
       Tick bar = std::max<Tick>(1, s.barTicks());
@@ -682,7 +678,7 @@ void editPaste(App& a) {
       break;
     case App::EditFocus::Mixer:
       if (!fxChainClip.empty() && s.mixerTrack(a.selMixer)) {
-        replaceChain(a, a.selMixer, "paste effect chain", [](MixerTrack& m) { m.slots = fxChainClip; });
+        mixops::replaceChain(a.doc, a.selMixer, "paste effect chain", [](MixerTrack& m) { m.slots = fxChainClip; });
         cacheui::projectUsesMore(a);  // what it refers to now stays with the open project
       }
       break;
@@ -712,7 +708,7 @@ void editSelectAll(App& a) {
     case App::EditFocus::Playlist:
       a.playlist.selected.clear();
       for (const auto& c : s.playlist)
-        if ((!logicplug::active(a) || !logicplug::laneClip(s, c)) && livelook::arrangementClip(a, c)) a.playlist.selected.insert(c.id);  // R04-05, N53-01
+        if (livelook::arrangementClip(a, c)) a.playlist.selected.insert(c.id);  // R04-05, N53-01
       break;
     case App::EditFocus::Rack:
       a.selChannels.clear();
@@ -737,7 +733,7 @@ void editDuplicate(App& a) {
   switch (a.editFocus) {
     case App::EditFocus::Playlist: {
       auto ids = ops::duplicateClips(a.doc, a.playlist.selected);
-      a.playlist.selected = std::set<ObjectId>(ids.begin(), ids.end());
+      if (!ids.empty()) a.playlist.selected = std::set<ObjectId>(ids.begin(), ids.end());
       break;
     }
     case App::EditFocus::Rack: {
@@ -755,11 +751,6 @@ void editDuplicate(App& a) {
 
 void renameFocused(App& a) {
   const Song& s = a.doc.song();
-  if (livelook::active(a) && a.editFocus != App::EditFocus::Mixer) {  // checkpoint 49: as the reference's Rename (Cmd+R)
-    if (livelook::renameSelectedScene(a)) return;  // N59-07
-    if (a.playlist.selected.size() == 1) return livelook::renameClip(a, *a.playlist.selected.begin());
-    if (!a.playlist.trackSel.empty()) return livelook::renameTrack(a, *a.playlist.trackSel.begin());
-  }
   if (a.editFocus == App::EditFocus::Rack && s.channel(a.selChannel)) {
     ObjectId id = a.selChannel;
     openPrompt("Rename channel", s.channel(id)->name, [&a, id](const std::string& n) { a.doc.renameChannel(id, n); });
@@ -767,11 +758,6 @@ void renameFocused(App& a) {
     ObjectId id = a.selMixer;
     openPrompt("Rename mixer track", mixerTrackName(s, static_cast<size_t>(s.mixerIndex(id))),
                [&a, id](const std::string& n) { a.doc.editMixerTrack(id, "rename mixer track", [&](MixerTrack& m) { m.name = n; }); });
-  } else if (const int tr = logicplug::active(a) ? logicplug::focusTrack(a) : -1; tr >= 0 && tr < static_cast<int>(s.tracks.size())) {
-    // R02-22: the Tracks layout renames the track it is about (there is no pattern to name there).
-    openPrompt("Rename track", s.tracks[static_cast<size_t>(tr)].name, [&a, tr](const std::string& n) {
-      trackmodes::renameTrack(a.doc, tr, n);  // N52-06
-    });
   } else if (const Pattern* p = s.pattern(a.curPattern)) {
     ObjectId id = p->id;
     openPrompt("Rename pattern", p->name, [&a, id](const std::string& n) { a.doc.renamePattern(id, n); });
@@ -792,6 +778,7 @@ void deleteChannels(App& a, const std::vector<ObjectId>& ids, const char* plural
   auto run = [&a, del] {
     if (!ops::removeChannels(a.doc, del)) return;
     for (ObjectId cid : del) {
+      if (a.doc.song().channel(cid)) continue;  // K-581: kept (its audio clip is on a locked track)
       a.selChannels.erase(cid);
       a.rack.zipped.erase(cid);
       if (a.settingsChannel == cid) a.settingsChannel = kNoId;
@@ -821,44 +808,13 @@ using namespace menus;
 
 // ---------------------------------------------------------- shared helpers ----
 
-// Coordinator item (R01-16): the Tracks layout's menus say "region" where the others say "clip",
-// as the reference names them. Other layouts keep their words.
 const char* regionWord(const char* s) {
-  static const std::pair<const char*, const char*> k[] = {
-      {"Pitch selected audio clips a semitone up", i18n::N_("Pitch selected audio regions a semitone up")},
-      {"Pitch selected audio clips a semitone down", i18n::N_("Pitch selected audio regions a semitone down")},
-      {"Reverse selected audio clips", i18n::N_("Reverse selected audio regions")},
-      {"Reset fades of selected audio clips", i18n::N_("Reset fades of selected audio regions")},
-      {"Merge selected automation clips", i18n::N_("Merge selected automation regions")},
-      {"Make selected clips unique", i18n::N_("Make selected regions unique")},
-      {"Merge selected clips", i18n::N_("Join selected regions")},
-      {"Slice at the song position", i18n::N_("Split regions at the playhead")},
-      {"Clips of the current pattern", i18n::N_("Regions of the current pattern")},
-      {"Mute / unmute selected clips", i18n::N_("Mute / unmute selected regions")},
-      {"Chop selected clips", i18n::N_("Chop selected regions")},
-      {"Clips with the same source as the selection", i18n::N_("Regions with the same source as the selection")},
-      {"Time around the selected clips", i18n::N_("Time around the selected regions")},
-      {"Muted clips", i18n::N_("Muted regions")},
-      // R01-16 (round 04): the region and track header menus
-      {"Mute clip", i18n::N_("Mute region")},
-      {"Edit pattern", i18n::N_("Edit region")},
-      {"Automation in this pattern", i18n::N_("Automation in this region")},
-      {"Select all clips on track", i18n::N_("Select all regions on track")},
-      {"Delete all clips on track", i18n::N_("Delete all regions on track")},
-      {"Clips", i18n::N_("Regions")},
-      {"Mute all clips", i18n::N_("Mute all regions")},
-      {"Unmute all clips", i18n::N_("Unmute all regions")},
-      {"Merge pattern clips", i18n::N_("Join MIDI regions")}};
-  if (layoutui::active() == layout::Preset::Logic)
-    for (const auto& [from, to] : k)
-      if (!std::strcmp(s, from)) return i18n::tr(to);
   return i18n::tr(s);
 }
 
 std::string copiedText(size_t n) {
-  const bool regions = layoutui::active() == layout::Preset::Logic;  // R11-10: Smooth's word, and one in the singular
-  if (n == 1) return regions ? i18n::tr("1 region copied") : i18n::tr("1 clip copied");
-  return std::to_string(n) + " " + (regions ? i18n::tr("regions copied") : i18n::tr("clips copied"));
+  if (n == 1) return i18n::tr("1 clip copied");
+  return i18n::plural(static_cast<long>(n), "%d clip copied", "%d clips copied");
 }
 
 // Context menu caption (the object the menu acts on): a dim heading in the
@@ -880,12 +836,15 @@ void menuButton(const char* id, const char* hint, const std::function<void()>& b
   ImGui::PushID(id);
   const bool open = ImGui::IsPopupOpen("##menubtnpop");
   if (ui::IconButton("##menubtn", ui::Icon::Menu, open, ImGui::GetFrameHeight(), hint, theme::rgb(theme::role::kMenu),
-                     theme::rgb(theme::role::kMenu, 0.85f)))
+                     theme::rgb(theme::role::kMenu, 0.85f)) || devMenuTake(id))  // (dev: "menu open <id>")
     ImGui::OpenPopup("##menubtnpop");
+  ui::hangFromItem("##menubtnpop");
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS2, theme::kS2));  // a menu's margin, whatever the panel around the button has
   if (ImGui::BeginPopup("##menubtnpop")) {
     body();
     ImGui::EndPopup();
   }
+  ImGui::PopStyleVar();
   ImGui::PopID();
 }
 
@@ -1015,7 +974,7 @@ void channelContextMenu(App& a, ObjectId id) {
   ImGui::Separator();
   if (p) {
     a.editFocus = App::EditFocus::Rack;  // edit commands below act on the selected channel
-    if (ImGui::MenuItem(i18n::tr("Cut"), keys::shownText("Ctrl+X")))
+    if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), keys::shownText("Ctrl+X")))
       a.later([&a] {
         a.editFocus = App::EditFocus::Rack;
         editCut(a);
@@ -1083,7 +1042,7 @@ void channelContextMenu(App& a, ObjectId id) {
       if (ImGui::MenuItem(i18n::tr("Shift left"))) a.later([&a, pid, id] { ops::editStepRow(a.doc, pid, id, "shift steps left", [](auto& r, auto& pr) { tools::shiftSteps(r, pr, -1); }); });
       if (ImGui::MenuItem(i18n::tr("Shift right"))) a.later([&a, pid, id] { ops::editStepRow(a.doc, pid, id, "shift steps right", [](auto& r, auto& pr) { tools::shiftSteps(r, pr, 1); }); });
       if (ImGui::MenuItem(i18n::tr("Reverse"))) a.later([&a, pid, id] { ops::editStepRow(a.doc, pid, id, "reverse steps", [](auto& r, auto& pr) { tools::reverseSteps(r, pr); }); });
-      if (ImGui::MenuItem(i18n::tr("Invert"))) a.later([&a, pid, id] { ops::editStepRow(a.doc, pid, id, "invert steps", [](auto& r, auto&) { tools::invertSteps(r); }); });
+      if (ImGui::MenuItem(i18n::tr(C_("flip", "Invert")))) a.later([&a, pid, id] { ops::editStepRow(a.doc, pid, id, "invert steps", [](auto& r, auto&) { tools::invertSteps(r); }); });
       if (ImGui::MenuItem(i18n::tr("Randomize..."))) openStepTool(a, StepTool::Randomize, id);
       ImGui::Separator();
       if (ImGui::MenuItem(i18n::tr("Insert a step at the start"))) a.later([&a, pid, id] { ops::editStepRow(a.doc, pid, id, "insert step", [](auto& r, auto& pr) { tools::insertStep(r, pr, 0); }); });
@@ -1219,7 +1178,7 @@ void channelContextMenu(App& a, ObjectId id) {
 void autoScrollItem(App& a, bool pattern) {
   const char* key = pattern ? "ui.autoScrollPattern" : "ui.autoScroll";
   const bool on = a.settings.getBool(key);
-  const char* label = pattern ? (livelook::active(a) ? i18n::tr("Auto scrolling in the notes editor") : i18n::tr("Auto scrolling in pattern editors")) : i18n::tr("Auto scrolling");  // N47-13
+  const char* label = pattern ? i18n::tr("Auto scrolling in pattern editors") : i18n::tr("Auto scrolling");  // N47-13
   if (ImGui::MenuItem(label, nullptr, on)) a.settings.set(key, !on);
   ui::Hint(pattern ? "The piano roll and the channel rack follow the pattern position while it plays (off: the view stays where you put it)"
                    : "The playlist follows the song position while it plays (off: the view stays where you put it)");
@@ -1257,7 +1216,7 @@ void rackOptionsMenu(App& a) {
   }
   if (ImGui::BeginMenu(i18n::tr("Transpose selected"), any)) {
     for (int st : {12, 1, -1, -12}) {
-      std::string l = (st > 0 ? "+" : "") + std::to_string(st) + (std::abs(st) == 12 ? " (octave)" : " semitone");
+      const std::string l = keycaps::fill(std::abs(st) == 12 ? i18n::N_("%s (octave)") : i18n::N_("%s semitone"), {(st > 0 ? "+" : "") + std::to_string(st)});
       if (ImGui::MenuItem(l.c_str())) ops::transposeChannels(a.doc, a.curPattern, sel, st);
     }
     ImGui::EndMenu();
@@ -1303,13 +1262,13 @@ void rackOptionsMenu(App& a) {
     }
     if (ImGui::MenuItem(i18n::tr("Create layer from selected"), nullptr, false, any)) {  // K-77: was listed twice
       ObjectId l = ops::createLayer(a.doc, sel);
-      if (l) a.selectChannel(l), a.notify("Layer created: its notes play on " + std::to_string(sel.size()) + " channel(s)");
+      if (l) a.selectChannel(l), a.notify(i18n::plural(static_cast<long>(sel.size()), "Layer created: its notes play on %d channel", "Layer created: its notes play on %d channels"));
       else a.notify("Layers can only hold instrument channels", true);
     }
     ImGui::Separator();
     if (ImGui::BeginMenu(i18n::tr("Swing mix for selected"), any)) {  // K-77: was listed twice
       for (int pct : {0, 25, 50, 75, 100}) {
-        std::string l = std::to_string(pct) + "% of the song swing";
+        const std::string l = keycaps::fill(i18n::N_("%s of the song swing"), {std::to_string(pct) + "%"});
         if (ImGui::MenuItem(l.c_str())) ops::setSwingMix(a.doc, sel, pct / 100.0f);
       }
       ImGui::EndMenu();
@@ -1366,6 +1325,17 @@ void rackOptionsMenu(App& a) {
   }
   ImGui::Separator();
   autoScrollItem(a, true);  // K-4: the step view pages along with the playing step
+  // GitHub #93 item 5: the rack's size (rows, knobs and steps grow together) and the name column's width
+  // (dragged at the names' right edge). Both per person, never in a project.
+  if (ImGui::BeginMenu(i18n::tr("Rack size"))) {
+    static const char* const sizes[] = {i18n::N_("Normal"), i18n::N_("Large"), i18n::N_("Extra large")};
+    const int cur = std::clamp(static_cast<int>(a.settings.getNumber("ui.rack.size")), 0, 2);
+    for (int k = 0; k < 3; ++k)
+      if (ImGui::MenuItem(i18n::tr(sizes[k]), nullptr, cur == k)) a.settings.set("ui.rack.size", k);
+    ImGui::Separator();
+    if (ImGui::MenuItem(i18n::tr("Automatic name width"), nullptr, false, a.settings.getNumber("ui.rack.nameW") > 0)) a.settings.set("ui.rack.nameW", 0);
+    ImGui::EndMenu();
+  }
 }
 
 // ---------------------------------------------------------------- patterns ----
@@ -1398,12 +1368,12 @@ void patternContextMenu(App& a, ObjectId id) {
   if (ImGui::MenuItem(i18n::tr("Random colour"))) ops::setPatternColor(a.doc, id, randomColor());
   if (ImGui::BeginMenu(i18n::tr("Length"))) {
     for (int b : {1, 2, 4, 8, 16}) {
-      std::string l = std::to_string(b) + (b == 1 ? " bar" : " bars");
+      std::string l = i18n::plural(b, "%d bar", "%d bars");
       if (ImGui::MenuItem(l.c_str(), nullptr, p->bars == b)) a.doc.setPatternLength(id, b, p->stepsPerBar);
     }
     ImGui::Separator();
     for (int st : {8, 12, 16, 24, 32}) {
-      std::string l = std::to_string(st) + " steps per bar";
+      const std::string l = i18n::plural(st, "%d step per bar", "%d steps per bar");
       if (ImGui::MenuItem(l.c_str(), nullptr, p->stepsPerBar == st)) a.doc.setPatternLength(id, p->bars, st);
     }
     ImGui::EndMenu();
@@ -1411,7 +1381,7 @@ void patternContextMenu(App& a, ObjectId id) {
   meterui::patternMeterMenu(a, id);  // K-179
   if (ImGui::BeginMenu(i18n::tr("Transpose"))) {
     for (int st : {12, 1, -1, -12}) {
-      std::string l = (st > 0 ? "+" : "") + std::to_string(st) + (std::abs(st) == 12 ? " (octave)" : " semitone");
+      const std::string l = keycaps::fill(std::abs(st) == 12 ? i18n::N_("%s (octave)") : i18n::N_("%s semitone"), {(st > 0 ? "+" : "") + std::to_string(st)});
       if (ImGui::MenuItem(l.c_str())) ops::transposePattern(a.doc, id, st);
     }
     ImGui::EndMenu();
@@ -1423,7 +1393,7 @@ void patternContextMenu(App& a, ObjectId id) {
       if (ids.empty())
         a.notify("Nothing to split: the pattern is empty");
       else
-        a.notify("Split into " + std::to_string(ids.size()) + " patterns");
+        a.notify(i18n::plural(static_cast<long>(ids.size()), "Split into %d pattern", "Split into %d patterns"));
     });
   if (ImGui::MenuItem(i18n::tr("Select in playlist"))) {
     a.playlist.selected.clear();
@@ -1448,7 +1418,7 @@ void patternContextMenu(App& a, ObjectId id) {
   std::vector<ObjectId> targets = psel.size() > 1 && psel.count(id) ? std::vector<ObjectId>(psel.begin(), psel.end()) : std::vector<ObjectId>{id};
   char label[96];
   if (targets.size() > 1)
-    std::snprintf(label, sizeof label, i18n::tr("Delete %d selected..."), static_cast<int>(targets.size()));
+    std::snprintf(label, sizeof label, "%s", i18n::plural(static_cast<long>(targets.size()), "Delete %d selected...", "Delete %d selected...").c_str());
   else
     std::snprintf(label, sizeof label, "%s", i18n::tr("Delete"));
   if (ImGui::MenuItem(label, keys::label("pattern.delete"), false, s.patterns.size() > targets.size()))
@@ -1466,7 +1436,7 @@ namespace {
 // pattern, for the track. The instrument a track plays: its own (linked) one, else its regions' sound.
 const Channel* trackInstrument(const App& a, int track) {
   if (const Channel* c = trackmodes::linkedChannel(a.doc.song(), track)) return c;
-  return trackmodes::modeOf(a.doc.song(), track) == TrackMode::Unassigned ? logicplug::trackSound(a, track) : nullptr;
+  return trackmodes::modeOf(a.doc.song(), track) == TrackMode::Unassigned ? trackmemo::sound(a, track) : nullptr;
 }
 
 // The clip whose pattern's notes and steps for the track's instrument "Copy to a new pattern" takes: a
@@ -1490,14 +1460,11 @@ TrackSource trackSequenceSource(const App& a, int track) {
     out.clip = k.id, out.pattern = k.pattern;
     return out;
   };
-  // clips-audit (F4): from Clips' clip grid, the grid's clips only (the arrangement's lie out of sight there)
-  const bool gridOnly = livelook::active(a) && livelook::gridView(a);
-  const auto inView = [&](const Clip& k) { return !gridOnly || !livelook::arrangementClip(a, k); };
   for (ObjectId id : a.playlist.selected)
-    if (const Clip* k = s.clip(id); k && k->track == track && k->kind == ClipKind::Pattern && has(k->pattern) && inView(*k)) return take(*k);
+    if (const Clip* k = s.clip(id); k && k->track == track && k->kind == ClipKind::Pattern && has(k->pattern)) return take(*k);
   const Clip *first = nullptr, *current = nullptr;
   for (const Clip& k : s.playlist)
-    if (k.track == track && k.kind == ClipKind::Pattern && has(k.pattern) && inView(k)) {
+    if (k.track == track && k.kind == ClipKind::Pattern && has(k.pattern)) {
       if (k.pattern == a.curPattern && (!current || k.start < current->start)) current = &k;
       if (!first || k.start < first->start) first = &k;
     }
@@ -1513,35 +1480,12 @@ TrackSource trackSequenceSource(const App& a, int track) {
 void duplicateTracksWithoutNotesImpl(App& a, int track) {
   std::vector<int> sel = playlistTrackSelection(a, track);
   if (sel.empty()) sel = {track};
-  const Song& s = a.doc.song();
-  if (sel.size() == 1 && trackmodes::modeOf(s, sel[0]) == TrackMode::Unassigned && !trackmodes::isGroupTrack(s, sel[0])) {
-    a.later([&a, t = sel[0]] {
-      if (logicplug::newTrackSameSettings(a, t, false) < 0) a.notify(i18n::tr("There is no room for more tracks."));
-    });
-    return;
-  }
-  if (livelook::active(a)) return livelook::duplicateTracks(a, track, false);
   a.later([&a, sel] {
     std::string why;
     const int t = trackmodes::duplicateTracks(a.doc, sel, &why, false);
-    if (t < 0) return a.notify(i18n::tr(why.empty() ? "Select the tracks to duplicate" : why.c_str()));
+    if (t < 0) return a.notify(i18n::tr(why.empty() ? i18n::N_("Select the tracks to duplicate") : why.c_str()));
     a.playlist.trackSel = {t};
   });
-}
-
-// Both rows, with their dev rects (trmenu dupempty, trmenu newpattern).
-void trackNotesRows(App& a, int track, bool room) {
-  if (ImGui::MenuItem(i18n::tr("Duplicate without notes"), nullptr, false, room)) menus::trackDuplicateWithoutNotes(a, track);
-  devMenuItem("trmenu dupempty");
-  ui::Hint("A copy of the track with its instrument, effects and settings, and no clips or notes");
-  // clips-audit (F4): Clips has clips, not patterns
-  const bool clipsWords = livelook::active(a);
-  if (ImGui::MenuItem(clipsWords ? i18n::tr("Copy to a new clip") : i18n::tr("Copy to a new pattern"), nullptr, false,
-                      menus::trackCanCopyToNewPattern(a, track)))
-    menus::trackCopyToNewPattern(a, track);
-  devMenuItem("trmenu newpattern");
-  ui::Hint(clipsWords ? "A new clip holding just this track's notes from its clip, in the slot under it"
-                      : "A new pattern holding just this track's notes and steps from its clip, placed on the track where that clip is");
 }
 
 }  // namespace
@@ -1553,17 +1497,16 @@ void trackCopyToNewPattern(App& a, int track) {
   const TrackSource src = trackSequenceSource(a, track);
   if (src.pattern == kNoId) return;
   // User 2026-11-21: the original clip stays where it was; the new pattern's clip lies on it, at its
-  // place. In Clips a clip of the clip grid gets the slot under it instead (a slot holds one clip).
-  const bool ownSlot = livelook::active(a);
-  a.later([&a, src, ownSlot] {
+  // place.
+  a.later([&a, src] {
     ObjectId placed = kNoId;
-    const ObjectId np = src.clip != kNoId ? ops::channelToNewPatternClip(a.doc, src.clip, src.chan, false, &placed, ownSlot)
+    const ObjectId np = src.clip != kNoId ? ops::channelToNewPatternClip(a.doc, src.clip, src.chan, false, &placed, false)
                                           : ops::channelsToNewPattern(a.doc, src.pattern, {src.chan}, false);
     if (np == kNoId) return;
     a.selectPattern(np);
     if (placed != kNoId) a.playlist.selected = {placed};
     if (const Pattern* p = a.doc.song().pattern(np))
-      a.notify(std::string(ownSlot ? i18n::tr("Copied to a new clip:") : i18n::tr("Copied to a new pattern:")) + " " + p->name);
+      a.notify(std::string(i18n::tr("Copied to a new pattern:")) + " " + p->name);
   });
 }
 }  // namespace menus
@@ -1584,29 +1527,10 @@ void playlistTrackMenu(App& a, int track) {
   const auto add8 = [&] {
     if (ImGui::MenuItem(i18n::tr("Add 8 tracks"), nullptr, false, n + 8 <= kMaxPlaylistTracks))
       a.later([&a, n] {
-        if (livelook::active(a)) trackmodes::addUsedTrack(a.doc, 8);  // K-112c: Clips lists the tracks in use; these come after them
-        else a.doc.setPlaylistTrackCount(n + 8);
+        a.doc.setPlaylistTrackCount(n + 8);
       });
   };
-  const auto newInstrument = [&] {
-    // K-112b: the Tracks layout's header menu offers a new instrument track with the new tracks.
-    if (layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic) && ImGui::BeginMenu(i18n::tr("New instrument track"))) {
-      addChannelMenu(a);
-      ImGui::EndMenu();
-    }
-  };
   const auto renameRow = [&] {
-    if (livelook::active(a)) {  // checkpoint 49: a command, as the reference's (the title takes the typing)
-      if (ImGui::MenuItem(i18n::tr("Rename"), keys::label("edit.rename"))) livelook::renameTrack(a, track);
-      return;
-    }
-    if (layoutui::active() == layout::Preset::Logic) {
-      if (ImGui::MenuItem(i18n::tr("Rename track..."), keys::label("edit.rename")))
-        openPrompt("Rename track", t.name, [&a, track](const std::string& nm) {
-          trackmodes::renameTrack(a.doc, track, nm);  // N52-06
-        });
-      return;
-    }
     if (ImGui::BeginMenu(i18n::tr("Rename..."))) {
       renameField(t.name, [&a, track](const std::string& nm) {
         trackmodes::renameTrack(a.doc, track, nm);  // N52-06
@@ -1668,7 +1592,7 @@ void playlistTrackMenu(App& a, int track) {
     }
   };
   const auto muteLock = [&] {
-    if (ImGui::MenuItem(i18n::tr("Mute"), layoutui::active() == layout::Preset::Logic ? keys::label("track.mute") : nullptr, t.muted))  // R05-18
+    if (ImGui::MenuItem(i18n::tr("Mute"), nullptr, t.muted))  // R05-18
       a.doc.editPlaylistTrack(track, "mute playlist track", [](PlaylistTrack& x) { x.muted = !x.muted; });
     if (ImGui::MenuItem(i18n::tr("Lock"), nullptr, t.locked)) ops::setTrackLocked(a.doc, track, !t.locked);
   };
@@ -1676,8 +1600,7 @@ void playlistTrackMenu(App& a, int track) {
     freezeui::trackMenuItems(a, track);  // K-87: the linked channel or mixer track
   };
   const auto liveSettings = [&] {
-    // N45-09: in Clips the old layout name never shows: these are the track's launch settings there.
-    if (ImGui::BeginMenu(livelook::active(a) ? i18n::tr("Launch settings") : i18n::tr("Live settings"))) {
+    if (ImGui::BeginMenu(i18n::tr("Live settings"))) {
       liveTrackMenu(a, track);
       ImGui::EndMenu();
     }
@@ -1685,7 +1608,7 @@ void playlistTrackMenu(App& a, int track) {
   const auto groupRow = [&] {
     if (subMenu(i18n::tr("Group"), "trmenu group")) {  // K-158: the whole group section
       for (int k = 1; k <= 16 && track + k < n; ++k) {
-        std::string label = "Hold the next " + std::to_string(k) + (k == 1 ? " track" : " tracks");
+        std::string label = i18n::plural(k, "Hold the next %d track", "Hold the next %d tracks");
         if (ImGui::MenuItem(label.c_str(), nullptr, t.groupSize == k))
           a.doc.editPlaylistTrack(track, "group playlist tracks", [k](PlaylistTrack& x) { x.groupSize = k; });
       }
@@ -1729,7 +1652,7 @@ void playlistTrackMenu(App& a, int track) {
   const auto clipsRow = [&] {
     if (subMenu(regionWord("Clips"), "trmenu clips")) {  // K-158: the rest of the clips section
       const Pattern* cur = s.pattern(a.curPattern);
-      const std::string send = cur ? "Send \"" + cur->name + "\" clips here" : std::string("Send pattern clips here");
+      const std::string send = cur ? keycaps::fill(i18n::N_("Send \"%s\" clips here"), {cur->name}) : std::string(i18n::tr("Send pattern clips here"));
       if (ImGui::MenuItem(send.c_str(), nullptr, false, cur != nullptr)) {
         const int n2 = ops::sendPatternClipsToTrack(a.doc, a.curPattern, track);
         if (n2 == 0) a.notify("No clips of this pattern to move");
@@ -1761,26 +1684,24 @@ void playlistTrackMenu(App& a, int track) {
   const auto deleteTrack = [&] {
     const std::vector<int> sel = playlistTrackSelection(a, track);
     const std::string lbl = sel.size() > 1
-                                ? std::string(i18n::tr("Delete")) + " " + std::to_string(sel.size()) + " " + i18n::tr("tracks") + "###deltr"
+                                ? i18n::plural(static_cast<long>(sel.size()), "Delete %d track", "Delete %d tracks") + "###deltr"
                                 : std::string(i18n::tr("Delete track"));
     if (ImGui::MenuItem(lbl.c_str(), nullptr, false, n > 1)) a.later([&a, sel] {  // R04-13, R06-06, K-425
-        auto run = [&a, sel] {
-          const bool lg = logicplug::active(a);
+        auto run = [&a, sel] { livelook::afterRecording(a, sel, [&a](const std::vector<int>& sel) {
           a.doc.beginGroup(sel.size() > 1 ? "delete tracks" : "delete track");
           for (auto it = sel.rbegin(); it != sel.rend(); ++it) {
             if (a.doc.song().tracks.size() <= 1) break;
-            if (lg) logicplug::deleteTrack(a, *it);
-            else ops::deletePlaylistTrack(a.doc, *it, false);
+            ops::deletePlaylistTrack(a.doc, *it, false);
           }
           a.doc.endGroup();
           const int rem = static_cast<int>(a.doc.song().tracks.size());
           a.playlist.trackSel.clear();
           if (rem > 0 && !sel.empty()) a.playlist.trackSel.insert(std::min(*std::min_element(sel.begin(), sel.end()), rem - 1));
-        };
+        }); };
         if (sel.size() > 1) {
           a.confirm = {};
           a.confirm.open = true;
-          a.confirm.title = std::string(i18n::tr("Delete ")) + std::to_string(sel.size()) + " " + i18n::tr("tracks") + "?";
+          a.confirm.title = i18n::plural(static_cast<long>(sel.size()), "Delete %d track?", "Delete %d tracks?");
           a.confirm.subtitle = i18n::tr("Their clips and unused instruments are removed. Undo brings them back.");
           a.confirm.okLabel = i18n::N_("Delete");
           a.confirm.action = std::move(run);
@@ -1790,100 +1711,11 @@ void playlistTrackMenu(App& a, int track) {
       });
     devMenuItem("trmenu delete");
   };
-  if (livelook::active(a)) {
-    // K-112 (Live): the object menu skeleton: edit (duplicate, delete), rename, freeze, insert and
-    // group, the track's content, playback, order, its look last. No title row.
-    // C47: the reference's track menu: Duplicate (a copy right after it), and the new audio, MIDI and
-    // return tracks, which go right after this track (MAP.md 2.9), in place of Studio's insert rows.
-    // N48-18: only the reference's rows: edit, rename, freeze, the new tracks, the colours. Launch
-    // settings live in the clip view, mute in the track's activator, the order in a drag.
-    // Checkpoint 52 (N51-03, N51-07): a group brings its tracks; the selected tracks together; Cmd+D, Delete.
-    if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::label("playlist.duplicate"), false, n < kMaxPlaylistTracks)) livelook::duplicateTracks(a, track);
-    trackNotesRows(a, track, n < kMaxPlaylistTracks);  // K-351
-    if (ImGui::MenuItem(i18n::tr("Delete"), keys::label("playlist.delete"), false, trackmodes::usedTrackCount(s) > 1)) livelook::deleteTracks(a, track);
-    devMenuItem("trmenu delete");
-    ImGui::Separator();
-    renameRow();
-    ImGui::Separator();
-    const float beforeFreeze = ImGui::GetCursorPosY();
-    freezeui::trackMenuItems(a, track, true);
-    if (ImGui::GetCursorPosY() > beforeFreeze) ImGui::Separator();  // a track without a freezable unit has none
-    // Checkpoint 51: grouping, as the reference's track menu (Cmd+G, Cmd+Shift+G).
-    if (ImGui::MenuItem(i18n::tr("Group tracks"), keys::label("track.group"))) livelook::groupTracks(a, track);
-    if (trackmodes::isGroupTrack(a.doc.song(), track))  // N52-07: on the group track only, as the reference
-      if (ImGui::MenuItem(i18n::tr("Ungroup tracks"), keys::label("track.ungroup"))) livelook::ungroupTracks(a, track);
-    ImGui::Separator();
-    if (ImGui::MenuItem(i18n::tr("New audio track"), keys::label("track.newAudio"), false, n < kMaxPlaylistTracks))
-      a.later([&a, track] { livelook::newTrackAfter(a, true, track); });
-    if (ImGui::MenuItem(i18n::tr("New MIDI track"), keys::label("track.newMidi"), false, n < kMaxPlaylistTracks))
-      a.later([&a, track] { livelook::newTrackAfter(a, false, track); });
-    if (ImGui::MenuItem(i18n::tr("New return track"), keys::label("track.newReturn")))
-      a.later([&a] { a.doc.editSong("new return track", [](Song& x) { trackmodes::addReturnTrack(x, "Return"); }); });
-    ImGui::Separator();
-    {  // K-452: Studio's lock and order rows, in Clips' words (the clip grid's tracks are columns)
-      if (ImGui::MenuItem(i18n::tr("Lock"), nullptr, t.locked)) ops::setTrackLocked(a.doc, track, !t.locked);
-      devMenuItem("trmenu lock");
-      const std::vector<int> sel = playlistTrackSelection(a, track);
-      const std::set<int> moving = trackorder::withGroups(s, sel);
-      const bool up = !moving.empty() && *moving.begin() > 0, down = !moving.empty() && *moving.rbegin() + 1 < n;
-      const bool cols = livelook::gridView(a);
-      // clips-audit (F8): Alt+Up / Alt+Down move the arrangement's rows; the grid's columns have no key of their own
-      if (ImGui::MenuItem(cols ? i18n::tr("Move left") : i18n::tr("Move up"), cols ? nullptr : keys::label("playlist.moveTrackUp"), false, up))
-        a.later([&a, sel] { stepPlaylistSelection(a, sel, -1); });
-      devMenuItem("trmenu moveup");
-      if (ImGui::MenuItem(cols ? i18n::tr("Move right") : i18n::tr("Move down"), cols ? nullptr : keys::label("playlist.moveTrackDown"), false, down))
-        a.later([&a, sel] { stepPlaylistSelection(a, sel, 1); });
-      devMenuItem("trmenu movedown");
-    }
-    ImGui::Separator();
-    {  // the colour palette in the menu itself, as the reference's
-      uint32_t col;
-      if (colorGrid(&col)) {
-        a.doc.editPlaylistTrack(track, "change track colour", [&](PlaylistTrack& x) { x.color = col; });
-        ImGui::CloseCurrentPopup();
-      }
-    }
-    (void)groupRow, (void)selectClips, (void)clipsRow, (void)deleteClips, (void)muteLock, (void)liveSettings, (void)modeRows, (void)moveRows,
-        (void)propertiesRow, (void)colourRow, (void)freezeRows, (void)deleteTrack;
-    return;
-  }
-  if (logicplug::active(a)) {
-    // R01-16: the Tracks layout groups the header menu as the reference's does (022): new tracks
-    // first, then rename and delete, the stack (group), colour and icon, the track's state, its
-    // regions and its place. No title row.
-    if (ImGui::MenuItem(i18n::tr("New tracks..."), keys::label("track.newTracks"), false, n < kMaxPlaylistTracks)) newtracks::open();
-    if (ImGui::MenuItem(i18n::tr("New track with the same settings"), keys::label("track.duplicate"), false, n < kMaxPlaylistTracks))
-      a.later([&a, track] { logicplug::newTrackSameSettings(a, track, false); });  // R02-14
-    if (ImGui::MenuItem(i18n::tr("New track with the same settings and content"), nullptr, false, n < kMaxPlaylistTracks))
-      a.later([&a, track] { logicplug::newTrackSameSettings(a, track, true); });
-    trackNotesRows(a, track, n < kMaxPlaylistTracks);  // K-351
-    newInstrument();
-    ImGui::Separator();
-    renameRow();
-    deleteTrack();
-    deleteClips();
-    ImGui::Separator();
-    groupRow();
-    ImGui::Separator();
-    colourRow();
-    propertiesRow();
-    ImGui::Separator();
-    muteLock();
-    freezeRows();
-    modeRows();
-    ImGui::Separator();
-    selectClips();
-    clipsRow();
-    ImGui::Separator();
-    moveRows();
-    return;
-  }
   menuTitle(playlistTrackName(s, static_cast<size_t>(track)).c_str());
   // K-77: create, properties, playback and mode, groups, the track's clips, arrange, removals last.
   insertAbove();
   cloneTrack();
   add8();
-  newInstrument();
   ImGui::Separator();
   // K-158: the most used rows of each section here, the rest in a submenu named after the section.
   renameRow();
@@ -1892,6 +1724,13 @@ void playlistTrackMenu(App& a, int track) {
   ImGui::Separator();
   muteLock();
   freezeRows();  // K-87: the linked channel or mixer track
+  {  // K-547 a2: the track (each selected track) to an audio clip of its own
+    const std::vector<int> sel = playlistTrackSelection(a, track);
+    const std::string lbl = sel.size() > 1 ? i18n::plural(static_cast<long>(sel.size()), "Render %d track to an audio clip", "Render %d tracks to audio clips") + "###rendertr"
+                                           : std::string(i18n::tr("Render to an audio clip")) + "###rendertr";
+    if (ImGui::MenuItem(lbl.c_str())) a.later([&a, sel] { renderui::renderPlaylistTracks(a, sel); });
+    ui::Hint("Each track's clips as one audio clip on a free track below it, from its first clip; all in one undo step");
+  }
   liveSettings();
   groupRow();
   modeRows();  // PL-08: track mode, input, arm, monitoring (a section of its own when set)
@@ -1905,137 +1744,10 @@ void playlistTrackMenu(App& a, int track) {
   deleteTrack();
 }
 
-namespace {
-// K-112b: the Tracks layout groups the region menu as its own does (ref 229, MAP.md 2.3): the
-// direct actions first, then one submenu per kind of edit, Delete last. The same items as the
-// menu below. An item that edits the song closes its submenu and returns at once.
-void clipContextMenuTracks(App& a, ObjectId clip, const std::function<void()>& beforeDelete) {
-  const Song& s = a.doc.song();
-  const Clip* c = s.clip(clip);
-  if (!c) return;
-  std::set<ObjectId> sel = a.playlist.selected;
-  if (!sel.count(clip)) sel = {clip};
-  // (The arrangement's rows above this menu lead it with Mute and Loop, as the reference's does.)
-  if (c->kind != ClipKind::Pattern) {  // audio and automation regions: edit, then delete
-    if (c->kind == ClipKind::Audio)
-      if (const Channel* ch = s.channel(c->source); ch && ImGui::MenuItem(i18n::tr("Edit audio"), nullptr, false, !ch->plugin.data.empty())) {
-        a.settings.set("ui.loupePinned", true);  // the audio editor in the lower pane
-        layoutui::setRegionVisible(a, "logic.lower", true);
-        a.showPiano = a.showRack = a.showMixer = false;  // in place of the piano roll the pane opens with
-        packs::openAudioEditor(a, ch->plugin.data, ch->id, clip);
-      }
-    if (c->kind == ClipKind::Automation && ImGui::MenuItem(i18n::tr("Edit automation"))) openAutomationEditor(a, c->source, c->id);
-    ImGui::Separator();
-    if (ImGui::MenuItem(i18n::tr("Delete"), keys::label("playlist.delete"))) {
-      ops::removeClips(a.doc, sel);
-      a.playlist.selected.clear();
-    }
-    return;
-  }
-  const Pattern* p = s.pattern(c->pattern);
-  if (!p) return;
-  ImGui::Separator();
-  if (ImGui::MenuItem(regionWord("Edit pattern"))) {
-    a.selectPattern(p->id);
-    a.showPiano = true;
-    a.focusWindow = "Piano roll";
-  }
-  ImGui::Separator();
-  bool done = false;
-  if (ImGui::BeginMenu(i18n::tr("Edit"))) {
-    if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::label("playlist.duplicate"))) {
-      auto ids = ops::duplicateClips(a.doc, sel);
-      a.playlist.selected = std::set<ObjectId>(ids.begin(), ids.end());
-      done = true;
-    }
-    if (!done && ImGui::MenuItem(i18n::tr("Make unique"))) {
-      ObjectId np = ops::makeClipUnique(a.doc, clip);
-      if (np) a.selectPattern(np);
-      done = true;
-    }
-    ImGui::EndMenu();
-  }
-  if (done) return;
-  if (ImGui::BeginMenu(i18n::tr("Select"))) {
-    if (ImGui::MenuItem(i18n::tr("Select all clips of this pattern"))) a.playlist.selected = ops::clipsOfSameSource(s, clip);
-    ImGui::EndMenu();
-  }
-  const uint64_t rev0 = a.doc.revision();
-  if (ImGui::BeginMenu(i18n::tr("Name and colour"))) {
-    if (ImGui::BeginMenu(i18n::tr("Rename pattern..."))) {
-      ObjectId pid = p->id;
-      renameField(p->name, [&a, pid](const std::string& n) { a.doc.renamePattern(pid, n); });
-      ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu(i18n::tr("Pattern colour"))) {
-      uint32_t col;
-      if (colorGrid(&col)) ops::setPatternColor(a.doc, p->id, col);
-      ImGui::EndMenu();
-    }
-    ImGui::EndMenu();
-  }
-  if (a.doc.revision() != rev0) return;  // a rename or colour replaced the song
-  ImGui::Separator();
-  const Tick patLen = s.patternContentLength(*p), len = s.clipLength(*c);
-  if (ImGui::BeginMenu(i18n::tr("Trim"))) {
-    if (ImGui::MenuItem(i18n::tr("Fit length to pattern"), nullptr, false, c->length != 0)) {
-      a.doc.setClipLength(clip, 0);
-      done = true;
-    }
-    ImGui::EndMenu();
-  }
-  if (done) return;
-  if (ImGui::BeginMenu(i18n::tr("Split"))) {
-    const uint64_t rev = a.doc.revision();
-    const Tick pos = static_cast<Tick>(a.engine.position());
-    if (ImGui::MenuItem(i18n::tr("Split at pattern repeats"), nullptr, false, patLen > 0 && (len > patLen || clipRepeats(s, *c)))) {
-      ops::chopClip(a.doc, clip, patLen);
-    } else if (ImGui::MenuItem(i18n::tr("Slice at the song position"), nullptr, false, pos > c->start && pos < c->start + len)) {
-      ops::sliceClip(a.doc, clip, pos);
-    } else if (ImGui::MenuItem(i18n::tr("Split by channel"))) {
-      auto ids = ops::splitClipByChannel(a.doc, clip);
-      a.notify(ids.empty() ? std::string("Nothing to split") : "Split into " + std::to_string(ids.size()) + " clips");
-    } else {
-      ImGui::Separator();
-      chopui::clipMenu(a, clip);  // slice at the grid / into parts / at note starts, stutter presets
-    }
-    done = a.doc.revision() != rev || !a.doc.song().clip(clip);
-    ImGui::EndMenu();
-  }
-  if (done) return;
-  if (ImGui::BeginMenu(i18n::tr("Join"))) {
-    if (ImGui::MenuItem(i18n::tr("Merge selected clips"), keys::label("playlist.merge"), false, sel.size() >= 2)) {
-      ObjectId nc = ops::mergeClips(a.doc, sel);
-      if (nc) a.playlist.selected = {nc};
-      done = true;
-    }
-    ImGui::EndMenu();
-  }
-  if (done) return;
-  if (ImGui::BeginMenu(i18n::tr("Render"))) {  // K-250 / K-251: the region (each selected region) to audio or a file
-    done = cliprenderui::menuItems(a, clip);
-    if (!done && c->kind == ClipKind::Pattern) {
-      ImGui::Separator();
-      done = renderui::clipMenu(a, clip);  // K-254: to a slicer, a one-shot, Loupe...
-    }
-    ImGui::EndMenu();
-  }
-  if (done) return;
-  if (beforeDelete) beforeDelete();  // K-456: the clip's Stage rows (they start with their own separator)
-  ImGui::Separator();
-  if (ImGui::MenuItem(i18n::tr("Delete"), keys::label("playlist.delete"))) {
-    ops::removeClips(a.doc, sel);
-    a.playlist.selected.clear();
-  }
-  collabchat::sendToChatMenuItem(a, makeClipAttachment(a.doc.song(), clip));
-}
-}  // namespace
-
 void clipContextMenu(App& a, ObjectId clip) { clipContextMenu(a, clip, {}); }
 
 bool gClipMenuFromSlot = false;
 void clipContextMenu(App& a, ObjectId clip, const std::function<bool()>& clipRows, const std::function<void()>& beforeDelete) {
-  if (logicplug::active(a)) return clipContextMenuTracks(a, clip, beforeDelete);
   const Song& s = a.doc.song();
   const Clip* c = s.clip(clip);
   if (!c) return;
@@ -2057,7 +1769,7 @@ void clipContextMenu(App& a, ObjectId clip, const std::function<bool()>& clipRow
   const auto duplicate = [&]() -> bool {
     if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::shownText("Ctrl+B"))) {
       auto ids = ops::duplicateClips(a.doc, sel);
-      a.playlist.selected = std::set<ObjectId>(ids.begin(), ids.end());
+      if (!ids.empty()) a.playlist.selected = std::set<ObjectId>(ids.begin(), ids.end());
       return true;
     }
     return false;
@@ -2098,7 +1810,7 @@ void clipContextMenu(App& a, ObjectId clip, const std::function<bool()>& clipRow
   const auto splitChannels = [&]() -> bool {
     if (ImGui::MenuItem(i18n::tr("Split by channel"))) {
       auto ids = ops::splitClipByChannel(a.doc, clip);
-      a.notify(ids.empty() ? std::string("Nothing to split") : "Split into " + std::to_string(ids.size()) + " clips");
+      a.notify(ids.empty() ? std::string("Nothing to split") : i18n::plural(static_cast<long>(ids.size()), "Split into %d clip", "Split into %d clips"));
       return true;
     }
     return false;
@@ -2141,7 +1853,6 @@ void clipContextMenu(App& a, ObjectId clip, const std::function<bool()>& clipRow
   const auto deleteClips = [&]() -> bool {
     if (ImGui::MenuItem(i18n::tr("Delete"), "Del")) {
       a.doc.beginGroup("delete clips");
-      logicplug::keepTrackSounds(a, std::set<ObjectId>(sel.begin(), sel.end()));  // R08-07
       ops::removeClips(a.doc, sel);
       a.doc.endGroup();
       a.playlist.selected.clear();
@@ -2149,72 +1860,6 @@ void clipContextMenu(App& a, ObjectId clip, const std::function<bool()>& clipRow
     }
     return false;
   };
-  if (livelook::active(a)) {
-    // K-112 (Live): the object menu skeleton. N46-08: one Cut, Copy, Paste, Duplicate, Delete block
-    // with the Clips keys (a grid slot's menu has its own, so none here), then Rename and the colour,
-    // the clip's own rows (from the caller: mute, loop, launch), crop (fit), cut up. Studio's pattern
-    // rows (edit, make unique, select the same) are not the reference's. No title row.
-    const uint64_t rev = a.doc.revision();
-    if (!gClipMenuFromSlot) {
-      if (ImGui::MenuItem(i18n::tr("Cut"))) {
-        a.playlist.selected = sel;
-        editCut(a);
-        return;
-      }
-      if (ImGui::MenuItem(i18n::tr("Copy"), keys::label("playlist.copy"))) {
-        a.playlist.selected = sel;
-        editCopy(a);
-      }
-      if (ImGui::MenuItem(i18n::tr("Paste"), keys::label("playlist.paste"), false, canPaste(a))) {
-        editPaste(a);
-        return;
-      }
-      if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::label("playlist.duplicate"))) {
-        auto ids = ops::duplicateClips(a.doc, sel);
-        a.playlist.selected = std::set<ObjectId>(ids.begin(), ids.end());
-        return;
-      }
-      if (ImGui::MenuItem(i18n::tr("Delete"), keys::label("playlist.delete"))) {
-        ops::removeClips(a.doc, sel);
-        a.playlist.selected.clear();
-        return;
-      }
-      ImGui::Separator();
-    }
-    // N47-12: Rename is a command (the clip band's Name field takes the typing, as the reference renames
-    // in place), not a submenu; then the colour, the clip's own rows, Crop, Consolidate, Split.
-    if (ImGui::MenuItem(i18n::tr("Rename"), keys::label("edit.rename"))) {
-      a.playlist.selected = {clip};
-      livelook::renameClip(a, clip);
-      return;
-    }
-    if (ImGui::BeginMenu(i18n::tr("Colour"))) {
-      uint32_t col;
-      if (colorGrid(&col)) ops::setPatternColor(a.doc, p->id, col);
-      ImGui::EndMenu();
-    }
-    if (clipRows && (clipRows() || a.doc.revision() != rev || !a.doc.song().clip(clip))) return;
-    ImGui::Separator();
-    if (ImGui::MenuItem(i18n::tr("Crop clip"), nullptr, false, c->length != 0 && c->length != patLen)) {
-      a.doc.setClipLength(clip, 0);  // the clip as long as its notes' loop
-      return;
-    }
-    if (ImGui::MenuItem(i18n::tr("Consolidate"), keys::label("playlist.merge"), false, sel.size() >= 2)) {
-      if (const ObjectId nc = ops::mergeClips(a.doc, sel)) a.playlist.selected = {nc};
-      return;
-    }
-    {
-      const Tick pos = static_cast<Tick>(a.engine.position());
-      if (ImGui::MenuItem(i18n::tr("Split"), keys::label("playlist.splitAtSongPos"), false, pos > c->start && pos < c->start + len)) {
-        ops::sliceClip(a.doc, clip, pos);
-        return;
-      }
-    }
-    ImGui::Separator();
-    if (!cliprenderui::menuItems(a, clip)) renderui::clipMenu(a, clip);  // K-250 / K-251, K-254
-    collabchat::sendToChatMenuItem(a, makeClipAttachment(a.doc.song(), clip));
-    return;
-  }
   menuTitle(p->name.c_str());
   // K-77: open, edit, cut up, the pattern's properties, select, delete. K-456: the clip's own rows
   // (the arrangement's: the pattern's automation, mute, loop, playback) right after Edit pattern;
@@ -2225,9 +1870,13 @@ void clipContextMenu(App& a, ObjectId clip, const std::function<bool()>& clipRow
     if (clipRows() || a.doc.revision() != rev || !a.doc.song().clip(clip)) return;
   }
   ImGui::Separator();
-  if (duplicate() || makeUnique() || fitLength()) return;
+  {
+    const cliplockui::Rows lock(a, clip);  // K-581
+    if (duplicate() || makeUnique() || fitLength()) return;
+  }
   ImGui::Separator();
   {
+    const cliplockui::Rows lock(a, clip);  // K-581
     bool done = false;
     if (ImGui::BeginMenu(i18n::tr("Split and merge"))) {
       done = splitRepeats() || sliceHere() || splitChannels() || mergeSel();
@@ -2242,7 +1891,10 @@ void clipContextMenu(App& a, ObjectId clip, const std::function<bool()>& clipRow
   if (renamePattern() || patternColour() || selectSame()) return;
   if (beforeDelete) beforeDelete();  // (it starts with its own separator)
   ImGui::Separator();
-  deleteClips();
+  {
+    const cliplockui::Rows lock(a, clip);  // K-581
+    deleteClips();
+  }
   collabchat::sendToChatMenuItem(a, makeClipAttachment(a.doc.song(), clip));
 }
 
@@ -2254,9 +1906,8 @@ void playlistOptionsMenu(App& a, int part) {
   a.editFocus = App::EditFocus::Playlist;
   bool any = !a.playlist.selected.empty();
   const bool all = part == 0;
-  const bool lg = part != 0 && logicplug::active(a);  // K-112b: the Tracks layout's grouping
   // K-112b: clip processing (audio pitch, reverse, fades, automation merge, make unique): in the
-  // Edit menu, or first in Functions in the Tracks layout, as its tracks area menus have it.
+  // Edit menu.
   const auto processing = [&](bool sepFirst) {
     {  // J-28: audio and automation clip items (operations from J-27)
       bool audioSel = false, autoSel = false;
@@ -2288,21 +1939,19 @@ void playlistOptionsMenu(App& a, int part) {
     }
     if (ImGui::MenuItem(regionWord("Make selected clips unique"), nullptr, false, any)) {
       a.doc.beginGroup("make clips unique");
-      for (ObjectId id : a.playlist.selected) ops::makeClipUnique(a.doc, id);
+      std::set<ObjectId> sel = a.playlist.selected;
+      if (cliplock::pick(a.doc, sel))
+        for (ObjectId id : sel) ops::makeClipUnique(a.doc, id);
       a.doc.endGroup();
     }
   };
-  // R01-16: join, split and chop: in Edit, or in Functions in the Tracks layout.
+  // R01-16: join, split and chop: in Edit.
   const auto regionFunctions = [&]() {
     if (ImGui::MenuItem(regionWord("Merge selected clips"), keys::label("playlist.merge"), false, a.playlist.selected.size() >= 2)) {
-      if (lg) {
-        tracksJoin(a);  // checkpoint 47: the Join tool's rules
-      } else {
-        ObjectId nc = ops::mergeClips(a.doc, a.playlist.selected);
-        if (nc) a.playlist.selected = {nc};
-      }
+      ObjectId nc = ops::mergeClips(a.doc, a.playlist.selected);
+      if (nc) a.playlist.selected = {nc};
     }
-    if (!lg && ImGui::MenuItem(regionWord("Mute / unmute selected clips"), keys::label("playlist.mute"), false, any)) ops::muteClips(a.doc, a.playlist.selected, 2);
+    if (ImGui::MenuItem(regionWord("Mute / unmute selected clips"), keys::label("playlist.mute"), false, any)) ops::muteClips(a.doc, a.playlist.selected, 2);
     if (ImGui::BeginMenu(regionWord("Chop selected clips"), any)) {
       const Tick bar = s.barTicks(), beat = s.beatTicks();
       if (ImGui::MenuItem(i18n::tr("Every bar"))) chopui::sliceSelectedAtGrid(a, bar);
@@ -2315,31 +1964,28 @@ void playlistOptionsMenu(App& a, int part) {
       chopui::open(a);
     if (ImGui::MenuItem(regionWord("Slice at the song position"), nullptr, false, true)) {  // J-28: every clip kind, audio included
       const Tick at = static_cast<Tick>(a.engine.position());
-      const auto ids = pltools::clipsAcross(s, at, 0, static_cast<int>(s.tracks.size()) - 1);
+      auto ids = pltools::clipsAcross(s, at, 0, static_cast<int>(s.tracks.size()) - 1);
+      std::set<ObjectId> open(ids.begin(), ids.end());
+      if (!cliplock::pick(a.doc, open)) open.clear();
+      ids.assign(open.begin(), open.end());
       if (!ids.empty()) a.doc.editSong("slice clips", [&](Song& x) { pltools::sliceClips(x, ids, at, a.playlist.zeroCross); });
     }
   };
   if (part == 1 || (all && ImGui::BeginMenu(i18n::tr("Edit")))) {
-    if (lg) {  // K-112b: the pane's Edit starts as the main Edit does
-      if (ImGui::MenuItem(i18n::tr("Undo"), keys::label("edit.undo"), false, a.doc.history().canUndo())) a.later([&a] { a.doc.undo(); });
-      if (ImGui::MenuItem(i18n::tr("Redo"), keys::label("edit.redo"), false, a.doc.history().canRedo())) a.later([&a] { a.doc.redo(); });
-      ImGui::Separator();
-    }
-    if (ImGui::MenuItem(i18n::tr("Cut"), lg ? keys::label("playlist.cut") : keys::shownText("Ctrl+X"), false, any)) editCut(a);
-    if (ImGui::MenuItem(i18n::tr("Copy"), lg ? keys::label("playlist.copy") : keys::shownText("Ctrl+C"), false, any)) editCopy(a);
-    if (ImGui::MenuItem(i18n::tr("Paste"), lg ? keys::label("playlist.paste") : keys::shownText("Ctrl+V"), false, canPaste(a))) editPaste(a);
-    if (ImGui::MenuItem(i18n::tr("Duplicate"), lg ? keys::label("playlist.duplicate") : keys::shownText("Ctrl+B"), false, any)) editDuplicate(a);
-    if (ImGui::MenuItem(i18n::tr("Delete"), lg ? keys::label("playlist.delete") : "Del", false, any)) editDelete(a);
+    if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), keys::shownText("Ctrl+X"), false, any)) editCut(a);
+    if (ImGui::MenuItem(i18n::tr("Copy"), keys::shownText("Ctrl+C"), false, any)) editCopy(a);
+    if (ImGui::MenuItem(i18n::tr("Paste"), keys::shownText("Ctrl+V"), false, canPaste(a))) editPaste(a);
+    if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::shownText("Ctrl+B"), false, any)) editDuplicate(a);
+    if (ImGui::MenuItem(i18n::tr("Delete"), "Del", false, any)) editDelete(a);
     ImGui::Separator();
-    if (!lg) regionFunctions();
-    if (lg && ImGui::MenuItem(regionWord("Mute / unmute selected clips"), keys::label("playlist.mute"), false, any)) ops::muteClips(a.doc, a.playlist.selected, 2);
-    if (!lg) processing(true);
+    regionFunctions();
+    processing(true);
     if (all) ImGui::EndMenu();
   }
   if (part == 1) ImGui::Separator();
   if ((all || part == 1) && ImGui::BeginMenu(i18n::tr("Select"))) {
-    if (ImGui::MenuItem(i18n::tr("Select all"), lg ? keys::label("playlist.selectAll") : keys::shownText("Ctrl+A"))) editSelectAll(a);
-    if (ImGui::MenuItem(i18n::tr("Deselect"), lg ? keys::label("playlist.deselect") : keys::shownText("Ctrl+D"))) editDeselect(a);
+    if (ImGui::MenuItem(i18n::tr("Select all"), keys::shownText("Ctrl+A"))) editSelectAll(a);
+    if (ImGui::MenuItem(i18n::tr("Deselect"), keys::shownText("Ctrl+D"))) editDeselect(a);
     if (ImGui::MenuItem(regionWord("Clips with the same source as the selection"), nullptr, false, any)) {
       std::set<ObjectId> out;
       for (ObjectId id : a.playlist.selected)
@@ -2382,12 +2028,6 @@ void playlistOptionsMenu(App& a, int part) {
     ImGui::EndMenu();
   }
   if (all || part == 2) {
-  if (lg) {
-    regionFunctions();
-    ImGui::Separator();
-    processing(false);
-    ImGui::Separator();
-  }
   if (ImGui::BeginMenu(i18n::tr("Time selection"))) {
     chopui::timeSelectionItems(a);  // PL-13: duplicate, insert / delete space, consolidate, chop it, stutter
     ImGui::EndMenu();
@@ -2430,7 +2070,7 @@ void playlistOptionsMenu(App& a, int part) {
     if (!s.markers.empty()) ImGui::SeparatorText(i18n::tr("Markers"));
     for (size_t i = 0; i < s.markers.size(); ++i) {
       const Marker& mk = s.markers[i];
-      std::string l = (mk.name.empty() ? std::string("(unnamed)") : mk.name) + "##mk" + std::to_string(i);
+      std::string l = (mk.name.empty() ? std::string(i18n::tr("(unnamed)")) : mk.name) + "##mk" + std::to_string(i);
       if (ImGui::BeginMenu(l.c_str())) {
         markerMenu(a, static_cast<int>(i));  // J-11: rename, time signature, action, loop, move, delete
         ImGui::EndMenu();
@@ -2443,11 +2083,23 @@ void playlistOptionsMenu(App& a, int part) {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu(i18n::tr("Live area"))) {
+    // K-489: while the clip grid is hidden (a grid only, or Smooth and the Tracker), the Playlist starts after it:
+    // these would turn song clips into grid clips or grid clips into song clips, so they wait.
+    const bool hidden = livelook::gridHidden(a);
     const Tick pos = static_cast<Tick>(a.engine.position());
-    if (ImGui::MenuItem(i18n::tr("End it at the time selection end"), nullptr, false, a.playlist.selEnd > a.playlist.selStart))
+    if (ImGui::MenuItem(i18n::tr("End it at the time selection end"), nullptr, false, !hidden && a.playlist.selEnd > a.playlist.selStart))
       setLiveArea(a, a.playlist.selEnd);
-    if (ImGui::MenuItem(i18n::tr("End it at the song position"), nullptr, false, pos > 0)) setLiveArea(a, pos);
-    if (ImGui::MenuItem(i18n::tr("Remove the live area"), nullptr, false, s.live.areaEnd > 0)) setLiveArea(a, 0);
+    if (ImGui::MenuItem(i18n::tr("End it at the song position"), nullptr, false, !hidden && pos > 0)) setLiveArea(a, pos);
+    if (ImGui::MenuItem(i18n::tr("Remove the live area"), nullptr, false, !hidden && s.live.areaEnd > 0)) setLiveArea(a, 0);
+    ui::Hint("Ends the live area: its clips stay in the playlist as song clips");
+    if (layoutui::active() == layout::Preset::Studio && s.live.areaEnd > 0) {
+      bool shown = !s.live.gridOnly;
+      if (ImGui::MenuItem(i18n::tr("Show it in the playlist"), nullptr, &shown))
+        a.doc.editSong(shown ? "show the live area" : "hide the live area", [shown](Song& x) { x.live.gridOnly = !shown; });
+      ui::Hint("Off: the clip grid stays in the Pads only and the playlist starts after it");
+    }
+    if (ImGui::MenuItem(i18n::tr("Remove the clip grid"), nullptr, false, s.live.areaEnd > 0)) perform::removeClipGrid(a.doc);
+    ui::Hint("Deletes the clip grid's clips and moves the song back to the start, as it was before the grid. One undo step");
     ImGui::Separator();
     ImGui::MenuItem(i18n::tr("Pads window"), nullptr, &a.showLivePads);
     ImGui::EndMenu();
@@ -2455,7 +2107,7 @@ void playlistOptionsMenu(App& a, int part) {
   }
   if (all || part == 3) {
   if (all) ImGui::Separator();
-  // K-112b: tool, snap and zoom; last in the Tracks layout's View (its toolbar has them too).
+  // K-112b: tool, snap and zoom.
   const auto toolSnapZoom = [&]() {
   if (ImGui::BeginMenu(i18n::tr("Tool"))) {
     struct T { const char* name; const char* cmd; Tool tool; };
@@ -2485,51 +2137,20 @@ void playlistOptionsMenu(App& a, int part) {
     if (ImGui::MenuItem(i18n::tr("Zoom on selection"), keys::label("playlist.zoomSelection"), false, any || a.playlist.selEnd > a.playlist.selStart)) a.playlist.zoomSelRequest = true;
     if (ImGui::MenuItem(i18n::tr("Whole song"), "Home")) a.playlist.fitRequest = true;
     ImGui::Separator();  // K-24: the vertical zoom (Alt+wheel, the vertical scroller's ends) back to the default height
-    if (ImGui::MenuItem(i18n::tr("Default track height"), nullptr, false, std::fabs(a.playlist.trackHeight - playlistDefaultTrackHeight(logicplug::active(a))) >= 0.5f)) {
-      a.playlist.trackHeight = playlistDefaultTrackHeight(logicplug::active(a));  // K-112b: the layout's own default, followed again
+    if (ImGui::MenuItem(i18n::tr("Default track height"), nullptr, false, std::fabs(a.playlist.trackHeight - playlistDefaultTrackHeight(false)) >= 0.5f)) {
+      a.playlist.trackHeight = playlistDefaultTrackHeight(false);  // K-112b: the layout's own default, followed again
       a.settings.set("ui.playlistTrackHeightSet", false);
       a.settings.set("ui.playlistTrackHeight", 46.0);  // the shared value back to its default too
     }
     ImGui::EndMenu();
   }
   };
-  if (!lg) toolSnapZoom();
-  if (part == 3 && !lg) ImGui::Separator();
-  if (lg && (part == 3 || ImGui::BeginMenu(i18n::tr("View")))) {
-    // R05-10: the tracks area's own View menu, as the reference's (235): track zoom first, then what
-    // the tracks show, then what the regions show; the tools, snap and zoom follow.
-    if (ImGui::MenuItem(i18n::tr("Reset track heights"), nullptr, false, std::fabs(a.playlist.trackHeight - playlistDefaultTrackHeight(true)) >= 0.5f)) {
-      a.playlist.trackHeight = playlistDefaultTrackHeight(true);
-      a.settings.set("ui.playlistTrackHeightSet", false);
-    }
-    if (ImGui::BeginMenu(i18n::tr("Track height"))) {
-      for (int pct : {50, 75, 100, 150, 200}) {
-        const std::string l = std::to_string(pct) + "%";
-        const float h = playlistDefaultTrackHeight(true) * pct / 100.0f;
-        if (ImGui::MenuItem(l.c_str(), nullptr, std::fabs(a.playlist.trackHeight - h) < 0.5f)) a.playlist.trackHeight = std::clamp(h, 24.0f, 120.0f);
-      }
-      ImGui::EndMenu();
-    }
-    ImGui::Separator();
-    ImGui::TextDisabled("%s", i18n::tr("Tracks"));
-    {
-      const bool g = a.settings.getBool("ui.logicGlobalTracks");
-      if (ImGui::MenuItem(i18n::tr("Global tracks"), keys::label("view.globalTracks"), g)) a.settings.set("ui.logicGlobalTracks", !g);
-    }
-    if (ImGui::MenuItem(i18n::tr("Show automation"), keys::label("view.automation"), automationLanesShown(a))) toggleAutomationLanes();
-    autoScrollItem(a, false);  // the reference's Scroll in Play
-    ImGui::Separator();
-    ImGui::TextDisabled("%s", i18n::tr("Regions"));
-    if (ImGui::MenuItem(i18n::tr("Notes and automation"), nullptr, a.playlist.patternPreview == 0)) a.playlist.patternPreview = 0;
-    if (ImGui::MenuItem(i18n::tr("Notes only"), nullptr, a.playlist.patternPreview == 1)) a.playlist.patternPreview = 1;
-    if (ImGui::MenuItem(i18n::tr("Fade and volume handles on audio regions"), keys::label("playlist.fades"), &a.playlist.showFades)) {}
-    ImGui::Separator();
-    toolSnapZoom();
-    if (all) ImGui::EndMenu();
-  } else if (!lg && (part == 3 || ImGui::BeginMenu(i18n::tr("View")))) {  // K-77: no separator above its first item
+  toolSnapZoom();
+  if (part == 3) ImGui::Separator();
+  if (part == 3 || ImGui::BeginMenu(i18n::tr("View"))) {  // K-77: no separator above its first item
     for (int pct : {50, 75, 100, 150, 200}) {
-      std::string l = "Track height " + std::to_string(pct) + "%";
-      float h = playlistDefaultTrackHeight(logicplug::active(a)) * pct / 100.0f;
+      const std::string l = keycaps::fill(i18n::N_("Track height %s"), {std::to_string(pct) + "%"});
+      float h = playlistDefaultTrackHeight(false) * pct / 100.0f;
       if (ImGui::MenuItem(l.c_str(), nullptr, std::fabs(a.playlist.trackHeight - h) < 0.5f)) a.playlist.trackHeight = std::clamp(h, 24.0f, 120.0f);
     }
     // J-28: picker panel and audio clip editing aids (also in the header corner).
@@ -2553,22 +2174,17 @@ void playlistOptionsMenu(App& a, int part) {
     }
     ImGui::Separator();
     autoScrollItem(a, false);  // K-4
-    if (lg) {
-      ImGui::Separator();
-      toolSnapZoom();
-    }
     if (all) ImGui::EndMenu();
   }
   }
   if (!all && part != 2) return;
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Add 8 tracks"), nullptr, false, static_cast<int>(s.tracks.size()) + 8 <= kMaxPlaylistTracks)) {
-    if (livelook::active(a)) trackmodes::addUsedTrack(a.doc, 8);  // K-112c: shown at once in both Clips views
-    else a.doc.setPlaylistTrackCount(static_cast<int>(s.tracks.size()) + 8);
+    a.doc.setPlaylistTrackCount(static_cast<int>(s.tracks.size()) + 8);
   }
   if (ImGui::MenuItem(i18n::tr("Collapse all grouped tracks"))) ops::setAllGroupsFolded(a.doc, true);   // J-28 (operation: J-27)
   if (ImGui::MenuItem(i18n::tr("Expand all grouped tracks"))) ops::setAllGroupsFolded(a.doc, false);
-  if (!lg && ImGui::BeginMenu(i18n::tr("Sort patterns"))) {  // R01-16: the Tracks layout has no pattern list to sort
+  if (ImGui::BeginMenu(i18n::tr("Sort patterns"))) {
     if (ImGui::MenuItem(i18n::tr("By name"))) ops::sortPatterns(a.doc, ops::PatternSort::Name);
     if (ImGui::MenuItem(i18n::tr("By colour"))) ops::sortPatterns(a.doc, ops::PatternSort::Color);
     ImGui::EndMenu();
@@ -2583,9 +2199,9 @@ void playlistOptionsMenu(App& a, int part) {
       }
     });
   }
-  if (ImGui::MenuItem(lg ? i18n::tr("Delete unused MIDI data") : i18n::tr("Delete unused patterns"))) {
+  if (ImGui::MenuItem(i18n::tr("Delete unused patterns"))) {
     int n = ops::deleteUnusedPatterns(a.doc);
-    a.notify(n ? "Deleted " + std::to_string(n) + " unused pattern(s)" : std::string("No unused patterns"));
+    a.notify(n ? i18n::plural(static_cast<long>(n), "Deleted %d unused pattern", "Deleted %d unused patterns") : std::string("No unused patterns"));
   }
 }
 
@@ -2605,7 +2221,7 @@ void markerAddItems(App& a) {
   if (ImGui::BeginMenu(i18n::tr("Add a marker every"))) {
     const Tick bar = s.barTicks(), end = std::max(s.lengthTicks(), bar * 16);
     for (int b : {1, 2, 4, 8, 16}) {
-      if (!ImGui::MenuItem((std::to_string(b) + " " + (b == 1 ? i18n::tr("bar") : i18n::tr("bars"))).c_str())) continue;
+      if (!ImGui::MenuItem(i18n::plural(b, "%d bar", "%d bars").c_str())) continue;
       const MeterMap mm(s);
       if (mm.constant()) {
         ops::addMarkersEvery(a.doc, 0, end, bar * b);
@@ -2656,6 +2272,7 @@ void rulerMenu(App& a, Tick pos) {
   }
   if (a.playlist.selEnd > a.playlist.selStart && pos >= a.playlist.selStart && pos < a.playlist.selEnd) {
     stageui::playlistRangeItems(a, a.playlist.selStart, a.playlist.selEnd);  // the time selection's tracks on the Stage
+    locui::selectionMenuItem(a);  // K-358 R1: a range location from the selection
   }
 }
 
@@ -2717,6 +2334,7 @@ void markerMenu(App& a, int index) {
     const Tick pos = static_cast<Tick>(a.engine.position());
     ops::editMarker(a.doc, index, "move marker", [pos](Marker& k) { k.pos = pos; });
   }
+  locui::markerMenuItems(a, index);  // K-358 R1: its location number and range
   stageui::playlistMarkerItems(a, index);  // its area's tracks on the Stage (StagePickUi.cpp)
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Delete"))) ops::removeMarker(a.doc, index);
@@ -2764,17 +2382,18 @@ void pianoRollMenu(App& a, int part) {
                  [&a](const std::string& p) { exportui::importMidiAtCursor(a, p); });
     if (ImGui::MenuItem(i18n::tr("Import MIDI file as new channels..."), nullptr, false, true))
       fileDialog(a, "Import MIDI file", false, {".mid", ".midi", ".rmi"}, "", [&a](const std::string& p) { exportui::importMidiFile(a, p); });
-    // clips-audit (F2): Clips' notes editor edits a clip (its pattern underneath)
-    if (ImGui::MenuItem(livelook::active(a) ? i18n::tr("Export the clip as MIDI...") : i18n::tr("Export pattern as MIDI..."), nullptr, false, ok))
+    if (ImGui::MenuItem(i18n::tr("Export pattern as MIDI..."), nullptr, false, ok))
       exportui::exportMidiDialog(a, 1);
     ImGui::EndMenu();
   }
   if (in(1) && open("Edit")) {
-    if (ImGui::MenuItem(i18n::tr("Cut"), keys::shownText("Ctrl+X"), false, ok)) editCut(a);
+    if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), keys::shownText("Ctrl+X"), false, ok)) editCut(a);
     if (ImGui::MenuItem(i18n::tr("Copy"), keys::shownText("Ctrl+C"), false, ok)) editCopy(a);
     if (ImGui::MenuItem(i18n::tr("Paste"), keys::shownText("Ctrl+V"), false, ok && canPaste(a))) editPaste(a);
-    if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::shownText("Ctrl+B"), false, ok)) editDuplicate(a);
+    if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::label("piano.duplicate"), false, ok)) editDuplicate(a);  // K-532 (a)
     if (ImGui::MenuItem(i18n::tr("Delete"), "Del", false, ok && any)) editDelete(a);
+    ImGui::Separator();
+    fitui::pianoMenuItem(a);  // K-477 H3
     ImGui::Separator();
     sendNotesItems(a, true);
     sendNotesItems(a, false);
@@ -2812,12 +2431,11 @@ void pianoRollMenu(App& a, int part) {
     scriptsMenuItems(a);
     ImGui::EndMenu();
   }
-  const bool clipsWords = livelook::active(a);  // clips-audit (F2): a clip there, not a pattern
-  if (in(2) && ImGui::MenuItem(clipsWords ? i18n::tr("Double the clip") : i18n::tr("Double pattern"), nullptr, false,
+  if (in(2) && ImGui::MenuItem(i18n::tr("Double pattern"), nullptr, false,
                                a.doc.song().pattern(a.curPattern) != nullptr)) {  // K-424
     if (ops::doublePattern(a.doc, a.curPattern)) {
       if (const Pattern* np = a.doc.song().pattern(a.curPattern))
-        a.notify((clipsWords ? "Clip doubled to " : "Pattern doubled to ") + std::to_string(np->bars) + " bars");
+        a.notify(i18n::plural(np->bars, "Pattern doubled to %d bar", "Pattern doubled to %d bars"));
     }
   }
   if (part == 0) ImGui::Separator();
@@ -2839,6 +2457,10 @@ void pianoRollMenu(App& a, int part) {
   }
   if (in(2) && ImGui::BeginMenu(i18n::tr("Stamp"))) {
     if (ImGui::MenuItem(i18n::tr("Single notes"), nullptr, a.piano.stampChord < 0 && a.piano.stampAuto == 0)) a.piano.stampChord = -1, a.piano.stampAuto = 0;
+    // K-477 H2: the chord lane's chord at the clicked time, voiced up from the clicked key
+    if (ImGui::MenuItem(i18n::tr("Chord of the lane"), nullptr, a.piano.stampAuto == 3, !a.doc.song().harmony.chords.empty()))
+      a.piano.stampAuto = 3, a.piano.stampChord = -1;
+    ui::Hint("Draw places the song's chord sounding at the clicked time, its bass on the clicked key");
     // J-27: chords from the highlighted scale (the clicked note is the bottom or the top one).
     if (ImGui::MenuItem(i18n::tr("Scale chord, clicked note at the bottom"), nullptr, a.piano.stampAuto == 1, a.piano.scale > 0))
       a.piano.stampAuto = 1, a.piano.stampChord = -1;
@@ -2849,23 +2471,18 @@ void pianoRollMenu(App& a, int part) {
     ImGui::Separator();
     const auto& ch = tools::chords();
     for (size_t i = 0; i < ch.size(); ++i)
-      if (ImGui::MenuItem(ch[i].name, nullptr, a.piano.stampChord == static_cast<int>(i))) a.piano.stampChord = static_cast<int>(i), a.piano.stampAuto = 0;
+      if (ImGui::MenuItem(i18n::tr(ch[i].name), nullptr, a.piano.stampChord == static_cast<int>(i))) a.piano.stampChord = static_cast<int>(i), a.piano.stampAuto = 0;
     ImGui::Separator();
-    static const char* const inv[] = {"Root position", "1st inversion", "2nd inversion", "3rd inversion"};
+    static const char* const inv[] = {"Root position", i18n::N_("1st inversion"), i18n::N_("2nd inversion"), i18n::N_("3rd inversion")};
     for (int k = 0; k < 4; ++k)
-      if (ImGui::MenuItem(inv[k], nullptr, a.piano.stampInversion == k)) a.piano.stampInversion = k;
+      if (ImGui::MenuItem(i18n::tr(inv[k]), nullptr, a.piano.stampInversion == k)) a.piano.stampInversion = k;
     ImGui::EndMenu();
   }
   if (part == 0 || part == 3) ImGui::Separator();
   if (in(3) && open("View")) {
-    if (logicplug::active(a) && ImGui::BeginMenu(i18n::tr("Note colours"))) {  // D4 (R10 gap 7): the reference's View > note colours, per person
-      const bool region = a.settings.getString("piano.smoothNoteColour") == "region";
-      if (ImGui::MenuItem(i18n::tr("By velocity"), nullptr, !region)) a.settings.set("piano.smoothNoteColour", std::string("velocity"));
-      if (ImGui::MenuItem(i18n::tr("By region colour"), nullptr, region)) a.settings.set("piano.smoothNoteColour", std::string("region"));
-      ImGui::EndMenu();
-    }
-    ImGui::MenuItem(i18n::tr("Ghost notes"), nullptr, &a.piano.ghostNotes);
-    if (ImGui::BeginMenu(livelook::active(a) ? i18n::tr("Ghost tracks") : i18n::tr("Ghost channels"), a.piano.ghostNotes)) {  // clips-audit (F2)
+    bool& ghosts = a.piano.ghosts(false);
+    ImGui::MenuItem(i18n::tr("Ghost notes"), nullptr, &ghosts);
+    if (ImGui::BeginMenu(i18n::tr("Ghost channels"), ghosts)) {
       if (ImGui::MenuItem(i18n::tr("All other channels"), nullptr, a.piano.ghostChannels.empty())) a.piano.ghostChannels.clear();
       ImGui::Separator();
       for (const auto& c : a.doc.song().channels) {
@@ -2883,7 +2500,7 @@ void pianoRollMenu(App& a, int part) {
     ImGui::MenuItem(i18n::tr("Note names on every key"), nullptr, &a.piano.keyNames);
     if (ImGui::BeginMenu(i18n::tr("Scale highlighting"))) {
       static const char* const keys[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-      if (ImGui::BeginMenu(i18n::tr("Root note"))) {
+      if (ImGui::BeginMenu(i18n::tr(C_("scale root", "Root note")))) {
         for (int k = 0; k < 12; ++k)
           if (ImGui::MenuItem(keys[k], nullptr, a.piano.scaleRoot == k)) a.piano.scaleRoot = k;
         ImGui::EndMenu();
@@ -2891,7 +2508,7 @@ void pianoRollMenu(App& a, int part) {
       const auto& sc = tools::scales();
       if (ImGui::MenuItem(i18n::tr("Off"), nullptr, a.piano.scale == 0)) a.piano.scale = 0;
       for (size_t i = 1; i < sc.size(); ++i)
-        if (ImGui::MenuItem(sc[i].name, nullptr, a.piano.scale == static_cast<int>(i))) a.piano.scale = static_cast<int>(i);
+        if (ImGui::MenuItem(i18n::tr(sc[i].name), nullptr, a.piano.scale == static_cast<int>(i))) a.piano.scale = static_cast<int>(i);
       ImGui::Separator();
       ImGui::MenuItem(i18n::tr("Snap notes to the scale"), nullptr, &a.piano.snapToScale);
       ImGui::EndMenu();
@@ -2904,8 +2521,15 @@ void pianoRollMenu(App& a, int part) {
     menuparity::pianoViewItems(a);  // J-27
     j31::pianoViewItems(a);         // J-31: MIDI snap, editable ghosts, key markers, background waveform
     ImGui::Separator();
+    harmonyui::pianoItems(a);  // K-477 H0: the chord lane's piano roll entries (lost with Clips/Smooth's More popup, K-534)
+    ImGui::Separator();
     autoScrollItem(a, true);  // K-4
     close();
+  }
+  if (in(3) && held::score()) {  // K-560: the same notes as written music
+    ImGui::Separator();
+    if (ImGui::MenuItem(i18n::tr("Open the Score"), keys::label("view.score"))) scorepanel::open(a);
+    devRackItem("piano.openscore");
   }
 }
 
@@ -3049,7 +2673,7 @@ void mixerTrackMenu(App& a, size_t index) {
     if (ImGui::MenuItem(mixops::isMono(t) ? i18n::tr("Make stereo") : i18n::tr("Make mono"))) mixops::setMono(a.doc, selIds, !mixops::isMono(t));
     if (ImGui::MenuItem(i18n::tr("Swap left and right"), nullptr, t.swapLR)) mixops::setSwap(a.doc, selIds, !t.swapLR);
     if (ImGui::MenuItem(i18n::tr("Reverse polarity"), nullptr, t.invertPolarity)) mixops::setPolarity(a.doc, selIds, !t.invertPolarity);
-    if (ImGui::BeginMenu(i18n::tr("Stereo separation"))) {
+    if (ImGui::BeginMenu(i18n::tr("Width"))) {
       static const struct { const char* name; float v; } seps[] = {{i18n::N_("Merged (mono)"), -1.0f}, {i18n::N_("Narrow"), -0.5f}, {i18n::N_("Normal"), 0.0f}, {i18n::N_("Wide"), 0.5f}, {i18n::N_("Widest"), 1.0f}};
       for (const auto& sp : seps)
         if (ImGui::MenuItem(i18n::tr(sp.name), nullptr, t.stereoSep == sp.v)) a.doc.setParam(mixerParam(id, MixerParam::StereoSep), sp.v, false);
@@ -3059,6 +2683,9 @@ void mixerTrackMenu(App& a, size_t index) {
   }
   if (changed()) return;
   if (ImGui::MenuItem(i18n::tr("Render selected tracks to wave files..."), keys::label("mixer.renderSelected"))) renderMixerStems(a, selIds);
+  if (ImGui::MenuItem(i18n::tr("Render selected tracks to audio clips"), nullptr, false, freezable))  // K-547 a2
+    a.later([&a, selIds] { renderui::renderMixerTracks(a, selIds); });
+  ui::Hint("Each track (not the master) as its own audio clip at the song start, playing where the track sends; all in one undo step");
 
   // ---- routing ----
   ImGui::Separator();
@@ -3088,7 +2715,7 @@ void mixerTrackMenu(App& a, size_t index) {
   }
   if (changed()) return;
   if (subMenu(i18n::tr("Routing"), "mixmenu routing")) {  // K-158: the rest of the routing section
-    if (!livelook::active(a) && ImGui::BeginMenu(i18n::tr("Channel routing"))) {  // clips-audit (F9): a track is its channel in Clips
+    if (ImGui::BeginMenu(i18n::tr("Channel routing"))) {
       if (ImGui::MenuItem(i18n::tr("Route selected channels to this track"), keys::label("mixer.routeHere"), false, !chans.empty())) ops::routeChannels(a.doc, chans, id, false);
       if (ImGui::MenuItem(i18n::tr("Route selected channels starting from this track"), keys::label("mixer.routeFromHere"), false, !chans.empty() && !master))
         ops::routeChannels(a.doc, chans, id, true);
@@ -3125,8 +2752,7 @@ void mixerTrackMenu(App& a, size_t index) {
       ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(i18n::tr("Select"))) {
-      if (!livelook::active(a) &&  // clips-audit (F1): Clips has no channel rack (a track is its channel there)
-          ImGui::MenuItem(i18n::tr("Channels routed to this track"), keys::label("mixer.selectRoutedChannels")))
+      if (ImGui::MenuItem(i18n::tr("Channels routed to this track"), keys::label("mixer.selectRoutedChannels")))
         mixerSelectRoutedChannels(a, id);
       if (ImGui::MenuItem(i18n::tr("Tracks this one is routed to"))) {
         auto v = mixops::routedFrom(s, id);
@@ -3177,6 +2803,11 @@ void mixerTrackMenu(App& a, size_t index) {
         mixops::setGroupLink(a.doc, t.group, !linked);
       ui::Hint("Moving one member's fader, pan knob, mute or solo moves the whole group (the fader by the same number of dB)");
     }
+    {  // K-358 R2: a record group
+      const bool together = mixops::groupArmed(s, t.group);
+      if (ImGui::MenuItem(i18n::tr("Arm together"), nullptr, together, !t.group.empty())) mixops::setGroupArm(a.doc, t.group, !together);
+      ui::Hint("Arming or disarming one member arms or disarms the whole group (record-safe tracks stay off); a collapsed group gets one arm button");
+    }
     if (ImGui::MenuItem(i18n::tr("Auto colour group"), nullptr, false, mixops::groupMembers(s, t.group).size() >= 3))
       mixops::gradientColor(a.doc, mixops::groupMembers(s, t.group));
     if (changed()) {
@@ -3193,12 +2824,11 @@ void mixerTrackMenu(App& a, size_t index) {
   if (ImGui::BeginMenu(i18n::tr("Insert effect"))) {
     effectItems([&a, id](const std::string& type) {
       const MixerTrack* m = a.doc.song().mixerTrack(id);
-      for (int k = 0; m && k < kEffectSlots; ++k)
-        if (m->slots[static_cast<size_t>(k)].plugin.empty()) {
-          a.doc.setSlotPlugin(id, k, type);
-          a.fxEditor = {id, k};
-          return;
-        }
+      if (const int k = m ? fxslots::firstFree(*m, true) : -1; k >= 0) {  // K-525: a full track grows (up to 50)
+        a.doc.setSlotPlugin(id, k, type);
+        a.fxEditor = {id, k};
+        return;
+      }
       a.notify("All effect slots are in use", true);
     });
     ImGui::EndMenu();
@@ -3206,7 +2836,7 @@ void mixerTrackMenu(App& a, size_t index) {
   if (ImGui::BeginMenu(i18n::tr("Effect chain"))) {
     if (ImGui::MenuItem(i18n::tr("Copy effect chain"), keys::shownText("Ctrl+C"))) editCopy(a);
     if (ImGui::MenuItem(i18n::tr("Paste effect chain"), keys::shownText("Ctrl+V"), false, canPaste(a))) editPaste(a);
-    if (ImGui::MenuItem(i18n::tr("Clear all effects"))) replaceChain(a, id, "clear effects", [](MixerTrack& m) { m.slots.assign(kEffectSlots, EffectSlot{}); });
+    if (ImGui::MenuItem(i18n::tr("Clear all effects"))) mixops::replaceChain(a.doc, id, "clear effects", [](MixerTrack& m) { m.slots.assign(kDefaultEffectSlots, EffectSlot{}); });
     // Effect-chain presets from the preset library (yours and imported ones).
     if (ImGui::BeginMenu(i18n::tr("Load effect chain"))) {
       static std::vector<PresetEntry> chains;
@@ -3224,8 +2854,8 @@ void mixerTrackMenu(App& a, size_t index) {
         if (ImGui::MenuItem(e.name.c_str())) {
           ChainPreset c;
           if (loadChain(e.file, c))
-            replaceChain(a, id, "load effect chain", [&c](MixerTrack& m) {
-              m.slots.assign(kEffectSlots, EffectSlot{});
+            mixops::replaceChain(a.doc, id, "load effect chain", [&c](MixerTrack& m) {
+              m.slots.assign(std::clamp(c.slots.size(), static_cast<size_t>(kDefaultEffectSlots), static_cast<size_t>(kMaxEffectSlots)), EffectSlot{});
               for (size_t k = 0; k < c.slots.size() && k < m.slots.size(); ++k) {
                 m.slots[k].plugin = c.slots[k];
                 if (k < c.mix.size()) m.slots[k].mix = c.mix[k];
@@ -3265,7 +2895,7 @@ void mixerTrackMenu(App& a, size_t index) {
     mixhideui::trackItems(a, id, selIds);
     if (changed()) return;
   }
-  if (!livelook::active(a) && ImGui::BeginMenu(i18n::tr("Dock to"), !master)) {  // clips-audit (F9): Studio's mixer docking, not Clips' strips
+  if (ImGui::BeginMenu(i18n::tr("Dock to"), !master)) {
     static const char* docks[] = {i18n::N_("Left"), i18n::N_("Middle"), i18n::N_("Right")};
     for (int k = 0; k < 3; ++k)
       if (ImGui::MenuItem(i18n::tr(docks[k]), nullptr, t.dock == k - 1)) mixops::setDock(a.doc, selIds, static_cast<MixerDock>(k - 1));
@@ -3302,7 +2932,7 @@ void mixerTrackMenu(App& a, size_t index) {
   if (ImGui::MenuItem(i18n::tr("Trim unused tracks at the end")))
     a.later([&a] {
       int n = ops::trimUnusedMixerTracks(a.doc);
-      a.notify(n ? "Removed " + std::to_string(n) + " unused track(s)" : std::string("No unused tracks at the end"));
+      a.notify(n ? i18n::plural(static_cast<long>(n), "Removed %d unused track", "Removed %d unused tracks") : std::string("No unused tracks at the end"));
     });
   const bool del = ImGui::MenuItem(many ? i18n::tr("Delete selected tracks") : i18n::tr("Delete"), nullptr, false, !master);  // (no key deletes a track)
   devMenuItem("mixmenu delete");
@@ -3320,10 +2950,10 @@ void mixerTrackMenu(App& a, size_t index) {
 void mixerSlotMenu(App& a, ObjectId track, int slot) {
   const Song& s = a.doc.song();
   const MixerTrack* t = s.mixerTrack(track);
-  if (!t || slot < 0 || slot >= kEffectSlots) return;
+  if (!t || slot < 0 || static_cast<size_t>(slot) >= t->slots.size()) return;
   const EffectSlot& es = t->slots[static_cast<size_t>(slot)];
   const PluginInfo* info = findPlugin(es.plugin.type);
-  menuTitle(("Slot " + std::to_string(slot + 1) + "  \xC2\xB7  " + (info ? info->name : std::string("empty"))).c_str());
+  menuTitle((keycaps::fill(i18n::N_("Slot %s"), {std::to_string(slot + 1)}) + "  \xC2\xB7  " + (info ? info->name : std::string(i18n::tr("empty")))).c_str());
   if (!info) {  // an empty slot: Insert alone
     if (ImGui::BeginMenu(i18n::tr("Insert"))) {
       effectItems([&a, track, slot](const std::string& type) {
@@ -3371,14 +3001,12 @@ void mixerSlotMenu(App& a, ObjectId track, int slot) {
   }
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Move up"), nullptr, false, slot > 0)) a.doc.moveSlot(track, slot, slot - 1);
-  if (ImGui::MenuItem(i18n::tr("Move down"), nullptr, false, slot + 1 < kEffectSlots)) a.doc.moveSlot(track, slot, slot + 1);
+  if (ImGui::MenuItem(i18n::tr("Move down"), nullptr, false, slot + 1 < static_cast<int>(t->slots.size()))) a.doc.moveSlot(track, slot, slot + 1);
   if (ImGui::BeginMenu(i18n::tr("Move to track"))) {
     for (size_t i = 0; i < s.mixer.size(); ++i) {
       if (s.mixer[i].id == track) continue;
       std::string label = (i == 0 ? std::string("Master") : std::to_string(i) + "  " + mixerTrackName(s, i)) + "##mv" + std::to_string(i);
-      int k = -1;
-      for (int q = 0; q < kEffectSlots && k < 0; ++q)
-        if (s.mixer[i].slots[static_cast<size_t>(q)].plugin.empty()) k = q;
+      const int k = fxslots::firstFree(s.mixer[i], true);  // K-525: a full track grows (up to 50)
       if (ImGui::MenuItem(label.c_str(), nullptr, false, k >= 0))  // next frame: the mixer draws this in its slot loops
         a.later([&a, track, slot, to = s.mixer[i].id, k, copy = ImGui::GetIO().KeyCtrl] { mixops::moveSlotTo(a.doc, track, slot, to, k, copy); });
     }
@@ -3425,29 +3053,18 @@ void knobContextMenu(App& a, ParamId pid) {
   auto d = describeParam(a.doc.song(), pid);
   auto v = getParam(a.doc.song(), pid);
   if (!d || !v) return;
-  if (livelook::active(a)) {  // N49-11: the reference's Reset (to the default value) heads the menu
-    if (ImGui::MenuItem(i18n::tr("Reset"), nullptr, false, *v != d->def)) a.doc.setParam(pid, d->def, false);
-    ImGui::Separator();
-  }
   if (ImGui::MenuItem(i18n::tr("Copy value"))) valueClip = d->toNormalized(*v), hasClip = true;
   if (ImGui::MenuItem(i18n::tr("Paste value"), nullptr, false, hasClip)) a.doc.setParam(pid, d->fromNormalized(valueClip), false);
-  if (ImGui::MenuItem(i18n::tr("Copy note reference"))) noteref::copyParamRef(a, pid);  // c080: paste it into a note
+  if (!a.singlePlugin && ImGui::MenuItem(i18n::tr("Copy note reference"))) noteref::copyParamRef(a, pid);  // c080: paste it into a note
   if (d->kind == ParamKind::Continuous && ImGui::BeginMenu(i18n::tr("Set to"))) {
     if (ImGui::MenuItem(i18n::tr("Minimum"))) a.doc.setParam(pid, d->min, false);
     if (ImGui::MenuItem(i18n::tr("Centre"))) a.doc.setParam(pid, d->fromNormalized(0.5), false);
     if (ImGui::MenuItem(i18n::tr("Maximum"))) a.doc.setParam(pid, d->max, false);
     ImGui::EndMenu();
   }
+  if (a.singlePlugin) return;  // a plugin of its own in a host: the host automates and links it (App::singlePlugin)
   ImGui::Separator();
   automationMenuItems(a, pid);  // J-5: create / edit automation, edit events, record
-  if (livelook::active(a)) {
-    // K-112c (Live): the control's curve on a lane of its own; its switched-off clips back on; its name.
-    if (ImGui::MenuItem(i18n::tr("Show automation in a new lane"))) knobNewLane(a, pid);
-    if (ImGui::MenuItem(i18n::tr("Re-enable automation"), nullptr, false, !knobMutedAutomation(a, pid).empty())) knobReenable(a, pid);
-    ui::Hint("Switches this control's muted automation clips back on");
-    ImGui::Separator();
-    if (ImGui::MenuItem(i18n::tr("Copy the parameter's name"))) knobCopyName(a, pid);
-  }
   ImGui::Separator();
   // 0.7.8: every modulation source in one Modulate submenu (LFO, Chaos, Random, Macro, Controller plugin).
   if (packs::modulation::drawLinkMenu(a, pid)) ImGui::Separator();
@@ -3494,13 +3111,7 @@ void savePresetDialog(App& a, ObjectId owner, int slot) {
   const PluginState* st = t.state(a.doc.song());
   const PluginInfo* info = t.info(a.doc.song());
   if (!st || !info) return;
-  PluginState copy = *st;
-  if (isHostedType(info->type)) {
-    if (host::HostedInstance* hi = hostedInstanceFor(a, t); hi && !hi->crashed()) {
-      std::string liveData;
-      if (hi->captureState(liveData) && !liveData.empty()) copy.data = liveData;
-    }
-  }
+  const PluginState copy = livePluginState(a, t);  // K-562
   std::vector<std::string> exts = {".json"};
   std::string defExt = ".json";
   if (isHostedType(info->type)) {
@@ -3561,9 +3172,6 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot) { pluginWindowMenu(a, ow
 void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice) { pluginWindowMenu(a, owner, slot, clipsDevice, false); }
 
 void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool clipWindow) {
-  // clips-audit (F5): in Clips a device's floating window has the device band's menu (no piano roll,
-  // channel routing or rack rows of Studio's channel window)
-  if (livelook::active(a) && !clipWindow) clipsDevice = true;
   const Song& s = a.doc.song();
   PluginTarget t{owner, slot};
   const PluginState* st = t.state(s);
@@ -3579,8 +3187,8 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
     if (key != presetCacheKey || ImGui::IsWindowAppearing()) presetCache = listPresets(presetRoot(a.configDir()), info->type), presetCacheKey = key;
   }
   const auto& userPresets = presetCache;
-  const bool hasPresets = !info->presets.empty() || !userPresets.empty() ||
-                          (info->type == packs::plasma::kType && !packs::plasma::factoryDataPresets().empty());
+  const auto* dataPresets = packs::dataPresets(info->type);  // (Plasma's)
+  const bool hasPresets = !info->presets.empty() || !userPresets.empty() || (dataPresets && !dataPresets->empty());
   if (ImGui::BeginMenu(i18n::tr("Presets"), hasPresets)) {
     for (size_t i = 0; i < info->presets.size(); ++i)
       if (ImGui::MenuItem(info->presets[i].name.c_str())) {
@@ -3589,13 +3197,14 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
           continue;
         }
         PluginState ns = presetStateKeepingData(*info, i, st->data);
+        keepViewState(*info, *st, ns);  // K-535 A10: the editor's view stays as it is
         setPluginState(a, t, ns, "load preset");
         pui::presetLoaded(t, info->type, info->presets[i].name, static_cast<int>(i));  // the header shows it and steps on from it
       }
-    if (info->type == packs::plasma::kType) {
-      for (const auto& dp : packs::plasma::factoryDataPresets())
+    if (dataPresets) {
+      for (const auto& dp : *dataPresets)
         if (ImGui::MenuItem(dp.name.c_str())) {
-          PluginState ns = defaultPluginState(packs::plasma::kType);
+          PluginState ns = defaultPluginState(info->type);
           for (const auto& [k, v] : dp.values)
             if (k >= 0 && static_cast<size_t>(k) < ns.params.size()) ns.params[static_cast<size_t>(k)] = v;
           ns.data = dp.data;
@@ -3610,7 +3219,8 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
         if (ImGui::MenuItem((lbl + "##u" + std::to_string(i)).c_str())) {
           PluginState ns;
           if (loadPreset(userPresets[i].file, info->type, ns)) {
-            if (ns.data.empty()) ns.data = st->data;
+            ns.data = loadedPresetData(*info, ns.data, st->data);
+            keepViewState(*info, *st, ns);  // K-535 A10
             setPluginState(a, t, ns, "load preset");
             pui::presetLoaded(t, info->type, userPresets[i].name);
           }
@@ -3681,6 +3291,7 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
     PluginState ns = *st;
     for (size_t i = 0; i < ns.params.size() && i < info->params.size(); ++i) {
       const ParamDesc& d = info->params[i];
+      if (d.hidden) continue;  // no control: its value stays
       double n = std::uniform_real_distribution<double>(0.0, 1.0)(rng);
       // Keep levels moderate: output/volume-like parameters stay at their defaults.
       std::string nm = d.name;
@@ -3696,6 +3307,9 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
     setPluginState(a, t, ns, "reset plugin");
     pui::presetLoaded(t, info->type, "");  // the header shows "Default" again
   }
+#ifdef GRIDLINE_PLUGIN_SHELL  // K-484: a single-plugin file is always the plugin alone
+  return;
+#endif
   if (a.singlePlugin) return;  // J-131: the plugin alone in another host
   ImGui::Separator();
   if (t.isChannel() && clipsDevice) {  // N58-06: the track's instrument
@@ -3720,7 +3334,7 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
       ImGui::EndMenu();
     }
     if (chanroute::menuItem(keys::label("rack.routeFree"))) chanroute::routeToFree(a, owner);  // J-195
-    if (ImGui::MenuItem(i18n::tr("Clone channel"))) a.selectChannel(a.doc.cloneChannel(owner));
+    if (ImGui::MenuItem(i18n::tr("Clone channel"))) a.later([&a, owner] { a.selectChannel(a.doc.cloneChannel(owner)); });  // the window still draws the channel
     if (ImGui::BeginMenu(i18n::tr("Rename..."))) {
       renameField(c->name, [&a, owner](const std::string& n) { a.doc.renameChannel(owner, n); });
       ImGui::EndMenu();
@@ -3733,6 +3347,7 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
     if (ImGui::MenuItem(i18n::tr("Delete channel"))) a.later([&a, owner] { a.doc.removeChannel(owner); });  // the window still draws the channel
   } else {
     const MixerTrack* m = s.mixerTrack(owner);
+    if (m && (slot < 0 || static_cast<size_t>(slot) >= m->slots.size())) m = nullptr;  // K-525: a list can shorten
     bool enabled = m && m->slots[static_cast<size_t>(slot)].enabled;
     if (ImGui::BeginMenu(i18n::tr("Replace effect"))) {
       effectItems([&a, owner, slot](const std::string& type) {
@@ -3746,7 +3361,7 @@ void pluginWindowMenu(App& a, ObjectId owner, int slot, bool clipsDevice, bool c
       a.doc.moveSlot(owner, slot, slot - 1);
       a.fxEditor = {owner, slot - 1};
     }
-    if (ImGui::MenuItem(clipsDevice ? i18n::tr("Move right") : i18n::tr("Move down"), nullptr, false, slot + 1 < kEffectSlots)) {
+    if (ImGui::MenuItem(clipsDevice ? i18n::tr("Move right") : i18n::tr("Move down"), nullptr, false, m && slot + 1 < static_cast<int>(m->slots.size()))) {
       a.doc.moveSlot(owner, slot, slot + 1);
       a.fxEditor = {owner, slot + 1};
     }
@@ -3851,7 +3466,8 @@ void drawDevMenu(App& a, const std::string& name) {
   // dashed line for separators), so tests can check each menu's order.
   const bool dump = frames == 6;
   if (dump) ImGui::LogToBuffer();
-  drawDevMenuBody(a, name);
+  if (name == "buttonrow") ui::DevButtonRow(dump);
+  else drawDevMenuBody(a, name);
   if (dump) {
     std::printf("MENUDUMP BEGIN %s\n%s\nMENUDUMP END\n", name.c_str(), GImGui->LogBuffer.c_str());
     // K-158: the popup's height as it wants to be (its content plus padding, before any clamp to the
@@ -3888,6 +3504,13 @@ void drawDevMenuBody(App& a, const std::string& name) {
       }
   }
   else if (name == "rack") rackOptionsMenu(a);
+  else if (name == "renderrows") {  // K-547: the Render to audio submenu of the rack selection (render select ...)
+    for (const auto& c : s.channels)
+      if (a.selChannels.count(c.id)) {
+        renderui::menuBody(a, renderui::rowsSource(a, a.curPattern, c.id));
+        break;
+      }
+  }
   else if (name == "pattern") patternContextMenu(a, pat);
   else if (name == "track") {  // the first audio track when there is one (PL-08 screenshots)
     int t = 0;
@@ -3917,7 +3540,7 @@ void drawDevMenuBody(App& a, const std::string& name) {
     int sl = 0;
     bool found = false;
     for (size_t i = 1; i < s.mixer.size() && !found; ++i)
-      for (int k = 0; k < kEffectSlots && !found; ++k)
+      for (int k = 0; k < static_cast<int>(s.mixer[i].slots.size()) && !found; ++k)
         if (!s.mixer[i].slots[static_cast<size_t>(k)].plugin.empty()) tr = s.mixer[i].id, sl = k, found = true;
     if (tr != kNoId) mixerSlotMenu(a, tr, sl);
   }

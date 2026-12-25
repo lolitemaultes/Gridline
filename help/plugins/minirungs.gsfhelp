@@ -1,0 +1,65 @@
+--- topic
+id: plugin[gl.minirungs]
+kind: window
+title: Rungs
+summary: A ladder filter with resonance and drive, in low-, band- or high-pass modes.
+keywords: [filter, ladder, resonance, low-pass]
+tags: [plugins, effects]
+status: draft
+---
+Cutoff, Resonance and Drive (up to 36 dB) shape the sound through a saturating feedback loop. Mode picks 24 or 12 dB low-pass, band-pass or 24 dB high-pass.
+
+--- topic
+id: plugin[gl.minirungs]/params/cutoff
+kind: pluginParam
+param: 0
+title: Cutoff
+summary: The filter's frequency.
+keywords: [cutoff, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minirungs]/params/resonance
+kind: pluginParam
+param: 1
+title: Resonance
+summary: How strongly the filter rings at the cutoff.
+keywords: [resonance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minirungs]/params/drive
+kind: pluginParam
+param: 2
+title: Drive
+summary: Drives the sound into the filter, up to 36 dB.
+keywords: [drive, saturation]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minirungs]/params/mode
+kind: pluginParam
+param: 3
+title: Mode
+summary: The filter mode: 24 or 12 dB low-pass, band-pass, or 24 dB high-pass.
+keywords: [mode, filter type]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minirungs]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

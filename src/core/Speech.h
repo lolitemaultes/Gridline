@@ -31,6 +31,10 @@ struct Voice {
   float robot = 0.0f;       // 0..1: flat pitch, square-ish source, ring modulation
   float ring = 50.0f;       // ring modulation frequency (Hz) for robot voices
   Style style = Style::Natural;  // K-313
+  float ringRatio = 0.0f;   // K-487, the new voice only: the ring in tune, this many times the pitch it sings (0 = `ring` in Hz)
+  float age = 0.0f;         // K-487, the new voice only: 0 = steady .. 1 = old (the voice trembles, breath comes through)
+  float rough = 0.0f;       // K-487, the new voice only: 0 = clear .. 1 = hoarse (uneven beats of the throat, every other one weaker)
+  int engine = 1;           // K-487: 1 = the first voice, as it always was; 2 = the new one (SpeechFront.h, SpeechSynth.h)
 };
 
 // K-313: the words of a text (joined words are one) and its pitch marks.
@@ -49,7 +53,9 @@ struct Parsed {
   std::vector<Word> words;
   std::vector<Mark> marks;
 };
-Parsed parse(const std::string& text);
+Parsed parse(const std::string& text);              // as engine 1 reads it
+Parsed parse(const std::string& text, int engine);  // the words renderWords starts with this engine
+bool markValue(const std::string& inside, double& out);  // what is in a mark's brackets, "+3"; false: no pitch mark
 
 // The spoken text and where each word starts (samples; one entry per word of parse()).
 struct Rendered {
@@ -64,8 +70,18 @@ std::vector<uint8_t> wavWithWords(const Rendered& r, const std::vector<Word>& wo
 
 // The voice with every setting usable: a value that is not a number takes the default, the rest are
 // held to what the synthesizer can say (pitch 20..2000 Hz, intonation, breath and robot 0..1, speed
-// 0.25..4, voice size 0.5..2, vibrato 0..2 semitones, ring 0..2000 Hz). Rendering applies it too.
+// 0.25..4, voice size 0.5..2, vibrato 0..2 semitones, ring 0..2000 Hz, age and roughness 0..1,
+// ring ratio 0..16). Rendering applies it too.
 Voice sanitized(const Voice& v);
+
+// A voice as one line of text: "name;pitch;intonation;speed;voice size;breath;vibrato;robot;ring;style;engine;age;roughness;ring
+// ratio" (the Speech dialog's remembered voice, and the comment in the files it makes). Reading: what is missing keeps what the
+// voice of that name has; a line from before the new voice has no engine and means the first one, whose sound it had.
+std::string voiceLine(const Voice& v);
+bool voiceFromLine(const std::string& line, Voice& out, bool* hasEngine = nullptr);  // false: no such line (out is left alone)
+
+// The name a channel made from `text` is offered: its first words, without pitch marks ("Speech" when it has none).
+std::string nameFromText(const std::string& text);
 
 // Rendering says nothing (no samples) at a rate outside kMinRate..kMaxRate or for a length that is not
 // above 0; lengths are held to kMaxSeconds.

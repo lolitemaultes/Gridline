@@ -10,6 +10,7 @@
 #include "modulation.h"
 #include "modulation_dsp.h"
 #include "notescript_host.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation::ns {
 
@@ -448,7 +449,7 @@ void compileV2(const std::string& text, Program& out) {
       }
       if (!r.empty() && r[0] == '=') k.def = platform::parseDouble(trim(r.substr(1)).c_str(), nullptr);
       else k.def = k.lo + (k.hi - k.lo) * 0.5;
-      k.def = std::clamp(k.def, std::min(k.lo, k.hi), std::max(k.lo, k.hi));
+      k.def = gl::clampSafe(k.def, std::min(k.lo, k.hi), std::max(k.lo, k.hi));
       continue;
     }
     if (word == "on" && indent == 0) {

@@ -8,6 +8,7 @@
 #include <sstream>
 #include "../../engine/TimeStretch.h"
 #include "seltmann.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann {
 
@@ -128,11 +129,11 @@ void spansToFrames(const Analysis& g, std::vector<SpanF>& sec, std::vector<SpanF
 void spansFromFrames(Analysis& g, const std::vector<SpanF>& sec, const std::vector<SpanF>& lp) {
   const int nb = static_cast<int>(g.beats.size());
   for (size_t i = 0; i < g.sections.size() && i < sec.size(); ++i) {
-    g.sections[i].firstBeat = std::clamp(static_cast<int>(std::lround(beatAt(g, sec[i].a))), 0, nb);
-    g.sections[i].endBeat = std::clamp(static_cast<int>(std::lround(beatAt(g, sec[i].b))), g.sections[i].firstBeat, nb);
+    g.sections[i].firstBeat = gl::clampSafe(static_cast<int>(std::lround(beatAt(g, sec[i].a))), 0, nb);
+    g.sections[i].endBeat = gl::clampSafe(static_cast<int>(std::lround(beatAt(g, sec[i].b))), g.sections[i].firstBeat, nb);
   }
   for (size_t i = 0; i < g.loops.size() && i < lp.size(); ++i)
-    g.loops[i].firstBeat = std::clamp(static_cast<int>(std::lround(beatAt(g, lp[i].a))), 0, std::max(0, nb - 1));
+    g.loops[i].firstBeat = gl::clampSafe(static_cast<int>(std::lround(beatAt(g, lp[i].a))), 0, std::max(0, nb - 1));
 }
 void regressBpm(Analysis& g) {
   const size_t m = g.beats.size();
@@ -150,7 +151,7 @@ void regressBpm(Analysis& g) {
 }
 void clampBar1(Analysis& g) {
   if (g.beats.empty()) g.bar1 = 0;
-  else g.bar1 = std::clamp(g.bar1, 0, static_cast<int>(g.beats.size()) - 1);
+  else g.bar1 = gl::clampSafe(g.bar1, 0, static_cast<int>(g.beats.size()) - 1);
 }
 
 }  // namespace
@@ -161,7 +162,7 @@ void gridSetBpm(Analysis& g, double bpm, double anchor) {
   spansToFrames(g, sec, lp);
   const double p = 60.0 * g.sampleRate / bpm;
   const double n = static_cast<double>(g.frames);
-  anchor = std::clamp(anchor, 0.0, std::max(0.0, n - 1));
+  anchor = gl::clampSafe(anchor, 0.0, std::max(0.0, n - 1));
   const double first = anchor - std::floor(anchor / p) * p;
   g.beats.clear();
   int bar1 = 0;
@@ -211,7 +212,7 @@ void gridHalve(Analysis& g) {
 void gridNudge(Analysis& g, double frames) {
   for (auto& b : g.beats) b += frames;
   // keep the indices stable: beats leaving the file are clamped, not dropped
-  for (auto& b : g.beats) b = std::clamp(b, 0.0, std::max(0.0, static_cast<double>(g.frames) - 1));
+  for (auto& b : g.beats) b = gl::clampSafe(b, 0.0, std::max(0.0, static_cast<double>(g.frames) - 1));
 }
 
 void gridSetBar1(Analysis& g, int beat) {
@@ -233,8 +234,8 @@ void gridStretchTo(Analysis& g, int j, double frame) {
   if (j == i) return gridMoveDownbeat(g, frame);
   const double bi = g.beats[static_cast<size_t>(i)], bj = g.beats[static_cast<size_t>(j)];
   // the stretched span keeps at least 16 frames per beat
-  if (j > i) frame = std::clamp(frame, bi + (j - i) * 16.0, std::max(bi + (j - i) * 16.0, static_cast<double>(g.frames) - 1));
-  else frame = std::clamp(frame, std::min(0.0, bi - (i - j) * 16.0), bi - (i - j) * 16.0);
+  if (j > i) frame = gl::clampSafe(frame, bi + (j - i) * 16.0, std::max(bi + (j - i) * 16.0, static_cast<double>(g.frames) - 1));
+  else frame = gl::clampSafe(frame, std::min(0.0, bi - (i - j) * 16.0), bi - (i - j) * 16.0);
   const double scale = (frame - bi) / (bj - bi);
   const double delta = frame - bj;
   for (int k = 0; k < n; ++k) {
@@ -247,7 +248,7 @@ void gridStretchTo(Analysis& g, int j, double frame) {
       else if (k < j) b += delta;
     }
   }
-  for (auto& b : g.beats) b = std::clamp(b, 0.0, std::max(0.0, static_cast<double>(g.frames) - 1));
+  for (auto& b : g.beats) b = gl::clampSafe(b, 0.0, std::max(0.0, static_cast<double>(g.frames) - 1));
   regressBpm(g);
 }
 
@@ -285,8 +286,8 @@ double barStartFrame(const Model& m, int bar) {
 void setRegionBars(Model& m, int firstBar, int bars) {
   const double a = barStartFrame(m, firstBar);
   const double b = barStartFrame(m, firstBar + std::max(1, bars));
-  m.regionStart = std::clamp<int64_t>(static_cast<int64_t>(std::llround(a)), 0, std::max<int64_t>(0, m.srcFrames - 1));
-  m.regionEnd = std::clamp<int64_t>(static_cast<int64_t>(std::llround(b)), m.regionStart + 1, m.srcFrames);
+  m.regionStart = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(a)), 0, std::max<int64_t>(0, m.srcFrames - 1));
+  m.regionEnd = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(b)), m.regionStart + 1, m.srcFrames);
 }
 
 int64_t nearestZeroCrossing(const Sample& s, int64_t f, int64_t radius) {
@@ -296,7 +297,7 @@ int64_t nearestZeroCrossing(const Sample& s, int64_t f, int64_t radius) {
     const double l = s.left[static_cast<size_t>(i)];
     return s.mono() || s.right.size() != s.left.size() ? l : 0.5 * (l + s.right[static_cast<size_t>(i)]);
   };
-  f = std::clamp<int64_t>(f, 0, n - 1);
+  f = gl::clampSafe<int64_t>(f, 0, n - 1);
   for (int64_t d = 0; d <= radius; ++d) {
     for (int64_t c : {f + d, f - d}) {
       if (c <= 0 || c >= n) continue;
@@ -311,8 +312,8 @@ namespace {
 
 std::vector<int64_t> onsetsNear(const Sample& s, int64_t a, int64_t b, double sensitivity) {
   const int64_t n = static_cast<int64_t>(s.frames());
-  a = std::clamp<int64_t>(a, 0, n);
-  b = std::clamp<int64_t>(b, a, n);
+  a = gl::clampSafe<int64_t>(a, 0, n);
+  b = gl::clampSafe<int64_t>(b, a, n);
   if (b - a < 64) return {};
   std::vector<float> x(static_cast<size_t>(b - a));
   const bool st = !s.mono() && s.right.size() == s.left.size();
@@ -389,8 +390,8 @@ void resolveAutoChop(Model& m) {
 
 void rechop(Model& m, const Sample* s) {
   if (m.chop.autoSize) resolveAutoChop(m);
-  int64_t a = std::clamp<int64_t>(m.regionStart, 0, std::max<int64_t>(0, m.srcFrames - 1));
-  int64_t b = std::clamp<int64_t>(m.regionEnd, a + 1, m.srcFrames);
+  int64_t a = gl::clampSafe<int64_t>(m.regionStart, 0, std::max<int64_t>(0, m.srcFrames - 1));
+  int64_t b = gl::clampSafe<int64_t>(m.regionEnd, a + 1, m.srcFrames);
   std::vector<int64_t> cuts;
   const Analysis& g = m.grid;
   switch (m.chop.mode) {
@@ -550,12 +551,12 @@ bool moveCut(Model& m, int k, int64_t f) {
   const int64_t minLen = minSliceFrames(m);
   Slice& s = m.slices[static_cast<size_t>(k)];
   if (k == 0) {
-    f = std::clamp<int64_t>(f, 0, s.end - minLen);
+    f = gl::clampSafe<int64_t>(f, 0, s.end - minLen);
     s.start = f;
     m.regionStart = f;
   } else {
     Slice& p = m.slices[static_cast<size_t>(k - 1)];
-    f = std::clamp<int64_t>(f, p.start + minLen, s.end - minLen);
+    f = gl::clampSafe<int64_t>(f, p.start + minLen, s.end - minLen);
     p.end = f;
     s.start = f;
   }
@@ -962,7 +963,7 @@ Model defaultModel(const Sample& s, const Analysis& a) {
   if (m.grid.beats.empty()) m.grid = flatGrid(s);
   const int bpb = std::max(1, m.grid.beatsPerBar);
   const double beat = beatFrames(m.grid);
-  const int64_t c0 = std::clamp<int64_t>(m.grid.contentStart, 0, std::max<int64_t>(0, m.srcFrames - 1));
+  const int64_t c0 = gl::clampSafe<int64_t>(m.grid.contentStart, 0, std::max<int64_t>(0, m.srcFrames - 1));
   const int64_t c1 = m.grid.contentEnd > c0 ? std::min(m.grid.contentEnd, m.srcFrames) : m.srcFrames;
   const int bars = barCount(m);
   // the first bar that starts with the sound (leading silence and pickups stay outside)
@@ -987,7 +988,7 @@ Model defaultModel(const Sample& s, const Analysis& a) {
         break;
       }
     const int fb = first >= 0 ? static_cast<int>(std::floor(static_cast<double>(first - m.grid.bar1) / bpb + 1e-6)) : firstBar;
-    setRegionBars(m, std::clamp(fb, 0, std::max(0, bars - 1)), std::min(4, std::max(1, bars - std::max(0, fb))));
+    setRegionBars(m, gl::clampSafe(fb, 0, std::max(0, bars - 1)), std::min(4, std::max(1, bars - std::max(0, fb))));
   }
   m.chop = Chop{};
   m.chop.autoSize = true;

@@ -24,7 +24,8 @@ constexpr int kSplashW = 640, kSplashH = 380;
 constexpr int kMainMinW = 960, kMainMinH = 600;
 
 // The loading window: borderless, fixed size, centred. `hidden`: automated runs (--hidden) never
-// show a window.
+// show a window (K-475 A7c: the program creates it hidden and shows it with showCreated, after the screen-reader
+// adapter has subclassed it).
 inline SDL_Window* createSplash(bool hidden) {
   return SDL_CreateWindow("Gridline", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, kSplashW, kSplashH,
                           SDL_WINDOW_OPENGL | SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALLOW_HIGHDPI | (hidden ? SDL_WINDOW_HIDDEN : 0));
@@ -59,6 +60,11 @@ inline SDL_Window* createMain(bool hidden, const MainPlacement& p) {
     if (p.maximize) SDL_MaximizeWindow(w);
   }
   return w;
+}
+
+// K-475 A7c: the splash the program created hidden (createSplash(true)), shown once set up (createMain shows its own).
+inline void showCreated(SDL_Window* w, bool hidden) {
+  if (w && !hidden && !loadsInMainWindow()) SDL_ShowWindow(w);
 }
 
 // The window the program starts in becomes the main window once everything is loaded.

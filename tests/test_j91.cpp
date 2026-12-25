@@ -210,6 +210,19 @@ void testPluginKeys() {
     c.clear();
     expect(!c.held(6), "clear forgets the held keys");
   }
+  {  // K-558: macOS (key codes: Z 6, Space 49, S 1)
+    MacKeys m;
+    expect(m.arriving(6, 0, false, true), "macOS: Z is copied as it arrives, before an interface that swallows every key");
+    expect(!m.passedOn(6), "... and not taken twice when the interface passes it on");
+    expect(m.arriving(6, 0, false, true) && !m.passedOn(6), "... nor its repeats");
+    expect(m.up(6) && !m.up(6), "... and its key-up follows once");
+    expect(m.arriving(6, 0, false, true) && !m.arriving(6, 0, true, false) && m.up(6), "a note held while a text field takes the keyboard still ends");
+    expect(!m.arriving(6, 0, true, true), "a plugin's text field keeps its keys");
+    expect(!m.arriving(6, 0, false, false) && m.passedOn(6) && m.up(6), "typing keyboard off: only what the interface passes on, as before");
+    expect(!m.arriving(49, 0, false, true) && !m.arriving(1, kKeyCmd, false, true), "Space and Cmd+S stay with the interface unless it passes them on, as before");
+    expect(m.arriving(6, 0, false, true) && m.releaseAll() == std::set<uint16_t>{6} && !m.up(6), "the window losing the keyboard releases the held keys");
+    expect(m.passedOn(6), "... and the next press starts afresh");
+  }
 }
 
 // ------------------------------------------------------------------ Auto Pan pad
@@ -336,10 +349,29 @@ void testLightsWithoutAnimations() {
   expect(L->key(40) > 0.0f && L->key(40) < 1.0f, "animations on: the key fades as before");
 }
 
+// K-471: the splash (and every frame) at an interface scale: the logical display and the density.
+void testDisplayAt() {
+  using gl::uiscale::displayAt;
+  // A Retina window (framebuffer twice the window) at scale 1: the window's size, drawn twice as dense
+  // (the same physical size as on a 1x display: never scaled twice).
+  auto r = displayAt(1440, 900, 2880, 1800, 1.0f);
+  expect(r.w == 1440 && r.h == 900 && r.fbScaleX == 2 && r.fbScaleY == 2, "displayAt: a Retina framebuffer at scale 1 keeps the window's size, density 2");
+  // A HiDPI desktop Gridline scales itself (X11, Windows): a 1:1 framebuffer at scale 2.
+  r = displayAt(2880, 1800, 2880, 1800, 2.0f);
+  expect(r.w == 1440 && r.h == 900 && r.fbScaleX == 2 && r.fbScaleY == 2, "displayAt: scale 2 on a 1:1 framebuffer halves the logical size, density 2");
+  // Both look the same: the same logical size, the same density.
+  expect(displayAt(1440, 900, 2880, 1800, 1.0f).w == displayAt(2880, 1800, 2880, 1800, 2.0f).w, "displayAt: Retina at 1 and HiDPI at 2 lay out alike");
+  r = displayAt(1440, 900, 1440, 900, 1.0f);
+  expect(r.w == 1440 && r.fbScaleX == 1, "displayAt: 1:1 at scale 1 is unchanged");
+  r = displayAt(1440, 900, 1440, 900, 0.0f);
+  expect(r.w == 1440 && r.fbScaleX == 1, "displayAt: no scale counts as 1");
+}
+
 }  // namespace
 
 int main() {
   testUiScale();
+  testDisplayAt();
   testPluginKeys();
   testAutoPanPad();
   testMotion();

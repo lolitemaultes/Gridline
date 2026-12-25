@@ -5,6 +5,8 @@
 // The FL Envelope Controller decoder / encoder and the editor share it.
 #pragma once
 #include <array>
+#include <atomic>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -92,6 +94,14 @@ class EnvcRuntime {
   int outputs(float* out, int max) const;
   // Ticks rendered so far (tests).
   uint64_t ticks() const { return ticks_; }
+  // K-538 (UI): where articulator a's envelope is: the point its segment runs to and the progress through it (0..1);
+  // false while it rests (not started or ended).
+  bool position(int a, int& k, double& phi) const {
+    if (a < 0 || a >= kArts) return false;
+    k = uiK_[static_cast<size_t>(a)].load(std::memory_order_relaxed);
+    phi = uiPhi_[static_cast<size_t>(a)].load(std::memory_order_relaxed);
+    return k >= 0;
+  }
 
  private:
   struct Run {
@@ -113,6 +123,8 @@ class EnvcRuntime {
   bool primed_ = false;
   uint64_t ticks_ = 0;
   uint64_t rng_ = 0x9E3779B97F4A7C15ull;
+  std::array<std::atomic<int>, kArts> uiK_{};      // K-538: position() (audio thread writes, relaxed)
+  std::array<std::atomic<float>, kArts> uiPhi_{};
 };
 
 }  // namespace gl::packs::modulation

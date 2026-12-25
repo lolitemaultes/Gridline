@@ -8,7 +8,9 @@ namespace gl {
 Tick prepareOfflineLive(Song& s, bool arrangementOnly) {
   const Tick zone = s.live.areaEnd;
   if (zone <= 0) return 0;
-  if (arrangementOnly) {  // N48-10 / N48-06: the arrangement alone (no slot clip, nor a long one's tail)
+  // K-489: a clip grid kept apart from the song (gridOnly) is never part of a render (stems, freeze's song
+  // renders, Track Receipt, the command line): the arrangement alone, as wherever the grid is hidden.
+  if (arrangementOnly || s.live.gridOnly) {  // N48-10 / N48-06: the arrangement alone (no slot clip, nor a long one's tail)
     s.playlist.erase(std::remove_if(s.playlist.begin(), s.playlist.end(), [&](const Clip& c) { return c.start < zone; }), s.playlist.end());
     s.live.areaEnd = 0;
     return zone;

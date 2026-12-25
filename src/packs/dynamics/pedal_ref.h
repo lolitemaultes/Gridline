@@ -15,6 +15,7 @@
 #include <vector>
 #include "../../engine/FullReverbRef.h"
 #include "cabinet_ir.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::dynamics::pedal {
 
@@ -103,7 +104,7 @@ struct Tape {
     ph += rate / sr;
     ph -= std::floor(ph);
     const double tri = ph < 0.5 ? 2 * ph : 2 - 2 * ph, S = tri * tri * (3 - 2 * tri);
-    const double speed = std::clamp(vS * std::max(1.0, 1 + depth * S), vMin, 0.2);
+    const double speed = gl::clampSafe(vS * std::max(1.0, 1 + depth * S), vMin, 0.2);
     const double d = std::min(1.0 / speed, static_cast<double>(mask - 2));
     const uint32_t di = static_cast<uint32_t>(d);
     const double fr = d - di;
@@ -182,7 +183,7 @@ class Pedal {
         bq_[4].design(0, 2500, 3, 20 * k[3] - 10, sr);
         {
           const int l2max = static_cast<int>(comb2_.size());
-          l2_ = std::clamp(static_cast<int>(std::floor(k[1] * l2max)), 0, l2max - 1);
+          l2_ = gl::clampSafe(static_cast<int>(std::floor(k[1] * l2max)), 0, l2max - 1);
         }
         break;
       case TChorus: {

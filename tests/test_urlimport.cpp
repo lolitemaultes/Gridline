@@ -902,6 +902,46 @@ void testToolsUpdate(const fs::path& dir) {
     expect(!p.ytdlp && !p.ffmpeg, "plan: missing tools are set up on first use, not at start-up");
   }
 
+  // K-498: the packages no longer carry the tools; the start-up check sets up a missing one, on the
+  // systems Gridline has downloads for, and still never touches the system's copies or an override.
+  {
+    const mt::Tool ownYt{mt::From::Installed, (tools / mt::exeName("yt-dlp")).u8string(), {}};
+    const update::Target linux("linux", "x86_64"), bsd("freebsd", "x86_64");
+    update::Target musl("linux", "x86_64");
+    musl.musl = true;
+    mt::ToolsPlan p = mt::planToolsUpdate(mt::Tool{}, mt::Tool{}, tools.u8string(), "0.7.9", linux, true);
+    expect(p.ytdlp && p.ffmpeg && p.setupYtdlp && p.setupFfmpeg && p.setsUp() && p.ffmpegNow.version.empty() && p.ffmpegNow.checked.empty(),
+           "setup plan: both missing tools are set up at start-up");
+    p = mt::planToolsUpdate(ownYt, mt::Tool{}, tools.u8string(), "0.7.9", linux, true);
+    expect(p.ytdlp && !p.setupYtdlp && p.ffmpeg && p.setupFfmpeg, "setup plan: one there (kept current), one missing (set up)");
+    p = mt::planToolsUpdate(mt::Tool{mt::From::System, "/usr/bin/yt-dlp", {}}, mt::Tool{mt::From::Override, "/x/ffmpeg", {}}, tools.u8string(),
+                            "0.7.9", linux, true);
+    expect(!p.ytdlp && !p.ffmpeg && !p.setsUp(), "setup plan: the system's copy and an override are not missing");
+    for (const update::Target& t : {musl, bsd}) {
+      p = mt::planToolsUpdate(mt::Tool{}, mt::Tool{}, tools.u8string(), "0.7.9", t, true);
+      expect(!p.setsUp(), ("setup plan: nothing set up where Gridline has no downloads (" + t.os + (t.musl ? " musl" : "") + ")").c_str());
+    }
+    // Due whenever something is missing (both switches on, not disabled), whatever the day's check did.
+    expect(mt::startupDue(true, true, 1000, 1000 + 60, false, true) && !mt::startupDue(true, true, 1000, 1000 + 60, false, false),
+           "setup due: a missing tool does not wait for the daily check");
+    expect(!mt::startupDue(false, true, 0, 1000, false, true) && !mt::startupDue(true, false, 0, 1000, false, true) &&
+               !mt::startupDue(true, true, 0, 1000, true, true),
+           "setup due: never with Check for updates off, Keep up to date off, or the run disabled");
+    // Set up from the fake GitHub into an empty folder, through the usual checks.
+    const fs::path fresh = dir / "fresh";
+    fs::create_directories(fresh, ec);
+    const mt::ToolsPlan plan = mt::planToolsUpdate(mt::locateYtdlp(mt::Search{fresh.u8string(), "", false}),
+                                                   mt::locateFfmpeg(mt::Search{fresh.u8string(), "", false}), fresh.u8string(), "0.7.9", here, true);
+    expect(plan.setupYtdlp && plan.setupFfmpeg, "setup: nothing found in the empty folder");
+    const mt::ToolsResult r = mt::updateTools(mt::fakeNet(fakeTool), plan, nullptr);
+    expect(r.ytdlp.updated && r.ffmpeg.updated && r.complete() && r.summary().find("yt-dlp set up (2099.01.01).") == 0 &&
+               r.summary().find("FFmpeg set up (") != std::string::npos,
+           ("setup: both set up and said so: " + r.summary()).c_str());
+    expect(mt::locateYtdlp(mt::Search{fresh.u8string(), "", false}).from == mt::From::Installed &&
+               mt::locateFfmpeg(mt::Search{fresh.u8string(), "", false}).from == mt::From::Installed,
+           "setup: both found as Gridline's installed copies");
+  }
+
   // Both at once, from the fake GitHub, in the background.
   {
     const fs::path both = dir / "both";

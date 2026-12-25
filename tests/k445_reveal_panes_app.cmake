@@ -1,9 +1,8 @@
-# Gridline: K-445, "Show in Finder / Explorer / Files" in the file panes of the Tracker and Smooth
-# layouts, as the browser has it in Studio and Clips. The app runs hidden (isolated config and HOME,
+# Gridline: K-445, "Show in Finder / Explorer / Files" in the file panes of the Tracker
+# layout, as the browser has it in Studio and Clips. The app runs hidden (isolated config and HOME,
 # SDL's dummy audio; a hidden run prints "reveal: <folder>" instead of opening a file manager):
 #   1. Tracker, Files page: right-click a folder of the project's folder, Show in: that folder;
 #   2. ... a song file: the folder holding it;
-#   3. Smooth, Library: right-click a patch of an SF2 bank (a row from a file), Show in: the bank's folder.
 #   cmake -DAPP=<gridline-app> -DTESTBIN=<gridline_test_seltmann> -DBANK=<gridline_test_patchplayer> -DDEMO=<song> -DOUT=<dir> -P k445_reveal_panes_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -76,29 +75,5 @@ check("the Files page lists the folder and the song" NOT out MATCHES "menu row \
 check("Show in on a folder opens that folder" out MATCHES "reveal: [^\n]*[/\\]proj[/\\]Loop folder\n")
 check("Show in on a file opens the folder holding it" out MATCHES "reveal: [^\n]*[/\\]proj\n")
 
-# ---- 3. Smooth: the Library's patch rows come from the bank (read in the background).
-run(smoothrow logic "6 parts lib nav 0
-8 parts lib filter Test Bank
-10 waitfor k445-never 3
-30 sdlat smlibpatch
-34 quit discard
-")
-check("the Library lists the bank's patches" out MATCHES "sdlat frame 30: smlibpatch at [0-9]+,[0-9]+")
-string(REGEX MATCH "sdlat frame 30: smlibpatch at ([0-9]+),([0-9]+)" _ "${out}")
-set(px "${CMAKE_MATCH_1}")
-set(py "${CMAKE_MATCH_2}")
-run(smooth logic "6 parts lib nav 0
-8 parts lib filter Test Bank
-10 waitfor k445-never 3
-30 sdlmove ${px} ${py}
-32 sdldown 1
-33 sdlup 1
-36 shot \"${OUT}/smooth_menu.ppm\"
-38 atitem \"${reveal}\"
-39 down 0
-40 up 0
-66 quit discard
-")
-check("a patch row's menu has Show in" NOT out MATCHES "atitem frame [0-9]+: [^\n]* not shown")
-check("Show in on a patch opens the bank's folder" out MATCHES "reveal: [^\n]*[/\\]banks\n")
+# ---- 3. (K-534: the Smooth layout's Library went with the layout in 0.8.0; its patch-row check is gone.)
 message(STATUS "done")

@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <vector>
+#include <unistd.h>
 #include "Http.h"
 #include "../ui/ObjcClass.h"
 #include "../ui/QuietWindows.h"
@@ -66,6 +69,9 @@ struct Sink {
   std::string path;
   int64_t have = 0;
   bool plain = false;
+  bool rangeOnly = false;  // K-484: only a 206 is taken in, and never more than `limit` bytes
+  int64_t limit = -1;
+  std::string contentRange;
   int status = 0;
   bool dropped = false;
   std::string error;
@@ -85,6 +91,14 @@ void sinkResponse(id self, SEL, NSURLSession*, NSURLSessionDataTask*, NSURLRespo
   Sink& s = *sinkOf(self);
   NSHTTPURLResponse* h = [response isKindOfClass:[NSHTTPURLResponse class]] ? static_cast<NSHTTPURLResponse*>(response) : nil;
   s.status = h ? static_cast<int>(h.statusCode) : 0;
+  if (s.rangeOnly) {
+    if (s.status != 206) {  // the whole file (200) or an error: stop at once
+      handler(NSURLSessionResponseCancel);
+      return;
+    }
+    NSString* cr = [h valueForHTTPHeaderField:@"Content-Range"];
+    if (cr) s.contentRange = cr.UTF8String;
+  }
   if (![response.URL.scheme isEqualToString:@"https"] && !s.plain) {
     s.error = "redirected away from HTTPS";
     handler(NSURLSessionResponseCancel);
@@ -124,6 +138,10 @@ void sinkData(id self, SEL, NSURLSession*, NSURLSessionDataTask* task, NSData* d
     return;
   }
   s.received += static_cast<int64_t>(data.length);
+  if (s.limit >= 0 && s.received.load() > s.limit) {
+    s.error = "the server sent more than the part asked for";
+    [task cancel];
+  }
 }
 
 void sinkComplete(id self, SEL, NSURLSession*, NSURLSessionTask*, NSError* e) {
@@ -361,6 +379,80 @@ bool downloadContinue(const std::string& url, const std::string& path, const std
   }
   if (err) *err = "the download failed";
   return false;
+}
+
+suite::download::RangeAnswer getRange(const std::string& url, uint64_t offset, uint64_t length, int timeoutSeconds) {
+  suite::download::RangeAnswer a;
+  if (!detail::httpsOnly(url)) {
+    a.error = "not an https:// address";
+    return a;
+  }
+  if (length == 0) {
+    a.error = "nothing asked for";
+    return a;
+  }
+  char tmpl[] = "/tmp/gridline-range-XXXXXX";
+  const int fd = mkstemp(tmpl);
+  if (fd < 0) {
+    a.error = "no temporary file";
+    return a;
+  }
+  close(fd);
+  Sink state;
+  Sink* sink = &state;
+  sink->path = tmpl;
+  sink->plain = detail::loopbackTest(url);
+  sink->rangeOnly = true;
+  sink->limit = static_cast<int64_t>(length);
+  sink->done = dispatch_semaphore_create(0);
+  id delegate = newSinkDelegate(sink);
+  @autoreleasepool {
+    NSURL* u = [NSURL URLWithString:ns(url)];
+    if (u && delegate) {
+      NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+      cfg.timeoutIntervalForRequest = std::max(1, timeoutSeconds);
+      cfg.timeoutIntervalForResource = std::max(1, timeoutSeconds);
+      cfg.URLCache = nil;
+      cfg.HTTPCookieStorage = nil;
+      cfg.HTTPShouldSetCookies = NO;
+      cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+      cfg.HTTPAdditionalHeaders = @{@"User-Agent" : ns(update::userAgent())};
+      NSURLSession* session = [NSURLSession sessionWithConfiguration:cfg delegate:delegate delegateQueue:nil];
+      NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:u];
+      [req setValue:ns("bytes=" + std::to_string(offset) + "-" + std::to_string(offset + length - 1)) forHTTPHeaderField:@"Range"];
+      NSURLSessionDataTask* task = [session dataTaskWithRequest:req];
+      [task resume];
+      dispatch_semaphore_wait(sink->done, DISPATCH_TIME_FOREVER);
+      [session finishTasksAndInvalidate];
+    } else {
+      a.error = u ? "cannot start the download" : "invalid address";
+    }
+  }
+  a.status = sink->status;
+  if (a.status == 206 && sink->error.empty()) {
+    if (FILE* f = std::fopen(tmpl, "rb")) {
+      std::vector<uint8_t> data(static_cast<size_t>(std::max<int64_t>(sink->received.load(), 0)));
+      const size_t got = data.empty() ? 0 : std::fread(data.data(), 1, data.size(), f);
+      std::fclose(f);
+      data.resize(got);
+      a.body = std::move(data);
+    }
+    uint64_t first = 0, total = 0;
+    if (detail::parseContentRange(sink->contentRange, first, total)) {
+      a.first = first;
+      a.total = total;
+    } else {
+      a.first = offset;
+    }
+  } else if (a.status == 206 || a.status == 0) {
+    a.status = 0;
+    a.error = sink->error.empty() ? (a.error.empty() ? "the download failed" : a.error) : sink->error;
+    a.offline = sink->error == "no connection";
+  }
+  std::remove(tmpl);
+  dispatch_release(sink->done);
+  [delegate release];
+  return a;
 }
 
 std::string downloadsFolder() {

@@ -15,6 +15,7 @@
 #include "HostedPlugins.h"
 #include "PluginIdentity.h"
 #include "StateConvert.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::host::presets {
 
@@ -215,7 +216,7 @@ bool decodeFxpFxb(const std::string& b, Decoded& out, int programIndex) {
       return false;
     }
     out.programCount = static_cast<int>(count);
-    const int want = std::clamp(programIndex, 0, static_cast<int>(count) - 1);
+    const int want = gl::clampSafe(programIndex, 0, static_cast<int>(count) - 1);
     size_t pos = at + 156;
     for (int i = 0; i < static_cast<int>(count); ++i) {
       if (pos + 56 > b.size() || be32(b, pos) != cc("CcnK") || be32(b, pos + 8) != cc("FxCk")) {

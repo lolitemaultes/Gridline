@@ -275,6 +275,8 @@ void appendInfos(std::vector<PluginInfo>& v) {
                                             V{{PGtBits, 8}, {PGtSmooth, GsRaw}, {PGrWindow, WinClick}, {PDensity, 0.2f}}});
   p.presets.push_back({"Hiccup", macros(0, 0, 0, 0, 0, 55, 0, 100) + sharp() + odds(70, 0, 0, 0, 0, 0) +
                                      V{{PLean, LeanOff}, {PGrid, 2}, {PDensity, 0.3f}, {PDivision, 4}, {PSpan, 0}, {PVariation, 0.1f}}});
+  for (auto& d : p.params)  // K-535: the slots kept free for later versions are no controls
+    if (d.name.rfind("Reserved ", 0) == 0) d.hidden = true;
   v.push_back(std::move(p));
 }
 

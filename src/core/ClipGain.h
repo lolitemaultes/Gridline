@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include "ClampSafe.h"
 
 namespace gl::clipgain {
 
@@ -111,7 +112,7 @@ struct Drag {
     return 0.0;
   }
   // One pixel below the bottom is silence; nothing goes further.
-  double clampPos(double v) const { return unbounded ? v : std::clamp(v, posOf(kMinDb) - 1.0, posOf(kMaxDb)); }
+  double clampPos(double v) const { return unbounded ? v : gl::clampSafe(v, posOf(kMinDb) - 1.0, posOf(kMaxDb)); }
 };
 
 }  // namespace gl::clipgain

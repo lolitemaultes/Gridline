@@ -157,6 +157,13 @@ class Engine {
   void reset() { fullReset(); }
 
   // n: the 26 normalised controls; bpm: host tempo. In-place stereo.
+  // K-546: its longest echo now, in samples: the longest tap or loop of the heads playing and coming (a
+  // crossfade's both), their diffuser, a quarter more for the modulation, 50 ms of margin.
+  double longestEcho() const {
+    double m = 0;
+    for (const Head* h : {&head_[0], &head_[1], &tgt_[0], &tgt_[1]}) m = std::max(m, std::max({h->tapA, h->tapB, h->loop}) + h->dif);
+    return m * 1.25 + 0.05 * sr_;
+  }
   void process(const float* n, double bpm, float* L, float* R, int count) {
     if (!primed_) {  // first call: every control applied as given (the host sends them all at once)
       for (int k = 0; k < PCount; ++k) cur_[k] = target_[k] = std::clamp(n[k], 0.f, 1.f), apply(k);

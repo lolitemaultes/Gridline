@@ -94,7 +94,7 @@ struct Editor {
             for (int sl = 0; sl < static_cast<int>(m.slots.size()); ++sl)
               if (!m.slots[static_cast<size_t>(sl)].plugin.empty() && !m.slots[static_cast<size_t>(sl)].plugin.params.empty())
                 return slotParam(t, sl, static_cast<int>(pick(m.slots[static_cast<size_t>(sl)].plugin.params.size())));
-        return slotMixParam(t, static_cast<int>(pick(kEffectSlots)));
+        return slotMixParam(t, static_cast<int>(pick(kDefaultEffectSlots)));
       }
       default: return sendParam(anyMixer(), static_cast<int>(pick(s().mixer.size())));
     }
@@ -291,7 +291,7 @@ struct Editor {
           case 0: mixops::route(d, someInserts(2), someInserts(2), static_cast<mixops::RouteMode>(pick(4))); return "mixops::route";
           case 1: mixops::createSubmix(d, someInserts(), "sub"); return "mixops::createSubmix";
           case 2: mixops::insertTracks(d, range(-1, 10), range(0, 3)); return "mixops::insertTracks";
-          case 3: mixops::moveSlotTo(d, anyMixer(), range(-1, kEffectSlots), anyMixer(), range(-1, kEffectSlots), pick(2)); return "mixops::moveSlotTo";
+          case 3: mixops::moveSlotTo(d, anyMixer(), range(-1, kDefaultEffectSlots), anyMixer(), range(-1, kDefaultEffectSlots), pick(2)); return "mixops::moveSlotTo";
           case 4: mixops::setLatencyOffset(d, anyMixer(), range(-100, 5000)); return "mixops::setLatencyOffset";
           default: mixops::setGroup(d, someInserts(), pick(2) ? "grp" : ""); return "mixops::setGroup";
         }
@@ -390,8 +390,8 @@ struct Editor {
       case 26: d.addMixerTrack(); return "addMixerTrack";
       case 27: if (s().mixer.size() > 3) d.removeMixerTrack(anyInsert()); return "removeMixerTrack";
       case 28: d.setSend(anyMixer(), anyMixer(), static_cast<float>(u(rng))); return "setSend";
-      case 29: d.setSlotPlugin(anyMixer(), range(-1, kEffectSlots), pick(5) ? fxs[pick(fxs.size())] : std::string()); return "setSlotPlugin";
-      case 30: d.moveSlot(anyMixer(), range(-1, kEffectSlots), range(-1, kEffectSlots)); return "moveSlot";
+      case 29: d.setSlotPlugin(anyMixer(), range(-1, kDefaultEffectSlots), pick(5) ? fxs[pick(fxs.size())] : std::string()); return "setSlotPlugin";
+      case 30: d.moveSlot(anyMixer(), range(-1, kDefaultEffectSlots), range(-1, kDefaultEffectSlots)); return "moveSlot";
       case 31: d.setSendSidechain(anyMixer(), anyMixer(), pick(2)); return "setSendSidechain";
       case 32: if (!notefx.empty()) d.addNoteFx(anyChannel(), notefx[pick(notefx.size())], range(-1, 3)); return "addNoteFx";
       case 33: d.removeNoteFx(anyChannel(), range(-1, 3)); return "removeNoteFx";

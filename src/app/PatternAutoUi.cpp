@@ -15,6 +15,7 @@
 #include "AutomationEditor.h"
 #include "BrowserUi.h"
 #include "ContextMenus.h"
+#include "PluginUI.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -33,7 +34,7 @@ void clipMenu(App& a, ObjectId pattern, ParamId target) {
   const AutomationClip* c = p ? findPatternLane(*p, target.owner, target.index) : nullptr;
   if (!c) {
     // K-413: lane persisted across patterns, empty in this pattern.
-    const std::string name = paramDisplayName(s, target);
+    const std::string name = paramShownName(s, target);
     ImGui::TextDisabled("%s", name.c_str());
     if (ImGui::MenuItem(i18n::tr("Create & edit in this pattern"))) createPatternAutomationClip(a, target, pattern);
     if (ImGui::MenuItem(i18n::tr("Show in the piano roll"))) {
@@ -45,7 +46,10 @@ void clipMenu(App& a, ObjectId pattern, ParamId target) {
     }
     ImGui::Separator();
     if (ImGui::MenuItem(i18n::tr("Remove lane from rack"))) {
-      a.doc.editSong("remove automation lane", [&](Song& x) { removeRackAutoLane(x, target.owner, target.index); });
+      a.doc.editSong("remove automation lane", [&](Song& x) {
+        removeRackAutoLane(x, target.owner, target.index);
+        dropUnusedChannelCc(x, target);
+      });
       if (pianoAutomationLane() == target) pianoAutomationLane() = ParamId{};
     }
     return;
@@ -97,6 +101,7 @@ void clipMenu(App& a, ObjectId pattern, ParamId target) {
     a.doc.editSong("remove automation lane", [&](Song& x) {
       if (Pattern* px = x.pattern(pattern)) removePatternClip(*px, target.owner, target.index);
       removeRackAutoLane(x, target.owner, target.index);
+      dropUnusedChannelCc(x, target);
     });
     if (pianoAutomationLane() == target) pianoAutomationLane() = ParamId{};
   }
@@ -113,7 +118,7 @@ void addMenu(App& a, ObjectId pattern) {
     // instrument's own Volume: "Take › Volume" twice)
     ImGui::PushID(static_cast<int>(pid.owner));
     ImGui::PushID(static_cast<int>(pid.index));
-    if (ImGui::MenuItem(paramDisplayName(s, pid).c_str(), nullptr, has)) pick = pid;
+    if (ImGui::MenuItem(paramShownName(s, pid).c_str(), nullptr, has)) pick = pid;
     ImGui::PopID();
     ImGui::PopID();
   };
@@ -154,12 +159,11 @@ void listMenu(App& a, ObjectId pattern) {
   for (const auto& c : p->automation) items.push_back({ParamId{c.owner, c.index}, patternAutoName(s, c)});
   // (items are copies: an edit below replaces the pattern)
   for (const auto& [pid, name] : items) {
-    ImGui::PushID(static_cast<int>(pid.packed() & 0x7FFFFFFF));
+    const pui::ParamIds ids(pid);  // K-680
     if (ImGui::BeginMenu(name.c_str())) {
       clipMenu(a, pattern, pid);
       ImGui::EndMenu();
     }
-    ImGui::PopID();
   }
   if (!items.empty()) ImGui::Separator();
   if (ImGui::BeginMenu(i18n::tr("Add automation clip for"))) {
@@ -198,7 +202,7 @@ void drawRackRows(App& a, ObjectId pattern, const RackRows& g) {
       acCopy.name = lane.name;
       acCopy.color = lane.color;
     }
-    ImGui::PushID(static_cast<int>(tgt.packed() & 0x7FFFFFFF) ^ 0x2A000000);
+    const pui::ParamIds ids(tgt);  // K-680: all of it, the channel too (two channels' volume rows had one id, and one menu)
     const ImVec2 rp = ImGui::GetCursorScreenPos();
     const float cy = rp.y + g.rowH * 0.5f;
     const ImU32 col = theme::rgb(curveRgb(acCopy, k));
@@ -215,9 +219,9 @@ void drawRackRows(App& a, ObjectId pattern, const RackRows& g) {
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) open = tgt, openCreate = !hasEvents;
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pamenu");
     const ImU32 bg = hov ? P.surface700 : P.surface800;
-    dl->AddRectFilled(np, ImVec2(np.x + nw, np.y + g.cellH), theme::mix(bg, P.ink, 0.3f), theme::kRadiusSm);
-    dl->AddRectFilled(np, ImVec2(np.x + nw, np.y + g.cellH - 1), bg, theme::kRadiusSm);
-    dl->AddRectFilled(np, ImVec2(np.x + 4, np.y + g.cellH), hasEvents ? col : theme::withAlpha(col, 0.55f), theme::kRadiusSm,
+    dl->AddRectFilled(np, ImVec2(np.x + nw, np.y + g.cellH), theme::mix(bg, P.ink, 0.3f), theme::radiusSm());
+    dl->AddRectFilled(np, ImVec2(np.x + nw, np.y + g.cellH - 1), bg, theme::radiusSm());
+    dl->AddRectFilled(np, ImVec2(np.x + 4, np.y + g.cellH), hasEvents ? col : theme::withAlpha(col, 0.55f), theme::radiusSm(),
                       ImDrawFlags_RoundCornersLeft);
     theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(np.x + 10, std::round(np.y + (g.cellH - 13) * 0.5f) - 1), nw - 14,
                         hasEvents ? P.text : P.textDim, name.c_str());
@@ -243,7 +247,7 @@ void drawRackRows(App& a, ObjectId pattern, const RackRows& g) {
       clipMenu(a, pattern, tgt);
       ImGui::EndPopup();
     }
-    dl->AddRectFilled(sp, ImVec2(sp.x + g.stepsW, sp.y + g.cellH), chov ? theme::mix(P.field, P.surface700, 0.4f) : P.field, theme::kRadiusSm);
+    dl->AddRectFilled(sp, ImVec2(sp.x + g.stepsW, sp.y + g.cellH), chov ? theme::mix(P.field, P.surface700, 0.4f) : P.field, theme::radiusSm());
     for (Tick b = barLen; b < len; b += barLen) {  // K-179: its own bars
       const float x = std::round(sp.x + g.stepsW * static_cast<float>(b) / static_cast<float>(len));
       dl->AddLine(ImVec2(x, sp.y + 2), ImVec2(x, sp.y + g.cellH - 2), theme::withAlpha(P.lineStrong, 0.6f));
@@ -277,7 +281,6 @@ void drawRackRows(App& a, ObjectId pattern, const RackRows& g) {
     ImGui::PopClipRect();
     ImGui::SetCursorScreenPos(ImVec2(rp.x, rp.y + g.rowH + g.rowGap));
     ImGui::Dummy(ImVec2(g.rowW, 0));
-    ImGui::PopID();
   }
   if (open.owner != kNoId) {
     if (openCreate) createPatternAutomationClip(a, open, pattern);
@@ -299,8 +302,8 @@ void rackDropRow(App& a, ObjectId pattern, float rowW, float rowH) {
   const ImVec2 rp = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("##padrop", ImVec2(std::max(40.0f, rowW), rowH));
   const bool over = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-  dl->AddRectFilled(rp, ImVec2(rp.x + rowW, rp.y + rowH), theme::withAlpha(P.hot, over ? 0.22f : 0.08f), theme::kRadius);
-  dl->AddRect(rp, ImVec2(rp.x + rowW, rp.y + rowH), theme::withAlpha(P.hot, 0.7f), theme::kRadius, 0, 1.5f);
+  dl->AddRectFilled(rp, ImVec2(rp.x + rowW, rp.y + rowH), theme::withAlpha(P.hot, over ? 0.22f : 0.08f), theme::radius());
+  dl->AddRect(rp, ImVec2(rp.x + rowW, rp.y + rowH), theme::withAlpha(P.hot, 0.7f), theme::radius(), 0, 1.5f);
   theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(rp.x + 10, std::round(rp.y + (rowH - 13) * 0.5f)), rowW - 20, P.text,
                       i18n::tr("Drop here: the automation clip goes into this pattern"));
   if (ImGui::BeginDragDropTarget()) {

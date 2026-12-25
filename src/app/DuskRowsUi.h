@@ -17,6 +17,7 @@
 #include <string>
 #include "../packs/synths/synths_dusk_ui.h"
 #include "DuskGridUi.h"
+#include "../core/KeyCaps.h"
 
 namespace gl::duskr {
 
@@ -138,7 +139,9 @@ inline bool toggleSeg(App& a, const PluginTarget& t, const Canvas& cv, int param
     const ImVec2 p0 = cv.p(x + cw * static_cast<float>(i), y), p1 = cv.p(x + cw * static_cast<float>(i) + cw - (i == 0 ? 1.0f : 0.0f), y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##tseg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && (i == 1) != on) {
+    const bool segHit = ImGui::InvisibleButton("##tseg", ImVec2(cv.p(x + cw * static_cast<float>(i) + cw, 0).x - p0.x, p1.y - p0.y));
+    pui::nameParamItem(t.pid(param), i);  // K-482 H1
+    if (segHit && (i == 1) != on) {
       a.doc.setParam(pid, i == 1 ? 1.0 : 0.0, false);
       changed = true;
     }
@@ -146,7 +149,7 @@ inline bool toggleSeg(App& a, const PluginTarget& t, const Canvas& cv, int param
     if (i == 0) pui::devItemHere(pid);
     pui::paramMenuItem(a, pid, *desc);
     dusk::segFace(cv, p0, p1, (i == 1) == on, hov, i == 0 ? offLabel : onLabel, fontPt);
-    if (hov) a.setHint(desc->name + ": " + (i == 1 ? "on" : "off"));
+    if (hov) a.setHint(keycaps::fill(i == 1 ? i18n::N_("%s: on") : i18n::N_("%s: off"), {desc->name}));
     ImGui::PopID();
   }
   ImGui::PopID();
@@ -159,6 +162,10 @@ inline bool button(App& a, const Canvas& cv, const char* id, float x, float y, f
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) {  // K-475 A8c: named as it reads (the label is shown text)
+    a11ytree::node(a11y::Role::Button, label ? label : "");
+    a11ytree::states(static_cast<uint16_t>((lit ? a11y::state::Pressed : 0) | (enabled ? 0 : a11y::state::Disabled)));
+  }
   const bool hov = ImGui::IsItemHovered();
   if (hov && hint) a.setHint(hint);
   if (enabled) {
@@ -242,7 +249,7 @@ inline bool pointDrag(App& a, const PluginTarget& t, const Canvas& cv, const cha
     }
   }
   if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-  if (hov || act) a.setHint(hint + "   (drag up or down; Shift: fine)");
+  if (hov || act) a.setHint(keycaps::fill(i18n::N_("%s   (drag up or down; Shift: fine)"), {hint}));
   const float r = cv.d(hov || act ? 4.6f : 3.6f);
   cv.dl->AddCircleFilled(c, r + cv.d(1.4f), cv.c.wellBg, 16);
   cv.dl->AddCircleFilled(c, r, col, 16);

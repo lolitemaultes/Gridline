@@ -7,6 +7,9 @@
 #include <mutex>
 #include <string>
 #include "../engine/Effects.h"
+#include "ClampSafe.h"
+#include "I18n.h"
+#include "KeyCaps.h"
 
 namespace gl::tracer {
 
@@ -123,7 +126,7 @@ void EchoPicture::finish() {
   e.tap = first ? static_cast<double>(first) / sr_ : 0;
   double span = last ? static_cast<double>(last) / sr_ * 1.06 : 1.0;
   if (e.tap > 0) span = std::min(span, e.tap * 8.6);
-  e.span = std::clamp(span, 0.25, std::max(0.25, static_cast<double>(total) / sr_));
+  e.span = gl::clampSafe(span, 0.25, std::max(0.25, static_cast<double>(total) / sr_));
   // dB per echo: the strongest sample around the first and the second echo.
   e.perEcho = 0;
   if (e.tap > 0) {
@@ -147,10 +150,10 @@ void EchoPicture::finish() {
 std::string echoNote(const EchoShape& e, const std::string& timeText) {
   char buf[96];
   if (!e.valid) return "";
-  if (e.tap <= 0) return "no echoes";
-  if (std::fabs(e.perEcho) < 0.05) std::snprintf(buf, sizeof buf, "every %s  \xC2\xB7  steady", timeText.c_str());
-  else std::snprintf(buf, sizeof buf, "every %s  \xC2\xB7  %+.1f dB each", timeText.c_str(), e.perEcho);
-  return buf;
+  if (e.tap <= 0) return i18n::tr("no echoes");
+  if (std::fabs(e.perEcho) < 0.05) return keycaps::fill(i18n::N_("every %s  \xC2\xB7  steady"), {timeText});
+  std::snprintf(buf, sizeof buf, "%+.1f dB", e.perEcho);
+  return keycaps::fill(i18n::N_("every %s  \xC2\xB7  %s each"), {timeText, buf});
 }
 
 }  // namespace gl::tracer

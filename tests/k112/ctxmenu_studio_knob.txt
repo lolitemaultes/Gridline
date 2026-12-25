@@ -32,8 +32,9 @@ Modulate >
 Modulate > LFO >
 Modulate > Chaos >
 Modulate > Random >
+Modulate > Envelope >
 Modulate > Macro >
 Modulate > Controller plugin >
-Modulate > Open the LFO board
+Modulate > Open the Modulation board
 Link to controller…
 Multilink to controllers

@@ -45,6 +45,10 @@ int pruneParkedArrangements(Song& s);
 // --- live area -------------------------------------------------------------
 // True if the clip sits in the current arrangement's live area (launched by
 // hand, not played by the song).
+// Song time 0: a clip grid kept apart from the song lies before it (K-489, LiveSettings::gridOnly). The song's video and
+// its timecode (K-94) count from here, so a grid that grows moves them with the arrangement.
+inline Tick songZero(const Song& s) { return s.live.gridOnly && s.live.areaEnd > 0 ? s.live.areaEnd : 0; }
+
 inline bool inLiveArea(const Song& s, const Clip& c) { return c.start < s.live.areaEnd; }
 // Clip indices (into Song::playlist) of the live clips on one track, by start.
 std::vector<int> liveClips(const Song& s, int track);

@@ -109,6 +109,25 @@ message(STATUS "ok - the report is left for the next start")
 set(ENV{GRIDLINE_TEST_PLAIN_GUI} "1")
 run(plugin 0 "10 junction scan clap ${CLAP}\n14 junction add clap:org.gridline.test.synth\n30 junction open last\n36 plugwin info\n40 glreset\n50 waitfor graphics-recovered 30\n70 plugwin info\n80 quit discard\n"
     --plugin gl.patcher)
+set(plugin_out "${out}")
+#    The driver gives the main window a new context and the bar of the plugin's window none: that window goes without its
+#    renderer (it has none any more), and the interface opens again in a new one.
+set(ENV{GRIDLINE_DEV_GL_NO_BAR_CONTEXT} "1")
+run(nobar 0 "10 junction scan clap ${CLAP}\n14 junction add clap:org.gridline.test.synth\n30 junction open last\n36 plugwin info\n40 glreset\n50 waitfor graphics-recovered 30\n70 plugwin info\n80 quit discard\n"
+    --plugin gl.patcher)
+unset(ENV{GRIDLINE_DEV_GL_NO_BAR_CONTEXT})
+if(NOT out MATCHES "junction open last: 0")
+  must(nobar "plugwin frame 36: 1 windows" "no new context for a plugin window's bar: its interface was open")
+  must(nobar "interface opened again after the graphics reset" "... Gridline goes on, and opens it again")
+  must(nobar "plugwin frame 70: 1 windows" "... and it is there")
+  #  No new context at all: the plugin's window is still open then, and Gridline ends with a report, not with a crash.
+  set(ENV{GRIDLINE_DEV_GL_NO_NEW_CONTEXT} "1")
+  run(gone 3 "10 junction scan clap ${CLAP}\n14 junction add clap:org.gridline.test.synth\n30 junction open last\n36 plugwin info\n40 glreset\n80 quit discard\n"
+      --plugin gl.patcher)
+  unset(ENV{GRIDLINE_DEV_GL_NO_NEW_CONTEXT})
+  must(gone "plugwin frame 36: 1 windows" "no new context at all, a plugin window open: a graphics report and code 3")
+endif()
+set(out "${plugin_out}")
 unset(ENV{GRIDLINE_TEST_PLAIN_GUI})
 if(out MATCHES "junction open last: 0")
   message(STATUS "SKIP: no plugin window on this machine (part 3)")

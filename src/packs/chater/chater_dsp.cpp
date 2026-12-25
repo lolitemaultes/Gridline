@@ -26,6 +26,7 @@
 #include "../../engine/Dsp.h"
 #include "../Packs.h"
 #include "chater.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::chater {
 
@@ -972,7 +973,7 @@ void ChaterFx::haloHop() {
   for (int i = 0; i < N; ++i) re[i] = haIn_[static_cast<size_t>(i)] * haWin_[static_cast<size_t>(i)], im[i] = 0;
   fft_.run(re, im, N, false);
   const int half = N / 2;
-  const int k0 = std::clamp(static_cast<int>(P(PHaFrom) / sr_ * N), 1, half);
+  const int k0 = gl::clampSafe(static_cast<int>(P(PHaFrom) / sr_ * N), 1, half);
   const double lift = std::clamp(P(PHaLift), 0.0, 1.0), twinkle = std::clamp(P(PHaTwinkle), 0.0, 1.0), smear = std::clamp(P(PHaSmear), 0.0, 1.0);
   const bool freeze = P(PHaFreeze) >= 0.5;
   for (int k = std::max(0, k0 - 2); k <= half; ++k) haMag_[static_cast<size_t>(k)] = std::sqrt(re[k] * re[k] + im[k] * im[k]);
@@ -1413,7 +1414,7 @@ void ChaterFx::process(const PluginState& state, const ProcessContext& ctx, floa
       }
       combDamp_ = (1.0 - std::clamp(P(PCrBright), 0.0, 1.0)) * 0.75;
     }
-    if (shT > 0 || sSh_ > 1e-6) shLpA_ = std::exp(-2 * kPi * std::clamp(P(PShTone), 200.0, sr_ * 0.45) / sr_);
+    if (shT > 0 || sSh_ > 1e-6) shLpA_ = std::exp(-2 * kPi * gl::clampSafe(P(PShTone), 200.0, sr_ * 0.45) / sr_);
     if (gritOn) {
       const double rate = P(PGtRate);
       if (std::fabs(rate - gritRate_) > 1e-6) {
@@ -1429,13 +1430,13 @@ void ChaterFx::process(const PluginState& state, const ProcessContext& ctx, floa
         roomKey_[0] = size, roomKey_[1] = decay, roomKey_[2] = damp;
         static const int base[8] = {1031, 1327, 1523, 1871, 2053, 2311, 2539, 2789};
         for (int i = 0; i < 8; ++i) {
-          roomLen_[i] = std::clamp(static_cast<int>(base[i] * (0.35 + size * 2.4) * sr_ / 48000.0), 16, kRoomLen - 4 - static_cast<int>(40 * sr_ / 48000.0));
+          roomLen_[i] = gl::clampSafe(static_cast<int>(base[i] * (0.35 + size * 2.4) * sr_ / 48000.0), 16, kRoomLen - 4 - static_cast<int>(40 * sr_ / 48000.0));
           roomG_[i] = std::pow(10.0, -3.0 * roomLen_[i] / (decay * sr_));
         }
         roomDamp_ = damp * 0.7;
       }
     }
-    if (ecT > 0 || sEc_ > 1e-6) ecLpA_ = std::exp(-2 * kPi * std::clamp(P(PEcTone), 200.0, sr_ * 0.45) / sr_);
+    if (ecT > 0 || sEc_ > 1e-6) ecLpA_ = std::exp(-2 * kPi * gl::clampSafe(P(PEcTone), 200.0, sr_ * 0.45) / sr_);
     ecDiff_ = std::clamp(P(PEcDiffuse), 0.0, 1.0);
     // haze
     warm_ = std::clamp(P(PWarmth), 0.0, 1.0);

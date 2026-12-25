@@ -1,5 +1,8 @@
 // Gridline - J-219: Track Receipt (see TrackReceipt.h).
 #include "TrackReceipt.h"
+#include "ReceiptHeard.h"
+#include "ReceiptDetail.h"
+#include "ReceiptEntered.h"
 #include <filesystem>
 #include <algorithm>
 #include <cctype>
@@ -43,7 +46,7 @@ std::string baseName(const std::string& path) {
 
 NameInfo parseName(const std::string& pathOrName) {
   NameInfo n;
-  std::string name = stripExtension(baseName(pathOrName));
+  std::string name = stripExtension(composeAccents(baseName(pathOrName)));  // (K-321o: NFD names as NFC)
   const size_t tag = name.find(kTag);
   n.tracklib = tag != std::string::npos;
   // " - Part_N" after the tag (or at the end).
@@ -178,6 +181,8 @@ std::string timeText(double seconds) {
   return buf;
 }
 
+std::string rangeText(double a, double b) { return timeText(a) + "\xE2\x80\x93" + timeText(b); }
+
 std::string rangesText(const Ranges& r) {
   std::string s;
   for (const Range& x : r) {
@@ -253,7 +258,7 @@ double shareRate(const std::string& category, int tier) {
 
 bool Saved::empty() const {
   if (!(release == Release{}) || !writers.empty() || !unknown.empty() || !merges.empty()) return false;
-  if (!names.empty() || !origins.empty() || !heardFloor.empty() || !snapshots.empty()) return false;
+  if (!names.empty() || !origins.empty() || !heardFloor.empty() || !snapshots.empty() || !matches.empty()) return false;
   for (const auto& [k, v] : songs)
     if (!(v == SongFields{})) return false;
   for (const auto& [k, v] : files)
@@ -356,6 +361,13 @@ std::string savedToJson(const Saved& s) {
       if (jsonParse(text, v) && v.type == Json::Type::Object) o.object[h] = v;
     }
   }
+  if (!s.matches.empty()) {  // K-321i
+    Json& o = objectAt(j, "matches");
+    for (const auto& [h, text] : s.matches) {
+      Json v;
+      if (jsonParse(text, v) && v.type == Json::Type::Object) o.object[h] = v;
+    }
+  }
   if (!s.heardFloor.empty()) put(objectAt(j, "heard"), "floor", s.heardFloor);
   if (!s.snapshots.empty()) {
     Json a = Json::makeArray();
@@ -430,16 +442,19 @@ Saved savedFromJson(const std::string& json) {
   if (const Json* o = j.find("origins"); o && o->type == Json::Type::Object)
     for (const auto& [h, v] : o->object)
       if (v.type == Json::Type::Object) s.origins[h] = jsonCompact(v);
+  if (const Json* o = j.find("matches"); o && o->type == Json::Type::Object)  // K-321i
+    for (const auto& [h, v] : o->object)
+      if (v.type == Json::Type::Object) s.matches[h] = jsonCompact(v);
   if (const Json* h = j.find("heard"); h && h->type == Json::Type::Object) s.heardFloor = h->text("floor");
   if (const Json* a = j.find("snapshots"); a && a->type == Json::Type::Array)
     for (const Json& v : a->array) s.snapshots.push_back(jsonCompact(v));
   // K-322: everything else is kept as it is (a newer Gridline's keys survive an edit here).
   Json rest = j;
   // (K-321: the known entries of the trail tables.)
-  for (const char* table : {"names", "origins", "merges"}) {
+  for (const char* table : {"names", "origins", "merges", "matches"}) {
     auto t = rest.object.find(table);
     if (t == rest.object.end() || t->second.type != Json::Type::Object) continue;
-    const Json::Type want = std::string(table) == "origins" ? Json::Type::Object : Json::Type::String;
+    const Json::Type want = std::string(table) == "origins" || std::string(table) == "matches" ? Json::Type::Object : Json::Type::String;
     for (auto e = t->second.object.begin(); e != t->second.object.end();)
       e = e->second.type == want ? t->second.object.erase(e) : std::next(e);
     if (t->second.object.empty()) rest.object.erase(t);
@@ -482,7 +497,20 @@ FileFields fileFields(const Saved& s, const std::string& path, const std::string
   return FileFields{};
 }
 
-std::string ownSongKey(const std::string& path) { return kOwnSong + path; }
+FileFields& fileFieldsFor(Saved& s, const std::string& path, const std::string& hash) {
+  const std::string named = path.rfind("sha256:", 0) == 0 ? std::string() : hashFromName(path);
+  const std::string key = named.empty() ? path : "sha256:" + named;
+  if (key == path && s.files.count(path)) return s.files[path];
+  if (key != path && !s.files.count(path) && s.files.count(key)) return s.files[key];
+  FileFields was = fileFields(s, path, named.empty() ? hash : named);
+  if (key != path) s.files.erase(path);
+  return s.files[key] = std::move(was);
+}
+
+std::string ownSongKey(const std::string& path) {
+  const std::string named = path.rfind("sha256:", 0) == 0 ? std::string() : hashFromName(path);
+  return kOwnSong + (named.empty() ? path : "sha256:" + named);
+}
 
 std::string mergedSong(const Saved& s, const std::string& key) {
   std::string k = key;
@@ -514,7 +542,7 @@ void unmergeInto(Saved& s, const std::string& key) {
 }
 
 void keepApart(Saved& s, const std::string& key, const std::vector<std::string>& paths) {
-  for (const std::string& p : paths) s.files[p].song = ownSongKey(p);
+  for (const std::string& p : paths) fileFieldsFor(s, p).song = ownSongKey(p);
   for (auto it = s.merges.begin(); it != s.merges.end();) it = it->first == key || it->second == key ? s.merges.erase(it) : std::next(it);
 }
 
@@ -565,7 +593,19 @@ struct Piece {
   std::string from;
   bool estimated = false;
   bool rough = false;  // marker areas: when it plays is only known roughly
+  Use::Source source = Use::Source::Measured;  // K-321f
+  ObjectId owner = kNoId;                       // K-321m
 };
+
+// K-321f: how certain a source is (the least certain wins where pieces meet).
+int doubt(Use::Source s) {
+  switch (s) {
+    case Use::Source::NotMeasured: return 3;
+    case Use::Source::EnteredRanges: return 2;
+    case Use::Source::EnteredSeconds: return 1;
+    default: return 0;
+  }
+}
 
 // [a, b) of each range of `x` that is also in `y` (both sorted and merged).
 Ranges intersect(const Ranges& x, const Ranges& y) {
@@ -636,7 +676,16 @@ Ranges inArea(const Use* u, const Ranges& ur, double a, double b, bool& rough, R
 
 }  // namespace
 
+Report buildRead(const Measurement& m, const Saved& saved, const std::string& projectName);
+
+// K-321h: what is read, then (when the Heard pass ran) the same of what is heard (ReceiptHeard.h).
 Report build(const Measurement& m, const Saved& saved, const std::string& projectName) {
+  Report rep = buildRead(m, saved, projectName);
+  if (m.heard.ran) applyHeard(rep, buildRead(heardOnly(m), saved, projectName), m);
+  return rep;
+}
+
+Report buildRead(const Measurement& m, const Saved& saved, const std::string& projectName) {
   Report rep;
   rep.project = projectName;
   rep.saved = saved;
@@ -648,14 +697,27 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
   for (const FileIn& f : m.files)
     if (!f.hash.empty()) hashOfPath[f.path] = f.hash;
   bool renamed = false;
-  const auto nameOf = [&](const std::string& path) {
+  // K-321e: a file named by its hash (a collab copy, or "sha256:<hex>" in a trail) as it was named
+  // when it was added: the remembered name in the file's folder; else the path itself.
+  const auto shown = [&](const std::string& path) {
+    const bool bare = path.rfind("sha256:", 0) == 0;
+    const std::string h = bare ? path.substr(7) : hashFromName(path);
+    if (h.empty()) return path;
+    auto it = saved.names.find(h);
+    if (it == saved.names.end() || it->second.empty()) return path;
+    if (bare) return it->second;
+    const size_t slash = path.find_last_of("/\\");
+    return slash == std::string::npos ? it->second : path.substr(0, slash + 1) + it->second;
+  };
+  const auto nameOf = [&](const std::string& path0) {
+    const std::string path = shown(path0);
     NameInfo n = parseName(path);
-    renamed = false;
+    renamed = path != path0 && n.tracklib;  // its store name from the project's table (said in the note)
     if (n.tracklib || saved.names.empty()) return n;
-    std::string h = path.rfind("sha256:", 0) == 0 ? path.substr(7) : std::string();
+    std::string h = path0.rfind("sha256:", 0) == 0 ? path0.substr(7) : std::string();
     if (h.empty())
-      if (auto it = hashOfPath.find(path); it != hashOfPath.end()) h = it->second;
-    if (h.empty()) h = hashFromName(path);
+      if (auto it = hashOfPath.find(path0); it != hashOfPath.end()) h = it->second;
+    if (h.empty()) h = hashFromName(path0);
     if (auto it = saved.names.find(h); !h.empty() && it != saved.names.end()) {
       NameInfo t = parseName(it->second);
       if (t.tracklib) return renamed = true, t;
@@ -664,8 +726,9 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
   };
   // The song a file names by itself: a store download's artist and title, else the song its name
   // carries (SongIdentity), else the whole name (as before song identities).
-  const auto autoSong = [](const NameInfo& n, const std::string& path) {
+  const auto autoSong = [&](const NameInfo& n, const std::string& path0) {
     if (n.tracklib) return n.song;
+    const std::string path = shown(path0);
     const SongIdentity id = songIdentity(path);
     return id.key.empty() ? stripExtension(baseName(path)) : id.key;
   };
@@ -673,8 +736,8 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
   // under the old key still find their song.
   std::map<std::string, std::string> legacy;
   for (const FileIn& f : m.files) {
-    const NameInfo n = parseName(f.path);
-    if (!n.tracklib) legacy.emplace(stripExtension(baseName(f.path)), autoSong(n, f.path));
+    const NameInfo n = parseName(shown(f.path));
+    if (!n.tracklib) legacy.emplace(stripExtension(baseName(shown(f.path))), autoSong(n, f.path));
   }
   const auto linked = [&](const std::string& key) {
     if (key.rfind(kOwnSong, 0) == 0) return key;
@@ -687,11 +750,12 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
     if (rowOf.count(f.path)) continue;
     FileRow r;
     r.path = f.path;
-    r.name = baseName(f.path);
+    r.name = baseName(shown(f.path));
     r.info = nameOf(f.path);
     if (renamed) r.originNote = "named from the project (file renamed)";
     r.seconds = f.seconds;
     r.exists = f.exists;
+    r.hash = f.hash;
     r.derived = f.derived && !f.chain.empty();
     if (r.derived) r.origin = f.chain.back();
     rowOf[f.path] = rep.files.size();
@@ -712,21 +776,33 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
   std::vector<std::map<std::string, std::pair<Ranges, Ranges>>> areaFile(nAreas);  // path -> (file seconds, song seconds)
   std::map<std::string, std::vector<size_t>> songRows;
   std::vector<std::string> autoKeyOf(rep.files.size());  // the song before the user's merges
+  // K-321f: lengths entered without a place: song key -> timeline part -> seconds; per marker area,
+  // song key -> seconds (counted in every area the use may play in, rough).
+  std::map<std::string, std::map<int, double>> entered;
+  std::vector<std::map<std::string, double>> areaEntered(nAreas);
   for (size_t ri = 0; ri < rep.files.size(); ++ri) {
     FileRow& r = rep.files[ri];
     const FileIn* fin = nullptr;
     for (const FileIn& f : m.files)
       if (f.path == r.path) fin = &f;
     const FileFields ff = fileFields(saved, r.path, fin ? fin->hash : std::string());
+    // K-321i: a match the user used (the project table's origin of kind "match", ReceiptMatch.h) is
+    // the file's origin, also in a measurement made before it.
+    std::map<std::string, OriginV2> matchTrail;
+    if (OriginV2 mo; fin && !fin->hash.empty() && !r.derived && tableFind(saved, fin->hash, mo) && mo.v1.kind == "match") {
+      matchTrail[r.path] = mo;
+      r.derived = true;
+      r.origin = mo.v1;
+    }
     NameInfo src = r.info;  // the original's name (derived files: their source)
     if (r.derived) {
       src = nameOf(r.origin.source);
-      r.originNote = "derived from " + baseName(r.origin.source) + (r.origin.kind.empty() ? "" : " (" + r.origin.kind + ")");
+      r.originNote = "derived from " + baseName(shown(r.origin.source)) + (r.origin.kind.empty() ? "" : " (" + r.origin.kind + ")");
     }
-    if (!src.tracklib) r.identity = songIdentity(r.derived ? r.origin.source : r.path);
+    if (!src.tracklib) r.identity = songIdentity(shown(r.derived ? r.origin.source : r.path));
     // K-321: the trail of version 2 maps (several originals at once, each with its parts).
-    std::map<std::string, OriginV2> trail;
-    if (r.derived && fin)
+    std::map<std::string, OriginV2> trail = matchTrail;
+    if (r.derived && fin && matchTrail.empty())
       for (const auto& [file, text] : fin->trail) {
         Json j;
         OriginV2 o;
@@ -735,7 +811,7 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
     const bool traced = !trail.empty();
     const Lookup trailLk = traced ? trailLookup(trail) : Lookup{};
     // Ticked for you: a store download, or a name that says it needs clearing.
-    const auto needsLicense = [&](const NameInfo& n, const std::string& path) { return n.tracklib || songIdentity(path).clearance; };
+    const auto needsLicense = [&](const NameInfo& n, const std::string& path) { return n.tracklib || songIdentity(shown(path)).clearance; };
     r.autoTicked = needsLicense(src, r.derived ? r.origin.source : r.path);
     if (traced && !src.tracklib)  // ticked when any original it traces to is a Tracklib file
       for (const auto& [k, st] : trace(r.path, {{0, std::max(1e9, r.seconds)}}, r.seconds, trailLk)) r.autoTicked = r.autoTicked || needsLicense(nameOf(k), k);
@@ -754,7 +830,14 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
     Ranges all;
     std::vector<std::pair<Ranges, const Use*>> per;
     bool manualDone = false;
-    for (const Use& u : r.uses) {
+    // K-321f: per use, what the user entered for it (FileFields::uses) comes first; then the
+    // file's typed parts (as before: once, for the uses without an entry); then its typed length.
+    Entry fileLength = parseEntry(ff.seconds);
+    if (fileLength.kind != Entry::Kind::Seconds) fileLength = Entry{};
+    bool fileLengthDone = false;
+    std::vector<std::pair<const Use*, double>> lengths;  // lengths entered, by use (none: the file's)
+    const double fileCap = r.seconds > 0 ? r.seconds : 1e9;
+    for (Use& u : r.uses) {
       Ranges ur;
       // Measured reads shorter than 10 ms are a voice's first block before it jumps to its
       // start (a deck cueing, a slice retrigger), not a part anyone hears: left out. K-321: the
@@ -763,10 +846,33 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
         if (u.estimated || u.measured || x.b - x.a >= kMinHeard) ur.push_back(x);
       if (u.estimated) {
         r.estimated = true;
-        if (r.manual) {
-          if (manualDone) continue;
-          ur = manual;
-          manualDone = true;
+        if (u.source == Use::Source::Measured) u.source = Use::Source::NotMeasured;
+        Entry own;
+        if (auto e = ff.uses.find(useKey(u.owner, u.slot)); e != ff.uses.end()) own = parseEntry(e->second);
+        if (own.kind == Entry::Kind::Ranges) {
+          ur.clear();
+          for (const Range& x : own.ranges)
+            if (std::min(x.b, fileCap) > x.a) ur.push_back({x.a, std::min(x.b, fileCap)});
+          u.source = Use::Source::EnteredRanges;
+        } else if (own.kind == Entry::Kind::Seconds) {
+          u.source = Use::Source::EnteredSeconds;
+          lengths.push_back({&u, std::min(own.seconds, fileCap)});
+          continue;
+        } else {
+          if (own.kind == Entry::Kind::Invalid) r.badEntries.push_back(u.where);
+          if (r.manual) {
+            u.source = Use::Source::EnteredRanges;
+            if (manualDone) continue;
+            ur = manual;
+            manualDone = true;
+          } else if (fileLength.kind == Entry::Kind::Seconds) {
+            u.source = Use::Source::EnteredSeconds;
+            if (!fileLengthDone) lengths.push_back({&u, std::min(fileLength.seconds, fileCap)});
+            fileLengthDone = true;
+            continue;
+          } else {
+            r.wholeFile = true;
+          }
         }
       }
       for (const Range& x : ur) all.push_back(x);
@@ -776,8 +882,24 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
       for (const Range& x : manual) all.push_back(x);
       per.push_back({manual, nullptr});
     }
+    for (const auto& [u, sec] : lengths) r.enteredSeconds += sec;
     r.used = unite(all);
     r.usedSeconds = total(r.used);
+    if (r.ticked && r.enteredSeconds > 0) {
+      entered[r.song][r.unknownRange ? -1 : r.part] += r.enteredSeconds;
+      for (size_t k = 0; k < nAreas; ++k) {
+        const double a = k == 0 ? -1e18 : m.areas[k].a, b = k + 1 == nAreas ? 1e18 : m.areas[k].b;
+        for (const auto& [u, sec] : lengths) {
+          bool may = u->spans.empty();
+          for (const Range& sp : u->spans) may = may || (sp.b > a && sp.a < b);
+          if (may) areaEntered[k][r.song] += sec;
+        }
+      }
+      if (r.used.empty()) {
+        songRows[r.song].push_back(ri);
+        continue;
+      }
+    }
     if (!r.ticked || r.used.empty()) {
       if (r.ticked) songRows[r.song].push_back(ri);  // a ticked file with nothing used still shows its song
       continue;
@@ -824,7 +946,7 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
           for (const auto& [orig, st] : trace(r.path, ur, r.seconds, trailLk, &warns)) {
             const NameInfo on = nameOf(orig);
             const std::string song = mergedSong(saved, !ff.song.empty() ? linked(ff.song) : autoSong(on, orig));
-            int part = st.unknown ? -1 : on.part > 0 ? on.part : on.tracklib ? 0 : songIdentity(orig).part;
+            int part = st.unknown ? -1 : on.part > 0 ? on.part : on.tracklib ? 0 : songIdentity(shown(orig)).part;
             if (st.unknown) r.unknownRange = true;
             Ranges mapped = st.ranges;
             if (on.loopEnd > on.loopStart && part >= 0) {
@@ -847,7 +969,9 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
                 pc.from += b1 > b0 ? ", bars " + std::to_string(b0) + "-" + std::to_string(b1) : ", bar " + std::to_string(b0);
               }
               pc.from += " (" + label + ")";
-              pc.estimated = (u && u->estimated && !r.manual);
+              pc.estimated = u && u->source == Use::Source::NotMeasured;
+              pc.source = u ? u->source : Use::Source::EnteredRanges;
+              pc.owner = u ? u->owner : kNoId;
               pc.rough = rough[k];
               into[song].push_back({part, pc});
               any = true;
@@ -896,7 +1020,9 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
             p.from += b1 > b0 ? ", bars " + std::to_string(b0) + "-" + std::to_string(b1) : ", bar " + std::to_string(b0);
           }
           p.from += " (" + label + ")";
-          p.estimated = (u && u->estimated && !r.manual);
+          p.estimated = u && u->source == Use::Source::NotMeasured;
+          p.source = u ? u->source : Use::Source::EnteredRanges;
+          p.owner = u ? u->owner : kNoId;
           p.rough = rough[k];
           into[r.song].push_back({part, p});
           // A render of several originals: each one's song gets the part (unknown range) too.
@@ -926,6 +1052,8 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
   // The fields typed for a song: under its key, else (0.7.8 and before) under a file's whole name.
   const auto fieldsOf = [&](const std::string& key, const std::vector<size_t>& rows) {
     if (auto sf = saved.songs.find(key); sf != saved.songs.end()) return sf->second;
+    for (const auto& [k, f] : saved.songs)  // K-321o: typed where the names were decomposed (NFD)
+      if (k != key && composeAccents(k) == key) return f;
     for (size_t ri : rows)
       if (!rep.files[ri].info.tracklib && !rep.files[ri].derived)
         if (auto sf = saved.songs.find(stripExtension(rep.files[ri].name)); sf != saved.songs.end()) return sf->second;
@@ -940,6 +1068,8 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
     NameInfo first;
     const FileRow* firstRow = nullptr;
     size_t firstIdx = 0;
+    int64_t measuredPlays = 0;            // K-321g
+    std::vector<const Use*> songUses;     // K-321g: its measured uses (the overlap)
     // Its own files first (a song merged into it comes after).
     std::vector<size_t> order = rows;
     const std::string& own = key;
@@ -958,12 +1088,26 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
       files.insert(r.path);
       if (!r.info.tracklib && !r.derived) names.insert(stripExtension(r.name));
       if (autoKeyOf[ri] != key) s.merged = true;
-      for (const Use& u : r.uses) s.plays += u.plays;
-      if (r.estimated && !r.manual)
+      for (const Use& u : r.uses) {
+        s.plays += u.plays;
+        if (!u.measured) {  // K-321g: not measured (or entered): its plays are not known
+          s.playPartial = true;
+          continue;
+        }
+        mergeDetail(s.detail, s.playSeconds, measuredPlays, u.detail, u.playSeconds, u.plays);
+        s.playSeconds += u.playSeconds;
+        measuredPlays += u.plays;
+        songUses.push_back(&u);
+      }
+      if (r.wholeFile)
         s.warnings.push_back(r.name + ": used inside a plugin Gridline cannot measure; the whole file is counted. Type the parts used if you know them.");
+      for (const std::string& w : r.badEntries)  // K-321f
+        s.warnings.push_back(r.name + ": what is entered for " + w + " is not parts or a length; the whole file is counted.");
       if (r.unknownRange) s.warnings.push_back(r.name + ": " + r.originNote + "; counted on its own.");
       if (!r.exists) s.warnings.push_back(r.name + ": the file is missing on this computer.");
     }
+    s.overlap = overlapSeconds(songUses);  // K-321g
+    score(s.detail, s.playSeconds);
     if (!firstRow && !order.empty()) first = rep.files[order.front()].info, firstRow = &rep.files[order.front()], firstIdx = order.front();
     first = resplit(first, knownArtists);
     for (size_t ri : order)
@@ -971,7 +1115,12 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
         s.sourceName = rep.files[ri].name;
         break;
       }
-    if (s.sourceName.empty() && !order.empty()) s.sourceName = baseName(rep.files[order.front()].origin.source);
+    if (s.sourceName.empty() && !order.empty()) {
+      const std::string& src = rep.files[order.front()].origin.source;
+      s.sourceName = baseName(src);
+      if (src.rfind("sha256:", 0) == 0)  // K-321i: an original known by its hash (a match, a collab copy): by its name
+        if (auto n = saved.names.find(src.substr(7)); n != saved.names.end() && !n->second.empty()) s.sourceName = n->second;
+    }
     // A song its files' names carry: shown by those words, not by one file's whole name.
     std::string titleGuess = !first.title.empty() ? first.title : key;
     if (firstRow && !first.tracklib && !firstRow->ownSong && !firstRow->identity.key.empty() && autoKeyOf[firstIdx] == firstRow->identity.key)
@@ -985,6 +1134,8 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
     // Timelines: union per part (stems of one song share a timeline).
     std::map<int, std::vector<Piece>> byPart;
     for (const auto& [part, p] : pieces[key]) byPart[part].push_back(p);
+    const std::map<int, double>& enteredHere = entered[key];  // K-321f
+    for (const auto& [part, sec] : enteredHere) byPart[part];
     for (auto& [part, ps] : byPart) {
       Timeline t;
       t.part = part;
@@ -999,23 +1150,29 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
         for (const Piece& p : ps)
           if (p.r.b > x.a && p.r.a < x.b) {
             from.insert(p.from);
+            if (p.owner != kNoId && std::find(rf.owners.begin(), rf.owners.end(), p.owner) == rf.owners.end()) rf.owners.push_back(p.owner);
             rf.estimated = rf.estimated || p.estimated;
+            if (doubt(p.source) > doubt(rf.source)) rf.source = p.source;
           }
         rf.from.assign(from.begin(), from.end());
         t.parts.push_back(rf);
       }
       for (size_t ri : rows) {
         const FileRow& r = rep.files[ri];
-        if (!r.derived && r.part == part) t.length = std::max(t.length, r.seconds);
+        if (!r.derived && r.part == part) {
+          if (r.exists && r.seconds > t.length) t.wave = r.path;  // K-321m
+          t.length = std::max(t.length, r.seconds);
+        }
       }
       for (const Range& x : t.used) t.length = std::max(t.length, x.b);
+      if (auto e = enteredHere.find(part); e != enteredHere.end()) t.enteredSeconds = e->second;
       s.timelines.push_back(t);
-      s.seconds += t.seconds;
+      s.seconds += t.seconds + t.enteredSeconds;
     }
     s.seconds = std::round(s.seconds * 10.0) / 10.0;
-    s.tier = s.seconds > 0 ? tierFor(s.seconds) : 0;  // nothing played: no license needed
+    s.tier = s.seconds > 0 ? tierFor(s.seconds) : 0;  // nothing played: no licence needed
     s.over = s.seconds > kMaxLicensable;
-    if (s.over) s.warnings.insert(s.warnings.begin(), "More than 60 s of this song is used: a sample license covers at most 60 s per song.");
+    if (s.over) s.warnings.insert(s.warnings.begin(), "More than 60 s of this song is used: a sample licence covers at most 60 s per song.");
     if (!s.over) s.autoShare = shareRate(s.fields.category, s.tier);
     s.share = trim(s.fields.share).empty() ? s.autoShare : parseShare(s.fields.share);
     rep.songs.push_back(s);
@@ -1056,16 +1213,20 @@ Report build(const Measurement& m, const Saved& saved, const std::string& projec
     ar.area = m.areas[k];
     for (const SongRow& s : rep.songs) {
       auto it = areaPieces[k].find(s.key);
-      if (it == areaPieces[k].end() || it->second.empty()) continue;
+      const auto en = areaEntered[k].find(s.key);  // K-321f
+      const double enteredIn = en != areaEntered[k].end() ? en->second : 0.0;
+      if ((it == areaPieces[k].end() || it->second.empty()) && enteredIn <= 0) continue;
       AreaSong as;
       as.key = s.key, as.artist = s.artist, as.title = s.title;
       std::map<int, Ranges> byPart;
-      for (const auto& [part, p] : it->second) {
-        byPart[part].push_back(p.r);
-        as.rough = as.rough || p.rough;
-        as.estimated = as.estimated || p.estimated;
-      }
+      if (it != areaPieces[k].end())
+        for (const auto& [part, p] : it->second) {
+          byPart[part].push_back(p.r);
+          as.rough = as.rough || p.rough;
+          as.estimated = as.estimated || p.estimated;
+        }
       for (auto& [part, rs] : byPart) as.seconds += total(unite(rs));
+      if (enteredIn > 0) as.seconds += enteredIn, as.rough = true;
       as.seconds = std::round(as.seconds * 10.0) / 10.0;
       if (as.seconds <= 0) continue;
       as.tier = tierFor(as.seconds);

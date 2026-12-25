@@ -15,11 +15,13 @@
 #include <string>
 #include <vector>
 #include "../../app/DuskGridUi.h"
+#include "../../app/ModRing.h"
 #include "../models/b21_ui.h"
 #include "../spacefx/k401fx_ui.h"
 #include "g2_model.h"
 #include "modulation.h"
 #include "modulation_widgets.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation::g2ui {
 
@@ -104,8 +106,14 @@ struct OutItem {
   float value;
   ImU32 col;
 };
+// K-476 M1: a controller output's drag source (ModRing.h sourceItem): drag it onto any control to link it.
+inline void outputDragSource(ObjectId owner, int slot, int output, const char* name, ImVec2 p0 = ImVec2(), ImVec2 p1 = ImVec2()) {
+  if (owner != kNoId) modring::sourceItem(mod::controllerSource(owner, slot, output), name, p0, p1);
+}
+
 inline float outputsStrip(App& a, const Canvas& cv, float x, float y, float w, const std::vector<OutItem>& items, float extraW = 0,
-                          const char* caption = "Outputs", const char* note = "link: right-click a knob \xE2\x80\xBA Modulate") {
+                          const char* caption = "Outputs", const char* note = "link: right-click a knob \xE2\x80\xBA Modulate",
+                          ObjectId owner = kNoId, int slot = -1) {
   card(cv, "outputs", x, y, w, 64, caption, note, colOut());
   const int n = static_cast<int>(items.size());
   const float fw = (w - 2 * kIn - extraW - (extraW > 0 ? 8.0f : 0.0f) - 8.0f * static_cast<float>(n - 1)) / static_cast<float>(std::max(1, n));
@@ -114,7 +122,9 @@ inline float outputsStrip(App& a, const Canvas& cv, float x, float y, float w, c
     outField(cv, fx, y + 28, fw, kCtl, items[static_cast<size_t>(i)].name, pct(items[static_cast<size_t>(i)].value), items[static_cast<size_t>(i)].col);
     b21::hintOver(a, cv, fx, y + 28, fw, kCtl,
                   std::string(i18n::tr("Output")) + " " + i18n::tr(items[static_cast<size_t>(i)].name) + ": " + pct(items[static_cast<size_t>(i)].value) +
-                      "   (" + i18n::tr("to move a knob with it: right-click the knob, Modulate, Controller plugin") + ")");
+                      "   (" + (owner != kNoId ? i18n::tr("Drag onto a control to modulate it, or right-click the knob, Modulate, Controller plugin")
+                                              : i18n::tr("to move a knob with it: right-click the knob, Modulate, Controller plugin")) + ")");
+    outputDragSource(owner, slot, i, items[static_cast<size_t>(i)].name, cv.p(fx, y + 28), cv.p(fx + fw, y + 28 + kCtl));
   }
   return x + w - kIn - extraW;
 }
@@ -180,7 +190,7 @@ inline bool tile(App& a, const PluginTarget& t, const Canvas& cv, int param, flo
   pui::paramMenuItem(a, pid, *desc);
   if (hov && ImGui::GetIO().MouseWheel != 0.0f && desc->kind == ParamKind::Choice) {
     const double cur = getParam(s, pid).value_or(0.0);
-    const double nv = std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? -1.0 : 1.0), desc->min, desc->max);
+    const double nv = gl::clampSafe(cur + (ImGui::GetIO().MouseWheel > 0 ? -1.0 : 1.0), desc->min, desc->max);
     if (nv != cur) a.doc.setParam(pid, nv, false);
   }
   lg::face(cv, p0, p1, on, hov, tint);
@@ -190,7 +200,7 @@ inline bool tile(App& a, const PluginTarget& t, const Canvas& cv, int param, flo
   lg::text(cv, nullptr, lg::kFLabel, cx - std::min(cw, lg::textW(cv, nullptr, lg::kFLabel, lbl)) * 0.5f, y + kKnob + 4.0f, cv.c.textDim, lbl);
   lg::text(cv, app().fontMono, lg::kFValue, cx - lg::textW(cv, app().fontMono, lg::kFValue, value.c_str()) * 0.5f, y + kKnob + 19.0f, cv.c.text,
            value.c_str());
-  if (hov) a.setHint(desc->name + ": " + value + "  \xC2\xB7  " + i18n::tr(hint));
+  if (hov) a.setHint(std::string(i18n::trParam(desc->name)) + ": " + value + "  \xC2\xB7  " + i18n::tr(hint));
   ImGui::PopID();
   lg::geo("knob", label, cx - kKnob * 0.5f, y, kKnob, kKnob);
   return clicked;
@@ -250,6 +260,14 @@ inline float pathTextW(const Canvas& cv, const std::string& s) {
   ImGui::PopFont();
   return w;
 }
+// K-544: a row's name to its left, on the row's centre line (textTop over the row's height, as the row's own text).
+inline void rowLabel(const Canvas& cv, float x, float y, float h, const char* s, ImU32 col, float pt = lg::kFLabel) {
+  ImGui::PushFont(nullptr, cv.font(pt));
+  const float ty = theme::textTop(ImGui::GetFont(), cv.font(pt), cv.p(0, y).y, cv.d(h));
+  cv.dl->AddText(ImVec2(cv.p(x, 0).x, std::round(ty)), col, s);
+  ImGui::PopFont();
+}
+
 // A cable label or note at its laid-out box (g2::busPathGeo / sendPathGeo): mono 10.5 px, traced as "label".
 inline void pathText(const Canvas& cv, const char* name, const g2::Rect& r, const std::string& s, ImU32 col) {
   lg::text(cv, app().fontMono, 10.5f, r.x, r.y, col, s.c_str());
@@ -279,15 +297,20 @@ inline bool busSwitches(App& a, const PluginTarget& t, const Canvas& cv, int par
   auto desc = describeParam(s, pid);
   if (!desc) return false;
   const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, g2::kBusCount - 1);
-  const float gap = 6.0f, bw = (w - gap * (g2::kBusCount - 1)) / g2::kBusCount;
+  // K-544 (batch 5): one of eight is one control: one track, the cells joined (they were boxes 6 px apart); each bus
+  // keeps its colour stripe, and the chosen one is the soft tint of its colour
+  const float bw = w / g2::kBusCount;
   bool changed = false;
+  dusk::segTrack(cv, cv.p(x, y), cv.p(x + w, y + h));
   ImGui::PushID(param + 90127);
   for (int i = 0; i < g2::kBusCount; ++i) {
-    const float bx = x + static_cast<float>(i) * (bw + gap);
+    const float bx = x + static_cast<float>(i) * bw;
     const ImVec2 p0 = cv.p(bx, y), p1 = cv.p(bx + bw, y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##bus", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) a.doc.setParam(pid, static_cast<double>(i), false), changed = true;
+    const bool busHit = ImGui::InvisibleButton("##bus", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    pui::nameParamItem(pid, i);  // K-482 H1
+    if (busHit && i != cur) a.doc.setParam(pid, static_cast<double>(i), false), changed = true;
     const bool hov = ImGui::IsItemHovered();
     if (i == 0) pui::devItemHere(pid);
     pui::paramMenuItem(a, pid, *desc);
@@ -296,10 +319,13 @@ inline bool busSwitches(App& a, const PluginTarget& t, const Canvas& cv, int par
       if (nx != cur) a.doc.setParam(pid, static_cast<double>(nx), false), changed = true;
     }
     const ImU32 bc = busColour(i);
-    lg::face(cv, p0, p1, i == cur, hov, bc);
-    cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(5.0f), p0.y + cv.d(3.0f)), ImVec2(p1.x - cv.d(5.0f), p0.y + cv.d(6.0f)), bc, cv.d(1.5f));
+    const ImVec2 f0(p0.x + cv.d(i == 0 ? 2.0f : 1.0f), p0.y + cv.d(2.0f)), f1(p1.x - cv.d(i == g2::kBusCount - 1 ? 2.0f : 1.0f), p1.y - cv.d(2.0f));
+    const theme::FaceLook l = gl::ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), i == cur, hov, ImGui::IsItemActive(), false, bc, "g2::busSwitches");
+    cv.dl->AddRectFilled(ImVec2(f0.x + cv.d(4.0f), f0.y + cv.d(2.0f)), ImVec2(f1.x - cv.d(4.0f), f0.y + cv.d(5.0f)), bc, cv.d(1.5f));
     const std::string lbl = fmt("%.0f", i + 1.0);
-    lg::faceLabel(cv, ImVec2(p0.x, p0.y + cv.d(3.0f)), p1, i == cur, hov, bc, lbl.c_str());
+    ImGui::PushFont(i == cur ? app().fontBold : nullptr, cv.font(lg::kFBody));
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFBody), ImVec2(f0.x, f0.y + cv.d(3.0f)), f1, l.text, lbl.c_str());
+    ImGui::PopFont();
     if (hov) a.setHint(std::string(i18n::tr("Bus")) + " " + lbl + "   (" + i18n::tr("click to use it, scroll to step, right-click for the menu") + ")");
     ImGui::PopID();
     lg::geo("btn", "bus", bx, y, bw, h);

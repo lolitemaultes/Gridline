@@ -1,9 +1,9 @@
 # Note Script (`gl.notescript`)
 
-Note Script is a note processor: it sits before a channel's instrument and rewrites the notes that pass
+Note Script is a note effect: it sits before a channel's instrument and rewrites the notes that pass
 through it with a few lines of code. A script can move a note, change how hard it plays, drop it,
 delay it, give it a length, add more notes (echoes, chords, ratchets), answer note releases and play on
-the song grid by itself. Add it with **Add note processor...** in the channel's **NOTE FX** section,
+the song grid by itself. Add it with **Add note effect** in the channel's **Note effects** section,
 or from the Browser's **Note effects**.
 
 A new Note Script passes every note through unchanged:
@@ -154,7 +154,7 @@ The **Script** card is a code editor:
 The **Preview** card shows notes going in and coming out: **Played notes** shows the notes just played
 through the script, **Test phrase** runs a four-note phrase through it with no sound.
 
-The editor also opens in its own window: use the window button on Note Script's row in the **NOTE FX**
+The editor also opens in its own window: use the window button at the top of Note Script's editor in the **Note effects**
 list (**Open in its own window**).
 
 ## Limits

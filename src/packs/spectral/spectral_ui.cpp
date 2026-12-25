@@ -4,6 +4,7 @@
 // meter + keyboard for the corrector, platter for the scratcher, band graph for
 // the splitter, stereo field for the spreader), drawn in Gridline's style.
 #include "../PacksUi.h"
+#include "../../app/A11yTree.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -18,10 +19,13 @@
 #include "../../engine/Program.h"
 #include "spectral.h"
 #include "spectral_blocks.h"
+#include "scratcher_colors.h"
 #include "../spacefx/sfx_skin.h"
 #include "../synths/synths_dusk_ui.h"
 #include "../spacefx/hb2_row.h"
 #include "../spacefx/k401fx_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::spectral {
 
@@ -188,7 +192,7 @@ void vxCurveEditor(App& a, const PluginTarget& t, const PluginState& st, const L
     if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) drag = hover;
     if (ImGui::IsItemActive() && drag >= 0 && drag < static_cast<int>(pts.size()) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1)) {
       size_t i = static_cast<size_t>(drag);
-      if (i > 0 && i + 1 < pts.size()) ax[i] = std::clamp(mx, ax[i - 1], ax[i + 1]);
+      if (i > 0 && i + 1 < pts.size()) ax[i] = gl::clampSafe(mx, ax[i - 1], ax[i + 1]);
       pts[i].y = my;
       commit("Edit vocoder curve", true);
     }
@@ -214,11 +218,17 @@ void vxCurveEditor(App& a, const PluginTarget& t, const PluginState& st, const L
       bool hot = static_cast<int>(i) == hover || static_cast<int>(i) == drag;
       dl->AddCircleFilled(ImVec2(X(ax[i]), Y(pts[i].y)), hot ? 4.5f : 3.0f, hot ? P.paper : K.fill);
     }
+  {  // K-538 (--dev-input "sdlpt / pts vx.curve"): the points where they are drawn
+    pui::DevPoints dp;
+    dp.x0 = gx, dp.y0 = top, dp.x1 = gx + gw, dp.y1 = bot, dp.drag = drag, dp.hot = hover;
+    for (size_t i = 0; i < pts.size(); ++i) dp.pts.push_back({ax[i], pts[i].y, 0.0});
+    pui::devPointsSet("vx.curve", dp);
+  }
   char vb[48], hb[192];
   vxValueText(vb, sizeof vb, m, hovered ? my : vxEval(pts, 0.5));
   mono(dl, ImVec2(p1.x - monoWidth(vb) - 8, p.y + 4), K.lcdText, vb);
   if (hovered) {
-    int b = std::clamp(static_cast<int>(std::lround(mx * (nb - 1))), 0, nb - 1);
+    int b = gl::clampSafe(static_cast<int>(std::lround(mx * (nb - 1))), 0, nb - 1);
     std::snprintf(hb, sizeof hb, "Band %d: %s  (%s)", b + 1, vb,
                   mode == 1 ? "drag to draw per band, Alt: raw" : "drag points, double-click adds, right-click deletes");
     a.setHint(hb);
@@ -389,6 +399,7 @@ void vocLegacyBands(App& a, const PluginTarget& t, const PluginState& st, const 
   const auto& C = cv.c;
   ImGui::SetCursorScreenPos(p);
   ImGui::InvisibleButton("##bands", ImVec2(p1.x - p.x, p1.y - p.y));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Band levels"));  // K-475
   ImDrawList* dl = cv.dl;
   const float padL = cv.d(8), padR = cv.d(34), top = p.y + cv.d(22), bot = p1.y - cv.d(18);
   const float gx = p.x + padL, gw = p1.x - p.x - padL - padR;
@@ -411,7 +422,7 @@ void vocLegacyBands(App& a, const PluginTarget& t, const PluginState& st, const 
     const double f = vocBandFreq(b, nb, lo, hi, spc);
     const float x = pui::freqToX(f, gx, gw);
     const double fn = vocBandFreq(std::min(nb - 1, b + 1), nb, lo, hi, spc), fp = vocBandFreq(std::max(0, b - 1), nb, lo, hi, spc);
-    const float half = std::clamp((pui::freqToX(fn, gx, gw) - pui::freqToX(fp, gx, gw)) * 0.2f, 1.0f, cv.d(9.0f));
+    const float half = gl::clampSafe((pui::freqToX(fn, gx, gw) - pui::freqToX(fp, gx, gw)) * 0.2f, 1.0f, cv.d(9.0f));
     dl->AddLine(ImVec2(x, bot), ImVec2(x, bot - cv.d(4)), C.gridLine);
     if (b < count) {
       dl->AddRectFilled(ImVec2(x - half, levelY(lv.fx->tel.a[b].load(std::memory_order_relaxed))), ImVec2(x + half, bot), theme::withAlpha(modCol, 0.30f), 1);
@@ -523,29 +534,52 @@ void editorVocoder(App& a, const PluginTarget& t, float width) {
       duskx::cardHead(cv, x + 12, y + 12, 120, "Band curves");
       duskx::comboFieldCompact(a, t, cv, VxEditTarget, x + 112, y + 8, 168, 22, nullptr, lime, 9.6f);
       const int m = std::clamp(static_cast<int>(val(st, VxEditTarget) + 0.5f), 0, kVxMaps - 1);
-      if (duskx::actionButton(a, cv, "##vxpf", x + 286, y + 8, 100, 22, "Pitch follow", d.pf[m], cyan, "The curve follows the modulator pitch shift")) {
+      if (duskx::actionButton(a, cv, "##vxpf", x + 288, y + 8, 96, 22, "Pitch follow", d.pf[m], cyan, "The curve follows the modulator pitch shift")) {
         VxData nd = d;
         nd.pf[m] = !nd.pf[m];
         PluginState ns = st;
         ns.data = vxSerialize(nd);
         setPluginState(a, t, ns, "Vocoder curve pitch follow");
       }
-      if (duskx::actionButton(a, cv, "##vxpts", x + 394, y + 8, 56, 22, "Points", tool == 0, lime, "Edit the curve by its points")) tool = 0;
-      if (duskx::actionButton(a, cv, "##vxdraw", x + 454, y + 8, 56, 22, "Draw", tool == 1, lime, "Draw one value per band")) tool = 1;
-      if (duskx::actionButton(a, cv, "##vxreset", x + 514, y + 8, 56, 22, "Reset", false, lime, "Reset this curve")) {
+      if (a11ytree::collecting()) {  // K-475 A8c: a toggle for this curve
+        a11ytree::node(a11y::Role::Toggle, i18n::tr("Pitch follow"));
+        if (d.pf[m]) a11ytree::states(a11y::state::Pressed);
+      }
+      {  // K-544: the edit tool is one of two, so it is one segmented control
+        const ImVec2 ta = cv.p(x + 392, y + 8), tb = cv.p(x + 504, y + 30);
+        dusk::segTrack(cv, ta, tb);
+        static const char* kTool[2] = {"Points", "Draw"};
+        static const char* kToolHint[2] = {"Edit the curve by its points", "Draw one value per band"};
+        for (int i = 0; i < 2; ++i) {
+          ImVec2 c0, c1;
+          ui::face::segmentRect(ta, tb, 2, i, 0.0f, &c0, &c1);
+          ImGui::SetCursorScreenPos(c0);
+          if (ImGui::InvisibleButton(i ? "##vxdraw" : "##vxpts", ImVec2(c1.x - c0.x, c1.y - c0.y))) tool = i;
+          if (a11ytree::collecting()) {  // K-475 A8c: one of two edit tools
+            a11ytree::node(a11y::Role::Radio, i18n::tr(kTool[i]));
+            if (tool == i) a11ytree::states(a11y::state::Checked);
+          }
+          const bool hov = ImGui::IsItemHovered();
+          dusk::segInTrack(cv, ta, tb, 2, i, tool == i, hov, ImGui::IsItemActive(), false, lime, kTool[i], 9.6f, "vocoder::tool");
+          if (hov) a.setHint(i18n::tr(kToolHint[i]));
+        }
+      }
+      if (duskx::actionButton(a, cv, "##vxreset", x + 512, y + 8, 56, 22, "Reset", false, lime, "Reset this curve")) {
         VxData nd = d;
         nd.maps[m] = vxDefaultData().maps[m];
         PluginState ns = st;
         ns.data = vxSerialize(nd);
         setPluginState(a, t, ns, "Reset vocoder curve");
       }
-      if (duskx::actionButton(a, cv, "##vxflip", x + 574, y + 8, 56, 22, "Flip", false, lime, "Turn this curve upside down")) {
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Reset curve"));  // K-475 A8c
+      if (duskx::actionButton(a, cv, "##vxflip", x + 576, y + 8, 56, 22, "Flip", false, lime, "Turn this curve upside down")) {
         VxData nd = d;
         for (auto& q : nd.maps[m]) q.y = 1.0 - q.y;
         PluginState ns = st;
         ns.data = vxSerialize(nd);
         setPluginState(a, t, ns, "Flip vocoder curve");
       }
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Flip curve"));  // K-475 A8c
       auto [p0, p1] = dusk::well(cv, x + 10, y + 36, w - 20, h - 46);
       const skin::Skin K = vocViewSkin(cv, lime);
       vxCurveEditor(a, t, st, lv, ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - p0.x - 2, p1.y - p0.y - 2), K, tool);
@@ -609,13 +643,13 @@ void editorVocoder(App& a, const PluginTarget& t, float width) {
       duskx::knobCompact(a, t, cv, VxReleaseMs, x + 192, ry + 40, 34, "Release", 64, rose, true);
       duskx::knobCompact(a, t, cv, VxAttCurve, x + 116, ry + 104, 24, "Att curve", 64, rose, false, false, {}, 9.0f, 9.0f);
       duskx::knobCompact(a, t, cv, VxRelCurve, x + 192, ry + 104, 24, "Rel curve", 64, rose, false, false, {}, 9.0f, 9.0f);
-      duskx::toggleTone(a, t, cv, VxMinTimes, x + 10, ry + 104, 66, 22, "Min time", true, lime, 9.2f);
-      duskx::toggleTone(a, t, cv, VcHold, x + 10, ry + 130, 66, 22, "Freeze", true, cyan, 9.2f);
+      duskx::toggleTone(a, t, cv, VxMinTimes, x + 10, ry + 104, 66, 22, "Min time", false, lime, 9.2f);
+      duskx::toggleTone(a, t, cv, VcHold, x + 10, ry + 130, 66, 22, "Freeze", false, cyan, 9.2f);
     } else {
       const bool wideR = val(st, VcRange) >= 0.5f;
       duskx::knobCompact(a, t, cv, wideR ? VcAttackW : VcAttack, x + 40, ry + 40, 34, "Attack", 64, rose, true);
       duskx::knobCompact(a, t, cv, VcRelease, x + 116, ry + 40, 34, "Release", 64, rose, true);
-      duskx::toggleTone(a, t, cv, VcHold, x + 159, ry + 46, 66, 22, "Freeze", true, cyan, 9.2f);
+      duskx::toggleTone(a, t, cv, VcHold, x + 159, ry + 46, 66, 22, "Freeze", false, cyan, 9.2f);
       duskx::tag(cv, x + 12, ry + 122, "RANGE", C.textDim);
       static const char* kRange[2] = {"Narrow", "Wide"};
       duskx::segSwitchTone(a, t, cv, VcRange, x + 60, ry + 118, 160, 22, kRange, 2, rose, 9.4f);
@@ -658,13 +692,15 @@ void editorVocoder(App& a, const PluginTarget& t, float width) {
     duskx::cardHead(cv, x + 12, ry + 12, w - 24, ref ? "Contour" : "Band options");
     if (ref) {
       duskx::tag(cv, x + 12, ry + 34, "FROM", C.textDim);
-      duskx::toggleTone(a, t, cv, VxContourCar, x + 12, ry + 48, 62, 22, "Carrier", true, lime, 9.0f);
-      duskx::toggleTone(a, t, cv, VxContourCons, x + 78, ry + 48, 62, 22, "Cons.", true, lime, 9.0f);
+      duskx::toggleTone(a, t, cv, VxContourCar, x + 12, ry + 48, 60, 22, "Carrier", false, lime, 9.0f);
+      duskx::toggleTone(a, t, cv, VxContourCons, x + 80, ry + 48, 60, 22, "Cons.", false, lime, 9.0f);
       duskx::tag(cv, x + 12, ry + 76, "TO", C.textDim);
-      duskx::toggleTone(a, t, cv, VxContourMod, x + 12, ry + 90, 62, 22, "Mod", true, lime, 9.0f);
-      duskx::toggleTone(a, t, cv, VxContourNoise, x + 78, ry + 90, 62, 22, "Noise", true, lime, 9.0f);
-      duskx::toggleTone(a, t, cv, VxDenoise, x + 12, ry + 128, 128, 22, "Denoise", true, lime, 9.2f);
+      duskx::toggleTone(a, t, cv, VxContourMod, x + 12, ry + 90, 60, 22, "Mod", false, lime, 9.0f);
+      duskx::toggleTone(a, t, cv, VxContourNoise, x + 80, ry + 90, 60, 22, "Noise", false, lime, 9.0f);
+      // K-544 (batch 3 review): the switch draws its name 2 px in, so it starts 2 px left: the name on FROM / TO's column
+      duskx::toggleTone(a, t, cv, VxDenoise, x + 10, ry + 128, 130, 22, "Denoise", true, lime, 9.2f);
     } else {
+      const dusk::OnOffBlock column(x + 12, 128, {"Invert bands", "Swap inputs"});  // K-545: one pair width down the column
       duskx::toggleTone(a, t, cv, VcInvert, x + 12, ry + 40, 128, 22, "Invert bands", true, lime, 9.2f);
       duskx::toggleTone(a, t, cv, VcSwap, x + 12, ry + 68, 128, 22, "Swap inputs", true, lime, 9.2f);
       duskx::knobCompact(a, t, cv, VcSpread, x + 76, ry + 98, 28, "Spread", 80, violet);
@@ -680,9 +716,11 @@ void editorVocoder(App& a, const PluginTarget& t, float width) {
     if (ref) {
       duskx::comboFieldCompact(a, t, cv, VxTone, x + 92, y + 8, 140, 22, "Tone", violet, 9.4f);
       duskx::comboFieldCompact(a, t, cv, VcChord, x + 238, y + 8, 124, 22, "Chord", violet, 9.4f);
-      duskx::valueBarCompact(a, t, cv, VcRoot, x + 368, y + 8, 84, 22, "Root", violet, 9.4f);
-      duskx::valueBarCompact(a, t, cv, VxCarVoices, x + 458, y + 8, 74, 22, "Voi", violet, 9.4f);
-      duskx::valueBarCompact(a, t, cv, VxCarDetune, x + 538, y + 8, 90, 22, "Det", violet, 9.4f);
+      // K-544 (batch 3 review): whole words, the widths to what each field shows
+      duskx::valueBarCompact(a, t, cv, VcRoot, x + 368, y + 8, 68, 22, "Root", violet, 9.4f);
+      duskx::valueBarCompact(a, t, cv, VxCarVoices, x + 442, y + 8, 76, 22, "Voices", violet, 9.4f,
+                             [](double v) { return std::to_string(static_cast<int>(std::lround(v))); });
+      duskx::valueBarCompact(a, t, cv, VxCarDetune, x + 524, y + 8, 104, 22, "Detune", violet, 9.4f);
     } else {
       duskx::comboFieldCompact(a, t, cv, VcCarrier, x + 92, y + 8, 140, 22, "Source", violet, 9.4f);
       duskx::comboFieldCompact(a, t, cv, VcChord, x + 238, y + 8, 124, 22, "Chord", violet, 9.4f);
@@ -757,24 +795,24 @@ struct PitchHist {
 };
 std::map<uint64_t, PitchHist> pitchHist;
 
-// A toggle parameter as a round LED (with the parameter menu, the audit and dev hooks).
+// K-542: a toggle parameter as a small switch face (with the parameter menu, the audit and dev hooks): the soft tint in
+// `col` when on, a plain face when off (it was a round LED). Used where a row caption names the switches (BYP).
 void ledParam(App& a, const PluginTarget& t, const dusk::Canvas& cv, int param, ImVec2 c, float r, ImU32 col, bool dimmed, const char* hint) {
   const Song& s = a.doc.song();
   const ParamId pid = t.pid(param);
   auto desc = describeParam(s, pid);
   const bool on = getParam(s, pid).value_or(0) >= 0.5;
-  ImGui::SetCursorScreenPos(ImVec2(c.x - r - cv.d(3), c.y - r - cv.d(3)));
+  const ImVec2 p0(c.x - r * 1.8f, c.y - r - cv.d(2)), p1(c.x + r * 1.8f, c.y + r + cv.d(2));
+  ImGui::SetCursorScreenPos(p0);
   ImGui::PushID(param);
-  if (ImGui::InvisibleButton("##led", ImVec2(2 * r + cv.d(6), 2 * r + cv.d(6)))) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
+  if (ImGui::InvisibleButton("##sw", ImVec2(p1.x - p0.x, p1.y - p0.y))) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
   audit::bindControl(pid);
   pui::devItemHere(pid);
   if (desc) pui::paramMenuItem(a, pid, *desc);
-  const bool hov = ImGui::IsItemHovered();
-  if (hov) a.setHint(hint);
+  const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+  if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s   (on: click to switch off)") : i18n::N_("%s   (off: click to switch on)"), {std::string(hint)}));
   ImGui::PopID();
-  const ImU32 lc = dimmed ? cv.c.textDim : col;
-  cv.dl->AddCircleFilled(c, r, on ? lc : cv.c.fieldBg, 16);
-  cv.dl->AddCircle(c, r, on ? lc : hov ? cv.c.text : cv.c.fieldBorder, 16, cv.d(1.2f));
+  ui::face::toggle(cv.dl, p0, p1, cv.d(3), on, hov, held, dimmed, col, "spectral::keySwitch");
 }
 
 void pitchHistoryView(const dusk::Canvas& cv, const PluginState& st, PitchHist& h, uint16_t targets, uint16_t bypass, ImVec2 p0, ImVec2 p1,
@@ -792,7 +830,7 @@ void pitchHistoryView(const dusk::Canvas& cv, const PluginState& st, PitchHist& 
     }
   }
   const double lo = std::floor(centre) - 7, hi = lo + 14;
-  const float gx0 = p0.x + cv.d(34), gx1 = p1.x - cv.d(8), top = p0.y + cv.d(8), bot = p1.y - cv.d(18);
+  const float gx0 = p0.x + cv.d(34), gx1 = p1.x - cv.d(8), top = p0.y + cv.d(22), bot = p1.y - cv.d(18);  // 22: below the legend
   auto Y = [&](double midi) { return bot - static_cast<float>((midi - lo) / (hi - lo)) * (bot - top); };
   auto X = [&](double tt) { return gx1 - static_cast<float>((now - tt) / kSpan) * (gx1 - gx0); };
   ImGui::PushFont(app().fontMono, cv.font(9.0f));
@@ -814,7 +852,7 @@ void pitchHistoryView(const dusk::Canvas& cv, const PluginState& st, PitchHist& 
     char b[12];
     std::snprintf(b, sizeof b, s == 0 ? "now" : "-%d s", s);
     const ImVec2 ts = ui::TextSizeExact(b);
-    cv.dl->AddText(ImVec2(std::clamp(x - ts.x * 0.5f, gx0, gx1 - ts.x), bot + cv.d(3)), C.textDim, b);
+    cv.dl->AddText(ImVec2(gl::clampSafe(x - ts.x * 0.5f, gx0, gx1 - ts.x), bot + cv.d(3)), C.textDim, b);
   }
   ImGui::PopFont();
   cv.dl->PushClipRect(ImVec2(gx0, top), ImVec2(gx1, bot), true);
@@ -1001,7 +1039,8 @@ void editorPitcher(App& a, const PluginTarget& t, float width) {
     else duskx::comboFieldCompact(a, t, cv, PcLowest, x + 12, y + 58, 133, 22, "Low", cyan, 9.4f);
     if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Lowest pitch the detector accepts (also its analysis window)"));
     duskx::valueBarCompact(a, t, cv, PcReference, x + 151, y + 58, 133, 22, "A4", amber, 9.4f);
-    duskx::toggleTone(a, t, cv, PcBypassAll, x + 12, y + 84, 272, 20, "Bypass all keys", true, duskx::dimmedCol(cv, rose, !ref), 9.0f);
+    // K-544 (batch 3 review): the name on the Key / Low fields' column (the switch draws its name 2 px in)
+    duskx::toggleTone(a, t, cv, PcBypassAll, x + 10, y + 84, 274, 20, "Bypass all keys", true, duskx::dimmedCol(cv, rose, !ref), 9.0f);
     // Twelve keys between the input and output pitch rails, the bypass LEDs below.
     auto [r0, r1] = dusk::well(cv, x + 300, y + 8, w - 310, h - 16);  // starts on row 3's column edge
     const float kx0 = r0.x + cv.d(30), kx1 = r1.x - cv.d(10), kw = (kx1 - kx0) / 12.0f;
@@ -1072,7 +1111,7 @@ void editorPitcher(App& a, const PluginTarget& t, float width) {
     duskx::knobCompact(a, t, cv, PcFormant, x + 242, y + 38, 44, "Gender", 76, violet, false, false, duskx::fmtSt);
     duskx::knobCompact(a, t, cv, PcFine, x + 50, y + 112, 32, "Fine", 76, cyan, false, !ref);
     duskx::knobCompact(a, t, cv, PcStereo, x + 146, y + 112, 32, "Stereo", 76, lime, false, !ref);
-    duskx::toggleTone(a, t, cv, PcPreserve, x + 196, y + 120, 88, 22, "Keep formants", true, violet, 9.0f);
+    duskx::toggleTone(a, t, cv, PcPreserve, x + 196, y + 120, 88, 22, "Keep formants", false, violet, 9.0f);
     if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Keep formants: pitch-synchronous resynthesis with the gender control (off: delay-line shifter)"));
   }
   // ---- voices (x 308..660)
@@ -1117,12 +1156,12 @@ void editorPitcher(App& a, const PluginTarget& t, float width) {
     }
     duskx::cardHead(cv, x + 12, y + 12, w - 24, "MIDI", used ? b : (ref ? "no voices" : "reference model only"), used ? violet : C.textDim);
     const ImU32 vc = duskx::dimmedCol(cv, violet, !ref);
-    duskx::toggleTone(a, t, cv, PcMidiTargets, x + 12, y + 34, 76, 22, "Targets", true, vc, 9.0f);
-    duskx::toggleTone(a, t, cv, PcMidiOctaves, x + 94, y + 34, 76, 22, "Octaves", true, vc, 9.0f);
-    duskx::toggleTone(a, t, cv, PcHarmonize, x + 176, y + 34, 76, 22, "Harmony", true, vc, 9.0f);
-    duskx::toggleTone(a, t, cv, PcHarmMix, x + 12, y + 60, 76, 22, "Mix dry", true, vc, 9.0f);
-    duskx::toggleTone(a, t, cv, PcHarmVel, x + 94, y + 60, 76, 22, "Velocity", true, vc, 9.0f);
-    duskx::valueBarCompact(a, t, cv, PcMidiPort, x + 176, y + 60, 76, 22, "Port", violet, 9.0f,
+    duskx::toggleTone(a, t, cv, PcMidiTargets, x + 12, y + 34, 74, 22, "Targets", false, vc, 9.0f);
+    duskx::toggleTone(a, t, cv, PcMidiOctaves, x + 94, y + 34, 74, 22, "Octaves", false, vc, 9.0f);
+    duskx::toggleTone(a, t, cv, PcHarmonize, x + 176, y + 34, 74, 22, "Harmony", false, vc, 9.0f);
+    duskx::toggleTone(a, t, cv, PcHarmMix, x + 12, y + 60, 74, 22, "Mix dry", false, vc, 9.0f);
+    duskx::toggleTone(a, t, cv, PcHarmVel, x + 94, y + 60, 74, 22, "Velocity", false, vc, 9.0f);
+    duskx::valueBarCompact(a, t, cv, PcMidiPort, x + 176, y + 60, 74, 22, "Port", violet, 9.0f,
                            [](double v) { return v < 0 ? std::string("all") : std::to_string(static_cast<int>(std::lround(v))); }, 0, !ref);
     for (int k = 0; k < 4; ++k) {
       char lb[8];
@@ -1199,13 +1238,13 @@ void editorScratcher(App& a, const PluginTarget& t, float width) {
     const ImVec2 c((p.x + p1.x) * 0.5f, (p.y + p1.y) * 0.5f - cv.d(4.0f));
     const float R = (p1.y - p.y) * 0.5f - cv.d(26.0f);
     dl->AddCircleFilled(c, R + cv.d(4.0f), C.cardBorder, 96);
-    dl->AddCircleFilled(c, R, C.dark ? C.wellBg : theme::mix(C.wellBg, C.text, 0.45f), 96);
+    dl->AddCircleFilled(c, R, platterFill(C), 96);
     for (float r = R * 0.42f; r < R - 3; r += cv.d(4.0f)) dl->AddCircle(c, r, theme::withAlpha(C.dark ? C.text : C.wellBg, 0.08f), 96);
     dl->AddCircleFilled(c, R * 0.34f, col, 64);
     dl->AddCircleFilled(c, cv.d(3.0f), C.wellBg, 16);
     const float ang = lv.v(TvAngle) * 6.2831853f - 1.5707963f;
     dl->AddLine(ImVec2(c.x + std::cos(ang) * R * 0.38f, c.y + std::sin(ang) * R * 0.38f), ImVec2(c.x + std::cos(ang) * (R - 4), c.y + std::sin(ang) * (R - 4)),
-                C.dark ? C.textHi : C.wellBg, cv.d(2.5f));
+                tonearmInk(C), cv.d(2.5f));
     const float hand = std::clamp(lv.fx ? lv.v(TvHandPos) : val(st, ScHand), 0.0f, 1.0f);
     const float hr = R + cv.d(12.0f);
     dl->PathArcTo(c, hr, -1.5707963f - 2.4f, -1.5707963f, 48);
@@ -1316,7 +1355,7 @@ void editorScratcher(App& a, const PluginTarget& t, float width) {
   }
 
   // ---- the fader curves (x 596..828)
-  static const char* const kCurves[3] = {"Smooth", "Sharp", "Cut"};
+  static const char* const kCurves[3] = {C_("curve shape", "Smooth"), "Sharp", C_("curve shape", "Cut")};
   {
     const float x = kSplit + 8, w = kW - 12 - x;
     const auto [g0, g1] = dusk::well(cv, x, 44, w, 212);
@@ -1382,13 +1421,13 @@ void editorScratcher(App& a, const PluginTarget& t, float width) {
     };
     k401fx::section(cv, 12, 364, hw, 92, "MOTOR", col);
     k401fx::cellToggle(a, t, cv, ScMotor, k401fx::cellX(16, hw - 8, 0, 3), 390, 96, "Motor", col);
-    k401fx::knob(a, t, cv, ScStart, k401fx::cellX(16, hw - 8, 1, 3), 390, "Start", col, 120, secs);
+    k401fx::knob(a, t, cv, ScStart, k401fx::cellX(16, hw - 8, 1, 3), 390, C_("start position", "Start"), col, 120, secs);
     k401fx::knob(a, t, cv, ScStop, k401fx::cellX(16, hw - 8, 2, 3), 390, "Stop", col, 120, secs);
     const float x = 12 + hw + 8;
     k401fx::section(cv, x, 364, hw, 92, "HAND", col);
     k401fx::cellToggle(a, t, cv, ScGrab, k401fx::cellX(x + 4, hw - 8, 0, 3), 390, 96, "Hold", col);
     k401fx::knob(a, t, cv, ScRange, k401fx::cellX(x + 4, hw - 8, 1, 3), 390, "Range", col, 120, secs);
-    k401fx::knob(a, t, cv, ScSmooth, k401fx::cellX(x + 4, hw - 8, 2, 3), 390, "Smooth", col, 120, [](double v) {
+    k401fx::knob(a, t, cv, ScSmooth, k401fx::cellX(x + 4, hw - 8, 2, 3), 390, C_("smoothing", "Smooth"), col, 120, [](double v) {
       char b[16];
       std::snprintf(b, sizeof b, "%.0f ms", v);
       return std::string(b);
@@ -1417,6 +1456,7 @@ void editorScratcher(App& a, const PluginTarget& t, float width) {
     }
     ImGui::SetCursorScreenPos(w0);
     ImGui::InvisibleButton("##recorded", ImVec2(std::max(1.0f, w1.x - w0.x), std::max(1.0f, w1.y - w0.y)));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Recorded input"));  // K-475 A8c: the last seconds of input the deck plays from
     if (ImGui::IsItemHovered()) a.setHint(i18n::tr("The last 6 seconds of input the deck plays from; the line is where the deck is reading now"));
   }
   dusk::end(cv);

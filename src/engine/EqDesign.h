@@ -26,6 +26,7 @@
 #include "../core/PluginInfo.h"
 #include "../core/PluginParams.h"
 #include "Dsp.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -44,7 +45,7 @@ inline float eqParamOr(const PluginState& s, int index, float dflt) {
 
 // First-order low/high pass as a biquad (b2 = a2 = 0).
 inline void eqFirstOrder(dsp::Biquad& bq, bool highPass, double sr, double hz) {
-  hz = std::clamp(hz, 10.0, sr * 0.49);
+  hz = gl::clampSafe(hz, 10.0, sr * 0.49);
   double K = std::tan(dsp::kPi * hz / sr);
   double n = 1.0 / (1.0 + K);
   bq.b0 = highPass ? n : K * n;
@@ -155,7 +156,7 @@ inline void rbj(dsp::Biquad& bq, Kind k, double A, double alpha, double sw, doub
 // analog prototype's poles, numerator fitted so |H| equals the analog
 // magnitude at DC, at Nyquist and at the section frequency.
 inline void matched(dsp::Biquad& bq, Kind k, double f0, double sr, double Q, double A) {
-  f0 = std::clamp(f0, 1.0, sr * 4.0);
+  f0 = gl::clampSafe(f0, 1.0, sr * 4.0);
   double w0 = dsp::kTwoPi * f0 / sr;
   // Analog pole pair (natural frequency factor, pole Q).
   double pw = 1, pq = Q;

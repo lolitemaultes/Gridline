@@ -28,7 +28,8 @@ struct ParamId {
 // Parameter index layout per owner kind:
 //   song         SongParam
 //   channel      ChannelParam, then generator plugin params at kChannelPluginBase + k,
-//                note processor params at kNoteFxBase + fx*kNoteFxStride + k
+//                note processor params at kNoteFxBase + fx*kNoteFxStride + k,
+//                MIDI controllers at kChannelCcBase + cc
 //   mixer track  MixerParam, then slot params at kSlotBase + slot*kSlotStride + k,
 //                slot mix at kSlotBase + slot*kSlotStride + kSlotMix
 // GrooveAccent (K-152): how much of the groove's accents plays (SongGroove::accent), automatable like swing.
@@ -63,6 +64,10 @@ enum class MixerParam : uint32_t {
   EqLowGain, EqMidGain, EqHighGain, EqLowFreq, EqMidFreq, EqHighFreq, EqLowQ, EqMidQ, EqHighQ,
   Depth,  // Stage distance (MixerTrack::depth), 0..1
   Focus,  // Stage focus (MixerTrack::focus), -1..1
+  // K-480 surround (appended: saved by index). Listed for automation only in a surround project.
+  Azimuth,  // MixerTrack::az, -180..180 degrees (automation takes the shorter way round)
+  Spread,   // MixerTrack::spread, 0..1
+  SubSend,  // MixerTrack::sub, 0..1
   Count
 };
 inline constexpr uint32_t kChannelPluginBase = 100;
@@ -75,6 +80,8 @@ inline constexpr uint32_t kSendBase = 200;    // mixer track: send level to mixe
 inline constexpr uint32_t kNoteFxBase = 5000;
 inline constexpr uint32_t kNoteFxStride = 200;
 inline constexpr int kMaxNoteFx = 8;  // note processors per channel
+inline constexpr uint32_t kChannelCcBase = 8000;
+inline bool isChannelCc(uint32_t index) { return index >= kChannelCcBase && index < kChannelCcBase + 128; }
 
 inline ParamId songParam(SongParam p) { return {kSongId, static_cast<uint32_t>(p)}; }
 inline ParamId channelParam(ObjectId ch, ChannelParam p) { return {ch, static_cast<uint32_t>(p)}; }
@@ -83,6 +90,7 @@ inline ParamId channelPluginParam(ObjectId ch, int k) { return {ch, kChannelPlug
 inline ParamId noteFxParam(ObjectId ch, int fx, int k) {
   return {ch, kNoteFxBase + static_cast<uint32_t>(fx) * kNoteFxStride + static_cast<uint32_t>(k)};
 }
+inline ParamId channelCcParam(ObjectId ch, int cc) { return {ch, kChannelCcBase + static_cast<uint32_t>(cc)}; }
 inline ParamId mixerParam(ObjectId t, MixerParam p) { return {t, static_cast<uint32_t>(p)}; }
 inline ParamId slotParam(ObjectId t, int slot, int k) {
   return {t, kSlotBase + static_cast<uint32_t>(slot) * kSlotStride + static_cast<uint32_t>(k)};
@@ -91,6 +99,19 @@ inline ParamId slotMixParam(ObjectId t, int slot) { return slotParam(t, slot, st
 inline ParamId slotEnableParam(ObjectId t, int slot) { return slotParam(t, slot, static_cast<int>(kSlotEnable)); }
 // Level of the send from mixer track t to the track at mixer index `destIndex`.
 inline ParamId sendParam(ObjectId t, int destIndex) { return {t, kSendBase + static_cast<uint32_t>(destIndex)}; }
+
+// GitHub #109: MIDI controllers a channel sends its instrument (Channel::midiCc); CC 64 is ChannelParam::Sustain.
+bool channelCcAllowed(int cc);
+std::string midiCcName(int cc);  // "Modulation (CC 1)", "CC 20"
+const char* midiCcRefusal(int cc);  // why a number can't be one, in a sentence ("" when it can)
+// Where a controller usually rests: what a MIDI reset sets (modulation 0, expression 127), centre for those with one.
+constexpr int channelCcRest(int cc) {
+  return cc == 7 || cc == 11 ? 127 : cc == 2 || cc == 10 || (cc >= 71 && cc <= 74) ? 64 : 0;
+}
+// The channel's entry for a controller, added with `value` (channelCcRest when below 0); nullptr when not allowed.
+ChannelCc* ensureChannelCc(Channel& c, int cc, float value = -1);
+// Takes a controller out of its channel once no lane, clip or link moves it. False: it is still in use, or not there.
+bool dropUnusedChannelCc(Song& song, ParamId id);
 
 // Descriptor for a parameter, or nullopt if the ParamId does not resolve in `song`.
 std::optional<ParamDesc> describeParam(const Song& song, ParamId id);
@@ -104,6 +125,8 @@ using ParamReadHook = void (*)(ParamId);
 void setParamReadHook(ParamReadHook hook);
 // Display name including the owner, e.g. "Kick › Volume".
 std::string paramDisplayName(const Song& song, ParamId id);
+// K-545: the same with the setting in the interface language, for menus and rows (never stored: a clip's name stays English).
+std::string paramShownName(const Song& song, ParamId id);
 // All parameters currently present in the song (song params, then per channel).
 std::vector<ParamId> listParams(const Song& song);
 

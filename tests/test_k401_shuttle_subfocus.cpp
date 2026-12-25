@@ -68,7 +68,8 @@ int main() {
   expect(llInfo != nullptr, "gl.lowlift registered");
   if (!tgInfo || !llInfo) return finish();
 
-  expect(tgInfo->params.size() == 41 && TgCount == 41, "Shuttle preserves all 41 parameters");
+  // K-504 appended Follow Kerf, Kerf channel and Gate open after the 41 (old states fill them with defaults).
+  expect(tgInfo->params.size() == 44 && TgCount == 44 && TgFollowKerf == 41, "Shuttle preserves all 41 parameters (+3 K-504 link params at the end)");
   expect(llInfo->params.size() == 26 && LlCount == 26, "Sub Focus preserves all 26 parameters");
   expect(tgInfo->editorWidth == 1020, "Shuttle editorWidth matches Dusk Grid Option A design width (1020)");
   expect(llInfo->editorWidth == 880, "Sub Focus editorWidth matches Dusk Grid Option A design width (880)");

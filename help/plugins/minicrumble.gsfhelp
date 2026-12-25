@@ -1,0 +1,76 @@
+--- topic
+id: plugin[gl.minicrumble]
+kind: window
+title: Crumble
+summary: A bitcrusher that lowers the sample rate and bit depth.
+keywords: [bitcrusher, lo-fi, sample rate, bits]
+tags: [plugins, effects]
+status: draft
+---
+Jitter makes the rate wobble at random, Smooth softens the steps, and Dither adds a little noise.
+
+--- topic
+id: plugin[gl.minicrumble]/params/rate
+kind: pluginParam
+param: 0
+title: Rate
+summary: The sample rate the sound is held at.
+keywords: [rate, sample rate, decimate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minicrumble]/params/bits
+kind: pluginParam
+param: 1
+title: Bits
+summary: How many bits the sound is crushed to.
+keywords: [bits, bit depth]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minicrumble]/params/jitter
+kind: pluginParam
+param: 2
+title: Jitter
+summary: Makes the sample rate wobble at random.
+keywords: [jitter, random]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minicrumble]/params/smooth
+kind: pluginParam
+param: 3
+title: Smooth
+summary: Smooths the stepped sound.
+keywords: [smooth, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minicrumble]/params/dither
+kind: pluginParam
+param: 4
+title: Dither
+summary: Adds a little noise to soften the crushing.
+keywords: [dither, noise]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minicrumble]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

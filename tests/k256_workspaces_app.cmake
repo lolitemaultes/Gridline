@@ -1,11 +1,10 @@
 # Gridline - K-256 / K-340: customisable bars, pinned commands, what a workspace keeps, the Studio dock
 # plan and Studio's zone keys, in the real app (hidden, isolated config folder and HOME, SDL's dummy
 # audio driver, the development layouts):
-#   1. every layout's bar model is the bar as designed (no pins, every part in its place);
-#   2. a pinned command shows on the bar of every layout and a click on it (dev input) runs it; parts
+#   1. Studio's and the Tracker's bar models are the bar as designed (no pins, every part in its place);
+#   2. a pinned command shows on the bar of both layouts and a click on it (dev input) runs it; parts
 #      switched off and moved stay so after a restart, one settings write each;
 #   3. the palette: Ctrl+Enter (dev "palette pin") pins and unpins, the pinned rows lead the empty list;
-#   4. a workspace with its own bar: switching swaps the bar in and out;
 #   5. Studio: a workspace keeps its dock plan; switching rebuilds it (the tree captured again is the
 #      same) and every open window is drawn inside the main window;
 #   6. Studio's zone keys: off by default; on, Tab+digit jumps, Tab alone goes back, the digit never
@@ -50,11 +49,9 @@ endfunction()
 configure_file("${DEMO}" "${OUT}/song.gridline.json" COPYONLY)
 
 # ---- 1. the bars as designed ----
-set(want_studio "menus transport pins tempo position pattern master monitor windows")
-set(want_live "browser tempo meter metronome quantise key position transport recording capture sessionRecord recordMenu pins back follow loop punch range cpu draw typing view")
-set(want_logic "panes toStart- nav cycle display countIn click typing pins master rightPanes")  # go to start: off as designed
+set(want_studio "menus transport capture pins tempo position pattern master monitor windows")  # (K-479: Capture after the transport)
 set(want_tracker "pins")
-foreach(l studio live logic tracker)
+foreach(l studio tracker)
   run(default_${l} d_${l} ${l} "5 toasts clear\n30 toolbar dump\n40 quit discard\n" --frames 60)
   string(REGEX MATCH "TOOLBAR ${l} own 0/0 parts ([^\n]*) pins\n" line "${out}")
   set(got "${CMAKE_MATCH_1}")
@@ -66,7 +63,7 @@ foreach(l studio live logic tracker)
 endforeach()
 
 # ---- 2. a pinned command on every bar; a click on it runs it ----
-foreach(l studio live logic tracker)
+foreach(l studio tracker)
   set(s "5 toasts clear\n10 toolbar pin cmd:options.metronome Metronome\n20 toolbar dump\n24 palette state\n")
   string(APPEND s "30 toolbar run 0\n40 palette state\n50 shot \"${OUT}/pinned_${l}.ppm\"\n60 quit discard\n")
   run(pin_${l} p_${l} ${l} "${s}" --frames 80)
@@ -97,7 +94,7 @@ run(parts_a pa studio "5 toasts clear\n10 toolbar hide monitor\n12 toolbar move 
 run(parts_b pa studio "20 toolbar dump\n30 quit discard\n" --frames 40)
 string(REGEX MATCH "TOOLBAR studio own 0/0 parts ([^\n]*) pins" _ "${out}")
 set(got "${CMAKE_MATCH_1}")
-if(NOT got STREQUAL "menus transport pins tempo pattern position master monitor- windows")
+if(NOT got STREQUAL "menus transport capture pins tempo pattern position master monitor- windows")
   fail("Studio: a part off and the pattern picker one place earlier, kept after a restart (${got})")
 else()
   ok("Studio: parts off and moved, kept after a restart")
@@ -105,16 +102,6 @@ endif()
 file(READ "${OUT}/cfg_pa/gridline/settings.json" st)
 if(NOT st MATCHES "layout.studio.toolbar")
   fail("Studio: the bar was not saved")
-endif()
-# Smooth: the older show / hide switches become its bar, once.
-file(MAKE_DIRECTORY "${OUT}/cfg_mig/gridline" "${OUT}/cfg_mig/home")
-file(WRITE "${OUT}/cfg_mig/gridline/settings.json"
-     "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"logic\", \"ui.cbar.click\": false, \"ui.cbar.toStart\": true}}\n")
-run(migrate mig logic "20 toolbar dump\n30 quit discard\n" --frames 40)
-if(NOT out MATCHES "TOOLBAR logic own 0/0 parts [^\n]*toStart [^\n]*click-")
-  fail("Smooth: ui.cbar.* not migrated")
-else()
-  ok("Smooth: the older switches migrated into its bar")
 endif()
 
 # ---- 3. the palette: pin and unpin, pinned first ----
@@ -132,28 +119,6 @@ if(NOT CMAKE_MATCH_1 STREQUAL "cmd:options.metronome" OR NOT out MATCHES "palett
   fail("palette: unpinned (${CMAKE_MATCH_1})")
 else()
   ok("palette: unpinned again")
-endif()
-
-# ---- 4. a workspace with its own bar ----
-set(s "5 toasts clear\n10 workspace add Mix\n14 workspace keep 1 bar on\n18 toolbar hide click\n24 toolbar dump\n26 workspace dump\n")
-string(APPEND s "30 workspace select 0\n40 toolbar dump\n50 workspace select 1\n60 toolbar dump\n70 quit discard\n")
-run(ownbar ob logic "${s}" --frames 90)
-string(REGEX MATCHALL "TOOLBAR logic own [01]/0 parts [^\n]*" dumps "${out}")
-list(LENGTH dumps n)
-if(n LESS 3)
-  fail("own bar: three dumps (${n})")
-else()
-  list(GET dumps 0 d0)
-  list(GET dumps 1 d1)
-  list(GET dumps 2 d2)
-  if(NOT d0 MATCHES "own 1/0.*click-" OR NOT d1 MATCHES "own 0/0" OR d1 MATCHES "click-" OR NOT d2 MATCHES "own 1/0.*click-")
-    fail("own bar: switching swaps the workspace's bar in and out (${d0} | ${d1} | ${d2})")
-  else()
-    ok("own bar: switching swaps the workspace's own bar in and out")
-  endif()
-endif()
-if(NOT out MATCHES "\\[Mix bar\\]")
-  fail("own bar: the workspace says it keeps a bar")
 endif()
 
 # ---- 5. Studio: a workspace's dock plan ----
@@ -203,20 +168,15 @@ endif()
 if(NOT out MATCHES "ZONES on 1 live 1 tabset 0 [^\n]* tabbing 0")
   fail("zone keys: tabbing off while they are on")
 endif()
-# Clips' key set gives Tab its own work: zone keys never act there.
-run(zones_clips zc live "5 toasts clear\n8 zones on\n${zk}40 quit discard\n" --frames 60)
-if(out MATCHES "zones jump")
-  fail("zone keys: none in Clips")
-endif()
 
 # ---- 7. the drawer, the bar list and the settings page draw ----
 run(drawer dr studio "5 toasts clear\n10 workspace starters\n20 workspace drawer on\n40 shot \"${OUT}/drawer.ppm\"\n42 workspace drawer edit 1\n60 shot \"${OUT}/drawer_edit.ppm\"\n70 quit discard\n" --frames 90)
-foreach(l studio live logic tracker)
+foreach(l studio tracker)
   run(barlist_${l} bl_${l} ${l} "5 toasts clear\n8 toolbar pin cmd:options.metronome Metronome\n10 toolbar list\n20 toolbar find metro\n40 shot \"${OUT}/barlist_${l}.ppm\"\n50 quit discard\n" --frames 70)
 endforeach()
 run(page pg studio "5 toasts clear\n8 toolbar pin cmd:options.metronome Metronome\n10 workspace add Mix\n40 shot \"${OUT}/layouts_page.ppm\"\n60 quit discard\n" --frames 80 --show settings:13)
 set(missing "")
-foreach(f drawer drawer_edit barlist_studio barlist_live barlist_logic barlist_tracker layouts_page)
+foreach(f drawer drawer_edit barlist_studio barlist_tracker layouts_page)
   if(NOT EXISTS "${OUT}/${f}.ppm")
     string(APPEND missing " ${f}")
   endif()

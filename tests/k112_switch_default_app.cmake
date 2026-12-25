@@ -1,9 +1,8 @@
 # Gridline - K-284: a layout switch always opens that layout's designed arrangement.
-#   A config holds a deliberately odd saved arrangement for every layout (each dock file with its
-#   splits turned the other way, the regions of Clips and Smooth hidden and shown against the
-#   design) and version keys that accept them. The app starts in Studio and switches
-#   Studio -> Clips -> Smooth -> Tracker -> Studio -> Smooth -> Studio (the region shells, as
-#   development layouts).
+#   A config holds a deliberately odd saved arrangement for Studio and the Tracker (each dock file
+#   with its splits turned the other way) and version keys that accept them. The app starts in Studio
+#   and switches Studio -> Tracker -> Studio -> Tracker -> Studio (the Tracker's region shell, as a
+#   development layout).
 #   After each switch the dock tree, the regions and the open windows equal those of a run from a
 #   clean config doing the same switches, and the dock tree has the shape of a clean start in that
 #   layout. The start itself keeps the last session's arrangement (the odd Studio one).
@@ -12,6 +11,7 @@ cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_DEV_DISK_FREE_GB} "500")  # the versions and spill floors read 500 GB free, whatever the disk has
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 set(failures 0)
 macro(fail msg)
@@ -20,8 +20,7 @@ macro(fail msg)
 endmacro()
 
 set(base "\"ui.layoutChosen\": true, \"ui.layoutDev\": true")
-set(switches --switch-layout live@20 --switch-layout logic@40 --switch-layout tracker@60 --switch-layout studio@80
-    --switch-layout logic@100 --switch-layout studio@120)
+set(switches --switch-layout tracker@60 --switch-layout studio@80 --switch-layout tracker@100 --switch-layout studio@120)
 set(script "5 toasts clear\n")
 foreach(f 15 35 55 75 95 115 135)
   string(APPEND script "${f} layout docks\n${f} layout dump\n${f} layout state\n")
@@ -80,7 +79,7 @@ run(prep "${base}" "" 100 ${switches})
 unset(ENV{GRIDLINE_SAVE_LAYOUT})
 set(odd "${OUT}/odd")
 file(MAKE_DIRECTORY "${odd}")
-foreach(f layout.ini layout-live-shell.ini layout-logic-shell.ini layout-tracker.ini)
+foreach(f layout.ini layout-tracker.ini)
   set(src "${OUT}/cfg_prep/gridline/${f}")
   if(NOT EXISTS "${src}")
     fail("the prep run saved no ${f}")
@@ -98,9 +97,8 @@ foreach(f layout.ini layout-live-shell.ini layout-logic-shell.ini layout-tracker
 endforeach()
 
 # ---- the odd config, and a clean one, through the same switches ----
-set(versions "\"ui.layoutVersion\": 9999, \"ui.layoutVersion.live\": 9999, \"ui.layoutVersion.logic\": 9999, \"ui.layoutVersion.tracker\": 9999, \"ui.layoutVersion.live.shell\": 9999, \"ui.layoutVersion.logic.shell\": 9999")
-set(states "\"layout.live.state\": \"{\\\"hidden\\\":[\\\"live.browser\\\",\\\"live.clip\\\"],\\\"shown\\\":[\\\"live.side\\\",\\\"live.mixer\\\"]}\", \"layout.logic.state\": \"{\\\"hidden\\\":[\\\"logic.inspector\\\"],\\\"shown\\\":[\\\"logic.library\\\",\\\"logic.right\\\",\\\"logic.grid\\\"]}\", \"layout.logic.panesKept\": true")
-run(odd "${base}, \"ui.layout\": \"studio\", ${versions}, ${states}" "${odd}" 140 ${switches})
+set(versions "\"ui.layoutVersion\": 9999, \"ui.layoutVersion.tracker\": 9999")
+run(odd "${base}, \"ui.layout\": \"studio\", ${versions}" "${odd}" 140 ${switches})
 run(fresh "${base}" "" 140 ${switches})
 
 # The odd arrangement is really there: the start keeps the last session's (odd) Studio dock tree.
@@ -115,7 +113,7 @@ else()
 endif()
 
 set(i 0)
-foreach(pair "35;live" "55;logic" "75;tracker" "95;studio" "115;logic" "135;studio")
+foreach(pair "75;tracker" "95;studio" "135;studio")
   list(GET pair 0 f)
   list(GET pair 1 lay)
   between(a "${odd_log}" "DOCKS BEGIN frame ${f} layout ${lay}" "DOCKS END")

@@ -1,7 +1,7 @@
 # Gridline 0.7.8 - moving parts in the control bar list (right-click an empty bit of a bar), in the real
 # app (hidden, an isolated config folder and HOME, SDL's dummy audio driver, the development layouts),
 # with the mouse through dev input:
-#   1. Studio, Clips and Smooth: a part dragged down by its name lands after the row the line showed, a
+#   1. Studio: a part dragged down by its name lands after the row the line showed, a
 #      part dragged up by its grip lands before the first row, and a part dragged below the last row of
 #      its group lands at the end of the group; the line is reported while dragging; the bar's model
 #      follows at once, is the same after a restart, and Reset puts it back;
@@ -84,11 +84,9 @@ function(drag var f x0 y0 x1 y1 tag shot)
   set(${var} "${s}" PARENT_SCOPE)
 endfunction()
 
-# ---- 1. Studio, Clips and Smooth ----
+# ---- 1. Studio ----
 set(sec_studio left)
-set(sec_live left)
-set(sec_logic switches)
-foreach(l studio live logic)
+foreach(l studio)
   # Where the rows of the group are (the list draws the same in every run of one size and config).
   run(rows_${l} ${l} ${l} "${open}30 toolbar rows\n32 toolbar dump\n40 quit discard\n")
   parts_of("${out}" ${l} before)
@@ -212,7 +210,8 @@ else()
   list(GET dumps 0 d0)
   list(GET dumps 1 d1)
   list(GET dumps 2 d2)
-  if(NOT first STREQUAL "menus" OR NOT d0 MATCHES "own 1/0 parts transport pins tempo menus position" OR NOT d1 MATCHES "own 0/0 parts menus transport pins tempo position"
+  # (K-479: Capture after the transport is the third row; the drag puts Menus after it)
+  if(NOT first STREQUAL "menus" OR NOT d0 MATCHES "own 1/0 parts transport capture menus pins tempo position" OR NOT d1 MATCHES "own 0/0 parts menus transport capture pins tempo position"
      OR NOT d2 STREQUAL "${d0}")
     fail("workspace: the drag changes the workspace's own bar only (${d0} | ${d1} | ${d2})")
   else()

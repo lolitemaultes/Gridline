@@ -79,10 +79,6 @@ bool& automationFromController();
 // While true, parameter changes are not recorded as automation (an instrument records them
 // its own way, J-159).
 bool& automationRecordHold();
-// R06-11: a take is writing this parameter now (its control shows the value written, not the curve).
-bool automationTakeActive(ParamId pid);
-// Checkpoint 60 (N59-03): Clips' Arrangement takes still waiting for the launches to be written.
-bool automationTakesPending();
 // Checkpoint 60 (N59-01): the hand override. A move of an automated control while the song plays and
 // no take writes it holds the parameter at the control's value (the live engine only: renders follow
 // the automation). Per-session UI state: never an edit, never saved or shared. Clips keeps it until

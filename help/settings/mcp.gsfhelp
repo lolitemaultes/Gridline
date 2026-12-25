@@ -1,0 +1,91 @@
+--- topic
+id: settings/mcp/allowEdits
+kind: setting
+title: Assistants may change the project
+summary: AI assistants may change the project and write files; off, they only look.
+keywords: [ai, assistant, mcp]
+tags: [settings]
+status: draft
+---
+Each change is one undo step, labelled AI.
+
+--- topic
+id: settings/mcp/enabled
+kind: setting
+title: Allow AI assistants
+summary: Starts a server AI assistants can use to control Gridline; off in safe mode.
+keywords: [ai, assistant, mcp]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/mcp/exportFolder
+kind: setting
+title: Assistant export folder
+summary: One more folder assistants may write renders and saves to, beside the project's.
+keywords: [ai, mcp, export]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/mcp/listen
+kind: setting
+title: Listen on
+summary: Where the assistant server listens: this computer, virtual machines, an address, or all.
+keywords: [ai, mcp, network]
+tags: [settings]
+status: draft
+---
+A token is always required.
+
+--- topic
+id: settings/mcp/listenAddress
+kind: setting
+title: Listen address
+summary: The address the assistant server listens on when a specific address is chosen.
+keywords: [ai, mcp, address]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/mcp/listenConfirmed
+kind: setting
+title: Network access confirmed
+summary: Set once you confirmed that assistants may reach Gridline beyond this computer.
+keywords: [ai, mcp]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/mcp/port
+kind: setting
+title: Assistant server port
+summary: The assistant server's port; 0 picks a free one.
+keywords: [ai, mcp, port]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/mcp/propose
+kind: setting
+title: Propose changes first
+summary: With edits allowed, an assistant's changes wait for you to accept or discard each.
+keywords: [ai, mcp, review]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/mcp/token
+kind: setting
+title: Assistant token
+summary: A fallback store for the assistant server's token, normally kept in a safer place.
+keywords: [ai, mcp, token]
+tags: [settings]
+status: draft
+---

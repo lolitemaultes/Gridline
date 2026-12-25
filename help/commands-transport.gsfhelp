@@ -1,0 +1,300 @@
+--- topic
+id: cmd:transport.cycle
+kind: command
+title: Cycle
+summary: Turns the cycle (loop range) on or off.
+keywords: [cycle, loop]
+tags: [transport]
+status: draft
+---
+Turning it on uses the last cycle range, or else 4 bars from the bar the song position is in. Its default key works only in the Tracker layout.
+
+--- topic
+id: cmd:transport.cycleSelection
+kind: command
+title: Set the cycle to the selected regions
+summary: Sets the time selection to span the selected clips.
+keywords: [cycle, selection]
+tags: [transport]
+status: draft
+---
+With no clips selected it says so and changes nothing.
+
+--- topic
+id: cmd:transport.forwardBar
+kind: command
+title: Forward one bar
+summary: Moves the song position to the start of the next bar.
+keywords: [bar, position]
+tags: [transport]
+status: draft
+---
+In Song mode it follows the song's meter changes. Holding the key repeats it.
+
+--- topic
+id: cmd:transport.goToPosition
+kind: command
+title: Go to position...
+summary: Asks for a bar and beat and moves the song position there.
+keywords: [position, go to]
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: cmd:transport.nextMarker
+kind: command
+title: Go to the next marker
+summary: Moves the song position to the next marker.
+keywords: [marker]
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: cmd:transport.prevMarker
+kind: command
+title: Go to the previous marker
+summary: Moves the song position to the previous marker.
+keywords: [marker]
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: cmd:transport.play
+kind: command
+title: Play / stop
+summary: Starts playback, or stops it and releases all sound.
+keywords: [play, stop]
+tags: [transport]
+status: draft
+---
+While stopped, if a plugin is playing on its own, it stops that plugin instead of starting the song.
+
+--- topic
+id: cmd:transport.record
+kind: command
+title: Record on / off
+summary: Arms or disarms recording.
+keywords: [record, arm]
+tags: [recording]
+status: draft
+---
+
+--- topic
+id: cmd:transport.rewindBar
+kind: command
+title: Back one bar
+summary: Moves the song position back to the start of the bar, or of the bar before.
+keywords: [bar, position]
+tags: [transport]
+status: draft
+---
+In Song mode it follows the song's meter changes. Holding the key repeats it.
+
+--- topic
+id: cmd:transport.songMode
+kind: command
+title: Switch pattern / song mode
+summary: Switches playback between Pattern mode and Song mode.
+keywords: [pattern mode, song mode]
+tags: [transport]
+status: draft
+---
+It is ignored while the typing keyboard plays notes.
+
+--- topic
+id: cmd:transport.tapTempo
+kind: command
+title: Tap tempo
+summary: Sets the song tempo from the beat you tap.
+keywords: [tap, tempo]
+tags: [tempo]
+status: draft
+---
+Each run of taps is one undo step.
+
+--- topic
+id: cmd:transport.toStart
+kind: command
+title: Go to the start
+summary: Moves the song position to the start of the song.
+keywords: [start, position]
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: cmd:options.countIn
+kind: command
+title: Count-in on / off
+summary: Turns the count-in before recording on or off.
+keywords: [count-in]
+tags: [recording]
+status: draft
+---
+Turning it on uses the last count-in length, at least 1 bar.
+
+--- topic
+id: cmd:options.metronome
+kind: command
+title: Metronome
+summary: Turns the metronome on or off.
+keywords: [metronome, click]
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: cmd:tools.stopSound
+kind: command
+title: Stop all sound
+summary: Stops the transport and silences all sound at once.
+keywords: [panic, stop]
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: cmd:transport.capture
+kind: command
+title: Capture the last notes played
+summary: Turns the last phrase you played into notes, where it was heard or from bar 1.
+keywords: [capture, played, recover, score logger, phrase]
+tags: [recording]
+status: draft
+---
+Gridline keeps what you play on your MIDI keyboard (or its own keys) for a while, even when nothing records. Capture turns
+it into notes in one undo step: notes played while the transport ran go where they were heard; notes played while it stood
+still start at bar 1, at the tempo you played them. In Song mode each channel you played gets a take of its own, side by
+side.
+
+The button's options choose how much to take (the last phrase, the last bars, or everything kept), and whether to snap
+note starts. Notes a recording took are not captured again while that recording stands; after you undo it, "Undone
+recordings" takes them.
+
+Controls linked to parameters are captured with the notes they moved alongside, as a recording keeps them. A control moved
+with no notes played is not captured. What you play stays on this computer: it is never saved in the project or sent to
+collaborators. Only you switch listening on ("Listen to what I play"); an AI assistant may switch it off, never on.
+
+--- topic
+id: cmd:location.recall1
+kind: command
+title: Recall location 1
+summary: Goes to location 1; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.recall2
+kind: command
+title: Recall location 2
+summary: Goes to location 2; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.recall3
+kind: command
+title: Recall location 3
+summary: Goes to location 3; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.recall4
+kind: command
+title: Recall location 4
+summary: Goes to location 4; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.recall5
+kind: command
+title: Recall location 5
+summary: Goes to location 5; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.recall6
+kind: command
+title: Recall location 6
+summary: Goes to location 6; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.recall7
+kind: command
+title: Recall location 7
+summary: Goes to location 7; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.recall8
+kind: command
+title: Recall location 8
+summary: Goes to location 8; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.recall9
+kind: command
+title: Recall location 9
+summary: Goes to location 9; a range location also selects its range (the punch range).
+keywords: [location, marker, recall, punch]
+tags: [transport]
+status: draft
+---
+Locations are markers with a number (right-click a marker on the ruler, or the Record window's Locations page). While
+a take records, the recall waits until it stops. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:location.store
+kind: command
+title: Store a location
+summary: Numbers the marker at the song position, or makes the time selection a range location.
+keywords: [location, marker, store, range, punch]
+tags: [transport]
+status: draft
+---
+With a time selection, the new location reaches over it, so recalling it later selects the same range (the punch
+range). Without one, the marker at the song position gets the number, or a new marker named Location and its number
+is added there. No key is set: bind one in Settings > Keys.

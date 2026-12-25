@@ -12,6 +12,7 @@
 #include "Freeze.h"
 #include "NoteFx.h"
 #include "Program.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -30,7 +31,9 @@ std::vector<Note> burnNoteFx(const Song& song, ObjectId channel, const std::vect
   const Channel* ch = song.channel(channel);
   if (!ch) return notes;
   std::vector<Proc> chain;
-  for (const auto& st : ch->noteFx)
+  for (size_t k = 0; k < ch->noteFx.size(); ++k) {
+    const PluginState& st = ch->noteFx[k];
+    if (!ch->noteFxOn(k)) continue;  // K-630: a switched-off effect does not play
     if (auto fx = createNoteFx(st.type)) {
       Proc p;
       p.fx = std::move(fx);
@@ -38,6 +41,7 @@ std::vector<Note> burnNoteFx(const Song& song, ObjectId channel, const std::vect
       prepareNoteFxAux(st, p.aux);
       chain.push_back(std::move(p));
     }
+  }
   if (chain.empty()) return notes;
 
   // Input events in offline samples.
@@ -156,7 +160,7 @@ bool burnNoteFxToPattern(Document& d, ObjectId pattern, ObjectId channel) {
   const Song& s = d.song();
   const Pattern* p = s.pattern(pattern);
   const Channel* ch = s.channel(channel);
-  if (!p || !ch || ch->noteFx.empty()) return false;
+  if (!p || !ch || !ch->anyNoteFxOn()) return false;
   // Steps play too, as the piano roll shows them (K-438: their pitch, fine pitch and shift, and a
   // lane's own grid and loop; each step used to go in at its plain grid place).
   std::vector<Note> in;
@@ -170,10 +174,12 @@ bool burnNoteFxToPattern(Document& d, ObjectId pattern, ObjectId channel) {
   if (in.empty()) return false;
   auto out = burnNoteFx(s, channel, in, s.patternLength(*p));
   const int processors = static_cast<int>(ch->noteFx.size());
-  d.beginGroup("burn note processors to pattern");
+  const uint32_t off = ch->noteFxOff;  // K-630: switched-off effects were not written: they stay
+  d.beginGroup("bake note effects into the pattern");
   d.setSteps(pattern, channel, {});
-  d.setNotes(pattern, channel, out, "burn note processors to pattern");
-  for (int k = processors - 1; k >= 0; --k) d.removeNoteFx(channel, k);
+  d.setNotes(pattern, channel, out, "bake note effects into the pattern");
+  for (int k = processors - 1; k >= 0; --k)
+    if (!(off & (1u << k))) d.removeNoteFx(channel, k);
   d.endGroup();
   return true;
 }
@@ -240,7 +246,7 @@ std::vector<Note> printSequence(const Song& song, ObjectId pattern, ObjectId cha
   };
   Open open[128];
   auto tickOf = [&](int64_t frame) {
-    return std::clamp<Tick>(static_cast<Tick>(std::llround(map.tickAfterSamples(0.0, static_cast<double>(frame), kRate))), 0, end);
+    return gl::clampSafe<Tick>(static_cast<Tick>(std::llround(map.tickAfterSamples(0.0, static_cast<double>(frame), kRate))), 0, end);
   };
   auto close = [&](int key, Tick at) {
     Open& o = open[key];
@@ -262,7 +268,7 @@ std::vector<Note> printSequence(const Song& song, ObjectId pattern, ObjectId cha
     for (int k = 0; k < count; ++k) {
       const uint8_t st = ev[k].s & 0xF0;
       const int key = ev[k].a & 0x7F;
-      const Tick at = tickOf(pos + std::clamp(ev[k].offset, 0, n));
+      const Tick at = tickOf(pos + gl::clampSafe(ev[k].offset, 0, n));
       if (st == 0x90 && ev[k].b > 0) {
         close(key, at);  // a repeated key ends the note before it
         if (at >= end) continue;
@@ -290,11 +296,13 @@ bool printSequenceToPattern(Document& d, ObjectId pattern, ObjectId channel, Seq
   if (info && info->seqParts.outParam >= 0 && part == SeqPart::ClipPlayer && sequencerPartsOn(s, channel))
     seq.assign(1, info->seqParts.clipOn);  // the arpeggiator goes on playing the written notes
   const int processors = static_cast<int>(ch->noteFx.size());
+  const uint32_t off = ch->noteFxOff;  // K-630: switched-off effects were not written: they stay
   d.beginGroup("write the sequence to the piano roll");
   d.setSteps(pattern, channel, {});
   d.setNotes(pattern, channel, notes, "write the sequence to the piano roll");
   for (int k : seq) d.setParam(channelPluginParam(channel, k), 0.0, false);
-  for (int k = processors - 1; k >= 0; --k) d.removeNoteFx(channel, k);
+  for (int k = processors - 1; k >= 0; --k)
+    if (!(off & (1u << k))) d.removeNoteFx(channel, k);
   d.endGroup();
   return true;
 }

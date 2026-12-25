@@ -34,6 +34,8 @@ struct Rig {
     st = gl::defaultPluginState(gl::packs::samplers::kPatchPlayerType);
     gl::packs::samplers::setPatch(st, path, bank, program, "");
     st.params[gl::packs::samplers::PpVolume] = 0;  // 0 dB: levels read straight off the output
+    // Existing rig tests cover the To-mixer route (pre-K-499 behaviour); built-in route has its own tests.
+    st.params[gl::packs::samplers::PpRevRoute] = st.params[gl::packs::samplers::PpChoRoute] = static_cast<float>(gl::packs::samplers::PpRouteMixer);
     prepare();
     gen = gl::packs::createGenerator(gl::packs::samplers::kPatchPlayerType);
     ctx.sampleRate = 44100;

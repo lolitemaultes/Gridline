@@ -17,7 +17,7 @@ hints, tooltips and status lines, Settings > Shortcuts (the list, the side panel
 the search), Help > Keyboard shortcuts, the Tracker help's key lists, the command palette and the
 typing keyboard's note keys. When you press a new shortcut under **Change** or **Add**, it is shown
 by its printed key too. A tooltip or hint that names a shortcut names the key that runs it in the
-shortcut set in use (the metronome button says **O** in Clips), the key you gave it in
+shortcut set in use, the key you gave it in
 Settings > Shortcuts, or **no key** when you took its keys away.
 
 A plugin's own editor keeps its own texts: a key named inside a built-in plugin's window is not
@@ -45,9 +45,8 @@ Typing in a text field is never affected.
 
 ## A few keys worth knowing
 
-- **Switch the main view**: in Clips, **Tab** switches between the clip grid and the arrangement,
-  as the view button beside Draw and Typing does. In the other sets the same command (the playlist
-  or the Pads in front) is on Ctrl+Alt+Shift+Tab; Smooth's control bar has the same view button.
+- **Switch the main view**: the command that puts the playlist or the Pads in front is on
+  Ctrl+Alt+Shift+Tab.
 - **K** in the chord lane (click the lane first) types a chord at the selected chord or at the song
   position, as a double-click on the lane does. See [chord-lane.md](chord-lane.md).
 - **Typing the tempo**: double-click the tempo, or right-click it and choose **Type a value...**, in

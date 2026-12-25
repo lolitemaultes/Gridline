@@ -38,7 +38,7 @@ namespace {
 
 constexpr int kN = 6;
 const char* const kTypes[kN] = {"gl.dcosynth", "gl.fmduo", "gl.hexsynth", "gl.twinva", "gl.pocketsynth", "gl.samplekeys"};
-const size_t kCounts[kN] = {174, 22, 340, 81, 43, 15};
+const size_t kCounts[kN] = {175, 23, 340, 81, 44, 15};
 
 struct Out {
   std::vector<float> L, R;

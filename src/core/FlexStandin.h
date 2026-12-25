@@ -11,7 +11,7 @@
 //
 // Parameter layout of "gl.flex":
 //   0..44   the FLEX controls, stored as FLEX stores them (0..1, control-tag order)
-//   45..48  stand-in only (never written to FLEX): template, tone, level, octave
+//   45..49  stand-in only (never written to FLEX): template, tone, level, octave, effects as before 0.8
 // PluginState::data: "flex 2\npack <pack>\npreset <preset>\n".
 #pragma once
 #include <string>
@@ -37,7 +37,9 @@ enum Ctl {
 static_assert(RevModSpeed == kControls - 1, "FLEX control layout");
 
 // Stand-in only parameters.
-enum StandIn { PTemplate = kControls, PTone, PLevel, POctave, PCount };
+// PPlainFx (0.8.0, hidden): 1 = the delay's Mod and Tone and the reverb's Mod and Rate do not play, as before 0.8.0
+// (songs saved then); 0 = they do.
+enum StandIn { PTemplate = kControls, PTone, PLevel, POctave, PPlainFx, PCount };
 
 // Stand-in categories (PTemplate: 0 = automatic, else the category).
 enum Cat {
@@ -86,8 +88,14 @@ struct FxSettings {
   float revWet = 0, revSize = 0.5f, revDecay = 1.5f, revHighCut = 12000;
   float dlyWet = 0, dlyFb = 0.3f;
   int dlyDiv = 8;  // gl.delay time choice
+  // K-535: FLEX delay modulation/tone and reverb modulation/rate (gl.delay DlyModDepth/DlyTone, gl.reverb
+  // RvbModDepth/RvbModRate).
+  float dlyModDepth = 0, dlyTone = 0, revModDepth = 0, revModRate = 0.6f;
 };
 FxSettings fxSettings(int cat, const float* p);
+// True when PPlainFx changes the sound of these settings: the delay is heard and its Mod or Tone is away from rest, or
+// the reverb is heard and its Mod is up. (Automation or a link can still move those four.)
+bool plainFxMatters(const PluginState& state);
 
 // Output gain of the stand-in (template trim, FLEX output volume, level).
 float outputGain(int cat, const float* p);

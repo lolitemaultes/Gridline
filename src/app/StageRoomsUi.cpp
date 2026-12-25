@@ -24,9 +24,11 @@
 #include "StageViewInternal.h"
 #include "Theme.h"
 #include "TrackerLook.h"
+#include "TrackerRow.h"
 #include "TrackerView.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::stageui {
 using theme::pal;
@@ -80,7 +82,7 @@ const Song& song(App& a) { return a.doc.song(); }
 std::string countText(size_t n) {
   char b[48];
   if (n == 1) return i18n::tr("1 track");
-  std::snprintf(b, sizeof b, i18n::tr("%zu tracks"), n);
+  std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(n), "%d track", "%d tracks").c_str());
   return b;
 }
 
@@ -124,7 +126,7 @@ std::string deleteRefusal(App& a, int room) {
   }
   char b[160];
   if (n == 1) std::snprintf(b, sizeof b, "%s", i18n::tr("Move its tracks to another room first (1 track)"));
-  else std::snprintf(b, sizeof b, i18n::tr("Move its tracks to another room first (%zu tracks)"), n);
+  else std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(n), "Move its track to another room first (%d track)", "Move its tracks to another room first (%d tracks)").c_str());
   return b;
 }
 
@@ -288,7 +290,7 @@ void rowMenu(App& a, int room) {
 void newRoomMenu(App& a) {
   const Song& s = song(a);
   char b[96];
-  std::snprintf(b, sizeof b, i18n::tr("Room %d starts from"), roomops::roomCount(s) + 1);
+  std::snprintf(b, sizeof b, i18n::tr("Room %d starts from"), roomops::roomCount(s) + 1);  // count-ok: a room's number
   ImGui::TextDisabled("%s", b);
   ImGui::Separator();
   const int cur = shownRoom(a);
@@ -381,7 +383,7 @@ void bringDialog(App& a) {
   if (!B.open) return;
   const auto& P = pal();
   const Song& s = song(a);
-  B.room = std::clamp(B.room, 0, roomops::roomCount(s) - 1);
+  B.room = gl::clampSafe(B.room, 0, roomops::roomCount(s) - 1);
   char b[160];
   std::snprintf(b, sizeof b, i18n::tr("Bring tracks into %s"), roomops::roomName(s, B.room).c_str());
   ImGui::PushFont(a.fontBold, theme::kFontTitle);
@@ -405,7 +407,7 @@ void bringDialog(App& a) {
     if (ImGui::RadioButton(i18n::tr(picks[k]), B.pick == k)) B.pick = k;
   if (B.pick == 1) {
     const int n = std::max(1, static_cast<int>(s.arrangements.size()));
-    B.arr = std::clamp(B.arr, 0, n - 1);
+    B.arr = gl::clampSafe(B.arr, 0, n - 1);
     const std::string cur = s.arrangements.empty() ? std::string(i18n::tr("Arrangement")) : s.arrangements[static_cast<size_t>(B.arr)].name;
     if (ui::BeginCombo("##barr", cur.c_str(), leftW - 16)) {
       for (int k = 0; k < n; ++k) {
@@ -557,12 +559,12 @@ void bringDialog(App& a) {
   if (ui::TextButton(i18n::tr("Cancel"), false, bw) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
   ImGui::SameLine(0, 8);
   if (total == 1) std::snprintf(b, sizeof b, "%s", i18n::tr("Move 1 track"));
-  else std::snprintf(b, sizeof b, i18n::tr("Move %zu tracks"), total);
+  else std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(total), "Move %d track", "Move %d tracks").c_str());
   if (ui::PrimaryButton(b, bw, nullptr, total > 0)) {
     a.doc.endGesture();
     const int moved = roomops::moveTracksToRoom(a.doc, go, B.room, B.feeders);
     a.doc.endGesture();
-    std::snprintf(b, sizeof b, i18n::tr("Moved %d tracks to %s"), moved, roomops::roomName(song(a), B.room).c_str());
+    std::snprintf(b, sizeof b, "%s", i18n::plural(moved, "Moved %d track to %s", "Moved %d tracks to %s", roomops::roomName(song(a), B.room)).c_str());
     a.notify(b);
     B.checked.clear();
     ImGui::CloseCurrentPopup();
@@ -612,7 +614,7 @@ float openWidth(App& a) {
   const float most = std::min(kFullMax, view().fullW - kStageMin);
   const float w = R.resizing ? R.live : storedWidth(a);
   if (w < kSnapW || most < kFullMin) return kSlimW;
-  return std::clamp(w, kFullMin, most);
+  return gl::clampSafe(w, kFullMin, most);
 }
 
 // The slide: 0 closed .. 1 open, moved once a frame (at once with the interface animations off).
@@ -706,17 +708,17 @@ void drawRows(App& a, ImVec2 p0, ImVec2 p1) {
     if (hov && R.renaming < 0 && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) requestDeleteRoom(a, i);
     const bool active = i == cur, drop = v.dropRoom == i && i != cur;
     const ImU32 rc = theme::content(roomops::roomColor(s, i));
-    if (drop) rl->AddRectFilled(r0, r1, theme::mix(P.surface800, P.accent, 0.22f), corner(theme::kRadiusLg));
-    else if (active) rl->AddRectFilled(r0, r1, v.stage, corner(theme::kRadiusLg));
-    else if (hov) rl->AddRectFilled(r0, r1, theme::withAlpha(P.surface700, 0.6f), corner(theme::kRadiusLg));
-    else rl->AddRectFilled(r0, r1, theme::withAlpha(P.surface800, 0.35f), corner(theme::kRadiusLg));
+    if (drop) rl->AddRectFilled(r0, r1, theme::mix(P.surface800, P.accent, 0.22f), corner(theme::radiusLg()));
+    else if (active) rl->AddRectFilled(r0, r1, v.stage, corner(theme::radiusLg()));
+    else if (hov) rl->AddRectFilled(r0, r1, theme::withAlpha(P.surface700, 0.6f), corner(theme::radiusLg()));
+    else rl->AddRectFilled(r0, r1, theme::withAlpha(P.surface800, 0.35f), corner(theme::radiusLg()));
     if (trk) {  // the Tracker look: each row a sunken field, the shown one lit as a list's current row
       trackerview::bevelBox(rl, r0, r1, true);
-      if (active) rl->AddRectFilled(ImVec2(r0.x + 1, r0.y + 1), ImVec2(r1.x - 1, r1.y - 1), theme::withAlpha(P.surface600, 0.9f));
+      if (active) rl->AddRectFilled(ImVec2(r0.x + 1, r0.y + 1), ImVec2(r1.x - 1, r1.y - 1), trackerview::rowSelected(P, 0.9f));
       else if (hov || drop) rl->AddRectFilled(ImVec2(r0.x + 1, r0.y + 1), ImVec2(r1.x - 1, r1.y - 1), theme::withAlpha(drop ? P.accent : P.surface600, drop ? 0.25f : 0.5f));
     }
     if (active || drop) rl->AddRectFilled(r0, ImVec2(r0.x + 3, r1.y), rc, 1.0f);
-    if (drop) rl->AddRect(ImVec2(r0.x + 1, r0.y + 1), ImVec2(r1.x - 1, r1.y - 1), P.accent, corner(theme::kRadiusLg), 0, 1.5f);
+    if (drop) rl->AddRect(ImVec2(r0.x + 1, r0.y + 1), ImVec2(r1.x - 1, r1.y - 1), P.accent, corner(theme::radiusLg()), 0, 1.5f);
     thumbnail(a, rl, i, ImVec2(r0.x + 12, std::round(r0.y + (kRowH - 40) * 0.5f)), ImVec2(56, 40), active);
     // K-270: the room's headphones (two rooms or more): solo rooms, several at once, as in the channel rack.
     const bool phones = n > 1;
@@ -830,9 +832,9 @@ void drawSlim(App& a, ImVec2 p0, ImVec2 p1) {
     }
     const bool active = i == cur, drop = v.dropRoom == i && i != cur;
     const ImU32 rc = theme::content(roomops::roomColor(s, i));
-    if (drop) rl->AddRectFilled(r0, r1, theme::mix(P.surface800, P.accent, 0.22f), corner(theme::kRadiusLg));
-    else if (active) rl->AddRectFilled(r0, r1, v.stage, corner(theme::kRadiusLg));
-    else if (hov) rl->AddRectFilled(r0, r1, theme::withAlpha(P.surface700, 0.6f), corner(theme::kRadiusLg));
+    if (drop) rl->AddRectFilled(r0, r1, theme::mix(P.surface800, P.accent, 0.22f), corner(theme::radiusLg()));
+    else if (active) rl->AddRectFilled(r0, r1, v.stage, corner(theme::radiusLg()));
+    else if (hov) rl->AddRectFilled(r0, r1, theme::withAlpha(P.surface700, 0.6f), corner(theme::radiusLg()));
     if (active || drop) rl->AddRectFilled(r0, ImVec2(r0.x + 3, r1.y), rc, 1.0f);
     const float cx = std::round((r0.x + r1.x) * 0.5f + 1), fw = 32, fh = 24;
     thumbnail(a, rl, i, ImVec2(cx - fw * 0.5f, r0.y + 6), ImVec2(fw, fh), active);
@@ -929,7 +931,7 @@ void moveToRoom(App& a, const std::vector<ObjectId>& ids, int room) {
   if (n <= 0) return;
   char b[200];
   if (n == 1) std::snprintf(b, sizeof b, i18n::tr("Moved 1 track to %s"), roomops::roomName(song(a), room).c_str());
-  else std::snprintf(b, sizeof b, i18n::tr("Moved %d tracks to %s"), n, roomops::roomName(song(a), room).c_str());
+  else std::snprintf(b, sizeof b, "%s", i18n::plural(n, "Moved %d track to %s", "Moved %d tracks to %s", roomops::roomName(song(a), room)).c_str());
   a.notify(b);
   a.mixerView.sel.clear();  // they left this stage
   a.selMixer = song(a).masterId();
@@ -999,7 +1001,7 @@ void drawRail(App& a, ImVec2 p0, ImVec2 p1, float tabY) {
     }
     if (R.resizing && ImGui::IsItemActive()) R.live = R.resizeFrom + (io.MousePos.x - R.resizeAt);
     if (R.resizing && !ImGui::IsItemActive()) {
-      setRoomsWidth(a, R.live < kSnapW ? kSlimW : std::clamp(R.live, kFullMin, std::max(kFullMin, std::min(kFullMax, v.fullW - kStageMin))));
+      setRoomsWidth(a, R.live < kSnapW ? kSlimW : gl::clampSafe(R.live, kFullMin, std::max(kFullMin, std::min(kFullMax, v.fullW - kStageMin))));
       R.resizing = false;
     }
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) setRoomsWidth(a, kFullDef), R.resizing = false;

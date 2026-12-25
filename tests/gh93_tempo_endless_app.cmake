@@ -1,7 +1,7 @@
 # Gridline, GitHub #93: the tempo drag has no edge, in the real app (hidden, isolated config and HOME,
 # SDL's dummy audio, a fixed 16 ms frame time). Hidden runs hold no real pointer: the endless drag talks
 # to a stand-in system there, and "sdlrel" posts motions as the system does at the window's edge (the
-# place stops at the edge, the travel goes on). In each layout (Studio, Smooth, Clips, Tracker):
+# place stops at the edge, the travel goes on). In Studio and the Tracker:
 #   1. the tempo is pressed 20 px or less under the window's top and dragged up 400 px: it keeps rising
 #      past the edge (the old drag stopped with the pointer, a few BPM);
 #   2. dragged on far past the limit it stops at the top of the range;
@@ -100,7 +100,7 @@ function(rels f n dy)
   set(next ${f} PARENT_SCOPE)
 endfunction()
 
-foreach(layout studio logic live tracker)
+foreach(layout studio tracker)
   run(geo_${layout} ${layout} "4 tempo 96.25\n10 sdlat tempoint\n11 sdlat tempofrac\n12 sdlat tempoval\n14 quit discard\n")
   at(tempoint)
   at(tempofrac)

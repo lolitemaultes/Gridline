@@ -18,6 +18,7 @@
 #include "strings_laws.h"
 #include "twinref.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -136,6 +137,7 @@ class TwinStringGen final : public Generator {
     tempo_ = ctx.tempo > 0 ? ctx.tempo : 120.0;
     // Parameters (missing trailing ones keep the catalogue defaults cached at construction).
     for (size_t i = 0; i < static_cast<size_t>(TsCount); ++i) p_[i] = i < st.params.size() ? st.params[i] : def_[i];
+    oldLoCut_ = st.params.size() > static_cast<size_t>(TsOldLoCut) && st.params[TsOldLoCut] >= 0.5f;
     useRef_ = st.params.size() > static_cast<size_t>(TsEngine) && st.params[TsEngine] >= 0.5f;
     if (useRef_) {
       if (!ref_) {
@@ -252,7 +254,7 @@ class TwinStringGen final : public Generator {
       // Damping low pass: corner from the offset (harmonic 1 .. 64 of the
       // string) lowered by the amount; shape blends in a second pole.
       double corner = f * std::pow(64.0, 1.0 - ofs) * std::pow(0.02, damp * damp);
-      corner = std::clamp(corner, 30.0, sr_ * 0.45);
+      corner = gl::clampSafe(corner, 30.0, sr_ * 0.45);
       double a = std::exp(-kTwoPi * corner / sr_);
       v.a1[s] = damp <= 0.0005 ? 0.0 : a;
       v.a2[s] = damp <= 0.0005 ? 0.0 : a * law::clamp01(shape);
@@ -276,7 +278,11 @@ class TwinStringGen final : public Generator {
     v.combLen = std::clamp(sr_ / std::max(5.0, f0) * law::tsCombPeriods(p(TsCombRatio)), 1.0, static_cast<double>(kLine - 4));
     double hcPos = law::clamp01(p(TsHiCut) + mod(v, MdHiCut, egv));
     v.hiHz = std::min(sr_ * 0.45, law::tsHiCutHz(hcPos * (0.6 + 0.4 * v.hc.level), f0));
-    v.loHz = std::min(sr_ * 0.45, law::tsLoCutHz(p(TsLoCut) + mod(v, MdLoCut, egv), f0));
+    // K-481: the exciter's low cut stops at half the note (and 20 Hz). Below that, the sample-and-held noise under a
+    // short exciter envelope left each note a random offset (a sub-audio bump) that the string loop rang on: up to
+    // 88 % of a pluck's energy sat below 30 Hz. That bump also drove the string into its limiter, so without it a pluck
+    // is up to 9 dB louder in the middle: songs saved before 0.8.0 keep it (TsOldLoCut).
+    v.loHz = std::min(sr_ * 0.45, std::max(oldLoCut_ ? 0.0 : std::max(20.0, f0 * 0.5), law::tsLoCutHz(p(TsLoCut) + mod(v, MdLoCut, egv), f0)));
     v.hiF.set(sr_, v.hiHz, law::tsReso(p(TsHiRes)));
     v.loF.set(sr_, v.loHz, law::tsReso(p(TsLoRes)));
     v.pulseInc = std::min(0.5, f0 / sr_);
@@ -603,6 +609,7 @@ class TwinStringGen final : public Generator {
   std::unique_ptr<Voice[]> v_;
   std::unique_ptr<float[]> comb_;
   std::array<float, TsCount> p_{}, def_{};
+  bool oldLoCut_ = false;  // TsOldLoCut
   double sr_ = 44100, tempo_ = 120;
   uint64_t clock_ = 0;
   int64_t tail_ = 0;

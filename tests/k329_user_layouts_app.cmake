@@ -1,9 +1,8 @@
 # Gridline - K-329: what people see never depends on the developer switch.
 #   Runs the app as a person does: no --layout-dev, no ui.layoutDev in the settings (a release
-#   build ignores both anyway). Clips, Smooth and the Tracker are built from their region shells
-#   ("layout dump" reports "shell <id> built"), and a run with --layout-dev reports the same
-#   shell. In Smooth the palette's MIDI settings row carries no shortcut (Cmd+, is Settings there).
-#   In the Tracker the palette's About Gridline opens the header band's About, not the About window.
+#   build ignores both anyway). The Tracker is built from its region shell ("layout dump" reports
+#   "shell tracker built"), and a run with --layout-dev reports the same shell. In the Tracker the
+#   palette's About Gridline opens the header band's About, not the About window.
 #   cmake -DAPP=<gridline-app> -DDEMO=<song> -DOUT=<dir> -P k329_user_layouts_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -33,7 +32,7 @@ function(run tag lay)
   set(${tag}_log "${out}" PARENT_SCOPE)
 endfunction()
 
-foreach(lay live logic tracker)
+foreach(lay tracker)
   run(${lay} ${lay})
   run(${lay}_dev ${lay} --layout-dev)
   if(NOT ${lay}_log MATCHES "shell ${lay} built")
@@ -48,23 +47,10 @@ foreach(lay live logic tracker)
   endif()
 endforeach()
 
-# Smooth: Cmd+, (Ctrl+,) is Settings..., so the MIDI settings row shows no shortcut.
-string(REGEX MATCH "ROW\t[a-z]+\t[^\t]*\t[^\t]*\t[01]\t[^\t]*\tMIDI settings...\t[^\t]*\t([^\n]*)" m "${logic_log}")
-if(NOT m)
-  message(SEND_ERROR "FAIL: logic: no MIDI settings row in the palette")
-elseif(NOT "${CMAKE_MATCH_1}" STREQUAL "")
-  message(SEND_ERROR "FAIL: logic: the palette's MIDI settings row shows '${CMAKE_MATCH_1}' (the Settings key)")
-else()
-  message(STATUS "logic: MIDI settings row has no shortcut")
-endif()
-
 # Tracker: About from the palette (as from Help) is the header band's About.
 if(NOT tracker_log MATCHES "tracker swapstate frame [0-9]+: 4 about-window 0")
   string(REGEX MATCH "tracker swapstate[^\n]*" got "${tracker_log}")
   message(SEND_ERROR "FAIL: tracker: About Gridline did not open the header's About (${got})")
 else()
   message(STATUS "tracker: About Gridline opens the header's About")
-endif()
-if(NOT live_log MATCHES "tracker swapstate frame [0-9]+: 0 about-window 1")
-  message(SEND_ERROR "FAIL: live: About Gridline did not open the About window")
 endif()

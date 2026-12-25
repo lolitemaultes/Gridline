@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <set>
+#include <map>
 #include <string>
 #include <vector>
 #include "../core/Song.h"
@@ -19,6 +20,10 @@
 
 namespace gl::packs::edison {
 class CaptureRing;
+}
+
+namespace gl::prov {
+class Recorder;
 }
 
 namespace gl {
@@ -38,6 +43,7 @@ struct RecordedTake {
   double punchInTick = -1, punchOutTick = -1;
   int64_t padBefore = 0, padAfter = 0;
   bool padInDone = false, padOutDone = false;
+  int64_t clock = -1;  // K-321n: the engine frame of its first frame before padBefore (RecEvent::clock; -1: not known)
 };
 
 class ArmedRing;
@@ -104,6 +110,12 @@ struct TakeCommitOptions {
   // and at each punch the take and that audio crossfade: the take fades in where the old part fades
   // out, over the crossfade around the punch point, on whole ticks. Clip fades set by hand.
   double punchFade = 0;
+  // K-321n: the live pass that ran while the takes recorded (engine/ProvenanceRender.h; null: none).
+  // Each take's file gets the trail of the seconds it holds (none when it plays no file).
+  const prov::Recorder* trail = nullptr;
+  // K-94: where the tracks went that takes were recorded for, for the mixer tracks whose take cannot go where recordTrackFor
+  // says: a playlist track, or -1 when it was deleted: the take gets a new track of its own at the end, on no other's clips.
+  std::map<ObjectId, int> homes;
 };
 
 // Recovery (capture while armed): the newest stretch the transport played, at least `minSeconds`
@@ -114,6 +126,9 @@ struct TakeCommitResult {
   std::vector<ObjectId> clips;      // new audio clips, in take order
   std::vector<size_t> takeIndex;    // J-217: the take (index into `takes`) of each clip
   std::vector<ObjectId> channels;   // their channels
+  std::vector<int> newTracks;       // K-94: made for takes whose track was deleted (TakeCommitOptions::homes)
+  std::vector<int> tracks;          // K-581: the playlist track each was placed on
+  std::vector<int> lockedFrom;      // K-581: the locked track it was for (-1: none)
   std::vector<std::string> files;   // written WAV files
   std::string error;
 };
@@ -130,12 +145,16 @@ AudioRecorder::Rings ringsOf(const Program& p);
 
 // Playlist track recorded audio of a mixer track goes to (insert N → track N).
 int recordTrackFor(const Song& song, ObjectId mixer);
+// K-94: a new track (at the end, or at `at`) for a take whose track was deleted: an audio track of `mixer` when that is still
+// there. -1: no room.
+int addTrackForTake(Song& song, ObjectId mixer, int at = -1);
 // J-217: where and how a take lands on the playlist, shared by commitTakes()
 // and the playlist's live drawing of takes still recording (so the growing
 // clip is the clip that will be placed). `takes`: the session's takes so far;
 // takes without frames are ignored, as commitTakes() does.
 struct TakePlacement {
   int track = 0;          // playlist track
+  int lockedFrom = -1;    // K-581: the locked track it was for (`track` is a free one then)
   bool grouped = false;   // the mixer track recorded several passes (a take group)
   int take = 0;           // take number within the group
   bool muted = false;     // an earlier pass (with muteEarlierTakes)
@@ -145,6 +164,9 @@ struct TakePlacement {
   Rgb color = 0xC8724E;   // channel colour
 };
 TakePlacement takePlacement(const Song& song, const std::vector<RecordedTake>& takes, size_t i, const TakeCommitOptions& o);
+// All of them (a take without frames: a default one). K-581: takes for a locked track go to the nearest track below that
+// is free for their whole length, or to a new one; a mixer track's passes stay together, and no two takes on each other.
+std::vector<TakePlacement> takePlacements(const Song& song, const std::vector<RecordedTake>& takes, const TakeCommitOptions& o);
 // The clip of a take of `frames` frames starting at song tick `startTick`: it
 // starts on the tick at or before the take (the gap is `pad` frames of leading
 // silence in its file) and lasts `length` ticks (whole ticks covering the file).

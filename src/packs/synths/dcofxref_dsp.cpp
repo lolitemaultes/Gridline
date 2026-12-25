@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include "dcofx_ref.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths::dcofx {
 
@@ -28,7 +29,7 @@ double psin(double p) {
 double fracT(double x) { return x - std::trunc(x); }
 
 void rbj(double sr, double hz, double q, bool high, double& b0, double& b1, double& b2, double& a1, double& a2) {
-  const double w = 2.0 * kPi * std::clamp(hz, 5.0, 0.49 * sr) / sr;
+  const double w = 2.0 * kPi * gl::clampSafe(hz, 5.0, 0.49 * sr) / sr;
   const double al = std::sin(w) / (2.0 * q), c = std::cos(w), a0 = 1.0 + al;
   if (high) b0 = (1.0 + c) / 2.0, b1 = -(1.0 + c);
   else b0 = (1.0 - c) / 2.0, b1 = 1.0 - c;

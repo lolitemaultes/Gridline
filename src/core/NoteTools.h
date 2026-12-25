@@ -168,7 +168,8 @@ void articulate(std::vector<Note>& notes, NoteSel& sel, const ArticulateOpts& o)
 // that amount, so a short one stays as it is). A note never gets shorter than `minLength` ticks. With `snapEnds`, the new ends land on the grid
 // of `grid` ticks (a note keeps at least one grid cell).
 struct LengthOpts {
-  enum Mode { Scale = 0, Set = 1, Add = 2 };
+  // Stretch (K-499, GitHub #93): starts and lengths both times `factor`, around the targets' first start.
+  enum Mode { Scale = 0, Set = 1, Add = 2, Stretch = 3 };
   int mode = Scale;
   double factor = 1.0;  // Scale: 0.05..8
   Tick length = 24;     // Set
@@ -178,6 +179,22 @@ struct LengthOpts {
   Tick grid = 1;
 };
 void setLengths(std::vector<Note>& notes, NoteSel& sel, const LengthOpts& o);
+
+// ------------------------------------------------------------------ scale time ----
+// K-499 (GitHub #93): the selected notes (none selected: every note) stretched in time by `factor`
+// around `pivot` (a tick, usually the selection's first start or its last end): each start moves to
+// pivot + (start - pivot) * factor and each length is times `factor`. With `grid` > 1 the new starts
+// and ends land on that grid (the Tracker's rows), a note keeping at least one cell. A length never
+// goes under one tick and a start never before 0; overlaps are allowed. Bend, pressure and timbre
+// points (ticks from the note's start) stretch with their note. Sub-tick timing is folded in.
+constexpr double kScaleTimeMin = 1.0 / 16.0, kScaleTimeMax = 16.0;
+void scaleNoteTime(Note& n, Tick pivot, double factor, Tick grid = 1);
+void scaleTime(std::vector<Note>& notes, NoteSel& sel, Tick pivot, double factor, Tick grid = 1);
+// The targets' time span: first start and last end (both 0 when there is none).
+void timeSpan(const std::vector<Note>& notes, NoteSel& sel, Tick& first, Tick& last);
+// A typed stretch factor: "1.5", "x1.5", "150%" or "3/2" (spaces allowed). False when it is not a
+// number in kScaleTimeMin..kScaleTimeMax.
+bool parseScaleFactor(const std::string& text, double* factor);
 
 // -------------------------------------------------------------------- randomize ----
 struct RandomOpts {

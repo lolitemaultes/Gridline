@@ -26,6 +26,7 @@
 #include "spacefx.h"
 #include "../../core/Platform.h"
 #include "../synths/synths_dusk_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::ed {
 double svfResponseDb(int mode, double cutoff, double reso01, double hz, double sr);  // app/PluginEditorsEq.cpp
@@ -246,12 +247,12 @@ void readout(App& a, ImDrawList* dl, ImVec2 at, const std::string& s, ImVec2 c0,
   const float px = std::round(fs * 0.5f), py = std::round(fs * 0.25f);
   ImVec2 b0(at.x - ts.x * 0.5f - px, at.y - ts.y - 2 * py - fs);
   if (b0.y < c0.y + 2) b0.y = at.y + fs;
-  b0.x = std::clamp(b0.x, c0.x + 2, std::max(c0.x + 2, c1.x - ts.x - 2 * px - 2));
+  b0.x = gl::clampSafe(b0.x, c0.x + 2, std::max(c0.x + 2, c1.x - ts.x - 2 * px - 2));
   b0 = ImVec2(std::round(b0.x), std::round(b0.y));
   const ImVec2 b1(b0.x + ts.x + 2 * px, b0.y + ts.y + 2 * py);
   dl->AddRectFilled(ImVec2(b0.x, b0.y + 1), ImVec2(b1.x, b1.y + 2), theme::withAlpha(pal().ink, pal().dark ? 0.32f : 0.10f), 4);
   dl->AddRectFilled(b0, b1, theme::withAlpha(K.lcdBg, 0.96f), 4);
-  dl->AddRect(b0, b1, theme::withAlpha(edge, 0.55f), 4, 0, 1.0f);
+  (void)edge;  // (K-536: read-only, no lit rim)
   dl->AddText(ImVec2(b0.x + px, b0.y + py), K.text, s.c_str());
   ImGui::PopFont();
 }
@@ -355,7 +356,7 @@ PtHover editPoints(App& a, PtEdit& s, const PtSpec& c, std::vector<EnvPoint>& pt
       EnvPoint& q = pts[static_cast<size_t>(s.drag)];
       const double lo = s.drag > 0 ? pts[static_cast<size_t>(s.drag) - 1].t : 0.0;
       const double hi = s.drag + 1 < n ? pts[static_cast<size_t>(s.drag) + 1].t : P.span;
-      const double nt = std::clamp(P.T(to.x), lo, hi), nv = P.V(to.y);
+      const double nt = gl::clampSafe(P.T(to.x), lo, hi), nv = P.V(to.y);
       if (nt != q.t || nv != q.v) q.t = nt, q.v = nv, changed = true;
     }
   }
@@ -497,7 +498,7 @@ void irView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
       std::string lb = i == 0 ? std::string("0") : secText(tt);
       const ImVec2 ts = ImGui::CalcTextSize(lb.c_str());
       float lx = x - ts.x * 0.5f;
-      lx = std::clamp(lx, P.p0.x - 4 * sc, P.p1.x - ts.x);
+      lx = gl::clampSafe(lx, P.p0.x - 4 * sc, P.p1.x - ts.x);
       dl->AddText(ImVec2(std::round(lx), std::round(bot + 6 * sc)), txt, lb.c_str());
     }
     ImGui::PopFont();
@@ -558,8 +559,8 @@ void irView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
   }
   // Fade / tighten shape over the IR (0..1 scale).
   const double fin = val(st, CvFadeIn) * 0.001, fout = val(st, CvFadeOut) * len, tight = val(st, CvTighten) * 9.0;
+  std::vector<ImVec2> env;
   {
-    std::vector<ImVec2> env;
     for (int i = 0; i <= 160; ++i) {
       double tt = len * i / 160.0, g = 1.0;
       if (fin > 1e-4 && tt < fin) g *= 0.5 - 0.5 * std::cos(kPiD * tt / fin);
@@ -576,7 +577,28 @@ void irView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
       float x = P.X(sec);
       for (float y = top; y < bot; y += 6 * sc) dl->AddLine(ImVec2(x, y), ImVec2(x, y + 3 * sc), K.select, 1.5f);
       ImGui::PushFont(a.fontMono, fs);
-      dl->AddText(ImVec2(x + 4 * sc, top + 2 * sc), K.select, i18n::tr("tempo"));
+      // Right of its line, or left of it where the right has no room: the graph's end, the length line, a fade handle or
+      // the fade curve; at the foot of the line when both sides are taken. On a plain field in the graph's own colour, so the waveform does not run through the word.
+      const char* tag = i18n::tr("tempo");
+      const ImVec2 ts = ImGui::CalcTextSize(tag);
+      const float pad = 2 * sc, right = x + 4 * sc, left = x - 4 * sc - ts.x, high = top + 2 * sc, low = bot - 2 * sc - ts.y;
+      const auto inside = [&](float tx) { return tx >= P.p0.x && tx + ts.x <= P.p1.x; };
+      const auto free = [&](float tx, float ty) {
+        const float a0 = tx - pad, a1 = tx + ts.x + pad;
+        const auto meets = [&](float at, float half) { return at + half > a0 && at - half < a1; };
+        if (!inside(tx) || meets(P.X(len), sc)) return false;
+        if (ty == high && (meets(P.X(std::min(fin, len)), 5 * sc) || meets(P.X(len - fout), 5 * sc))) return false;
+        return std::none_of(env.begin(), env.end(), [&](const ImVec2& q) { return q.x > a0 && q.x < a1 && q.y > ty && q.y < ty + ts.y; });
+      };
+      ImVec2 at(inside(right) ? right : left, high);
+      for (const ImVec2& c : {ImVec2(right, high), ImVec2(left, high), ImVec2(left, low), ImVec2(right, low)})
+        if (free(c.x, c.y)) {
+          at = c;
+          break;
+        }
+      const float tx = std::round(at.x), ty = std::round(at.y);
+      dl->AddRectFilled(ImVec2(tx - pad, ty), ImVec2(tx + ts.x + pad, ty + ts.y), K.graphBg);
+      dl->AddText(ImVec2(tx, ty), K.select, tag);
       ImGui::PopFont();
     }
   }
@@ -650,10 +672,10 @@ void irView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
     if (i == 2) {
       dl->AddLine(ImVec2(hs[i].x, top), ImVec2(hs[i].x, bot), hot ? K.text : theme::withAlpha(K.text, 0.6f), hot ? 2.0f * sc : 1.0f * sc);
       if (hot) dl->AddRectFilled(ImVec2(hs[i].x - 7 * sc, hs[i].y - 14 * sc), ImVec2(hs[i].x + 7 * sc, hs[i].y + 14 * sc), theme::withAlpha(K.text, 0.15f), 4 * sc);
-      skin::raisedFace(dl, ImVec2(hs[i].x - 4 * sc, hs[i].y - 11 * sc), ImVec2(hs[i].x + 4 * sc, hs[i].y + 11 * sc), hot ? skin::lighten(K.text, 0.2f) : K.textDim, 2 * sc);
+      skin::handleFace(dl, ImVec2(hs[i].x - 4 * sc, hs[i].y - 11 * sc), ImVec2(hs[i].x + 4 * sc, hs[i].y + 11 * sc), hot ? skin::lighten(K.text, 0.2f) : K.textDim, 2 * sc);
     } else {
       if (hot) dl->AddCircleFilled(hs[i], 11 * sc, theme::withAlpha(K.text, 0.15f), 24);
-      skin::raisedFace(dl, ImVec2(hs[i].x - 5 * sc, hs[i].y - 5 * sc), ImVec2(hs[i].x + 5 * sc, hs[i].y + 5 * sc), hot ? skin::lighten(K.text, 0.2f) : K.textDim, 2 * sc);
+      skin::handleFace(dl, ImVec2(hs[i].x - 5 * sc, hs[i].y - 5 * sc), ImVec2(hs[i].x + 5 * sc, hs[i].y + 5 * sc), hot ? skin::lighten(K.text, 0.2f) : K.textDim, 2 * sc);
     }
     if (hot) {
       const int pk = i == 0 ? CvFadeIn : i == 1 ? CvFadeOut : CvLength;
@@ -668,13 +690,13 @@ void irView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
       const EnvPoint& q = pts[static_cast<size_t>(ri)];
       char b[96];
       std::snprintf(b, sizeof b, "%s  %.0f%%  %s", secText(q.t).c_str(), q.v * 200.0, dbText(20 * std::log10(std::max(1e-6, 2.0 * q.v))).c_str());
-      readout(a, dl, P.at(q), b, r0, r1, K, fs, envCol);
+      readout(a, dl, P.at(q), b, ImVec2(P.p0.x, r0.y), r1, K, fs, envCol);
     } else if (u.env.bend > 0 || h.bend > 0) {
       const int bi = u.env.bend > 0 ? u.env.bend : h.bend;
       if (bi < static_cast<int>(pts.size())) {
         char b[48];
         std::snprintf(b, sizeof b, "%s %+.2f", i18n::tr("bend"), pts[static_cast<size_t>(bi)].k);
-        readout(a, dl, m, b, r0, r1, K, fs, envCol);
+        readout(a, dl, m, b, ImVec2(P.p0.x, r0.y), r1, K, fs, envCol);
       }
     }
     if ((ImGui::IsItemHovered() || ri >= 0) && !(io.KeyAlt && curveSmooth(curveModeShown(cd.envMode, cd.env))))
@@ -691,7 +713,7 @@ void irView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
       std::snprintf(b, sizeof b, "  %.0f%%", P.V(m.y) * 200.0);
       s += b;
     }
-    readout(a, dl, m, s, r0, r1, K, fs, txt);
+    readout(a, dl, m, s, ImVec2(P.p0.x, r0.y), r1, K, fs, txt);
   }
   // Level axis (envelope): x2 / unity / 0.
   if (envEdit) {
@@ -700,7 +722,7 @@ void irView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
     for (int i = 0; i < 3; ++i) {
       const float y = P.Y(1.0 - i * 0.5);
       const ImVec2 ts = ImGui::CalcTextSize(lv[i]);
-      dl->AddText(ImVec2(std::round(r0.x + 6 * sc), std::round(std::clamp(y - ts.y * 0.5f, r0.y + 2, r1.y - ts.y - 2))), theme::withAlpha(envCol, 0.8f), lv[i]);
+      dl->AddText(ImVec2(std::round(r0.x + 6 * sc), std::round(gl::clampSafe(y - ts.y * 0.5f, r0.y + 2, r1.y - ts.y - 2))), theme::withAlpha(envCol, 0.8f), lv[i]);
     }
     ImGui::PopFont();
   }
@@ -741,7 +763,7 @@ void eqView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
     std::snprintf(b, sizeof b, f >= 1000 ? "%gk" : "%g", f >= 1000 ? f / 1000 : f);
     const ImVec2 ts = ImGui::CalcTextSize(b);
     dl->AddLine(ImVec2(std::round(x) + 0.5f, P.p1.y), ImVec2(std::round(x) + 0.5f, P.p1.y + 4 * sc), gridS, 1.0f);
-    const float lx = std::round(std::clamp(x - ts.x * 0.5f, P.p0.x - 6 * sc, P.p1.x - ts.x + 6 * sc));
+    const float lx = std::round(gl::clampSafe(x - ts.x * 0.5f, P.p0.x - 6 * sc, P.p1.x - ts.x + 6 * sc));
     if (lx < lastRight + 6 * sc) continue;
     dl->AddText(ImVec2(lx, std::round(P.p1.y + 6 * sc)), txt, b);
     lastRight = lx + ts.x;
@@ -754,7 +776,7 @@ void eqView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
     char b[16];
     std::snprintf(b, sizeof b, d == 0 ? "0" : "%+d", d);
     const ImVec2 ts = ImGui::CalcTextSize(b);
-    dl->AddText(ImVec2(std::round(P.p0.x - ts.x - 8 * sc), std::round(std::clamp(y - ts.y * 0.5f, r0.y + 2, r1.y - ts.y - 2))), d == 0 ? K.textDim : txt, b);
+    dl->AddText(ImVec2(std::round(P.p0.x - ts.x - 8 * sc), std::round(gl::clampSafe(y - ts.y * 0.5f, r0.y + 2, r1.y - ts.y - 2))), d == 0 ? K.textDim : txt, b);
   }
   ImGui::PopFont();
   // IR magnitude spectrum (cached per IR and axis).
@@ -772,7 +794,7 @@ void eqView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
     u.specDb.assign(kBins, -120.f);
     for (int b = 0; b < kBins; ++b) {
       double fa = ax.hz(static_cast<double>(b) / kBins), fb = ax.hz((b + 1.0) / kBins);
-      int ka = std::clamp(static_cast<int>(fa * N / ir.sampleRate), 1, N / 2), kb = std::clamp(static_cast<int>(fb * N / ir.sampleRate), ka + 1, N / 2 + 1);
+      int ka = gl::clampSafe(static_cast<int>(fa * N / ir.sampleRate), 1, N / 2), kb = gl::clampSafe(static_cast<int>(fb * N / ir.sampleRate), ka + 1, N / 2 + 1);
       double e = 0;
       for (int k = ka; k < kb; ++k) e += static_cast<double>(buf[2 * k]) * buf[2 * k] + static_cast<double>(buf[2 * k + 1]) * buf[2 * k + 1];
       u.specDb[static_cast<size_t>(b)] = static_cast<float>(10 * std::log10(std::max(1e-20, e / (kb - ka))));
@@ -786,7 +808,7 @@ void eqView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
       double acc = 0, wsum = 0;
       for (int j = -4; j <= 4; ++j) {
         const double wj = 5.0 - std::abs(j);
-        acc += wj * u.specDb[static_cast<size_t>(std::clamp(b + j, 0, nb - 1))], wsum += wj;
+        acc += wj * u.specDb[static_cast<size_t>(gl::clampSafe(b + j, 0, nb - 1))], wsum += wj;
       }
       sm[static_cast<size_t>(b)] = static_cast<float>(acc / wsum);
     }
@@ -838,24 +860,27 @@ void eqView(App& a, const PluginTarget& t, const PluginState& st, ConvUi& u, ImV
       std::snprintf(b, sizeof b, "  %s %+.2f", i18n::tr("bend"), q.k);
       s += b;
     }
-    readout(a, dl, P.at(q), s, r0, r1, K, fs, curveCol);
+    // (K-539: readouts stay in the plot, clear of the axis labels at its left)
+    readout(a, dl, P.at(q), s, ImVec2(P.p0.x, r0.y), r1, K, fs, curveCol);
   } else if (u.eq.bend > 0 || h.bend > 0) {
     const int bi = u.eq.bend > 0 ? u.eq.bend : h.bend;
     if (bi < static_cast<int>(pts.size())) {
       char b[48];
       std::snprintf(b, sizeof b, "%s %+.2f", i18n::tr("bend"), pts[static_cast<size_t>(bi)].k);
-      readout(a, dl, m, b, r0, r1, K, fs, curveCol);
+      readout(a, dl, m, b, ImVec2(P.p0.x, r0.y), r1, K, fs, curveCol);
     }
   } else if (ImGui::IsItemHovered() && !ImGui::IsItemActive() && m.x >= P.p0.x && m.x <= P.p1.x && m.y >= P.p0.y && m.y <= P.p1.y) {
     dl->AddLine(ImVec2(std::round(m.x) + 0.5f, P.p0.y), ImVec2(std::round(m.x) + 0.5f, P.p1.y), theme::withAlpha(txt, 0.45f), 1.0f);
     dl->AddLine(ImVec2(P.p0.x, std::round(m.y) + 0.5f), ImVec2(P.p1.x, std::round(m.y) + 0.5f), theme::withAlpha(txt, 0.25f), 1.0f);
-    readout(a, dl, m, hzText(ax.hz(P.T(m.x))) + "  " + dbText(ax.db(P.V(m.y))), r0, r1, K, fs, txt);
+    readout(a, dl, m, hzText(ax.hz(P.T(m.x))) + "  " + dbText(ax.db(P.V(m.y))), ImVec2(P.p0.x, r0.y), r1, K, fs, txt);
   }
   if (h.flat && u.eq.drag < 0) {
     ImGui::PushFont(a.fontMono, fs);
     const char* s = i18n::tr("Flat - click to add a point");
     const ImVec2 ts = ImGui::CalcTextSize(s);
-    dl->AddText(ImVec2(std::round((P.p0.x + P.p1.x - ts.x) * 0.5f), std::round(P.Y(0.5) - ts.y - 8 * sc)), theme::withAlpha(K.textDim, 0.8f), s);
+    const ImVec2 at(std::round((P.p0.x + P.p1.x - ts.x) * 0.5f), std::round(P.Y(0.5) - ts.y - 8 * sc));
+    dl->AddRectFilled(ImVec2(at.x - 4 * sc, at.y - sc), ImVec2(at.x + ts.x + 4 * sc, at.y + ts.y + sc), K.graphBg);  // the grid and the spectrum run behind it
+    dl->AddText(at, theme::withAlpha(K.textDim, 0.8f), s);
     ImGui::PopFont();
   }
   if ((ImGui::IsItemHovered() || ri >= 0) && !(io.KeyAlt && c.smooth))
@@ -894,9 +919,9 @@ void curveModeButton(App& a, const PluginTarget& t, const PluginState& st, bool 
   const ConvData cd = parseConvData(st.data);
   const bool smooth = curveSmooth(curveModeShown(eq ? cd.eqMode : cd.envMode, eq ? cd.eq : cd.env));
   ImGui::PushID(eq ? "eqmode" : "envmode");
-  if (duskx::actionButton(a, cv, "##curvemode", x, y, 84, 20, smooth ? "Smooth" : "Straight", smooth, col,
-                          smooth ? "Smooth curve: passes through every point with no corners. Click for straight segments (Alt-drag bends them)"
-                                 : "Straight segments (Alt-drag bends one). Click for a smooth curve through every point")) {
+  if (duskx::actionButton(a, cv, "##curvemode", x, y, 84, 20, smooth ? C_("curve shape", "Smooth") : i18n::N_("Straight"), smooth, col,
+                          smooth ? i18n::N_("Smooth curve: passes through every point with no corners. Click for straight segments (Alt-drag bends them)")
+                                 : i18n::N_("Straight segments (Alt-drag bends one). Click for a smooth curve through every point"))) {
     PluginState ns = st;
     ConvData nd = cd;
     (eq ? nd.eqMode : nd.envMode) = smooth ? CurveStraight : CurveSmooth;
@@ -904,6 +929,10 @@ void curveModeButton(App& a, const PluginTarget& t, const PluginState& st, bool 
     a.doc.endGesture();
     setPluginState(a, t, ns, smooth ? "straight curve" : "smooth curve");
     a.doc.endGesture();
+  }
+  if (a11ytree::collecting()) {  // K-475 A8c: a toggle (it reads Smooth / Straight)
+    a11ytree::node(a11y::Role::Toggle, i18n::tr("Smooth curve"));
+    if (smooth) a11ytree::states(a11y::state::Pressed);
   }
   if (dev) {  // dev / test hook: the button's rectangle; its one point reads x = v = 1 for Smooth, 0 for Straight
     pui::DevPoints d;
@@ -976,7 +1005,7 @@ void editorConvolver(App& a, const PluginTarget& t, float width) {
   duskx::titleBand(a, cv, "gl.convolver", 0, 0, kW, hdr ? 0 : 260);
   if (!hdr) {
     static const char* kModel[2] = {"Editing chain", "Reference"};
-    duskx::tag(cv, 674, 15, "IR BUILD", C.textDim, true);
+    duskx::tag(cv, 674, 15, i18n::tr("IR BUILD"), C.textDim, true);
     duskx::segSwitchTone(a, t, cv, CvModel, 682, 8, 230, 24, kModel, 2, amber, 9.8f);
   }
 
@@ -996,8 +1025,12 @@ void editorConvolver(App& a, const PluginTarget& t, float width) {
     const bool envEdit = val(st, CvEnvOn) >= 0.5f || ref;
     float bx = x + w - 12;
     bx -= 56;
-    if (duskx::actionButton(a, cv, "##irdb", bx, y + 10, 56, 20, u.db ? "dB" : "Linear", u.db, cyan, "Impulse display: dB or linear amplitude"))
+    if (duskx::actionButton(a, cv, "##irdb", bx, y + 10, 56, 20, u.db ? "dB" : i18n::N_("Linear"), u.db, cyan, "Impulse display: dB or linear amplitude"))
       u.db = !u.db;
+    if (a11ytree::collecting()) {  // K-475 A8c: a toggle (it reads dB / Linear)
+      a11ytree::node(a11y::Role::Toggle, i18n::tr("Impulse in dB"));
+      if (u.db) a11ytree::states(a11y::state::Pressed);
+    }
     if (envEdit) {
       bx -= 92;
       curveModeButton(a, t, st, false, cv, bx, y + 10, amber, !u.eqTab);
@@ -1016,6 +1049,10 @@ void editorConvolver(App& a, const PluginTarget& t, float width) {
     {  // the heading focuses the EQ (the curve-mode hook follows the curve in focus); dev / test hook "conv.tabeq"
       ImGui::SetCursorScreenPos(cv.p(x + 8, y + 8));
       if (ImGui::InvisibleButton("##tabeq", cv.sz(110, 24))) u.eqTab = true;
+      if (a11ytree::collecting()) {  // K-475 A8c: the heading picks the curve the mode switch follows
+        a11ytree::node(a11y::Role::Tab, i18n::tr("IR equalizer"));
+        if (u.eqTab) a11ytree::states(a11y::state::Selected);
+      }
       if (ImGui::IsItemHovered()) a.setHint(i18n::tr("IR equalizer: the EQ curve applied to the impulse over its spectrum"));
       pui::DevPoints d;
       d.x0 = ImGui::GetItemRectMin().x, d.y0 = ImGui::GetItemRectMin().y, d.x1 = ImGui::GetItemRectMax().x, d.y1 = ImGui::GetItemRectMax().y;
@@ -1032,19 +1069,24 @@ void editorConvolver(App& a, const PluginTarget& t, float width) {
     const float x = 8, y = 308, w = 420, h = 136;
     dusk::card(cv, x, y, w, h);
     dusk::cardStripe(cv, x, y, w, cyan);
-    const ParamDesc* d = desc(a, t, CvSource);
-    duskx::cardHead(cv, x + 12, y + 12, w - 24, "Source", d ? d->format(val(st, CvSource)).c_str() : "", cyan);
-    duskx::comboFieldCompact(a, t, cv, CvSource, x + 12, y + 34, 112, 24, nullptr, cyan, 9.8f);
-    if (duskx::actionButton(a, cv, "##loadir", x + 130, y + 34, 54, 24, "Load...", false, cyan,
+    static const char* const kSpaces[] = {i18n::N_("File"), i18n::N_("Room"), i18n::N_("Hall"), i18n::N_("Plate"), i18n::N_("Spring"), i18n::N_("Chamber"),
+                                          i18n::N_("Cabinet"), i18n::N_("Gated"), C_("impulse", "Reverse")};  // K-545
+    const size_t space = static_cast<size_t>(gl::clampSafe(static_cast<int>(val(st, CvSource) + 0.5f), 0, static_cast<int>(std::size(kSpaces)) - 1));
+    duskx::cardHead(cv, x + 12, y + 12, w - 24, "Source", i18n::tr(kSpaces[space]), cyan);
+    duskx::comboFieldCompact(a, t, cv, CvSource, x + 12, y + 34, 108, 24, nullptr, cyan, 9.8f, kSpaces, true);
+    if (duskx::actionButton(a, cv, "##loadir", x + 128, y + 34, 54, 24, "Load...", false, cyan,
                             "Load a WAV / FLAC / MP3 impulse response (or drop a file on the impulse view)"))
       openIrDialog(a, t, cd.path);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Load impulse response"));  // K-475 A8c (it reads Load...)
     if (duskx::actionButton(a, cv, "##urlir", x + 190, y + 34, 42, 24, "URL", false, cyan,
                             "Import from URL: a web link's audio as the impulse response"))  // K-443
       urlimportui::openForPlugin(a, t, 0);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("From URL..."));  // K-475 A8c (it reads URL)
     {  // drop zone: a browser file loads as the impulse; a click browses
       const ImVec2 z0 = cv.p(x + 12, y + 66), z1 = cv.p(x + 232, y + 92);
       ImGui::SetCursorScreenPos(z0);
       const bool clicked = ImGui::InvisibleButton("##irdrop", ImVec2(z1.x - z0.x, z1.y - z0.y));
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Impulse response file"), cd.path.empty() ? std::string() : fs::path(cd.path).filename().string());  // K-475 A8c
       const bool hov = ImGui::IsItemHovered();
       const bool over = irDropTarget(a, t);
       if (clicked) openIrDialog(a, t, cd.path);
@@ -1065,12 +1107,12 @@ void editorConvolver(App& a, const PluginTarget& t, float width) {
       ImGui::PopFont();
       if (hov) a.setHint(cd.path.empty() ? i18n::tr("Click to load an impulse response, or drop an audio file here") : cd.path.c_str());
     }
-    duskx::toggleTone(a, t, cv, CvNormalize, x + 12, y + 100, 106, 24, "Normalize", true, lime, 9.8f);
-    duskx::toggleTone(a, t, cv, CvReverse, x + 126, y + 100, 106, 24, "Reverse", true, rose, 9.8f);
+    duskx::toggleTone(a, t, cv, CvNormalize, x + 12, y + 100, 106, 24, i18n::tr("Normalize"), true, lime, 9.8f);
+    duskx::toggleTone(a, t, cv, CvReverse, x + 126, y + 100, 106, 24, i18n::tr("Reverse"), true, rose, 9.8f);
     cv.dl->AddLine(cv.p(x + 244, y + 36), cv.p(x + 244, y + 124), C.cardBorder, 1.0f);
-    duskx::knobCompact(a, t, cv, CvSize, x + 292, y + 42, 34, "Space size", 64, cyan, false, file);
-    duskx::knobCompact(a, t, cv, CvTone, x + 364, y + 42, 34, "Space tone", 64, cyan, false, file);
-    if (file) duskx::tag(cv, x + 400, y + 112, "generated spaces only", C.textDim, true);
+    duskx::knobCompact(a, t, cv, CvSize, x + 292, y + 42, 34, i18n::tr("Space size"), 64, cyan, false, file);
+    duskx::knobCompact(a, t, cv, CvTone, x + 364, y + 42, 34, i18n::tr("Space tone"), 64, cyan, false, file);
+    if (file) duskx::tag(cv, x + 400, y + 112, i18n::tr("generated spaces only"), C.textDim, true);
   }
   // ---- time shape, envelope and stretch (x 436..912)
   {
@@ -1084,17 +1126,23 @@ void editorConvolver(App& a, const PluginTarget& t, float width) {
       int k;
       const char* l;
     };
-    const Kn ks[6] = {{CvStart, "IR start"}, {CvLength, "IR length"}, {CvStretch, "Stretch"},
-                      {CvFadeIn, "Fade in"},  {CvFadeOut, "Fade out"},  {CvTighten, "Tighten"}};
-    for (int i = 0; i < 6; ++i)
-      duskx::knobCompact(a, t, cv, ks[i].k, x + 38.0f + 56.0f * static_cast<float>(i), y + 42, 34, ks[i].l, 56, i == 5 ? rose : amber, i == 1);
-    cv.dl->AddLine(cv.p(x + 350, y + 36), cv.p(x + 350, y + 126), C.cardBorder, 1.0f);
-    duskx::toggleTone(a, t, cv, CvEnvOn, x + 358, y + 34, 108, 22, "IR envelope", true, amber, 9.6f);
+    const Kn ks[6] = {{CvStart, i18n::N_("IR start")}, {CvLength, i18n::N_("IR length")}, {CvStretch, C_("short label", "Stretch")},
+                      {CvFadeIn, C_("short label", "Fade in")}, {CvFadeOut, C_("short label", "Fade out")}, {CvTighten, i18n::N_("Tighten")}};
+    const char* names[6];
+    for (int i = 0; i < 6; ++i) names[i] = ks[i].l;
+    const auto cells = dusk::cellsByName(cv, names, x + 10.0f, 56.0f, nullptr, 9.8f, 6.0f, true);  // K-545: a long name takes room from the short ones
+    for (int i = 0; i < 6; ++i) {
+      const dusk::NamedCell& c = cells[static_cast<size_t>(i)];
+      duskx::knobCompact(a, t, cv, ks[i].k, c.cx(), y + 42, 34, i18n::tr(ks[i].l), c.w, i == 5 ? rose : amber, i == 1);
+    }
+    cv.dl->AddLine(cv.p(x + 350, y + 32), cv.p(x + 350, y + 124), C.cardBorder, 1.0f);
+    duskx::toggleTone(a, t, cv, CvEnvOn, x + 358, y + 32, 108, 20, i18n::tr(C_("short label", "IR envelope")), true, amber, 9.6f);
     if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Apply the impulse amplitude envelope (edit its points on the impulse view)"));
-    duskx::toggleTone(a, t, cv, CvSync, x + 358, y + 60, 108, 22, "Tempo length", true, amber, 9.6f);
-    duskx::comboFieldCompact(a, t, cv, CvSyncLen, x + 358, y + 86, 108, 22, "Sync", val(st, CvSync) >= 0.5f ? amber : C.textDim, 9.6f);
+    duskx::toggleTone(a, t, cv, CvSync, x + 358, y + 56, 108, 20, i18n::tr("Tempo length"), false, amber, 9.6f);
+    duskx::comboFieldCompact(a, t, cv, CvSyncLen, x + 358, y + 80, 108, 20, i18n::tr("Sync"), val(st, CvSync) >= 0.5f ? amber : C.textDim, 9.6f, nullptr, true);
+    // four 20 px rows on a 24 px pitch: the last ends 12 px above the card's bottom, as the head sits 12 px below its top
     static const char* kSm[2] = {"Resample", "Keep pitch"};
-    duskx::segSwitchTone(a, t, cv, CvStretchMode, x + 358, y + 112, 108, 22, kSm, 2, cyan, 9.0f);
+    duskx::segSwitchTone(a, t, cv, CvStretchMode, x + 358, y + 104, 108, 20, kSm, 2, cyan, 9.0f);
   }
 
   // ---- IR filter and character (x 8..428, y 452..572)
@@ -1105,14 +1153,14 @@ void editorConvolver(App& a, const PluginTarget& t, float width) {
     char b[64];
     std::snprintf(b, sizeof b, "%s - %s", fmt(a, t, CvLowCut).c_str(), fmt(a, t, CvHighCut).c_str());
     duskx::cardHead(cv, x + 12, y + 12, w - 24, "IR filter", b, violet);
-    duskx::knobCompact(a, t, cv, CvLowCut, x + 40, y + 38, 34, "Low cut", 62, violet);
-    duskx::knobCompact(a, t, cv, CvHighCut, x + 104, y + 38, 34, "High cut", 62, violet);
-    duskx::knobCompact(a, t, cv, CvEqMix, x + 168, y + 38, 34, "EQ mix", 62, lime);
-    duskx::knobCompact(a, t, cv, CvSelfConv, x + 232, y + 38, 34, "Self-conv", 62, cyan);
+    duskx::knobCompact(a, t, cv, CvLowCut, x + 40, y + 38, 34, i18n::tr("Low cut"), 62, violet);
+    duskx::knobCompact(a, t, cv, CvHighCut, x + 104, y + 38, 34, i18n::tr("High cut"), 62, violet);
+    duskx::knobCompact(a, t, cv, CvEqMix, x + 168, y + 38, 34, i18n::tr("EQ mix"), 62, lime);
+    duskx::knobCompact(a, t, cv, CvSelfConv, x + 232, y + 38, 34, i18n::tr("Self-conv"), 62, cyan);
     cv.dl->AddLine(cv.p(x + 276, y + 36), cv.p(x + 276, y + 110), C.cardBorder, 1.0f);
-    duskx::tag(cv, x + 288, y + 40, "REPORTED LATENCY", C.textDim);
+    duskx::tag(cv, x + 288, y + 40, i18n::tr("REPORTED LATENCY"), C.textDim);
     duskx::valueBarCompact(a, t, cv, CvLatency, x + 288, y + 56, 120, 24, "", violet, 9.8f);
-    duskx::tag(cv, x + 288, y + 88, "samples, not applied", C.textDim);
+    duskx::tag(cv, x + 288, y + 88, i18n::tr("samples, compensated"), C.textDim);
   }
   // ---- pre-delay, stereo field and output (x 436..912)
   {
@@ -1120,21 +1168,21 @@ void editorConvolver(App& a, const PluginTarget& t, float width) {
     dusk::card(cv, x, y, w, h);
     dusk::cardStripe(cv, x, y, w, lime);
     char b[64];
-    std::snprintf(b, sizeof b, "dry %s  \xC2\xB7  wet %s", fmt(a, t, CvDry).c_str(), fmt(a, t, CvWet).c_str());
-    duskx::cardHead(cv, x + 12, y + 12, 330, "Output", b, lime);
+    std::snprintf(b, sizeof b, i18n::tr("dry %s  \xC2\xB7  wet %s"), fmt(a, t, CvDry).c_str(), fmt(a, t, CvWet).c_str());
+    duskx::cardHead(cv, x + 12, y + 12, 318, "Output", b, lime);
     struct Kn {
       int k;
       const char* l;
       ImU32 c;
     };
-    const Kn ks[5] = {{CvPreDelay, "Pre-delay", amber}, {CvInWidth, "In width", cyan}, {CvWidth, "Wet width", lime},
-                      {CvDry, "Dry", cyan},             {CvWet, "Wet", lime}};
+    const Kn ks[5] = {{CvPreDelay, i18n::N_("Pre-delay"), amber}, {CvInWidth, i18n::N_("In width"), cyan}, {CvWidth, i18n::N_("Wet width"), lime},
+                      {CvDry, i18n::N_("Dry"), cyan}, {CvWet, i18n::N_("Wet"), lime}};
     for (int i = 0; i < 5; ++i)
-      duskx::knobCompact(a, t, cv, ks[i].k, x + 40.0f + 64.0f * static_cast<float>(i), y + 38, 34, ks[i].l, 62, ks[i].c, i == 4);
-    cv.dl->AddLine(cv.p(x + 352, y + 10), cv.p(x + 352, y + 110), C.cardBorder, 1.0f);
-    static const char* kStereo[3] = {"Stereo", "True", "Mono"};
-    duskx::segSwitchTone(a, t, cv, CvStereo, x + 362, y + 10, 104, 22, kStereo, 3, lime, 9.2f);
-    auto [m0, m1] = dusk::well(cv, x + 362, y + 38, 104, 72);
+      duskx::knobCompact(a, t, cv, ks[i].k, x + 40.0f + 64.0f * static_cast<float>(i), y + 38, 34, i18n::tr(ks[i].l), 62, ks[i].c, i == 4);
+    cv.dl->AddLine(cv.p(x + 340, y + 10), cv.p(x + 340, y + 110), C.cardBorder, 1.0f);
+    static const char* kStereo[3] = {"Stereo", C_("stereo matrix", "True"), "Mono"};
+    duskx::segSwitchTone(a, t, cv, CvStereo, x + 350, y + 10, 116, 22, kStereo, 3, lime, 9.2f);
+    auto [m0, m1] = dusk::well(cv, x + 350, y + 38, 116, 72);
     stereoPaths(cv, m0, m1, std::clamp(static_cast<int>(val(st, CvStereo) + 0.5f), 0, 2), lime);
   }
   dusk::end(cv);
@@ -1160,7 +1208,7 @@ bool hallRef(const PluginState& st) { return static_cast<int>(val(st, HvModel) +
 double hallPreSeconds(const PluginState& st, double bpm) {
   if (val(st, HvPreSync) < 0.5f) return val(st, HvPreDelay) * 0.001;
   if (hallRef(st)) return hallTicksSeconds(val(st, HvPreTicks), bpm);
-  const int i = std::clamp(static_cast<int>(val(st, HvPreSyncTime) + 0.5f), 0, static_cast<int>(std::size(kSyncBeats)) - 1);
+  const int i = gl::clampSafe(static_cast<int>(val(st, HvPreSyncTime) + 0.5f), 0, static_cast<int>(std::size(kSyncBeats)) - 1);
   return kSyncBeats[i] * 60.0 / std::max(1.0, bpm);
 }
 
@@ -1223,7 +1271,7 @@ void hallDecayView(App& a, const PluginTarget& t, const PluginState& st, const d
       cv.dl->AddLine(ImVec2(x, top), ImVec2(x, bot), i == 0 ? C.gridLine : C.gridSub, 1.0f);
       const std::string s = i == 0 ? std::string("0") : hallSecText(i * step);
       const ImVec2 ts = ui::TextSizeExact(s.c_str());
-      cv.dl->AddText(ImVec2(std::clamp(x - ts.x * 0.5f, gx0, gx1 - ts.x), bot + cv.d(4)), C.textDim, s.c_str());
+      cv.dl->AddText(ImVec2(gl::clampSafe(x - ts.x * 0.5f, gx0, gx1 - ts.x), bot + cv.d(4)), C.textDim, s.c_str());
     }
   }
   ImGui::PopFont();
@@ -1546,7 +1594,7 @@ void editorHall(App& a, const PluginTarget& t, float width) {
     }
     duskx::knobCompact(a, t, cv, HvModDepth, x + 178, y + 108, 30, "Mod amt", 58, amber, false, !on);
     duskx::knobCompact(a, t, cv, HvModFreq, x + 236, y + 108, 30, "Mod freq", 58, dimR(amber), false, !on || !ref);
-    duskx::toggleTone(a, t, cv, HvPreSync, x + 266, y + 108, 56, 22, "Sync", true, amber, 9.4f);
+    duskx::toggleTone(a, t, cv, HvPreSync, x + 266, y + 108, 56, 22, "Sync", false, amber, 9.4f);
     duskx::toggleTone(a, t, cv, HvHQ, x + 266, y + 136, 56, 22, "HQ", true, lime, 9.4f);
   }
   // ---- shimmer and pitch voices (x 488..788)
@@ -1579,13 +1627,14 @@ void editorHall(App& a, const PluginTarget& t, float width) {
       duskx::knobCompact(a, t, cv, HvFbMix, x + 246, y + 40, 30, "Into reverb", 62, violet, false, !on);
       duskx::knobCompact(a, t, cv, HvFbLowCut, x + 54, y + 108, 30, "Lo cut", 62, violet, false, !on);
       duskx::knobCompact(a, t, cv, HvFbHighCut, x + 118, y + 108, 30, "Hi cut", 62, violet, false, !on);
-      duskx::toggleTone(a, t, cv, HvFbSync, x + 154, y + 108, 56, 22, "Sync", true, dimR(violet), 9.4f);
+      duskx::toggleTone(a, t, cv, HvFbSync, x + 154, y + 108, 56, 22, "Sync", false, dimR(violet), 9.4f);
       duskx::tag(cv, x + w - 12, y + 160, ref ? "reverb out > pitch > back in" : "pitch shift in the loop", C.textDim, true);
     } else {
       duskx::knobCompact(a, t, cv, HvFfDirect, x + 54, y + 40, 30, "Unpitched", 62, violet, false, !on);
       duskx::knobCompact(a, t, cv, HvFfPitch1, x + 118, y + 40, 30, "Pitch 1", 62, violet, true, !on);
       duskx::knobCompact(a, t, cv, HvFfAmp1, x + 182, y + 40, 30, "Level 1", 62, violet, false, !on);
       delayKnob(HvFfDelay1, HvFfSync1, HvFfTicks1, x + 246, y + 40, "Delay 1");
+      const dusk::OnOffBlock column(x + 26, 56, {"Sync 1", "Sync 2"});  // K-545: one pair width down the column
       duskx::toggleTone(a, t, cv, HvFfSync1, x + 26, y + 108, 56, 22, "Sync 1", true, violet, 9.4f);
       duskx::toggleTone(a, t, cv, HvFfSync2, x + 26, y + 136, 56, 22, "Sync 2", true, violet, 9.4f);
       duskx::knobCompact(a, t, cv, HvFfPitch2, x + 118, y + 108, 30, "Pitch 2", 62, violet, true, !on);
@@ -1600,7 +1649,7 @@ void editorHall(App& a, const PluginTarget& t, float width) {
     dusk::card(cv, x, y, w, h);
     dusk::cardStripe(cv, x, y, w, lime);
     duskx::cardHead(cv, x + 12, y + 12, 80, "Output");
-    duskx::toggleTone(a, t, cv, HvLimiter, x + 92, y + 9, 74, 22, "Limiter", true, lime, 9.4f);
+    duskx::toggleTone(a, t, cv, HvLimiter, x + 92, y + 9, 74, 22, "Limiter", false, lime, 9.4f);
     auto db1 = [](double v) {
       char s[16];
       std::snprintf(s, sizeof s, "%.1f", v);

@@ -56,7 +56,7 @@ Song newSong(const fs::path& dir, int& plugins) {
   MixerTrack ins;
   ins.id = s.allocateId();
   ins.name = "Drums";
-  ins.slots.resize(kEffectSlots);
+  ins.slots.resize(kDefaultEffectSlots);
   ins.slots[0].plugin = defaultPluginState("gl.reverb");
   ins.slots[2].plugin = defaultPluginState("gl.delay");
   s.mixer.push_back(ins);
@@ -94,7 +94,7 @@ struct OldProject {
     MixerTrack master;
     master.id = s.allocateId();
     master.name = "Master";
-    master.slots.resize(kEffectSlots);
+    master.slots.resize(kDefaultEffectSlots);
     master.slots[1].plugin = defaultPluginState("gl.chorus");
     s.mixer.push_back(master);
     Channel c;

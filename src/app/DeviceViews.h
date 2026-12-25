@@ -35,6 +35,9 @@ float width(App& a, const PluginTarget& t);
 // decay; each drag is one undo step. Returns true when it was double-clicked where no handle took
 // it (the caller opens the device's editor in its window).
 bool draw(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1);
+// The same picture as part of something else (a closed Braid card): no control of its own, nothing in it takes the pointer
+// or the keyboard focus.
+void drawStill(App& a, const PluginTarget& t, ImVec2 p0, ImVec2 p1);
 
 // The device's main controls for a device row, in order: the ones a person reaches for first (the
 // EQ's selected band, a synth's filter, a delay's time and feedback in the model in use). Empty:

@@ -20,6 +20,7 @@
 #include <vector>
 #include "../../engine/Delay3Ref.h"
 #include "cabinet_ir.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::dynamics::drack {
 
@@ -225,7 +226,7 @@ class Module {
   void configure(const ModuleState& s, double fsHost, bool first) {
     const bool rate = fsHost != fsHost_ || first;
     const int osMax = s.kind == KDist ? 4 : s.kind == KFilter ? 2 : 0;
-    const int os = std::clamp(s.os, 0, osMax);
+    const int os = gl::clampSafe(s.os, 0, osMax);
     const bool kindChange = first || s.kind != st_.kind || s.algo != st_.algo || s.ftype != st_.ftype || os != os_;
     st_ = s, os_ = os, fsHost_ = fsHost;
     fs_ = fsHost * (1 << os);

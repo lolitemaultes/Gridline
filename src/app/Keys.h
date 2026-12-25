@@ -3,6 +3,7 @@
 // shortcut editor (Settings > Shortcuts) rebinds them everywhere.
 #pragma once
 #include <string>
+#include <vector>
 #include "../../third_party/imgui/imgui.h"
 #include "../core/KeyCaps.h"
 #include "../core/Keymap.h"
@@ -52,6 +53,9 @@ bool pressedInText(const char* id);
 // Like pressed(), whatever modifiers are held (Q-3: Esc cancels a drag that
 // started with Shift / Ctrl held). Only for commands bound to plain keys.
 bool pressedHeld(const char* id);
+// Like pressedHeld(), but one of the command's chords must have its own modifiers held; further ones may be (a
+// step with Alt+Up that Shift makes finer). For commands whose key others share without the modifier.
+bool pressedIncluding(const char* id);
 // True while one of the command's keys is held down (any modifiers; Q-3: FL
 // makes Shift+drag copies unique when V is held as the drag ends).
 bool keyDown(const char* id);
@@ -81,6 +85,10 @@ void escapeFrameBegin();
 bool escapePressed(bool repeat = true);
 void claimEscape();
 bool escapeBusy();
+// 0.8.0: an editor that has something open Esc closes (a panel, a selection) calls this each frame while it does: the
+// next frame starts busy, so a command that runs before the editor draws (Clips closing the front editor window)
+// leaves Esc to it.
+void holdEscape();
 // K-297 (round 7): Enter (or the keypad's) for a dialog's default button: true when the window being
 // drawn (or a child of it) has the keys, no modifier is held, no menu or list pop-up is open over it
 // and no multi-line text field takes the key. A one-line field ends its typing with Enter and the
@@ -122,7 +130,14 @@ inline std::string fillKeys(const char* text, std::initializer_list<std::string>
 const char* commandForLabel(const char* text);
 // K-93: pressed(id), pressedPastEditor(id) and pressedHeld(id) are true during ImGui frame
 // `frame` (the command palette runs a command that has no menu item this way).
-void inject(const char* id, int frame);
+void inject(const char* id, int frame, bool overDialogs = false);  // overDialogs: also while a text field or a dialog has the keys
+bool injectedOverDialogs();   // such a command counts in this frame
+// The window that ran it says so: a command of these ids is then done, and no window drawn later in the frame runs it again.
+void injectedDone(std::initializer_list<const char*> ids);
+void onlyInjected(bool on);   // while on, pressed() answers for that command alone, never for a real key
+// K-534 D1b (dev, GRIDLINE_DEV_KEYPOLL): "keypoll dump" prints the injected commands some code asked
+// for on their frame since the last "keypoll clear".
+void devKeyPoll(const std::vector<std::string>& args);
 
 // Shortcut editor: while capturing, pressed() is always false and
 // captureChord() reports the first non-modifier key pressed with the held

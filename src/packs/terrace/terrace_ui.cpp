@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "../../app/GsfLive.h"
 #include "../../app/App.h"
 #include "../../app/DrawSmoothUi.h"
 #include "../../app/DuskGridUi.h"
@@ -21,6 +22,7 @@
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
+#include "../../core/KeyCaps.h"
 #include "../../core/MenuOps.h"
 #include "../../core/Params.h"
 #include "../../core/Presets.h"
@@ -29,6 +31,8 @@
 #include "../samplers/sampler_dusk_ui.h"
 #include "../tideline/tideline_source.h"
 #include "terrace.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::terrace {
 
@@ -195,6 +199,16 @@ float rowBase(const Ctx& c, float y, float h, float ref = 11) { return y + (h - 
 void textV(Ctx& c, ImFont* f, float size, float x, float y, float h, ImU32 col, const char* s, float spacing = 0, float ref = 11) {
   textB(c, f, size, x, rowBase(c, y, h, ref), col, s, spacing);
 }
+// textV's rule in screen pixels, for a shared control's words (an On/Off pair's name, "Off", "On"): the line top of
+// `font` at `px` in a box [top, top + h] so its baseline is the row's (Inter Regular at the same size centred in the
+// box, snapped as textB snaps it).
+float rowTopPx(ImFont* font, float px, float top, float h) {
+  ImFontBaked* rb = fReg()->GetFontBaked(px);
+  ImFontBaked* fb = (font ? font : fReg())->GetFontBaked(px);
+  if (!rb || !fb) return theme::textTop(font, px, top, h);
+  const float base = std::floor(top + (h - px) * 0.5f + rb->Ascent + 0.502f);
+  return std::round(base - fb->Ascent);
+}
 void rect(Ctx& c, float x, float y, float w, float h, ImU32 col, float r = 0, ImDrawFlags fl = 0) {
   c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), col, c.s(r), fl);
 }
@@ -211,11 +225,18 @@ bool hit(Ctx& c, const char* id, float x, float y, float w, float h, bool* hov =
   return ImGui::IsItemClicked(ImGuiMouseButton_Left);
 }
 
+// K-475 A8f: describes the item just drawn for screen readers (shown text, already translated), with state bits.
+void a11yName(a11y::Role role, const std::string& name, const std::string& value = {}, uint16_t states = 0) {
+  if (!a11ytree::collecting()) return;
+  a11ytree::node(role, name, value);
+  if (states) a11ytree::states(states);
+}
+
 // ---- values as the editor writes them
 
-std::string fmtHz(double f) {
+std::string fmtHz(double f, int digits = 3) {
   char b[24];
-  if (f >= 1000) std::snprintf(b, sizeof b, f >= 9950 ? "%.0f k" : "%.3g k", f / 1000.0);
+  if (f >= 1000) std::snprintf(b, sizeof b, "%.*g k", f >= 9950 ? 2 : digits, f / 1000.0);
   else std::snprintf(b, sizeof b, "%.0f", f);
   return b;
 }
@@ -235,11 +256,17 @@ std::string display(const Ctx& c, int k, double v) {
   if (k >= TrLfo0 && k < TrLfo0 + kLfos * LfCount) {
     const int i = (k - TrLfo0) / LfCount, lk = (k - TrLfo0) % LfCount;
     if (lk == LfRate || lk == LfHz) {
-      if (ival(c, lfoParam(i, LfSync)) != 0) return kLfoRateNames[std::clamp(ival(c, lfoParam(i, LfRate)), 0, kLfoRates - 1)];
+      if (ival(c, lfoParam(i, LfSync)) != 0) {
+        // (from half a bar on: words, the short ones, as the value stands under a knob)
+        static const char* const bars[6] = {C_("short length", "1/2 bar"), C_("short length", "3/4 bar"), C_("short length", "1 bar"),
+                                            C_("short length", "2 bars"),  C_("short length", "4 bars"),  C_("short length", "8 bars")};
+        const int r = std::clamp(ival(c, lfoParam(i, LfRate)), 0, kLfoRates - 1);
+        return r < kLfoRates - 6 ? kLfoRateNames[r] : tr(bars[r - (kLfoRates - 6)]);
+      }
       return std::snprintf(b, sizeof b, val(c, lfoParam(i, LfHz)) < 10 ? "%.2f Hz" : "%.1f Hz", val(c, lfoParam(i, LfHz))), b;
     }
     if (lk == LfShape) {
-      static const char* const sh[ShCount] = {i18n::N_("Sine"), i18n::N_("Tri"), i18n::N_("Saw"), i18n::N_("Ramp"), i18n::N_("Square"), i18n::N_("Steps"), i18n::N_("Drift")};
+      static const char* const sh[ShCount] = {i18n::N_("Sine"), C_("wave shape", "Tri"), i18n::N_("Saw"), i18n::N_("Ramp"), i18n::N_("Square"), i18n::N_("Steps"), i18n::N_("Drift")};
       return tr(sh[std::clamp(static_cast<int>(std::lround(v)), 0, ShCount - 1)]);
     }
     if (lk == LfPhase) return std::snprintf(b, sizeof b, "%.0f\xC2\xB0", v), b;
@@ -352,7 +379,7 @@ double laneStepBeats(const Ctx& c, int b, int li) {
 int laneCols(const Ctx& c, int b, int li, int steps) {
   if (steps >= 16) return viewCols(steps);
   const int perBar = static_cast<int>(std::lround(4.0 / laneStepBeats(c, b, li)));
-  return std::clamp(perBar, steps, 16);
+  return gl::clampSafe(perBar, steps, 16);
 }
 
 // How long a lane of `steps` steps of `stepBeats` beats lasts before it loops: "1 bar", "3 beats", "5/16".
@@ -367,8 +394,8 @@ std::string loopLength(int steps, double stepBeats) {
   if (whole(beats)) return i18n::plural(static_cast<long>(std::lround(beats)), i18n::N_("%d beat"), i18n::N_("%d beats"));
   if (whole(beats * 4)) std::snprintf(t, sizeof t, "%ld/16", std::lround(beats * 4));
   else if (whole(beats * 8)) std::snprintf(t, sizeof t, "%ld/32", std::lround(beats * 8));
-  else if (whole(beats * 3)) std::snprintf(t, sizeof t, tr("%ld triplet eighths"), std::lround(beats * 3));
-  else if (whole(beats * 6)) std::snprintf(t, sizeof t, tr("%ld triplet sixteenths"), std::lround(beats * 6));
+  else if (whole(beats * 3)) std::snprintf(t, sizeof t, "%s", i18n::plural(std::lround(beats * 3), "%d triplet eighth", "%d triplet eighths").c_str());
+  else if (whole(beats * 6)) std::snprintf(t, sizeof t, "%s", i18n::plural(std::lround(beats * 6), "%d triplet sixteenth", "%d triplet sixteenths").c_str());
   else std::snprintf(t, sizeof t, tr("%.2f beats"), beats);
   return t;
 }
@@ -377,7 +404,7 @@ std::string loopLength(int steps, double stepBeats) {
 std::string laneReadout(const Ctx& c, int b, int li) {
   const int steps = std::clamp(ival(c, laneParam(b, li, LpSteps)) + 1, 1, kSteps);
   char t[96];
-  std::snprintf(t, sizeof t, tr("%d steps = %s"), steps, loopLength(steps, laneStepBeats(c, b, li)).c_str());
+  std::snprintf(t, sizeof t, "%s", i18n::plural(steps, "%d step = %s", "%d steps = %s", loopLength(steps, laneStepBeats(c, b, li))).c_str());
   return t;
 }
 
@@ -404,6 +431,12 @@ std::string rangeText(double lo, double hi) {
   if (hi < 1000) return fmtHz(lo) + " - " + fmtHz(hi) + " Hz";
   if (lo < 1000) return fmtHz(lo) + " Hz - " + fmtHz(hi);
   return fmtHz(lo) + " - " + fmtHz(hi);
+}
+// The same in little room: "900-5k"; with two digits "6.3k-8k" for "6.32k-7.97k".
+std::string rangeShort(double lo, double hi, int digits) {
+  std::string t = fmtHz(lo, digits) + "-" + fmtHz(hi, digits);
+  for (size_t at; (at = t.find(' ')) != std::string::npos;) t.erase(at, 1);
+  return t;
 }
 
 // The step menu: split the steps into repeats, their chance and level, reset them, the lane's grid.
@@ -672,7 +705,7 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   if (!t.isChannel())
     if (auto rt = a.builder.effectRuntime(t.owner, t.slot); rt && rt->fx) c.hasLive = liveView(rt->fx.get(), c.live);
   c.bands = ival(c, TrBands) == 0 ? 3 : 4;
-  u.sel = std::clamp(u.sel, 0, c.bands - 1);
+  u.sel = gl::clampSafe(u.sel, 0, c.bands - 1);
   {  // the preset name: follow what the header knows (a browser drop names it there)
     std::string type;
     bool onB = false;

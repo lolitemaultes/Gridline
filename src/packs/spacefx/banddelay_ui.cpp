@@ -7,6 +7,8 @@
 //     engine swaps in its own knobs and switches.
 // Row grid: the controls card holds three rows (switches at +12, knobs at +48, switches at +112), each spread over
 // the same six or seven columns.
+#include "banddelay_layout.h"
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -19,6 +21,7 @@
 #include "sfx_mbd.h"
 #include "sfx_widgets.h"
 #include "spacefx.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::spacefx {
 
@@ -72,14 +75,23 @@ int viewSeg(App& a, const Canvas& cv, const char* id, const char* const* labels,
             const char* hint) {
   int hit = -1;
   ImGui::PushID(id);
-  const float cw = w / static_cast<float>(n);
+  // K-542: one track; the hit cells are whole, touching slices and the faces sit inset inside the track
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+  dusk::segTrack(cv, ta, tb);
   for (int i = 0; i < n; ++i) {
-    const ImVec2 p0 = cv.p(x + cw * static_cast<float>(i), y), p1 = cv.p(x + cw * static_cast<float>(i + 1) - (i + 1 < n ? 1.0f : 0.0f), y + h);
+    ImVec2 p0, p1;
+    ui::face::segmentRect(ta, tb, n, i, 0.0f, &p0, &p1);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##vs", ImVec2(p1.x - p0.x, p1.y - p0.y))) hit = i;
-    const bool hov = ImGui::IsItemHovered();
-    dusk::segFace(cv, p0, p1, i == cur, hov, labels[i], 10.0f);
+    const bool vsHit = ImGui::InvisibleButton("##vs", ImVec2(p1.x - p0.x, p1.y - p0.y)); gsf::live::autoItem(id, {}, "#option:" + std::to_string(i)); if (vsHit) hit = i;
+    if (a11ytree::collecting()) {  // K-475 A8c: one of the choices (a bank reads its letter or number: named "Bank A")
+      char bankName[64];
+      std::snprintf(bankName, sizeof bankName, i18n::tr("Bank %s"), labels[i]);  // (a whole format: the word order is the language's)
+      a11ytree::node(a11y::Role::Radio, std::strstr(id, "bank") ? std::string(bankName) : std::string(i18n::tr(labels[i])));
+      if (i == cur) a11ytree::states(a11y::state::Checked);
+    }
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+    dusk::segInTrack(cv, ta, tb, n, i, i == cur, hov, held, false, 0, labels[i], 10.0f, "banddelay::viewSeg");
     if (hov) a.setHint(hint);
     ImGui::PopID();
   }
@@ -92,6 +104,8 @@ bool action(App& a, const Canvas& cv, const char* id, const char* label, float x
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  // K-475 A8c: named as it reads; one that reads an arrow ("→B") by what it does (its hint)
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, std::strncmp(label, "\xE2\x86", 2) == 0 ? i18n::tr(hint) : i18n::tr(label));
   const bool hov = ImGui::IsItemHovered();
   dusk::segFace(cv, p0, p1, false, hov, label, 10.0f);
   if (hov) a.setHint(hint);
@@ -174,7 +188,8 @@ void editorBandDelayK401(App& a, const PluginTarget& t, float width) {
   // ---- band graph (y 44..232)
   constexpr float gy = 44, gh = 188;
   auto [w0, w1] = dusk::well(cv, kPad, gy, kW - 2 * kPad, gh);
-  const ImVec2 g0(w0.x + cv.d(40.0f), w0.y + cv.d(26.0f)), g1(w1.x - cv.d(12.0f), w1.y - cv.d(18.0f));
+  const BdGraphX gx = bdGraphX(w0.x, w1.x, cv.d(1.0f));  // K-544: the axis labels clear the first bar by 6 px
+  const ImVec2 g0(gx.g0, w0.y + cv.d(26.0f)), g1(gx.g1, w1.y - cv.d(18.0f));
   // frequency grid
   for (double hz : {50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0})
     cv.dl->AddLine(ImVec2(hzX(hz, g0.x, g1.x), g0.y), ImVec2(hzX(hz, g0.x, g1.x), g1.y), hz == 100.0 || hz == 1000.0 || hz == 10000.0 ? C.gridLine : C.gridSub, 1.0f);
@@ -186,6 +201,7 @@ void editorBandDelayK401(App& a, const PluginTarget& t, float width) {
   ImGui::PopFont();
   ImGui::SetCursorScreenPos(g0);
   ImGui::InvisibleButton("##bands", ImVec2(g1.x - g0.x, g1.y - g0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  gsf::live::item("bandGraph");
   const ImGuiID graphId = ImGui::GetItemID();
   const bool active = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
   const ImGuiIO& io = ImGui::GetIO();
@@ -193,7 +209,7 @@ void editorBandDelayK401(App& a, const PluginTarget& t, float width) {
     ImGui::PushFont(app().fontMono, cv.font(9.0f));
     const float y = g1.y - frac * (g1.y - g0.y);
     cv.dl->AddLine(ImVec2(g0.x, y), ImVec2(g1.x, y), frac == 0.5f ? C.gridLine : C.gridSub, 1.0f);
-    cv.dl->AddText(ImVec2(g0.x - cv.d(6.0f) - ui::TextSizeExact(s).x, y - cv.d(5.5f)), C.textDim, s);
+    cv.dl->AddText(ImVec2(gx.labelRight - ui::TextSizeExact(s).x, y - cv.d(5.5f)), C.textDim, s);
     ImGui::PopFont();
   };
   char cap[96], right[96] = "";
@@ -263,7 +279,7 @@ void editorBandDelayK401(App& a, const PluginTarget& t, float width) {
     }
     if (hot >= 0) {
       std::snprintf(right, sizeof right, "band %d \xC2\xB7 %s \xC2\xB7 %s", hot + 1, bandHz(hzs[hot]).c_str(), valText(c.v[u.bank][u.target][hot]).c_str());
-      a.setHint(std::string("Band ") + std::to_string(hot + 1) + ": " + right + "   (drag to draw, Alt: raw, Shift snaps times, right-click resets)");
+      a.setHint(keycaps::fill(i18n::N_("Band %s: %s   (drag to draw, Alt: raw, Shift snaps times, right-click resets)"), {std::to_string(hot + 1), right}));
     }
   } else {
     // Band-delay engine: 16 fixed bands, 8 banks x (delay, volume, pan).
@@ -322,12 +338,13 @@ void editorBandDelayK401(App& a, const PluginTarget& t, float width) {
     }
     if (hot >= 0) {
       std::snprintf(right, sizeof right, "band %d \xC2\xB7 %s \xC2\xB7 %s", hot + 1, bandHz(hzs[hot]).c_str(), valText(row[hot]).c_str());
-      a.setHint(std::string("Band ") + std::to_string(hot + 1) + ": " + right + "   (drag to draw, Alt: raw)");
+      a.setHint(keycaps::fill(i18n::N_("Band %s: %s   (drag to draw, Alt: raw)"), {std::to_string(hot + 1), right}));
     }
   }
   if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-  heading(cv, kPad + 10, gy + 8, kW - 2 * kPad - 20 - (bands ? 0.0f : 310.0f), cap, right, col);
-  drawui::chip(a, "banddelay", g0, g1);
+  heading(cv, kPad + 10, gy + 8, kW - 2 * kPad - 20 - 30 - (bands ? 0.0f : 310.0f), cap, right, col);  // (30: the smoothing chip)
+  // K-544: the smoothing chip sits in the caption row's right end, above the plot (it sat on the last bars)
+  drawui::chip(a, "banddelay", ImVec2(g0.x, w0.y + cv.d(5.0f)), ImVec2(w1.x - cv.d(6.0f), g1.y));
 
   // ---- controls card (y 240..388): what is drawn, knobs, switches
   constexpr float cy = 240, ch = 148, r1 = cy + 12, r2 = cy + 48, r3 = cy + 114;
@@ -338,7 +355,7 @@ void editorBandDelayK401(App& a, const PluginTarget& t, float width) {
   static const char* kShapes[5] = {"Flat", "Rise", "Fall", "Wave", "Random"};
   static const char* kShapeHints[5] = {"Replace the curve: flat", "Replace the curve: rising with frequency", "Replace the curve: falling with frequency",
                                        "Replace the curve: a wave across the bands", "Replace the curve: random values"};
-  const float shapeX = slotX(3), shapeW = cw - (shapeX - cx0), shapeCell = (shapeW - 4 * 6.0f) / 5.0f;
+  const float shapeX = slotX(3), shapeW = cw - (shapeX - cx0), shapeCell = (shapeW - 4 * 8.0f) / 5.0f;  // K-544: separate actions a group gap apart
   if (!bands) {
     static const char* kTargets[BtCount] = {"Delay", "Feedback", "Pan", "Level"};
     const int ht = viewSeg(a, cv, "tgt", kTargets, BtCount, u.target, slotX(0), r1, slot * 2 + kGap, kRowH, "Which band curve the graph draws");
@@ -347,15 +364,14 @@ void editorBandDelayK401(App& a, const PluginTarget& t, float width) {
     const float bw = (slot - 6.0f) * 0.5f;
     const int hb = viewSeg(a, cv, "bank", kBanks, 2, u.bank, slotX(2), r1, bw * 2.0f - 30.0f, kRowH, "The bank being drawn (Morph A/B blends the two)");
     if (hb >= 0) u.bank = hb;
-    if (action(a, cv, "##copy", u.bank ? "\xE2\x86\x92" "A" : "\xE2\x86\x92" "B", slotX(2) + bw * 2.0f - 24.0f, r1, slot - (bw * 2.0f - 24.0f), kRowH,
-               "Copy every curve of this bank to the other bank")) {
+    const bool copyHit = action(a, cv, "##copy", u.bank ? "\xE2\x86\x92" "A" : "\xE2\x86\x92" "B", slotX(2) + bw * 2.0f - 22.0f, r1, slot - (bw * 2.0f - 22.0f), kRowH,  "Copy every curve of this bank to the other bank"); gsf::live::item("copyBank"); if (copyHit) {
       BandCurves c = parseBandCurves(st.data);
       std::copy(&c.v[u.bank][0][0], &c.v[u.bank][0][0] + BtCount * kBdPoints, &c.v[1 - u.bank][0][0]);
       setCurves(a, t, c, "copy band bank");
     }
     for (int i = 0; i < 5; ++i) {
       ImGui::PushID(300 + i);
-      if (action(a, cv, "##shape", kShapes[i], shapeX + (shapeCell + 6.0f) * static_cast<float>(i), r1, shapeCell, kRowH, kShapeHints[i])) {
+      const bool shapeHit = action(a, cv, "##shape", kShapes[i], shapeX + (shapeCell + 8.0f) * static_cast<float>(i), r1, shapeCell, kRowH, kShapeHints[i]); gsf::live::item(("shapes/shape[#shape:" + std::to_string(i + 1) + "]").c_str()); if (shapeHit) {
         BandCurves c = parseBandCurves(st.data);
         shapeRow(c.v[u.bank][u.target], kBdPoints, i, u.target == BtLevel);
         setCurves(a, t, c, "band curve shape");
@@ -387,7 +403,7 @@ void editorBandDelayK401(App& a, const PluginTarget& t, float width) {
     if (hb >= 0) u.rBank = hb;
     for (int i = 0; i < 5; ++i) {
       ImGui::PushID(400 + i);
-      if (action(a, cv, "##rshape", kShapes[i], shapeX + (shapeCell + 6.0f) * static_cast<float>(i), r1, shapeCell, kRowH, kShapeHints[i])) {
+      if (action(a, cv, "##rshape", kShapes[i], shapeX + (shapeCell + 8.0f) * static_cast<float>(i), r1, shapeCell, kRowH, kShapeHints[i])) {
         float v[mbd::kVals];
         mbd::parseBanks(st.data, v);
         const int bank = u.rBank >= 0 ? u.rBank : morphBank;

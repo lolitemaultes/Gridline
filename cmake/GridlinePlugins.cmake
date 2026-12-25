@@ -14,16 +14,43 @@
 # J-131: the Gridline Suite. gridline_suite(<suite id> <bundle name> <bundle id>)
 # builds <build>/plugins/<bundle name>.clap / .vst3 / .component (macOS): every
 # built-in instrument and effect of the suite (core/PluginSuite.h) as its own
-# plugin. Unlike Gridline.vst3 / .clap, the suites are installed with the
-# programs (lib/vst3 and lib/clap on Linux and the BSDs, plugins\VST3 and
-# plugins\CLAP on Windows for the installer); on macOS the app bundle carries
-# them (tools/release/package-macos.sh) and installs them on first launch.
+# plugin, in one file per format. K-484: these bundles are built for the test
+# `suite` only and installed nowhere; what people get is every plugin as its own
+# file (cmake/GridlineSingles.cmake), downloaded by Gridline or the installers.
 set(GRIDLINE_PLUGIN_DIR ${CMAKE_BINARY_DIR}/plugins)
+
+# K-484: one section per function and per object on ELF systems (Linux, the BSDs), so the
+# single-plugin links (--gc-sections, cmake/GridlineSingles.cmake) keep only the code they reach.
+# Changes nothing in the programs: they are linked without --gc-sections.
+if(NOT APPLE AND NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  foreach(t gridline_core gridline_ui imgui_core rtmidi gridline_icons gridline_wordmarks gridline_nanosvg gridline_lua gridline_rubberband
+            gridline_stbimage gridline_juice gridline_plum gridline_monocypher gridline_ara_host)
+    if(TARGET ${t})
+      target_compile_options(${t} PRIVATE -ffunction-sections -fdata-sections)
+    endif()
+  endforeach()
+  set(GRIDLINE_SECTION_FLAGS -ffunction-sections -fdata-sections)
+endif()
+
+# K-484: the MIDI device library a Gridline Suite plugin (a single or a one-bundle suite) links. A
+# plugin never opens MIDI devices (its host sends it the notes; only the app's main makes a
+# MidiManager), but the interface code it links still names RtMidi, and on Linux RtMidi's ALSA and JACK
+# back ends would make every plugin file need libasound and libjack: it would not load on a system
+# without JACK. RtMidi's own dummy back end there (k484_singles_alone checks every file).
+set(GRIDLINE_SINGLE_RTMIDI rtmidi)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(gridline_rtmidi_none STATIC EXCLUDE_FROM_ALL third_party/rtmidi/RtMidi.cpp)
+  set_target_properties(gridline_rtmidi_none PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_include_directories(gridline_rtmidi_none SYSTEM PUBLIC third_party/rtmidi)
+  target_compile_options(gridline_rtmidi_none PRIVATE ${GL_NOWARN} ${GRIDLINE_SECTION_FLAGS})  # vendored code
+  target_compile_definitions(gridline_rtmidi_none PRIVATE __RTMIDI_DUMMY__)
+  set(GRIDLINE_SINGLE_RTMIDI gridline_rtmidi_none)
+endif()
 
 add_library(gridline_plugin_common OBJECT src/plugin/PluginCore.cpp src/plugin/PluginSingle.cpp src/plugin/PluginFrame.cpp src/plugin/HostedWindows.cpp)
 target_link_libraries(gridline_plugin_common PRIVATE gridline_core imgui_core rtmidi gridline_sdl_headers)
 gridline_wait_for_sdl_headers(gridline_plugin_common)
-target_compile_options(gridline_plugin_common PRIVATE ${GL_WARN})
+target_compile_options(gridline_plugin_common PRIVATE ${GL_WARN} ${GRIDLINE_SECTION_FLAGS})
 if(GRIDLINE_DEV_ASSETS)
   target_compile_definitions(gridline_plugin_common PRIVATE GRIDLINE_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 endif()
@@ -56,7 +83,11 @@ function(gridline_plugin target format entry viewClass)
   endif()
   set(name "${GP_NAME}")
   add_library(${target} MODULE ${entry} ${GRIDLINE_PLUGIN_VIEW_SRC} $<TARGET_OBJECTS:gridline_plugin_common> $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS})
-  target_link_libraries(${target} PRIVATE gridline_core imgui_core rtmidi ${CMAKE_DL_LIBS})
+  if(GP_SUITE)  # K-484: the suites, no MIDI device back end (above)
+    target_link_libraries(${target} PRIVATE gridline_core imgui_core ${GRIDLINE_SINGLE_RTMIDI} ${CMAKE_DL_LIBS})
+  else()
+    target_link_libraries(${target} PRIVATE gridline_core imgui_core rtmidi ${CMAKE_DL_LIBS})
+  endif()
   set_property(GLOBAL APPEND PROPERTY GRIDLINE_PLUGIN_MODULES ${target})  # plugin_no_sdl (tests below)
   if(NOT APPLE AND NOT WIN32 AND X11_FOUND)
     target_link_libraries(${target} PRIVATE X11::X11)
@@ -190,10 +221,21 @@ function(gridline_plugin target format entry viewClass)
     string(APPEND list "  local: *;\n};\n")
     file(WRITE ${CMAKE_BINARY_DIR}/generated/${target}.map "${list}")
     target_link_options(${target} PRIVATE "LINKER:--version-script=${CMAKE_BINARY_DIR}/generated/${target}.map" "LINKER:-Bsymbolic")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_FLAGS MATCHES "fsanitize")
+      target_link_options(${target} PRIVATE "LINKER:-z,defs")  # a missing function fails here, not in a host that resolves all at load
+    endif()
     target_link_libraries(${target} PRIVATE OpenGL::GL)
     add_custom_command(TARGET ${target} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets "${assetsDir}"
       COMMENT "Assembling the ${format} plugin"
+      VERBATIM)
+  endif()
+  if(GP_SUITE)  # K-560: a suite never shows the Score: no music font in its bundles
+    if(APPLE)
+      set(assetsDir "${bundle}/Contents/Resources/assets")
+    endif()
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E rm -f "${assetsDir}/fonts/Bravura.otf" "${assetsDir}/fonts/Bravura-OFL.txt"
       VERBATIM)
   endif()
   if(GP_SUITE AND NOT APPLE)  # the version the app compares before installing (core/SuiteInstall.h)
@@ -222,23 +264,9 @@ function(gridline_suite id name bundleId)
     list(APPEND bundles "${GRIDLINE_PLUGIN_DIR}/${name}.component")
   endif()
   add_custom_target(gridline_suite_${id} ALL DEPENDS ${targets})
-  # Installed with the programs (packages, the Windows installer's stage, `cmake --install`).
-  if(APPLE)
-    # The app bundle carries the suite (package-macos.sh); `--component suite` puts it in
-    # Library/Audio/Plug-Ins under the prefix.
-    install(DIRECTORY "${GRIDLINE_PLUGIN_DIR}/${name}.vst3" DESTINATION Library/Audio/Plug-Ins/VST3 COMPONENT suite EXCLUDE_FROM_ALL USE_SOURCE_PERMISSIONS)
-    install(DIRECTORY "${GRIDLINE_PLUGIN_DIR}/${name}.clap" DESTINATION Library/Audio/Plug-Ins/CLAP COMPONENT suite EXCLUDE_FROM_ALL USE_SOURCE_PERMISSIONS)
-    install(DIRECTORY "${GRIDLINE_PLUGIN_DIR}/${name}.component" DESTINATION Library/Audio/Plug-Ins/Components COMPONENT suite EXCLUDE_FROM_ALL USE_SOURCE_PERMISSIONS)
-  elseif(WIN32)
-    install(DIRECTORY "${GRIDLINE_PLUGIN_DIR}/${name}.vst3" DESTINATION plugins/VST3 COMPONENT suite)
-    install(FILES "${GRIDLINE_PLUGIN_DIR}/${name}.clap" DESTINATION plugins/CLAP COMPONENT suite)
-    install(DIRECTORY "${GRIDLINE_PLUGIN_DIR}/${name}-assets" DESTINATION plugins/CLAP COMPONENT suite)
-  else()
-    install(DIRECTORY "${GRIDLINE_PLUGIN_DIR}/${name}.vst3" DESTINATION lib/vst3 COMPONENT suite USE_SOURCE_PERMISSIONS
-            PATTERN "sounds/src" EXCLUDE)
-    install(PROGRAMS "${GRIDLINE_PLUGIN_DIR}/${name}.clap" DESTINATION lib/clap COMPONENT suite)  # a shared object: executable, as hosts and the plugin downloads expect
-    install(DIRECTORY "${GRIDLINE_PLUGIN_DIR}/${name}-assets" DESTINATION lib/clap COMPONENT suite PATTERN "sounds/src" EXCLUDE)
-  endif()
+  # K-484: not installed. Gridline and its packages carry no plugins for other programs: the app
+  # downloads the ticked plugins (one file each, built by gridline_singles), and the release's
+  # Gridline Suite downloads carry those files. These one-file bundles stay for the test `suite`.
   set(GRIDLINE_SUITE_TARGETS ${GRIDLINE_SUITE_TARGETS} ${targets} PARENT_SCOPE)
   set(GRIDLINE_SUITE_BUNDLES ${GRIDLINE_SUITE_BUNDLES} ${bundles} PARENT_SCOPE)
 endfunction()
@@ -329,6 +357,83 @@ if(APPLE)
   add_dependencies(gridline_tests_plugin_build gridline_au)
 endif()
 add_test(NAME plugin_build COMMAND gridline_tests_plugin_build WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-594: an installed plugin's own interface inside Gridline.clap and Gridline.vst3 gets its timer (the test's own Xvfb).
+if(NOT APPLE AND NOT WIN32 AND X11_FOUND AND GRIDLINE_GUI_TESTS)
+  add_executable(gridline_tests_nested_interface tests/test_nested_interface.cpp)
+  target_link_libraries(gridline_tests_nested_interface PRIVATE gridline_core X11::X11)
+  target_include_directories(gridline_tests_nested_interface PRIVATE tests)
+  target_compile_options(gridline_tests_nested_interface PRIVATE ${GL_WARN})
+  target_compile_definitions(gridline_tests_nested_interface PRIVATE GRIDLINE_PLUGIN_CLAP="${GRIDLINE_CLAP_BUNDLE}"
+                             GRIDLINE_PLUGIN_VST3="${GRIDLINE_VST3_BUNDLE}" GRIDLINE_CLAP_TESTPLUG="${GRIDLINE_CLAP_TESTPLUG}")
+  add_dependencies(gridline_tests_nested_interface gridline_clap gridline_vst3 gridline_clap_testplug)
+  add_test(NAME nested_interface COMMAND gridline_tests_nested_interface WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(nested_interface PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 LABELS gui ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+  # K-667: what lies in front of a docked interface is cut out of it (its own Xvfb), and the way without the shape extension.
+  # (Xext has a development package of its own, which not every system installs with X11's: without it, no such test)
+  if(TARGET X11::Xext)
+    add_executable(gridline_tests_docked_holes tests/test_docked_holes.cpp)
+    target_link_libraries(gridline_tests_docked_holes PRIVATE gridline_core X11::X11 X11::Xext OpenGL::GL)
+    target_include_directories(gridline_tests_docked_holes PRIVATE src tests)
+    target_compile_options(gridline_tests_docked_holes PRIVATE ${GL_WARN})
+    add_test(NAME docked_holes COMMAND gridline_tests_docked_holes)
+    add_test(NAME docked_holes_none COMMAND gridline_tests_docked_holes none)
+    set_tests_properties(docked_holes docked_holes_none PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS gui)
+  endif()
+endif()
+
+# K-620, K-621: the plugin window's own frame in its real view, driven with pointer events.
+if(NOT APPLE AND NOT WIN32 AND X11_FOUND)
+  add_executable(gridline_tests_plugin_frame tests/test_k621_plugin_frame.cpp ${GRIDLINE_PLUGIN_VIEW_SRC} $<TARGET_OBJECTS:gridline_plugin_common>
+                 $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS})
+  target_link_libraries(gridline_tests_plugin_frame PRIVATE gridline_core imgui_core rtmidi ${CMAKE_DL_LIBS} X11::X11 OpenGL::GL)
+  # (as in the plugins: code only the application links is reached from code that is never used here)
+  target_link_options(gridline_tests_plugin_frame PRIVATE -Wl,--gc-sections)
+  target_include_directories(gridline_tests_plugin_frame PRIVATE src tests)
+  target_compile_options(gridline_tests_plugin_frame PRIVATE ${GL_WARN})
+  target_compile_definitions(gridline_tests_plugin_frame PRIVATE GRIDLINE_I18N_DIR="${CMAKE_SOURCE_DIR}/assets/i18n")
+  add_test(NAME k621_plugin_frame COMMAND gridline_tests_plugin_frame WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k621_plugin_frame PROPERTIES LABELS "gui" TIMEOUT 300 PROCESSORS 3 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+  add_test(NAME single_plugin_menu COMMAND gridline_tests_plugin_frame menu WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(single_plugin_menu PROPERTIES LABELS "gui" TIMEOUT 300 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+  # K-621: the first size a host hears for a single plugin is its editor's (src/plugin/SingleSizes.inc).
+  add_executable(gridline_tests_single_sizes tests/test_k621_single_sizes.cpp ${GRIDLINE_PLUGIN_VIEW_SRC} $<TARGET_OBJECTS:gridline_plugin_common>
+                 $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS})
+  target_link_libraries(gridline_tests_single_sizes PRIVATE gridline_core imgui_core rtmidi ${CMAKE_DL_LIBS} X11::X11 OpenGL::GL)
+  target_link_options(gridline_tests_single_sizes PRIVATE -Wl,--gc-sections)
+  target_include_directories(gridline_tests_single_sizes PRIVATE src tests)
+  target_compile_options(gridline_tests_single_sizes PRIVATE ${GL_WARN})
+  target_compile_definitions(gridline_tests_single_sizes PRIVATE GRIDLINE_SINGLE_SIZES="${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/SingleSizes.inc")
+  add_test(NAME k621_single_sizes COMMAND gridline_tests_single_sizes WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k621_single_sizes PROPERTIES LABELS "gui" TIMEOUT 600 SKIP_RETURN_CODE 77 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+  # K-689: sounds that load slowly play with the window closed (the VST3 and CLAP entries inside the test: it holds the decoder back).
+  add_executable(gridline_tests_k689_closed_window tests/test_k689_closed_window.cpp tests/k689/SuiteVst3Entry.cpp src/plugin/Vst3Entry.cpp
+                 src/plugin/ClapEntry.cpp ${GRIDLINE_PLUGIN_VIEW_SRC} $<TARGET_OBJECTS:gridline_plugin_common> $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS})
+  target_link_libraries(gridline_tests_k689_closed_window PRIVATE gridline_core imgui_core rtmidi ${CMAKE_DL_LIBS} X11::X11 OpenGL::GL)
+  target_link_options(gridline_tests_k689_closed_window PRIVATE -Wl,--gc-sections)
+  target_include_directories(gridline_tests_k689_closed_window PRIVATE src tests)
+  target_compile_definitions(gridline_tests_k689_closed_window PRIVATE GRIDLINE_VERSION_STRING="${GRIDLINE_VERSION_FULL}")
+  target_compile_options(gridline_tests_k689_closed_window PRIVATE ${GL_WARN})
+  add_test(NAME k689_closed_window COMMAND gridline_tests_k689_closed_window WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k689_closed_window PROPERTIES TIMEOUT 300 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+endif()
+
+# K-621: what the application does once a frame, the plugin window does too, or a reason is written down.
+if(Python3_EXECUTABLE)
+  add_test(NAME k621_frame_calls_self COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/plugin_frame_calls.py --self-test)
+  add_test(NAME k621_frame_calls COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/plugin_frame_calls.py ${CMAKE_SOURCE_DIR})
+endif()
+
+# K-560: the Score in the plugin's own window, with, without and with a damaged music font; none in the suites.
+if(UNIX AND NOT APPLE AND GRIDLINE_GUI_TESTS AND X11_FOUND AND Python3_Interpreter_FOUND)
+  add_executable(gridline_tests_k560_plugin tests/test_k560_plugin.cpp)
+  target_link_libraries(gridline_tests_k560_plugin PRIVATE gridline_core vst3_pluginterfaces X11::X11)
+  target_include_directories(gridline_tests_k560_plugin PRIVATE src tests)
+  target_compile_options(gridline_tests_k560_plugin PRIVATE ${GL_WARN})
+  add_dependencies(gridline_tests_k560_plugin gridline_clap gridline_vst3 gridline_suite_gridline gridline_suite_mini)
+  add_test(NAME k560_plugin_app COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/k560_plugin_app.py $<TARGET_FILE:gridline_tests_k560_plugin>
+           ${GRIDLINE_PLUGIN_DIR} ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k560_plugin_app)
+  set_tests_properties(k560_plugin_app PROPERTIES TIMEOUT 300 LABELS gui)
+endif()
 
 # Every plugin bundle links the interface without SDL (SDL code lives in the program-only
 # sources, e.g. src/app/AraWindowSdl.cpp): no bundle binary has an undefined SDL symbol.
@@ -360,24 +465,26 @@ endif()
 add_test(NAME suite COMMAND gridline_tests_suite WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-308: the plugins' daily update check stays off in tests (no request, no state file written).
 set_property(TEST suite APPEND PROPERTY ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
-# K-308: single-plugin downloads made from these bundles share no Objective-C class (macOS).
-if(APPLE AND Python3_Interpreter_FOUND)
-  add_executable(gridline_tests_k308_objc tests/test_k308_objc_classes.mm)
-  target_link_libraries(gridline_tests_k308_objc PRIVATE gridline_core "-framework AppKit" "-framework AudioToolbox")
-  target_include_directories(gridline_tests_k308_objc PRIVATE tests src)
-  target_compile_options(gridline_tests_k308_objc PRIVATE ${GL_WARN})
-  target_compile_definitions(gridline_tests_k308_objc PRIVATE GRIDLINE_PLUGIN_DIR="${GRIDLINE_PLUGIN_DIR}" GRIDLINE_PYTHON="${Python3_EXECUTABLE}"
-                             GRIDLINE_PACKAGE_PLUGINS="${CMAKE_SOURCE_DIR}/tools/release/package-plugins.py")
-  add_dependencies(gridline_tests_k308_objc gridline_suite_gridline)
-  add_test(NAME k308_objc_classes COMMAND gridline_tests_k308_objc WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-  set_tests_properties(k308_objc_classes PROPERTIES ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1" TIMEOUT 600)
+# K-567 b: chokes and note-offs for one or every key, sent to the suite's instruments as a CLAP host sends them.
+if(UNIX)
+  add_executable(gridline_tests_k567b tests/test_k567b_choke.cpp)
+  target_link_libraries(gridline_tests_k567b PRIVATE gridline_core ${CMAKE_DL_LIBS})
+  target_compile_options(gridline_tests_k567b PRIVATE ${GL_WARN})
+  target_compile_definitions(gridline_tests_k567b PRIVATE GRIDLINE_SUITE_CLAP="${GRIDLINE_PLUGIN_DIR}/Gridline Suite.clap")
+  add_dependencies(gridline_tests_k567b gridline_suite_gridline)
+  add_test(NAME k567b_choke COMMAND gridline_tests_k567b WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k567b_choke PROPERTIES TIMEOUT 600 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
 endif()
-# K-309: the real installers of both suites from these bundles (.pkg built and its finish step
-# run and verified on a scratch copy; a .run installing into a scratch folder).
+
+# K-484: every Suite and Suite Mini plugin as its own file per format.
+include(${CMAKE_CURRENT_LIST_DIR}/GridlineSingles.cmake)
+
+# K-309: the real .pkg of both suites from the plugin files this build made (built and taken apart,
+# its finish step run on a scratch Plug-Ins folder, every bundle it placed signed and verified).
 if(APPLE AND Python3_Interpreter_FOUND)
   foreach(sid gridline mini)
     add_test(NAME k309_real_installers_${sid} COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/release/suite-installer.py
-             --real-test ${sid} ${GRIDLINE_PLUGIN_DIR} $<TARGET_FILE:gridline> WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+             --real-test ${sid} ${GRIDLINE_SINGLES_DIR} $<TARGET_FILE:gridline> WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k309_real_installers_${sid} PROPERTIES TIMEOUT 900)
   endforeach()
 endif()

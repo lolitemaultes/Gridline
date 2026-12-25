@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <thread>
 #if defined(__APPLE__)
 #define GL_SILENCE_DEPRECATION
@@ -29,17 +30,39 @@
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_impl_opengl3.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../app/HelpWindow.h"
+#include "../app/HelpCard.h"
+#include "../app/GsfLive.h"
+#include "../app/SmoothScrollUi.h"
+#include "../app/ModRing.h"
 #include "../app/App.h"
 #include "../app/AutomationEditor.h"
 #include "../app/BrowserUi.h"
+#include "../app/ClipEditor.h"
+#include "../app/CommandPaletteUi.h"
+#include "../app/MenuParityUi.h"
+#include "../app/CaptureUi.h"
 #include "../app/DialogLayout.h"
+#include "../app/EditorZoomUi.h"
+#include "../app/HostedBodies.h"
 #include "../app/Keys.h"
+#include "../app/LayoutParts.h"
+#include "../app/GsfCanvas.h"
+#include "../app/LfoUi.h"
+#include "../app/MacroUi.h"
+#include "../app/SettingsPages.h"
+#include "../app/ScoreGlyphs.h"
+#include "../app/ScorePanel.h"
 #include "../app/Shell.h"
+#include "../app/SnapMenu.h"
+#include "../app/StageView.h"
 #include "../app/Theme.h"
 #include "../app/ThemeSettings.h"
 #include "../app/Widgets.h"
 #include "../app/PluginUI.h"
+#include "../app/WindowRaise.h"
 #include "../app/Windows.h"
+#include "../core/HeldFeatures.h"
 #include "../core/I18n.h"
 #include "../core/Platform.h"
 #include "../core/UpdateShared.h"
@@ -57,7 +80,9 @@ namespace gl::plugin {
 
 namespace {
 
+#ifndef GRIDLINE_SINGLE
 constexpr const char* kHostLinkId = "###HostLink";
+#endif
 
 ImGuiContext* imgui(void* p) { return static_cast<ImGuiContext*>(p); }
 
@@ -78,11 +103,12 @@ void macroMenu(Instance& inst, ParamId pid) {
   ImGui::EndMenu();
 }
 
+#ifndef GRIDLINE_SINGLE  // K-484: the workstation plugin only
 void drawHostLink(Instance& inst) {
   App& a = inst.app();
   const theme::Palette& P = theme::pal();
   const std::string title = std::string(i18n::tr("Host link")) + kHostLinkId;
-  if (!ImGui::Begin(title.c_str())) {
+  if (!ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoCollapse)) {  // K-537
     ImGui::End();
     return;
   }
@@ -111,7 +137,7 @@ void drawHostLink(Instance& inst) {
   else
     ImGui::TextWrapped("%s", i18n::tr("The host's audio enters mixer insert 1; the sidechain arrives as inputs 3-4."));
   char lat[128];
-  std::snprintf(lat, sizeof lat, i18n::tr("Latency reported to the host: %d samples"), inst.latency());
+  std::snprintf(lat, sizeof lat, "%s", i18n::plural(inst.latency(), "Latency reported to the host: %d sample", "Latency reported to the host: %d samples").c_str());
   ImGui::TextWrapped("%s", lat);
   ImGui::Separator();
   // Macros: name and buttons on one line, the linked parameter and its value under it.
@@ -149,6 +175,8 @@ void drawHostLink(Instance& inst) {
   }
   ImGui::End();
 }
+
+#endif
 
 // K-308: the plugins' update notice. One check a day between every plugin instance in every host
 // and the app (core/UpdateShared.h: a shared state file and a lock), made on a worker thread, never
@@ -356,6 +384,20 @@ Frame::Frame(Instance& inst) : inst_(inst) {}
 // J-131: one built-in plugin (Gridline Suite): its editor alone, as Gridline's
 // plugin window shows it (menu, preset header, editor; instruments with
 // channel envelopes also get the Envelope page), scaled to the host's window.
+// ImGui::NewFrame() with what the application's main loop does around it: smooth scrolling and
+// elastic edges of every scroll region (K-620; the wide mixer scrolls only through them).
+static void newFrame(App& app) {
+  scrollui::configure(app.settings);
+  ui::SetWindowRubber(scrollui::params().elastic);  // K-621: the same switch for the windows' elastic boundary
+  scrollui::beforeNewFrame();
+  edzoomui::mapPointer();  // K-615: the pointer over a magnified or reduced editor, in its design coordinates
+  ImGui::NewFrame();
+  // Without a platform backend Dear ImGui leaves the main viewport's scale at 0 (it then reads the IO's). The scaled
+  // editors read the viewport's: at 0 they left the fonts at density 0, and their text went blank everywhere.
+  ImGui::GetMainViewport()->FramebufferScale = ImGui::GetIO().DisplayFramebufferScale;
+  edzoomui::restorePointer();
+}
+
 void Frame::drawSingle(int winW, int winH, int fbW, int fbH) {
   App& app = inst_.app();
   const PluginInfo& info = *inst_.pluginInfo();
@@ -373,8 +415,12 @@ void Frame::drawSingle(int winW, int winH, int fbW, int fbH) {
     if (fits) {
       pendingResize_ = 0;
     } else if (pendingResize_ == 0) {  // the host or the user resized the window: the editor zooms to fit
+      const float asked = zoom;
       inst_.setEditorZoom(std::min(static_cast<float>(winW) / static_cast<float>(cw), static_cast<float>(winH) / static_cast<float>(ch)));
       zoom = inst_.editorZoom();
+      // K-621: a host that did not give the size asked for: fitted into its window, but not the size the user chose
+      // (saved with the project, the editor opened small in every host after that).
+      if (winW == askedAt_[0] && winH == askedAt_[1]) inst_.setEditorZoom(asked);
     }
   }
   uiScale_ = zoom;
@@ -382,8 +428,16 @@ void Frame::drawSingle(int winW, int winH, int fbW, int fbH) {
   io.DisplayFramebufferScale = ImVec2(static_cast<float>(fbW) / io.DisplaySize.x, static_cast<float>(fbH) / io.DisplaySize.y);
 
   ImGui_ImplOpenGL3_NewFrame();
-  ImGui::NewFrame();
+  newFrame(app);
+  keys::escapeFrameBegin();  // K-124
+  helpwindow::frameBegin();  // K-621
+  helpcard::frameBegin();
+  if (keys::pressed("help.context") && gsf::live::topics().size() > 0) helpcard::openAtPointer();  // F1 (a suite carries the texts)
+  app.runLater();  // K-621
+  macroui::frame(app);  // K-621: a macro learning takes the next moved control
   pointerGestureFrame(app);  // one undo step per pointer gesture
+  scrollui::afterNewFrame();
+  ui::wheelFrameBegin();  // K-620
   const ObjectId owner = inst_.pluginOwner();
   const PluginTarget target{owner, inst_.pluginSlot()};
   app.focusPluginOwner = target.owner;
@@ -392,9 +446,18 @@ void Frame::drawSingle(int winW, int winH, int fbW, int fbH) {
                   ch > 0 ? std::max(0.f, (io.DisplaySize.y - static_cast<float>(ch)) * 0.5f) : 0.f);
   ImGui::SetNextWindowPos(at);
   ImVec2 size(0, 0);
-  if (ImGui::Begin("##suite", nullptr,
-                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                       ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus)) {
+  bool contentDrawn = false;
+  // K-621: the host draws the window: no frame of its own, and to its very edges (Dear ImGui keeps an auto-sized window
+  // DisplaySafeAreaPadding away from them: a strip was left over at the right and the bottom).
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+  const ImVec2 safeArea = std::exchange(ImGui::GetStyle().DisplaySafeAreaPadding, ImVec2(0, 0));
+  const bool open = ImGui::Begin("##suite", nullptr,
+                                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus);
+  ImGui::GetStyle().DisplaySafeAreaPadding = safeArea;
+  ImGui::PopStyleVar(2);
+  if (open) {
     const float width = info.editorWidth > 0 ? info.editorWidth : (info.type == "gl.eq" ? 780.0f : 600.0f);
     int tab = inst_.editorTab();
     const bool envPage = target.isChannel() && insSupported(info.type);
@@ -427,20 +490,31 @@ void Frame::drawSingle(int winW, int winH, int fbW, int fbH) {
     // measured (and would be cut off instead of zoomed to fit).
     const ImGuiWindow* win = ImGui::GetCurrentWindow();
     size = ImVec2(win->ContentSizeIdeal.x + win->WindowPadding.x * 2, win->ContentSizeIdeal.y + win->WindowPadding.y * 2);
+    contentDrawn = win->ContentSizeIdeal.x > 1 && win->ContentSizeIdeal.y > 1;
   }
   ImGui::End();
   drawDialogs(app);
   pointerGestureFrameEnd(app);  // K-141: the release ends the gesture (each drag its own undo step)
-  if (size.x > 1 && size.y > 1 && inst_.setEditorContent(static_cast<int>(std::ceil(size.x)), static_cast<int>(std::ceil(size.y)))) {
+  // K-621: only a size that holds: Dear ImGui measures a new window over its first frames, and the host was asked for a
+  // window of 16 x 16 px, then for sizes on the way, each time a plugin opened.
+  const int nowW = static_cast<int>(std::ceil(size.x)), nowH = static_cast<int>(std::ceil(size.y));
+  const bool holds = nowW == measured_[0] && nowH == measured_[1] && contentDrawn;
+  measured_[0] = nowW, measured_[1] = nowH;
+  if (holds && inst_.setEditorContent(nowW, nowH)) {
     int w = 0, h = 0;
     inst_.preferredViewSize(w, h);
     if (View* v = inst_.editorView(); v && v->requestResize && (w != winW || h != winH)) {
+      askedAt_[0] = winW, askedAt_[1] = winH;
       pendingResize_ = 30;  // the host answers within a few frames (or not: the editor then fits the window)
       v->requestResize(w, h);
     }
   }
   app.quitRequested = false;
 
+  ui::wheelFrameEnd();  // K-620
+  helpwindow::draw(app);  // K-621
+  helpcard::draw(app);
+  modring::flush();  // K-476: the modulation rings, each fitted to its control's cell
   ImGui::Render();
   glViewport(0, 0, fbW, fbH);
   const ImVec4 bg = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
@@ -485,6 +559,8 @@ bool Frame::init(const char* glslVersion) {
   ImFont* fMono = font("JetBrainsMono-Regular.ttf", 13.0f);
   ImFont* fMonoBold = font("JetBrainsMono-Bold.ttf", 13.0f);
   ImFont* fItalic = font("Inter-Italic.ttf", 14.0f);  // c080: the Notes page's italic
+  // K-560: the Score's music font, in the plugin that has the whole app (the suites' bundles leave it out).
+  if (held::score() && !assets.empty()) scoreglyphs::loadFont((fs::path(assets) / "fonts" / "Bravura.otf").u8string());
   if (!fRegular) fRegular = io.Fonts->AddFontDefault();
   app.fontRegular = fRegular;
   app.fontBold = fBold ? fBold : fRegular;
@@ -513,6 +589,8 @@ void Frame::shutdown() {
   ImGui::SetCurrentContext(mine);
   if (rendererReady_) ImGui_ImplOpenGL3_Shutdown();
   rendererReady_ = false;
+  edzoomui::windowGone();
+  helpwindow::windowGone(), helpcard::windowGone(), gsf::live::windowGone();  // K-621
   ImGui::DestroyContext(mine);
   ctx_ = nullptr;
   inst_.app().extraParamMenu = nullptr;
@@ -531,6 +609,12 @@ int Frame::cursor() const {
 void Frame::draw(int winW, int winH, int fbW, int fbH) {
   if (!ctx_ || !rendererReady_ || winW <= 0 || winH <= 0) return;
   makeCurrent();
+  lfoui::useWindow(inst_.app());  // K-615: the chosen modulator is this window's
+  gsf::live::useWindow();  // K-621: its elements' names
+#ifdef GRIDLINE_SINGLE  // K-484: a single-plugin file draws its plugin's editor only
+  drawSingle(winW, winH, fbW, fbH);
+}
+#else
   if (inst_.single()) {
     drawSingle(winW, winH, fbW, fbH);
     return;
@@ -541,7 +625,7 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
   io.DeltaTime = last_ > 0 && now > last_ ? static_cast<float>(std::min(0.25, now - last_)) : 1.0f / 60.0f;
   last_ = now;
   app.engine.setMetronome(app.metronome);
-  app.engine.setReturnToSeek(app.settings.getBool("transport.rememberSeek"));
+  app.engine.setReturnToSeek(menuparity::returnsToSeek(app));
   app.engine.setStopAtEnd(app.settings.getBool("transport.stopAtEnd"));
   app.hint.clear();
   float uiScale = static_cast<float>(std::clamp(app.settings.getNumber("ui.scale"), 0.75, 2.0));
@@ -552,10 +636,21 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
   io.DisplayFramebufferScale = ImVec2(static_cast<float>(fbW) / io.DisplaySize.x, static_cast<float>(fbH) / io.DisplaySize.y);
 
   ImGui_ImplOpenGL3_NewFrame();
-  ImGui::NewFrame();
+  newFrame(app);
   keys::escapeFrameBegin();  // K-124
+  helpwindow::frameBegin();  // K-621: Esc in the Help window
+  helpcard::frameBegin();  // K-621: F1: the element under the pointer
+  app.runLater();  // K-621: song edits picked in menus last frame (App::later)
+  macroui::frame(app);  // K-621: a macro learning takes the next moved control
+  app.followSelection();  // K-621: the rack's and the mixer's selections follow each other
+  snapmenu::publishMain(app.playlist.snap);  // K-621: the editors' "Main" snap follows this window's playlist
+  publishNewColors(app);  // K-621: the colour new channels and patterns take
+  capture::followSettings(app);  // K-479
   pointerGestureFrame(app);  // one undo step per pointer gesture, in every editor
+  ui::raiseOnPress();  // K-621: a press of any button on a window brings it forward
+  scrollui::afterNewFrame();
   ui::ClampTrackedWindows();  // J-91: floating windows kept in the work area before they are laid out
+  ui::wheelFrameBegin();  // K-620: wheel routing over controls in scrolling panes
   const float topH = drawTopBar(app);
   ImGuiViewport* vp = ImGui::GetMainViewport();
   const ImVec2 dpos(vp->WorkPos.x, vp->WorkPos.y + topH), dsize(vp->WorkSize.x, vp->WorkSize.y - topH - theme::kStatusBarH);
@@ -570,7 +665,8 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus |
                    ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoSavedSettings);
   const ImGuiID dockId = ImGui::GetID("GridlinePluginDock");
-  if (!layoutDone_ && !ImGui::DockBuilderGetNode(dockId)) {
+  if (app.resetLayout || (!layoutDone_ && !ImGui::DockBuilderGetNode(dockId))) {  // (K-615: View > Reset window layout)
+    app.resetLayout = false;
     const ImVec2 inner(dsize.x - 8, dsize.y - 8);
     const workspace::Rect r = shell::buildDefaultLayout(dockId, inner, static_cast<int>(app.doc.song().channels.size()), kHostLinkId);
     rack_[0] = dpos.x + 4 + r.x;
@@ -595,27 +691,46 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
   ImGui::PopStyleColor();
   ImGui::PopStyleVar(3);
 
+  hostbody::frameBegin();  // K-615: a body the Device chain or the clip panel drew last frame keeps its window closed
   drawBrowser(app);
   drawHostLink(inst_);
   drawPlaylist(app);
+  clipeditor::drawWindow(app);  // K-615: the audio clip window
   drawLivePads(app);
   drawMasterPanel(app);
+  layoutparts::draw(app);  // K-615: View > Panels
   drawPianoRoll(app);
+  scorepanel::drawWindow(app);  // K-560
+  // As in the app (J-77): choosing PAT shows the channel rack, or brings it to the front.
+  const RackReveal::Action reveal = app.rackReveal.step(app.engine.mode(), app.showRack);
+  if (reveal == RackReveal::Action::Show) app.showRack = true;
   if (placeRack_ && app.showRack) ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
   drawChannelRack(app);
+  if (reveal != RackReveal::Action::None)
+    if (ImGuiWindow* rw = ImGui::FindWindowByName("Channel rack")) {
+      if (rw->DockIsActive && rw->DockNode) {
+        if (rw->DockNode->TabBar) rw->DockNode->TabBar->NextSelectedTabId = rw->TabId;
+      } else {
+        ImGui::BringWindowToDisplayFront(rw);
+      }
+    }
   if (placeRack_ && app.showRack)
     if (ImGuiWindow* rw = ImGui::FindWindowByName("Channel rack")) {
       ImGui::SetWindowPos(rw, ImVec2(rack_[0], rack_[1]), ImGuiCond_Always);
       ImGui::SetWindowSize(rw, ImVec2(rack_[2], rack_[3]), ImGuiCond_Always);
       placeRack_ = false;
     }
+  stageui::sync(app);  // K-615: View > Stage: the mixer shows it
   drawMixer(app);
+  lfoui::drawBoard(app);  // K-615: Modulation
+  lfoui::drawDetail(app);
   drawChannelSettings(app);
   drawEffectEditor(app);
   packs::drawWindows(app);
   drawAutomationEditor(app);
   drawDialogs(app);
   browserui::drawPluginPicker(app);
+  cmdpalette::draw(app);  // K-615: over the windows and dialogs
   if (!app.focusWindow.empty()) {
     ImGui::SetWindowFocus(app.focusWindow.c_str());
     app.focusWindow.clear();
@@ -624,7 +739,13 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
   handleGlobalShortcuts(app);
   app.quitRequested = false;  // the host closes the plugin, not Gridline
 
+  ui::wheelFrameEnd();  // K-620
+  gsf::canvasFrameEnd(app.doc);  // K-621: a canvas gesture whose canvas went is closed
+  helpwindow::draw(app);  // K-621
+  helpcard::draw(app);  // over every window
+  modring::flush();  // K-476
   ImGui::Render();
+  edzoomui::afterRender();  // K-615: the editors' own size
   glViewport(0, 0, fbW, fbH);
   const ImVec4 bg = theme::vec(theme::pal().chrome);
   glClearColor(bg.x, bg.y, bg.z, 1.0f);
@@ -632,5 +753,6 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   app.syncEngine();
 }
+#endif
 
 }  // namespace gl::plugin

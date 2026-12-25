@@ -9,25 +9,37 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <tuple>
+#include "EffectSlots.h"
 #include "MeterEdit.h"
 #include "Automation.h"
 #include "Arrangements.h"
 #include "Groove.h"
+#include "HeldFeatures.h"
 #include "Harmony.h"
 #include "Lanes.h"
 #include "StageRoomOps.h"
 #include "TrackModes.h"
 #include "Mcp.h"
+#include "MenuOps.h"
 #include "McpInternal.h"
+#include "ModLayer.h"
+#include "NoteSpelling.h"
 #include "MidiFile.h"
+#include "ParamRenames.h"
 #include "Params.h"
 #include "PluginBrand.h"
 #include "PluginInfo.h"
 #include "Presets.h"
 #include "Project.h"
+#include "VideoSoundFile.h"
 #include "WavWriter.h"
 #include "engine/ClipOps.h"
+#include "engine/Export.h"
 #include "engine/Loudness.h"
+#include "engine/ProvenanceRender.h"
 #include "engine/Render.h"
 #include "flp/Flp.h"
 #include "flp/FlpExport.h"
@@ -126,6 +138,9 @@ Tick toTicks(const Song& s, double beats) {
 double toBeats(const Song& s, Tick t) { return static_cast<double>(t) / std::max(1, s.ppq); }
 double round4(double v) { return std::round(v * 10000.0) / 10000.0; }
 Json beatsJ(const Song& s, Tick t) { return jnum(round4(toBeats(s, t))); }
+Tick songOrigin(const Song& s) { return s.live.gridOnly ? std::max<Tick>(0, s.live.areaEnd) : 0; }
+Tick songTicks(const Song& s, double beats) { return toTicks(s, beats) + songOrigin(s); }
+Json songBeatsJ(const Song& s, Tick t) { return beatsJ(s, t - songOrigin(s)); }
 
 std::string hexColor(Rgb c) {
   char b[8];
@@ -190,7 +205,7 @@ const PluginInfo* pluginOfKind(const std::string& type, PluginKind kind, std::st
     return nullptr;
   }
   if (p->kind != kind) {
-    auto article = [](PluginKind k) { return k == PluginKind::Generator ? "an instrument" : k == PluginKind::Effect ? "an effect" : "a note processor"; };
+    auto article = [](PluginKind k) { return k == PluginKind::Generator ? "an instrument" : k == PluginKind::Effect ? "an effect" : "a note effect"; };
     err = "\"" + type + "\" is " + article(p->kind) + ", not " + article(kind);
     return nullptr;
   }
@@ -224,7 +239,7 @@ bool targetOf(const Song& s, const Json& a, ParamTarget& t, std::string& err) {
     const MixerTrack* m = mixerAt(s, argInt(a, "mixer"), err);
     if (!m) return false;
     long long k = argInt(a, "slot");
-    if (k < 1 || k > kEffectSlots || static_cast<size_t>(k) > m->slots.size() || m->slots[static_cast<size_t>(k - 1)].plugin.empty()) {
+    if (k < 1 || k > kMaxEffectSlots || static_cast<size_t>(k) > m->slots.size() || m->slots[static_cast<size_t>(k - 1)].plugin.empty()) {
       err = "effect slot " + std::to_string(k) + " of mixer track " + std::to_string(argInt(a, "mixer")) + " is empty";
       return false;
     }
@@ -255,8 +270,17 @@ const std::vector<std::pair<const char*, MixerParam>>& mixerParamNames() {
       {"eqHighQ", MixerParam::EqHighQ}, {"depth", MixerParam::Depth}, {"focus", MixerParam::Focus}};
   return v;
 }
-// Every parameter of a target with its API name.
-std::vector<std::pair<std::string, ParamId>> paramsOf(const Song& s, const ParamTarget& t) {
+namespace {
+bool isNumber(const std::string& s) { return !s.empty() && s.find_first_not_of("0123456789") == std::string::npos; }
+// The names no plugin parameter has: the channel's or slot's own parameter, whatever the plugin calls its own (K-483).
+std::string uniqueName(ParamTarget::Kind k, const std::string& api) {
+  if (isNumber(api) || (k != ParamTarget::Channel && k != ParamTarget::Slot)) return api;
+  std::string up = api;
+  up[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(up[0])));
+  return (k == ParamTarget::Slot ? "slot" : "channel") + up;
+}
+// Every parameter of a target with its short API name.
+std::vector<std::pair<std::string, ParamId>> shortParamsOf(const Song& s, const ParamTarget& t) {
   std::vector<std::pair<std::string, ParamId>> v;
   switch (t.kind) {
     case ParamTarget::Song:
@@ -268,6 +292,8 @@ std::vector<std::pair<std::string, ParamId>> paramsOf(const Song& s, const Param
            {"mute", channelParam(t.owner, ChannelParam::Mute)},
            {"pitch", channelParam(t.owner, ChannelParam::Pitch)}};
       const Channel* c = s.channel(t.owner);
+      if (c)
+        for (const ChannelCc& x : c->midiCc) v.push_back({"cc" + std::to_string(x.cc), channelCcParam(t.owner, x.cc)});
       for (size_t k = 0; c && k < c->plugin.params.size(); ++k) v.push_back({std::to_string(k + 1), channelPluginParam(t.owner, static_cast<int>(k))});
       break;
     }
@@ -285,22 +311,90 @@ std::vector<std::pair<std::string, ParamId>> paramsOf(const Song& s, const Param
   v.erase(std::remove_if(v.begin(), v.end(), [&](const auto& e) { return !describeParam(s, e.second); }), v.end());
   return v;
 }
-bool resolveParam(const Song& s, const Json& a, ParamId& id, std::string& err) {
+// The plugin a target's parameters belong to ("" for the song and a mixer track).
+std::string pluginTypeOf(const Song& s, const ParamTarget& t) {
+  const Channel* c = t.kind == ParamTarget::Channel ? s.channel(t.owner) : nullptr;
+  const MixerTrack* m = t.kind == ParamTarget::Slot ? s.mixerTrack(t.owner) : nullptr;
+  return c ? c->plugin.type : m ? m->slots[static_cast<size_t>(t.slot)].plugin.type : std::string();
+}
+}  // namespace
+
+// Every parameter of a target with its API name; the unique one ("slotMix") where a plugin parameter has the short one too.
+std::vector<std::pair<std::string, ParamId>> paramsOf(const Song& s, const ParamTarget& t) {
+  auto v = shortParamsOf(s, t);
+  if (t.kind != ParamTarget::Channel && t.kind != ParamTarget::Slot) return v;
+  for (auto& [n, id] : v)
+    if (!isNumber(n) && std::any_of(v.begin(), v.end(), [&, &name = n](const auto& o) {
+          return isNumber(o.first) && key(describeParam(s, o.second)->name) == key(name);
+        }))
+      n = uniqueName(t.kind, n);
+  return v;
+}
+bool resolveParam(const Song& s, const Json& a, ParamId& id, std::string& err, std::string* note) {
   ParamTarget t;
   if (!targetOf(s, a, t, err)) return false;
   const std::string want = argStr(a, "param");
-  const auto all = paramsOf(s, t);
-  for (const auto& [n, p] : all)
-    if (key(n) == key(want)) {
+  const auto all = shortParamsOf(s, t);
+  for (const auto& [n, p] : all)  // a number or a unique name: never in doubt
+    if (key(isNumber(n) ? n : uniqueName(t.kind, n)) == key(want)) {
       id = p;
       return true;
     }
-  for (const auto& [n, p] : all)
-    if (auto d = describeParam(s, p); d && key(d->name) == key(want)) {
-      id = p;
-      return true;
+  const std::pair<std::string, ParamId>* api = nullptr;  // the channel's, slot's, track's or song's own
+  std::vector<const std::pair<std::string, ParamId>*> own;  // the plugin's
+  for (const auto& e : all) {
+    const bool named = key(describeParam(s, e.second)->name) == key(want);
+    if (isNumber(e.first)) {
+      if (named) own.push_back(&e);
+    } else if (key(e.first) == key(want)) {
+      api = &e;
+    } else if (named && !api) {
+      api = &e;
     }
+  }
+  // K-483: no silent guess. What to write instead, ready to copy.
+  std::string at;
+  if (t.kind == ParamTarget::Channel) at = "channel/" + std::to_string(argInt(a, "channel")) + "/";
+  if (t.kind == ParamTarget::Slot) at = "mixer/" + std::to_string(argInt(a, "mixer")) + "/slot/" + std::to_string(argInt(a, "slot")) + "/";
+  std::string list;
+  for (size_t k = 0; k < own.size(); ++k)
+    list += (k == 0 ? "" : k + 1 == own.size() ? " or " : ", ") + std::string("\"") + own[k]->first + "\" (path " + at + own[k]->first + ")";
+  if (api && own.empty()) {
+    id = api->second;
+    return true;
+  }
+  if (api && t.kind == ParamTarget::Channel) {
+    id = api->second;
+    const std::string u = uniqueName(t.kind, api->first);
+    if (note)
+      *note = "\"" + want + "\" is the channel's own here. Its instrument has a parameter of that name too: param " + list + ". \"" + u + "\" (path " + at + u +
+              ") always means the channel's own.";
+    return true;
+  }
+  if (api) {
+    const std::string u = uniqueName(t.kind, api->first);
+    err = "\"" + want + "\" is both the effect slot's and the plugin's own parameter here. For the slot's use param \"" + u + "\" (path " + at + u +
+          "), for the plugin's use param " + list;
+    return false;
+  }
+  if (own.size() == 1) {
+    id = own[0]->second;
+    return true;
+  }
+  if (!own.empty()) {
+    err = std::to_string(own.size()) + " parameters of this plugin are called \"" + want + "\". Use param " + list + " (get_parameters shows their values)";
+    return false;
+  }
+  // or by a name it had before (K-583: an assistant remembers it from an older version)
+  std::vector<std::string> names;
+  for (const auto& [n, p] : all) names.push_back(describeParam(s, p)->name);
+  if (const int i = paramNamed(pluginTypeOf(s, t), names, want); i >= 0) {
+    id = all[static_cast<size_t>(i)].second;
+    return true;
+  }
   err = "no parameter \"" + want + "\" here (get_parameters lists them)";
+  if (const std::string w = key(want); t.kind == ParamTarget::Channel && w.size() > 2 && w.compare(0, 2, "cc") == 0 && w.find_first_not_of("0123456789", 2) == std::string::npos)
+    err += ". A MIDI controller is added to the channel first: patch channel/N with midiCc [{cc, value}]";
   return false;
 }
 Json paramJson(const Song& s, const std::string& apiName, ParamId id) {
@@ -323,6 +417,22 @@ Json paramJson(const Song& s, const std::string& apiName, ParamId id) {
     j.object["choices"] = c;
   }
   if (isModulated(s, id)) j.object["modulated"] = jbool(true);
+  // K-476 M5: what moves it (every kind of link: board sources, macros, controllers, MIDI, a plugin's own)
+  mod::LinkView lv[mod::kMaxLinksPerParam];
+  const int nl = std::min(mod::linksOn(s, id, lv, mod::kMaxLinksPerParam), mod::kMaxLinksPerParam);
+  if (nl > 0) {
+    Json by = Json::makeArray();
+    for (int k = 0; k < nl; ++k) {
+      Json e = jobj({{"source", jstr(mod::sourceName(s, lv[k].src))},
+                     {"kind", jstr(mod::kindName(lv[k].src.kind))},
+                     {"depth", jstr(mod::depthText(s, id, lv[k].depth))},
+                     {"link", jstr(mod::linkPath(s, lv[k].id))}});
+      if (!lv[k].enabled) e.object["enabled"] = jbool(false);
+      by.array.push_back(std::move(e));
+    }
+    j.object["modulated"] = jbool(true);
+    j.object["modulatedBy"] = by;
+  }
   return j;
 }
 
@@ -350,6 +460,12 @@ Json channelJson(const Song& s, size_t i) {
     Json fx = Json::makeArray();
     for (const auto& f : c.noteFx) fx.array.push_back(jstr(f.type));
     j.object["noteFx"] = fx;
+    if (c.noteFxOff) {  // K-630: the places (from 0) of the switched-off ones
+      Json off = Json::makeArray();
+      for (size_t k = 0; k < c.noteFx.size(); ++k)
+        if (!c.noteFxOn(k)) off.array.push_back(jnum(static_cast<double>(k)));
+      j.object["noteFxOff"] = off;
+    }
   }
   return j;
 }
@@ -424,7 +540,7 @@ Json mixerJson(const Song& s, size_t i) {
 }
 Json markerJson(const Song& s, size_t i) {
   const Marker& m = s.markers[i];
-  Json j = jobj({{"marker", jnum(static_cast<double>(i + 1))}, {"position", beatsJ(s, m.pos)}, {"name", jstr(m.name)}});
+  Json j = jobj({{"marker", jnum(static_cast<double>(i + 1))}, {"position", songBeatsJ(s, m.pos)}, {"name", jstr(m.name)}});
   if (m.timeSigNum > 0) j.object["timeSignature"] = jstr(std::to_string(m.timeSigNum) + "/" + std::to_string(m.timeSigDen));
   static const char* actions[] = {"none", "loop", "skip", "pause", "stop", "song loop"};
   if (m.action != MarkerAction::None && static_cast<size_t>(m.action) < 6) j.object["action"] = jstr(actions[static_cast<size_t>(m.action)]);
@@ -433,7 +549,7 @@ Json markerJson(const Song& s, size_t i) {
 double songSeconds(const Song& s) {
   TempoMap tm;
   tm.build(s);
-  return tm.secondsAt(static_cast<double>(s.lengthTicks()));
+  return tm.secondsAt(static_cast<double>(s.lengthTicks())) - tm.secondsAt(static_cast<double>(songOrigin(s)));  // K-489: from the song's start
 }
 
 // K-281: a note with every property the project file knows (bend / pressure / timbre point
@@ -443,6 +559,7 @@ Json noteJson(const Song& s, const Note& n) {
   Json extra = Json::makeObject();
   noteExtrasToJson(n, extra);
   extra.object.erase("trk");
+  if (!held::voice()) extra.object.erase("sounds");  // K-603: only Voice uses it (set_notes keeps it, keepWords)
   for (const char* lane : {"bend", "pressure", "timbre"})
     if (auto b = extra.object.find(lane); b != extra.object.end() && b->second.is(Json::Type::Array))
       for (Json& pt : b->second.array)
@@ -479,19 +596,23 @@ using namespace detail;
 
 Json projectSummary(const Environment& env) {
   const Song& s = env.doc.song();
+  const Tick origin = songOrigin(s);  // K-489: the song's start (after a clip grid kept apart)
+  const MeterMap songMeter(s);
+  const int64_t originBar = origin > 0 ? songMeter.barIndex(origin) : 0;
   Json j = jobj({{"title", jstr(s.info.title)},
                  {"author", jstr(s.info.author)},
                  {"genre", jstr(s.info.genre)},
                  {"tempo", jnum(round4(s.tempo))},
-                 {"timeSignature", jstr(std::to_string(s.timeSigNum) + "/" + std::to_string(s.timeSigDen))},
+                 {"timeSignature", jstr(origin > 0 ? meter::text(songMeter.segAt(origin).num, songMeter.segAt(origin).den)
+                                                     : std::to_string(s.timeSigNum) + "/" + std::to_string(s.timeSigDen))},
                  {"ppq", jnum(s.ppq)},
                  {"swing", jnum(round4(s.swing))},
                  {"swingPreset", jstr(s.groove.preset)},
                  {"swingFeel", jstr(groove::feelText(s.groove.shape, s.swing))},
                  {"masterPitch", jnum(round4(s.masterPitch))},
                  {"beatsPerBar", jnum(round4(static_cast<double>(s.barTicks()) / s.ppq))},
-                 {"lengthBeats", beatsJ(s, s.lengthTicks())},
-                 {"lengthBars", jnum(round4(MeterMap(s).barsAt(s.lengthTicks())))},  // K-179: bars of the meter changes
+                 {"lengthBeats", songBeatsJ(s, s.lengthTicks())},
+                 {"lengthBars", jnum(round4(songMeter.barsAt(s.lengthTicks()) - songMeter.barsAt(origin)))},  // K-179: bars of the meter changes
                  {"lengthSeconds", jnum(round4(songSeconds(s)))},
                  {"modified", jbool(env.doc.modified())},
                  {"projectFile", jstr(env.projectPath)},
@@ -501,7 +622,8 @@ Json projectSummary(const Environment& env) {
     Json mc = Json::makeArray();
     for (size_t i = 1; i < mm.segments().size(); ++i) {
       const MeterSeg& g = mm.segments()[i];
-      mc.array.push_back(jobj({{"bar", jnum(static_cast<double>(g.firstBar + 1))}, {"beat", beatsJ(s, g.start)}, {"meter", jstr(meter::text(g.num, g.den))}}));
+      if (origin > 0 && g.start <= origin) continue;  // (the song's own first meter, at its start)
+      mc.array.push_back(jobj({{"bar", jnum(static_cast<double>(g.firstBar + 1 - originBar))}, {"beat", songBeatsJ(s, g.start)}, {"meter", jstr(meter::text(g.num, g.den))}}));
     }
     j.object["meterChanges"] = std::move(mc);
   }
@@ -537,7 +659,7 @@ Json projectSummary(const Environment& env) {
     for (int i = 0; i < arrangementCount(s) && i < 200; ++i)
       arr.array.push_back(jobj({{"arrangement", jnum(i + 1)}, {"name", jstr(arrangementName(s, i))}, {"current", jbool(i == s.currentArrangement)}}));
     j.object["arrangements"] = arr;
-    Json t = jobj({{"playing", jbool(env.host.playing())}, {"position", beatsJ(s, env.host.position())}});
+    Json t = jobj({{"playing", jbool(env.host.playing())}, {"position", env.host.songMode() ? songBeatsJ(s, env.host.position()) : beatsJ(s, env.host.position())}});
     if (const int p = s.patternIndex(env.host.currentPattern()); p >= 0) t.object["pattern"] = jnum(p + 1);
     j.object["transport"] = t;
     // K-483: the chord lane and song key, the LFO board, the Pads view and the notes
@@ -578,6 +700,7 @@ Json pluginCatalogJson(const std::string& kind, const std::string& query, bool w
       Json ps = Json::makeArray();
       for (size_t k = 0; k < p.params.size(); ++k) {
         const ParamDesc& d = p.params[k];
+        if (d.hidden) continue;  // no control
         Json pj = jobj({{"param", jstr(std::to_string(k + 1))}, {"name", jstr(d.name)}, {"min", jnum(d.min)}, {"max", jnum(d.max)}, {"default", jnum(d.def)}});
         if (!d.unit.empty()) pj.object["unit"] = jstr(d.unit);
         if (d.kind == ParamKind::Choice) {
@@ -676,14 +799,14 @@ ToolResult tGetPattern(Environment& env, const Json& a) {
 
 ToolResult tGetPlaylist(Environment& env, const Json& a) {
   const Song& s = env.doc.song();
-  const Tick from = has(a, "from") ? toTicks(s, argNum(a, "from")) : std::numeric_limits<Tick>::min();
-  const Tick to = has(a, "to") ? toTicks(s, argNum(a, "to")) : std::numeric_limits<Tick>::max();
+  const Tick from = has(a, "from") ? songTicks(s, argNum(a, "from")) : std::numeric_limits<Tick>::min();
+  const Tick to = has(a, "to") ? songTicks(s, argNum(a, "to")) : std::numeric_limits<Tick>::max();
   const long long onlyTrack = argInt(a, "track", 0);
   const size_t limit = static_cast<size_t>(argInt(a, "limit", 500));
   std::vector<const Clip*> v;
   for (const auto& c : s.playlist) {
     const Tick end = c.start + s.clipLength(c);
-    if (end < from || c.start > to) continue;
+    if (end <= from || c.start >= to) continue;  // ends after `from`, starts before `to` (as the schema says)
     if (onlyTrack > 0 && c.track + 1 != onlyTrack) continue;
     v.push_back(&c);
   }
@@ -696,7 +819,7 @@ ToolResult tGetPlaylist(Environment& env, const Json& a) {
     Json j = jobj({{"clip", jnum(c->id)},
                    {"kind", jstr(clipKindName(c->kind))},
                    {"track", jnum(c->track + 1)},
-                   {"start", beatsJ(s, c->start)},
+                   {"start", songBeatsJ(s, c->start)},
                    {"length", beatsJ(s, s.clipLength(*c))}});
     if (c->muted) j.object["muted"] = jbool(true);
     if (c->loop) j.object["loop"] = jbool(true);  // K-114
@@ -744,10 +867,11 @@ ToolResult tGetParameters(Environment& env, const Json& a) {
   const size_t offset = static_cast<size_t>(argInt(a, "offset", 0)), limit = static_cast<size_t>(argInt(a, "limit", 200));
   Json list = Json::makeArray();
   size_t matched = 0;
+  const char* now = renamedParam(pluginTypeOf(s, t), argStr(a, "query"));  // K-583: asked for by the name it had before
   for (const auto& [n, id] : paramsOf(s, t)) {
     if (!q.empty()) {
       auto d = describeParam(s, id);
-      if (key(n).find(q) == std::string::npos && (!d || key(d->name).find(q) == std::string::npos)) continue;
+      if (key(n).find(q) == std::string::npos && (!d || (key(d->name).find(q) == std::string::npos && !(now && d->name == now)))) continue;
     }
     if (matched++ < offset || list.array.size() >= limit) continue;
     list.array.push_back(paramJson(s, n, id));
@@ -1006,7 +1130,7 @@ ToolResult tRemoveChannel(Environment& env, const Json& a) {
 ToolResult tAddPattern(Environment& env, const Json& a) {
   Document& d = env.doc;
   if (d.song().patterns.size() >= static_cast<size_t>(kMaxPatterns)) return fail("too many patterns");
-  const std::string name = clipName(argStr(a, "name", "Pattern " + std::to_string(d.song().patterns.size() + 1)));
+  const std::string name = clipName(argStr(a, "name", ops::nextPatternName(d.song())));
   const ObjectId id = d.addPattern(name, static_cast<int>(argInt(a, "bars", 1)), static_cast<int>(argInt(a, "stepsPerBar", 16)));
   if (id == kNoId) return fail("could not add the pattern");
   const int n = patternNumber(d.song(), id);
@@ -1048,6 +1172,30 @@ ToolResult tRemovePattern(Environment& env, const Json& a) {
   return ok(jobj({{"removed", jstr(name)}}), "removed pattern \"" + name + "\"");
 }
 
+// K-603: a note written again keeps what is not named of its word: all of it without "word", how it is sung ("sounds") while the
+// word is the same. The same note is the one at its start and pitch; of several there, the first is the first, and so on.
+static void keepWords(const std::vector<Note>& had, const Json& in, std::vector<Note>& notes) {
+  std::map<std::pair<Tick, int>, std::vector<const Note*>> at;
+  if (std::none_of(had.begin(), had.end(), [](const Note& n) { return !n.word.empty(); })) return;
+  for (const Note& n : had) at[{n.start, n.pitch}].push_back(&n);
+  std::map<std::pair<Tick, int>, size_t> seen;
+  for (size_t i = 0; i < notes.size(); ++i) {
+    const std::pair<Tick, int> key{notes[i].start, notes[i].pitch};
+    const size_t nth = seen[key]++;
+    const auto it = at.find(key);
+    if (it == at.end() || nth >= it->second.size()) continue;
+    const NoteWord& old = it->second[nth]->word;
+    NoteWord& w = notes[i].word;
+    const Json& given = in.array[i];
+    if (has(given, "word") && w.text.empty()) continue;  // (taken away)
+    if (!has(given, "word")) {
+      w.text = old.text;
+      if (!has(given, "goesOn")) w.goesOn = old.goesOn;
+    }
+    if (!has(given, "sounds") && w.text == old.text) w.sounds = old.sounds;
+  }
+}
+
 ToolResult tSetNotes(Environment& env, const Json& a) {
   Document& d = env.doc;
   const Song& s = d.song();
@@ -1062,7 +1210,14 @@ ToolResult tSetNotes(Environment& env, const Json& a) {
   const std::string mode = argStr(a, "mode", "replace");
   if (mode == "add")
     if (auto it = p->notes.find(c->id); it != p->notes.end()) notes = it->second;
-  for (const auto& n : in->array) notes.push_back(noteFromArgs(s, n));
+  for (const auto& n : in->array) {
+    notes.push_back(noteFromArgs(s, n));
+    if (const Json* w = n.find("writtenAs"); w && !spelling::counts(notes.back()))  // K-657
+      return fail("writtenAs must name the note's own pitch, like \"Db\" or \"C#\" for 61: " + (w->is(Json::Type::String) ? "\"" + w->str.substr(0, 16) + "\"" : std::string("this")) +
+                  " is not pitch " + std::to_string(notes.back().pitch));
+  }
+  if (mode != "add")
+    if (auto it = p->notes.find(c->id); it != p->notes.end()) keepWords(it->second, *in, notes);
   const size_t count = notes.size();
   const ObjectId pid = p->id, cid = c->id;
   if (!d.setNotes(pid, cid, std::move(notes), "edit notes")) return fail("could not set the notes");
@@ -1132,7 +1287,7 @@ ToolResult tAddClip(Environment& env, const Json& a) {
   const Pattern* p = patternAt(s, argInt(a, "pattern"), err);
   if (!p) return fail(err);
   const Tick len = has(a, "length") ? toTicks(s, argNum(a, "length")) : 0;
-  const ObjectId id = d.addClip(p->id, static_cast<int>(argInt(a, "track") - 1), toTicks(s, argNum(a, "start")), len);
+  const ObjectId id = d.addClip(p->id, static_cast<int>(argInt(a, "track") - 1), songTicks(s, argNum(a, "start")), len);
   if (id == kNoId) return fail("could not add the clip");
   if (has(a, "loop") && argBool(a, "loop")) d.editSong("loop clip", [id](Song& x) { setClipsLoop(x, {id}, true); });  // K-114
   return ok(jobj({{"clip", jnum(id)}}), "pattern clip on track " + std::to_string(argInt(a, "track")) + " at beat " + dump(jnum(argNum(a, "start"))));
@@ -1145,7 +1300,7 @@ ToolResult tEditClip(Environment& env, const Json& a) {
   if (!c) return fail("no clip with id " + std::to_string(argInt(a, "clip")) + " (get_playlist lists them)");
   if (has(a, "track") || has(a, "start")) {
     const int track = has(a, "track") ? static_cast<int>(argInt(a, "track") - 1) : c->track;
-    const Tick start = has(a, "start") ? toTicks(d.song(), argNum(a, "start")) : c->start;
+    const Tick start = has(a, "start") ? songTicks(d.song(), argNum(a, "start")) : c->start;
     if (!d.moveClip(id, track, start)) return fail("could not move the clip");
   }
   if (has(a, "length") && !d.setClipLength(id, toTicks(d.song(), argNum(a, "length")))) return fail("could not change the length");
@@ -1159,7 +1314,7 @@ ToolResult tEditClip(Environment& env, const Json& a) {
   }
   const Song& s = d.song();
   c = s.clip(id);
-  return ok(jobj({{"clip", jnum(id)}, {"track", jnum(c->track + 1)}, {"start", beatsJ(s, c->start)}, {"length", beatsJ(s, s.clipLength(*c))}, {"muted", jbool(c->muted)},
+  return ok(jobj({{"clip", jnum(id)}, {"track", jnum(c->track + 1)}, {"start", songBeatsJ(s, c->start)}, {"length", beatsJ(s, s.clipLength(*c))}, {"muted", jbool(c->muted)},
                   {"loop", jbool(c->loop)}}),
             "edited clip " + std::to_string(id));
 }
@@ -1176,7 +1331,8 @@ ToolResult tAddAutomation(Environment& env, const Json& a) {
   if (d.song().automations.size() >= kMaxAutomation) return fail("too many automation clips");
   ParamId target;
   std::string err;
-  if (!resolveParam(d.song(), a, target, err)) return fail(err);
+  std::string note;
+  if (!resolveParam(d.song(), a, target, err, &note)) return fail(err);
   std::vector<AutoPoint> pts;
   for (const auto& p : a.find("points")->array) {
     AutoPoint x;
@@ -1203,10 +1359,11 @@ ToolResult tAddAutomation(Environment& env, const Json& a) {
     s.automations.push_back(ac);
   });
   Json j = jobj({{"automation", jnum(static_cast<double>(d.song().automations.size()))}, {"target", jstr(paramDisplayName(d.song(), target))}});
+  if (!note.empty()) j.object["note"] = jstr(note);
   if (has(a, "track")) {
     if (d.song().playlist.size() >= kMaxClips) return fail("too many clips");
     const int track = static_cast<int>(argInt(a, "track") - 1);
-    const Tick start = toTicks(d.song(), argNum(a, "start", 0));
+    const Tick start = songTicks(d.song(), argNum(a, "start", 0));
     const Tick len = has(a, "length") ? toTicks(d.song(), argNum(a, "length")) : 0;
     ObjectId cid = kNoId;
     d.editSong("add automation clip", [&](Song& s) {
@@ -1236,9 +1393,8 @@ ToolResult tAddPlugin(Environment& env, const Json& a) {
   if (has(a, "slot")) {
     slot = static_cast<int>(argInt(a, "slot") - 1);
   } else {
-    for (size_t k = 0; k < m->slots.size() && slot < 0; ++k)
-      if (m->slots[k].plugin.empty()) slot = static_cast<int>(k);
-    if (slot < 0) return fail("every effect slot of this mixer track is in use: give a slot to replace");
+    slot = fxslots::firstFree(*m, true);  // K-525: a full track grows (up to 50 slots)
+    if (slot < 0) return fail("all 50 effect slots of this mixer track are in use: give a slot to replace");
   }
   const ObjectId mid = m->id;
   if (!d.setSlotPlugin(mid, slot, type)) return fail("could not load the effect");
@@ -1266,13 +1422,14 @@ ToolResult tRemovePlugin(Environment& env, const Json& a) {
 ToolResult tSetParameter(Environment& env, const Json& a) {
   Document& d = env.doc;
   ParamId id;
-  std::string err;
-  if (!resolveParam(d.song(), a, id, err)) return fail(err);
+  std::string err, note;
+  if (!resolveParam(d.song(), a, id, err, &note)) return fail(err);
   auto desc = describeParam(d.song(), id);
   double v = argNum(a, "value");
   if (argBool(a, "normalized")) v = desc->fromNormalized(std::clamp(v, 0.0, 1.0));
   if (!d.setParam(id, v, false)) return fail("could not set the parameter");
   Json j = paramJson(d.song(), argStr(a, "param"), id);
+  if (!note.empty()) j.object["note"] = jstr(note);
   return ok(j, paramDisplayName(d.song(), id) + " = " + j.text("display"));
 }
 
@@ -1314,7 +1471,7 @@ ToolResult tAddMarker(Environment& env, const Json& a) {
   Document& d = env.doc;
   if (d.song().markers.size() >= kMaxMarkers) return fail("too many markers");
   Marker m;
-  m.pos = std::max<Tick>(0, toTicks(d.song(), argNum(a, "position")));
+  m.pos = std::max<Tick>(0, songTicks(d.song(), argNum(a, "position")));
   m.name = clipName(argStr(a, "name", "Marker"));
   if (has(a, "numerator") || has(a, "denominator")) {
     m.timeSigNum = static_cast<int>(argInt(a, "numerator", 4));
@@ -1339,6 +1496,23 @@ ToolResult tRemoveMarker(Environment& env, const Json& a) {
   return ok(jobj({{"removed", jstr(name)}}), "removed marker \"" + name + "\"");
 }
 
+// K-483: what a script sees while its changes are only proposed: the editors as they are; what it selects is its own.
+class ProposalHost final : public script::SimpleProjectHost {
+ public:
+  explicit ProposalHost(const script::ProjectHost& h) : SimpleProjectHost(h.doc) {
+    presetRoot = h.presetRoot;
+    isPlaying = h.playing(), isSongMode = h.songMode(), isRecording = h.recording();
+    pos = h.position();
+    std::tie(selStart, selEnd) = h.timeSelection();
+    channels = h.selectedChannels(), clips = h.selectedClips();
+    pattern = h.currentPattern(), mixer = h.selectedMixer();
+  }
+  bool recording() const override { return isRecording; }
+
+ private:
+  bool isRecording = false;
+};
+
 ToolResult tRunScript(Environment& env, const Json& a) {
   if (!env.allowScripts) return fail("scripts are switched off in Gridline's settings");
   const std::string code = argStr(a, "code");
@@ -1346,11 +1520,14 @@ ToolResult tRunScript(Environment& env, const Json& a) {
   script::ProjectScript ps;
   std::string err;
   if (!ps.loadSource(code, clipName(argStr(a, "name", "assistant script")), &err)) return fail("script error: " + err);
-  script::ProjectRunResult r = ps.run(env.host, {}, env.scriptLimits, "", static_cast<uint32_t>(argInt(a, "seed", 1)));
+  std::unique_ptr<ProposalHost> aside;
+  if (env.propose) aside = std::make_unique<ProposalHost>(env.host);
+  script::ProjectRunResult r = ps.run(aside ? *aside : env.host, {}, env.scriptLimits, "", static_cast<uint32_t>(argInt(a, "seed", 1)));
   Json log = Json::makeArray();
   for (size_t i = 0; i < r.log.size() && i < 500; ++i) log.array.push_back(jstr(r.log[i]));
   if (!r.ok) {
     std::string msg = "script failed" + std::string(r.limitHit ? " (limit reached)" : "") + ": " + r.error + " (nothing was changed)";
+    if (aside && env.host.allowTransport && r.error.find("transport") != std::string::npos) msg += ". While changes are proposed no script plays or stops the song: leave that out, or ask the user to choose \"Allow changes\" in the AI assistant panel";
     for (size_t i = 0; i < r.log.size() && i < 50; ++i) msg += "\n" + r.log[i];
     return fail(msg);
   }
@@ -1365,12 +1542,30 @@ struct RenderPlan {
   Song song;
   RenderOptions opt;
   double maxSec = 0;
+  receipt::OriginV2 origin;  // K-321 c: the rendered file's trail (renderPlan fills it)
 };
 bool planRender(Environment& env, const Json& a, RenderPlan& plan, std::string& err) {
   Song song = env.snapshot();
   RenderOptions& opt = plan.opt;
   opt.sampleRate = static_cast<int>(argInt(a, "sampleRate", 44100));
   opt.tail = song.ppq * 2;
+  // K-480: a surround project as its speakers' channels, for headphones, or folded down to stereo (the default).
+  const std::string sur = argStr(a, "surround", "stereo");
+  if (sur != "stereo") {
+    if (!song.surround.on()) {
+      err = "this project has no surround layout (patch song surround.layout sets 5.1 or 7.1)";
+      return false;
+    }
+    if (sur == "headphones") opt.listen = spatial::ListenOn::Headphones;
+    else opt.channels = song.surround.layout == SurroundLayout::S71 ? 8 : 6;
+  }
+  if (argBool(a, "video_sound", false)) {  // K-94: off by itself, whatever the Export audio window has
+    if (argStr(a, "scope", "song") == "pattern" || !song.video.exportable()) {
+      err = song.video.empty() ? "video_sound: this song has no video" : song.video.exportable() ? "video_sound: a pattern has no video" : "video_sound: the video has no sound, or it is muted";
+      return false;
+    }
+    opt.videoSound = true;
+  }
   const double maxSec = std::min(env.maxRenderSeconds, argNum(a, "maxSeconds", env.maxRenderSeconds));
   if (argStr(a, "scope", "song") == "pattern") {
     std::string e;
@@ -1406,9 +1601,23 @@ bool renderPlan(RenderPlan& plan, Job& job, double share, AudioBuffer& buf, std:
   job.setStatus("Rendering");
   plan.opt.progress = [&job, share](double p) { job.progress.store(std::clamp(p, 0.0, 1.0) * share); };
   plan.opt.cancel = &job.cancel;
+  const prov::Recorder rec(plan.song);  // K-321 c
+  plan.opt.tapPass = rec.pass();
+  std::string failed;
+  plan.opt.error = &failed;
   buf = renderSong(plan.song, plan.opt);
+  plan.opt.error = nullptr;
+  plan.opt.tapPass = nullptr;
   if (job.cancel.load()) {
     err = "cancelled in Gridline (nothing was written)";
+    return false;
+  }
+  if (!failed.empty()) {
+    err = failed;
+    if (const VideoSource* v = plan.opt.videoSound ? plan.song.video.shown() : nullptr) {  // K-94: not missing, only not whole yet
+      const video::SoundFile f = video::soundFile(v->fingerprint, plan.song.video.sound);
+      if (video::soundMaking(v->fingerprint, plan.song.video.sound) || (f.ok() && f.ready < f.frames)) err = "the video's sound is still being prepared: try again in a moment";
+    }
     return false;
   }
   const size_t maxFrames = static_cast<size_t>((plan.maxSec + 10.0) * sr);
@@ -1421,6 +1630,7 @@ bool renderPlan(RenderPlan& plan, Job& job, double share, AudioBuffer& buf, std:
     err = "nothing to render";
     return false;
   }
+  plan.origin = rec.origin(static_cast<double>(buf.frames) / sr);
   return true;
 }
 Json loudnessJson(const AudioBuffer& buf, int sr) {
@@ -1474,10 +1684,12 @@ JobWork pRender(Environment& env, const Json& a, std::string& err) {
     if (!renderPlan(*plan, job, 0.9, buf, e)) return fail(e);
     const int sr = plan->opt.sampleRate;
     job.setStatus("Writing " + fs::path(path).filename().string());
-    if (!writeWav(path, buf, sr, bits)) return fail("cannot write " + path);
+    if (!(buf.channels > 2 ? writeWavFile(path, buf, sr, bits) : writeWav(path, buf, sr, bits))) return fail("cannot write " + path);  // origin: prov
+    prov::write(path, plan->origin);  // K-321 c
     Json j = loudnessJson(buf, sr);
     j.object["path"] = jstr(path);
     j.object["bits"] = jnum(bits);
+    j.object["channels"] = jnum(static_cast<double>(buf.channels));
     ToolResult r = ok(j, "rendered " + fs::path(path).filename().string() + " (" + dump(j.object["lufs"]) + " LUFS)");
     r.changed = true;
     return r;
@@ -1613,11 +1825,28 @@ std::vector<Tool> buildTools() {
     return v.back();
   };
   const Json noArgs = objSchema({});
+  auto withDesc = [](Json j, const char* desc) {
+    j.object["description"] = jstr(desc);
+    return j;
+  };
   // J-61: job tools wait for the result by default; "wait": false returns a job number.
   auto withWait = [](std::vector<std::pair<std::string, Json>> p) {
     p.push_back({"wait", boolP("Wait for the result (default true). false: return a job number at once and poll get_job")});
     return p;
   };
+  // K-281: every field get_pattern gives for a note is one set_notes takes (test_k281_mcp, noteFieldRoundTrip).
+  const Json vibrato = objSchema({{"depth", numP("Peak swing in cents (0 = none)", 0, 1200)},
+                                  {"rate", numP("Speed in Hz (default 5.5); with sync: one cycle's length in beats", 0, 30)},
+                                  {"sync", intP("1: rate counts in beats", 0, 1)},
+                                  {"delay", numP("Part of the note before it starts, 0..0.95", 0, 1)},
+                                  {"fadeIn", numP("Part of the note over which it grows (default 0.25)", 0, 1)},
+                                  {"fadeOut", numP("Part of the note at its end over which it fades", 0, 1)},
+                                  {"inCurve", numP("Curve of the fade in, -1..1", -1, 1)},
+                                  {"outCurve", numP("Curve of the fade out, -1..1", -1, 1)},
+                                  {"shape", intP("0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down", 0, 4)},
+                                  {"phase", numP("Start phase 0..1", 0, 1)},
+                                  {"rateEnd", numP("Speed at the note's end, in the unit of rate (0: steady)", 0, 30)},
+                                  {"centre", numP("0.5 around the pitch, 0 only above it, 1 only below", 0, 1)}});
   Json noteItem = objSchema({{"start", numP("Start in beats from the pattern start", 0, 1e6)},
                              {"length", numP("Length in beats (default 1)", 0.0001, 1e6)},
                              {"pitch", intP("MIDI note number (60 = middle C)", 0, 127)},
@@ -1632,16 +1861,27 @@ std::vector<Tool> buildTools() {
                              {"modY", intP("Note modulation Y 0..255 (128 = centre; samplers: resonance)", 0, 255)},
                              {"color", intP("Colour group 0..15 (slide notes glide notes of their own colour)", 0, 15)},
                              {"group", intP("Note group (0 = none): grouped notes are selected together", 0, 1000000)},
+                             {"writtenAs", strP("How the Score writes the note, for reading only: a letter C..B with up to two # or b that names its pitch (\"Db\", not \"C#\")", 3)},
                              {"step", boolP("A channel rack step shown in the piano roll (plays exactly like the step)")},
                              {"bend", arrP("Pitch bend line: points [time in beats from the note start, semitones, curve 0.., tension -1..1]", prop("array", "one point"), 256)},
                              {"pressure", arrP("Per-note pressure (MPE): points [time in beats, 0..1, curve, tension]", prop("array", "one point"), 256)},
-                             {"timbre", arrP("Per-note timbre (MPE): points [time in beats, -0.5..0.5, curve, tension]", prop("array", "one point"), 256)}},
+                             {"timbre", arrP("Per-note timbre (MPE): points [time in beats, -0.5..0.5, curve, tension]", prop("array", "one point"), 256)},
+                             {"vib", withDesc(vibrato, "The note's vibrato")},
+                             {"program", intP("Program change just before the note (-1 = none)", -1, 127)},
+                             {"frac", numP("Start of the note inside its tick, 0..1 (recorded notes keep their exact moment)", 0, 1)},
+                             {"endFrac", numP("End of the note inside its tick, -1..1", -1, 1)},
+                             {"word", strP("The word or syllable written under the note in the Score (\"-\" holds the word before). Left out, a note "
+                                           "written again at the same start and pitch keeps its word; \"\" removes it",
+                                           256)},
+                             {"goesOn", boolP("The word goes on in the next note")}},
                             {"start", "pitch"});
+  if (held::voice())  // K-603: how a word is sung comes with Voice, the instrument that sings
+    noteItem.object["properties"].object["sounds"] = strP("How the word is sung, in ARPABET letters (empty: worked out)", 256);
   auto targetProps = [](bool withValue) {
     std::vector<std::pair<std::string, Json>> p = {
         {"channel", intP(std::string(kChannelD) + "; omit channel and mixer for song parameters", 1, 999)},
         {"mixer", intP(kMixerD, 0, 999)},
-        {"slot", intP(std::string(kSlotD) + " (with mixer)", 1, kEffectSlots)},
+        {"slot", intP(std::string(kSlotD) + " (with mixer)", 1, kMaxEffectSlots)},
         {"param", strP(kParamD, 128)}};
     if (withValue) {
       p.push_back({"value", numP("New value in the parameter's own units (see get_parameters), or 0..1 with normalized")});
@@ -1679,10 +1919,11 @@ std::vector<Tool> buildTools() {
       objSchema({{"mixer", intP(kMixerD, 0, 999)}, {"all", boolP("List every mixer track, also unused ones")}}), true, tGetMixer);
   add("get_parameters", "read parameters",
       "Parameters of the song (no target), a channel (strip + instrument), a mixer track, or an effect in a mixer slot: API name, "
-      "display name, value, formatted value, range, default and choices.",
+      "display name, value, formatted value, range, default and choices. \"param\" is the name to send back: where the plugin has a "
+      "parameter of its own called Mix or Volume, the slot's or channel's is slotMix or channelVolume.",
       objSchema({{"channel", intP(kChannelD, 1, 999)},
                  {"mixer", intP(kMixerD, 0, 999)},
-                 {"slot", intP(std::string(kSlotD) + " (with mixer)", 1, kEffectSlots)},
+                 {"slot", intP(std::string(kSlotD) + " (with mixer)", 1, kMaxEffectSlots)},
                  {"query", strP("Only parameters whose name contains this text", 128)},
                  {"offset", intP("Skip this many matches", 0, 100000)},
                  {"limit", intP("Most parameters returned (default 200)", 1, 2000)}}),
@@ -1691,7 +1932,7 @@ std::vector<Tool> buildTools() {
       objSchema({{"automation", intP("Only this automation clip (1 = first)", 1, 100000)}}), true, tGetAutomation);
   add("get_markers", "read markers", "Song markers: position in beats, name, time signature changes and actions.", noArgs, true, tGetMarkers);
   add("list_plugin_catalog", "list plugins",
-      "Built-in instruments, effects and note processors (and scanned third-party plugins): type id, name, category, parameter "
+      "Built-in instruments, effects and note effects (and scanned third-party plugins): type id, name, category, parameter "
       "count, factory presets, and for flagships (Lattice, Shuttle, Kerf, ...) a tagline; search keywords keep former names "
       "(\"time gate\", \"matrix fm\") findable. Use the type id with add_channel, edit_channel and add_plugin.",
       objSchema({{"kind", enumP("Only this kind", {"instrument", "effect", "note_fx"})},
@@ -1795,7 +2036,7 @@ std::vector<Tool> buildTools() {
                  {"regrid", enumP("nearest (default) or order", {"nearest", "order"})}},
                 {"pattern", "channel"}),
       false, tSetLane);
-  add("add_clip", "add pattern clip", "Places a pattern on the playlist. Returns the clip id. One undo step.",
+  add("add_clip", "add pattern clip", "Places a pattern on the playlist. Returns the clip id. Fails on a locked track. One undo step.",
       objSchema({{"pattern", intP(kPatternD, 1, 999)},
                  {"track", intP("Playlist track (1 = first)", 1, kMaxPlaylistTracks)},
                  {"start", numP("Start in beats from the song start", 0, 1e7)},
@@ -1803,7 +2044,7 @@ std::vector<Tool> buildTools() {
                  {"loop", boolP("Repeat the pattern when the clip is longer than it (default false: the rest stays empty)")}},
                 {"pattern", "track", "start"}),
       false, tAddClip);
-  add("edit_clip", "edit clip", "Moves a playlist clip, changes its length, mutes it or makes it loop. One undo step.",
+  add("edit_clip", "edit clip", "Moves a playlist clip, changes its length, mutes it or makes it loop. Fails for a clip on a locked track. One undo step.",
       objSchema({{"clip", intP("Clip id (get_playlist)", 1, 4294967295.0)},
                  {"track", intP("Playlist track", 1, kMaxPlaylistTracks)},
                  {"start", numP("Start in beats", 0, 1e7)},
@@ -1812,7 +2053,7 @@ std::vector<Tool> buildTools() {
                  {"loop", boolP("Repeat the content when the clip is longer than it (off: a pattern clip stays empty past its pattern, audio stops at its end)")}},
                 {"clip"}),
       false, tEditClip);
-  add("remove_clip", "remove clip", "Deletes a playlist clip. One undo step.", objSchema({{"clip", intP("Clip id (get_playlist)", 1, 4294967295.0)}}, {"clip"}),
+  add("remove_clip", "remove clip", "Deletes a playlist clip. Fails for a clip on a locked track. One undo step.", objSchema({{"clip", intP("Clip id (get_playlist)", 1, 4294967295.0)}}, {"clip"}),
       false, tRemoveClip)
       .destructive = true;
   {
@@ -1836,13 +2077,13 @@ std::vector<Tool> buildTools() {
       "Loads an effect into a mixer track's slot (the first free slot unless slot is given; an occupied slot is replaced), optionally "
       "with a preset. One undo step.",
       objSchema({{"mixer", intP(kMixerD, 0, 999)},
-                 {"slot", intP(kSlotD, 1, kEffectSlots)},
+                 {"slot", intP(kSlotD, 1, kMaxEffectSlots)},
                  {"plugin", strP("Effect plugin type (list_plugin_catalog kind=effect)", 128)},
                  {"preset", strP("Preset name (list_presets)", 256)}},
                 {"mixer", "plugin"}),
       false, tAddPlugin);
   add("remove_plugin", "remove effect", "Removes the effect in a mixer slot. One undo step.",
-      objSchema({{"mixer", intP(kMixerD, 0, 999)}, {"slot", intP(kSlotD, 1, kEffectSlots)}}, {"mixer", "slot"}), false, tRemovePlugin)
+      objSchema({{"mixer", intP(kMixerD, 0, 999)}, {"slot", intP(kSlotD, 1, kMaxEffectSlots)}}, {"mixer", "slot"}), false, tRemovePlugin)
       .destructive = true;
   add("set_parameter", "set parameter",
       "Sets one parameter of the song, a channel (strip or instrument), a mixer track or an effect slot. One undo step.",
@@ -1877,11 +2118,14 @@ std::vector<Tool> buildTools() {
   add("redo", "redo", "Redoes the next assistant change that was undone.", noArgs, false, tRedo).grouped = false;
 
   // ---- audio and files
-  const std::vector<std::pair<std::string, Json>> renderArgs = {
+  std::vector<std::pair<std::string, Json>> renderArgs = {
       {"scope", enumP("song (default: the arrangement) or pattern", {"song", "pattern"})},
       {"pattern", intP("Pattern for scope pattern (default 1)", 1, 999)},
       {"sampleRate", intEnumP("Sample rate (default 44100)", {44100, 48000, 88200, 96000})},
-      {"maxSeconds", numP("Render at most this many seconds", 1, 3600)}};
+      {"maxSeconds", numP("Render at most this many seconds", 1, 3600)},
+      {"surround", enumP("A project in 5.1 or 7.1: stereo (default, folded down), speakers (every speaker's channel) or headphones (3D, two channels)",
+                         {"stereo", "speakers", "headphones"})}};
+  if (held::video()) renderArgs.push_back({"video_sound", boolP("With the sound of the song's video (default false)")});
   add("analyze_loudness", "analyse loudness",
       "Renders the song or a pattern in memory (no file) and measures integrated loudness (LUFS, BS.1770), sample peak, RMS, length "
       "and clipping.",
@@ -1892,7 +2136,8 @@ std::vector<Tool> buildTools() {
     p.insert(p.begin(), {"path", strP("Output .wav, relative to the export folder (or the project folder)", 1024)});
     p.push_back({"bits", intEnumP("Bit depth (default 24)", {16, 24})});
     Tool& t = add("render_audio", "render to WAV",
-                  "Renders the song or a pattern to a WAV file in the export or project folder and reports its loudness.",
+                  "Renders the song or a pattern to a WAV file in the export or project folder and reports its loudness. Stereo; a surround "
+                  "project also as 5.1 / 7.1 or for headphones (surround).",
                   objSchema(withWait(p), {"path"}), false, nullptr);
     t.writesFiles = true;
     t.prepare = pRender;
@@ -1923,6 +2168,12 @@ std::vector<Tool> buildTools() {
       .writesFiles = true;
   addMoreTools(v);  // K-281: McpMore.cpp
   addSongTools(v);  // K-483: McpSong.cpp
+  addCaptureTools(v);  // K-479 P6b: McpCapture.cpp
+  addGsfUiTools(v);  // GSF G7: McpGsfUi.cpp
+  addModulateTools(v);  // K-476 M5: McpModulate.cpp
+  addRenderTools(v);    // K-483: McpRender.cpp
+  if (held::video()) addVideoTools(v);  // K-483: McpVideo.cpp
+  addReceiptTools(v);   // K-321o: McpReceipt.cpp
   for (auto& t : v) {
     if (t.writesFiles || t.prepare) t.grouped = false;
     if (t.prepare && !t.run)  // the same work inside the call (no worker)

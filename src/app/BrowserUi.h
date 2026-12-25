@@ -11,7 +11,9 @@
 #include "../../third_party/imgui/imgui.h"
 #include "../core/BrowserIndex.h"
 #include "../core/ExternalDrop.h"
+#include "../core/PreviewSource.h"
 #include "../core/Types.h"
+#include "../engine/AudioEngine.h"
 
 namespace gl {
 
@@ -48,6 +50,8 @@ bool overRackArea(ImVec2 m);
 browse::Index& index();
 // Loads the cache and starts indexing once (no-op in thumbnail mode).
 void ensureIndex(App& a);
+// K-478: the key, chord and tempo at the playhead, which a search with fits: scores against.
+void fitToSong(App& a);
 // Walks the roots again (new / changed / removed files).
 void refreshIndex(App& a);
 // Per frame: re-walks the roots every few minutes while idle (file watching).
@@ -56,6 +60,17 @@ void tickIndex(App& a);
 // added; never another program's content unless added) and its pace (background, throttled).
 std::vector<std::pair<std::string, bool>> indexRoots(App& a);
 browse::Index::Pace indexPace();
+// K-478 B5/B6: whether and where the index listens to the sounds it lists. Never on the battery; the switch is in the
+// settings, the folders kept out of it (with all below them) in <config>/browser-quiet.txt.
+void setListening(App& a, bool on);
+bool listensTo(App& a, const std::string& folder);
+void setListensTo(App& a, const std::string& folder, bool on);
+void quietFolderMoved(App& a, const std::string& from, const std::string& to);
+// The Listen to this folder item of a folder's menu: only where the index listens at all.
+void listenMenuItem(App& a, const std::string& folder);
+// Settings > Files: how far the library is, the switch and Rebuild.
+void librarySettings(App& a);
+std::string libraryText(const browse::Index::Status& st);  // its first line: how many sounds, and what the rest waits for
 // Per frame (the main loop, browser shown or not): holds the indexing while the song plays or a
 // mouse button is down.
 void holdIndexWhileBusy(App& a);
@@ -91,6 +106,9 @@ struct DropPlace {
   // the selected one; `group`: the display group the rack shows (>= 0): new channels join it.
   bool append = false;
   int group = -1;
+  // 0.8.0: audio dropped on a Scribe with note edits (its window, or its channel row's Replace zone) whose
+  // "New Scribe" side is under the pointer: a new Scribe channel below it plays the file, it stays as it is.
+  bool newScribe = false;
 };
 // Call right after a browser item: makes it draggable.
 void fileDragSource(const std::string& path, const char* label = nullptr);
@@ -126,9 +144,6 @@ struct DropFeedback {
   float tipX = 0, tipY = 0, tipPivotX = 0, tipPivotY = 0;
 };
 bool acceptFileDrop(App& a, browse::DropTarget target, const DropPlace& place, DropFeedback* fb);
-// K-112B (ref 068): the audio files the drag in progress carries (empty while it carries anything
-// else), the payload type to accept it with, and dropping files somewhere as a drop there would.
-std::vector<std::string> draggedAudioFiles(const char** payloadType = nullptr);
 bool dropFiles(App& a, const std::vector<std::string>& paths, browse::DropTarget target, const DropPlace& place);
 // J-97: plugins dragged from the browser / plugin picker ("GL_PLUGIN"):
 //   Rack: a channel row -> its instrument is replaced (routing, volume, pan,
@@ -200,18 +215,49 @@ void browserDropTarget(App& a);
 
 // ---- preview ----
 // Plays a sample; with tempo sync on and a known loop tempo it stretches and phase-locks to the transport.
-void previewFile(App& a, const std::string& path, double startNorm = 0.0, bool immediate = false);
+void previewFile(App& a, const std::string& path, double startNorm = -1.0);
+// K-612: how the player (PreviewPlayer.h) sounds a file that is decoded, with the options below, and the song's own sound, made by
+// previewSong + renderPreview (engine/PreviewRender.h).
+void previewDecoded(App& a, const std::string& path, SamplePtr s, const PreviewInfo& info, double startNorm, bool exact);
+void previewRendered(App& a, const std::string& path, SamplePtr s, const PreviewInfo& info, const Song& one, double startNorm, bool exact);
+void previewInstrument(const std::string& path, uint64_t ask, const std::string& from);  // a note of it, made on a worker
+// What a sound says about its beat: its tempo (0: not known), whether it repeats (a loop), and the quarter notes its file states.
+struct SoundTempo {
+  double bpm = 0, beats = 0;
+  bool repeats = false;
+  bool follows = false;  // with Sync on it keeps the song's time
+};
+SoundTempo soundTempo(const std::string& path, double seconds);
 // K-416: jumps preview playhead to normalized position [0, 1) (starts previewing if not active).
 void scrubPreview(App& a, const std::string& path, double normPos);
-// K-407 / K-417: session-remembered preview controls (Sync, Start on quant, Speed, Pitch, Carry pitch on drop).
+// K-407 / K-417: preview controls (Sync, Start on quant, Speed, Pitch, Carry pitch on drop). K-554: all but the pitch are
+// remembered in the settings (keepPreviewChoices, called by the Browser each frame, writes a changed one).
 bool& previewSync();
 int& previewQuant();          // 0=1/8, 1=1/4, 2=1/2, 3=1 bar (matches AudioEngine::PreviewQuant)
 int& previewSpeedIdx();       // 0=x1/2, 1=x1, 2=x2
 double previewSpeedMult();    // 0.5, 1.0, or 2.0
 float& previewPitchSt();      // semitones (-12..+12), remembered per session
 bool& previewCarryPitch();    // carry pitch setting when dragging into project
-const std::string& previewActivePath();
+const std::string& previewActivePath(App& a);  // the file the preview player plays now (K-612), whoever started it
+void keepPreviewChoices(App& a);
+// K-554: what Start on does for a file now: it waits for the song's next step, or why the preview starts at once.
+enum class PreviewStart { Waits, SyncOff, NoTempo, Stopped };
+PreviewStart previewStart(App& a, const std::string& path);
 void syncPreviewControls(App& a);  // push live pitch/speed/quant updates to AudioEngine
+
+// ---- for the preview's panel (PreviewPanel.h) ----
+bool menuOpen(const char* id);         // a pop-up in the Browser's menu style; menuClose() when it returns true
+void menuClose();
+void menuHeading(const char* english);
+// A file's right-click menu, as rows of an open menu; `s`: the sound of the song it was opened for (its Preview plays that).
+void fileMenuItems(App& a, const std::string& path, const preview::Source& s = {});
+void showFile(App& a, const std::string& path);  // the file in the Browser's list
+bool starred(const std::string& path);
+void flipStar(const std::string& path);
+const char* starTag();
+std::string secondsText(double s);
+void kitPads(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const std::string& kit);
+void kitFacts(const std::string& kit, std::string& name, std::vector<std::string>& facts);
 
 // ---- plugin picker (F8) ----
 void drawPluginPicker(App& a);
@@ -251,6 +297,12 @@ bool thumbMode();
 // controls closer than inset::kMinInset to their panel's edge go to
 // <dir>/layout_audit.tsv, editors (width x1, issues outlined) to <dir>/sheet_NN.png.
 void beginAuditMode(App& a, const std::string& dir);
+// GSF G5 (b): the audit's still clock (--fixed-dt) also packs the glyph atlas the same way every run: before each
+// editor's frames the atlas is cleared, and before its captured frames it is rebuilt from the glyphs those frames use
+// (printable ASCII and every glyph drawn, per font and size, in sorted order), so a picture never depends on the order
+// glyphs were first drawn in (live values, load). Call auditAtlasBeforeFrame() between frames, before ImGui::NewFrame().
+void setAuditStillAtlas(bool on);
+void auditAtlasBeforeFrame();
 // J-92: with --layout-audit, also click every item of each editor (pages, tabs) for the binding audit.
 void setBindingCrawl(bool on);
 // K-457 --light-audit: the layout audit's run in Light, every editor and every state its crawl
@@ -261,6 +313,10 @@ int auditIssueCount();
 void thumbDraw(App& a);
 // After rendering: reads the editor from the framebuffer. False when done.
 bool thumbCapture(App& a, int fbW, int fbH);
+// K-490: the main loop reports each frame it rasterized (the light audit counts them).
+void thumbNoteDrawn();
+// K-490: true on a frame of the light audit whose pixels nobody reads (it is laid out, not drawn).
+bool thumbSkipDraw();
 
 }  // namespace browserui
 }  // namespace gl

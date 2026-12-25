@@ -1,4 +1,6 @@
 // Gridline: the Open / Save dialog. See FileDialogUi.h.
+#include "A11yKeys.h"  // K-637
+#include "A11yTree.h"  // K-475 A8b
 #include "FileDialogUi.h"
 #include <algorithm>
 #include <cctype>
@@ -18,6 +20,7 @@
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/ChromeOs.h"
 #include "../core/FileDialogModel.h"
+#include "../core/FileOps.h"
 #include "../core/I18n.h"
 #include "../core/Platform.h"
 #include "../core/RemoteFs.h"
@@ -25,14 +28,20 @@
 #include "../engine/Sample.h"
 #include "App.h"
 #include "DevSignal.h"
+#include "DialogLayout.h"
 #include "AudioRecordUi.h"
 #include "Keys.h"
 #include "LayoutAudit.h"
 #include "LayoutPresets.h"
 #include "Theme.h"
 #include "TrackerLook.h"
+#include "TrackerRow.h"
 #include "TrackerView.h"
 #include "Widgets.h"
+#include "PreviewPanel.h"
+#include "A11yKeys.h"
+#include "PreviewPlayer.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::filedlgui {
 
@@ -86,7 +95,7 @@ std::string savedName(const FileDialogState& fd) {
 // A type picked in the type list: its extensions; a Save name takes the new type's extension.
 void setType(FileDialogState& fd, int i) {
   if (fd.types.empty()) return;
-  i = std::clamp(i, 0, static_cast<int>(fd.types.size()) - 1);
+  i = gl::clampSafe(i, 0, static_cast<int>(fd.types.size()) - 1);
   const std::vector<std::string> old = fd.exts;
   fd.typeIndex = i;
   fd.exts = fd.types[static_cast<size_t>(i)].exts;
@@ -133,8 +142,8 @@ std::string home() { return platform::homeDir(); }
 // buttons. The same dialog, paths, keys and features (formats, recent, favourites, drives, the
 // path bar, sorting, preview); the other layouts are unchanged.
 bool classic() { return layoutui::active() == layout::Preset::Tracker; }
-float rowRadius() { return classic() ? 0.0f : theme::kRadiusSm; }
-ImU32 selectedFill(float alpha) { return classic() ? theme::withAlpha(pal().surface600, 0.95f) : theme::withAlpha(pal().accent, alpha); }
+float rowRadius() { return classic() ? 0.0f : theme::radiusSm(); }
+ImU32 selectedFill(float alpha) { return classic() ? trackerview::rowSelected(pal()) : theme::withAlpha(pal().accent, alpha); }
 ImFont* numberFont(const App& a) { return classic() && a.fontMono ? a.fontMono : a.fontRegular; }
 // A sunken box drawn under a child about to begin at the cursor (its background and border off).
 void classicWell(ImVec2 size) {
@@ -192,6 +201,7 @@ struct SideRow {
 
 struct Layout {
   ImVec2 dlgMin, dlgMax, barMin, barMax, sideMin, sideMax, listMin, listMax, footMin, footMax;
+  ImVec2 newFolder;  // K-646: the New folder button (its centre)
 };
 
 // A path bar part as drawn last frame (dev report "filedialog crumbs").
@@ -205,7 +215,6 @@ struct CrumbBox {
 struct State {
   // Kept for the whole run.
   filedlg::VolumeWatch volumes;
-  std::string previewing;  // the audio file playing from the dialog
   // Per opening.
   std::string purpose;
   std::vector<std::string> back, fwd;
@@ -215,6 +224,9 @@ struct State {
   char filter[256] = {0};
   bool editingPath = false, focusPath = false;
   char pathBuf[2048] = {0};
+  char newName[256] = {0};       // K-646: the New folder popup's name field
+  std::string newError;          // and why the folder was not made
+  bool openNew = false, focusNew = false, newShown = false, newWas = false;  // newWas: open last frame (its Escape is not the dialog's)
   bool focusName = false;
   int selectName = 0;  // frames the name box selects all its text when it takes the focus
   std::string boxText, boxExt;  // the name box and its faint extension, last frame (dev report)
@@ -247,6 +259,7 @@ struct State {
   // K-289: a folder was entered (or left) during this mouse gesture: the list takes no click,
   // double-click or release from it until the button is let go.
   bool gestureUsed = false;
+  bool rowFocused = false;  // K-637: a row of the list has keyboard focus
 };
 
 State& S() {
@@ -506,24 +519,18 @@ int selectedIndex(const State& st) {
 
 std::string pathOf(const App& a, const std::string& name) { return (fs::u8path(a.fileDialog.dir) / fs::u8path(name)).u8string(); }
 
-void togglePreview(App& a, State& st, const std::string& file) {
-  if (st.previewing == file) {
-    a.stopPreview();
-    st.previewing.clear();
-    return;
-  }
-  if (remote(file)) a.previewWhenReady(file);
-  else a.previewSample(file);
-  st.previewing = file;
-}
+constexpr const char* kPreviews = "file dialog";  // (PreviewInfo::from)
+
+// A click on a sound plays it, on the one playing stops it (K-612).
+void togglePreview(App& a, const std::string& file) { preview::toggle(a, preview::fileSource(file), kPreviews); }
 
 // A row picked by a click or the keyboard: a file sets the name; a sound plays (stops when another is picked).
-void selectRow(App& a, State& st, const Entry& r, bool preview) {
+void selectRow(App& a, State& st, const Entry& r, bool hear) {
   st.selected = r.name;
   if (r.isDir) return;
   a.fileDialog.name = r.name;
   const std::string full = pathOf(a, r.name);
-  if (preview && r.kind == filedlg::FileKind::Audio && st.previewing != full) togglePreview(a, st, full);
+  if (hear && r.kind == filedlg::FileKind::Audio && !preview::plays(a, preview::fileSource(full))) togglePreview(a, full);
 }
 
 float textW(const App& a, float size, const char* t) { return a.fontRegular ? a.fontRegular->CalcTextSizeA(size, FLT_MAX, 0.0f, t).x : ImGui::CalcTextSize(t).x; }
@@ -639,6 +646,7 @@ bool sideRow(App& a, State& st, const SideRow& r, bool current, bool* remove) {
   const ImVec2 q = ImGui::GetCursorScreenPos();
   const float w = ImGui::GetContentRegionAvail().x;
   const bool clicked = ImGui::InvisibleButton("##s", ImVec2(w, kSideRowH));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::ListItem, r.name, r.path), a11ytree::states(current ? a11y::state::Selected : 0);  // K-475 A8b
   const bool hov = ImGui::IsItemHovered();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   if (current || hov)
@@ -766,6 +774,82 @@ void sidebar(App& a, State& st, ImVec2 size) {
   }
 }
 
+// K-646: why a folder cannot be made here ("" when it can).
+const char* noNewFolder(const std::string& dir) {
+  if (remote(dir)) return i18n::N_("Folders cannot be made on this drive from here");
+  return platform::writable(dir) ? "" : i18n::N_("This folder is read-only");
+}
+
+// K-646: the New folder button and its popup: a name, Create (or Enter), and the dialog shows the new folder.
+void newFolder(App& a, State& st, float fh) {
+  FileDialogState& fd = a.fileDialog;
+  const char* why = noNewFolder(fd.dir);
+  ImGui::BeginDisabled(*why != 0);
+  const bool hit = barButton(a, "newfolder", ui::Icon::FolderPlus, false, fh, *why ? why : i18n::N_("New folder"));
+  ImGui::EndDisabled();
+  const ImVec2 b0 = ImGui::GetItemRectMin(), b1 = ImGui::GetItemRectMax();
+  st.lay.newFolder = ImVec2((b0.x + b1.x) * 0.5f, (b0.y + b1.y) * 0.5f);
+  if (*why && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ui::Tooltip(why);
+  if ((hit || st.openNew) && !*why) {
+    std::snprintf(st.newName, sizeof st.newName, "%s", i18n::tr("New folder"));
+    st.newError.clear();
+    st.focusNew = true;
+    ImGui::OpenPopup("##newfolder");
+  }
+  st.openNew = false;
+  ImGui::SetNextWindowPos(ImVec2(b1.x, b1.y + 4), ImGuiCond_Appearing, ImVec2(1, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS3, theme::kS3));
+  const bool open = ImGui::BeginPopup("##newfolder");
+  ImGui::PopStyleVar();
+  st.newWas = st.newShown;
+  st.newShown = open;
+  if (!open) return;
+  const float w = 260.0f;
+  ImGui::TextUnformatted(i18n::tr("New folder"));
+  ImGui::Dummy(ImVec2(0, 2));
+  classicField(w);
+  ImGui::SetNextItemWidth(w);
+  if (st.focusNew) ImGui::SetKeyboardFocusHere();
+  st.focusNew = false;
+  bool make = ImGui::InputTextWithHint("##newname", i18n::tr("Folder name"), st.newName, sizeof st.newName,
+                                       ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+  a11ytree::node(a11y::Role::TextField, i18n::tr("Folder name"), st.newName);
+  if (!classic()) ui::FocusRing();
+  if (ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();  // one Escape closes it
+  if (ImGui::IsItemEdited()) st.newError.clear();
+  if (!st.newError.empty()) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+    ImGui::TextColored(theme::vec(pal().danger), "%s", st.newError.c_str());
+    ImGui::PopTextWrapPos();
+  }
+  ImGui::Dummy(ImVec2(0, theme::kS1));
+  const float bw = std::floor((w - theme::kS2) * 0.5f);
+  if (footButton(a, i18n::N_("Cancel"), bw, false)) ImGui::CloseCurrentPopup();
+  ImGui::SameLine(0, theme::kS2);
+  make = footButton(a, i18n::N_("Create"), bw, true) || make;
+  if (make) {
+    std::string name = st.newName;
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    name.erase(0, std::min(name.find_first_not_of(' '), name.size()));
+    std::error_code ec;
+    std::string error = fileops::checkName(name), made;
+    if (error.empty() && fs::exists(fs::u8path(fd.dir) / fs::u8path(name), ec)) error = i18n::N_("There is already something here with this name");
+    if (error.empty()) {
+      const fileops::Result r = fileops::makeFolder(fd.dir, name);
+      error = r.ok ? "" : r.error;
+      made = r.path;
+    }
+    if (error.empty()) {
+      ImGui::CloseCurrentPopup();
+      go(a, st, made);
+    } else {
+      st.newError = i18n::tr(error.c_str());
+      st.focusNew = true;
+    }
+  }
+  ImGui::EndPopup();
+}
+
 // The breadcrumb bar (or the typed path while editing). Returns a file to accept, or "".
 std::string pathBar(App& a, State& st, float width) {
   const auto& P = pal();
@@ -785,6 +869,7 @@ std::string pathBar(App& a, State& st, float width) {
     ImGui::SetNextItemWidth(width);
     const bool enter = ImGui::InputTextWithHint("##path", i18n::tr("Type a folder or file, Tab completes"), st.pathBuf, sizeof st.pathBuf,
                                                 ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion, completeCallback);
+    a11ytree::node(a11y::Role::TextField, i18n::tr("Type a folder or file, Tab completes"), st.pathBuf);  // K-475 A8b
     if (!classic()) {
       ui::FocusRing();  // (the Tracker: no glow, as its own fields)
     }
@@ -798,7 +883,7 @@ std::string pathBar(App& a, State& st, float width) {
   }
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + fh), P.field, theme::kRadius);
+  dl->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + fh), P.field, theme::radius());
   st.crumbs.clear();
   const std::vector<filedlg::Crumb> crumbs = filedlg::splitBreadcrumb(fd.dir, kWindows);
   // Parts from the right that fit; the rest folds into "...".
@@ -831,8 +916,9 @@ std::string pathBar(App& a, State& st, float width) {
   auto crumbButton = [&](const char* id, const std::string& label, float w, bool last) {
     ImGui::SetCursorScreenPos(ImVec2(x, p0.y));
     const bool c = ImGui::InvisibleButton(id, ImVec2(w, fh));
+    a11ytree::node(a11y::Role::Button, label);  // K-475 A8b: a folder of the path
     const bool hov = ImGui::IsItemHovered();
-    if (hov) dl->AddRectFilled(ImVec2(x + 1, p0.y + 2), ImVec2(x + w - 1, p0.y + fh - 2), P.surface700, theme::kRadiusSm);
+    if (hov) dl->AddRectFilled(ImVec2(x + 1, p0.y + 2), ImVec2(x + w - 1, p0.y + fh - 2), P.surface700, theme::radiusSm());
     const float tw = textW(last, label.c_str());
     const float lw = std::min(w - pad * 2, tw);
     theme::textEllipsis(dl, last ? fontLast : fontPart, fontSize, ImVec2(x + pad, p0.y + (fh - fontSize) * 0.5f), lw + 1, last ? P.text : P.textDim,
@@ -867,7 +953,9 @@ std::string pathBar(App& a, State& st, float width) {
   const float restW = p0.x + width - x;
   if (restW > 4) {
     ImGui::SetCursorScreenPos(ImVec2(x, p0.y));
-    if (ImGui::InvisibleButton("##type", ImVec2(restW, fh))) {
+    const bool typeHit = ImGui::InvisibleButton("##type", ImVec2(restW, fh));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Type a folder or file, Tab completes"));  // K-475 A8b
+    if (typeHit) {
       st.editingPath = true;
       st.focusPath = true;
       std::snprintf(st.pathBuf, sizeof st.pathBuf, "%s%s", fd.dir.c_str(), fd.dir.empty() || fd.dir.back() == kSep || fd.dir.back() == '/' ? "" : std::string(1, kSep).c_str());
@@ -978,6 +1066,7 @@ void draw(App& a) {
     else if (cmd == "up") goUp(a, st);
     else if (cmd == "pin") pin(a, st, true);
     else if (cmd == "unpin") pin(a, st, false);
+    else if (cmd == "newfolder") st.openNew = true;  // K-646
     else if (cmd == "hidden") setHidden(a, st, arg != "off");
     else if (cmd == "filter") std::snprintf(st.filter, sizeof st.filter, "%s", arg.c_str());
     else if (cmd == "accept") okDev = true;
@@ -1015,23 +1104,23 @@ void draw(App& a) {
   ImGui::PopFont();
   ImGui::Dummy(ImVec2(0, theme::kS1));
 
-  // Bar: back, forward, up, the path, the filter, hidden files, pin.
+  // Bar: back, forward, up, the path, the filter, new folder, hidden files, pin.
   if (fd.dir.empty() || (!remote(fd.dir) && !usableDir(fd.dir))) fd.dir = home();
   const float fh = ImGui::GetFrameHeight();
   st.lay.barMin = ImGui::GetCursorScreenPos();
   ImGui::BeginDisabled(st.back.empty());
-  if (barButton(a, "back", ui::Icon::ChevronLeft, false, fh, i18n::N_("Back"))) goBack(a, st);
+  if (barButton(a, "back", ui::Icon::ChevronLeft, false, fh, C_("go back", "Back"))) goBack(a, st);
   ImGui::EndDisabled();
   ImGui::SameLine(0, 2);
   ImGui::BeginDisabled(st.fwd.empty());
-  if (barButton(a, "fwd", ui::Icon::Chevron, false, fh, i18n::N_("Forward"))) goForward(a, st);
+  if (barButton(a, "fwd", ui::Icon::Chevron, false, fh, i18n::tr(C_("go forward", "Forward")))) goForward(a, st);  // K-545i: its own sense (plain "Forward" is a playback direction)
   ImGui::EndDisabled();
   ImGui::SameLine(0, 2);
   if (barButton(a, "up", ui::Icon::ChevronUp, false, fh, i18n::N_("Parent folder"))) goUp(a, st);
   ImGui::SameLine(0, theme::kS2);
   const float avail = ImGui::GetContentRegionAvail().x;
   const float filterW = std::clamp(avail * 0.24f, 120.0f, 200.0f);
-  const float barW = std::max(120.0f, avail - filterW - fh * 2 - theme::kS2 * 2 - 2);
+  const float barW = std::max(120.0f, avail - filterW - fh * 3 - theme::kS2 * 2 - 4);
   {
     const std::string f = pathBar(a, st, barW);
     if (!f.empty()) chosen = f;
@@ -1040,11 +1129,14 @@ void draw(App& a) {
   classicField(filterW);
   ImGui::SetNextItemWidth(filterW);
   ImGui::InputTextWithHint("##filter", i18n::tr("Filter"), st.filter, sizeof st.filter);
+  a11ytree::node(a11y::Role::TextField, i18n::tr("Filter"), st.filter);  // K-475 A8b
   if (!classic()) {
     ui::FocusRing();  // (the Tracker: no glow, as its own fields)
   }
   if (ImGui::IsItemHovered()) ui::Tooltip(i18n::N_("Show only the names that contain this text"));
   ImGui::SameLine(0, theme::kS2);
+  newFolder(a, st, fh);
+  ImGui::SameLine(0, 2);
   if (barButton(a, "hidden", st.hidden ? ui::Icon::Eye : ui::Icon::EyeOff, st.hidden, fh, st.hidden ? i18n::N_("Hide hidden files") : i18n::N_("Show hidden files")))
     setHidden(a, st, !st.hidden);
   ImGui::SameLine(0, 2);
@@ -1055,8 +1147,16 @@ void draw(App& a) {
   ImGui::Dummy(ImVec2(0, theme::kS1));
 
   // Body: places on the left, the list on the right; the footer below is reserved exactly.
+  // Where sounds are opened, the preview's panel stands between them, also with nothing selected: the list never jumps (K-612).
   const float footer = ui::DialogFooterHeight(2);
-  const ImVec2 body(ImGui::GetContentRegionAvail().x, std::max(80.0f, ImGui::GetContentRegionAvail().y - footer));
+  const bool sounds = !fd.save && std::any_of(fd.exts.begin(), fd.exts.end(), [](const std::string& e) {
+    return filedlg::kindOf(e.empty() || e[0] != '.' ? "x." + e : "x" + e, false) == filedlg::FileKind::Audio;
+  });
+  preview::PanelView panel;
+  panel.from = kPreviews, panel.tags = true;
+  if (sounds && filedlg::kindOf(st.selected, false) == filedlg::FileKind::Audio) panel.shown = preview::fileSource(pathOf(a, st.selected));
+  const float panelH = sounds ? preview::panelHeight(a, panel, ImGui::GetContentRegionAvail().x) + theme::kS2 : 0.0f;
+  const ImVec2 body(ImGui::GetContentRegionAvail().x, std::max(80.0f, ImGui::GetContentRegionAvail().y - footer - panelH));
   const float sideW = std::clamp(body.x * 0.24f, 150.0f, 224.0f);
   sidebar(a, st, ImVec2(sideW, body.y));
   ImGui::SameLine(0, theme::kS2);
@@ -1067,7 +1167,8 @@ void draw(App& a) {
   // Keyboard: arrows, Home / End, Enter, Backspace, Alt + arrows, typing to jump.
   const ImGuiIO& io = ImGui::GetIO();
   bool enterOnRow = false;
-  if (!io.WantTextInput && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !appearing) {
+  int focusRow = -1;  // K-637: the row the keys chose, for the keyboard focus to follow when it is on a row
+  if (!io.WantTextInput && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy /* K-637: not in a list open over it */) && !appearing) {
     int i = selectedIndex(st);
     const int n = static_cast<int>(st.rows.size());
     int to = i;
@@ -1075,7 +1176,8 @@ void draw(App& a) {
       if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) goBack(a, st);
       if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) goForward(a, st);
       if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) goUp(a, st);
-    } else if (n > 0) {
+    } else if (n > 0 && (!a11ykeys::focusedItem() || st.rowFocused)) {  // (a focused control of the preview's panel keeps its keys; a focused row is the list's)
+      if (i >= 0 && st.rows[static_cast<size_t>(i)].kind == filedlg::FileKind::Audio && keys::pressed("preview.toggle")) togglePreview(a, pathOf(a, st.rows[static_cast<size_t>(i)].name));
       if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) to = std::min(n - 1, i + 1);
       if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) to = i < 0 ? 0 : std::max(0, i - 1);
       if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) to = std::min(n - 1, std::max(0, i) + 12);
@@ -1108,6 +1210,7 @@ void draw(App& a) {
     if (to != i && to >= 0 && to < n) {
       selectRow(a, st, st.rows[static_cast<size_t>(to)], true);
       st.scrollToSel = true;
+      focusRow = to;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
       const int s = selectedIndex(st);
@@ -1162,6 +1265,7 @@ void draw(App& a) {
       ImGui::PushID(c.key);
       ImGui::SetCursorScreenPos(ImVec2(h0.x + c.x, h0.y));
       if (ImGui::InvisibleButton("##h", ImVec2(c.w, hh))) setSort(a, st, c.key, st.sortKey == c.key ? !st.sortDesc : false);
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr(c.label)), a11ytree::states(st.sortKey == c.key ? a11y::state::Selected : 0);  // K-475 A8b: a sort column
       const bool hov = ImGui::IsItemHovered();
       if (hov) ui::Tooltip(i18n::N_("Sort by this column; click again to reverse"));
       const bool on = st.sortKey == c.key;
@@ -1203,8 +1307,10 @@ void draw(App& a) {
   }
   std::string goInto;
   if (st.gestureUsed && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) st.gestureUsed = false;
+  bool rowFocused = false;
   ImGuiListClipper clip;
   clip.Begin(static_cast<int>(st.rows.size()), kRowH);
+  if (focusRow >= 0) clip.IncludeItemByIndex(focusRow);
   while (clip.Step())
     for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
       const Entry& r = st.rows[static_cast<size_t>(i)];
@@ -1213,19 +1319,23 @@ void draw(App& a) {
       const float w = ImGui::GetContentRegionAvail().x;
       const bool sel = r.name == st.selected || (!r.isDir && st.selected.empty() && fd.name == r.name);
       const bool clicked = ImGui::InvisibleButton("##r", ImVec2(w, kRowH)) && !st.gestureUsed;
+      const bool rowKeys = a11ykeys::noteRow(ImGui::GetItemID());  // K-637
+      if (i == focusRow && st.rowFocused) a11ykeys::focusRemote(ImGui::GetItemID(), ImGui::GetCurrentWindowRead()->ID, ImGui::GetCurrentWindowRead()->RootWindow->ID, q, ImVec2(q.x + w, q.y + kRowH));
+      rowFocused = rowFocused || rowKeys;
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::ListItem, r.name, r.isDir ? i18n::tr("Folder") : preview::plays(a, preview::fileSource(pathOf(a, r.name))) ? i18n::tr("playing") : ""), a11ytree::states(sel ? a11y::state::Selected : 0);  // K-475 A8b
       const bool hov = ImGui::IsItemHovered();
       const bool dbl = hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !st.gestureUsed;
       if (sel || hov) rl->AddRectFilled(q, ImVec2(q.x + w, q.y + kRowH), sel ? selectedFill(0.3f) : classic() ? theme::withAlpha(P.surface700, 0.6f) : P.surface800, rowRadius());
       const std::string full = pathOf(a, r.name);
       const bool audio = r.kind == filedlg::FileKind::Audio;
-      const bool playing = audio && st.previewing == full;
+      const bool playing = audio && preview::plays(a, preview::fileSource(full));
       const ImVec2 ic(q.x + 14, q.y + kRowH * 0.5f);
       const bool overIcon = audio && ImGui::IsMouseHoveringRect(ImVec2(q.x, q.y), ImVec2(q.x + 26, q.y + kRowH));
       const ImU32 icol = r.isDir ? P.textDim : r.kind == filedlg::FileKind::Project ? P.hot : r.kind == filedlg::FileKind::Other ? P.textFaint : P.textDim;
-      if (audio && (playing || (hov && overIcon))) ui::drawIcon(rl, playing ? ui::Icon::Stop : ui::Icon::Play, ic, 12, playing ? P.hot : P.text);
-      else ui::drawIcon(rl, fileIcon(r.kind), ic, 14, icol);
+      if (audio && preview::rowMark(a, rl, preview::fileSource(full), hov, ic, 12)) {
+      } else ui::drawIcon(rl, fileIcon(r.kind), ic, 14, icol);
       const ImU32 tcol = r.hidden ? P.textDim : P.text;
-      theme::textEllipsis(rl, a.fontRegular, theme::kFontCaption + 1, ImVec2(q.x + xName + 30, q.y + 5), nameW - 36, tcol, r.name.c_str());
+      theme::textEllipsis(rl, playing ? a.fontBold : a.fontRegular, theme::kFontCaption + 1, ImVec2(q.x + xName + 30, q.y + 5), nameW - 36, tcol, r.name.c_str());
       if (!r.isDir && r.size >= 0) {
         const std::string s = filedlg::sizeText(r.size);
         const float tw = numberFont(a)->CalcTextSizeA(theme::kFontCaption, FLT_MAX, 0.0f, s.c_str()).x;
@@ -1238,13 +1348,18 @@ void draw(App& a) {
         const std::string t = timeText(r.mtime);
         theme::textEllipsis(rl, numberFont(a), theme::kFontCaption, ImVec2(q.x + xMod + 6, q.y + 6), modW - 10, P.textDim, t.c_str());
       }
-      if (clicked) {
-        if (overIcon) {
+      if (clicked && rowKeys && sel) {  // K-637: Enter on the chosen row opens it, as a double-click
+        if (r.isDir) goInto = full;
+        else chosen = full;
+      } else if (clicked) {
+        if (overIcon && !rowKeys) {
           st.selected = r.name;
           fd.name = r.name;
-          togglePreview(a, st, full);
+          togglePreview(a, full);
         } else {
+          const bool was = playing && sel && ImGui::GetIO().MouseClickedLastCount[0] < 2;
           selectRow(a, st, r, true);  // a picked sound plays, as before
+          if (was) togglePreview(a, full);  // (a click on the one playing stops it)
         }
       }
       if (dbl) {
@@ -1254,6 +1369,7 @@ void draw(App& a) {
       ImGui::PopID();
     }
   clip.End();
+  st.rowFocused = rowFocused || (st.rowFocused && focusRow >= 0);
   if (st.rows.empty()) {
     const ImVec2 mn = ImGui::GetWindowPos(), sz = ImGui::GetWindowSize();
     const bool filtered = st.filter[0] != 0;
@@ -1272,6 +1388,11 @@ void draw(App& a) {
   ImGui::EndChild();
   ImGui::PopStyleVar(2);
   if (!goInto.empty()) go(a, st, goInto);
+  if (sounds) {
+    const ImVec2 at(ImGui::GetCursorScreenPos().x, st.lay.listMax.y + theme::kS2);
+    preview::drawPanel(a, panel, at, body.x);
+    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + panelH - theme::kS2));
+  }
 
   // Footer: the name (or the folder chosen), the type list, Cancel and Open / Save.
   ImGui::Dummy(ImVec2(0, theme::kS1));
@@ -1298,6 +1419,7 @@ void draw(App& a) {
     classicField(ImGui::GetContentRegionAvail().x);
     ImGui::SetNextItemWidth(-1);
     nameEnter = ImGui::InputTextWithHint("##name", i18n::tr("File name"), nameBuf, sizeof nameBuf, nameFlags);
+    a11ytree::node(a11y::Role::TextField, i18n::tr("File name"), nameBuf);  // K-475 A8b
     st.boxText = nameBuf;
     st.boxExt = typeExt;
     if (hideExt && nameBuf[0]) {
@@ -1322,20 +1444,23 @@ void draw(App& a) {
     }
   } else {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(theme::vec(P.textDim), "%s", theme::fitTextMiddle(fd.dir.c_str(), ImGui::GetContentRegionAvail().x));
+    if (classic()) ImGui::TextColored(theme::vec(P.textDim), "%s", theme::fitTextMiddle(fd.dir.c_str(), ImGui::GetContentRegionAvail().x));
+    else ui::PathFit(fd.dir.c_str(), ImGui::GetContentRegionAvail().x, P.textDim);  // (K-677: whole folders, all of it on hover)
   }
   ImGui::Dummy(ImVec2(0, theme::kS1));
   // Save dialogs with types: the name always carries the chosen type's extension.
   const std::string target = fd.name.empty() ? std::string() : (fs::u8path(fd.dir) / fs::u8path(savedName(fd))).u8string();
   if (!fd.confirmOverwrite.empty() && fd.confirmOverwrite != target) fd.confirmOverwrite.clear();
-  const char* okLabel = !fd.confirmOverwrite.empty() ? "Replace" : fd.save ? "Save" : folderMode ? "Choose this folder" : "Open";
+  const char* okLabel = !fd.confirmOverwrite.empty() ? "Replace" : fd.save ? "Save" : folderMode ? i18n::N_("Choose this folder") : "Open";
   const float okW = std::max(96.0f, ImGui::CalcTextSize(i18n::tr(okLabel)).x + 24);
   // J-52: file types (Open: all projects / one format; Save as: the format written).
   if (!fd.types.empty()) {
-    fd.typeIndex = std::clamp(fd.typeIndex, 0, static_cast<int>(fd.types.size()) - 1);
+    fd.typeIndex = gl::clampSafe(fd.typeIndex, 0, static_cast<int>(fd.types.size()) - 1);
     const float typeW = std::max(120.0f, std::min(360.0f, ImGui::GetContentRegionAvail().x - (96 + okW + theme::kS2 * 3)));
     classicField(typeW);  // cp23: in the Tracker, sunk as the name field beside it
-    if (ui::BeginCombo("##types", i18n::tr(fd.types[static_cast<size_t>(fd.typeIndex)].label.c_str()), typeW)) {  // J-78: translated labels
+    const bool typesOpen = ui::BeginCombo("##types", i18n::tr(fd.types[static_cast<size_t>(fd.typeIndex)].label.c_str()), typeW);  // J-78: translated labels
+    if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID("##types"), a11y::Role::ComboBox, i18n::tr("File type"));  // K-475 A8b
+    if (typesOpen) {
       for (size_t i = 0; i < fd.types.size(); ++i)
         if (ImGui::Selectable(i18n::tr(fd.types[i].label.c_str()), static_cast<int>(i) == fd.typeIndex)) setType(fd, static_cast<int>(i));
       ImGui::EndCombo();
@@ -1358,7 +1483,8 @@ void draw(App& a) {
     const float x = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - (96 + theme::kS2 + okW);
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x));
   }
-  const bool cancel = footButton(a, i18n::N_("Cancel"), 96, false) || (::gl::keys::escapePressed() && !st.editingPath);
+  bool cancel = footButton(a, i18n::N_("Cancel"), 96, false);
+  if (::gl::keys::escapePressed() && !st.editingPath && !st.newShown && !st.newWas && !preview::escape(a)) cancel = true;  // (K-612: first the preview stops)
   ImGui::SameLine(0, theme::kS2);
   bool ok = footButton(a, okLabel, okW, true) || okDev;
   st.lay.footMax = ImGui::GetItemRectMax();
@@ -1388,12 +1514,10 @@ void draw(App& a) {
     auto cb = fd.onOk;
     remember(a, st, folderMode ? chosen : fs::u8path(chosen).parent_path().u8string());
     ImGui::CloseCurrentPopup();
-    a.stopPreview();
-    st.previewing.clear();
+    a.stopPreviewFrom(kPreviews);
     if (cb) cb(chosen);
   } else if (cancel || !keep) {
-    a.stopPreview();
-    st.previewing.clear();
+    a.stopPreviewFrom(kPreviews);
     ImGui::CloseCurrentPopup();
   }
   endPopup();
@@ -1409,9 +1533,39 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     if (args.size() > 1) a.fileDialog.dir = args[1];
     return;
   }
+  if (cmd == "folder") {  // the dialog that chooses a folder
+    a.fileDialog = {};
+    a.fileDialog.open = true;
+    a.fileDialog.title = i18n::N_("Add a folder as a tab");
+    a.fileDialog.exts = {"/"};
+    a.fileDialog.onOk = [](const std::string&) {};
+    if (args.size() > 1) a.fileDialog.dir = args[1];
+    return;
+  }
+  if (cmd == "sounds") {  // K-612: the dialog as "Load sample" opens it, with the preview's panel; OK prints the file
+    a.fileDialog = {};
+    a.fileDialog.open = true;
+    a.fileDialog.title = "Load sample";
+    a.fileDialog.dir = args.size() > 1 ? args[1] : home();
+    a.fileDialog.exts = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg"};
+    a.fileDialog.onOk = [](const std::string& f) { std::printf("filedialog chosen %s\n", f.c_str()); };
+    return;
+  }
   if (cmd == "saveas") {
     a.saveAs();
     if (args.size() > 1) a.fileDialog.dir = args[1];
+    return;
+  }
+  if (cmd == "preview") {  // K-612: the play icon of <file>'s row: "click" presses it; whether it is lit
+    const std::string full = args.size() > 1 ? pathOf(a, args[1]) : std::string();
+    if (args.size() > 2 && args[2] == "click") togglePreview(a, full);
+    std::printf("filedialog preview frame %d lit %d\n", frame, !full.empty() && preview::plays(a, preview::fileSource(full)) ? 1 : 0);
+    std::fflush(stdout);
+    return;
+  }
+  if (cmd == "panel") {
+    std::printf("previewpanel frame %d: %s\n", frame, preview::devPanel(kPreviews).c_str());
+    std::fflush(stdout);
     return;
   }
   if (cmd == "crumbs") {  // the path bar's parts and the text drawn in them, the next frame the bar is drawn
@@ -1437,6 +1591,8 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     std::printf("  layout dialog %s\n  layout bar %s\n  layout side %s\n  layout list %s\n  layout foot %s\n", r(st.lay.dlgMin, st.lay.dlgMax).c_str(),
                 r(st.lay.barMin, st.lay.barMax).c_str(), r(st.lay.sideMin, st.lay.sideMax).c_str(), r(st.lay.listMin, st.lay.listMax).c_str(),
                 r(st.lay.footMin, st.lay.footMax).c_str());
+    std::printf("  newfolder %.0f %.0f shown %d error \"%s\"\n", static_cast<double>(st.lay.newFolder.x), static_cast<double>(st.lay.newFolder.y),
+                st.newShown ? 1 : 0, st.newError.c_str());  // K-646
     std::printf("filedialog end\n");
     std::fflush(stdout);
     return;

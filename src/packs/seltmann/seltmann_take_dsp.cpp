@@ -75,6 +75,7 @@ bool TakeBuffer::writeWav(const std::string& path, int bits, std::string* err) c
     if (err) *err = "the recording is empty";
     return false;
   }
+  // exempt: a take from an audio input on the start screen (it plays no file)
   return edison::writeWavFile(path, edison::makeContent(toAudio(*this)), bits == 16 || bits == 24 ? bits : 32, err);
 }
 
@@ -85,6 +86,7 @@ std::string TakeBuffer::save(const std::string& dir, int bits, std::string* err)
   }
   edison::Audio a = toAudio(*this);
   const std::string path = edison::renderPath(dir, "Seltmann rec", edison::audioHash(a));
+  // exempt: a take from an audio input on the start screen (it plays no file)
   if (!edison::writeWavFile(path, edison::makeContent(std::move(a)), bits == 16 || bits == 24 ? bits : 32, err)) return "";
   return path;
 }

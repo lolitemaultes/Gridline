@@ -15,6 +15,8 @@ struct Reading {
 };
 // The track's readings for this frame (the same values for every caller in one frame).
 Reading get(App& a, ObjectId track);
+// K-480 S5: a bed track's channel peaks this frame (the layout's order; 8 values, the unused ones 0).
+void bedPeaks(App& a, ObjectId track, float out[8]);
 
 }  // namespace mixmeters
 }  // namespace gl

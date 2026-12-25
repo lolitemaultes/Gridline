@@ -28,9 +28,7 @@ int main() {
   const Arrangement today = arr({"Playlist", "Browser"});
   Set s = initial(Preset::Studio, today);
   expect(s.items.size() == 1 && s.items[0].name == "Arrange" && s.items[0].current == today && s.active == 0, "a layout starts with one workspace: today's");
-  expect(initial(Preset::Logic, today).items[0].name == "Tracks" && initial(Preset::Tracker, today).items[0].name == "Patterns" &&
-             initial(Preset::Live, today).items[0].name == "Session",
-         "each layout names its first workspace for its main view");
+  expect(initial(Preset::Tracker, today).items[0].name == "Patterns", "the Tracker names its first workspace for its main view");
 
   // add, names
   expect(add(s, "", arr({"Mixer"})) == 1 && s.items[1].name == "Workspace 2" && s.active == 1, "add: a free name, after the active one, made active");
@@ -66,7 +64,7 @@ int main() {
   expect(!move(s, 4, 4) && !move(s, 40, 0), "a move nowhere does nothing");
 
   // switching
-  Set w = initial(Preset::Logic, today);
+  Set w = initial(Preset::Studio, today);  // (K-534: was Logic, whose set has been Studio's since D5)
   add(w, "Mix", arr({"Playlist", "Mixer"}, "{\"member\":{}}"));
   const Arrangement moved = arr({"Playlist", "Mixer", "Browser"});
   const Arrangement* to = select(w, 0, moved);
@@ -90,7 +88,7 @@ int main() {
   expect(static_cast<int>(big.items.size()) == kMaxWorkspaces && add(big, "", today) == -1 && duplicate(big, 0) == -1, "at most kMaxWorkspaces");
 
   // starters
-  for (Preset p : {Preset::Studio, Preset::Live, Preset::Logic, Preset::Tracker}) {
+  for (Preset p : {Preset::Studio, Preset::Tracker}) {
     const auto st = starters(p);
     bool ok = st.size() >= 3 && st.size() <= 4;
     for (const Workspace& x : st) ok = ok && !x.name.empty() && !x.saved.open.empty() && x.saved == x.current;
@@ -108,7 +106,7 @@ int main() {
          "broken entries: names made free, duplicates renamed: " + names(broken));
   expect(broken.active == 2, "the active index is clamped");
   expect(fromJson("nonsense").items.empty() && fromJson("").items.empty(), "broken text: an empty set");
-  expect(settingsKey(Preset::Logic) == "layout.logic.workspaces", "settings key");
+  expect(settingsKey(Preset::Tracker) == "layout.tracker.workspaces", "settings key");
 
   // K-256: what a workspace keeps: its own control bar and pinned commands, the pane sizes, a dock plan.
   {

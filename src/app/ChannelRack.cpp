@@ -11,6 +11,12 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include "A11yTree.h"  // K-475 A2
+#include "KnobKinds.h"
+#include "MixerKnobWords.h"
+#include "../core/KeyCaps.h"  // K-475: keycaps::fill
+#include "ScribeDropBadge.h"
+#include "GsfLive.h"
 #include "PluginIcons.h"
 #include "GrooveUi.h"
 #include "MeterUi.h"
@@ -25,13 +31,16 @@
 #include "../core/RackSelect.h"
 #include "../core/WheelRoute.h"
 #include "Keys.h"
+#include "Look.h"
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "ChannelRoute.h"
 #include "FreezeUi.h"
 #include "MidiArm.h"
+#include "AlignAudit.h"
 #include "App.h"
 #include "HostedUi.h"
+#include "DeviceChainUi.h"
 #include "ContextMenus.h"
 #include "EditTools.h"
 #include "../core/NoteTools.h"
@@ -46,11 +55,14 @@
 #include "../core/PatternAutomation.h"
 #include "PlayLights.h"
 #include "DevSignal.h"
-#include "LogicPlugins.h"
 #include "LaneUi.h"
 #include "../core/Lanes.h"
 #include "../core/ClipSources.h"
 #include "../engine/Sample.h"
+#include "../packs/scribe/scribe.h"
+#include "../packs/scribe/scribe_ui.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -90,10 +102,13 @@ struct RackFit {
   bool docked = false;
   bool detached = false;  // in an OS window of its own (popped out): its menus need the room, no limit
   ImVec2 addMin{0, 0}, addMax{0, 0};  // the add button under the rows (screen)
+  int lastSize = -1;  // GitHub #93 item 5: the rack size drawn last; a change grows a floating rack once
+  bool grow = false;
 } gFit;
 // K-127 dev check: each row's controls as drawn last frame (screen rectangles: x0 y0 x1 y1).
 struct RowGeom {
   ImVec4 phones, pan, vol, mix, name, lamp, steps;
+  ImVec4 icon;  // GitHub #93: the channel's icon in front of the name (0 wide: none drawn)
   ImVec4 chip, handle;  // K-255: the lane chip and length handle (0 wide: not shown)
   float step0 = 0, step1 = 0;  // K-255: screen x of the row's first step and of its lane step 1 (step pitch)
   const char* phonesState = "on";  // K-186: the headphones button as drawn (on, muted, solo)
@@ -156,14 +171,19 @@ float rackPlayLight(App& a, const Channel& c, size_t index) {
 // The channel's select button, between the name button and the steps (K-232; K-127 / K-186 drew a
 // sound meter here): lit green while the channel is selected, and a soft glow with its sound
 // (J-186). Mute and solo live on the headphones button.
+// K-475 A2: the state is in the shape too, not the colour alone: selected is filled, not selected is hollow (an
+// outline, the row showing through; the pointer over it brightens the outline, never fills it).
 void drawRowLamp(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float level, bool selected, bool hot) {
   const auto& P = pal();
-  ImU32 idle = P.dark ? theme::mix(P.field, P.ink, 0.35f) : theme::mix(P.surface700, P.ink, 0.18f);
-  if (hot && !selected) idle = theme::mix(idle, P.led, 0.25f);
   if (level > 0.003f)  // the sound: a soft glow around the button (the fill is the selection)
     dl->AddRectFilled(ImVec2(p0.x - 2, p0.y - 2), ImVec2(p1.x + 2, p1.y + 2), theme::withAlpha(P.led, 0.22f * std::min(1.0f, level)), 3.0f);
-  dl->AddRectFilled(p0, p1, selected ? theme::mix(P.led, P.paper, hot ? 0.2f : 0.0f) : idle, 2.0f);
-  dl->AddRect(p0, p1, theme::withAlpha(P.ink, P.dark ? 0.5f : 0.25f), 2.0f);
+  if (selected) {
+    dl->AddRectFilled(p0, p1, theme::mix(P.led, P.paper, hot ? 0.2f : 0.0f), 2.0f);
+    dl->AddRect(p0, p1, theme::withAlpha(P.ink, P.dark ? 0.5f : 0.25f), 2.0f);
+    return;
+  }
+  const ImU32 edge = hot ? theme::mix(P.textDim, P.led, 0.6f) : P.textDim;
+  dl->AddRect(p0, p1, P.high ? edge : theme::withAlpha(edge, pixelgrid::hairline(1.0f, 0.75f)), 2.0f, ImDrawFlags_None, 1.0f);
 }
 
 std::vector<uint8_t> rowOf(const Pattern& p, ObjectId ch) {
@@ -265,7 +285,7 @@ void freeFileDrop(App& a, float badgeX) {
                                                            hp->plan.steps.front().action == browse::DropAction::NewChannelFromPreset);
     // (the rows scrolled past their end: the line stays at the window's edge, where the free space is)
     const ImRect in = ImGui::GetCurrentWindow()->InnerRect;
-    const float y = std::clamp(gLastRow.p.y + gLastRow.gap * 0.5f, in.Min.y + 2, std::max(in.Min.y + 2, gFreeRect.y > 0 ? std::min(in.Max.y, gFreeRect.y) - 2 : in.Max.y - 2));
+    const float y = gl::clampSafe(gLastRow.p.y + gLastRow.gap * 0.5f, in.Min.y + 2, std::max(in.Min.y + 2, gFreeRect.y > 0 ? std::min(in.Max.y, gFreeRect.y) - 2 : in.Max.y - 2));
     if (channels) insertLine(gLastRow.p.x, y, gLastRow.w, badgeX, i18n::tr("Add after the last channel"));
   }
 }
@@ -300,6 +320,9 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
   browserui::DropPlace place;
   if (zone == xdrop::RowZone::Replace) place.channel = cid;
   else place.insertAt = zone == xdrop::RowZone::Before ? index : index + 1;
+  // 0.8.0: a Scribe with note edits: the middle's left half replaces its audio, its right half makes a new Scribe below
+  const bool scribeSides = zone == xdrop::RowZone::Replace && packs::scribe::dropOffersNew(a, cid);
+  if (scribeSides) place.newScribe = ImGui::GetIO().MousePos.x >= rp.x + rowW * 0.5f;
   place.group = groupFilter >= 0 ? groupFilter : -1;  // new channels join the display group shown
   browserui::DropFeedback fb;
   fb.highlight = false;
@@ -316,6 +339,7 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
   };
   std::string badge;
   bool keeps = false;  // the row's instrument stays: the new channel goes right below it
+  bool sides = false;  // 0.8.0: a Scribe's two sides (replace its audio | a new Scribe below)
   if (replace) {
     badge = named(i18n::tr("Replace %s"));
     if (const browserui::HoverPlan* hp = browserui::hoverPlan(browse::DropTarget::Rack); hp && !hp->plan.steps.empty()) {
@@ -326,6 +350,11 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
         replace = false;
         below = true;
         keeps = true;
+      } else if (act == browse::DropAction::ReplaceSample && scribeSides) {
+        sides = true;
+        badge = packs::scribe::dropZoneText(place.newScribe, static_cast<int>(hp->plan.steps.size()));
+      } else if (const Channel* rc = a.doc.song().channel(cid); act == browse::DropAction::ReplaceSample && rc && rc->plugin.type == packs::scribe::kType) {  // 0.8.0: a Scribe takes the file
+        badge = packs::scribe::dropZoneText(false, static_cast<int>(hp->plan.steps.size()), false);
       }
     }
   }
@@ -334,10 +363,27 @@ void rowDropTarget(App& a, const Channel& c, int index, ImVec2 rp, float rowW, f
   const ImU32 hot = P.hot;
   ImFont* font = ImGui::GetFont();
   const float fs = theme::kFontCaption + 1;
+  if (sides) {
+    // K-535: each side's box and the badge inside the lit one (scribedrop::sideBoxes: the lit box grows for a long badge)
+    const ImVec2 ts = font->CalcTextSizeA(fs, 1e9f, 0, badge.c_str());
+    const scribedrop::SideBoxes sb = scribedrop::sideBoxes(rp.x, rowW, ts.x + 12, place.newScribe, badgeX);
+    auto box = [&](float x0, float x1, bool on) {
+      if (x1 - x0 < 4) return;
+      dl->AddRectFilled(ImVec2(x0, rp.y), ImVec2(x1, rp.y + rowH), theme::withAlpha(hot, on ? 0.14f : 0.04f), theme::radiusSm());
+      dl->AddRect(ImVec2(x0, rp.y), ImVec2(x1, rp.y + rowH), theme::withAlpha(hot, on ? 0.95f : 0.35f), theme::radiusSm(), 0, on ? 2.0f : 1.0f);
+    };
+    box(sb.other0, sb.other1, false);
+    box(sb.lit0, sb.lit1, true);
+    const float bh = ts.y + 4, by = std::round(rp.y + (rowH - bh) * 0.5f);
+    const ImVec2 b0(std::round(sb.pillX), by), b1(b0.x + ts.x + 12, by + bh);
+    dl->AddRectFilled(b0, b1, hot, bh * 0.5f);
+    dl->AddText(font, fs, ImVec2(b0.x + 6, b0.y + 2), theme::contrastText(hot), badge.c_str());
+    return;
+  }
   if (replace) {
     const ImRect b(ImVec2(rp.x + 1, rp.y), ImVec2(rp.x + rowW - 1, rp.y + rowH));
-    dl->AddRectFilled(b.Min, b.Max, theme::withAlpha(hot, 0.14f), theme::kRadiusSm);
-    dl->AddRect(b.Min, b.Max, theme::withAlpha(hot, 0.95f), theme::kRadiusSm, 0, 2.0f);
+    dl->AddRectFilled(b.Min, b.Max, theme::withAlpha(hot, 0.14f), theme::radiusSm());
+    dl->AddRect(b.Min, b.Max, theme::withAlpha(hot, 0.95f), theme::radiusSm(), 0, 2.0f);
   } else {
     const float y = std::round(below ? rp.y + rowH + rowGap * 0.5f : rp.y - rowGap * 0.5f);
     dl->AddLine(ImVec2(rp.x + 2, y), ImVec2(rp.x + rowW - 2, y), hot, 3.0f);
@@ -543,13 +589,24 @@ void rackDropDevDump(App& a, int frame) {
     const Channel& c = s.channels[i];
     auto p = [&c](int k, float d) { return c.plugin.params.size() > static_cast<size_t>(k) ? static_cast<double>(c.plugin.params[static_cast<size_t>(k)]) : static_cast<double>(d); };
     const bool smp = c.plugin.type == "gl.sampler";
-    std::printf("  rdchan %zu id %u type %s group %d start %.4f end %.4f reverse %d pitch %.1f stretch %.3f mode %.0f fit %.2f file %s name %s\n", i,
+    std::printf("  rdchan %zu id %u type %s group %d start %.4f end %.4f reverse %d pitch %.1f stretch %.3f mode %.0f fit %.2f levels %.3f %.3f %.3f %.3f mixer %u file %s name %s\n", i,
                 static_cast<unsigned>(c.id), c.plugin.type.c_str(), c.group, smp ? p(pp::SmpStart, 0) : 0.0, smp ? p(pp::SmpEnd, 1) : 1.0,
                 smp && p(pp::SmpReverse, 0) >= 0.5 ? 1 : 0, smp ? p(pp::SmpPitchShift, 0) : 0.0, smp ? p(pp::SmpTimeStretch, 1) : 1.0,
                 smp ? p(pp::SmpStretchMode, 0) : 0.0, smp ? p(pp::SmpFitTempo, 0) : 0.0,
+                static_cast<double>(c.gain), static_cast<double>(c.pan), smp ? p(pp::SmpFadeIn, 0) : 0.0, smp ? p(pp::SmpFadeOut, 0) : 0.0, static_cast<unsigned>(c.mixerTrack),
                 std::filesystem::path(c.plugin.data.substr(0, c.plugin.data.find('\n'))).filename().string().c_str(), c.name.c_str());
   }
   std::fflush(stdout);
+}
+
+// K-545: the length display's width for a pattern of `bars`, `h` high: room for its words in the interface's language,
+// the same for every length of as many digits, so the buttons stand still while the length changes.
+static float barsFont(float h) { return std::min(theme::kFontLcd, look::styled() ? h * 0.62f : h - 8); }  // (as ui::Lcd draws it)
+static float barsRoom(App& a, float h, int bars) {
+  const float fs = barsFont(h);
+  float w = 0;
+  for (const int n : {1, bars < 10 ? 9 : 64}) w = std::max(w, a.fontMonoBold->CalcTextSizeA(fs, 1e9f, 0, i18n::plural(n, "%d bar", "%d bars").c_str()).x);
+  return std::max(48.0f, std::ceil(w) + 12);
 }
 
 void drawChannelRack(App& a) {
@@ -597,8 +654,9 @@ void drawChannelRack(App& a) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // Width budget (most important first): add, menu, pattern name, length, group, graph, steps/bar, swing,
     // swing preset (K-151).
-    const float wMenu = fh + 4, wGroup = 92 + 8, wLen = 20 + 50 + 20 + 9, wSpb = 88 + 9, wSwing = 22 + 4 + 40 + 9, wGraph = fh + 9,
-                wAdd = fh + 4, minName = 64, wChip = 150 + 9;
+    const float wMenu = fh + 4, wGroup = 92 + 8, wBars = barsRoom(a, fh - 4, pat ? pat->bars : 1) + 2, wLen = 20 + wBars + 20 + 9, comboSpb = std::max(88.0f, std::ceil(ImGui::CalcTextSize(i18n::tr("16 / bar")).x) + theme::kS2 * 2 + 16), wSpb = comboSpb + 9, wSwing = 22 + 4 + 40 + 9, wGraph = fh + 9,
+                wAdd = fh + 4, minName = 64;
+    float wChip = 150 + 9;
     float need = wMenu + minName + wAdd;
     auto fits = [&](float w) {
       if (need + w > W) return false;
@@ -616,7 +674,11 @@ void drawChannelRack(App& a) {
     const bool showGraphBtn = fits(wGraph);
     bool showSpb = pat && fits(wSpb);
     bool showChip = pat && showSwing && fits(wChip);
-    const float nameW = std::clamp(W - need + minName, minName, 200.0f);
+    if (pat && showSwing && !showChip) {  // K-545: a longer steps/bar text narrows the swing preset as far as its name reads whole
+      wChip = std::floor(W - need);
+      showChip = wChip - 9 >= grooveui::chipNeed(a) && fits(wChip);
+    }
+    const float nameW = gl::clampSafe(W - need + minName, minName, 200.0f);
 
     {
       // The menu's items may replace the song's patterns (move lanes to the playlist, a new pattern
@@ -631,7 +693,7 @@ void drawChannelRack(App& a) {
       if (groupFilter >= static_cast<int>(s.channelGroups.size())) groupFilter = -1;
       const bool groupOpen =
           ui::BeginCombo("##group", groupFilter == kAudioClipsFilter ? i18n::tr("Audio clips")
-                                    : groupFilter < 0                ? "All"
+                                    : groupFilter < 0                ? i18n::tr("All")
                                                                      : s.channelGroups[static_cast<size_t>(groupFilter)].c_str(),
                          92);
       if (!groupOpen) devRackRect("groupcombo");
@@ -639,12 +701,12 @@ void drawChannelRack(App& a) {
         groupMenu(a);
         ImGui::EndCombo();
       }
-      ui::Hint("Display group: show all channels or one group (groups are saved with the project)");
+      ui::Hint("Shows all channels or one group (groups are saved with the project)");
       ImGui::SameLine(0, 8);
     }
     // GitHub #58: channels hidden from the rack: how many, and a click lists them to show again.
     if (const size_t nHidden = ops::rackHiddenChannels(s).size(); nHidden > 0) {
-      const std::string hl = std::to_string(nHidden) + " " + i18n::tr("hidden") + "##rkhiddenbtn";
+      const std::string hl = i18n::plural(static_cast<long>(nHidden), "%d hidden", "%d hidden") + "##rkhiddenbtn";  // K-535 (A5): one sentence to translate
       if (ui::TextButton(hl.c_str(), ImGui::IsPopupOpen("##rkhiddenpop"), 0.0f, "Channels hidden from the rack: click to show them again"))
         ImGui::OpenPopup("##rkhiddenpop");
       devRackRect("hiddenbtn");
@@ -661,6 +723,7 @@ void drawChannelRack(App& a) {
       const float pnameW = a.fontBold->CalcTextSizeA(theme::kFontBody, FLT_MAX, 0.0f, pname).x;
       const float nameRoom = nameW;
       ImGui::Dummy(ImVec2(nameRoom, fh));
+      devRackRect("patternname");
       if (pat) dl->AddRectFilled(ImVec2(p.x, p.y + 5), ImVec2(p.x + 4, p.y + fh - 5), theme::rgb(pat->color), 1);
       theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(p.x + 10, std::round(p.y + (fh - theme::kFontBody) * 0.5f)), nameRoom - 14,
                           P.text, pname);
@@ -673,7 +736,7 @@ void drawChannelRack(App& a) {
         const bool click = ImGui::InvisibleButton("##rackmeter", ImVec2(mw, fh));
         const bool hov = ImGui::IsItemHovered();
         devRackRect("meter");
-        if (hov) dl->AddRectFilled(ImVec2(m0.x, m0.y + 3), ImVec2(m0.x + mw, m0.y + fh - 3), theme::withAlpha(P.text, 0.10f), theme::kRadiusSm);
+        if (hov) dl->AddRectFilled(ImVec2(m0.x, m0.y + 3), ImVec2(m0.x + mw, m0.y + fh - 3), theme::withAlpha(P.text, 0.10f), theme::radiusSm());
         dl->AddText(a.fontMono, theme::kFontBody, ImVec2(m0.x + 5, std::round(p.y + (fh - theme::kFontBody) * 0.5f)),
                     pat->ownMeter() ? P.hot : P.textDim, ml.c_str());
         ui::Hint(pat->ownMeter() ? "Meter of this pattern, its own (click to change)" : "Meter of this pattern: the song's (click to give it its own)");
@@ -698,6 +761,7 @@ void drawChannelRack(App& a) {
     ImGui::SetCursorScreenPos(ImVec2(rx, rowY));
     if (ui::IconButton("add", ui::Icon::Plus, false, fh, "Add an instrument channel")) ImGui::OpenPopup("##addch");
     gRackDev.addMin = ImGui::GetItemRectMin(), gRackDev.addMax = ImGui::GetItemRectMax();
+    devRackRect("add");
     if (ImGui::BeginPopup("##addch")) {
       addChannelMenu(a);
       ImGui::EndPopup();
@@ -717,14 +781,14 @@ void drawChannelRack(App& a) {
       int sel = 1;
       for (int i = 0; i < 4; ++i)
         if (spbChoices[i] == pat->stepsPerBar) sel = i;
-      const char* spbNames[] = {"12 / bar", "16 / bar", "24 / bar", "32 / bar"};
+      const char* spbNames[] = {i18n::N_("12 / bar"), i18n::N_("16 / bar"), i18n::N_("24 / bar"), i18n::N_("32 / bar")};
       bool listed = false;
       for (int c : spbChoices) listed = listed || c == pat->stepsPerBar;
-      char spbNow[24];  // K-236: a meter's own step count (14 in 7/8) shows as it is
-      std::snprintf(spbNow, sizeof spbNow, "%d / bar", pat->stepsPerBar);
-      if (ui::BeginCombo("##spb", listed ? spbNames[sel] : spbNow, 88)) {
+      char spbNow[48];  // K-236: a meter's own step count (14 in 7/8) shows as it is
+      std::snprintf(spbNow, sizeof spbNow, i18n::tr("%d / bar"), pat->stepsPerBar);  // count-ok: "/ bar" reads the same after every number
+      if (ui::BeginCombo("##spb", listed ? i18n::tr(spbNames[sel]) : spbNow, comboSpb)) {
         for (int i = 0; i < 4; ++i)
-          if (ImGui::Selectable(spbNames[i], i == sel)) a.doc.setPatternLength(pat->id, pat->bars, spbChoices[i]);
+          if (ImGui::Selectable(i18n::tr(spbNames[i]), i == sel)) a.doc.setPatternLength(pat->id, pat->bars, spbChoices[i]);
         ImGui::EndCombo();
       }
       ui::Hint("Steps per bar");
@@ -737,16 +801,18 @@ void drawChannelRack(App& a) {
       int bars = pat->bars;
       if (ui::IconButton("barsdn", ui::Icon::Minus, false, 20, "Shorter pattern") && bars > 1)
         a.doc.setPatternLength(pat->id, bars - 1, pat->stepsPerBar);
-      char buf[24];
-      std::snprintf(buf, sizeof buf, "%d bar%s", bars, bars == 1 ? "" : "s");
+      devRackRect("lengthdown");
+      const std::string buf = i18n::plural(bars, "%d bar", "%d bars");
       const ImVec2 q(rx + 20, rowY);
       ImGui::SetCursorScreenPos(q);
-      ImGui::Dummy(ImVec2(50, fh));
-      ui::Lcd(dl, ImVec2(q.x + 1, q.y + 2), ImVec2(48, fh - 4), buf, ImGui::IsItemHovered(), false);
+      ImGui::Dummy(ImVec2(wBars, fh));
+      ui::Lcd(dl, ImVec2(q.x + 1, q.y + 2), ImVec2(wBars - 2, fh - 4), buf.c_str(), ImGui::IsItemHovered(), false);
+      ui::combofit::note("##bars", wBars - 2, a.fontMonoBold->CalcTextSizeA(barsFont(fh - 4), 1e9f, 0, buf.c_str()).x + 10, buf.c_str());
       ui::Hint("Pattern length in bars");
-      ImGui::SetCursorScreenPos(ImVec2(rx + 70, by));
+      ImGui::SetCursorScreenPos(ImVec2(rx + 20 + wBars, by));
       if (ui::IconButton("barsup", ui::Icon::Plus, false, 20, "Longer pattern") && bars < 64)
         a.doc.setPatternLength(pat->id, bars + 1, pat->stepsPerBar);
+      devRackRect("lengthup");
     }
     if (pat && showChip) {  // K-151: the swing preset, right of the Swing knob
       rx -= wChip;
@@ -756,6 +822,7 @@ void drawChannelRack(App& a) {
     if (pat && showSwing) {
       rx -= wSwing;
       ImGui::SetCursorScreenPos(ImVec2(rx, rowY + (fh - 22) * 0.5f));
+      ui::SetNextKnobKind(ui::KnobKind::Flat, nullptr, {false, P.surface900});  // K-634
       ui::ParamKnob("swing", songParam(SongParam::Swing), 11.0f);
       ImGui::SameLine(0, 4);
       ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, rowY));
@@ -806,10 +873,12 @@ void drawChannelRack(App& a) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   // Channel button proportions after the reference rack: headphones (mute / solo) · pan · volume
   // · mixer track box · name button · activity / select lamp · steps (K-127).
-  // Checkpoint 28 (Tracks layout): taller rows and pads, as the step sequencer of 188, 052 and 187 draws
-  // them (about 31 px a row, the pads nearly the row's height).
-  const bool lgSteps = logicplug::active(a);
-  const float rowH = lgSteps ? 30.0f : 26.0f, rowGap = 3.0f, cellH = lgSteps ? 26.0f : 20.0f;
+  // GitHub #93 item 5: the rack's size (rows 26 / 32 / 40 px).
+  const int rackSize = std::clamp(static_cast<int>(a.settings.getNumber("ui.rack.size")), 0, racklayout::kSizes - 1);
+  if (gFit.lastSize >= 0 && gFit.lastSize != rackSize) gFit.grow = true;
+  gFit.lastSize = rackSize;
+  const float rowH = racklayout::rowHeight(rackSize, 26.0f), rowGap = 3.0f,
+              cellH = std::round(20.0f * racklayout::sizeScale(rackSize));
   const float avail = ImGui::GetContentRegionAvail().x;
   a.rack.lastAvail = avail;
   // Checkpoint 28 (Tracks layout): the steps fill the pane's width, as 188 and 052 do (up to 64 px a step).
@@ -824,12 +893,14 @@ void drawChannelRack(App& a) {
   // K-255: the lane column (each row's grid chip) shows while the pattern has a lane of its own or
   // the rack menu asks for it; without it the rack is laid out as before.
   const bool laneCol = laneui::columnShown(a, pat);
-  racklayout::Input lin{avail, total, lgSteps ? 64.0f : racklayout::kStepMax, nameNeed, stepGrp};
+  racklayout::Input lin{avail, total, racklayout::kStepMax, nameNeed, stepGrp};
   lin.laneW = laneCol ? racklayout::kLaneW : 0.0f;
+  lin.scale = racklayout::sizeScale(rackSize);
+  lin.nameUser = static_cast<float>(a.settings.getNumber("ui.rack.nameW"));  // GitHub #93 item 5 (0: automatic)
   const racklayout::Layout L = racklayout::compute(lin);
   if (laneCol) laneui::beginRows();
-  const float xLeft = racklayout::kXLeft, xPan = racklayout::kXPan, xVol = racklayout::kXVol, xMix = racklayout::kXMix,
-              nameX = racklayout::kNameX, nameW = L.nameW, stepsX = L.stepsX, stepW = L.stepW, stepGap = racklayout::kStepGap,
+  const float xLeft = L.xLeft, xPan = L.xPan, xVol = L.xVol, xMix = L.xMix,
+              nameX = L.nameX, nameW = L.nameW, stepsX = L.stepsX, stepW = L.stepW, stepGap = racklayout::kStepGap,
               groupGap = racklayout::kGroupGap, viewW = L.viewW, rowW = L.rowW;
   auto stepPos = [&L](int k) { return L.stepPos(k); };
   const float stepsW = L.contentW;
@@ -902,11 +973,13 @@ void drawChannelRack(App& a) {
   const std::set<ObjectId> audioClips = ops::audioClipChannels(s);  // K-349
   const ObjectId reveal = revealNewChannel(s, audioClips);
   const float paneY0 = ImGui::GetWindowPos().y, paneY1 = paneY0 + ImGui::GetWindowHeight();
+  const float rowsY0 = ImGui::GetCursorScreenPos().y;  // GitHub #93 item 5: the name column's handle starts here
   for (size_t ci = 0; ci < s.channels.size(); ++ci) {
     const Channel& c = s.channels[ci];
     if (!filterShows(c, audioClips)) continue;  // display group filter
     if (c.rackHidden) continue;  // GitHub #58: hidden from the rack (the rack menu shows it again)
     ImGui::PushID(static_cast<int>(c.id));
+    gsf::live::Scope gsfRow("row", "#channel:" + std::to_string(c.id));  // K-482 H1: channelRack/row[#channel:id]/…
     ImVec2 rp = ImGui::GetCursorScreenPos();
     if (c.id == reveal) {  // K-349: a new channel: the rows scroll to it when it is out of sight
       if (rp.y < paneY0 || rp.y + rowH > paneY1) ImGui::SetScrollFromPosY(rp.y + rowH * 0.5f - paneY0, 0.5f);
@@ -949,7 +1022,7 @@ void drawChannelRack(App& a) {
     if (shown.row0Y < 0) shown.row0Y = cy;
     shown.rowPitch = rowH + rowGap + ImGui::GetStyle().ItemSpacing.y;
     bool selected = a.selChannels.count(c.id) > 0;
-    if (selected) dl->AddRectFilled(rp, ImVec2(rp.x + rowW, rp.y + rowH), theme::withAlpha(P.paper, 0.035f), theme::kRadius);
+    if (selected) dl->AddRectFilled(rp, ImVec2(rp.x + rowW, rp.y + rowH), theme::withAlpha(P.paper, 0.035f), theme::radius());
 
     RowGeom& geom = gRowGeom[c.id];
     geom.lights = 0;
@@ -958,12 +1031,18 @@ void drawChannelRack(App& a) {
     // K-186: the headphones button at the far left. Click: mute / unmute; right-click or
     // Ctrl/Cmd+click: solo this channel, again: back to how it was; Shift+click: select.
     {
-      const ImVec2 b0(rp.x + racklayout::kXLeft, std::round(cy - racklayout::kPhonesW * 0.5f));
-      const ImVec2 b1(b0.x + racklayout::kPhonesW, b0.y + racklayout::kPhonesW);
+      const ImVec2 b0(rp.x + xLeft, std::round(cy - L.phonesW * 0.5f));
+      const ImVec2 b1(b0.x + L.phonesW, b0.y + L.phonesW);
       ImGui::SetCursorScreenPos(b0);
       const bool muted = c.muted;
       const ObjectId cid = c.id;
-      if (ImGui::InvisibleButton("phones", ImVec2(racklayout::kPhonesW, racklayout::kPhonesW))) {
+      const bool phonesHit = ImGui::InvisibleButton("phones", ImVec2(L.phonesW, L.phonesW));
+      gsf::live::item("mute", channelParam(c.id, ChannelParam::Mute));  // K-482 H1: the lamp (click mutes; Ctrl solos)
+      if (a11ytree::collecting()) {  // K-475: named by its channel (it read its id, "phones")
+        a11ytree::node(a11y::Role::Toggle, keycaps::fill(i18n::N_("Mute %s"), {c.name}), soloed ? i18n::tr("Solo") : "");
+        if (muted) a11ytree::states(a11y::state::Pressed);
+      }
+      if (phonesHit) {
         const ImGuiIO& io = ImGui::GetIO();
         if (io.KeyShift) a.selectChannel(cid, true);
         else if (io.KeyCtrl || io.KeySuper) ops::toggleChannelSolo(a.doc, cid, gSolo);
@@ -981,30 +1060,51 @@ void drawChannelRack(App& a) {
     }
     // Pan & volume knobs: always shown (J-84).
     {
-      ImGui::SetCursorScreenPos(ImVec2(rp.x + xPan, cy - 9));
-      ui::ParamKnob("pan", channelParam(c.id, ChannelParam::Pan), 9.0f, nullptr, true);
+      const ImU32 list = P.dark ? theme::mix(P.surface900, P.surface800, 0.35f) : P.surface900;
+      const theme::KnobSeat seat(selected, selected ? theme::mix(list, P.paper, 0.035f) : list);
+      const float kr = std::max(ui::kKnobMinRadius, L.knobW * 0.5f);  // GitHub #91: the app's smallest knob (#93: grows with the rack)
+      ImGui::SetCursorScreenPos(ImVec2(rp.x + xPan, std::round(cy - kr)));
+      ui::SetNextKnobKind(ui::KnobKind::Flat, mixknob::kPanGlyph, seat);  // K-634
+      ui::SetNextKnobWords({i18n::N_("Pan")});  // (its cap has a symbol and no name: the text at the pointer says it, as in the Mixer)
+      ui::ParamKnob("pan", channelParam(c.id, ChannelParam::Pan), kr, nullptr, true);
       geom.pan = rectOf(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-      ImGui::SetCursorScreenPos(ImVec2(rp.x + xVol, cy - 9));
-      ui::ParamKnob("vol", channelParam(c.id, ChannelParam::Volume), 9.0f);
+      ImGui::SetCursorScreenPos(ImVec2(rp.x + xVol, std::round(cy - kr)));
+      ui::SetNextKnobKind(ui::KnobKind::Flat, nullptr, seat);  // K-634
+      ui::ParamKnob("vol", channelParam(c.id, ChannelParam::Volume), kr);
+      gsf::live::item("volume", channelParam(c.id, ChannelParam::Volume));
       geom.vol = rectOf(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
       ++shown.knobRows;
     }
     // Mixer track box: drag to change, right-click to pick.
     {
-      const float boxW = racklayout::kMixW;
+      const float boxW = L.mixW;
       ImVec2 bp(rp.x + xMix, cy - cellH * 0.5f);
       ImGui::SetCursorScreenPos(bp);
       ImGui::InvisibleButton("mt", ImVec2(boxW, cellH));
+      gsf::live::item("mixerTrack");
       geom.mix = rectOf(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+      static const char* const kMixDev[] = {"rackmix0", "rackmix1", "rackmix2", "rackmix3"};
+      if (ci < 4) devNoteRect(kMixDev[ci]);  // (dev: "sdlat" targets, the first rows' mixer track numbers)
       int mi = std::max(0, s.mixerIndex(c.mixerTrack));
+      if (a11ytree::collecting())  // K-475: the mixer track as its value (it read its id, "mt")
+        a11ytree::node(a11y::Role::Button, keycaps::fill(i18n::N_("Mixer track of %s"), {c.name}), mixerTrackName(s, static_cast<size_t>(mi)));
       bool hov = ImGui::IsItemHovered();
       if (ImGui::IsItemActive() && std::fabs(ImGui::GetMouseDragDelta().y) > 8) {
         int delta = -static_cast<int>(ImGui::GetMouseDragDelta().y / 8);
         ImGui::ResetMouseDragDelta();
-        int ni = std::clamp(mi + delta, 0, static_cast<int>(s.mixer.size()) - 1);
+        int ni = gl::clampSafe(mi + delta, 0, static_cast<int>(s.mixer.size()) - 1);
         if (ni != mi)
           a.doc.editChannel(c.id, "route channel to mixer track", [&](Channel& ch) { ch.mixerTrack = s.mixer[static_cast<size_t>(ni)].id; },
                             0x4D54000000000000ull ^ c.id);
+      }
+      // GitHub #93: the wheel steps it too, no button held (a turn of the wheel: one undo step). A scrolling rack
+      // keeps the plain wheel for its scroll: the number takes it after a click or with Ctrl / Cmd,
+      // as the pan and volume knobs beside it do (J-83).
+      const ui::WheelGate wg = ui::wheelGate();
+      const float wheelNow = ImGui::GetIO().MouseWheel;
+      if (wg.scale > 0 && !ImGui::IsItemActive()) {
+        if (!ui::wheelPaneScrolls()) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);  // the rows stay put under it
+        if (wheelNow != 0.0f) chanroute::wheel(a, c.id, wheelNow);  // (whole tracks: Ctrl's fine scale does not apply)
       }
       if (ImGui::IsItemActive() || hov) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
       if (ImGui::IsItemDeactivated()) a.doc.endGesture();
@@ -1019,14 +1119,14 @@ void drawChannelRack(App& a) {
         }
         ImGui::EndPopup();
       }
-      dl->AddRectFilled(bp, ImVec2(bp.x + boxW, bp.y + cellH), hov ? theme::mix(P.field, P.surface700, 0.5f) : P.field, theme::kRadiusSm);
-      dl->AddRect(bp, ImVec2(bp.x + boxW, bp.y + cellH), theme::withAlpha(P.ink, 0.35f), theme::kRadiusSm);
+      dl->AddRectFilled(bp, ImVec2(bp.x + boxW, bp.y + cellH), hov ? theme::mix(P.field, P.surface700, 0.5f) : P.field, theme::radiusSm());
+      dl->AddRect(bp, ImVec2(bp.x + boxW, bp.y + cellH), theme::withAlpha(P.ink, 0.35f), theme::radiusSm());
       char buf[8];
       std::snprintf(buf, sizeof buf, "%s", mi == 0 ? "M" : std::to_string(mi).c_str());
       ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontNumber, 1e9f, 0, buf);
       dl->AddText(a.fontMono, theme::kFontNumber, ImVec2(std::round(bp.x + boxW * 0.5f - ts.x * 0.5f), std::round(bp.y + (cellH - ts.y) * 0.5f)),
                   hov ? P.hot : P.textDim, buf);
-      ui::Hint("Mixer track: drag up/down to change, right-click to pick (M = master)");
+      ui::Hint("Drag up or down, or scroll, to change it; right-click to pick (M = master)");
     }
     // K-123 (4.5): the record dot at the name button's right end, armed (red) or on the row's hover. Its
     // button goes first, so the name button under it does not take its clicks.
@@ -1049,6 +1149,8 @@ void drawChannelRack(App& a) {
       ImVec2 np(rp.x + nameX, cy - cellH * 0.5f);
       ImGui::SetCursorScreenPos(np);
       ImGui::InvisibleButton("name", ImVec2(nameW, cellH));
+      gsf::live::item("name");
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, c.name);  // K-475: it read its id, "name"
       geom.name = rectOf(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
       bool hov = ImGui::IsItemHovered();
       // Click (without dragging): select the channel and toggle its plugin window, like the
@@ -1074,7 +1176,7 @@ void drawChannelRack(App& a) {
         else if (!ImGui::GetIO().KeyCtrl && dd.x * dd.x + dd.y * dd.y < 16.0f) pendingToggle = {c.id, now + ImGui::GetIO().MouseDoubleClickTime};
       }
       if (pendingToggle.id == c.id && now >= pendingToggle.at) {
-        if (now - pendingToggle.at < 1.0) togglePluginWindow(a, PluginTarget{c.id, -1});  // a stale one (the rack hidden meanwhile) is dropped
+        if (now - pendingToggle.at < 1.0) a.showChannel(c.id);  // (K-569: its window, or the Device chain)  A stale one (the rack hidden meanwhile) is dropped
         pendingToggle = {};
       }
 
@@ -1086,10 +1188,10 @@ void drawChannelRack(App& a) {
       // J-84: a name cut short by a narrow rack shows in full in a tooltip.
       const float nameFont = theme::kFontCaption + 1;
       // J-211: the channel's icon before its name, when the button has room for both.
-      const float iconBox = c.icon > 0 && nameW >= 96 ? trackicons::boxFor(cellH - 4, 14.0f) : 0.0f;
+      const float iconBox = c.icon > 0 && nameW >= 96 ? trackicons::boxFor(cellH - 4, std::round(14.0f * L.scale)) : 0.0f;  // (#93: grows with the rack)
       // K-450: without an icon of its own (set by the user or the project), a channel shows its
       // instrument's icon (built-in instruments; an installed one has none), with room for the name.
-      const float plugBox = iconBox <= 0 && nameW >= 80 && ui::hasPluginIcon(c.plugin.type) ? std::min(14.0f, std::floor(cellH - 6)) : 0.0f;
+      const float plugBox = iconBox <= 0 && nameW >= 80 && ui::hasPluginIcon(c.plugin.type) ? std::min(std::round(14.0f * L.scale), std::floor(cellH - 6)) : 0.0f;
       const float iconW = iconBox > 0 ? iconBox + 4 : plugBox > 0 ? plugBox + 5 : 0.0f;
       const float nameTextW = nameW - 14 - iconW - (armDotX > 0 ? 14.0f : 0.0f);  // K-123: the record dot
       const bool truncated = a.fontRegular->CalcTextSizeA(nameFont, 1e9f, 0, c.name.c_str()).x > nameTextW;
@@ -1113,17 +1215,17 @@ void drawChannelRack(App& a) {
       const bool open = pluginWindowShown(a, PluginTarget{c.id, -1});
       ImU32 bg = selected ? P.surface600 : hov ? P.surface700 : P.surface800;
       if (open) bg = theme::mix(bg, P.hot, 0.10f);
-      if (lgSteps) {  // checkpoint 28 (Tracks layout): the name on the row itself, as 188 and 052 set it (no raised button)
-        if (selected || hov || open) dl->AddRectFilled(np, ImVec2(np.x + nameW, np.y + cellH), (selected ? bg : theme::withAlpha(bg, 0.7f)), theme::kRadiusSm);
-      } else {
-        dl->AddRectFilled(np, ImVec2(np.x + nameW, np.y + cellH), theme::mix(bg, P.ink, 0.3f), theme::kRadiusSm);
-        dl->AddRectFilled(np, ImVec2(np.x + nameW, np.y + cellH - 1), bg, theme::kRadiusSm);
-        dl->AddLine(ImVec2(np.x + 5, np.y + 0.5f), ImVec2(np.x + nameW - 2, np.y + 0.5f), theme::withAlpha(P.paper, P.dark ? 0.12f : 0.5f));
+      dl->AddRectFilled(np, ImVec2(np.x + nameW, np.y + cellH), theme::mix(bg, P.ink, 0.3f), theme::radiusSm());
+      dl->AddRectFilled(np, ImVec2(np.x + nameW, np.y + cellH - 1), bg, theme::radiusSm());
+      dl->AddLine(ImVec2(np.x + 5, np.y + 0.5f), ImVec2(np.x + nameW - 2, np.y + 0.5f), theme::withAlpha(P.paper, P.dark ? 0.12f : 0.5f));
+      dl->AddRectFilled(np, ImVec2(np.x + 4, np.y + cellH), theme::content(c.color), theme::radiusSm(), ImDrawFlags_RoundCornersLeft);
+      if (selected)  // K-127: the selection shows on the name button (the light shows the channel's state)
+        dl->AddRect(np, ImVec2(np.x + nameW, np.y + cellH), theme::withAlpha(P.paper, P.high ? 0.7f : P.dark ? pixelgrid::hairline(0.55f, 0.40f) : pixelgrid::hairline(0.7f, 0.55f)),
+                    theme::radiusSm(), 0, 1.0f);
+      {  // (dev: the icon's box, GitHub #93 item 5)
+        const float ib = iconBox > 0 ? iconBox : plugBox, icx = std::round(np.x + 9 + ib * 0.5f), icy = std::round(np.y + cellH * 0.5f);
+        geom.icon = ib > 0 ? rectOf(ImVec2(icx - ib * 0.5f, icy - ib * 0.5f), ImVec2(icx + ib * 0.5f, icy + ib * 0.5f)) : ImVec4(0, 0, 0, 0);
       }
-      dl->AddRectFilled(np, ImVec2(np.x + 4, np.y + cellH), theme::content(c.color), theme::kRadiusSm, ImDrawFlags_RoundCornersLeft);
-      if (selected && !lgSteps)  // K-127: the selection shows on the name button (checkpoint 29: the Tracks layout fills it, no outline) (the light shows the channel's state)
-        dl->AddRect(ImVec2(np.x + 0.5f, np.y + 0.5f), ImVec2(np.x + nameW - 0.5f, np.y + cellH - 0.5f), theme::withAlpha(P.paper, P.dark ? 0.55f : 0.7f),
-                    theme::kRadiusSm, 0, 1.0f);
       if (iconBox > 0)
         trackicons::draw(dl, c.icon, ImVec2(std::round(np.x + 9 + iconBox * 0.5f), std::round(np.y + cellH * 0.5f)), iconBox,
                          c.muted ? P.textFaint : P.textDim);
@@ -1141,7 +1243,7 @@ void drawChannelRack(App& a) {
       {  // J-111: a collaborator's change flashes; a sample still arriving shows its progress
         ImU32 fc = 0;
         if (const float fl = collabui::flash(a, "channels/#" + std::to_string(c.id), &fc); fl > 0)
-          dl->AddRect(ImVec2(np.x + 1, np.y + 1), ImVec2(np.x + nameW - 1, np.y + cellH - 1), theme::withAlpha(fc, fl), theme::kRadiusSm, 0, 2.0f);  // J-137: inside
+          dl->AddRect(ImVec2(np.x + 1, np.y + 1), ImVec2(np.x + nameW - 1, np.y + cellH - 1), theme::withAlpha(fc, fl), theme::radiusSm(), 0, 2.0f);  // J-137: inside
         float pr = 0;
         if (collabui::fileLoading(a, c.plugin.data, &pr)) {
           collabui::drawLoading(dl, ImVec2(np.x + 5, np.y + cellH - 4), ImVec2(np.x + nameW - 2, np.y + cellH - 1), pr, true);
@@ -1152,7 +1254,9 @@ void drawChannelRack(App& a) {
         const PluginInfo* info = findPlugin(c.plugin.type);
         const std::string fz = freezeui::statusText(a, freeze::channelUnit(c.id));  // K-87
         ui::Hint(c.name + (info ? "  \xC2\xB7  " + info->name : "") + (fz.empty() ? std::string() : "  \xC2\xB7  " + fz) +
-               "   (click: open / close its settings \xC2\xB7 Ctrl+click: add to selection \xC2\xB7 right-click: menu \xC2\xB7 drag: reorder)");
+               (devchainui::takesChannel(a, c.id)
+                    ? i18n::tr("   (click: show it in the Device chain \xC2\xB7 Ctrl+click: add to selection \xC2\xB7 right-click: menu \xC2\xB7 drag: reorder)")
+                    : "   (click: open / close its settings \xC2\xB7 Ctrl+click: add to selection \xC2\xB7 right-click: menu \xC2\xB7 drag: reorder)"));
       }
     }
 
@@ -1166,11 +1270,15 @@ void drawChannelRack(App& a) {
     if (pat && hasNotes) {
       ImGui::SetCursorScreenPos(ImVec2(viewX0, sp.y));
       ImGui::InvisibleButton("notes", ImVec2(viewW, cellH));
+      gsf::live::item("notes");
+      if (a11ytree::collecting())  // K-475: how many notes (it read its id)
+        a11ytree::node(a11y::Role::Button, keycaps::fill(i18n::N_("Notes of %s"), {c.name}),
+                       i18n::plural(static_cast<long>(pat->notes.at(c.id).size()), "%d note", "%d notes"));
       bool hov = ImGui::IsItemHovered();
       if (ImGui::IsItemClicked()) a.openPianoRoll(c.id);
-      ui::Hint("Piano-roll notes: click to edit them in the piano roll");
+      ui::Hint("Click to edit these notes in the piano roll");
       // Mini piano-roll well (the reference rack shows note rows as an overview strip).
-      dl->AddRectFilled(sp, ImVec2(sp.x + stepsW, sp.y + cellH), hov ? theme::mix(P.field, P.surface700, 0.4f) : P.field, theme::kRadiusSm);
+      dl->AddRectFilled(sp, ImVec2(sp.x + stepsW, sp.y + cellH), hov ? theme::mix(P.field, P.surface700, 0.4f) : P.field, theme::radiusSm());
       const auto& ns = pat->notes.at(c.id);
       int lo = 127, hi = 0;
       for (const auto& n : ns) lo = std::min(lo, n.pitch), hi = std::max(hi, n.pitch);
@@ -1234,10 +1342,16 @@ void drawChannelRack(App& a) {
         const float bx1 = std::min(q.x + kw, viewX1), bx0 = std::min(std::max(q.x, viewX0), bx1 - 1.0f);  // (at least a pixel)
         ImGui::SetCursorScreenPos(ImVec2(bx0, q.y));
         ImGui::PushID(k);
+        alignaudit::nextGridCell();  // K-544: a step is a grid cell, not a button in a row
         ImGui::InvisibleButton("s", ImVec2(bx1 - bx0, cellH), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+        gsf::live::item(("step[#step:" + std::to_string(k + 1) + "]").c_str());  // K-482 H1: steps count from 1
         bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         if (hov) a.rack.hoverChannel = c.id, a.rack.hoverStep = ek;
         uint8_t v = row[static_cast<size_t>(ek)];
+        if (a11ytree::collecting()) {  // K-475: the channel and the step, on or off (it read its id, "s")
+          a11ytree::node(a11y::Role::Toggle, keycaps::fill(i18n::N_("%s, step %s"), {c.name, std::to_string(k + 1)}));
+          if (v > 0) a11ytree::states(a11y::state::Pressed);
+        }
         // Q-15: in a scrolling rack the plain wheel scrolls; the step takes it after a click or with Ctrl / Cmd.
         const ui::WheelGate wg = ui::wheelGate(v > 0);
         if (ImGui::IsItemActivated() && wg.dragOk) {
@@ -1274,17 +1388,7 @@ void drawChannelRack(App& a) {
         const pixelgrid::Span padX = pixelgrid::block(q.x, nextX, dpp, 0.0f, nextX - q.x - kw), padY = pixelgrid::block(q.y, q.y + cellH, dpp, 0.0f, 0.0f);
         q = ImVec2(padX.x0, padY.x0);
         ImVec2 q1(padX.x1, padY.x1);
-        if (lgSteps) {
-          // Checkpoint 28 (Tracks layout): flat pads in the row's own colour, as 188 and 052 draw them: a
-          // dim tint when off, the colour itself when on (brighter with the velocity); no bevel.
-          const ImU32 rc = theme::content(c.color);
-          const ImU32 off = theme::mix(P.surface900, rc, P.dark ? 0.20f : 0.16f);
-          ImU32 face = v > 0 ? theme::mix(off, rc, 0.55f + 0.45f * std::clamp(v / 127.0f, 0.0f, 1.0f)) : off;
-          if (hov) face = theme::mix(face, P.text, 0.12f);
-          dl->AddRectFilled(q, q1, face, std::min(3.0f, (q1.x - q.x) * 0.2f));
-        } else {
-          ui::StepPad(dl, q, q1, v > 0, alt, hov, theme::rgb(c.color), v / 127.0f);
-        }
+        ui::StepPad(dl, q, q1, v > 0, alt, hov, theme::rgb(c.color), v / 127.0f);
         // J-31 step loop: steps past the channel's loop length repeat the loop (shaded; the first one marked).
         // K-255: with the lane column they show the steps the loop plays there (the handle marks the length).
         if (looped) {
@@ -1301,10 +1405,11 @@ void drawChannelRack(App& a) {
         }
         if (k == lanePlay) ui::StepPlayOutline(dl, q, q1);  // J-137: inside the pad (the step viewport's clip cut the first column's left edge)
         if (hov)
-          app().setHint("Step " + std::to_string(ek + 1) + (looped ? std::string(" ") + i18n::tr("(played again by the loop)") : std::string()) +
-                        (v ? " \xC2\xB7 velocity " + std::to_string(v) + " (" + (wg.hint ? i18n::tr("click or Ctrl+wheel to change") : i18n::tr("scroll to change")) + ")"
-                           : std::string()) +
-                        "   (click/drag: paint \xC2\xB7 right-drag: erase \xC2\xB7 Insert / Delete: insert or remove a step here)");
+          app().setHint(v && looped ? keycaps::fill(i18n::N_("Step %s %s \xC2\xB7 velocity %s (%s)   (click/drag: paint \xC2\xB7 right-drag: erase \xC2\xB7 Insert / Delete: insert or remove a step here)"),
+                                                    {std::to_string(ek + 1), i18n::tr("(played again by the loop)"), std::to_string(v), wg.hint ? i18n::tr("click or Ctrl+wheel to change") : i18n::tr("scroll to change")})
+                        : v ? keycaps::fill(i18n::N_("Step %s \xC2\xB7 velocity %s (%s)   (click/drag: paint \xC2\xB7 right-drag: erase \xC2\xB7 Insert / Delete: insert or remove a step here)"), {std::to_string(ek + 1), std::to_string(v), wg.hint ? i18n::tr("click or Ctrl+wheel to change") : i18n::tr("scroll to change")})
+                            : keycaps::fill(looped ? i18n::N_("Step %s %s   (click/drag: paint \xC2\xB7 right-drag: erase \xC2\xB7 Insert / Delete: insert or remove a step here)") : i18n::N_("Step %s   (click/drag: paint \xC2\xB7 right-drag: erase \xC2\xB7 Insert / Delete: insert or remove a step here)"),
+                                            {std::to_string(ek + 1), i18n::tr("(played again by the loop)")}));
         ImGui::PopID();
       }
       if (laneCol && lh.x > viewX0) handleShown = lh, handleMode = lanes::mode(*pat, c.id), drawHandle = true;
@@ -1325,10 +1430,11 @@ void drawChannelRack(App& a) {
     // selects it alone, Shift+click selects a run. It never opens a window: the typing keyboard
     // plays every selected instrument. Lit green while selected; glows with the channel's sound.
     {
-      const float lx = std::round(rp.x + L.lampX + (racklayout::kSelLampW - 6) * 0.5f);
+      const float lx = std::round(rp.x + L.lampX + (L.selLampW - 6) * 0.5f);
       ImVec2 l0(lx, cy - cellH * 0.5f + 2), l1(l0.x + 6, cy + cellH * 0.5f - 2);
       ImGui::SetCursorScreenPos(ImVec2(rp.x + L.lampX, cy - cellH * 0.5f));
-      ImGui::InvisibleButton("sel", ImVec2(racklayout::kSelLampW, cellH));
+      ImGui::InvisibleButton("sel", ImVec2(L.selLampW, cellH));
+      gsf::live::item("select");
       const bool lhov = ImGui::IsItemHovered();
       const bool lclick = ImGui::IsItemClicked(ImGuiMouseButton_Left), rclick = ImGui::IsItemClicked(ImGuiMouseButton_Right);
       if (lclick || rclick) {
@@ -1342,6 +1448,10 @@ void drawChannelRack(App& a) {
       }
       geom.lamp = rectOf(l0, l1);
       ++geom.lights;
+      if (a11ytree::collecting()) {  // K-475 A2: a toggle that says whether the channel is selected (it was "sel", no state)
+        a11ytree::node(a11y::Role::Toggle, keycaps::fill(i18n::N_("Select %s"), {c.name}));
+        if (selected) a11ytree::states(a11y::state::Pressed);
+      }
       ui::Hint(i18n::N_("Select: click adds or removes this channel \xC2\xB7 right-click: this one only \xC2\xB7 Shift+click: a run \xC2\xB7 the keyboard plays every selected channel"));
       drawRowLamp(dl, l0, l1, rackPlayLight(a, c, ci), selected, lhov);
     }
@@ -1369,6 +1479,7 @@ void drawChannelRack(App& a) {
     if (dropped) break;
   }
   if (ImGui::BeginPopupEx(chMenuId, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) {
+    gsf::live::namePopup("rowMenu");  // K-482 H1: channelRack/rowMenu/<row>
     channelContextMenu(a, chMenuChannel);
     ImGui::EndPopup();
   }
@@ -1417,6 +1528,26 @@ void drawChannelRack(App& a) {
     pat = s.pattern(patId);  // a row's menu may have replaced the pattern
   }
 
+  // GitHub #93 item 5: the name buttons' right edge drags the name column's width (64..320 px); a
+  // double-click goes back to the automatic width. Read by hand rather than as an item (the gap between
+  // the names and the lights holds none), so the rows' own clicks stay theirs.
+  if (!s.channels.empty() && shown.lastRowBottom > rowsY0) {
+    static bool nameDrag = false;
+    const float hx = std::round(originX + nameX + nameW);
+    const float hy0 = std::max(rowsY0, paneY0), hy1 = std::min(shown.lastRowBottom, paneY1);
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    devNoteRectAt("racknamesplit", hx, hy0, hx + racklayout::kLampGap, hy1);
+    const bool hov = ImGui::IsWindowHovered() && !ImGui::IsAnyItemActive() && m.x >= hx && m.x < hx + racklayout::kLampGap && m.y >= hy0 && m.y < hy1;
+    if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) nameDrag = true;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) nameDrag = false;
+    if (hov || nameDrag) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    if (hov && !nameDrag) a.setHint(i18n::tr("Drag to set the name column's width (double-click: automatic)"));
+    if (nameDrag && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.0f))
+      a.settings.set("ui.rack.nameW", static_cast<double>(racklayout::clampNameW(m.x - (originX + nameX))));
+    if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) a.settings.set("ui.rack.nameW", 0), nameDrag = false;
+    if (hov || nameDrag) dl->AddLine(ImVec2(hx + 1.5f, hy0), ImVec2(hx + 1.5f, hy1), P.hot, 2.0f);
+  }
+
   // (The add-channel button lives in the bottom bar, next to the time scroller.)
   if (s.channels.empty()) {
     ImVec2 mn = ImGui::GetWindowPos(), sz = ImGui::GetWindowSize();
@@ -1436,7 +1567,7 @@ void drawChannelRack(App& a) {
     ImVec2 g0 = ImGui::GetCursorScreenPos();
     shown.graphY = g0.y;
     ImVec2 w0(g0.x + stepsX - scrollX, g0.y), w1(g0.x + stepsX + viewW, g0.y + gh);  // w0.x: step 0 (scrolled); w1.x: view end
-    dl->AddRectFilled(ImVec2(g0.x, g0.y), ImVec2(w1.x, w1.y), P.field, theme::kRadius);
+    dl->AddRectFilled(ImVec2(g0.x, g0.y), ImVec2(w1.x, w1.y), P.field, theme::radius());
     // Lane picker on the left.
     ImGui::SetCursorScreenPos(ImVec2(g0.x + 6, g0.y + 4));
     ImGui::PushID("graphlane");
@@ -1615,12 +1746,14 @@ void drawChannelRack(App& a) {
     bdl->AddRectFilled(b0, ImVec2(b0.x + bw, b0.y + kBarH), P.dark ? theme::mix(P.surface900, P.surface800, 0.35f) : P.surface900);
     const float cellH = 20.0f, by = std::round(b0.y + (kBarH - cellH) * 0.5f) - 2;
     {  // add channel
-      const ImVec2 bp(a.rack.originX + racklayout::kNameX, by);
+      const ImVec2 bp(a.rack.originX + L.nameX, by);
       ImGui::SetCursorScreenPos(bp);
-      if (ImGui::InvisibleButton("##addrow", ImVec2(L.nameW, cellH))) ImGui::OpenPopup("##addch2");
+      const bool addRow = ImGui::InvisibleButton("##addrow", ImVec2(L.nameW, cellH));
+      gsf::live::item("addChannel");  // K-482 H1
+      if (addRow) ImGui::OpenPopup("##addch2");
       gFit.addMin = ImGui::GetItemRectMin(), gFit.addMax = ImGui::GetItemRectMax();
       const bool hov = ImGui::IsItemHovered();
-      bdl->AddRectFilled(bp, ImVec2(bp.x + L.nameW, bp.y + cellH), hov ? P.surface700 : theme::withAlpha(P.surface800, 0.6f), theme::kRadiusSm);
+      bdl->AddRectFilled(bp, ImVec2(bp.x + L.nameW, bp.y + cellH), hov ? P.surface700 : theme::withAlpha(P.surface800, 0.6f), theme::radiusSm());
       ui::drawIcon(bdl, ui::Icon::Plus, ImVec2(bp.x + L.nameW * 0.5f, bp.y + cellH * 0.5f), 10, hov ? P.hot : P.textDim);
       ui::Hint("Add an instrument channel (or drop an instrument / audio file onto the rack)");
       if (ImGui::BeginPopup("##addch2")) {
@@ -1630,7 +1763,7 @@ void drawChannelRack(App& a) {
     }
     float th0 = 0, thw = 0;
     const float tx0 = a.rack.viewX0, tw = std::max(8.0f, a.rack.viewX1 - a.rack.viewX0);
-    if (racklayout::thumb(L, std::clamp(a.rack.stepScroll, 0.0f, L.scrollMax), tw, &th0, &thw)) {
+    if (racklayout::thumb(L, gl::clampSafe(a.rack.stepScroll, 0.0f, L.scrollMax), tw, &th0, &thw)) {
       const ImVec2 t0(tx0, by + 5), t1(tx0 + tw, by + cellH - 5);
       ImGui::SetCursorScreenPos(ImVec2(t0.x, by));
       ImGui::InvisibleButton("##timescroll", ImVec2(tw, cellH));
@@ -1690,6 +1823,18 @@ void drawChannelRack(App& a) {
       const float room = vp->WorkPos.y + vp->WorkSize.y - w->Pos.y;
       if (w->SizeFull.y < room - 0.5f) ImGui::SetWindowSize(ImVec2(w->SizeFull.x, std::max(w->SizeFull.y, std::min(fit, room))));
     }
+    // GitHub #93 item 5: after a change of the rack's size a floating rack grows once so every row and step
+    // fits (no more than the work area allows); K-136 keeps it from growing past its content afterwards.
+    if (gFit.grow && !gFit.docked && !gFit.detached && !w->Collapsed) {
+      const ImGuiViewport* vp = ImGui::GetMainViewport();
+      const float roomH = vp->WorkPos.y + vp->WorkSize.y - w->Pos.y, roomW = vp->WorkPos.x + vp->WorkSize.x - w->Pos.x;
+      // wide enough for the steps at the size's own width (they would otherwise stay narrow under taller rows)
+      const float stepsWant = racklayout::contentWidth(L.steps, std::floor(racklayout::kStepMax * L.scale), L.group);
+      const float wider = std::max(L.scrollMax, stepsWant - L.viewW);
+      const ImVec2 want(std::min(roomW, w->SizeFull.x + std::max(0.0f, wider)), std::min(roomH, std::max(w->SizeFull.y, fit)));
+      if (want.x > w->SizeFull.x + 0.5f || want.y > w->SizeFull.y + 0.5f) ImGui::SetWindowSize(ImVec2(std::max(want.x, w->SizeFull.x), std::max(want.y, w->SizeFull.y)));
+    }
+    gFit.grow = false;
     gFit.fitH = fit;
   }
   ui::EndDockWindow();
@@ -1780,8 +1925,9 @@ void rackDevDump(App& a, int frame) {
     }
     const auto lt = gRackLights.find(c.id);  // J-186: the row's play light as drawn last
     const float light = lt == gRackLights.end() ? 0.0f : lt->second.light.alpha();
-    std::printf("  channel %zu volume %.4f pan %.4f velsum %d pitchsum %d light %.3f muted %d hidden %d\n", i, static_cast<double>(c.gain),
-                static_cast<double>(c.pan), velSum, pitchSum, static_cast<double>(light), c.muted ? 1 : 0, c.rackHidden ? 1 : 0);
+    std::printf("  channel %zu volume %.4f pan %.4f velsum %d pitchsum %d light %.3f muted %d hidden %d mixer %d\n", i, static_cast<double>(c.gain),
+                static_cast<double>(c.pan), velSum, pitchSum, static_cast<double>(light), c.muted ? 1 : 0, c.rackHidden ? 1 : 0,
+                s.mixerIndex(c.mixerTrack));  // GitHub #93: the mixer track number the row shows
     if (const auto g = gRowGeom.find(c.id); g != gRowGeom.end() && !c.rackHidden) {  // K-127: the row's controls, left to right
       const RowGeom& r = g->second;
       const std::pair<const char*, ImVec4> parts[] = {{"pan", r.pan}, {"vol", r.vol}, {"mix", r.mix},       {"name", r.name},
@@ -1789,7 +1935,8 @@ void rackDevDump(App& a, int frame) {
       std::printf("  rowgeom %zu lights %d selected %d", i, r.lights, a.selChannels.count(c.id) ? 1 : 0);
       for (const auto& [n, v] : parts)
         std::printf(" %s %.1f %.1f %.1f %.1f", n, static_cast<double>(v.x), static_cast<double>(v.y), static_cast<double>(v.z), static_cast<double>(v.w));
-      std::printf(" phonestate %s\n", r.phonesState);  // K-186: the headphones button (on, muted, solo)
+      std::printf(" phonestate %s icon %.1f %.1f %.1f %.1f\n", r.phonesState,  // K-186: the headphones button (on, muted, solo); #93: the icon
+                  static_cast<double>(r.icon.x), static_cast<double>(r.icon.y), static_cast<double>(r.icon.z), static_cast<double>(r.icon.w));
       if (pat)  // K-255: the row's lane and its controls
         std::printf("  lane %zu grid %d steps %d length %d mode %s chip %.1f %.1f %.1f %.1f handle %.1f %.1f %.1f %.1f step0 %.1f step1 %.1f\n", i,
                     lanes::grid(*pat, c.id), lanes::steps(*pat, c.id), lanes::length(*pat, c.id), lanes::runsOn(*pat, c.id) ? "runOn" : "restart",

@@ -1,7 +1,8 @@
 stb_vorbis.c v1.22 (https://github.com/nothings/stb), public domain / MIT (see end of file).
 Used by src/engine/AudioCodecs.cpp to decode Ogg Vorbis samples.
 Local patches (marked GRIDLINE PATCH): comment-header lengths / count validated in start_decoder
-(a corrupt count overflowed the comment array size and wrote past it; found by the J-21 fuzzer).
+(a corrupt count overflowed the comment array size and wrote past it; found by the J-21 fuzzer);
+a type 2 residue covers every channel it interleaves (Vorbis I, 8.6.2), not two: 5.1 files decoded to noise (K-480).
 
 stb_image.h v2.30 and stb_image_write.h v1.16 (https://github.com/nothings/stb, commit
 2c980bb59875b0d32144a71867fbdebb2f77cd20), public domain / MIT (see end of each file), unmodified.

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include "../../app/EngineSwitch.h"
 #include "../models/b21_ui.h"
 #include "../dynamics/hb2_parts.h"
 #include "utility.h"
@@ -61,6 +62,7 @@ void editorMuteB21(App& a, const PluginTarget& t, float width) {
     if (ImGui::InvisibleButton("status##mute", ImVec2(std::max(1.0f, w1.x - w0.x), std::max(1.0f, w1.y - w0.y)))) a.doc.setParam(pid, muted ? 0.0 : 1.0, false);
     const bool hov = ImGui::IsItemHovered();
     pui::paramContextMenu(a, pid, w0, w1);
+    pui::nameParamChild(pid, "status");  // GSF: the status display (a click mutes or opens): params/mute/status
     if (muted) cv.dl->AddRectFilled(w0, w1, theme::withAlpha(C.danger, C.dark ? 0.14f : 0.10f), cv.d(4.0f));
     if (hov || muted) cv.dl->AddRect(w0, w1, muted ? C.danger : C.onBorder, cv.d(4.0f), 0, muted ? 1.5f : 1.0f);
     const float cy = (w0.y + w1.y) * 0.5f;
@@ -90,15 +92,23 @@ void editorMuteB21(App& a, const PluginTarget& t, float width) {
     const int prm = i == 0 ? MuMute : i == 1 ? MuSide : MuFade;
     const float fx = x + 12 + b21::kKnob + 12, fw = x + cw - 12 - fx;
     ImGui::PushFont(app().fontBold, cv.font(lg::kFCap));
-    cv.dl->AddText(cv.p(fx, cy + 12), C.textDim, lg::upper(i18n::tr(cells[i].title)).c_str());
+    cv.dl->AddText(cv.p(i == 0 ? x + 12 : fx, cy + 12), C.textDim, lg::upper(i18n::tr(cells[i].title)).c_str());  // (K-518: Mute has no dial)
     ImGui::PopFont();
     const float ry = cy + ch - 12 - lg::kCtl;
     // The dial and its button, menu or bar (the scripted tests point at the last one drawn of a parameter: Mute's
     // button, Side's and Fade's dials).
-    auto dial = [&] { lg::knob(a, t, cv, prm, kx, ky, b21::kKnob, "", b21::kKnob, cells[i].col, [](double) { return std::string(); }); };
-    if (i == 0) dial(), lg::toggle(a, t, cv, MuMute, fx, ry, fw, lg::kCtl, muted ? "Muted" : "Open", C.danger);
+    auto dial = [&] { lg::knob(a, t, cv, prm, kx, ky, b21::kKnob, "", b21::kKnob, cells[i].col, [](double) { return std::string(); }); pui::nameParamChild(t.pid(prm), "dial"); };  // GSF: the dial beside the cell's button, list or bar
+    // K-518 (user approved 2026-12-11): one control a parameter. Mute is an on/off: its button alone, across the cell (no dial for a
+    // switch); Fade's dial with its value read only beside it (the bar was a second control for it).
+    if (i == 0) lg::toggle(a, t, cv, MuMute, x + 12, ry, cw - 24, lg::kCtl, muted ? "Muted" : "Open", C.danger);
     else if (i == 1) lg::combo(a, t, cv, MuSide, fx, ry, fw, lg::kCtl, nullptr), dial();
-    else lg::valueBar(a, t, cv, MuFade, fx, ry, fw, lg::kCtl, "", fadeCol, [](double v) { return b21::secText(v); }), dial();
+    else {
+      const std::string fv = b21::secText(fade);
+      lg::field(cv, "##fadevalue", fx, ry, fw, lg::kCtl, fv.c_str(), false, C.text, nullptr, lg::kFValue);
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Label, i18n::tr("Fade"), fv);  // K-475 A8c: the fade's value, read only
+      pui::nameParamChild(t.pid(prm), "value");  // K-482 H1: params/fade/value (read only)
+      dial();
+    }
   }
   hb2::traceCanvas(a, t, cv);
   dusk::end(cv);
@@ -207,8 +217,8 @@ void editorStereoMatrixB21(App& a, const PluginTarget& t, float width) {
     };
     lg::valueBar(a, t, cv, ref ? SmDelayK : SmDelay, x0, r2, half, lg::kCtl, "Delay", fxCol, delayFmt);
     lg::valueBar(a, t, cv, ref ? SmDephaseK : SmDephase, x0 + half + 8, r2, half, lg::kCtl, "Dephase", fxCol, dephFmt);
-    static const char* eng[2] = {"Legacy engine", "Reference engine"};
-    lg::seg(a, t, cv, SmClassic, x0, r3, w, lg::kCtl, eng, 2, false, fam, false, "engine");
+    // K-518 (user approved 2026-12-10): the one engine switch look (the caption inside the card, the pair after it)
+    gl::modEngineSwitch(a, t, cv, SmClassic, x0 + 60, r3, w - 60, lg::kCtl, ref, "Reference engine", "Legacy engine");
   }
   hb2::traceCanvas(a, t, cv);
   dusk::end(cv);

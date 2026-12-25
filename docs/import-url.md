@@ -77,10 +77,12 @@ Gridline runs two separate programs for this:
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) (reads the page, downloads the audio; public domain)
 and [FFmpeg](https://ffmpeg.org) (converts it; LGPL). Gridline uses the first copy it finds:
 
-1. The copy that came with Gridline: the release packages carry both, in
+1. The copy that came with Gridline, where a package has one: the Flatpak carries both in
+   `share/gridline/tools`, and packages of 0.7.9 and earlier had them in
    `Gridline.app/Contents/Resources/tools` (macOS), `tools\` beside `gridline-app.exe` (Windows)
-   and `share/gridline/tools` (Linux AppImage, `.deb`, `.rpm` and `.tar.gz`). Their licences and
-   sources are listed in `tools/LICENSES` and `tools/SOURCES.txt`.
+   and `share/gridline/tools` (Linux). Their licences and sources are listed in `tools/LICENSES` and
+   `tools/SOURCES.txt`. From 0.8.0 the release packages leave them out to keep the downloads small
+   (GitHub #95); Gridline sets them up itself (below).
 2. The copy Gridline installed or updated (in `gridline/tools` in the system's application data folder).
 3. The system's copy (on the `PATH`, or where Homebrew, pkgsrc, WinGet, Scoop or Chocolatey put it).
 
@@ -106,10 +108,17 @@ in the usual system places (Homebrew's folders included), none of which an app s
 Finder or a desktop menu sees, and hands the first one found to yt-dlp. None is needed for most
 sites, and Gridline does not install one; installing deno or Node.js helps with YouTube.
 
-### First use without the programs
+### Setting them up
 
-Builds without them (a self-built Gridline, the BSD packages, a package with the folder removed)
-set them up the first time the popup is used: it shows "Setting up the downloader (once)..." with
+The release packages (macOS, Windows and Linux; not the Flatpak) do not carry the programs. When
+neither program is found, Gridline sets it up while it starts, behind the start screen, in the
+background (the start never waits for it), when **Check for updates** (Settings > General >
+Updates) and **Keep yt-dlp and FFmpeg up to date automatically** (Settings > Files > Import from
+URL) are both on. Offline, or when a download fails, it says nothing and tries again at the next
+start. With either switch off, nothing is downloaded at start-up.
+
+Until then (and in builds that do not set them up at start-up, such as a self-built Gridline), the
+popup sets them up the first time it is used: it shows "Setting up the downloader (once)..." with
 progress and then goes on with the import.
 
 * yt-dlp comes from yt-dlp's own newest release on GitHub and is checked against that release's

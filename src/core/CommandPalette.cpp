@@ -1,6 +1,7 @@
 // Gridline - K-93 command palette rows and ranking (see CommandPalette.h).
 #include "CommandPalette.h"
 #include <algorithm>
+#include <cctype>
 #include <unordered_map>
 #include "I18n.h"
 
@@ -52,6 +53,7 @@ const char* kindName(Kind k) {
     case Kind::Window: return i18n::N_("Windows");
     case Kind::Setting: return i18n::N_("Settings");
     case Kind::Plugin: return i18n::N_("Plugins");
+    case Kind::Help: return i18n::N_("Help");
     default: return "";
   }
 }
@@ -234,7 +236,7 @@ int entryScore(const Entry& e, const std::string& query, std::vector<int>* label
 }
 
 bool pinnableRow(const Entry& e) {
-  if (e.id.empty() || e.kind == Kind::Setting || e.kind == Kind::Plugin) return false;
+  if (e.id.empty() || e.kind == Kind::Setting || e.kind == Kind::Plugin || e.kind == Kind::Help) return false;
   if (e.id.compare(0, 4, "win:") == 0) return e.id.compare(0, 9, "win:chan:") != 0 && e.id.compare(0, 7, "win:fx:") != 0;
   return e.id.compare(0, 4, "cmd:") == 0 || e.id.compare(0, 5, "menu:") == 0;
 }
@@ -331,6 +333,100 @@ void pushRecent(std::vector<std::string>& ids, const std::string& id, size_t cap
   ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
   ids.insert(ids.begin(), id);
   if (ids.size() > cap) ids.resize(cap);
+}
+
+std::vector<int> shownHits(const std::string& label, const std::vector<int>& hits) {
+  const int n = static_cast<int>(label.size());
+  std::vector<bool> lit(label.size(), false);
+  for (const int h : hits)
+    if (h >= 0 && h < n) lit[static_cast<size_t>(h)] = true;
+  auto cont = [&](int i) { return i < n && (static_cast<unsigned char>(label[static_cast<size_t>(i)]) & 0xC0) == 0x80; };
+  auto word = [&](int i) {
+    const unsigned char c = static_cast<unsigned char>(label[static_cast<size_t>(i)]);
+    return c >= 0x80 || std::isalnum(c);
+  };
+  std::vector<int> out;
+  for (int i = 0; i < n;) {
+    if (!lit[static_cast<size_t>(i)] || cont(i)) {
+      ++i;
+      continue;
+    }
+    int end = i, chars = 0;
+    while (end < n && lit[static_cast<size_t>(end)]) {
+      ++chars;
+      for (++end; cont(end); ++end) {}
+    }
+    if (chars >= 2 || (word(i) && (i == 0 || !word(i - 1))))
+      for (int k = i; k < end; ++k) out.push_back(k);
+    i = end;
+  }
+  return out;
+}
+
+std::string shorterPlace(const std::string& place) {
+  const size_t at = place.find(" > ");
+  return at == std::string::npos ? std::string() : place.substr(at + 3);
+}
+
+std::vector<std::string> sentences(const std::string& text) {
+  std::vector<std::string> out;
+  std::string cur;
+  auto flush = [&] {
+    const size_t b = cur.find_first_not_of(' '), e = cur.find_last_not_of(' ');
+    if (b != std::string::npos) out.push_back(cur.substr(b, e - b + 1));
+    cur.clear();
+  };
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i] == '\n' ? ' ' : text[i];
+    cur += c;
+    const bool more = i + 1 < text.size();
+    if ((c == '.' || c == '!' || c == '?') && more && (text[i + 1] == ' ' || text[i + 1] == '\n')) flush();
+    else if (cur.size() >= 3 && cur.compare(cur.size() - 3, 3, "\xE3\x80\x82") == 0) flush();
+  }
+  flush();
+  return out;
+}
+
+std::vector<HelpRow> tellApart(const std::vector<HelpTopic>& group) {
+  constexpr size_t kMaxNote = 64;
+  std::vector<HelpRow> rows(group.size());
+  std::vector<size_t> kept;
+  for (size_t i = 0; i < group.size(); ++i) {
+    for (const size_t k : kept)
+      if (group[k].summary == group[i].summary && group[k].body == group[i].body) rows[i].keep = false;
+    if (rows[i].keep) kept.push_back(i);
+  }
+  if (kept.size() < 2) return rows;
+  auto distinct = [&](auto text) {
+    std::vector<std::string> t;
+    for (const size_t i : kept) t.push_back(text(i));
+    std::sort(t.begin(), t.end());
+    return std::adjacent_find(t.begin(), t.end()) == t.end();
+  };
+  if (distinct([&](size_t i) { return group[i].longPlace; })) {
+    for (const size_t i : kept) rows[i].useLong = true;
+    return rows;
+  }
+  std::vector<std::vector<std::string>> body(group.size());
+  for (const size_t i : kept) body[i] = sentences(group[i].body);
+  auto shared = [&](const std::string& s) {
+    return std::all_of(kept.begin(), kept.end(), [&](size_t i) { return std::find(body[i].begin(), body[i].end(), s) != body[i].end(); });
+  };
+  std::vector<int> pick(group.size(), -1);
+  for (const size_t i : kept)
+    for (size_t n = 0; n < body[i].size(); ++n) {
+      const std::string& s = body[i][n];
+      if (shared(s)) continue;
+      const bool names = s.find("engine") != std::string::npos || s.find("model") != std::string::npos;
+      if (names || pick[i] < 0) pick[i] = static_cast<int>(n);
+      if (names) break;
+    }
+  auto noteOf = [&](size_t i) { return pick[i] < 0 ? std::string() : body[i][static_cast<size_t>(pick[i])]; };
+  if (!distinct(noteOf)) return rows;
+  for (const size_t i : kept)
+    if (noteOf(i).size() > kMaxNote) return rows;
+  for (const size_t i : kept) rows[i].sentence = pick[i];
+  return rows;
 }
 
 }  // namespace gl::cmdpal

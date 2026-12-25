@@ -140,5 +140,15 @@ int main() {
     expect(gaps[0] == gaps[1] && gaps[1] == gaps[2], "spread: equal steps");
     expect(grid::snap(10.3f, 2) == 10.5f && grid::snap(10.3f, 1) == 10, "snap to the device pixel grid");
   }
+  {
+    // K-542 (coordinator 12-18): a section title drawn by a card helper is marked a heading (a "header" caption box);
+    // above a knob it is no knob's label. Unmarked, the same caption at the same place still is (and is judged).
+    align::Scene sc;
+    sc.ctls.push_back(knob(10, 30, 40));                       // centre x 30
+    sc.texts.push_back(label(32, 17, 60, "Articulator A", 12));  // 2 px right of the knob's centre, just above it
+    expect(count(align::check(sc), "label") == 1, "an unmarked caption just above a knob is its label and is judged");
+    sc.captions.push_back(sc.texts[0].r);
+    expect(count(align::check(sc), "label") == 0, "the same caption marked a heading is not the knob's label");
+  }
   return finish();
 }

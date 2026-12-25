@@ -1,0 +1,1475 @@
+--- topic
+id: plugin[gl.gms]
+kind: window
+title: Hybrid Synth
+summary: A three-oscillator subtractive synth with a ladder filter and built-in effects.
+keywords: [subtractive, synth, wavetable, effects]
+tags: [plugins, instruments]
+status: draft
+---
+Each oscillator plays a built-in wave or a loaded single cycle. Oscillator 2 can sync, FM or AM oscillator 1, with noise and up to 16 unison copies. Two envelopes and two LFOs move targets you choose, followed by a fixed chain of effect slots and a five-band EQ.
+
+--- topic
+id: plugin[gl.gms]/params/volume
+kind: pluginParam
+param: 0
+title: Volume
+summary: The instrument's output level, -60 to +20 dB.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/pan
+kind: pluginParam
+param: 1
+title: Pan
+summary: Places the whole instrument left or right.
+keywords: [pan, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+It acts after the effects and the EQ.
+
+--- topic
+id: plugin[gl.gms]/params/pitch
+kind: pluginParam
+param: 2
+title: Pitch
+summary: Shifts every note by up to 24 semitones.
+keywords: [pitch, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/octave
+kind: pluginParam
+param: 3
+title: Octave
+summary: Shifts every note by up to two octaves up or down.
+keywords: [octave, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/level
+kind: pluginParam
+param: 4
+title: Level
+summary: A second output level, -25 to +25 dB, on top of volume.
+keywords: [level, gain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/velocityLevel
+kind: pluginParam
+param: 5
+title: Velocity to level
+summary: Makes softer notes quieter.
+keywords: [velocity, level]
+tags: [plugins, instruments]
+status: draft
+---
+Off, every note plays at full level.
+
+--- topic
+id: plugin[gl.gms]/params/bendRange
+kind: pluginParam
+param: 6
+title: Bend range
+summary: How far the pitch wheel bends, up to 12 semitones.
+keywords: [pitch bend, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/attack
+kind: pluginParam
+param: 7
+title: Attack
+summary: How slowly each note fades in.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+A velocity target can shorten it for harder notes.
+
+--- topic
+id: plugin[gl.gms]/params/decay
+kind: pluginParam
+param: 8
+title: Decay
+summary: How slowly each note falls to its sustain level.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/sustain
+kind: pluginParam
+param: 9
+title: Sustain
+summary: The level a held note settles at after the decay.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/release
+kind: pluginParam
+param: 10
+title: Release
+summary: How slowly a note fades out after the key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/slide
+kind: pluginParam
+param: 11
+title: Slide
+summary: Glides each new note's pitch from the last note played.
+keywords: [slide, glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+It also works with several notes at once. In mono, notes played legato do not restart the envelope.
+
+--- topic
+id: plugin[gl.gms]/params/slideTime
+kind: pluginParam
+param: 12
+title: Slide time
+summary: How long a slide takes.
+keywords: [slide, glide, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/mono
+kind: pluginParam
+param: 13
+title: Mono
+summary: Plays one note at a time.
+keywords: [mono, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/cutoff
+kind: pluginParam
+param: 14
+title: Cutoff
+summary: Where the filter starts to cut, 14 Hz to 20 kHz.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/resonance
+kind: pluginParam
+param: 15
+title: Resonance
+summary: How much the filter rings at its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/keyTrack
+kind: pluginParam
+param: 16
+title: Key tracking
+summary: Makes the cutoff follow the notes played, around A3.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+At 100% it moves almost an octave for every octave played.
+
+--- topic
+id: plugin[gl.gms]/params/filterType
+kind: pluginParam
+param: 17
+title: Filter type
+summary: Whether the filter is low-pass, band-pass or high-pass.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/env1Amount
+kind: pluginParam
+param: 18
+title: Envelope 1 amount
+summary: How far envelope 1 moves its target; negative moves it down.
+keywords: [envelope, amount, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/env1Attack
+kind: pluginParam
+param: 19
+title: Envelope 1 attack
+summary: How slowly envelope 1 rises at each note.
+keywords: [envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/env1Decay
+kind: pluginParam
+param: 20
+title: Envelope 1 decay
+summary: How slowly envelope 1 falls back to zero.
+keywords: [envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+It has no sustain and does not wait for the key release.
+
+--- topic
+id: plugin[gl.gms]/params/env1Target
+kind: pluginParam
+param: 21
+title: Envelope 1 target
+summary: What envelope 1 moves: cutoff, mod amount, pitch or LFO depth.
+keywords: [envelope, target]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on cutoff. LFO depth moves LFO 1's amount; pitch moves up to 24 semitones.
+
+--- topic
+id: plugin[gl.gms]/params/lfo1Amount
+kind: pluginParam
+param: 26
+title: LFO 1 amount
+summary: How far LFO 1 moves its target; negative turns it upside down.
+keywords: [lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lfo1Shape
+kind: pluginParam
+param: 27
+title: LFO 1 shape
+summary: LFO 1's wave: sine, triangle, saw or square.
+keywords: [lfo, shape, wave]
+tags: [plugins, instruments]
+status: draft
+---
+The saw falls.
+
+--- topic
+id: plugin[gl.gms]/params/lfo1Rate
+kind: pluginParam
+param: 28
+title: LFO 1 rate
+summary: How fast LFO 1 runs, 0.01 to 25 Hz, when it is not synced.
+keywords: [lfo, rate, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lfo1Sync
+kind: pluginParam
+param: 29
+title: LFO 1 sync
+summary: Times LFO 1 to the tempo: free, in beats, or four times longer.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lfo1Division
+kind: pluginParam
+param: 30
+title: LFO 1 division
+summary: How long one cycle of LFO 1 lasts when it is synced.
+keywords: [lfo, division, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing while sync is free.
+
+--- topic
+id: plugin[gl.gms]/params/lfo1Retrigger
+kind: pluginParam
+param: 31
+title: LFO 1 retrigger
+summary: Restarts LFO 1 at every new note.
+keywords: [lfo, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+The LFO is shared by all notes, so a new note restarts it for the ones still sounding too.
+
+--- topic
+id: plugin[gl.gms]/params/lfo1Target
+kind: pluginParam
+param: 32
+title: LFO 1 target
+summary: What LFO 1 moves: cutoff, mod amount, pitch or volume.
+keywords: [lfo, target]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on cutoff.
+
+--- topic
+id: plugin[gl.gms]/params/env2Amount
+kind: pluginParam
+param: 22
+title: Envelope 2 amount
+summary: How far envelope 2 moves its target; negative moves it down.
+keywords: [envelope, amount, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/env2Attack
+kind: pluginParam
+param: 23
+title: Envelope 2 attack
+summary: How slowly envelope 2 rises at each note.
+keywords: [envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/env2Decay
+kind: pluginParam
+param: 24
+title: Envelope 2 decay
+summary: How slowly envelope 2 falls back to zero.
+keywords: [envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+It has no sustain and does not wait for the key release.
+
+--- topic
+id: plugin[gl.gms]/params/env2Target
+kind: pluginParam
+param: 25
+title: Envelope 2 target
+summary: What envelope 2 moves: cutoff, mod amount, pitch or LFO depth.
+keywords: [envelope, target]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on mod amount. LFO depth moves LFO 2's amount; pitch moves up to 24 semitones.
+
+--- topic
+id: plugin[gl.gms]/params/lfo2Amount
+kind: pluginParam
+param: 33
+title: LFO 2 amount
+summary: How far LFO 2 moves its target; negative turns it upside down.
+keywords: [lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lfo2Shape
+kind: pluginParam
+param: 34
+title: LFO 2 shape
+summary: LFO 2's wave: sine, triangle, saw or square.
+keywords: [lfo, shape, wave]
+tags: [plugins, instruments]
+status: draft
+---
+The saw falls.
+
+--- topic
+id: plugin[gl.gms]/params/lfo2Rate
+kind: pluginParam
+param: 35
+title: LFO 2 rate
+summary: How fast LFO 2 runs, 0.01 to 25 Hz, when it is not synced.
+keywords: [lfo, rate, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lfo2Sync
+kind: pluginParam
+param: 36
+title: LFO 2 sync
+summary: Times LFO 2 to the tempo: free, in beats, or four times longer.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lfo2Division
+kind: pluginParam
+param: 37
+title: LFO 2 division
+summary: How long one cycle of LFO 2 lasts when it is synced.
+keywords: [lfo, division, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing while sync is free.
+
+--- topic
+id: plugin[gl.gms]/params/lfo2Retrigger
+kind: pluginParam
+param: 38
+title: LFO 2 retrigger
+summary: Restarts LFO 2 at every new note.
+keywords: [lfo, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+The LFO is shared by all notes, so a new note restarts it for the ones still sounding too.
+
+--- topic
+id: plugin[gl.gms]/params/lfo2Target
+kind: pluginParam
+param: 39
+title: LFO 2 target
+summary: What LFO 2 moves: cutoff, mod amount, pitch or volume.
+keywords: [lfo, target]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on pitch.
+
+--- topic
+id: plugin[gl.gms]/params/unison
+kind: pluginParam
+param: 40
+title: Unison voices
+summary: How many stacked copies each note plays, 1 to 16.
+keywords: [unison, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/unisonDetune
+kind: pluginParam
+param: 41
+title: Unison detune
+summary: How far the unison copies are detuned, up to about a semitone.
+keywords: [unison, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/unisonStereo
+kind: pluginParam
+param: 42
+title: Unison stereo
+summary: How far the unison copies spread left and right.
+keywords: [unison, stereo, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/unisonPhase
+kind: pluginParam
+param: 43
+title: Unison phase
+summary: Starts each unison copy at a different point in its wave.
+keywords: [unison, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/unisonPhaseReset
+kind: pluginParam
+param: 44
+title: Unison phase reset
+summary: Restarts the copies' waves even when a note takes over a sounding voice.
+keywords: [unison, phase, reset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/noise
+kind: pluginParam
+param: 45
+title: Noise
+summary: Crossfades the oscillators towards noise.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/osc2Mix
+kind: pluginParam
+param: 46
+title: Oscillator 2 mix
+summary: How much of oscillator 2 replaces oscillator 1.
+keywords: [oscillator, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/osc3Mix
+kind: pluginParam
+param: 47
+title: Oscillator 3 mix
+summary: How much of oscillator 3 replaces the other two.
+keywords: [oscillator, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/modAmount
+kind: pluginParam
+param: 48
+title: Mod amount
+summary: How strongly oscillator 2 modulates oscillator 1.
+keywords: [modulation, fm, sync, am]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/modType
+kind: pluginParam
+param: 49
+title: Mod type
+summary: How oscillator 2 modulates oscillator 1: sync, FM or AM.
+keywords: [modulation, fm, sync, am]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/osc2Phase
+kind: pluginParam
+param: 50
+title: Oscillator 2 phase
+summary: Where in its wave oscillator 2 starts, up to half a cycle.
+keywords: [oscillator, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/osc2PhaseReset
+kind: pluginParam
+param: 51
+title: Oscillator 2 phase reset
+summary: Restarts oscillator 2's wave even when a note takes over a sounding voice.
+keywords: [oscillator, phase, reset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/osc2Invert
+kind: pluginParam
+param: 52
+title: Oscillator 2 invert
+summary: Turns oscillator 2 upside down, for its sound and its modulation.
+keywords: [oscillator, invert, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/osc{n}Wave
+kind: pluginParam
+param: 53
+title: Oscillator {n} wave
+summary: Oscillator {n}'s wave, from 13 built-in waves or a loaded single-cycle file.
+keywords: [oscillator, wave]
+tags: [plugins, instruments]
+status: draft
+---
+File plays a saw until a file is loaded.
+
+--- topic
+id: plugin[gl.gms]/params/osc{n}Semitones
+kind: pluginParam
+param: 54
+title: Oscillator {n} semitones
+summary: Tunes oscillator {n} by up to 36 semitones.
+keywords: [oscillator, tune, semitone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/osc{n}Cents
+kind: pluginParam
+param: 55
+title: Oscillator {n} cents
+summary: Fine-tunes oscillator {n} by up to 50 cents.
+keywords: [oscillator, fine, cents]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/velocityAmount
+kind: pluginParam
+param: 62
+title: Velocity amount
+summary: How strongly velocity moves its target; negative reverses it.
+keywords: [velocity, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/velocityTarget
+kind: pluginParam
+param: 63
+title: Velocity target
+summary: What velocity moves: cutoff, resonance, mod amount, an envelope, an LFO or the amp.
+keywords: [velocity, target]
+tags: [plugins, instruments]
+status: draft
+---
+LFO 1 rate and LFO 2 rate speed that LFO up with the latest note's velocity: one LFO serves every voice. Attack
+targets get shorter with harder notes; decay targets longer.
+
+--- topic
+id: plugin[gl.gms]/params/eq
+kind: pluginParam
+param: 64
+title: Master EQ
+summary: Turns on the five-band EQ after the effects.
+keywords: [eq, master]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/eqBand{n}
+kind: pluginParam
+param: 65
+title: EQ band {n}
+summary: Boosts or cuts EQ band {n} by up to 12 dB.
+keywords: [eq, band, gain]
+tags: [plugins, instruments]
+status: draft
+---
+The bands are a low shelf at 80 Hz, peaks at 220 Hz, 1.2 kHz and 6 kHz, and a high shelf at 12 kHz.
+
+--- topic
+id: plugin[gl.gms]/params/distOn
+kind: pluginParam
+param: 70
+title: Distortion on
+summary: Turns the distortion on or off.
+keywords: [distortion, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/distDrive
+kind: pluginParam
+param: 71
+title: Distortion drive
+summary: How hard the distortion drives the sound.
+keywords: [distortion, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/distTone
+kind: pluginParam
+param: 72
+title: Distortion tone
+summary: The cutoff of the distortion's low-pass, about 1 to 20 kHz.
+keywords: [distortion, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/distLfoDivision
+kind: pluginParam
+param: 73
+title: Distortion LFO division
+summary: How long one cycle of the distortion's LFO lasts, in note lengths.
+keywords: [distortion, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/distLfoShape
+kind: pluginParam
+param: 74
+title: Distortion LFO shape
+summary: The distortion LFO's wave: sine, triangle, rising saw or square.
+keywords: [distortion, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/distLfoX4
+kind: pluginParam
+param: 75
+title: Distortion LFO times 4
+summary: Makes the distortion's LFO four times slower.
+keywords: [distortion, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/distLfoAmount
+kind: pluginParam
+param: 76
+title: Distortion LFO amount
+summary: How far the LFO moves the distortion's first control.
+keywords: [distortion, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/crushOn
+kind: pluginParam
+param: 77
+title: Bit crush on
+summary: Turns the bit crush on or off.
+keywords: [bit crush, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/crushResolution
+kind: pluginParam
+param: 78
+title: Bit crush resolution
+summary: How fine the bit crush is; higher is cleaner.
+keywords: [bit crush, crush, resolution]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/crushTone
+kind: pluginParam
+param: 79
+title: Bit crush tone
+summary: The cutoff of the bit crush's low-pass, about 1 to 20 kHz.
+keywords: [bit crush, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/crushLfoDivision
+kind: pluginParam
+param: 80
+title: Bit crush LFO division
+summary: How long one cycle of the bit crush's LFO lasts, in note lengths.
+keywords: [bit crush, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/crushLfoShape
+kind: pluginParam
+param: 81
+title: Bit crush LFO shape
+summary: The bit crush LFO's wave: sine, triangle, rising saw or square.
+keywords: [bit crush, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/crushLfoX4
+kind: pluginParam
+param: 82
+title: Bit crush LFO times 4
+summary: Makes the bit crush's LFO four times slower.
+keywords: [bit crush, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/crushLfoAmount
+kind: pluginParam
+param: 83
+title: Bit crush LFO amount
+summary: How far the LFO moves the bit crush's first control.
+keywords: [bit crush, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/flangeOn
+kind: pluginParam
+param: 84
+title: Flanger on
+summary: Turns the flanger on or off.
+keywords: [flanger, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/flangePitch
+kind: pluginParam
+param: 85
+title: Flanger pitch
+summary: The flanger's delay; higher is shorter.
+keywords: [flanger, pitch, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/flangeFdbk
+kind: pluginParam
+param: 86
+title: Flanger feedback
+summary: How much of the flanger feeds back, inverted.
+keywords: [flanger, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/flangeLfoDivision
+kind: pluginParam
+param: 87
+title: Flanger LFO division
+summary: How long one cycle of the flanger's LFO lasts, in note lengths.
+keywords: [flanger, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/flangeLfoShape
+kind: pluginParam
+param: 88
+title: Flanger LFO shape
+summary: The flanger LFO's wave: sine, triangle, rising saw or square.
+keywords: [flanger, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/flangeLfoX4
+kind: pluginParam
+param: 89
+title: Flanger LFO times 4
+summary: Makes the flanger's LFO four times slower.
+keywords: [flanger, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/flangeLfoAmount
+kind: pluginParam
+param: 90
+title: Flanger LFO amount
+summary: How far the LFO moves the flanger's first control.
+keywords: [flanger, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/phaseOn
+kind: pluginParam
+param: 91
+title: Phaser on
+summary: Turns the phaser on or off.
+keywords: [phaser, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/phaseDepth
+kind: pluginParam
+param: 92
+title: Phaser depth
+summary: Where the phaser sweeps around, from low to high.
+keywords: [phaser, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+Its own LFO always sweeps it, even with the LFO amount at 0.
+
+--- topic
+id: plugin[gl.gms]/params/phaseFdbk
+kind: pluginParam
+param: 93
+title: Phaser feedback
+summary: How much of the phaser feeds back.
+keywords: [phaser, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/phaseLfoDivision
+kind: pluginParam
+param: 94
+title: Phaser LFO division
+summary: How long one cycle of the phaser's LFO lasts, in note lengths.
+keywords: [phaser, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/phaseLfoShape
+kind: pluginParam
+param: 95
+title: Phaser LFO shape
+summary: The phaser LFO's wave: sine, triangle, rising saw or square.
+keywords: [phaser, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/phaseLfoX4
+kind: pluginParam
+param: 96
+title: Phaser LFO times 4
+summary: Makes the phaser's LFO four times slower.
+keywords: [phaser, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/phaseLfoAmount
+kind: pluginParam
+param: 97
+title: Phaser LFO amount
+summary: How far the LFO moves the phaser's first control.
+keywords: [phaser, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lowPassOn
+kind: pluginParam
+param: 98
+title: Low pass on
+summary: Turns the low pass on or off.
+keywords: [low pass, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/lowPassFreq
+kind: pluginParam
+param: 99
+title: Low pass frequency
+summary: The low-pass cutoff, about 64 Hz to 20 kHz.
+keywords: [low pass, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lowPassQ
+kind: pluginParam
+param: 100
+title: Low pass q
+summary: How much the low-pass rings at its cutoff.
+keywords: [low pass, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lowPassLfoDivision
+kind: pluginParam
+param: 101
+title: Low pass LFO division
+summary: How long one cycle of the low pass's LFO lasts, in note lengths.
+keywords: [low pass, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lowPassLfoShape
+kind: pluginParam
+param: 102
+title: Low pass LFO shape
+summary: The low pass LFO's wave: sine, triangle, rising saw or square.
+keywords: [low pass, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lowPassLfoX4
+kind: pluginParam
+param: 103
+title: Low pass LFO times 4
+summary: Makes the low pass's LFO four times slower.
+keywords: [low pass, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/lowPassLfoAmount
+kind: pluginParam
+param: 104
+title: Low pass LFO amount
+summary: How far the LFO moves the low pass's first control.
+keywords: [low pass, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/highPassOn
+kind: pluginParam
+param: 105
+title: High pass on
+summary: Turns the high pass on or off.
+keywords: [high pass, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/highPassFreq
+kind: pluginParam
+param: 106
+title: High pass frequency
+summary: The high-pass cutoff, about 32 Hz to 5.5 kHz.
+keywords: [high pass, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/highPassQ
+kind: pluginParam
+param: 107
+title: High pass q
+summary: How much the high-pass rings at its cutoff.
+keywords: [high pass, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/highPassLfoDivision
+kind: pluginParam
+param: 108
+title: High pass LFO division
+summary: How long one cycle of the high pass's LFO lasts, in note lengths.
+keywords: [high pass, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/highPassLfoShape
+kind: pluginParam
+param: 109
+title: High pass LFO shape
+summary: The high pass LFO's wave: sine, triangle, rising saw or square.
+keywords: [high pass, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/highPassLfoX4
+kind: pluginParam
+param: 110
+title: High pass LFO times 4
+summary: Makes the high pass's LFO four times slower.
+keywords: [high pass, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/highPassLfoAmount
+kind: pluginParam
+param: 111
+title: High pass LFO amount
+summary: How far the LFO moves the high pass's first control.
+keywords: [high pass, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/delayOn
+kind: pluginParam
+param: 112
+title: Delay on
+summary: Turns the delay on or off.
+keywords: [delay, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/delayFeedback
+kind: pluginParam
+param: 113
+title: Delay feedback
+summary: How loud the echoes are and how long they repeat.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+The echo time is the effect LFO's division (four times longer with Times 4), up to 2 seconds.
+
+--- topic
+id: plugin[gl.gms]/params/delayTone
+kind: pluginParam
+param: 114
+title: Delay tone
+summary: Darkens the repeats below the middle, thins them above it.
+keywords: [delay, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/delayEchoTime
+kind: pluginParam
+param: 115
+title: Delay echo time
+summary: Time between echoes, as a note length at the song's tempo (up to about 2 seconds).
+keywords: [delay, echo, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/delayLfoShape
+kind: pluginParam
+param: 116
+title: Delay LFO shape
+summary: The delay LFO's wave: sine, triangle, rising saw or square.
+keywords: [delay, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/delayLfoX4
+kind: pluginParam
+param: 117
+title: Delay LFO times 4
+summary: Makes the delay's LFO four times slower.
+keywords: [delay, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/delayLfoAmount
+kind: pluginParam
+param: 118
+title: Delay LFO amount
+summary: How far the LFO moves the delay's first control.
+keywords: [delay, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/reverbOn
+kind: pluginParam
+param: 119
+title: Reverb on
+summary: Turns the reverb on or off.
+keywords: [reverb, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/reverbDecay
+kind: pluginParam
+param: 120
+title: Reverb decay
+summary: How long and how loud the reverb is.
+keywords: [reverb, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/reverbDamp
+kind: pluginParam
+param: 121
+title: Reverb damping
+summary: How fast the reverb's highs die away.
+keywords: [reverb, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/reverbLfoDivision
+kind: pluginParam
+param: 122
+title: Reverb LFO division
+summary: How long one cycle of the reverb's LFO lasts, in note lengths.
+keywords: [reverb, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/reverbLfoShape
+kind: pluginParam
+param: 123
+title: Reverb LFO shape
+summary: The reverb LFO's wave: sine, triangle, rising saw or square.
+keywords: [reverb, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/reverbLfoX4
+kind: pluginParam
+param: 124
+title: Reverb LFO times 4
+summary: Makes the reverb's LFO four times slower.
+keywords: [reverb, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/reverbLfoAmount
+kind: pluginParam
+param: 125
+title: Reverb LFO amount
+summary: How far the LFO moves the reverb's first control.
+keywords: [reverb, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/panOn
+kind: pluginParam
+param: 126
+title: Panner on
+summary: Turns the panner on or off.
+keywords: [panner, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/panWidth
+kind: pluginParam
+param: 127
+title: Panner width
+summary: How far the panner swings left and right.
+keywords: [panner, width]
+tags: [plugins, instruments]
+status: draft
+---
+Its own LFO always moves it, even with the LFO amount at 0.
+
+--- topic
+id: plugin[gl.gms]/params/panSpread
+kind: pluginParam
+param: 128
+title: Panner spread
+summary: Adds a short delay on the far side as it pans.
+keywords: [panner, spread]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/panLfoDivision
+kind: pluginParam
+param: 129
+title: Panner LFO division
+summary: How long one cycle of the panner's LFO lasts, in note lengths.
+keywords: [panner, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/panLfoShape
+kind: pluginParam
+param: 130
+title: Panner LFO shape
+summary: The panner LFO's wave: sine, triangle, rising saw or square.
+keywords: [panner, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/panLfoX4
+kind: pluginParam
+param: 131
+title: Panner LFO times 4
+summary: Makes the panner's LFO four times slower.
+keywords: [panner, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/panLfoAmount
+kind: pluginParam
+param: 132
+title: Panner LFO amount
+summary: How far the LFO moves the panner's first control.
+keywords: [panner, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/gateOn
+kind: pluginParam
+param: 133
+title: Gate on
+summary: Turns the gate on or off.
+keywords: [gate, on, effect]
+tags: [plugins, instruments]
+status: draft
+---
+The effects run in a fixed order.
+
+--- topic
+id: plugin[gl.gms]/params/gateRelease
+kind: pluginParam
+param: 134
+title: Gate release
+summary: How long each gated burst lasts.
+keywords: [gate, release]
+tags: [plugins, instruments]
+status: draft
+---
+The gate opens again at the start of every cycle of the effect LFO.
+
+--- topic
+id: plugin[gl.gms]/params/gateFloor
+kind: pluginParam
+param: 135
+title: Gate floor
+summary: How much sound stays between bursts; at the top there is no gating.
+keywords: [gate, floor, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/gateLfoDivision
+kind: pluginParam
+param: 136
+title: Gate LFO division
+summary: How long one cycle of the gate's LFO lasts, in note lengths.
+keywords: [gate, lfo, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/gateLfoShape
+kind: pluginParam
+param: 137
+title: Gate LFO shape
+summary: The gate LFO's wave: sine, triangle, rising saw or square.
+keywords: [gate, lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/gateLfoX4
+kind: pluginParam
+param: 138
+title: Gate LFO times 4
+summary: Makes the gate's LFO four times slower.
+keywords: [gate, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.gms]/params/gateLfoAmount
+kind: pluginParam
+param: 139
+title: Gate LFO amount
+summary: How far the LFO moves the gate's first control.
+keywords: [gate, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---

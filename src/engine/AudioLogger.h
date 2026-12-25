@@ -7,6 +7,7 @@
 // from a snapshot of the write position and the ring keeps one extra second
 // of headroom, so frames being copied are not overwritten mid-copy.
 #pragma once
+#include <string>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +41,11 @@ class AudioLogger {
   int64_t copyLast(int64_t frames, std::vector<float>& L, std::vector<float>& R) const;
   // Peak level of the last `frames` frames (silence detection).
   float peakLast(int64_t frames) const;
+  // Writes the last `seconds` (at most available()) as a 32-bit WAV file in `dir`, named after
+  // `name` and its content. Returns the path ("" and `err` when it could not be written).
+  // K-321n (coordinator 12-18, choice C): a log leaves no Track Receipt trail. Armed inputs play no
+  // file; a Master log is a file of its own (its trail would need an always-on live pass).
+  std::string saveFile(double seconds, const std::string& dir, const std::string& name, std::string* err = nullptr) const;
 
  private:
   double sr_, seconds_;

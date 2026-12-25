@@ -13,6 +13,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "ClampSafe.h"
 
 namespace gl::place {
 
@@ -90,8 +91,8 @@ inline int monitorAt(float px, float py, const std::vector<Rect>& monitors) {
 inline Rect fitInside(Rect r, const Rect& m) {
   r.w = std::min(r.w, m.w);
   r.h = std::min(r.h, m.h);
-  r.x = std::clamp(r.x, m.x, m.right() - r.w);
-  r.y = std::clamp(r.y, m.y, m.bottom() - r.h);
+  r.x = gl::clampSafe(r.x, m.x, m.right() - r.w);
+  r.y = gl::clampSafe(r.y, m.y, m.bottom() - r.h);
   return r;
 }
 
@@ -110,8 +111,8 @@ inline Rect keepTitleOnMonitors(Rect r, const std::vector<Rect>& monitors) {
   if (monitors.empty() || titleReachable(r, monitors)) return r;
   const Rect& m = monitors[static_cast<size_t>(monitorFor(titleStrip(r), monitors))];
   const float needW = std::min(kGrabW, r.w);
-  r.x = std::clamp(r.x, m.x - r.w + needW, std::max(m.x - r.w + needW, m.right() - needW));
-  r.y = std::clamp(r.y, m.y, std::max(m.y, m.bottom() - kGrabH));
+  r.x = gl::clampSafe(r.x, m.x - r.w + needW, std::max(m.x - r.w + needW, m.right() - needW));
+  r.y = gl::clampSafe(r.y, m.y, std::max(m.y, m.bottom() - kGrabH));
   return r;
 }
 
@@ -233,7 +234,7 @@ inline MainWindowPlan planMainWindow(const SavedMain& s, const std::vector<Rect>
     p.restored = s.haveSize;
     return p;
   }
-  current = std::clamp(current, 0, static_cast<int>(work.size()) - 1);
+  current = gl::clampSafe(current, 0, static_cast<int>(work.size()) - 1);
   if (!s.haveSize) {
     const Rect& m = work[static_cast<size_t>(current)];
     p.w = std::min(defW, static_cast<int>(m.w) - 40);
@@ -248,8 +249,8 @@ inline MainWindowPlan planMainWindow(const SavedMain& s, const std::vector<Rect>
   const Rect& m = work[static_cast<size_t>(mi)];
   const float top = std::min(osTitle, std::max(0.0f, m.h - 1.0f));
   const Rect area{m.x, m.y + top, m.w, std::max(1.0f, m.h - top)};
-  const float w = std::clamp(static_cast<float>(s.w), std::min(static_cast<float>(minW), area.w), area.w);
-  const float h = std::clamp(static_cast<float>(s.h), std::min(static_cast<float>(minH), area.h), area.h);
+  const float w = gl::clampSafe(static_cast<float>(s.w), std::min(static_cast<float>(minW), area.w), area.w);
+  const float h = gl::clampSafe(static_cast<float>(s.h), std::min(static_cast<float>(minH), area.h), area.h);
   Rect r = s.have ? Rect{s.x, s.y, w, h} : Rect{area.x + (area.w - w) * 0.5f, area.y + (area.h - h) * 0.5f, w, h};
   r = fitInside(r, area);
   p.x = static_cast<int>(std::lround(r.x)), p.y = static_cast<int>(std::lround(r.y));
@@ -288,7 +289,7 @@ inline Rect popOutPlace(float w, float h, float y, const Rect& main, const std::
     const int mi = monitorAt(c.x + c.w * 0.5f, c.y, monitors);
     if (mi >= 0) {
       const Rect& m = monitors[static_cast<size_t>(mi)];
-      up.y = std::clamp(c.y, m.y + osTitle, std::max(m.y + osTitle, m.bottom() - h));
+      up.y = gl::clampSafe(c.y, m.y + osTitle, std::max(m.y + osTitle, m.bottom() - h));
       if (fits(up)) return up;
     }
   }

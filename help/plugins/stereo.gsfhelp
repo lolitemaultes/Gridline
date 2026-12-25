@@ -1,0 +1,236 @@
+--- topic
+id: plugin[gl.stereo]
+kind: window
+title: Stereo Width
+summary: Sets the stereo width, mid and side levels, Haas delay and channel matrix.
+keywords: [stereo, width, mid, side]
+tags: [plugins, effects]
+status: draft
+---
+It can invert or dephase a side, delay one side and make the lows mono. The Extended engine has mid and side level controls, and the Reference engine has its own volume and phase offset.
+
+--- topic
+id: plugin[gl.stereo]/params/width
+kind: pluginParam
+param: 0
+title: Width
+summary: How wide the stereo image is: 0 % is mono, 100 % as it was, 200 % twice as wide.
+keywords: [width, stereo, wide, narrow, mono]
+tags: [plugins, stereo]
+status: draft
+---
+Scales the side signal (left minus right). Separation also acts on it: the width that applies is Width × (1 −
+Separation), shown as the card's effective percentage. Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/midLevel
+kind: pluginParam
+param: 1
+title: Mid level
+summary: The level of what both sides share (the mid signal), from −24 to +12 dB.
+keywords: [mid, centre, level, mid side]
+tags: [plugins, stereo]
+status: draft
+---
+The mid signal is the average of left and right, taken after the channel matrix. Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/sideLevel
+kind: pluginParam
+param: 2
+title: Side level
+summary: The level of what differs between the sides (the side signal), from −24 to +12 dB.
+keywords: [side, level, mid side, width]
+tags: [plugins, stereo]
+status: draft
+---
+The side signal is half of left minus right; Width scales it too. Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/haasDelay
+kind: pluginParam
+param: 3
+title: Haas delay
+summary: Delays one side by up to 30 ms to widen the sound: positive delays right, negative left.
+keywords: [haas, delay, widen, precedence]
+tags: [plugins, stereo]
+status: draft
+---
+Delay position decides whether it acts before or after the channel matrix. Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/pan
+kind: pluginParam
+param: 4
+title: Pan
+summary: Balances the output left or right by turning the other side down.
+keywords: [pan, balance, left, right]
+tags: [plugins, stereo]
+status: draft
+---
+A balance, not a fold-in: at full left the right side is silent rather than moved across. Works in both engines.
+
+--- topic
+id: plugin[gl.stereo]/params/lToL
+kind: pluginParam
+param: 5
+title: Left to left
+summary: How much of the left input goes to the left output (100 % as it was).
+keywords: [matrix, left, routing, channel]
+tags: [plugins, stereo]
+status: draft
+---
+One of the four channel matrix amounts (−200 % to 200 %; a negative amount flips the polarity). The "Swap sides"
+preset sets both straight amounts to 0 and both cross amounts to 100 %. Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/rToR
+kind: pluginParam
+param: 6
+title: Right to right
+summary: How much of the right input goes to the right output (100 % as it was).
+keywords: [matrix, right, routing, channel]
+tags: [plugins, stereo]
+status: draft
+---
+One of the four channel matrix amounts (−200 % to 200 %). Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/rToL
+kind: pluginParam
+param: 7
+title: Right to left
+summary: How much of the right input goes to the left output (0 % by default).
+keywords: [matrix, cross, routing, channel]
+tags: [plugins, stereo]
+status: draft
+---
+One of the four channel matrix amounts (−200 % to 200 %). Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/lToR
+kind: pluginParam
+param: 8
+title: Left to right
+summary: How much of the left input goes to the right output (0 % by default).
+keywords: [matrix, cross, routing, channel]
+tags: [plugins, stereo]
+status: draft
+---
+One of the four channel matrix amounts (−200 % to 200 %). Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/invert
+kind: pluginParam
+param: 9
+title: Invert
+summary: Flips the polarity of the left side, the right side or both.
+keywords: [invert, polarity, phase, flip]
+tags: [plugins, stereo]
+status: draft
+---
+Acts right after the channel matrix, before mid and side are split. Works in both engines.
+
+--- topic
+id: plugin[gl.stereo]/params/dephase
+kind: pluginParam
+param: 10
+title: Dephase
+summary: Shifts the phase of one side with all-pass filters: negative the left, positive the right.
+keywords: [dephase, phase, all pass, widen]
+tags: [plugins, stereo]
+status: draft
+---
+Two all-pass stages whose frequency moves from 20 Hz to 20 kHz as the amount grows; the level of each frequency
+stays the same. It shares Delay position with the Haas delay. Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/delayPosition
+kind: pluginParam
+param: 11
+title: Delay position
+summary: Whether the delay and dephase act before or after the channel matrix.
+keywords: [delay, position, before, after, matrix]
+tags: [plugins, stereo]
+status: draft
+---
+In the Extended engine it places the Haas delay and the dephase; in the Reference engine, the phase offset delay.
+
+--- topic
+id: plugin[gl.stereo]/params/monoBelow
+kind: pluginParam
+param: 12
+title: Mono below
+summary: Makes everything below this frequency mono; at its lowest (10 Hz) it is off.
+keywords: [mono, bass, low end, crossover]
+tags: [plugins, stereo]
+status: draft
+---
+A steep high-pass (24 dB per octave) on the side signal removes the stereo part of the low end and leaves the
+mid untouched. Extended M/S engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/volume
+kind: pluginParam
+param: 13
+title: Volume
+summary: The output level of the Extended engine, from −24 to +6 dB.
+keywords: [volume, output, level, gain]
+tags: [plugins, stereo]
+status: draft
+---
+The Reference engine has a volume of its own (Volume, reference).
+
+--- topic
+id: plugin[gl.stereo]/params/separation
+kind: pluginParam
+param: 14
+title: Separation
+summary: Pulls the sides apart or merges them: negative is wider, positive narrower, +100 % mono.
+keywords: [separation, width, merge, mono]
+tags: [plugins, stereo]
+status: draft
+---
+Works in both engines. In the Extended engine it multiplies Width (the width that applies is Width × (1 −
+Separation)); in the Reference engine it mixes each side into the other.
+
+--- topic
+id: plugin[gl.stereo]/params/volume[#param:15]
+kind: pluginParam
+param: 15
+title: Volume (reference)
+summary: The output level of the Reference engine: 0 % is silent, 100 % as it was.
+keywords: [volume, output, level, reference]
+tags: [plugins, stereo]
+status: draft
+---
+Its curve is steeper towards the top: 125 % is a little under twice as loud. Reference engine only; the Extended
+engine uses Volume.
+
+--- topic
+id: plugin[gl.stereo]/params/phaseOffset
+kind: pluginParam
+param: 16
+title: Phase offset
+summary: Delays one side by up to 500 ms: negative delays the left, positive the right.
+keywords: [phase, offset, delay, widen]
+tags: [plugins, stereo]
+status: draft
+---
+Small amounts give a few milliseconds (the "Haas widen" preset is about 3.5 ms); the delay grows quickly towards
+the ends. Delay position puts it before or after the matrix. Reference engine only.
+
+--- topic
+id: plugin[gl.stereo]/params/referenceEngine
+kind: pluginParam
+param: 17
+title: Reference engine
+summary: Chooses the engine: Reference (on) or Extended M/S (off).
+keywords: [engine, reference, extended, mode]
+tags: [plugins, stereo]
+status: draft
+---
+The Reference engine is a simple separation matrix with pan, invert, a phase offset delay and a volume. The
+Extended M/S engine adds the channel matrix, mid and side levels, width, a Haas delay, dephase and mono below a
+frequency. Controls of the engine not in use are dimmed but can still be set. New instances start on Reference;
+projects from before it existed load on Extended.

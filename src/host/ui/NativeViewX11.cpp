@@ -522,13 +522,66 @@ void setContainerFrame(const Window& w, void* container, const layout::Rect& r) 
 }
 
 // 0.7.8: docked interfaces. A child window clips its children to itself: the container sits in a
-// clipping window of its own, moved and sized to the part shown. X cannot cut holes here without
-// the shape extension, so layout::dockedShow hides an interface with something in front of it.
+// clipping window of its own, moved and sized to the part shown. K-667: with the shape extension,
+// what Gridline draws in front is cut out of that window (never out of the plugin's own); clicks
+// there reach Gridline, for a window's input ends where its bounding shape does. Without it,
+// layout::dockedShow hides an interface with something in front of it.
 namespace {
 struct DockedX {
   XWin clip = 0;
   bool mapped = true;
+  layout::Rect visible;             // the part shown and the holes the shape was last made for
+  std::vector<layout::Rect> holes;  // (empty: no shape)
 };
+struct XRect {  // XRectangle
+  short x, y;
+  unsigned short w, h;
+};
+struct Shape {
+  int (*query)(void*, int*, int*) = nullptr;
+  void (*rects)(void*, XWin, int, int, int, XRect*, int, int, int) = nullptr;
+  void (*mask)(void*, XWin, int, int, int, XWin, int) = nullptr;
+  bool ok = false;  // the library and the X server have it
+};
+Shape& shape() {
+  static Shape s;
+  return s;
+}
+void findShape(void* display) {
+  static bool asked = false;
+  if (asked || std::getenv("GRIDLINE_NO_XSHAPE")) return;  // (the switch is for tests)
+  asked = true;
+  void* h = dlopen("libXext.so.6", RTLD_LAZY);
+  if (!h) return;
+  Shape& s = shape();
+  s.query = reinterpret_cast<decltype(s.query)>(dlsym(h, "XShapeQueryExtension"));
+  s.rects = reinterpret_cast<decltype(s.rects)>(dlsym(h, "XShapeCombineRectangles"));
+  s.mask = reinterpret_cast<decltype(s.mask)>(dlsym(h, "XShapeCombineMask"));
+  int event = 0, error = 0;
+  s.ok = s.query && s.rects && s.mask && s.query(display, &event, &error);
+}
+// What is left of `v` without the holes, from its own corner: each hole splits what it touches into up to four.
+std::vector<XRect> without(const layout::Rect& v, const std::vector<layout::Rect>& holes) {
+  std::vector<layout::Rect> left{v};
+  for (const layout::Rect& h : holes) {
+    std::vector<layout::Rect> next;
+    for (const layout::Rect& k : left) {
+      const layout::Rect o = layout::intersect(k, h);
+      if (o.empty()) {
+        next.push_back(k);
+        continue;
+      }
+      for (const layout::Rect& part : {layout::Rect{k.x, k.y, k.w, o.y - k.y}, layout::Rect{k.x, o.bottom(), k.w, k.bottom() - o.bottom()},
+                                       layout::Rect{k.x, o.y, o.x - k.x, o.h}, layout::Rect{o.right(), o.y, k.right() - o.right(), o.h}})
+        if (!part.empty()) next.push_back(part);
+    }
+    left.swap(next);
+  }
+  std::vector<XRect> out;
+  for (const layout::Rect& k : left)
+    out.push_back({static_cast<short>(k.x - v.x), static_cast<short>(k.y - v.y), static_cast<unsigned short>(k.w), static_cast<unsigned short>(k.h)});
+  return out;
+}
 std::map<void*, DockedX>& dockedX() {
   static std::map<void*, DockedX> m;
   return m;
@@ -546,15 +599,16 @@ void* createDockedContainer(const Window& w, const layout::Rect& full) {
     x.flush(w.display);
     return nullptr;
   }
+  findShape(w.display);
   x.mapWindow(w.display, c);
   x.mapWindow(w.display, clip);
   x.flush(w.display);
-  dockedX()[ptr(c)] = DockedX{clip, true};
+  dockedX()[ptr(c)].clip = clip;
   watchKeys(ptr(c));
   return ptr(c);
 }
 
-void setDockedFrame(const Window& w, void* container, const layout::Rect& full, const layout::Rect& visible, const std::vector<layout::Rect>&) {
+void setDockedFrame(const Window& w, void* container, const layout::Rect& full, const layout::Rect& visible, const std::vector<layout::Rect>& holes) {
   const Xlib& x = xlib();
   auto it = dockedX().find(container);
   if (it == dockedX().end() || !x.ok || !x.unmapWindow || !w.display) return;
@@ -565,6 +619,16 @@ void setDockedFrame(const Window& w, void* container, const layout::Rect& full, 
   } else {
     x.moveResizeWindow(w.display, d.clip, visible.x, visible.y, dim(visible.w), dim(visible.h));
     x.moveResizeWindow(w.display, win(container), full.x - visible.x, full.y - visible.y, dim(full.w), dim(full.h));
+    if (!shape().ok || (holes == d.holes && (holes.empty() || visible == d.visible))) {
+      // as it is
+    } else if (!holes.empty()) {
+      // One request: set whole and cut after would show the plugin over the cover for a moment.
+      std::vector<XRect> left = without(visible, holes);
+      shape().rects(w.display, d.clip, 0 /* bounding */, 0, 0, left.data(), static_cast<int>(left.size()), 0 /* set; none left: nothing shows */, 0);
+    } else {
+      shape().mask(w.display, d.clip, 0, 0, 0, 0 /* none: whole again */, 0);
+    }
+    if (shape().ok) d.visible = visible, d.holes = holes;
     if (!d.mapped) x.mapWindow(w.display, d.clip);
     d.mapped = true;
   }
@@ -584,9 +648,15 @@ void destroyDockedContainer(const Window& w, void* container) {
   x.flush(w.display);
 }
 
-bool dockedHolesCut() { return false; }
+bool dockedHolesCut() { return shape().ok; }
 bool takeDockedPress(void*) { return false; }
-void releaseKeyFocus(void*) {}
+bool keepThreadDpiAwareness() { return false; }  // Windows only
+namespace {
+void* gDevKeyOwner = nullptr;  // tests (GRIDLINE_DEV_KEY_OWNER): the container whose interface "has the keyboard", as macOS would say
+}
+void releaseKeyFocus(void* container) {
+  if (container == gDevKeyOwner) gDevKeyOwner = nullptr;
+}
 
 void containerMoved(const Window& w, void* container) {
   const Xlib& x = xlib();
@@ -816,10 +886,14 @@ bool popKey(void* container, KeyEvent& e) {
 }
 // X cannot tell which window of the interface has a text field: the
 // interface keeps every key, Gridline takes only its global shortcuts.
-KeyFocus keyFocus(void*) { return KeyFocus::Host; }
+KeyFocus keyFocus(void* container) { return container && container == gDevKeyOwner ? KeyFocus::PluginText : KeyFocus::Host; }
+bool keyboardElsewhere() { return false; }
 void saveKeyFocus(void*) {}
 void restoreKeyFocus(void*) {}
-void* devTestKeyView(void*, int) { return nullptr; }
+void* devTestKeyView(void* container, int kind) {
+  if (kind != 2 || !std::getenv("GRIDLINE_DEV_KEY_OWNER")) return nullptr;
+  return gDevKeyOwner = container;
+}
 bool devSendKey(void*, uint16_t, bool, uint32_t, const char*) { return false; }
 DrawStats takeDrawStats() { return {}; }
 void devDrag(const Window&, void*, int, int, double) {}

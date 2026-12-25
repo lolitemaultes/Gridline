@@ -1,5 +1,6 @@
 // Gridline — K-85: warp markers in the playlist. See PlaylistWarp.h.
 #include "PlaylistWarp.h"
+#include "ClipLockUi.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -132,20 +133,23 @@ void clipMenu(App& a, ObjectId clip, const TempoMap& tm, Tick grid) {
   const Clip* c = a.doc.song().clip(clip);
   if (!c || c->kind != ClipKind::Audio) return;
   if (!ImGui::BeginMenu(i18n::tr("Warp markers"))) return;
+  const double strength = std::clamp(a.settings.getNumber("playlist.quantizeStrength"), 0.0, 1.0);
+  {
+  const cliplockui::Rows lock(a, clip);  // K-581
   if (ImGui::MenuItem(i18n::tr("Add at transients"))) {
     Clip after = *c;
     const int n = warpMarkersAtTransients(a.doc.song(), after, tm);
     if (n > 0) a.doc.editClip(clip, "warp markers at transients", [&after](Clip& k) { k.warp = after.warp; });
-    a.setHint(n > 0 ? std::to_string(n) + " " + i18n::tr("warp markers added") : std::string(i18n::tr("No transients found")));
+    a.setHint(n > 0 ? i18n::plural(n, "%d warp marker added", "%d warp markers added") : std::string(i18n::tr("No transients found")));
   }
-  const double strength = std::clamp(a.settings.getNumber("playlist.quantizeStrength"), 0.0, 1.0);
   char q[96];
   std::snprintf(q, sizeof q, "%s (%.0f%%)", i18n::tr("Quantize to the grid"), strength * 100.0);
   if (ImGui::MenuItem(q, nullptr, false, grid > 0)) {
     Clip after = *c;
     const int n = quantizeAudioClip(a.doc.song(), after, tm, grid, strength);
     if (!(after.warp == c->warp)) a.doc.editClip(clip, "quantize audio", [&after](Clip& k) { k.warp = after.warp; });
-    a.setHint(std::to_string(n) + " " + i18n::tr("warp markers quantized"));
+    a.setHint(i18n::plural(n, "%d warp marker quantized", "%d warp markers quantized"));
+  }
   }
   if (ImGui::BeginMenu(i18n::tr("Quantize strength"))) {
     for (int pct : {100, 75, 50, 25})
@@ -157,7 +161,7 @@ void clipMenu(App& a, ObjectId clip, const TempoMap& tm, Tick grid) {
   {
     char sw[128];
     std::snprintf(sw, sizeof sw, "%s (%.0f%%)", i18n::tr("Swing to the song's groove"), strength * 100.0);
-    if (ImGui::MenuItem(sw)) grooveui::swingClip(a, clip, tm, strength);
+    if (ImGui::MenuItem(sw, nullptr, false, !cliplock::locked(a.doc.song(), clip))) grooveui::swingClip(a, clip, tm, strength);
     ui::Hint("Warp markers on the transients, moved onto the song's swung grid (its swing preset or groove)");
     if (ImGui::MenuItem(i18n::tr("Take its groove as the song's swing"))) {
       if (grooveui::fromClip(a, clip, tm)) a.showGroove = true;
@@ -167,6 +171,7 @@ void clipMenu(App& a, ObjectId clip, const TempoMap& tm, Tick grid) {
   bool snap = a.settings.getBool("playlist.warpSnapTransients");
   if (ImGui::MenuItem(i18n::tr("New markers snap to transients"), nullptr, &snap)) a.settings.set("playlist.warpSnapTransients", snap);
   ImGui::Separator();
+  const cliplockui::Rows lock(a, clip);  // K-581
   if (ImGui::MenuItem(i18n::tr("Clear warp markers"), nullptr, false, !c->warp.empty()))
     a.doc.editClip(clip, "clear warp markers", [](Clip& k) { k.warp.clear(); });
   ImGui::EndMenu();

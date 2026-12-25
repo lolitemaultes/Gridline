@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include "../../core/Automation.h"
+#include "../../core/ClipLock.h"
 #include "../../core/ClipRate.h"
 #include "../../core/PluginInfo.h"
 #include "../../core/PluginParams.h"
@@ -11,6 +12,7 @@
 #include "../ClipSource.h"
 #include "../Sample.h"
 #include "StemModels.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::stems {
 
@@ -54,7 +56,7 @@ std::vector<int> stemTracks(Song& s, int track, int n) {
     for (int k = 0; k < n; ++k) dest.push_back(at + k);
   } else {
     for (int t = track + 1; t < int(s.tracks.size()) && int(dest.size()) < n; ++t) {
-      bool used = false;
+      bool used = cliplock::locked(s, t);  // K-581
       for (const auto& c : s.playlist) used = used || c.track == t;
       if (!used) dest.push_back(t);
     }
@@ -228,8 +230,8 @@ bool clipStemPart(const Song& s, ObjectId id, Tick t0, Tick t1, StemPart& out) {
   for (const AudibleSpan& sp : clipAudibleSpans(s, *c, tm)) {
     const double u0 = std::max(double(a), sp.t0), u1 = std::min(double(b), sp.t1);
     if (!(u1 > u0)) continue;
-    const double a0 = u0 <= sp.t0 ? sp.s0 : std::clamp(clipSourceAt(s, sp.pass, tm, u0), sp.s0, sp.s1);
-    const double a1 = u1 >= sp.t1 ? sp.s1 : std::clamp(clipSourceAt(s, sp.pass, tm, u1), sp.s0, sp.s1);
+    const double a0 = u0 <= sp.t0 ? sp.s0 : gl::clampSafe(clipSourceAt(s, sp.pass, tm, u0), sp.s0, sp.s1);
+    const double a1 = u1 >= sp.t1 ? sp.s1 : gl::clampSafe(clipSourceAt(s, sp.pass, tm, u1), sp.s0, sp.s1);
     s0 = any ? std::min(s0, std::min(a0, a1)) : std::min(a0, a1);
     s1 = any ? std::max(s1, std::max(a0, a1)) : std::max(a0, a1);
     any = true;
@@ -253,8 +255,8 @@ bool clipStemPart(const Song& s, ObjectId id, Tick t0, Tick t1, StemPart& out) {
   out.reversed = rev;
   out.wholeClip = a <= cs && b >= ce;
   // whole frames outwards, and the frame after the last one, which playback interpolates towards
-  out.heardFrom = std::clamp<int64_t>(int64_t(std::floor(std::min(f0, f1) + 1e-6)), 0, n);
-  out.heardTo = std::clamp<int64_t>(int64_t(std::ceil(std::max(f0, f1) - 1e-6)) + 1, 0, n);
+  out.heardFrom = gl::clampSafe<int64_t>(int64_t(std::floor(std::min(f0, f1) + 1e-6)), 0, n);
+  out.heardTo = gl::clampSafe<int64_t>(int64_t(std::ceil(std::max(f0, f1) - 1e-6)) + 1, 0, n);
   out.handle = stemHandleFrames(s, *ch, *c, rate);
   out.from = std::max<int64_t>(0, out.heardFrom - out.handle);
   out.to = std::min<int64_t>(n, out.heardTo + out.handle);

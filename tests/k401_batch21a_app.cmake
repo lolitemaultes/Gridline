@@ -1,6 +1,6 @@
 # Gridline - the redrawn drum and string model editors (Drum Model, Kick Sculptor, Membrane Kit, Membrane Pad, Sweep Kick,
 # Pluck Model, Twin String, Step Bass) in the real app
-# (hidden, isolated config and HOME, SDL's dummy audio), in each layout (Studio, Clips, Smooth, Tracker):
+# (hidden, isolated config and HOME, SDL's dummy audio), in Studio and the Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it (Kick Sculptor has no switch: "-");
@@ -74,7 +74,7 @@ set(editors
   "gl.membranekit Membrane 2 705"
   "gl.twinstring Twin 114 0"
   "gl.stepbass Step 27 2")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)

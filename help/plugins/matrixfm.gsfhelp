@@ -1,0 +1,3386 @@
+--- topic
+id: plugin[gl.matrixfm]
+kind: window
+title: Lattice
+summary: An FM synth of six operators and three filters, wired through a routing matrix.
+keywords: [fm, synth, operators, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+A 9 by 9 matrix sets how operators modulate and ring-modulate each other and feed the filters, the pan, the effects and the output. Every operator, every filter and the main output has articulators made of an envelope and an LFO, and a built-in chain adds EQ, chorus, delays and reverb. Legacy and Reference engines are offered; imported sounds use Reference.
+
+--- topic
+id: plugin[gl.matrixfm]/params/engine
+kind: pluginParam
+param: 1149
+title: Engine
+summary: Legacy is Gridline's own sound engine; Reference models imported sounds more closely.
+keywords: [engine, legacy, reference]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/modX
+kind: pluginParam
+param: 18
+title: Mod X
+summary: A free control that the Mod X mapping curves turn into movement.
+keywords: [mod x, mapping, xy]
+tags: [plugins, instruments]
+status: draft
+---
+A note's own X value wins when it is not centred.
+
+--- topic
+id: plugin[gl.matrixfm]/params/modY
+kind: pluginParam
+param: 19
+title: Mod Y
+summary: A free control that the Mod Y mapping curves turn into movement.
+keywords: [mod y, mapping, xy]
+tags: [plugins, instruments]
+status: draft
+---
+A note's own Y value wins when it is not centred.
+
+--- topic
+id: plugin[gl.matrixfm]/params/masterVolume
+kind: pluginParam
+param: 0
+title: Master volume
+summary: The instrument's output level.
+keywords: [volume, master, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/masterPitch
+kind: pluginParam
+param: 2
+title: Master pitch
+summary: Shifts every operator by up to 24 semitones up or down.
+keywords: [pitch, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/masterLfoLevel
+kind: pluginParam
+param: 1
+title: Master LFO level
+summary: Scales every articulator LFO at once; negative turns them upside down.
+keywords: [lfo, master, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/smoothModulation
+kind: pluginParam
+param: 29
+title: Smooth modulation
+summary: Smooths sudden jumps in Mod X and Mod Y.
+keywords: [smooth, mod x, mod y]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/volumeAttackScale
+kind: pluginParam
+param: 3
+title: Volume envelope attack
+summary: Stretches or shortens the attack of every volume articulator.
+keywords: [attack, envelope, volume]
+tags: [plugins, instruments]
+status: draft
+---
+It acts on the operators', filters' and main volume articulators. At the middle the envelopes play as drawn; the ends make them up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/volumeDecayScale
+kind: pluginParam
+param: 4
+title: Volume envelope decay
+summary: Stretches or shortens the decay of every volume articulator.
+keywords: [decay, envelope, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/volumeSustainOffset
+kind: pluginParam
+param: 5
+title: Volume envelope sustain
+summary: Raises or lowers the sustain level of every volume articulator.
+keywords: [sustain, envelope, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/volumeReleaseScale
+kind: pluginParam
+param: 6
+title: Volume envelope release
+summary: Stretches or shortens the release of every volume articulator.
+keywords: [release, envelope, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filterAttackScale
+kind: pluginParam
+param: 7
+title: Filter envelope attack
+summary: Stretches or shortens the attack of every filter's cutoff articulator.
+keywords: [attack, envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelopes play as drawn; the ends make them up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filterDecayScale
+kind: pluginParam
+param: 8
+title: Filter envelope decay
+summary: Stretches or shortens the decay of every filter's cutoff articulator.
+keywords: [decay, envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filterSustainOffset
+kind: pluginParam
+param: 9
+title: Filter envelope sustain
+summary: Raises or lowers the sustain level of every filter's cutoff articulator.
+keywords: [sustain, envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filterReleaseScale
+kind: pluginParam
+param: 10
+title: Filter envelope release
+summary: Stretches or shortens the release of every filter's cutoff articulator.
+keywords: [release, envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/unisonVoices
+kind: pluginParam
+param: 11
+title: Unison voices
+summary: How many stacked copies each note plays, 1 to 9.
+keywords: [unison, voices, thick]
+tags: [plugins, instruments]
+status: draft
+---
+Spread, detune, phase and envelope variation spread the copies apart.
+
+--- topic
+id: plugin[gl.matrixfm]/params/unisonSpread
+kind: pluginParam
+param: 12
+title: Unison spread
+summary: How far the unison copies spread left and right.
+keywords: [unison, spread, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/unisonVolume
+kind: pluginParam
+param: 13
+title: Unison volume
+summary: How loud the outer unison copies are next to the centre ones.
+keywords: [unison, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/unisonDetune
+kind: pluginParam
+param: 14
+title: Unison detune
+summary: How far the unison copies are detuned from each other.
+keywords: [unison, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/unisonSubLevel
+kind: pluginParam
+param: 15
+title: Unison sub level
+summary: Drops the last unison copy an octave and sets its level.
+keywords: [unison, sub, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/unisonPhase
+kind: pluginParam
+param: 16
+title: Unison phase
+summary: Starts each unison copy at a different point in its wave.
+keywords: [unison, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/unisonEnvelopeVariation
+kind: pluginParam
+param: 17
+title: Unison envelope variation
+summary: Gives each unison copy slightly longer or shorter envelopes.
+keywords: [unison, envelope, variation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/polyphony
+kind: pluginParam
+param: 22
+title: Polyphony
+summary: How many notes can sound at once, 1 to 32; 1 plays one note at a time.
+keywords: [polyphony, voices, mono]
+tags: [plugins, instruments]
+status: draft
+---
+Above the limit the oldest note is released.
+
+--- topic
+id: plugin[gl.matrixfm]/params/portamento
+kind: pluginParam
+param: 20
+title: Portamento
+summary: Slides the pitch from one note to the next.
+keywords: [portamento, glide]
+tags: [plugins, instruments]
+status: draft
+---
+It only glides with polyphony at 1. This describes the Legacy engine.
+
+--- topic
+id: plugin[gl.matrixfm]/params/portamentoTime
+kind: pluginParam
+param: 21
+title: Portamento time
+summary: How long a glide takes, from 1 millisecond to 2 seconds.
+keywords: [portamento, glide, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/oneVoicePerKey
+kind: pluginParam
+param: 23
+title: One voice per key
+summary: Stops a note that is still sounding when the same key plays again.
+keywords: [voice, key, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op1PitchArticulatorIsGlobal
+kind: pluginParam
+param: 24
+title: Operator 1 pitch moves all
+summary: Lets operator 1's pitch articulator bend every operator.
+keywords: [pitch, global, operator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/softenLowVelocities
+kind: pluginParam
+param: 25
+title: Soften low velocities
+summary: Gives softer notes a short fade-in.
+keywords: [velocity, soften, attack]
+tags: [plugins, instruments]
+status: draft
+---
+The softer the note and the higher this is, the longer the fade, up to about 60 ms.
+
+--- topic
+id: plugin[gl.matrixfm]/params/removeDcOffset
+kind: pluginParam
+param: 26
+title: Remove DC offset
+summary: Removes any offset from the final output.
+keywords: [dc, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/attenuateRinging
+kind: pluginParam
+param: 27
+title: Attenuate ringing
+summary: Tapers the highest harmonics of every wave to reduce ringing.
+keywords: [ringing, harmonics]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/randomness
+kind: pluginParam
+param: 28
+title: Randomness
+summary: Gives each note a random value for the Random mapping curves.
+keywords: [random, mapping]
+tags: [plugins, instruments]
+status: draft
+---
+Off, every note gets the middle value. This describes the Legacy engine.
+
+--- topic
+id: plugin[gl.matrixfm]/params/eqTarget
+kind: pluginParam
+param: 30
+title: EQ target
+summary: Where the three-band EQ works: the whole output, the dry output, the effects, or off.
+keywords: [eq, target, routing]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/eq{n}Type
+kind: pluginParam
+param: 31
+title: EQ band {n} type
+summary: Whether EQ band {n} is a low shelf, a peak or a high shelf.
+keywords: [eq, shelf, peak]
+tags: [plugins, instruments]
+status: draft
+---
+The bands start as low shelf, peak and high shelf.
+
+--- topic
+id: plugin[gl.matrixfm]/params/eq{n}Frequency
+kind: pluginParam
+param: 32
+title: EQ band {n} frequency
+summary: The frequency EQ band {n} works around, 20 Hz to 20 kHz.
+keywords: [eq, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/eq{n}Bandwidth
+kind: pluginParam
+param: 33
+title: EQ band {n} bandwidth
+summary: How wide EQ band {n} is, 0.1 to 4 octaves.
+keywords: [eq, bandwidth, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/eq{n}Gain
+kind: pluginParam
+param: 34
+title: EQ band {n} gain
+summary: Boosts or cuts EQ band {n} by up to 18 dB.
+keywords: [eq, gain, boost, cut]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 dB the band does nothing.
+
+--- topic
+id: plugin[gl.matrixfm]/params/effectsPan
+kind: pluginParam
+param: 43
+title: Effects pan
+summary: Balances the effects return left or right.
+keywords: [effects, pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/chorusVoices
+kind: pluginParam
+param: 44
+title: Chorus voices
+summary: How many chorus voices play, 1 to 9; at 0 the chorus is off.
+keywords: [chorus, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/chorusDepth
+kind: pluginParam
+param: 45
+title: Chorus depth
+summary: How far the chorus voices sway.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/chorusSpeed
+kind: pluginParam
+param: 46
+title: Chorus speed
+summary: How fast the chorus voices sway.
+keywords: [chorus, speed, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/chorusDelay
+kind: pluginParam
+param: 47
+title: Chorus delay
+summary: How far behind the dry sound the chorus voices sit.
+keywords: [chorus, delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/chorusSpread
+kind: pluginParam
+param: 48
+title: Chorus spread
+summary: How differently the left and right sides sway.
+keywords: [chorus, spread, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/chorusCross
+kind: pluginParam
+param: 49
+title: Chorus cross
+summary: Mixes the chorus's left and right sides into each other.
+keywords: [chorus, cross, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/chorusVolume
+kind: pluginParam
+param: 50
+title: Chorus volume
+summary: How loud the chorus is; negative turns it upside down.
+keywords: [chorus, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/delaysInSeries
+kind: pluginParam
+param: 51
+title: Delays in series
+summary: Runs the three delays one after another instead of side by side.
+keywords: [delay, series, parallel]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/delay{n}On
+kind: pluginParam
+param: 52
+title: Delay {n} on
+summary: Turns delay {n} on or off.
+keywords: [delay, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/delay{n}FeedbackMode
+kind: pluginParam
+param: 53
+title: Delay {n} feedback mode
+summary: How delay {n}'s repeats come back: normal, inverted or ping-pong.
+keywords: [delay, feedback, ping-pong]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/delay{n}Feedback
+kind: pluginParam
+param: 54
+title: Delay {n} feedback
+summary: How much of delay {n} repeats, getting darker each time.
+keywords: [delay, feedback, repeats]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/delay{n}Time
+kind: pluginParam
+param: 55
+title: Delay {n} time
+summary: How long delay {n} waits, in beats.
+keywords: [delay, time, beats]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync off, a beat counts as half a second.
+
+--- topic
+id: plugin[gl.matrixfm]/params/delay{n}StereoOffset
+kind: pluginParam
+param: 56
+title: Delay {n} stereo offset
+summary: Makes delay {n}'s right side longer or shorter than its left.
+keywords: [delay, stereo, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/delay{n}Volume
+kind: pluginParam
+param: 57
+title: Delay {n} volume
+summary: How loud delay {n} is; negative turns it upside down.
+keywords: [delay, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/delay{n}TempoSync
+kind: pluginParam
+param: 58
+title: Delay {n} tempo sync
+summary: Times delay {n} to the project tempo.
+keywords: [delay, tempo, sync]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverb
+kind: pluginParam
+param: 73
+title: Reverb
+summary: Turns the reverb on or off.
+keywords: [reverb, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbWet
+kind: pluginParam
+param: 74
+title: Reverb wet
+summary: How loud the reverb is; negative turns it upside down.
+keywords: [reverb, wet, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbDecay
+kind: pluginParam
+param: 76
+title: Reverb decay
+summary: How long the reverb takes to die away, 0.1 to 20 seconds.
+keywords: [reverb, decay, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbRoomSize
+kind: pluginParam
+param: 78
+title: Reverb room size
+summary: How large the reverb's space sounds.
+keywords: [reverb, room, size]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbDiffusion
+kind: pluginParam
+param: 77
+title: Reverb diffusion
+summary: How smeared the reverb's echoes are.
+keywords: [reverb, diffusion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbPredelay
+kind: pluginParam
+param: 79
+title: Reverb predelay
+summary: How long the reverb waits before it starts, up to half a second.
+keywords: [reverb, predelay]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo predelay on it counts in beats.
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbHighDamping
+kind: pluginParam
+param: 75
+title: Reverb high damping
+summary: How fast the reverb's highs die away.
+keywords: [reverb, damping, highs]
+tags: [plugins, instruments]
+status: draft
+---
+The colour setting shifts it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbHighCut
+kind: pluginParam
+param: 80
+title: Reverb high cut
+summary: Removes highs from the reverb above this frequency.
+keywords: [reverb, high cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbLowCut
+kind: pluginParam
+param: 81
+title: Reverb low cut
+summary: Removes lows from the reverb below this frequency.
+keywords: [reverb, low cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbColour
+kind: pluginParam
+param: 82
+title: Reverb colour
+summary: How bright the reverb sounds, from brighter to warmer.
+keywords: [reverb, colour, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/reverbTempoPredelay
+kind: pluginParam
+param: 83
+title: Reverb tempo predelay
+summary: Counts the reverb's predelay in beats instead of seconds.
+keywords: [reverb, predelay, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixFmOp{n}ToOp{m}
+kind: pluginParam
+param: 108
+title: Matrix: operator {n} modulates operator {m}
+summary: How much operator {n} frequency-modulates operator {m}.
+keywords: [fm, matrix, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Negative values modulate with the wave inverted. An operator modulating itself gives feedback. Operator {n}'s volume and the target's modulation articulator scale it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixRmOp{n}ToOp{m}
+kind: pluginParam
+param: 189
+title: Matrix: operator {n} ring-modulates operator {m}
+summary: How much operator {n} ring-modulates operator {m}.
+keywords: [ring modulation, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+This is the matrix's Ring page. The more a row adds up to, the more operator {m} turns from its own sound into its product with the sources.
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixOp{n}ToFilter{m}
+kind: pluginParam
+param: 162
+title: Matrix: operator {n} to filter {m}
+summary: How much of operator {n} feeds filter {m}.
+keywords: [matrix, filter, routing]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixOp{n}Pan
+kind: pluginParam
+param: 114
+title: Matrix: operator {n} pan
+summary: Moves operator {n} left or right.
+keywords: [matrix, pan]
+tags: [plugins, instruments]
+status: draft
+---
+It is added to the pan articulator and the unison spread.
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixOp{n}Effects
+kind: pluginParam
+param: 115
+title: Matrix: operator {n} to effects
+summary: How much of operator {n} goes to the effects.
+keywords: [matrix, effects, send]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixOp{n}Output
+kind: pluginParam
+param: 116
+title: Matrix: operator {n} to output
+summary: How much of operator {n} goes straight to the output.
+keywords: [matrix, output]
+tags: [plugins, instruments]
+status: draft
+---
+A unit that reaches neither the output nor the effects, directly or through others, is not played at all. Operator 1 starts at 100%.
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixFilter{n}Pan
+kind: pluginParam
+param: 168
+title: Matrix: filter {n} pan
+summary: Moves filter {n} left or right.
+keywords: [matrix, pan]
+tags: [plugins, instruments]
+status: draft
+---
+It is added to the pan articulator and the unison spread.
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixFilter{n}Effects
+kind: pluginParam
+param: 169
+title: Matrix: filter {n} to effects
+summary: How much of filter {n} goes to the effects.
+keywords: [matrix, effects, send]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/matrixFilter{n}Output
+kind: pluginParam
+param: 170
+title: Matrix: filter {n} to output
+summary: How much of filter {n} goes straight to the output.
+keywords: [matrix, output]
+tags: [plugins, instruments]
+status: draft
+---
+A unit that reaches neither the output nor the effects, directly or through others, is not played at all.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Ratio
+kind: pluginParam
+param: 273
+title: Operator {n} ratio
+summary: How many times the note's frequency operator {n} plays at, 0 to 32.
+keywords: [ratio, frequency, fm]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 with a frequency offset, it plays a fixed frequency.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}FrequencyOffset
+kind: pluginParam
+param: 274
+title: Operator {n} frequency offset
+summary: Adds up to 5000 Hz to operator {n}'s frequency, or takes it away.
+keywords: [offset, frequency, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}StartPhase
+kind: pluginParam
+param: 270
+title: Operator {n} start phase
+summary: Where in its wave operator {n} starts each note.
+keywords: [phase, start]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchEnvelopeRange
+kind: pluginParam
+param: 272
+title: Operator {n} pitch envelope range
+summary: How far operator {n}'s pitch articulator can bend it, up to 48 semitones.
+keywords: [pitch, range, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Volume
+kind: pluginParam
+param: 271
+title: Operator {n} volume
+summary: How loud operator {n} is; negative turns it upside down.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+It also sets how strongly the operator modulates others.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Shape
+kind: pluginParam
+param: 276
+title: Operator {n} shape
+summary: Morphs operator {n}'s wave towards a saw and then a square.
+keywords: [shape, wave, saw, square]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Tension
+kind: pluginParam
+param: 277
+title: Operator {n} tension
+summary: Bends operator {n}'s wave by speeding up or slowing down its cycle.
+keywords: [tension, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Skew
+kind: pluginParam
+param: 278
+title: Operator {n} skew
+summary: Moves the middle of operator {n}'s cycle earlier or later.
+keywords: [skew, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}SineShaper
+kind: pluginParam
+param: 279
+title: Operator {n} sine shaper
+summary: Blends in a sine-shaped version of operator {n}'s wave.
+keywords: [sine, shaper, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PreFilter
+kind: pluginParam
+param: 280
+title: Operator {n} pre-filter
+summary: Softens operator {n}'s highs before it plays or modulates.
+keywords: [filter, damping, tone]
+tags: [plugins, instruments]
+status: draft
+---
+At the top it does nothing while the damping articulator is at full.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Noise
+kind: pluginParam
+param: 275
+title: Operator {n} noise
+summary: Crossfades operator {n} from its wave to white noise.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}HalfWave
+kind: pluginParam
+param: 281
+title: Operator {n} half wave
+summary: Silences the second half of each of operator {n}'s cycles.
+keywords: [half wave, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}EvenCyclesSilent
+kind: pluginParam
+param: 282
+title: Operator {n} even cycles silent
+summary: Silences every second cycle of operator {n}.
+keywords: [cycles, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Absolute
+kind: pluginParam
+param: 283
+title: Operator {n} absolute
+summary: Folds operator {n}'s wave so it is never negative, then recentres it.
+keywords: [absolute, rectify, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}FreeRunningPhase
+kind: pluginParam
+param: 284
+title: Operator {n} free-running phase
+summary: Lets operator {n} keep running between notes instead of restarting.
+keywords: [phase, free running]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}RemoveDc
+kind: pluginParam
+param: 285
+title: Operator {n} remove DC
+summary: Removes any offset from operator {n}'s output.
+keywords: [dc, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Declick
+kind: pluginParam
+param: 286
+title: Operator {n} declick
+summary: Fades operator {n} in over its first few milliseconds to avoid a click.
+keywords: [declick, click]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}Plucked
+kind: pluginParam
+param: 287
+title: Operator {n} plucked
+summary: Turns operator {n} into a plucked string excited by its wave.
+keywords: [pluck, string]
+tags: [plugins, instruments]
+status: draft
+---
+The damping articulator sets how fast the string dies away.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}BandLimit
+kind: pluginParam
+param: 288
+title: Operator {n} band limit
+summary: Keeps operator {n}'s harmonics below the highest frequency the sound can carry.
+keywords: [band limit, aliasing]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on. Off, high notes can sound harsh.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}Mode
+kind: pluginParam
+param: 816
+title: Filter {n} mode
+summary: How many filter stages filter {n} uses, or off.
+keywords: [filter, mode, stages]
+tags: [plugins, instruments]
+status: draft
+---
+Alt modes set every other stage half as high again. Off passes the sound through unfiltered.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}Type
+kind: pluginParam
+param: 817
+title: Filter {n} type
+summary: The kind of filter {n}: low-pass, high-pass, band, shelf, peak, phaser and more.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+LP2 and HP2 sound the same as LP and HP. This describes the Legacy engine.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}Cutoff
+kind: pluginParam
+param: 819
+title: Filter {n} cutoff
+summary: Where filter {n} starts to work, from 20 Hz to 20 kHz.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}Resonance
+kind: pluginParam
+param: 820
+title: Filter {n} resonance
+summary: How much filter {n} rings at its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutoffArticulatorAmount
+kind: pluginParam
+param: 818
+title: Filter {n} cutoff articulator amount
+summary: How far filter {n}'s cutoff articulator moves its cutoff.
+keywords: [cutoff, articulator, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowGainDrive
+kind: pluginParam
+param: 821
+title: Filter {n} low, gain or drive
+summary: The low-pass mix, shelf or peak gain, or drive of filter {n}, by type.
+keywords: [low, gain, drive]
+tags: [plugins, instruments]
+status: draft
+---
+For SVF it is the low-pass mix; for shelf and peak types the gain, up to 18 dB; for LP3 the drive.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}Band
+kind: pluginParam
+param: 822
+title: Filter {n} band
+summary: How much band-pass filter {n} mixes in, for the SVF type.
+keywords: [band, svf]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}High
+kind: pluginParam
+param: 823
+title: Filter {n} high
+summary: How much high-pass filter {n} mixes in, for the SVF type.
+keywords: [high, svf]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ToNextFilter
+kind: pluginParam
+param: 826
+title: Filter {n} to next filter
+summary: Feeds filter {n}'s output into the next filter.
+keywords: [routing, filter]
+tags: [plugins, instruments]
+status: draft
+---
+Filter 3 has no next filter, so it does nothing there.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}Oversample
+kind: pluginParam
+param: 827
+title: Filter {n} oversample
+summary: Runs filter {n} at a higher rate, in the Reference engine only.
+keywords: [oversample, quality]
+tags: [plugins, instruments]
+status: draft
+---
+The Legacy engine ignores it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}AlternateResonance
+kind: pluginParam
+param: 828
+title: Filter {n} alternate resonance
+summary: Gives filter {n} a gentler resonance.
+keywords: [resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ShaperOn
+kind: pluginParam
+param: 829
+title: Filter {n} shaper on
+summary: Turns on a waveshaper after filter {n}.
+keywords: [shaper, distortion]
+tags: [plugins, instruments]
+status: draft
+---
+Its curve is drawn on the Shaper curve tab.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ShaperBipolar
+kind: pluginParam
+param: 830
+title: Filter {n} shaper bipolar
+summary: Lets filter {n}'s shaper curve treat the negative half of the wave on its own.
+keywords: [shaper, bipolar]
+tags: [plugins, instruments]
+status: draft
+---
+Off, the curve is mirrored for the negative half.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ShaperPreAmp
+kind: pluginParam
+param: 824
+title: Filter {n} shaper pre-amp
+summary: How hard filter {n} drives its shaper.
+keywords: [shaper, gain, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ShaperMix
+kind: pluginParam
+param: 825
+title: Filter {n} shaper mix
+summary: How much of filter {n}'s shaped sound is heard.
+keywords: [shaper, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanEnvelope
+kind: pluginParam
+param: 84
+title: Main pan: envelope
+summary: Turns on the drawn envelope that moves the voice's pan.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanLfo
+kind: pluginParam
+param: 85
+title: Main pan: LFO
+summary: Turns on the drawn LFO that moves the voice's pan.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanDepth
+kind: pluginParam
+param: 86
+title: Main pan: depth
+summary: How strongly the envelope, LFO and mappings move the voice's pan.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanLfoDepth
+kind: pluginParam
+param: 87
+title: Main pan: LFO depth
+summary: How much the LFO adds to the movement of the voice's pan.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanAttackScale
+kind: pluginParam
+param: 88
+title: Main pan: attack
+summary: Stretches or shortens the attack of the envelope moving the voice's pan.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanDecayScale
+kind: pluginParam
+param: 89
+title: Main pan: decay
+summary: Stretches or shortens the decay of the envelope moving the voice's pan.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanSustainOffset
+kind: pluginParam
+param: 90
+title: Main pan: sustain
+summary: Raises or lowers the sustain level of the envelope moving the voice's pan.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanReleaseScale
+kind: pluginParam
+param: 91
+title: Main pan: release
+summary: Stretches or shortens the release of the envelope moving the voice's pan.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanLfoSpeed
+kind: pluginParam
+param: 92
+title: Main pan: LFO speed
+summary: How fast the LFO moving the voice's pan runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanLfoSkew
+kind: pluginParam
+param: 93
+title: Main pan: LFO skew
+summary: Moves the middle of the LFO's cycle that moves the voice's pan.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanLfoTempoSync
+kind: pluginParam
+param: 94
+title: Main pan: LFO tempo sync
+summary: Times the LFO moving the voice's pan to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainPanLfoGlobal
+kind: pluginParam
+param: 95
+title: Main pan: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolEnvelope
+kind: pluginParam
+param: 96
+title: Main volume: envelope
+summary: Turns on the drawn envelope that moves the voice's volume.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolLfo
+kind: pluginParam
+param: 97
+title: Main volume: LFO
+summary: Turns on the drawn LFO that moves the voice's volume.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolDepth
+kind: pluginParam
+param: 98
+title: Main volume: depth
+summary: How strongly the envelope, LFO and mappings move the voice's volume.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolLfoDepth
+kind: pluginParam
+param: 99
+title: Main volume: LFO depth
+summary: How much the LFO adds to the movement of the voice's volume.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolAttackScale
+kind: pluginParam
+param: 100
+title: Main volume: attack
+summary: Stretches or shortens the attack of the envelope moving the voice's volume.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolDecayScale
+kind: pluginParam
+param: 101
+title: Main volume: decay
+summary: Stretches or shortens the decay of the envelope moving the voice's volume.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolSustainOffset
+kind: pluginParam
+param: 102
+title: Main volume: sustain
+summary: Raises or lowers the sustain level of the envelope moving the voice's volume.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolReleaseScale
+kind: pluginParam
+param: 103
+title: Main volume: release
+summary: Stretches or shortens the release of the envelope moving the voice's volume.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolLfoSpeed
+kind: pluginParam
+param: 104
+title: Main volume: LFO speed
+summary: How fast the LFO moving the voice's volume runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolLfoSkew
+kind: pluginParam
+param: 105
+title: Main volume: LFO skew
+summary: Moves the middle of the LFO's cycle that moves the voice's volume.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolLfoTempoSync
+kind: pluginParam
+param: 106
+title: Main volume: LFO tempo sync
+summary: Times the LFO moving the voice's volume to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/mainVolLfoGlobal
+kind: pluginParam
+param: 107
+title: Main volume: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanEnvelope
+kind: pluginParam
+param: 289
+title: Operator {n} pan: envelope
+summary: Turns on the drawn envelope that moves operator {n}'s pan.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanLfo
+kind: pluginParam
+param: 290
+title: Operator {n} pan: LFO
+summary: Turns on the drawn LFO that moves operator {n}'s pan.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanDepth
+kind: pluginParam
+param: 291
+title: Operator {n} pan: depth
+summary: How strongly the envelope, LFO and mappings move operator {n}'s pan.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanLfoDepth
+kind: pluginParam
+param: 292
+title: Operator {n} pan: LFO depth
+summary: How much the LFO adds to the movement of operator {n}'s pan.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanAttackScale
+kind: pluginParam
+param: 293
+title: Operator {n} pan: attack
+summary: Stretches or shortens the attack of the envelope moving operator {n}'s pan.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanDecayScale
+kind: pluginParam
+param: 294
+title: Operator {n} pan: decay
+summary: Stretches or shortens the decay of the envelope moving operator {n}'s pan.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanSustainOffset
+kind: pluginParam
+param: 295
+title: Operator {n} pan: sustain
+summary: Raises or lowers the sustain level of the envelope moving operator {n}'s pan.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanReleaseScale
+kind: pluginParam
+param: 296
+title: Operator {n} pan: release
+summary: Stretches or shortens the release of the envelope moving operator {n}'s pan.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanLfoSpeed
+kind: pluginParam
+param: 297
+title: Operator {n} pan: LFO speed
+summary: How fast the LFO moving operator {n}'s pan runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanLfoSkew
+kind: pluginParam
+param: 298
+title: Operator {n} pan: LFO skew
+summary: Moves the middle of the LFO's cycle that moves operator {n}'s pan.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanLfoTempoSync
+kind: pluginParam
+param: 299
+title: Operator {n} pan: LFO tempo sync
+summary: Times the LFO moving operator {n}'s pan to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PanLfoGlobal
+kind: pluginParam
+param: 300
+title: Operator {n} pan: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolEnvelope
+kind: pluginParam
+param: 301
+title: Operator {n} volume: envelope
+summary: Turns on the drawn envelope that moves operator {n}'s volume.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolLfo
+kind: pluginParam
+param: 302
+title: Operator {n} volume: LFO
+summary: Turns on the drawn LFO that moves operator {n}'s volume.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolDepth
+kind: pluginParam
+param: 303
+title: Operator {n} volume: depth
+summary: How strongly the envelope, LFO and mappings move operator {n}'s volume.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolLfoDepth
+kind: pluginParam
+param: 304
+title: Operator {n} volume: LFO depth
+summary: How much the LFO adds to the movement of operator {n}'s volume.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolAttackScale
+kind: pluginParam
+param: 305
+title: Operator {n} volume: attack
+summary: Stretches or shortens the attack of the envelope moving operator {n}'s volume.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolDecayScale
+kind: pluginParam
+param: 306
+title: Operator {n} volume: decay
+summary: Stretches or shortens the decay of the envelope moving operator {n}'s volume.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolSustainOffset
+kind: pluginParam
+param: 307
+title: Operator {n} volume: sustain
+summary: Raises or lowers the sustain level of the envelope moving operator {n}'s volume.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolReleaseScale
+kind: pluginParam
+param: 308
+title: Operator {n} volume: release
+summary: Stretches or shortens the release of the envelope moving operator {n}'s volume.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolLfoSpeed
+kind: pluginParam
+param: 309
+title: Operator {n} volume: LFO speed
+summary: How fast the LFO moving operator {n}'s volume runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolLfoSkew
+kind: pluginParam
+param: 310
+title: Operator {n} volume: LFO skew
+summary: Moves the middle of the LFO's cycle that moves operator {n}'s volume.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolLfoTempoSync
+kind: pluginParam
+param: 311
+title: Operator {n} volume: LFO tempo sync
+summary: Times the LFO moving operator {n}'s volume to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}VolLfoGlobal
+kind: pluginParam
+param: 312
+title: Operator {n} volume: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModEnvelope
+kind: pluginParam
+param: 313
+title: Operator {n} modulation: envelope
+summary: Turns on the drawn envelope that moves operator {n}'s modulation.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModLfo
+kind: pluginParam
+param: 314
+title: Operator {n} modulation: LFO
+summary: Turns on the drawn LFO that moves operator {n}'s modulation.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModDepth
+kind: pluginParam
+param: 315
+title: Operator {n} modulation: depth
+summary: How strongly the envelope, LFO and mappings move operator {n}'s modulation.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModLfoDepth
+kind: pluginParam
+param: 316
+title: Operator {n} modulation: LFO depth
+summary: How much the LFO adds to the movement of operator {n}'s modulation.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModAttackScale
+kind: pluginParam
+param: 317
+title: Operator {n} modulation: attack
+summary: Stretches or shortens the attack of the envelope moving operator {n}'s modulation.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModDecayScale
+kind: pluginParam
+param: 318
+title: Operator {n} modulation: decay
+summary: Stretches or shortens the decay of the envelope moving operator {n}'s modulation.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModSustainOffset
+kind: pluginParam
+param: 319
+title: Operator {n} modulation: sustain
+summary: Raises or lowers the sustain level of the envelope moving operator {n}'s modulation.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModReleaseScale
+kind: pluginParam
+param: 320
+title: Operator {n} modulation: release
+summary: Stretches or shortens the release of the envelope moving operator {n}'s modulation.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModLfoSpeed
+kind: pluginParam
+param: 321
+title: Operator {n} modulation: LFO speed
+summary: How fast the LFO moving operator {n}'s modulation runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModLfoSkew
+kind: pluginParam
+param: 322
+title: Operator {n} modulation: LFO skew
+summary: Moves the middle of the LFO's cycle that moves operator {n}'s modulation.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModLfoTempoSync
+kind: pluginParam
+param: 323
+title: Operator {n} modulation: LFO tempo sync
+summary: Times the LFO moving operator {n}'s modulation to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}ModLfoGlobal
+kind: pluginParam
+param: 324
+title: Operator {n} modulation: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchEnvelope
+kind: pluginParam
+param: 325
+title: Operator {n} pitch: envelope
+summary: Turns on the drawn envelope that moves operator {n}'s pitch.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchLfo
+kind: pluginParam
+param: 326
+title: Operator {n} pitch: LFO
+summary: Turns on the drawn LFO that moves operator {n}'s pitch.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchDepth
+kind: pluginParam
+param: 327
+title: Operator {n} pitch: depth
+summary: How strongly the envelope, LFO and mappings move operator {n}'s pitch.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchLfoDepth
+kind: pluginParam
+param: 328
+title: Operator {n} pitch: LFO depth
+summary: How much the LFO adds to the movement of operator {n}'s pitch.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchAttackScale
+kind: pluginParam
+param: 329
+title: Operator {n} pitch: attack
+summary: Stretches or shortens the attack of the envelope moving operator {n}'s pitch.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchDecayScale
+kind: pluginParam
+param: 330
+title: Operator {n} pitch: decay
+summary: Stretches or shortens the decay of the envelope moving operator {n}'s pitch.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchSustainOffset
+kind: pluginParam
+param: 331
+title: Operator {n} pitch: sustain
+summary: Raises or lowers the sustain level of the envelope moving operator {n}'s pitch.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchReleaseScale
+kind: pluginParam
+param: 332
+title: Operator {n} pitch: release
+summary: Stretches or shortens the release of the envelope moving operator {n}'s pitch.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchLfoSpeed
+kind: pluginParam
+param: 333
+title: Operator {n} pitch: LFO speed
+summary: How fast the LFO moving operator {n}'s pitch runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchLfoSkew
+kind: pluginParam
+param: 334
+title: Operator {n} pitch: LFO skew
+summary: Moves the middle of the LFO's cycle that moves operator {n}'s pitch.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchLfoTempoSync
+kind: pluginParam
+param: 335
+title: Operator {n} pitch: LFO tempo sync
+summary: Times the LFO moving operator {n}'s pitch to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PitchLfoGlobal
+kind: pluginParam
+param: 336
+title: Operator {n} pitch: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseEnvelope
+kind: pluginParam
+param: 337
+title: Operator {n} phase: envelope
+summary: Turns on the drawn envelope that moves operator {n}'s phase.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseLfo
+kind: pluginParam
+param: 338
+title: Operator {n} phase: LFO
+summary: Turns on the drawn LFO that moves operator {n}'s phase.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseDepth
+kind: pluginParam
+param: 339
+title: Operator {n} phase: depth
+summary: How strongly the envelope, LFO and mappings move operator {n}'s phase.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseLfoDepth
+kind: pluginParam
+param: 340
+title: Operator {n} phase: LFO depth
+summary: How much the LFO adds to the movement of operator {n}'s phase.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseAttackScale
+kind: pluginParam
+param: 341
+title: Operator {n} phase: attack
+summary: Stretches or shortens the attack of the envelope moving operator {n}'s phase.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseDecayScale
+kind: pluginParam
+param: 342
+title: Operator {n} phase: decay
+summary: Stretches or shortens the decay of the envelope moving operator {n}'s phase.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseSustainOffset
+kind: pluginParam
+param: 343
+title: Operator {n} phase: sustain
+summary: Raises or lowers the sustain level of the envelope moving operator {n}'s phase.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseReleaseScale
+kind: pluginParam
+param: 344
+title: Operator {n} phase: release
+summary: Stretches or shortens the release of the envelope moving operator {n}'s phase.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseLfoSpeed
+kind: pluginParam
+param: 345
+title: Operator {n} phase: LFO speed
+summary: How fast the LFO moving operator {n}'s phase runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseLfoSkew
+kind: pluginParam
+param: 346
+title: Operator {n} phase: LFO skew
+summary: Moves the middle of the LFO's cycle that moves operator {n}'s phase.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseLfoTempoSync
+kind: pluginParam
+param: 347
+title: Operator {n} phase: LFO tempo sync
+summary: Times the LFO moving operator {n}'s phase to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}PhaseLfoGlobal
+kind: pluginParam
+param: 348
+title: Operator {n} phase: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampEnvelope
+kind: pluginParam
+param: 349
+title: Operator {n} damping: envelope
+summary: Turns on the drawn envelope that moves operator {n}'s damping.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampLfo
+kind: pluginParam
+param: 350
+title: Operator {n} damping: LFO
+summary: Turns on the drawn LFO that moves operator {n}'s damping.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampDepth
+kind: pluginParam
+param: 351
+title: Operator {n} damping: depth
+summary: How strongly the envelope, LFO and mappings move operator {n}'s damping.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampLfoDepth
+kind: pluginParam
+param: 352
+title: Operator {n} damping: LFO depth
+summary: How much the LFO adds to the movement of operator {n}'s damping.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampAttackScale
+kind: pluginParam
+param: 353
+title: Operator {n} damping: attack
+summary: Stretches or shortens the attack of the envelope moving operator {n}'s damping.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampDecayScale
+kind: pluginParam
+param: 354
+title: Operator {n} damping: decay
+summary: Stretches or shortens the decay of the envelope moving operator {n}'s damping.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampSustainOffset
+kind: pluginParam
+param: 355
+title: Operator {n} damping: sustain
+summary: Raises or lowers the sustain level of the envelope moving operator {n}'s damping.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampReleaseScale
+kind: pluginParam
+param: 356
+title: Operator {n} damping: release
+summary: Stretches or shortens the release of the envelope moving operator {n}'s damping.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampLfoSpeed
+kind: pluginParam
+param: 357
+title: Operator {n} damping: LFO speed
+summary: How fast the LFO moving operator {n}'s damping runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampLfoSkew
+kind: pluginParam
+param: 358
+title: Operator {n} damping: LFO skew
+summary: Moves the middle of the LFO's cycle that moves operator {n}'s damping.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampLfoTempoSync
+kind: pluginParam
+param: 359
+title: Operator {n} damping: LFO tempo sync
+summary: Times the LFO moving operator {n}'s damping to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/op{n}DampLfoGlobal
+kind: pluginParam
+param: 360
+title: Operator {n} damping: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanEnvelope
+kind: pluginParam
+param: 831
+title: Filter {n} pan: envelope
+summary: Turns on the drawn envelope that moves filter {n}'s pan.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanLfo
+kind: pluginParam
+param: 832
+title: Filter {n} pan: LFO
+summary: Turns on the drawn LFO that moves filter {n}'s pan.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanDepth
+kind: pluginParam
+param: 833
+title: Filter {n} pan: depth
+summary: How strongly the envelope, LFO and mappings move filter {n}'s pan.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanLfoDepth
+kind: pluginParam
+param: 834
+title: Filter {n} pan: LFO depth
+summary: How much the LFO adds to the movement of filter {n}'s pan.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanAttackScale
+kind: pluginParam
+param: 835
+title: Filter {n} pan: attack
+summary: Stretches or shortens the attack of the envelope moving filter {n}'s pan.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanDecayScale
+kind: pluginParam
+param: 836
+title: Filter {n} pan: decay
+summary: Stretches or shortens the decay of the envelope moving filter {n}'s pan.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanSustainOffset
+kind: pluginParam
+param: 837
+title: Filter {n} pan: sustain
+summary: Raises or lowers the sustain level of the envelope moving filter {n}'s pan.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanReleaseScale
+kind: pluginParam
+param: 838
+title: Filter {n} pan: release
+summary: Stretches or shortens the release of the envelope moving filter {n}'s pan.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanLfoSpeed
+kind: pluginParam
+param: 839
+title: Filter {n} pan: LFO speed
+summary: How fast the LFO moving filter {n}'s pan runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanLfoSkew
+kind: pluginParam
+param: 840
+title: Filter {n} pan: LFO skew
+summary: Moves the middle of the LFO's cycle that moves filter {n}'s pan.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanLfoTempoSync
+kind: pluginParam
+param: 841
+title: Filter {n} pan: LFO tempo sync
+summary: Times the LFO moving filter {n}'s pan to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}PanLfoGlobal
+kind: pluginParam
+param: 842
+title: Filter {n} pan: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolEnvelope
+kind: pluginParam
+param: 843
+title: Filter {n} volume: envelope
+summary: Turns on the drawn envelope that moves filter {n}'s volume.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolLfo
+kind: pluginParam
+param: 844
+title: Filter {n} volume: LFO
+summary: Turns on the drawn LFO that moves filter {n}'s volume.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolDepth
+kind: pluginParam
+param: 845
+title: Filter {n} volume: depth
+summary: How strongly the envelope, LFO and mappings move filter {n}'s volume.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolLfoDepth
+kind: pluginParam
+param: 846
+title: Filter {n} volume: LFO depth
+summary: How much the LFO adds to the movement of filter {n}'s volume.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolAttackScale
+kind: pluginParam
+param: 847
+title: Filter {n} volume: attack
+summary: Stretches or shortens the attack of the envelope moving filter {n}'s volume.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolDecayScale
+kind: pluginParam
+param: 848
+title: Filter {n} volume: decay
+summary: Stretches or shortens the decay of the envelope moving filter {n}'s volume.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolSustainOffset
+kind: pluginParam
+param: 849
+title: Filter {n} volume: sustain
+summary: Raises or lowers the sustain level of the envelope moving filter {n}'s volume.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolReleaseScale
+kind: pluginParam
+param: 850
+title: Filter {n} volume: release
+summary: Stretches or shortens the release of the envelope moving filter {n}'s volume.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolLfoSpeed
+kind: pluginParam
+param: 851
+title: Filter {n} volume: LFO speed
+summary: How fast the LFO moving filter {n}'s volume runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolLfoSkew
+kind: pluginParam
+param: 852
+title: Filter {n} volume: LFO skew
+summary: Moves the middle of the LFO's cycle that moves filter {n}'s volume.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolLfoTempoSync
+kind: pluginParam
+param: 853
+title: Filter {n} volume: LFO tempo sync
+summary: Times the LFO moving filter {n}'s volume to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}VolLfoGlobal
+kind: pluginParam
+param: 854
+title: Filter {n} volume: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutEnvelope
+kind: pluginParam
+param: 855
+title: Filter {n} cutoff: envelope
+summary: Turns on the drawn envelope that moves filter {n}'s cutoff.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutLfo
+kind: pluginParam
+param: 856
+title: Filter {n} cutoff: LFO
+summary: Turns on the drawn LFO that moves filter {n}'s cutoff.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutDepth
+kind: pluginParam
+param: 857
+title: Filter {n} cutoff: depth
+summary: How strongly the envelope, LFO and mappings move filter {n}'s cutoff.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutLfoDepth
+kind: pluginParam
+param: 858
+title: Filter {n} cutoff: LFO depth
+summary: How much the LFO adds to the movement of filter {n}'s cutoff.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutAttackScale
+kind: pluginParam
+param: 859
+title: Filter {n} cutoff: attack
+summary: Stretches or shortens the attack of the envelope moving filter {n}'s cutoff.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutDecayScale
+kind: pluginParam
+param: 860
+title: Filter {n} cutoff: decay
+summary: Stretches or shortens the decay of the envelope moving filter {n}'s cutoff.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutSustainOffset
+kind: pluginParam
+param: 861
+title: Filter {n} cutoff: sustain
+summary: Raises or lowers the sustain level of the envelope moving filter {n}'s cutoff.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutReleaseScale
+kind: pluginParam
+param: 862
+title: Filter {n} cutoff: release
+summary: Stretches or shortens the release of the envelope moving filter {n}'s cutoff.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutLfoSpeed
+kind: pluginParam
+param: 863
+title: Filter {n} cutoff: LFO speed
+summary: How fast the LFO moving filter {n}'s cutoff runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutLfoSkew
+kind: pluginParam
+param: 864
+title: Filter {n} cutoff: LFO skew
+summary: Moves the middle of the LFO's cycle that moves filter {n}'s cutoff.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutLfoTempoSync
+kind: pluginParam
+param: 865
+title: Filter {n} cutoff: LFO tempo sync
+summary: Times the LFO moving filter {n}'s cutoff to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}CutLfoGlobal
+kind: pluginParam
+param: 866
+title: Filter {n} cutoff: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResEnvelope
+kind: pluginParam
+param: 867
+title: Filter {n} resonance: envelope
+summary: Turns on the drawn envelope that moves filter {n}'s resonance.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResLfo
+kind: pluginParam
+param: 868
+title: Filter {n} resonance: LFO
+summary: Turns on the drawn LFO that moves filter {n}'s resonance.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResDepth
+kind: pluginParam
+param: 869
+title: Filter {n} resonance: depth
+summary: How strongly the envelope, LFO and mappings move filter {n}'s resonance.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResLfoDepth
+kind: pluginParam
+param: 870
+title: Filter {n} resonance: LFO depth
+summary: How much the LFO adds to the movement of filter {n}'s resonance.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResAttackScale
+kind: pluginParam
+param: 871
+title: Filter {n} resonance: attack
+summary: Stretches or shortens the attack of the envelope moving filter {n}'s resonance.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResDecayScale
+kind: pluginParam
+param: 872
+title: Filter {n} resonance: decay
+summary: Stretches or shortens the decay of the envelope moving filter {n}'s resonance.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResSustainOffset
+kind: pluginParam
+param: 873
+title: Filter {n} resonance: sustain
+summary: Raises or lowers the sustain level of the envelope moving filter {n}'s resonance.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResReleaseScale
+kind: pluginParam
+param: 874
+title: Filter {n} resonance: release
+summary: Stretches or shortens the release of the envelope moving filter {n}'s resonance.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResLfoSpeed
+kind: pluginParam
+param: 875
+title: Filter {n} resonance: LFO speed
+summary: How fast the LFO moving filter {n}'s resonance runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResLfoSkew
+kind: pluginParam
+param: 876
+title: Filter {n} resonance: LFO skew
+summary: Moves the middle of the LFO's cycle that moves filter {n}'s resonance.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResLfoTempoSync
+kind: pluginParam
+param: 877
+title: Filter {n} resonance: LFO tempo sync
+summary: Times the LFO moving filter {n}'s resonance to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}ResLfoGlobal
+kind: pluginParam
+param: 878
+title: Filter {n} resonance: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowEnvelope
+kind: pluginParam
+param: 879
+title: Filter {n} low: envelope
+summary: Turns on the drawn envelope that moves filter {n}'s low.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowLfo
+kind: pluginParam
+param: 880
+title: Filter {n} low: LFO
+summary: Turns on the drawn LFO that moves filter {n}'s low.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowDepth
+kind: pluginParam
+param: 881
+title: Filter {n} low: depth
+summary: How strongly the envelope, LFO and mappings move filter {n}'s low.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowLfoDepth
+kind: pluginParam
+param: 882
+title: Filter {n} low: LFO depth
+summary: How much the LFO adds to the movement of filter {n}'s low.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowAttackScale
+kind: pluginParam
+param: 883
+title: Filter {n} low: attack
+summary: Stretches or shortens the attack of the envelope moving filter {n}'s low.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowDecayScale
+kind: pluginParam
+param: 884
+title: Filter {n} low: decay
+summary: Stretches or shortens the decay of the envelope moving filter {n}'s low.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowSustainOffset
+kind: pluginParam
+param: 885
+title: Filter {n} low: sustain
+summary: Raises or lowers the sustain level of the envelope moving filter {n}'s low.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowReleaseScale
+kind: pluginParam
+param: 886
+title: Filter {n} low: release
+summary: Stretches or shortens the release of the envelope moving filter {n}'s low.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowLfoSpeed
+kind: pluginParam
+param: 887
+title: Filter {n} low: LFO speed
+summary: How fast the LFO moving filter {n}'s low runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowLfoSkew
+kind: pluginParam
+param: 888
+title: Filter {n} low: LFO skew
+summary: Moves the middle of the LFO's cycle that moves filter {n}'s low.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowLfoTempoSync
+kind: pluginParam
+param: 889
+title: Filter {n} low: LFO tempo sync
+summary: Times the LFO moving filter {n}'s low to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}LowLfoGlobal
+kind: pluginParam
+param: 890
+title: Filter {n} low: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandEnvelope
+kind: pluginParam
+param: 891
+title: Filter {n} band: envelope
+summary: Turns on the drawn envelope that moves filter {n}'s band.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandLfo
+kind: pluginParam
+param: 892
+title: Filter {n} band: LFO
+summary: Turns on the drawn LFO that moves filter {n}'s band.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandDepth
+kind: pluginParam
+param: 893
+title: Filter {n} band: depth
+summary: How strongly the envelope, LFO and mappings move filter {n}'s band.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandLfoDepth
+kind: pluginParam
+param: 894
+title: Filter {n} band: LFO depth
+summary: How much the LFO adds to the movement of filter {n}'s band.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandAttackScale
+kind: pluginParam
+param: 895
+title: Filter {n} band: attack
+summary: Stretches or shortens the attack of the envelope moving filter {n}'s band.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandDecayScale
+kind: pluginParam
+param: 896
+title: Filter {n} band: decay
+summary: Stretches or shortens the decay of the envelope moving filter {n}'s band.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandSustainOffset
+kind: pluginParam
+param: 897
+title: Filter {n} band: sustain
+summary: Raises or lowers the sustain level of the envelope moving filter {n}'s band.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandReleaseScale
+kind: pluginParam
+param: 898
+title: Filter {n} band: release
+summary: Stretches or shortens the release of the envelope moving filter {n}'s band.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandLfoSpeed
+kind: pluginParam
+param: 899
+title: Filter {n} band: LFO speed
+summary: How fast the LFO moving filter {n}'s band runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandLfoSkew
+kind: pluginParam
+param: 900
+title: Filter {n} band: LFO skew
+summary: Moves the middle of the LFO's cycle that moves filter {n}'s band.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandLfoTempoSync
+kind: pluginParam
+param: 901
+title: Filter {n} band: LFO tempo sync
+summary: Times the LFO moving filter {n}'s band to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}BandLfoGlobal
+kind: pluginParam
+param: 902
+title: Filter {n} band: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighEnvelope
+kind: pluginParam
+param: 903
+title: Filter {n} high: envelope
+summary: Turns on the drawn envelope that moves filter {n}'s high.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighLfo
+kind: pluginParam
+param: 904
+title: Filter {n} high: LFO
+summary: Turns on the drawn LFO that moves filter {n}'s high.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighDepth
+kind: pluginParam
+param: 905
+title: Filter {n} high: depth
+summary: How strongly the envelope, LFO and mappings move filter {n}'s high.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighLfoDepth
+kind: pluginParam
+param: 906
+title: Filter {n} high: LFO depth
+summary: How much the LFO adds to the movement of filter {n}'s high.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighAttackScale
+kind: pluginParam
+param: 907
+title: Filter {n} high: attack
+summary: Stretches or shortens the attack of the envelope moving filter {n}'s high.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighDecayScale
+kind: pluginParam
+param: 908
+title: Filter {n} high: decay
+summary: Stretches or shortens the decay of the envelope moving filter {n}'s high.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighSustainOffset
+kind: pluginParam
+param: 909
+title: Filter {n} high: sustain
+summary: Raises or lowers the sustain level of the envelope moving filter {n}'s high.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighReleaseScale
+kind: pluginParam
+param: 910
+title: Filter {n} high: release
+summary: Stretches or shortens the release of the envelope moving filter {n}'s high.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighLfoSpeed
+kind: pluginParam
+param: 911
+title: Filter {n} high: LFO speed
+summary: How fast the LFO moving filter {n}'s high runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighLfoSkew
+kind: pluginParam
+param: 912
+title: Filter {n} high: LFO skew
+summary: Moves the middle of the LFO's cycle that moves filter {n}'s high.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighLfoTempoSync
+kind: pluginParam
+param: 913
+title: Filter {n} high: LFO tempo sync
+summary: Times the LFO moving filter {n}'s high to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}HighLfoGlobal
+kind: pluginParam
+param: 914
+title: Filter {n} high: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixEnvelope
+kind: pluginParam
+param: 915
+title: Filter {n} shaper mix: envelope
+summary: Turns on the drawn envelope that moves filter {n}'s shaper mix.
+keywords: [articulator, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixLfo
+kind: pluginParam
+param: 916
+title: Filter {n} shaper mix: LFO
+summary: Turns on the drawn LFO that moves filter {n}'s shaper mix.
+keywords: [articulator, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixDepth
+kind: pluginParam
+param: 917
+title: Filter {n} shaper mix: depth
+summary: How strongly the envelope, LFO and mappings move filter {n}'s shaper mix.
+keywords: [articulator, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Negative turns the movement upside down.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixLfoDepth
+kind: pluginParam
+param: 918
+title: Filter {n} shaper mix: LFO depth
+summary: How much the LFO adds to the movement of filter {n}'s shaper mix.
+keywords: [articulator, lfo, depth]
+tags: [plugins, instruments]
+status: draft
+---
+Master LFO level scales it.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixAttackScale
+kind: pluginParam
+param: 919
+title: Filter {n} shaper mix: attack
+summary: Stretches or shortens the attack of the envelope moving filter {n}'s shaper mix.
+keywords: [articulator, attack]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle the envelope plays as drawn; the ends make it up to 256 times shorter or longer.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixDecayScale
+kind: pluginParam
+param: 920
+title: Filter {n} shaper mix: decay
+summary: Stretches or shortens the decay of the envelope moving filter {n}'s shaper mix.
+keywords: [articulator, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixSustainOffset
+kind: pluginParam
+param: 921
+title: Filter {n} shaper mix: sustain
+summary: Raises or lowers the sustain level of the envelope moving filter {n}'s shaper mix.
+keywords: [articulator, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixReleaseScale
+kind: pluginParam
+param: 922
+title: Filter {n} shaper mix: release
+summary: Stretches or shortens the release of the envelope moving filter {n}'s shaper mix.
+keywords: [articulator, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixLfoSpeed
+kind: pluginParam
+param: 923
+title: Filter {n} shaper mix: LFO speed
+summary: How fast the LFO moving filter {n}'s shaper mix runs, 0.01 to 50 Hz.
+keywords: [articulator, lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+With tempo sync on, it counts in cycles per beat.
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixLfoSkew
+kind: pluginParam
+param: 924
+title: Filter {n} shaper mix: LFO skew
+summary: Moves the middle of the LFO's cycle that moves filter {n}'s shaper mix.
+keywords: [articulator, lfo, skew]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixLfoTempoSync
+kind: pluginParam
+param: 925
+title: Filter {n} shaper mix: LFO tempo sync
+summary: Times the LFO moving filter {n}'s shaper mix to the project tempo.
+keywords: [articulator, lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.matrixfm]/params/filter{n}WsMixLfoGlobal
+kind: pluginParam
+param: 926
+title: Filter {n} shaper mix: LFO global
+summary: Runs one shared LFO for all notes instead of restarting it per note.
+keywords: [articulator, lfo, global]
+tags: [plugins, instruments]
+status: draft
+---

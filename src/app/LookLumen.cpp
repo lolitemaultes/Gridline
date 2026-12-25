@@ -186,13 +186,12 @@ class Lumen : public Painter {
     const bool stereo = m.r >= 0;
     const int nch = stereo ? 2 : 1;
     const float gap = 2.0f;
-    const float W = m.vertical ? p1.x - p0.x : p1.y - p0.y;
-    const float cw = (W - gap * static_cast<float>(nch - 1)) / static_cast<float>(nch);
     for (int ch = 0; ch < nch; ++ch) {
       const float lv = std::clamp(ch ? m.r : m.l, 0.0f, 1.0f), pk = ch ? m.peakR : m.peakL, rms = ch ? m.rmsR : m.rmsL;
       ImVec2 a, b;
-      if (m.vertical) a = ImVec2(p0.x + (cw + gap) * static_cast<float>(ch), p0.y), b = ImVec2(a.x + cw, p1.y);
-      else a = ImVec2(p0.x, p0.y + (cw + gap) * static_cast<float>(ch)), b = ImVec2(p1.x, a.y + cw);
+      const MeterLane q = meterLane(m.vertical ? p0.x : p0.y, m.vertical ? p1.x : p1.y, ch, nch, gap);
+      if (m.vertical) a = ImVec2(q.p0, p0.y), b = ImVec2(q.p1, p1.y);
+      else a = ImVec2(p0.x, q.p0), b = ImVec2(p1.x, q.p1);
       dl->AddRectFilled(a, b, tk.well, 2);
       const float L = m.vertical ? b.y - a.y : b.x - a.x;
       if (m.reduction) {
@@ -221,7 +220,7 @@ class Lumen : public Painter {
         glowDot(dl, pc, 0.8f, meterCol(pk), 0.8f);
       }
     }
-    if (m.clip) glowDot(dl, m.vertical ? ImVec2((p0.x + p1.x) * 0.5f, p0.y - 5) : ImVec2(p1.x + 5, (p0.y + p1.y) * 0.5f), 2.2f, tk.danger, 1.2f);
+    if (m.clip) clipMark(dl, p0, p1, m.vertical, tk.danger);  // K-475 A2 (it was a glowing dot)
   }
 
   void led(ImDrawList* dl, ImVec2 c, float r, bool on, float level, ImU32 role, int state) override {
@@ -340,7 +339,8 @@ class Lumen : public Painter {
     }
   }
   void field(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* txt, int state, int caret, bool lcd) override {
-    sunken(dl, p0, p1, tk.radiusSm, tk.field);
+    if (lcd) readoutWell(dl, p0, p1, tk.radiusSm, tk.field, 2.5f, 0.9f), dl->AddRect(p0, p1, alpha(IM_COL32_WHITE, 0.05f), tk.radiusSm);  // K-658
+    else sunken(dl, p0, p1, tk.radiusSm, tk.field);
     if (state & (Active | Focus)) dl->AddRect(ImVec2(p0.x + 0.75f, p0.y + 0.75f), ImVec2(p1.x - 0.75f, p1.y - 0.75f), alpha(tk.hot, 0.6f), tk.radiusSm, 0, 1.5f);  // J-137: inside
     const Font f = lcd ? Font::MonoBold : Font::Mono;
     const float fs = lcd ? std::min(18.0f, (p1.y - p0.y) * 0.62f) : 13;

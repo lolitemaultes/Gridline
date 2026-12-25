@@ -11,8 +11,10 @@
 #include <set>
 #include "ClipLoop.h"
 #include "Document.h"
+#include "NoteTools.h"
 #include "TrackerStream.h"
 #include "Lanes.h"
+#include "ClampSafe.h"
 
 namespace gl::trk {
 
@@ -98,7 +100,7 @@ int loopRows(const Song& s, const Pattern& p, ObjectId channel, const Grid& g) {
   if (len <= 0) return 0;
   if (!lanes::ownGrid(p, channel)) return std::min(len, g.rows);
   const double at = lanes::stepTick(s, p, channel, len) / static_cast<double>(std::max<Tick>(1, g.rowTicks));
-  return std::clamp(static_cast<int>(std::floor(at + 0.5)), 1, g.rows);
+  return gl::clampSafe(static_cast<int>(std::floor(at + 0.5)), 1, g.rows);
 }
 
 int loopStepsAtRow(const Song& s, const Pattern& p, ObjectId channel, const Grid& g, int row) {
@@ -533,7 +535,7 @@ Result done(bool changed) {
 
 int snapRecordRow(int row, float frac, int snap, int rows) {
   if (rows <= 0) return 0;
-  if (snap <= 0) return std::clamp(row, 0, rows - 1);
+  if (snap <= 0) return gl::clampSafe(row, 0, rows - 1);
   const double pos = static_cast<double>(row) + std::clamp(static_cast<double>(frac), 0.0, 1.0);
   const int r = static_cast<int>(std::floor(pos / snap + 0.5)) * snap;
   return r >= rows ? 0 : std::max(0, r);
@@ -647,7 +649,7 @@ Result clearField(std::vector<Note>& notes, std::vector<uint8_t>& steps, std::ve
 Result setVolume(std::vector<Note>& notes, std::vector<uint8_t>& steps, const Track& t, int row, int column, int value) {
   const Cell& c = t.at(row, column);
   // GitHub #87: a note may be 0% (a slide fades it in); a step at 0 would be no step.
-  const int v = std::clamp(value, c.kind == Cell::On ? 0 : 1, 127);
+  const int v = gl::clampSafe(value, c.kind == Cell::On ? 0 : 1, 127);
   if (c.kind == Cell::On) {
     Note& n = notes[static_cast<size_t>(c.note)];
     if (n.velocity == v) return done(false);
@@ -874,6 +876,28 @@ Result scaleRows(std::vector<Note>& notes, const Grid& g, int r0, int r1, bool e
   return done(changed);
 }
 
+Result stretchRows(std::vector<Note>& notes, const Grid& g, int r0, int r1, double factor) {
+  const int lo = std::min(r0, r1), hi = std::max(r0, r1);
+  const Tick a = g.tickOf(lo), b = g.tickOf(hi + 1);
+  std::vector<Note> out = notes;
+  ops::NoteSel sel(out.size(), false);
+  bool any = false;
+  for (size_t i = 0; i < out.size(); ++i)
+    if (out[i].start >= a && out[i].start < b) sel[i] = true, any = true;
+  if (!any) return done(false);
+  tools::scaleTime(out, sel, a, factor, g.rowTicks);
+  for (size_t i = 0; i < out.size(); ++i)
+    if (sel[i] && out[i].start >= b) {
+      Result r;
+      r.refused = "A note would land past the block's end: mark a longer block (its end empty)";
+      return r;
+    }
+  normalize(out);
+  const bool changed = out != notes;
+  if (changed) notes.swap(out);
+  return done(changed);
+}
+
 std::vector<Note> copyRows(const std::vector<Note>& notes, const std::vector<uint8_t>& steps, const std::vector<StepProps>& props,
                            const Grid& g, int r0, int r1) {
   const int lo = std::min(r0, r1), hi = std::max(r0, r1);
@@ -1082,7 +1106,7 @@ int playedRows(const Song& s, const Pattern& p, const Grid& g) {
     far = std::max(far, c.offset + s.clipLength(c));
   }
   if (!any || far >= g.length()) return g.rows;
-  return std::clamp(static_cast<int>((far + g.rowTicks - 1) / g.rowTicks), 1, g.rows);
+  return gl::clampSafe(static_cast<int>((far + g.rowTicks - 1) / g.rowTicks), 1, g.rows);
 }
 
 // ---- the song ----
@@ -1203,11 +1227,12 @@ bool shiftFrom(Document& d, Tick from, Tick by, const char* label) {
       if (c.start >= from) c.start += by;
   });
   bool markers = false;
-  for (const Marker& m : d.song().markers) markers = markers || (m.pos >= from && m.pos > 0);
+  const Tick songStart = std::max<Tick>(0, d.song().live.areaEnd);  // K-489: the song starts after a clip grid's storage
+  for (const Marker& m : d.song().markers) markers = markers || (m.pos >= from && m.pos > songStart);
   if (markers && by != 0)
     d.editSong(label, [&](Song& s) {
       for (Marker& m : s.markers)
-        if (m.pos >= from && m.pos > 0) m.pos = std::max<Tick>(0, m.pos + by);
+        if (m.pos >= from && m.pos > songStart) m.pos = std::max<Tick>(0, m.pos + by);
     });
   return moved || markers;
 }
@@ -1218,7 +1243,7 @@ OrderEdit orderInsert(Document& d, int at, ObjectId pattern) {
   const Pattern* p = s.pattern(pattern);
   if (!p) return OrderEdit::Nothing;
   const std::vector<OrderEntry> ol = orderList(s);
-  at = std::clamp(at, 0, static_cast<int>(ol.size()));
+  at = gl::clampSafe(at, 0, static_cast<int>(ol.size()));
   const Tick len = s.patternLength(*p);
   if (len <= 0) return OrderEdit::Nothing;
   Tick t = std::max<Tick>(0, s.live.areaEnd);

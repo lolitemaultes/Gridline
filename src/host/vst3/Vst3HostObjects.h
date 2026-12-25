@@ -105,7 +105,7 @@ class ParameterChanges final : public HostObject<sv::IParameterChanges> {
   sb::int32 PLUGIN_API getParameterCount() override { return used_; }
   sv::IParamValueQueue* PLUGIN_API getParameterData(sb::int32 index) override;
   sv::IParamValueQueue* PLUGIN_API addParameterData(const sv::ParamID& id, sb::int32& index) override;
-  void clear() { used_ = 0; }
+  void clear();
   // Host side: queue for `id` (found or added); nullptr when full.
   ParamValueQueue* queueFor(sv::ParamID id);
   bool full() const { return used_ >= static_cast<int>(queues_.size()); }
@@ -113,6 +113,15 @@ class ParameterChanges final : public HostObject<sv::IParameterChanges> {
  private:
   std::vector<std::unique_ptr<ParamValueQueue>> queues_;
   int used_ = 0;
+  // K-546: the queue of an id in O(1) (it was a walk over the queues used, O(k^2) for k parameters
+  // changed in a block): open addressing, twice the queues and a power of two (resize, UI thread);
+  // slot_[h] = queue index or -1 and key_[h] its id (a probe reads no queue); at_[i] = the slot queue i
+  // sits in (clear empties exactly those).
+  std::vector<sb::int32> slot_;
+  std::vector<sv::ParamID> key_;
+  std::vector<uint32_t> at_;
+  uint32_t mask_ = 0;
+  uint32_t shift_ = 32;  // (the table's size is 1 << (32 - shift_): the hash's high bits pick the slot)
 };
 
 // Events of one block, kept sorted by sample offset on insertion (stable).

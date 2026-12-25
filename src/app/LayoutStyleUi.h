@@ -34,6 +34,7 @@ struct BaseStyleScope {
   int pushed = 0;
   bool menuRight = false;
   bool flat = false;
+  float corner = 1.0f;  // K-499: the corner factor outside the scope
 };
 
 // K-112b (checkpoint 20): the base frame outline only, for a plugin window's own controls around the

@@ -1,0 +1,76 @@
+--- topic
+id: plugin[gl.minijet]
+kind: window
+title: Jet
+summary: A flanger with feedback and a stereo offset.
+keywords: [flanger, sweep, jet, modulation]
+tags: [plugins, effects]
+status: draft
+---
+Delay, Depth and Rate set the sweep, and Feedback sharpens it or, when negative, makes it hollower. Stereo offsets the right side by up to 180°, and Mix at 50% flanges most.
+
+--- topic
+id: plugin[gl.minijet]/params/delay
+kind: pluginParam
+param: 0
+title: Delay
+summary: The flanger's centre delay.
+keywords: [delay, flanger]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minijet]/params/depth
+kind: pluginParam
+param: 1
+title: Depth
+summary: How far the delay sweeps.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minijet]/params/rate
+kind: pluginParam
+param: 2
+title: Rate
+summary: How fast the flanger sweeps.
+keywords: [rate, speed]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minijet]/params/feedback
+kind: pluginParam
+param: 3
+title: Feedback
+summary: Sharpens the flanging; negative gives a hollower tone.
+keywords: [feedback, resonance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minijet]/params/stereo
+kind: pluginParam
+param: 4
+title: Stereo
+summary: Offsets the right side's sweep, up to 180°.
+keywords: [stereo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minijet]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the flanged sound is heard; 50% flanges most.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

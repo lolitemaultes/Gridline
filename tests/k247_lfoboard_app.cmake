@@ -1,7 +1,6 @@
 # Gridline - K-247: the LFO board in the real app (hidden, isolated config and HOME, SDL's dummy audio).
-#   1. in each of the four layouts Alt+F9 opens the board in its home (Studio: beside the mixer, compact
-#      in the narrow column; Clips: the mixer band; Smooth: the lower pane; Tracker: the LFO page), the
-#      cards or rows lie inside the window, Alt+F9 again closes it (the Tracker: the page stays, as its page keys do);
+#   1. in Studio and the Tracker Alt+F9 opens the board in its home (Studio: beside the mixer, compact
+#      in the narrow column; Tracker: the LFO page), the cards or rows lie inside the window, Alt+F9 again closes it (the Tracker: the page stays, as its page keys do);
 #   2. Studio's Pop out gives the full board: cards several across;
 #   3. dragging LFO 1's handle onto LFO 2's Depth knob (in the inspector, LFO 2 selected) links them (one undo step); Alt-drag on that
 #      knob changes the amount, not the depth;
@@ -82,8 +81,8 @@ endfunction()
 # Three LFOs, two targets: LFO 1 moves the Kick's pan, LFO 2 the Clap's volume (owner 20 and 21, index 1 / 0).
 set(setup "2 lfo new\n2 lfo new\n2 lfo new\n3 lfo link 1 20 1 0.4\n3 lfo link 2 21 0 0.3\n")
 
-# ---- 1. every layout: Alt+F9 opens the board in its home, again closes it
-foreach(lay studio live logic tracker)
+# ---- 1. Studio and the Tracker: Alt+F9 opens the board in its home, again closes it
+foreach(lay studio tracker)
   run(open_${lay} 60 "${setup}6 mod alt 1\n6 key f9\n7 mod alt 0\n40 lfo\n44 mod alt 1\n44 key f9\n45 mod alt 0\n54 lfo\n58 quit discard\n" --layout ${lay})
   report(r 0)
   check("${lay}: three LFOs, two targets" r_lfos EQUAL 3 AND r_targets EQUAL 2)

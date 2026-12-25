@@ -10,10 +10,12 @@
 #include <string>
 #include <vector>
 #include "Check.h"
+#include "../src/core/Document.h"
 #include "../src/core/PluginInfo.h"
 #include "../src/core/PluginParams.h"
 #include "../src/engine/Dsp.h"
 #include "../src/engine/Effects.h"
+#include "../src/engine/Program.h"
 
 using namespace gl;
 using namespace gl::pp;
@@ -340,6 +342,22 @@ int main() {
       expect(anzSlice.find("IM_COL32") == std::string::npos && anzSlice.find("skin::hex") == std::string::npos &&
                  anzSlice.find("theme::rgb") == std::string::npos,
              "Analyzer editor contains zero hardcoded colour literals (Studio Dark & Light safe)");
+    }
+  }
+
+  // 7. A new Analyzer shows silence, not full level, until its first block of sound: the editor can open sooner, and its
+  // peak marks jumped to 0 dB and fell back.
+  {
+    Document d(makeEmptySong());
+    const ObjectId track = d.song().mixer[1].id;
+    expect(d.setSlotPlugin(track, 0, "gl.analyzer"), "the Analyzer goes on mixer track 1");
+    ProgramBuilder b;
+    auto prog = b.build(d.song());
+    auto rt = b.effectRuntime(track, 0);
+    expect(rt != nullptr, "the Analyzer has a runtime");
+    if (rt) {
+      expect(rt->bands[0].load() < -95.0f && rt->bands[1].load() < -95.0f, "a new Analyzer's peaks stand at silence");
+      expect(rt->bands[3].load() < -95.0f, "a new Analyzer's RMS stands at silence");
     }
   }
 

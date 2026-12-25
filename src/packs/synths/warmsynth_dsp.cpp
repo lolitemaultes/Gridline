@@ -46,6 +46,17 @@ namespace {
 
 using namespace dco;
 
+// K-481 (user decision, 2026-12-15): the output DC blocker (5 Hz), settling to exact silence: once its input is
+// exactly zero and what is left of the previous sound is below -120 dB, it resets, so a silent engine writes zeros
+// (and resting it changes nothing). The pulse wave is not zero-mean, and nothing after the oscillators removed it.
+inline double dcOut(dsp::DcBlock& d, double x) {
+  if (x == 0.0 && std::fabs(d.x1) < 1e-6 && std::fabs(d.y1) < 1e-6) {
+    d.reset();
+    return 0.0;
+  }
+  return d.process(x);
+}
+
 constexpr int kCycle = 4096;
 constexpr int kWarmVoices = 12;
 
@@ -58,6 +69,8 @@ double warmBase(int shape, double x, double knob) {
     case WsSine: {  // sine morphing into sine^4 on the width knob
       const double m = std::clamp((std::floor(knob * 96.0) + 4.0) / 96.0, 0.0, 1.0);
       const double s = std::sin(dsp::kTwoPi * x);
+      // The offset this leaves (3/8 of m) stays in the wave: Ring 1x2 needs it to let the plain tones through
+      // (test_c080_warm_ring). The output's DC blocker takes it off the sound.
       return s + (s * s * s * s - s) * m;
     }
     default: return 0.0;
@@ -166,7 +179,8 @@ class WarmGen final : public Generator {
   bool active() const override {
     for (const auto& v : voices_)
       if (v.on) return true;
-    return false;
+    // K-481: the output DC blocker's tail plays out (dcOut settles it to exact zero).
+    return std::fabs(dcL_.x1) >= 1e-6 || std::fabs(dcL_.y1) >= 1e-6 || std::fabs(dcR_.x1) >= 1e-6 || std::fabs(dcR_.y1) >= 1e-6;
   }
   bool perVoiceExpression() const override { return true; }  // K-193
 
@@ -191,6 +205,7 @@ class WarmGen final : public Generator {
 
   void configure(const PluginState& s, const ChannelAux&, const ProcessContext& ctx) override {
     sr_ = ctx.sampleRate > 0 ? ctx.sampleRate : 44100.0;
+    dcL_.setFreq(sr_, 5.0), dcR_.setFreq(sr_, 5.0);  // K-481
     auto p = [&](int i, float d) { return static_cast<double>(std::clamp(prm(s, i, d), 0.f, 1.f)); };
     for (int k = 0; k < 3; ++k) {
       on_[k] = prmb(s, WmOsc1On + k);
@@ -296,6 +311,7 @@ class WarmGen final : public Generator {
   void onKill() override {
     for (auto& v : voices_) v.on = false;
     chorusBuf_.fill(0.f);
+    dcL_.reset(), dcR_.reset();  // K-481
   }
 
   // LFO outputs (bipolar for pitch, unipolar for the filter) at phase ph.
@@ -412,8 +428,8 @@ class WarmGen final : public Generator {
         left += x0 + (x1 - x0) * fr;
         chW_ = (chW_ + 1) % kChorus;
       }
-      L[i] += static_cast<float>(left);
-      R[i] += static_cast<float>(out);
+      L[i] += static_cast<float>(dcOut(dcL_, left));  // K-481: the output DC blocker
+      R[i] += static_cast<float>(dcOut(dcR_, out));
     }
     songPos_ += n;
   }
@@ -433,6 +449,7 @@ class WarmGen final : public Generator {
   double rateDiv_ = 1;
   double songPos_ = 0;
   std::array<float, kChorus> chorusBuf_{};
+  dsp::DcBlock dcL_, dcR_;  // K-481
   int chW_ = 0;
   double chRead_ = kChorus / 2, chRate_ = 1.0, chDir_ = 1.0;
   uint64_t clock_ = 0;

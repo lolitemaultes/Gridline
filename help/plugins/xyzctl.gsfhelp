@@ -1,0 +1,127 @@
+--- topic
+id: plugin[gl.xyzctl]
+kind: window
+title: X-Y-Z Pad
+summary: A controller whose X, Y and Z positions are sent as three modulation outputs.
+keywords: [pad, xyz, controller, modulation]
+tags: [plugins, controls]
+status: draft
+---
+Each axis has its own minimum and maximum. Smoothing sets how gently the outputs follow.
+
+--- topic
+id: plugin[gl.xyzctl]/params/x
+kind: pluginParam
+param: 0
+title: X position
+summary: Where the hand is on the X axis.
+keywords: [pad, position]
+tags: [plugins, effects]
+status: draft
+---
+Drag on the pad, or on the strip for Z. Link the output to other controls.
+
+--- topic
+id: plugin[gl.xyzctl]/params/xMin
+kind: pluginParam
+param: 3
+title: X min
+summary: The X output at the low end.
+keywords: [minimum, range]
+tags: [plugins, effects]
+status: draft
+---
+Set it above max to turn the axis around.
+
+--- topic
+id: plugin[gl.xyzctl]/params/xMax
+kind: pluginParam
+param: 4
+title: X max
+summary: The X output at the high end.
+keywords: [maximum, range]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.xyzctl]/params/y
+kind: pluginParam
+param: 1
+title: Y position
+summary: Where the hand is on the Y axis.
+keywords: [pad, position]
+tags: [plugins, effects]
+status: draft
+---
+Drag on the pad, or on the strip for Z. Link the output to other controls.
+
+--- topic
+id: plugin[gl.xyzctl]/params/yMin
+kind: pluginParam
+param: 5
+title: Y min
+summary: The Y output at the low end.
+keywords: [minimum, range]
+tags: [plugins, effects]
+status: draft
+---
+Set it above max to turn the axis around.
+
+--- topic
+id: plugin[gl.xyzctl]/params/yMax
+kind: pluginParam
+param: 6
+title: Y max
+summary: The Y output at the high end.
+keywords: [maximum, range]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.xyzctl]/params/z
+kind: pluginParam
+param: 2
+title: Z position
+summary: Where the hand is on the Z axis.
+keywords: [pad, position]
+tags: [plugins, effects]
+status: draft
+---
+Drag on the pad, or on the strip for Z. Link the output to other controls.
+
+--- topic
+id: plugin[gl.xyzctl]/params/zMin
+kind: pluginParam
+param: 7
+title: Z min
+summary: The Z output at the low end.
+keywords: [minimum, range]
+tags: [plugins, effects]
+status: draft
+---
+Set it above max to turn the axis around.
+
+--- topic
+id: plugin[gl.xyzctl]/params/zMax
+kind: pluginParam
+param: 8
+title: Z max
+summary: The Z output at the high end.
+keywords: [maximum, range]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.xyzctl]/params/smoothing
+kind: pluginParam
+param: 9
+title: Smoothing
+summary: How gently the outputs follow the hand.
+keywords: [smoothing, glide]
+tags: [plugins, effects]
+status: draft
+---
+Longer is smoother but slower.

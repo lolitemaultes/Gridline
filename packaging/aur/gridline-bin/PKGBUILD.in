@@ -23,7 +23,7 @@ package() {
   cd "Gridline-${_ver}-linux-${CARCH}"
   install -d "${pkgdir}/usr"
   # bin/, share/ (assets, desktop entry, icons, file type, AppStream metadata, Import from URL's
-  # yt-dlp and FFmpeg) and lib/ (Gridline and the Gridline Suite as VST3 and CLAP plugins).
+  # yt-dlp and FFmpeg) and lib/ (Gridline as VST3 and CLAP plugins).
   cp -a bin share lib "${pkgdir}/usr/"
   install -Dm644 README.txt "${pkgdir}/usr/share/doc/${pkgname}/README.txt"
 }

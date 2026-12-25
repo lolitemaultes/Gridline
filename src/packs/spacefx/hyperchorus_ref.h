@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx::hcref {
 
@@ -37,7 +38,7 @@ struct Biquad {
   float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
   float x1[2] = {}, x2[2] = {}, y1[2] = {}, y2[2] = {};
   void set(bool hp, double f, double sr) {
-    double w = 2 * kPi * std::clamp(f, 1.0, sr * 0.49) / sr, c = std::cos(w), al = std::sin(w) / (2 * 0.5), a0 = 1 + al;
+    double w = 2 * kPi * gl::clampSafe(f, 1.0, sr * 0.49) / sr, c = std::cos(w), al = std::sin(w) / (2 * 0.5), a0 = 1 + al;
     double B0 = hp ? (1 + c) / 2 : (1 - c) / 2, B1 = hp ? -(1 + c) : 1 - c;
     b0 = static_cast<float>(B0 / a0), b1 = static_cast<float>(B1 / a0), b2 = b0;
     a1 = static_cast<float>(-2 * c / a0), a2 = static_cast<float>((1 - al) / a0);

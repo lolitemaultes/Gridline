@@ -431,6 +431,58 @@ void testVersionGate() {
          "two different builds with the same version string are refused too");
 }
 
+// K-642: an older Gridline does not write song-wide fields it does not know (Session.cpp takes them out of the shared song at its
+// next song-wide edit). It must never get to share a song that has them: two members at work, one updates.
+void testMemberUpdates() {
+  World w;
+  Machine a, b;
+  w.make(a, "Alex", "0.7.9");
+  w.make(b, "Sam", "0.7.9");
+  createProject(w, a, "upd_a");
+  joinWith(w, b, readyCode(w, a, a.hub->createInvite(60)), "upd_b");
+  for (int i = 0; i < 200 && !b.peer.s->ready(); ++i) w.run(0.05);
+  w.run(1.0);
+  expect(b.peer.s->ready() && sim::songText(a.peer) == sim::songText(b.peer), "two members on 0.7.9 share a song");
+  // Gridline started again, `m` on version `v`.
+  auto restart = [&w](Machine& m, const std::string& v) {
+    VersionInfo vi;
+    vi.app = v, vi.build = "test";
+    Profile p;
+    p.name = m.label;
+    m.hub->setSession(nullptr);
+    m.hub.reset();
+    w.run(1.0);
+    m.hub = std::make_unique<Hub>(std::make_unique<MemFabric>(w.net, m.label), m.peer.id, p, vi, m.cfg);
+    m.hub->wallSec = [&w] { return w.wall; };
+    m.hub->setSession(m.peer.s.get());
+  };
+  auto edit = [&](Machine& m, double tempo) {
+    m.peer.doc.editSong("tempo", [&](Song& s) { s.tempo = tempo; });
+    w.run(60.0);
+  };
+  w.ms = {&a};
+  restart(b, "0.7.9");
+  w.ms = {&a, &b};
+  edit(a, 121);
+  expect(b.peer.doc.song().tempo == 121, "one starts Gridline again, the same version: they are together again");
+  w.ms = {&a};
+  restart(b, "0.8.0");
+  w.ms = {&a, &b};
+  bool told = false;
+  b.hub->onVersionRefusal = [&](const Hub::Refusal& r) { told = told || (r.who == "Alex" && !r.weAreOlder); };
+  b.peer.doc.editSong("pitch", [](Song& s) { s.masterPitch = 2; });  // (stands for a field only 0.8.0 knows)
+  edit(a, 133);
+  expect(b.peer.doc.song().tempo == 121 && b.peer.doc.song().masterPitch == 2, "one updates to 0.8.0: nothing of the older member's reaches them");
+  expect(a.peer.doc.song().masterPitch == 0, "... nor the other way round");
+  expect(told, "... and the updated one is told that the other has to update");
+  w.ms = {&b};
+  restart(a, "0.8.0");
+  w.ms = {&a, &b};
+  w.run(60.0);
+  expect(sim::songText(a.peer) == sim::songText(b.peer) && a.peer.doc.song().tempo == 133 && a.peer.doc.song().masterPitch == 2,
+         "both on 0.8.0: what each set meanwhile is there for both");
+}
+
 void testRelayAndMesh() {
   World w;
   Machine a, b, c;
@@ -864,6 +916,7 @@ int main() {
   testInviteFlow();
   testReplyAndExpiry();
   testVersionGate();
+  testMemberUpdates();
   testRelayAndMesh();
   testVersionGateRule();
   testRemovalNet();

@@ -12,6 +12,7 @@
 #include <mutex>
 #include <set>
 #include <system_error>
+#include "../ProvenanceRender.h"
 #include "../../core/Automation.h"
 #include "../../core/ClipRate.h"
 #include "../../core/Platform.h"
@@ -22,6 +23,9 @@
 #include "AnalysisFile.h"
 #include "AnalysisWorker.h"
 #include "CurveRender.h"
+#include "PolyAnalysis.h"
+#include "ScribeEngine.h"
+#include "../../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -84,8 +88,9 @@ bool safeSharedName(const std::string& rel) {
 MelodicSettings settingsOf(const scribe::AnalysisRef& a) {
   MelodicSettings s;
   s.fminHz = std::clamp(a.lo, 30.0, 2000.0);
-  s.fmaxHz = std::clamp(a.hi, s.fminHz * 1.5, 4000.0);
+  s.fmaxHz = gl::clampSafe(a.hi, s.fminHz * 1.5, 4000.0);
   s.sensitivity = std::clamp(a.sensitivity, 0.0, 1.0);
+  s.mode = a.mode == "polyphonic" ? 1 : 0;  // (K-470 K6: chords and parts)
   return s;
 }
 
@@ -117,7 +122,7 @@ bool writeTake(const std::string& path, const std::vector<std::vector<float>>& t
   std::error_code ec;
   fs::create_directories(fs::path(path).parent_path(), ec);
   const std::string tmp = path + ".part.wav";
-  if (!writeWavFile(tmp, buf, static_cast<int>(std::lround(sr)), 32)) return false;
+  if (!writeWavFile(tmp, buf, static_cast<int>(std::lround(sr)), 32)) return false;  // origin: caller (the take's map is written by its caller)
   fs::rename(tmp, path, ec);
   if (ec) fs::remove(tmp, ec);
   return !ec;
@@ -180,6 +185,7 @@ bool modelFits(const scribe::Model& m) { return jsonCompact(scribe::toJson(m)).s
 
 std::string clipOwner(uint64_t clipId) { return "clip:" + std::to_string(clipId); }
 std::string pluginOwner(const std::string& samplePath) { return "plug:" + samplePath; }
+std::string pluginOwner(const std::string& samplePath, uint64_t channel) { return pluginOwner(samplePath) + "#" + std::to_string(channel); }
 
 std::string soundId(const Sample& s) {
   uint64_t h = 1469598103934665603ull;
@@ -236,6 +242,16 @@ void setGain(scribe::Model& m, const std::string& id, float db) {
   if (i >= 0) m.notes[static_cast<size_t>(i)].gainDb = std::clamp(db, -60.f, 12.f);
 }
 
+bool setAnalyseMode(scribe::Model& m, bool chords) {
+  const char* mode = chords ? "polyphonic" : "melodic";
+  if (m.ana.mode == mode) return false;
+  m.ana.mode = mode;
+  m.ana.key.clear(), m.ana.hash.clear(), m.ana.file.clear();
+  m.ana.version = 0;  // (the newest analyser of the mode, set when it is seeded)
+  m.notes.clear();
+  return true;
+}
+
 uint64_t mergeKey(const char* field, const std::vector<std::string>& ids) {
   uint64_t h = fnv1a64(field, std::char_traits<char>::length(field), 0x5c71be00ull);
   for (const std::string& id : ids) h = fnv1a64(id.data(), id.size(), h ^ 0x2c);
@@ -251,7 +267,7 @@ namespace {
 // NaN where the frame is unvoiced.
 double editedPitchAt(const scribe::Model& m, const scribe::NoteEdit& n, const MelodicAnalysis& a, double s) {
   if (a.hop <= 0 || a.f0.empty()) return std::nan("");
-  const int64_t i = std::clamp<int64_t>(static_cast<int64_t>(std::llround(s / a.hop)), 0, static_cast<int64_t>(a.f0.size()) - 1);
+  const int64_t i = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(s / a.hop)), 0, static_cast<int64_t>(a.f0.size()) - 1);
   const double F = a.f0[static_cast<size_t>(i)];
   if (F <= 0) return std::nan("");
   double C = i < static_cast<int64_t>(a.centre.size()) ? a.centre[static_cast<size_t>(i)] : F;
@@ -314,7 +330,7 @@ MidiFileData modelToMidi(const scribe::Model& m, const TempoMap& map, int ppq, d
         const double songSec = map.secondsAt(static_cast<double>(t) / scale) - t0Sec;
         const double outSample = (songSec * sp + sourceStart) * sr;
         const double src = static_cast<double>(n.t0) + (outSample - static_cast<double>(n.t0 + n.o0)) * srcLen / outLen;
-        const double p = editedPitchAt(m, n, *bends, std::clamp(src, static_cast<double>(n.t0), static_cast<double>(n.t1)));
+        const double p = editedPitchAt(m, n, *bends, gl::clampSafe(src, static_cast<double>(n.t0), static_cast<double>(n.t1)));
         if (std::isfinite(p)) last = p - key;
         widest = std::max(widest, std::fabs(last));
         pts.push_back({t, last});
@@ -382,6 +398,21 @@ struct Owner {
   bool publishing = false, loading = false;
   std::shared_ptr<const MelodicAnalysis> ana;
   std::string anaFile;  // the shared file `ana` was read from
+  // K-470 K1: the shared file was missing, so the model's own analyser made it again here. When the bytes came out
+  // the same the file is restored under its name; when they did not (another CPU), `ana` is provisional: this
+  // computer's own reading, used until the shared file itself turns up (a collaborator's, still on its way).
+  std::shared_ptr<AnalysisJob> reJob;
+  bool rePublishing = false, provisional = false;
+  // K-470 K1: "Update the note engine": the newest analysis of the sound, then the edits mapped onto it.
+  std::shared_ptr<AnalysisJob> upJob;
+  bool upPublishing = false, upReady = false;
+  scribe::Model upFrom;
+  scribe::EngineUpdate up;
+  std::string upError;
+  // K-470 K6: the chords hint's polyphonic reading of the sound, and the share it gave (-1 not yet, -2 failed)
+  std::shared_ptr<AnalysisJob> hintJob;
+  std::string hintFor;  // its analysis key
+  double hintShare = -1;
   bool hasSeed = false;
   scribe::Model seed;
   std::shared_ptr<RenderCtx> rc;
@@ -479,9 +510,12 @@ struct Service::State {
                   const std::shared_ptr<const MelodicAnalysis>& ana, const scribe::Model& m, const std::string& key, uint64_t gen,
                   const std::string& owner) {
     if (gen && rc.latest.load() != gen) return false;  // a newer model is on its way
-    const std::string prep = srcId + "|" + anaFile;
+    // K-470 K1: the model's own renderer (an old Scribe: the frozen one it was made with)
+    RenderOptions ro;
+    ro.version = scribe::rendererFor(m);
+    const std::string prep = srcId + "|" + anaFile + "|" + std::to_string(ro.version) + "|" + std::to_string(reinterpret_cast<uintptr_t>(ana.get()));
     if (rc.preparedFor != prep) {
-      if (!rc.r.prepare(channelsOf(*src), src->sampleRate, ana)) return false;
+      if (!rc.r.prepare(channelsOf(*src), src->sampleRate, ana, ro)) return false;
       rc.preparedFor = prep;
     }
     rc.r.setModel(m);
@@ -489,6 +523,8 @@ struct Service::State {
     if (!rc.r.render(0, [&rc](float f) { rc.progress.store(f, std::memory_order_relaxed); }, gen ? &rc.cancel : nullptr)) return false;
     const std::string path = takePath(key);
     if (!writeTake(path, rc.r.take(), src->sampleRate)) return false;
+    // K-321 c: the take is its source second for second (pitch only): an exact map.
+    if (!src->path.empty()) prov::write(path, prov::linear(src->path, 0.0, src->seconds(), src->seconds(), false, "scribe", nullptr, src->seconds()));
     {
       std::lock_guard<std::mutex> lk(mu);
       takes[key] = path;
@@ -503,23 +539,26 @@ struct Service::State {
   // The owner's analysis (the shared file the model names) is held: true. False while it loads or is
   // missing (phase Loading / Waiting / Failed set). Lock held.
   bool ensureAnalysis(Owner& o, const std::string& owner, const SamplePtr& source, const scribe::Model& model) {
-    if (!o.ana || o.anaFile != model.ana.file) {
+    if (!o.ana || o.anaFile != model.ana.file || o.provisional) {
       auto it = analyses.find(model.ana.file);
       if (it != analyses.end()) {
         o.ana = it->second;
         o.anaFile = model.ana.file;
+        o.provisional = false;
       }
     }
-    if (o.ana && o.anaFile == model.ana.file) return true;
+    std::string path;
+    if (o.ana && o.anaFile == model.ana.file) {
+      if (!o.provisional) return true;
+      path = sharedPath(model.ana.file, false);  // the shared file itself has turned up: it replaces this computer's reading
+      if (path.empty() || o.loading) return true;
+    }
     if (o.loading) {
       o.phase = Phase::Loading;
       return false;
     }
-    const std::string path = sharedPath(model.ana.file, false);
-    if (path.empty()) {
-      o.phase = Phase::Waiting;
-      return false;
-    }
+    if (path.empty()) path = sharedPath(model.ana.file, false);
+    if (path.empty()) return remake(o, owner, source, model);
     o.loading = true;
     o.phase = Phase::Loading;
     SamplePtr src = source;
@@ -533,6 +572,7 @@ struct Service::State {
       if (it == S->owners.end() || it->second.srcPtr != src.get()) return;
       it->second.loading = false;
       if (!a) {
+        if (it->second.provisional) return;  // (this computer's own reading stays)
         it->second.phase = Phase::Failed;
         it->second.error = err.empty() ? "the analysis file is damaged" : err;
         return;
@@ -540,6 +580,66 @@ struct Service::State {
       S->analyses[file] = a;
       it->second.ana = a;
       it->second.anaFile = file;
+      it->second.provisional = false;
+    });
+    return false;
+  }
+  // K-470 K1: a seeded model whose shared analysis file is missing (a project copied without its Audio folder; a
+  // collaborator's file not here yet): the model's own analyser (never the newest) reads the sound again, so its
+  // note ids and edits still match. Bytes that come out the same restore the file under its name; otherwise the
+  // reading is provisional until the file itself turns up. Lock held; false until the analysis is held.
+  bool remake(Owner& o, const std::string& owner, const SamplePtr& source, const scribe::Model& model) {
+    if (model.notes.empty()) {  // (not seeded: only the shared file may seed it)
+      o.phase = Phase::Waiting;
+      return false;
+    }
+    const uint32_t v = analyserToRun(model.ana.version, settingsOf(model.ana).mode);
+    if (v == 0) {
+      o.phase = Phase::Failed;
+      o.error = "these notes were made by a newer Scribe and their analysis file is missing: the original plays";
+      return false;
+    }
+    if (!o.reJob) {
+      if (!o.mono) o.mono = monoOf(*source);
+      o.reJob = analyser().request(o.srcId, o.mono, source->sampleRate, settingsOf(model.ana), v);
+    }
+    o.phase = Phase::Analysing;
+    o.progress = o.reJob->progress();
+    const AnalysisJob::State js = o.reJob->state();
+    if (js == AnalysisJob::Failed || js == AnalysisJob::Cancelled) {
+      o.phase = Phase::Failed;
+      o.error = "the analysis file is missing and could not be made again";
+      o.reJob.reset();
+      return false;
+    }
+    if (js != AnalysisJob::Done || o.rePublishing) return false;
+    o.rePublishing = true;
+    std::shared_ptr<const MelodicAnalysis> res = o.reJob->result();
+    const std::string file = model.ana.file, srcId = o.srcId, path = sharedPath(file, true);
+    State* S = this;
+    SamplePtr src = source;
+    work.post([S, owner, src, res, file, srcId, path] {
+      bool exact = false;
+      if (res) {
+        const std::vector<uint8_t> bytes = encodeAnalysis(*res, srcId);
+        exact = file == "Audio/" + sha256Hex(bytes.data(), bytes.size()) + ".glpitch";
+        if (exact && !fileExists(path)) writeBytesAtomic(path, bytes);  // the project has its file again
+      }
+      std::lock_guard<std::mutex> lk2(S->mu);
+      auto it = S->owners.find(owner);
+      if (it == S->owners.end() || it->second.srcPtr != src.get()) return;
+      Owner& w = it->second;
+      w.rePublishing = false;
+      w.reJob.reset();
+      if (!res) {
+        w.phase = Phase::Failed;
+        w.error = "the analysis file is missing and could not be made again";
+        return;
+      }
+      if (exact) S->analyses[file] = res;
+      w.ana = res;
+      w.anaFile = file;
+      w.provisional = !exact;
     });
     return false;
   }
@@ -689,7 +789,10 @@ bool Service::update(const std::string& owner, const SamplePtr& source, const sc
       std::shared_ptr<const MelodicAnalysis> res = o.job->result();
       scribe::AnalysisRef ana = model.ana;
       ana.key = o.job->key();
-      ana.version = kMelodicAnalyserVersion;
+      // K-470 K1: a new Scribe is made with the newest engines and keeps them (K6: the newest of its mode; a melodic
+      // analysis made here is always the newest melodic one)
+      ana.version = res ? res->analyserVersion : kMelodicAnalyserVersion;
+      ana.renderer = kRendererVersion;
       const std::string srcId = o.srcId;
       S->work.post([S, owner, src, res, ana, srcRef, srcId]() mutable {
         std::string err;
@@ -745,7 +848,8 @@ bool Service::update(const std::string& owner, const SamplePtr& source, const sc
     o.progress = 1;
     return false;
   }
-  const std::string key = takeKey(model, source->sampleRate);
+  // K-470 K1: a take of a provisional analysis (made again here, not the shared file's bytes) has a key of its own
+  const std::string key = takeKey(model, source->sampleRate) + (o.provisional && o.anaFile == model.ana.file ? "p" : "");
   if (S->takes.count(key)) {
     o.phase = Phase::Ready;
     o.takeReady = true;
@@ -789,6 +893,136 @@ bool Service::update(const std::string& owner, const SamplePtr& source, const sc
   return false;
 }
 
+bool Service::startEngineUpdate(const std::string& owner, const SamplePtr& source, const scribe::Model& model) {
+  State* S = st_.get();
+  std::lock_guard<std::mutex> lk(S->mu);
+  auto it = S->owners.find(owner);
+  if (!source || model.notes.empty() || it == S->owners.end()) return false;
+  Owner& o = it->second;
+  if (o.srcPtr != source.get() || o.srcId.empty() || (!model.src.id.empty() && model.src.id != o.srcId)) return false;
+  if (o.upJob) o.upJob->cancel();
+  o.upFrom = model;
+  o.up = {};
+  o.upReady = o.upPublishing = false;
+  o.upError.clear();
+  o.upJob = S->analyser().request(o.srcId, monoOf(*source), source->sampleRate, settingsOf(model.ana), kMelodicAnalyserVersion);
+  return true;
+}
+
+bool Service::engineUpdatePending(const std::string& owner) const {
+  State* S = st_.get();
+  std::lock_guard<std::mutex> lk(S->mu);
+  auto it = S->owners.find(owner);
+  if (it == S->owners.end()) return false;
+  const Owner& o = it->second;
+  return o.upJob || o.upPublishing || o.upReady || !o.upError.empty();
+}
+
+Service::ChordHint Service::chordHint(const std::string& owner, const SamplePtr& source, const scribe::Model& model) {
+  ChordHint h;
+  State* S = st_.get();
+  std::lock_guard<std::mutex> lk(S->mu);
+  auto it = S->owners.find(owner);
+  if (!source || model.notes.empty() || model.ana.mode != "melodic" || it == S->owners.end()) return h;
+  Owner& o = it->second;
+  if (o.srcPtr != source.get() || o.srcId.empty() || (!model.src.id.empty() && model.src.id != o.srcId)) return h;
+  MelodicSettings s = settingsOf(model.ana);
+  s.mode = 1;
+  const std::string key = analysisKey(o.srcId, s);
+  if (o.hintFor != key) {  // (a new sound or other settings: read again)
+    if (o.hintJob) o.hintJob->cancel();
+    o.hintJob.reset();
+    o.hintFor = key;
+    o.hintShare = -1;
+  }
+  if (o.hintShare == -1 && !o.hintJob) o.hintJob = S->analyser().request(o.srcId, monoOf(*source), source->sampleRate, s);
+  if (o.hintJob && o.hintJob->finished()) {
+    const std::shared_ptr<const MelodicAnalysis> r = o.hintJob->result();
+    o.hintShare = r ? chordShare(*r) : -2;
+    o.hintJob.reset();
+  }
+  if (o.hintShare == -2) return h;
+  h.applies = true;
+  h.ready = o.hintShare >= 0;
+  h.share = std::max(0.0, o.hintShare);
+  h.show = h.ready && h.share > kChordHintShare;
+  return h;
+}
+
+int Service::pollEngineUpdate(const std::string& owner, scribe::EngineUpdate* out, std::string* err) {
+  State* S = st_.get();
+  std::lock_guard<std::mutex> lk(S->mu);
+  auto it = S->owners.find(owner);
+  if (it == S->owners.end()) {
+    if (err) *err = "no sound";
+    return -1;
+  }
+  Owner& o = it->second;
+  if (o.upReady) {
+    if (out) *out = std::move(o.up);
+    o.up = {};
+    o.upReady = false;
+    return 1;
+  }
+  if (!o.upError.empty()) {
+    if (err) *err = o.upError;
+    o.upError.clear();
+    return -1;
+  }
+  if (!o.upJob) {
+    if (err) *err = "no update was started";
+    return -1;
+  }
+  const AnalysisJob::State js = o.upJob->state();
+  if (js == AnalysisJob::Failed || js == AnalysisJob::Cancelled) {
+    o.upJob.reset();
+    if (err) *err = "the newer analysis failed";
+    return -1;
+  }
+  if (js != AnalysisJob::Done || o.upPublishing) return 0;
+  o.upPublishing = true;
+  std::shared_ptr<const MelodicAnalysis> res = o.upJob->result();
+  scribe::AnalysisRef ref = o.upFrom.ana;
+  ref.key = o.upJob->key();
+  ref.version = kMelodicAnalyserVersion;
+  ref.renderer = kRendererVersion;
+  const std::string srcId = o.srcId;
+  const Sample* src = o.srcPtr;
+  scribe::Model from = o.upFrom;
+  S->work.post([S, owner, src, res, ref, srcId, from]() mutable {
+    std::string e;
+    std::shared_ptr<const MelodicAnalysis> a;
+    if (res) {  // published as a shared file, as a first analysis is, and read back from it
+      const std::vector<uint8_t> bytes = encodeAnalysis(*res, srcId);
+      ref.file = "Audio/" + sha256Hex(bytes.data(), bytes.size()) + ".glpitch";
+      ref.hash = hex16(fnv1a64(bytes.data(), bytes.size()));
+      std::string path;
+      {
+        std::lock_guard<std::mutex> lk2(S->mu);
+        path = S->sharedPath(ref.file, true);
+      }
+      if (!fileExists(path) && !writeBytesAtomic(path, bytes)) e = "cannot write the analysis file";
+      else a = State::readShared(path, &e);
+    }
+    scribe::EngineUpdate up;
+    if (a) up = scribe::mapEdits(from, *a, ref);
+    std::lock_guard<std::mutex> lk2(S->mu);
+    auto w = S->owners.find(owner);
+    if (w == S->owners.end() || w->second.srcPtr != src) return;
+    Owner& ow = w->second;
+    ow.upPublishing = false;
+    ow.upJob.reset();
+    if (!a) {
+      ow.upError = e.empty() ? "the newer analysis failed" : e;
+      return;
+    }
+    S->analyses[ref.file] = a;
+    ow.up = std::move(up);
+    ow.upReady = true;
+  });
+  return 0;
+}
+
 Status Service::status(const std::string& owner) const {
   std::lock_guard<std::mutex> lk(st_->mu);
   Status s;
@@ -816,6 +1050,8 @@ void Service::forget(const std::string& owner) {
   if (it == st_->owners.end()) return;
   if (it->second.rc) it->second.rc->cancel.store(true), it->second.rc->latest.fetch_add(1);
   if (it->second.job) it->second.job->cancel();
+  if (it->second.reJob) it->second.reJob->cancel();
+  if (it->second.upJob) it->second.upJob->cancel();
   st_->owners.erase(it);
 }
 
@@ -832,7 +1068,19 @@ SamplePtr Service::take(const std::string& owner, const scribe::Model& model, co
     auto t = S->takes.find(key);
     if (t != S->takes.end()) path = t->second;
     auto o = S->owners.find(owner);
-    if (o != S->owners.end() && o->second.srcPtr == source.get()) latest = o->second.latestTake;
+    if (o != S->owners.end() && o->second.srcPtr == source.get()) {
+      latest = o->second.latestTake;
+    } else if (o == S->owners.end()) {
+      // 0.8.0: a program build of a Scribe instrument asks by its file (pluginOwner(path)); the instruments on
+      // that file have owners of their own (pluginOwner(path, channel)). The one rendering this very model is
+      // the one asking: its last take plays meanwhile (never another instrument's take of the same file).
+      const std::string pre = owner + "#";
+      for (auto it = S->owners.lower_bound(pre); it != S->owners.end() && it->first.compare(0, pre.size(), pre) == 0; ++it)
+        if (it->second.srcPtr == source.get() && it->second.wantKey == key) {
+          latest = it->second.latestTake;
+          break;
+        }
+    }
     auto a = S->analyses.find(model.ana.file);
     if (a != S->analyses.end()) ana = a->second;
     if (path.empty() && wait && fileExists(S->takePath(key))) path = S->takes[key] = S->takePath(key);
@@ -860,27 +1108,72 @@ SamplePtr Service::take(const std::string& owner, const scribe::Model& model, co
     }
     if (!model.src.id.empty() && id != model.src.id) return nullptr;
   }
+  bool provisional = false;
   if (!ana) {
     std::string p;
     {
       std::lock_guard<std::mutex> lk(S->mu);
       p = S->sharedPath(model.ana.file, false);
     }
-    if (p.empty() || !(ana = State::readShared(p, nullptr))) return nullptr;
-    std::lock_guard<std::mutex> lk(S->mu);
-    S->analyses[model.ana.file] = ana;
+    if (!p.empty()) ana = State::readShared(p, nullptr);
+    if (ana) {
+      std::lock_guard<std::mutex> lk(S->mu);
+      S->analyses[model.ana.file] = ana;
+    } else {
+      // K-470 K1: the file is missing or damaged: the model's own analyser reads the sound again, here (see remake)
+      const MelodicSettings ms = settingsOf(model.ana);
+      const uint32_t v = analyserToRun(model.ana.version, ms.mode);
+      if (v == 0 || model.notes.empty()) return nullptr;
+      auto a = std::make_shared<MelodicAnalysis>();
+      const std::shared_ptr<const std::vector<float>> mono = monoOf(*source);
+      if (!analyseVersion(v, mono->data(), static_cast<int64_t>(mono->size()), source->sampleRate, ms, *a)) return nullptr;
+      const std::vector<uint8_t> bytes = encodeAnalysis(*a, model.src.id);
+      if (model.ana.file == "Audio/" + sha256Hex(bytes.data(), bytes.size()) + ".glpitch") {  // the same bytes: the file is back
+        std::string w;
+        {
+          std::lock_guard<std::mutex> lk(S->mu);
+          w = S->sharedPath(model.ana.file, true);
+        }
+        if (!w.empty() && !fileExists(w)) writeBytesAtomic(w, bytes);
+        std::lock_guard<std::mutex> lk(S->mu);
+        S->analyses[model.ana.file] = a;
+      } else {
+        provisional = true;
+      }
+      ana = a;
+    }
   }
+  // (a take of a provisional analysis is kept apart: the shared file, once here, renders the real one)
+  const std::string renderKey = provisional ? key + "p" : key;
   RenderCtx rc;
-  if (!S->renderTake(rc, source, model.src.id, model.ana.file, ana, model, key, 0, owner)) return nullptr;
+  if (!S->renderTake(rc, source, model.src.id, model.ana.file, ana, model, renderKey, 0, owner)) return nullptr;
   std::string done;
   {
     std::lock_guard<std::mutex> lk(S->mu);
-    done = S->takes[key];
+    done = S->takes[renderKey];
   }
   return fitting(sampleCache().get(done), source);
 }
 
-SamplePtr Service::takeForLink(const std::string& owner, const std::string& linkText, const SamplePtr& source, bool wait) {
+namespace {
+thread_local const SongKeysScope* gSongKeys = nullptr;
+}  // namespace
+struct SongKeysAccess {
+  // The model with the song's key at songTick when it takes its key from the song (else the model itself).
+  static const scribe::Model& resolve(const scribe::Model& m, double songTick, bool beats, scribe::Model& tmp) {
+    const SongKeysScope* s = gSongKeys;
+    if (!m.g.fromSong || songTick < 0 || !s) return m;
+    tmp = m;
+    scribe::applySongKey(tmp, s->spans_.data(), static_cast<int>(s->spans_.size()), beats ? songTick * s->ppq_ : songTick);
+    return tmp;
+  }
+};
+SongKeysScope::SongKeysScope(std::vector<HarmonySpan> spans, int ppq) : spans_(std::move(spans)), ppq_(ppq > 0 ? ppq : 96), prev_(gSongKeys) {
+  gSongKeys = this;
+}
+SongKeysScope::~SongKeysScope() { gSongKeys = prev_; }
+
+SamplePtr Service::takeForLink(const std::string& owner, const std::string& linkText, const SamplePtr& source, bool wait, double songTick) {
   std::shared_ptr<const scribe::Model> m;
   {
     std::lock_guard<std::mutex> lk(st_->mu);
@@ -888,10 +1181,11 @@ SamplePtr Service::takeForLink(const std::string& owner, const std::string& link
     if (!p.ok || p.bypass || p.neutral) return nullptr;
     m = p.model;
   }
-  return take(owner, *m, source, wait);
+  scribe::Model tmp;
+  return take(owner, SongKeysAccess::resolve(*m, songTick, false, tmp), source, wait);
 }
 
-SamplePtr Service::takeForModelText(const std::string& owner, const std::string& modelText, const SamplePtr& source, bool wait) {
+SamplePtr Service::takeForModelText(const std::string& owner, const std::string& modelText, const SamplePtr& source, bool wait, double songBeat) {
   std::shared_ptr<const scribe::Model> m;
   {
     std::lock_guard<std::mutex> lk(st_->mu);
@@ -899,7 +1193,8 @@ SamplePtr Service::takeForModelText(const std::string& owner, const std::string&
     if (!p.ok || p.neutral) return nullptr;
     m = p.model;
   }
-  return take(owner, *m, source, wait);
+  scribe::Model tmp;
+  return take(owner, SongKeysAccess::resolve(*m, songBeat, true, tmp), source, wait);
 }
 
 bool Service::waitIdle(int ms) {
@@ -932,7 +1227,7 @@ void Service::reset() {
 
 SamplePtr clipTake(const Clip& c, const SamplePtr& raw, bool wait) {
   if (c.scribe.empty() || !raw) return nullptr;
-  return Service::get().takeForLink(clipOwner(c.id), c.scribe, raw, wait);
+  return Service::get().takeForLink(clipOwner(c.id), c.scribe, raw, wait, static_cast<double>(c.start));  // K-477 H5: its key where it starts
 }
 
 }  // namespace gl::pitch::link

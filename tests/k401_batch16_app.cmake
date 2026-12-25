@@ -1,5 +1,5 @@
 # Gridline - the redrawn synth editors (DCO Synth, FM Duo, Hex Synth, Twin VA, Pocket Synth, Sample Keys) in the real app
-# (hidden, isolated config and HOME, SDL's dummy audio), in each layout (Studio, Clips, Smooth, Tracker):
+# (hidden, isolated config and HOME, SDL's dummy audio), in Studio and the Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it (FM Duo and Sample Keys have no switch: "-");
@@ -63,15 +63,17 @@ function(plugv frame k)
   endif()
 endfunction()
 
-# <type> <window name> <switch parameter> <knob parameter>
+# <type> <window name> <switch parameter> <knob parameter> [<px right of the switch's place to click>]
+# Twin VA: its Mono switch is the Poly | Mono bar (K-544); "atparam" gives the Poly segment, on already, so the click
+# goes to Mono, one segment to the right.
 set(editors
   "gl.dcosynth DCO 12 38"
   "gl.fmduo FM - 3"
   "gl.hexsynth Hex 26 10"
-  "gl.twinva Twin 44 19"
+  "gl.twinva Twin 44 19 75"
   "gl.pocketsynth Pocket 28 9"
   "gl.samplekeys Sample - 4")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)
@@ -79,6 +81,11 @@ foreach(e IN LISTS editors)
   list(GET e 1 win)
   list(GET e 2 sw)
   list(GET e 3 kn)
+  set(swDx 0)
+  list(LENGTH e eFields)
+  if(eFields GREATER 4)
+    list(GET e 4 swDx)
+  endif()
   set(hasSw 1)
   if(sw STREQUAL "-")
     set(hasSw 0)
@@ -108,7 +115,7 @@ foreach(e IN LISTS editors)
 100 sdlkey z down ${M}
 101 sdlkey z up
 106 plug ${kn} ${sw}
-110 atparam ${sw}
+110 atparam ${sw} ${swDx} 0
 112 down 0
 113 up 0
 118 plug ${kn} ${sw}

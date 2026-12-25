@@ -162,13 +162,13 @@ void parallelEveryEffect() {
   Document d(s);
   size_t slot = 0;
   ObjectId pat = d.addPattern("p", 4);
-  const int inserts = static_cast<int>((fx.size() + kEffectSlots - 1) / kEffectSlots);
+  const int inserts = static_cast<int>((fx.size() + kDefaultEffectSlots - 1) / kDefaultEffectSlots);
   for (int k = 0; k < inserts; ++k) {
     ObjectId ch = d.addChannel("c" + std::to_string(k), "gl.synth");
     ObjectId t = d.addMixerTrack();
     d.routeChannel(ch, t);
     for (int st = 0; st < 64; st += 3) d.setStep(pat, ch, st, 100);
-    for (int sl = 0; sl < kEffectSlots && slot < fx.size(); ++sl) d.setSlotPlugin(t, sl, fx[slot++]);
+    for (int sl = 0; sl < kDefaultEffectSlots && slot < fx.size(); ++sl) d.setSlotPlugin(t, sl, fx[slot++]);
   }
   d.addClip(pat, 0, 0);
   std::printf("# %zu of %zu effect types placed on %d inserts\n", slot, fx.size(), inserts);

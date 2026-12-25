@@ -5,14 +5,17 @@
 #include "Keys.h"
 #include "../core/Crash.h"
 #include "../core/Platform.h"
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <mutex>
 #include <thread>
 #include <vector>
 #include "../../third_party/imgui/imgui.h"
+#include "../../third_party/imgui/imgui_internal.h"
 #include "../core/I18n.h"
 #include "../core/Log.h"
 #include "../core/Project.h"
@@ -68,6 +71,7 @@ struct Ask {
   bool open = false, keep = false;
   std::string path;
   bool zip = false;
+  bool modes = true;  // it has Gridline plugins to choose for (false: only the note for a collaborator)
   flp::GridlinePlugins mode = flp::GridlinePlugins::SuiteWithFallback;
   std::function<void(bool)> done;
 } ask;
@@ -109,6 +113,34 @@ const char* modeLabel(flp::GridlinePlugins m) {
   return "";
 }
 
+// K-538 (K-539: no cut text anywhere): `text` whole within `width`: lines broken after a separator (space _ - . /)
+// where one fits, and only where a single piece is wider than the line, between two characters (never inside one).
+void wrappedName(const std::string& text, float width, ImU32 col) {
+  auto isSep = [](char c) { return c == ' ' || c == '_' || c == '-' || c == '.' || c == '/' || c == '\\'; };
+  auto widthOf = [](const std::string& s, size_t a, size_t b) { return ImGui::CalcTextSize(s.c_str() + a, s.c_str() + b).x; };
+  auto nextChar = [&](size_t i) {  // the byte after the UTF-8 character at i
+    ++i;
+    while (i < text.size() && (static_cast<unsigned char>(text[i]) & 0xC0) == 0x80) ++i;
+    return i;
+  };
+  size_t start = 0;
+  while (start < text.size()) {
+    size_t end = start, lastSep = std::string::npos;
+    while (end < text.size()) {
+      const size_t nx = nextChar(end);
+      if (widthOf(text, start, nx) > width && end > start) break;
+      if (isSep(text[end])) lastSep = nx;
+      end = nx;
+    }
+    if (end < text.size() && lastSep != std::string::npos && lastSep > start) end = lastSep;
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextUnformatted(text.c_str() + start, text.c_str() + end);
+    ImGui::PopStyleColor();
+    start = end;
+    while (start < text.size() && text[start] == ' ') ++start;  // (a line does not start with the space it broke at)
+  }
+}
+
 void askWindow(App& a) {
   if (!ask.open) return;
   const std::string title = std::string(i18n::tr("Export FL Studio project")) + "###flpexportask";
@@ -120,29 +152,37 @@ void askWindow(App& a) {
   if (!vis) return;
   const auto& P = theme::pal();
   const float w = 520, indent = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
-  ui::TextFit(fs::path(ask.path).filename().string().c_str(), w, P.textDim);
+  wrappedName(fs::path(ask.path).filename().string(), w, P.textDim);
   ImGui::Dummy(ImVec2(w, theme::kS1));
-  ImGui::TextUnformatted(i18n::tr("Gridline plugins without an exact FL Studio counterpart"));
-  ImGui::Dummy(ImVec2(0, theme::kS1));
-  for (const auto& t : kModes) {
-    ImGui::PushID(static_cast<int>(t.mode));
-    if (ImGui::RadioButton(i18n::tr(t.label), ask.mode == t.mode)) ask.mode = t.mode;
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - indent);
-    ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr(t.hint));
+  if (a.doc.song().flOrigin.elsewhere) {  // K-566
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+    ImGui::TextUnformatted(i18n::tr("The settings that only FL Studio has stay with the person who imported this project. For an exact copy, ask them to export it."));
     ImGui::PopTextWrapPos();
-    ImGui::Dummy(ImVec2(0, theme::kS1));
-    ImGui::PopID();
+    if (ask.modes) ImGui::Dummy(ImVec2(0, theme::kS1));
   }
-  ImGui::Checkbox(i18n::tr("Use this choice for this project from now on"), &ask.keep);
-  {
-    std::string dflt = std::string(i18n::tr("Default for every project: ")) + modeLabel([&] {
-                         flp::GridlinePlugins m = flp::GridlinePlugins::SuiteWithFallback;
-                         flp::parseGridlinePlugins(a.settings.getString("export.flGridlinePlugins"), m);
-                         return m;
-                       }()) +
-                       i18n::tr(" (Settings, Project)");
-    ui::TextFit(dflt.c_str(), w, P.textFaint);
+  if (ask.modes) {
+    ImGui::TextUnformatted(i18n::tr("Gridline plugins without an exact FL Studio counterpart"));
+    ImGui::Dummy(ImVec2(0, theme::kS1));
+    for (const auto& t : kModes) {
+      ImGui::PushID(static_cast<int>(t.mode));
+      if (ImGui::RadioButton(i18n::tr(t.label), ask.mode == t.mode)) ask.mode = t.mode;
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - indent);
+      ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr(t.hint));
+      ImGui::PopTextWrapPos();
+      ImGui::Dummy(ImVec2(0, theme::kS1));
+      ImGui::PopID();
+    }
+    ImGui::Checkbox(i18n::tr("Use this choice for this project from now on"), &ask.keep);
+    {
+      std::string dflt = std::string(i18n::tr("Default for every project: ")) + modeLabel([&] {
+                           flp::GridlinePlugins m = flp::GridlinePlugins::SuiteWithFallback;
+                           flp::parseGridlinePlugins(a.settings.getString("export.flGridlinePlugins"), m);
+                           return m;
+                         }()) +
+                         i18n::tr(" (Settings, Project)");
+      wrappedName(dflt, w, P.textFaint);
+    }
   }
   const float bw = 96;
   ui::DialogFooter(ui::ButtonRowWidth(2, bw));
@@ -246,6 +286,23 @@ void progressWindow() {
   ImGui::PopStyleVar();
 }
 
+namespace {
+// K-538 (K-539: no cut text anywhere): a report cell's text whole, wrapped at the cell's (or the window's) width; the
+// table row grows with it (it was fitted with an ellipsis: "no audio copy: the channel play...").
+void wrapped(const char* text, ImU32 col) {
+  // in a table cell: as much room on the right as the cell padding gives on the left, from the cell's visible right
+  // edge (a stretched last column runs past the table's edge, and ImGui wraps at the column's own end)
+  float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  if (const ImGuiTable* tb = ImGui::GetCurrentTable())
+    right = std::min(right, std::min(tb->Columns[tb->CurrentColumn].MaxX, tb->InnerClipRect.Max.x) - ImGui::GetStyle().CellPadding.x);
+  ImGui::PushStyleColor(ImGuiCol_Text, col);
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(1.0f, right - ImGui::GetCursorScreenPos().x));
+  ImGui::TextUnformatted(text);
+  ImGui::PopTextWrapPos();
+  ImGui::PopStyleColor();
+}
+}  // namespace
+
 void reportWindow() {
   if (!last.open) return;
   ui::PlaceNextDialog(ImVec2(760, 460));
@@ -264,43 +321,54 @@ void reportWindow() {
     ImGui::End();
     return;
   }
-  ImGui::TextUnformatted(flp::exportSummary(last.report, last.file).c_str());
+  wrapped(flp::exportSummary(last.report, last.file).c_str(), P.text);  // (K-539: a long file name ran past the window)
   if (!last.report.files.empty()) {
     char b[160];
-    std::snprintf(b, sizeof b, i18n::tr("%d sample files rendered next to the project"), static_cast<int>(last.report.files.size()));
-    ui::TextFit(b, ImGui::GetContentRegionAvail().x, P.textDim);
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(last.report.files.size()), "%d sample file rendered next to the project",
+                                                  "%d sample files rendered next to the project").c_str());
+    wrapped(b, P.textDim);
   }
   ImGui::Spacing();
-  const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
+  const ImGuiTableFlags tf = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
   const float listH = ImGui::GetContentRegionAvail().y - ui::DialogFooterHeight(1);
-  if (ImGui::BeginTable("##flprep", 4, tf, ImVec2(0, std::max(80.0f, listH)))) {
+  if (ui::BeginRowTable("##flprep", 4, tf, ImVec2(0, std::max(80.0f, listH)))) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(i18n::tr("Where"), ImGuiTableColumnFlags_WidthFixed, 150);
     ImGui::TableSetupColumn(i18n::tr("Gridline plugin"), ImGuiTableColumnFlags_WidthFixed, 130);
     ImGui::TableSetupColumn(i18n::tr("Written as"), ImGuiTableColumnFlags_WidthFixed, 210);
     ImGui::TableSetupColumn(i18n::tr("Details"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
+    static const bool devGeo = std::getenv("GRIDLINE_DEV_FLPREPORT") != nullptr;  // K-538: tests read the cells' frame
+    if (devGeo)
+      if (const ImGuiTable* tb = ImGui::GetCurrentTable()) {
+        for (int i = 0; i < tb->ColumnsCount; ++i)
+          std::fprintf(stderr, "flpreportcol %d %.1f %.1f %.1f\n", i, tb->Columns[i].MinX, std::min(tb->Columns[i].MaxX, tb->InnerClipRect.Max.x),
+                       ImGui::GetStyle().CellPadding.x);  // (a stretched last column runs past the table's visible edge)
+        std::fprintf(stderr, "flpreporttable %.1f %.1f %.1f %.1f\n", tb->OuterRect.Min.y, tb->OuterRect.Max.y, tb->InnerClipRect.Min.x, tb->InnerClipRect.Max.x);
+      }
     for (const auto& p : last.report.plugins) {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
-      ui::TextFit(p.where.c_str(), ImGui::GetContentRegionAvail().x, P.text);
+      wrapped(p.where.c_str(), P.text);
       ImGui::TableNextColumn();
       const PluginInfo* pi = findPlugin(p.glType);
-      ui::TextFit(pi ? pi->name.c_str() : p.glType.c_str(), ImGui::GetContentRegionAvail().x, P.text);
+      wrapped(pi ? pi->name.c_str() : p.glType.c_str(), P.text);
       ImGui::TableNextColumn();
       const std::string as = std::string(actionLabel(p.quality)) + (p.flName.empty() ? "" : ": " + p.flName);
-      ui::TextFit(as.c_str(), ImGui::GetContentRegionAvail().x, p.quality == "placeholder" ? P.textDim : P.text);
+      wrapped(as.c_str(), p.quality == "placeholder" ? P.textDim : P.text);
       ImGui::TableNextColumn();
-      ui::TextFit(p.note.c_str(), ImGui::GetContentRegionAvail().x, P.textDim);
+      wrapped(p.note.c_str(), P.textDim);
     }
     for (const auto& wv : last.report.warnings) {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
-      ui::TextFit(i18n::tr("Note"), ImGui::GetContentRegionAvail().x, P.textDim);
+      wrapped(i18n::tr(C_("remarks", "Note")), P.textDim);
       ImGui::TableNextColumn();
       ImGui::TableNextColumn();
       ImGui::TableNextColumn();
-      ui::TextFit(wv.c_str(), ImGui::GetContentRegionAvail().x, P.textDim);
+      const int follow = last.report.songFollow;
+      const unsigned names = last.report.songFollowNames;
+      wrapped((follow > 0 && wv == flp::songFollowLine(follow, names) ? flp::songFollowLine(follow, names, true) : wv).c_str(), P.textDim);
     }
     ImGui::EndTable();
   }
@@ -320,7 +388,8 @@ std::string modeKey(const App& a) { return flp::gridlinePluginsKey(modeOf(a)); }
 bool start(App& a, const std::string& path, bool zip, std::function<void(bool)> done) { return startWith(a, path, zip, std::move(done), modeOf(a)); }
 
 void askAndStart(App& a, const std::string& path, bool zip, std::function<void(bool)> done) {
-  if (!hasSuiteCandidates(a.doc.song())) {
+  ask.modes = hasSuiteCandidates(a.doc.song());
+  if (!ask.modes && !a.doc.song().flOrigin.elsewhere) {
     startWith(a, path, zip, std::move(done), modeOf(a));
     return;
   }

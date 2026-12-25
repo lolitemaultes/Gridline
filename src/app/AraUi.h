@@ -67,6 +67,12 @@ struct WindowHooks {
   void (*menuDump)(const std::string& path) = nullptr;
   // Dev checks: after `ms`, every window of the process as pictures named after `base`, then Escape queued.
   void (*popupWatch)(const std::string& base, int ms) = nullptr;
+  // Dev checks (interaction study): a timed script of input events and pictures of the window, played by a
+  // worker thread at real time (so pictures land inside a gesture the plug-in tracks in a loop of its own).
+  // Lines: "wait ms", "down|drag|up|rdown|rup x y [mods] [clicks]", "move x y", "wheel x y lines [mods]",
+  // "key name [mods]", "shot tag", "burst tag n ms", "cursor tag". A log of times goes to <base>.log.
+  bool (*sequence)(void* win, const std::string& script, const std::string& base) = nullptr;
+  bool (*sequenceBusy)() = nullptr;
 };
 // K-465: --dev-input "ara <state [tag] | open <clip> | close | link <clip> [type] | remove <clip> | print <clip> | capture |
 // click <x> <y> [mods] [clicks] | drag <x0> <y0> <x1> <y1> [mods] | rclick <x> <y> [mods] | move <x> <y> |

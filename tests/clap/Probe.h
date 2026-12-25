@@ -1,5 +1,7 @@
 // What the in-tree CLAP test plugins saw last (exported as gridline_clap_probe()).
 #pragma once
+#include <atomic>
+#include <thread>
 #include <clap/clap.h>
 #include "../NoteLog.h"
 
@@ -18,6 +20,8 @@ struct GridlineClapProbe {
   int allNotesOff = 0;  // CC 123 (any channel)
   int allSoundOff = 0;  // CC 120 (any channel)
   int sustainOff = 0;   // CC 64 = 0
+  int chokes = 0, chokesAll = 0;  // K-567: note chokes, and those for every port, channel and key
+  uint32_t soundOffChannels = 0;  // K-567: channels CC 120 came on (bit per channel)
   GridlineNoteLog notes;  // what the synth received
   // K-144: MPE: channels notes started on (bit per channel), the zone message (RPN 6 on
   // channel 0, -1 = none) and the bend range RPN 0 seen on channel 1 (-1 = none).
@@ -35,4 +39,14 @@ struct GridlineClapProbe {
   // none), and the last channel pressure, CC 74 and poly aftertouch (with its channel) received.
   double exprPressure = -1, exprBrightness = -1;
   int chanPressure = -1, cc74 = -1, polyPressure = -1, exprChannel = -1;
+  // K-506 (GRIDLINE_TEST_PLUGIN_FAULT=ui-...): the gain's misbehaving interface.
+  int uiCalls = 0;          // times it made its wrong calls
+  int uiSizeDepthMax = 0;   // deepest nesting of set_size / adjust_size (1: never called again from inside)
+  int uiTicks = 0;          // times the gain's interface got its timer (GRIDLINE_TEST_GAIN_GUI, shown)
+  int uiAbsurdAnswers = 0;  // of its last five impossible sizes, how many the host said yes to
+  // K-321: the synth's calls that belong to the interface thread (init, activate, deactivate, destroy): how many
+  // instances were made, and how many of the calls came from another thread than `uiThread` (set by a test).
+  std::thread::id uiThread;
+  std::atomic<int> made{0}, offUiThread{0};
+  std::atomic<bool> hold{false};  // the synth's process does not return while set (a render that hangs)
 };

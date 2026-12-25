@@ -52,6 +52,7 @@
 #include <cmath>
 #include "../../packs/synths/synths.h"
 #include "FlpDec3.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::dec3 {
 
@@ -64,7 +65,7 @@ using gen2::set;
 constexpr int kTags = 151;
 
 double tlog(double x, double lo, double hi) { return lo * std::pow(hi / lo, std::clamp(x, 0.0, 1.0)); }
-int idx(double x, int n) { return std::clamp(static_cast<int>(std::lround(x * (n - 1))), 0, n - 1); }
+int idx(double x, int n) { return gl::clampSafe(static_cast<int>(std::lround(x * (n - 1))), 0, n - 1); }
 double bip(double x) { return std::clamp(x * 2.0 - 1.0, -1.0, 1.0); }
 
 // Value curves (reasoned from the control ranges and the presets' sound
@@ -337,7 +338,7 @@ bool decodeKeplerExo(Context&, const std::vector<Event>& evs, PluginMapping& m) 
   }
   set(m, fx + FxDlyOn, t.on(110) ? 1 : 0);
   // Delay time 0..1 → divisions from 1/32 to 1 bar (synced or not).
-  set(m, fx + FxDlyDiv, std::clamp(static_cast<int>(std::lround(t(113) * Div1_1)), 0, static_cast<int>(Div1_1)));
+  set(m, fx + FxDlyDiv, gl::clampSafe(static_cast<int>(std::lround(t(113) * Div1_1)), 0, static_cast<int>(Div1_1)));
   set(m, fx + FxDlyFb, 0.95 * t(115));
   set(m, fx + FxDlyMix, 0.6 * t(112));
   set(m, fx + FxRevOn, t.on(121) ? 1 : 0);

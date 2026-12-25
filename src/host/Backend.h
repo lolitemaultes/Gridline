@@ -88,7 +88,8 @@ struct NoteEvent {
   // note dialect, VST3); `expr` says which, `value` is 0..1 (timbre: 0.5 = centre).
   // GitHub #87: ExprVolume = the note's volume as a gain, 0..4 (1 = as it started; plugins with
   // supportsNoteVolume()).
-  enum Type : uint8_t { NoteOn, NoteOff, Tuning, Midi, Expression } type = NoteOn;
+  // K-567: Choke = every voice of the plugin ends now (formats with a message for it: takesChoke()).
+  enum Type : uint8_t { NoteOn, NoteOff, Tuning, Midi, Expression, Choke } type = NoteOn;
   enum Expr : uint8_t { ExprPressure = 0, ExprBrightness = 1, ExprVolume = 2 };
   uint8_t expr = ExprPressure;
   float value = 0;
@@ -125,6 +126,11 @@ struct Transport {
   // CLAP song_pos_seconds). < 0: unknown, derived from projectQn at `tempo` as before. ARA renderers
   // get it exactly, so a plugin that places regions in song seconds stays right under tempo changes.
   double projectSeconds = -1;
+  // K-477 H1: the song's chord at the block start (VST3 ProcessContext::chord; core/HarmonySpan.h
+  // hostChordOf). chordValid false: the song has no chord there (or not song mode).
+  bool chordValid = false;
+  uint8_t chordKeyNote = 0, chordRootNote = 0;
+  uint16_t chordMask = 0;
 };
 
 // MIDI / note output of a plugin (arpeggiators, chord generators, MIDI
@@ -187,6 +193,9 @@ class Editor {
   virtual void setSize(int w, int h) { (void)w, (void)h; }
   // Called every UI frame while open (editor idle for formats that need it).
   virtual void idle() {}
+  // K-546: whether its window can be seen (false: the user minimised it). A format that has a notion of it is told
+  // (CLAP: gui show / hide, and the plugin's timers slow while hidden). UI thread.
+  virtual void setVisible(bool visible) { (void)visible; }
   // The editor lives in its own top-level window owned by another process
   // (sandbox): the host opens no window and calls attach(nullptr).
   virtual bool external() const { return false; }
@@ -263,6 +272,9 @@ class Backend {
   // GitHub #87: the plugin takes a held note's volume (NoteEvent::ExprVolume) as a note expression
   // it says it understands (VST3 plugins listing the volume note expression).
   virtual bool supportsNoteVolume() const { return false; }
+  // K-567: NoteEvent::Choke reaches the plugin (CLAP plugins that take CLAP notes); the others are told
+  // with MIDI's All Notes Off and All Sound Off.
+  virtual bool takesChoke() const { return false; }
   // Non-destructive modulation (addParamMod) is understood for parameter `id`.
   virtual bool supportsParamMod(uint32_t id) const { (void)id; return false; }
   // A bypass the plugin implements itself (bypass parameter, VST2 soft
@@ -286,6 +298,11 @@ class Backend {
   // GitHub #92: the tail the plugin reports right now (a state can change it after activation); the
   // activation's value where the format cannot ask between activations.
   virtual int tailNow() { return tailSamples(); }
+  // K-546: the tail the plugin reports in the sense of its format's contract for leaving it out once
+  // silence has gone through it (UI thread): samples, or -1 when unknown or infinite (it is then never
+  // left out while playing). VST2: 0 = not told, 1 = none; VST3: kInfiniteTail; CLAP: its tail
+  // extension, or 0 once it has answered CLAP_PROCESS_SLEEP. Formats without such a contract: -1.
+  virtual int restTail() { return -1; }
   virtual int tailSamples() const { return 0; }
   // Plugin state as PluginState::data ("<prefix>:<base64…>"; see each format).
   virtual bool getState(std::string& data) = 0;
@@ -295,6 +312,9 @@ class Backend {
   // Tells the controller side about a value the engine sent (VST3 controller,
   // AU listeners); formats with one object ignore it.
   virtual void setParamNormalized(uint32_t id, double value) { (void)id, (void)value; }
+  // K-546: the values given to setParamNormalized since the last call go to the plugin now, at the end of a
+  // UI frame (an instance in its own process sends them as one message, not one call each). UI thread.
+  virtual void flushParamValues() {}
   virtual std::string paramText(uint32_t id, double normalized) const = 0;
   // Pending calls from the plugin and processor-reported parameter values.
   virtual void drainHostEvents(std::vector<HostEvent>& out) = 0;
@@ -343,6 +363,9 @@ class Backend {
     bool expected = false;
     if (lost_.compare_exchange_strong(expected, true)) lostError_ = std::current_exception();
   }
+  // Ends the plugin (UI thread, the audio thread kept away); only the destructor may follow. It may
+  // throw as any call does (a bridge whose other process is gone), which a destructor may not.
+  virtual void close() {}
   bool lost() const noexcept { return lost_.load(std::memory_order_acquire); }
   // Why, when it was not a broken connection (a string literal; set before markLost).
   void setLostReason(const char* why) noexcept { lostWhy_ = why; }
@@ -367,6 +390,18 @@ class Backend {
   // Out-of-process instances: the audio exchange so far, one line for test and log messages
   // (blocks sent / answered, budgets missed, the last wait against its budget). Empty otherwise.
   virtual std::string diagnostics() const { return {}; }
+  // K-473 S3: out-of-process instances: the real-time exchange so far, for the plugin report (any thread).
+  struct SandboxStats {
+    uint32_t blocks = 0;       // blocks sent to the plugin's process
+    uint32_t missed = 0;       // blocks that missed their budget: that plugin was silent for them
+    uint32_t worstWaitUs = 0;  // the longest real-time wait for a block (µs)
+    uint32_t budgetUs = 0;     // the last real-time budget (µs)
+    bool realtimeAsked = false;  // its process was asked to run its audio thread with real-time scheduling
+    uint32_t calls = 0;      // K-546: calls to its process from the UI thread (requests sent)
+    uint32_t idles = 0;      // K-546: of them, idle polls
+  };
+  // False for instances that run inside Gridline.
+  virtual bool sandboxStats(SandboxStats& out) const { (void)out; return false; }
   // K-437: how the instance's process is kept off the internet (sandbox/NetBlock.h NetGuard; 0: it is not).
   virtual int networkGuard() const { return 0; }
   // ---- K-91: ARA 2 (UI thread; host/ara/AraHost.h) ----
@@ -405,6 +440,19 @@ class Backend {
   // Runs n <= maxBlock() frames with the queued input (cleared afterwards).
   // False when inactive (outputs are then silent).
   virtual bool process(int n, const Transport& t) = 0;
+  // K-474 M9 (early dispatch): a plugin in its own process can be handed its block now and answer later,
+  // while the calling thread does other work. submit() hands over what process() would (same input,
+  // same block); collect() then waits for the answer and returns what process() would have returned.
+  // Every submit() is followed by one collect() (on that thread or another, never at the same time)
+  // before anything else is queued.
+  // Only backends that answer from elsewhere can (the sandbox); the others keep process().
+  virtual bool canSubmitEarly() const { return false; }
+  // K-474 M9: an engine block of `frames` starts; the calls until the next one are its pieces (a block
+  // split at notes). A plugin in its own process gets 0.8 of the whole block for all of them together,
+  // not 0.8 of each piece's own length (a 3-frame piece would have 54 us). Others ignore it.
+  virtual void engineBlock(int frames) { (void)frames; }
+  virtual void submit(int n, const Transport& t) { pendingN_ = n, pendingT_ = t; }
+  virtual bool collect() { return process(pendingN_, pendingT_); }
   // MIDI the plugin sent during the last process(), in offset order; false
   // when there is no more.
   virtual bool popMidiOut(MidiOut& m) { (void)m; return false; }
@@ -415,6 +463,8 @@ class Backend {
 
  private:
   std::vector<std::pair<uint32_t, int>> lookup_;
+  int pendingN_ = 0;     // K-474 M9: submit() of a backend that cannot submit early: process() at collect()
+  Transport pendingT_{};
 
  private:
   std::atomic<bool> lost_{false};
@@ -424,6 +474,9 @@ class Backend {
 };
 
 // Shared helpers.
+// An object that stays in memory on purpose because its end can't be run (a lost plugin throws from it): the leak check
+// of a sanitizer build leaves out this one object and what it holds, so that any other leak still shows.
+void keepForever(const void* object);
 std::string base64Encode(const std::string& bytes);
 bool base64Decode(const std::string& text, std::string& bytes);
 

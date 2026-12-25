@@ -1,0 +1,2911 @@
+--- topic
+id: plugin[gl.harmor]
+kind: window
+title: Halftone
+summary: A two-part additive and resynthesis synth built from banks of sine partials.
+keywords: [additive, resynthesis, partials, spectral]
+tags: [plugins, instruments]
+status: draft
+---
+Each part blends two timbres and shapes them with filters, blur, prism, a harmonizer, unison and tremolo, and can also play a picture or a resynthesised sound. A few controls are kept only for FL projects; their own topics say which.
+
+--- topic
+id: plugin[gl.harmor]/params/aOn
+kind: pluginParam
+param: 0
+title: Part A on
+summary: Turns part A on.
+keywords: [part, on, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aStartPhase
+kind: pluginParam
+param: 1
+title: Part A start phase
+summary: Where part A's partials start their cycle each note.
+keywords: [phase, start, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPhaseRandom
+kind: pluginParam
+param: 2
+title: Part A phase random
+summary: Randomises the start phase of each of part A's partials.
+keywords: [phase, random, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aTimbreMix
+kind: pluginParam
+param: 3
+title: Part A timbre mix
+summary: How far part A moves from timbre 1 towards timbre 2.
+keywords: [timbre, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+How they combine is set by Blend.
+
+--- topic
+id: plugin[gl.harmor]/params/aBlend
+kind: pluginParam
+param: 4
+title: Part A blend
+summary: How part A's two timbres combine: fade, subtract, multiply, maximum, minimum or pluck.
+keywords: [blend, timbre, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Pluck starts on timbre 1 and moves to timbre 2, faster with more timbre mix.
+
+--- topic
+id: plugin[gl.harmor]/params/aSub{n}
+kind: pluginParam
+param: 5
+title: Part A sub {n}
+summary: Adds a sub-harmonic sine under part A's note.
+keywords: [sub, harmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Sub 1 sits an octave down; subs 3 and 4 at one and a half and two and a half times the note. They are not filtered.
+
+--- topic
+id: plugin[gl.harmor]/params/aSubMode
+kind: pluginParam
+param: 8
+title: Part A sub mode
+summary: Around puts the sub partials between harmonics; Below puts them under the note.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Below places them at a half, a third and a quarter of the note's frequency.
+
+--- topic
+id: plugin[gl.harmor]/params/aProtection
+kind: pluginParam
+param: 9
+title: Part A protection
+summary: Keeps part A's lowest partials from being filtered away.
+keywords: [protection, low end, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aClip
+kind: pluginParam
+param: 10
+title: Part A clip
+summary: Limits part A's partials relative to the loudest one.
+keywords: [clip, partials, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Clip mode decides how.
+
+--- topic
+id: plugin[gl.harmor]/params/aClipMode
+kind: pluginParam
+param: 11
+title: Part A clip mode
+summary: How part A's partials are clipped: cap the high ones, or cut the quiet ones.
+keywords: [clip, mode, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aFxDry
+kind: pluginParam
+param: 12
+title: Part A effects / dry
+summary: Left of the middle, part of this part skips the effects; at the left end all of it.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+The share that skips them bypasses the distortion, chorus, delay, reverb and compressor. The middle and the right half send the whole part through the effects.
+
+--- topic
+id: plugin[gl.harmor]/params/aVolume
+kind: pluginParam
+param: 13
+title: Part A volume
+summary: Part A's level; negative values flip its polarity.
+keywords: [volume, level, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aEnvVolume
+kind: pluginParam
+param: 14
+title: Part A env volume
+summary: A second level for part A.
+keywords: [volume, level, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aAutoGain
+kind: pluginParam
+param: 15
+title: Part A auto-gain
+summary: Evens out part A's level as its partials change.
+keywords: [auto gain, level, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aVelAttack
+kind: pluginParam
+param: 16
+title: Part A velocity > attack
+summary: A harder note makes this part's envelope attacks shorter; a softer one longer.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aVelAttackScale
+kind: pluginParam
+param: 17
+title: Part A velocity > attack scale
+summary: A harder note makes the part's envelope decays shorter; a softer one longer.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+The decay is the part from the attack peak to the sustain point.
+
+--- topic
+id: plugin[gl.harmor]/params/aVelRelease
+kind: pluginParam
+param: 18
+title: Part A velocity > release
+summary: A harder note makes the part's envelope releases longer; a softer one shorter.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aTremolo
+kind: pluginParam
+param: 19
+title: Part A tremolo
+summary: How strongly part A's level wobbles.
+keywords: [tremolo, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aTremoloSpeed
+kind: pluginParam
+param: 20
+title: Part A tremolo speed
+summary: How fast part A's tremolo wobbles.
+keywords: [tremolo, speed, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aTremoloGap
+kind: pluginParam
+param: 21
+title: Part A tremolo gap
+summary: Below 50 % the left side wobbles less than the right, for a stereo tremolo.
+keywords: [tremolo, stereo, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aBlurMix
+kind: pluginParam
+param: 22
+title: Part A blur mix
+summary: How much of the harmonic blur is heard.
+keywords: [blur, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aTimeBlurAtt
+kind: pluginParam
+param: 23
+title: Part A time blur attack
+summary: Smooths how fast each of part A's partials rises, up to 10 s.
+keywords: [blur, time, attack, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aTimeBlurDec
+kind: pluginParam
+param: 24
+title: Part A time blur decay
+summary: Smooths how fast each of part A's partials falls, up to 10 s.
+keywords: [blur, time, decay, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aHarmonicBlur
+kind: pluginParam
+param: 25
+title: Part A harmonic blur
+summary: Smears each of part A's partials into its neighbours.
+keywords: [blur, harmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aBlurLow
+kind: pluginParam
+param: 26
+title: Part A blur low
+summary: How much the harmonics below each one count in the harmonic blur.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0.5 neighbours above and below count the same.
+
+--- topic
+id: plugin[gl.harmor]/params/aBlurHigh
+kind: pluginParam
+param: 27
+title: Part A blur high
+summary: How much the harmonics above each one count in the harmonic blur.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0.5 neighbours above and below count the same.
+
+--- topic
+id: plugin[gl.harmor]/params/aPrism
+kind: pluginParam
+param: 28
+title: Part A prism
+summary: Shifts part A's partials away from their harmonics, following the Prism curve.
+keywords: [prism, inharmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing until a Prism curve is drawn on the Curves page.
+
+--- topic
+id: plugin[gl.harmor]/params/aPrismMultiply
+kind: pluginParam
+param: 29
+title: Part A prism multiply
+summary: Multiplies the prism shift instead of adding it.
+keywords: [prism, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aHarmonizer
+kind: pluginParam
+param: 30
+title: Part A harmonizer
+summary: Adds octave copies of part A's partials.
+keywords: [harmonizer, octave, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aHarmWidth
+kind: pluginParam
+param: 31
+title: Part A harmonizer width
+summary: How many octave copies the harmonizer adds.
+keywords: [harmonizer, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aHarmStrength
+kind: pluginParam
+param: 32
+title: Part A harmonizer strength
+summary: How loud the harmonizer's copies are.
+keywords: [harmonizer, strength, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aHarmShift
+kind: pluginParam
+param: 33
+title: Part A harmonizer shift
+summary: Shifts the harmonizer's copies by whole partials; −1 keeps exact octaves.
+keywords: [harmonizer, shift, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aHarmShiftStep
+kind: pluginParam
+param: 34
+title: Part A harmonizer shift step
+summary: How many more harmonics each harmonizer copy moves than the one before.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At -1 every copy moves by the same Harm shift.
+
+--- topic
+id: plugin[gl.harmor]/params/aHarmGap
+kind: pluginParam
+param: 35
+title: Part A harmonizer gap
+summary: How many octaves apart the harmonizer copies sit, beyond one.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 each copy is one octave above the one before.
+
+--- topic
+id: plugin[gl.harmor]/params/aHarmGapStep
+kind: pluginParam
+param: 36
+title: Part A harmonizer gap step
+summary: How much the gap between harmonizer copies grows from copy to copy.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At -1 the gap stays the same.
+
+--- topic
+id: plugin[gl.harmor]/params/aUnison
+kind: pluginParam
+param: 37
+title: Part A unison
+summary: How many detuned copies of part A play, 1 to 9.
+keywords: [unison, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aUnisonType
+kind: pluginParam
+param: 38
+title: Part A unison type
+summary: How part A's unison copies are spread: evenly, smeared, at random, or in Hz.
+keywords: [unison, spread, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Even spreads the same way as Spread.
+
+--- topic
+id: plugin[gl.harmor]/params/aUnisonAlternate
+kind: pluginParam
+param: 39
+title: Part A unison alternate
+summary: Mirrors every second unison copy.
+keywords: [unison, alternate, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aUnisonPan
+kind: pluginParam
+param: 40
+title: Part A unison pan
+summary: How far part A's unison copies spread across the stereo field.
+keywords: [unison, pan, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Above 100 % it spreads no further.
+
+--- topic
+id: plugin[gl.harmor]/params/aUnisonPitch
+kind: pluginParam
+param: 41
+title: Part A unison pitch
+summary: How far part A's unison copies are detuned, up to 75 cents.
+keywords: [unison, detune, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aUnisonPhase
+kind: pluginParam
+param: 42
+title: Part A unison phase
+summary: Spreads the start phases of the unison copies across the cycle.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0.5 every copy starts at the part's own phase.
+
+--- topic
+id: plugin[gl.harmor]/params/aFreqX
+kind: pluginParam
+param: 43
+title: Part A frequency x
+summary: Multiplies part A's pitch, for octaves and intervals.
+keywords: [frequency, multiply, interval, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aFreq
+kind: pluginParam
+param: 44
+title: Part A frequency /
+summary: Divides part A's pitch, for intervals and sub-octaves.
+keywords: [frequency, divide, interval, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aDetuneX
+kind: pluginParam
+param: 45
+title: Part A detune x
+summary: Stretches part A's partials, for bell-like, inharmonic sounds (with Detune ÷).
+keywords: [detune, stretch, inharmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aDetune
+kind: pluginParam
+param: 46
+title: Part A detune /
+summary: Stretches part A's partials, together with Detune ×.
+keywords: [detune, stretch, inharmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPitchEnvRange
+kind: pluginParam
+param: 47
+title: Part A pitch env range
+summary: How far part A's pitch curve can bend the pitch, up to ±60 semitones.
+keywords: [pitch, envelope, range, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once a Pitch curve is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/aVibrato
+kind: pluginParam
+param: 48
+title: Part A vibrato
+summary: How far part A's vibrato moves the pitch, up to 100 cents.
+keywords: [vibrato, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aVibratoSpeed
+kind: pluginParam
+param: 49
+title: Part A vibrato speed
+summary: How fast part A's vibrato moves.
+keywords: [vibrato, speed, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aGlide
+kind: pluginParam
+param: 50
+title: Part A glide
+summary: How long the pitch slides between notes, when Glide or Legato is on.
+keywords: [glide, portamento, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aGlideLimit
+kind: pluginParam
+param: 51
+title: Part A glide limit
+summary: The farthest a glide starts from the new note, in cents.
+keywords: [glide, limit, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aGlideCurve
+kind: pluginParam
+param: 52
+title: Part A glide curve
+summary: Eases the glide out; off, it is straight.
+keywords: [glide, curve, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aGlideVariable
+kind: pluginParam
+param: 53
+title: Part A glide variable
+summary: Makes the glide time grow with the interval: an octave takes the set time.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Small steps take at least a quarter of it.
+
+--- topic
+id: plugin[gl.harmor]/params/aF1Shape
+kind: pluginParam
+param: 54
+title: Part A filter 1 shape
+summary: The shape of part A's filter 1: low pass, high pass, band pass and more, or a drawn curve.
+keywords: [filter, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF1ResoShape
+kind: pluginParam
+param: 55
+title: Part A filter 1 resonance shape
+summary: The shape of filter 1's resonance.
+keywords: [filter, resonance, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF1Freq
+kind: pluginParam
+param: 56
+title: Part A filter 1 frequency
+summary: Filter 1's frequency.
+keywords: [filter, cutoff, frequency, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the spectrum sideways for filter 1.
+
+--- topic
+id: plugin[gl.harmor]/params/aF1Width
+kind: pluginParam
+param: 57
+title: Part A filter 1 width
+summary: How wide filter 1's slope is, from half an octave to eight.
+keywords: [filter, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF1Key
+kind: pluginParam
+param: 58
+title: Part A filter 1 key
+summary: How much filter 1 follows the key played.
+keywords: [filter, key tracking, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF1Env
+kind: pluginParam
+param: 59
+title: Part A filter 1 env
+summary: How far part A's filter curve moves filter 1, either way.
+keywords: [filter, envelope, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once a filter curve is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/aF1Reso
+kind: pluginParam
+param: 60
+title: Part A filter 1 resonance
+summary: How much filter 1 emphasises its frequency.
+keywords: [filter, resonance, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the spectrum up or down for filter 1.
+
+--- topic
+id: plugin[gl.harmor]/params/aF1ResoWidth
+kind: pluginParam
+param: 61
+title: Part A filter 1 resonance width
+summary: How wide filter 1's resonance is.
+keywords: [filter, resonance, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF1ResoOffset
+kind: pluginParam
+param: 62
+title: Part A filter 1 resonance offset
+summary: Moves filter 1's resonance away from its frequency, up to two octaves.
+keywords: [filter, resonance, offset, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF1SelfOsc
+kind: pluginParam
+param: 63
+title: Part A filter 1 self-oscillation
+summary: Adds a sine at filter 1's frequency.
+keywords: [filter, self oscillation, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF1AdaptiveEnv
+kind: pluginParam
+param: 64
+title: Part A filter 1 adaptive env
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/aF1AdaptiveReso
+kind: pluginParam
+param: 65
+title: Part A filter 1 adaptive resonance
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/aF2Shape
+kind: pluginParam
+param: 66
+title: Part A filter 2 shape
+summary: The shape of part A's filter 2: low pass, high pass, band pass and more, or a drawn curve.
+keywords: [filter, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF2ResoShape
+kind: pluginParam
+param: 67
+title: Part A filter 2 resonance shape
+summary: The shape of filter 2's resonance.
+keywords: [filter, resonance, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF2Freq
+kind: pluginParam
+param: 68
+title: Part A filter 2 frequency
+summary: Filter 2's frequency.
+keywords: [filter, cutoff, frequency, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the spectrum sideways for filter 1.
+
+--- topic
+id: plugin[gl.harmor]/params/aF2Width
+kind: pluginParam
+param: 69
+title: Part A filter 2 width
+summary: How wide filter 2's slope is, from half an octave to eight.
+keywords: [filter, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF2Key
+kind: pluginParam
+param: 70
+title: Part A filter 2 key
+summary: How much filter 2 follows the key played.
+keywords: [filter, key tracking, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF2Env
+kind: pluginParam
+param: 71
+title: Part A filter 2 env
+summary: How far part A's filter curve moves filter 2, either way.
+keywords: [filter, envelope, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once a filter curve is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/aF2Reso
+kind: pluginParam
+param: 72
+title: Part A filter 2 resonance
+summary: How much filter 2 emphasises its frequency.
+keywords: [filter, resonance, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the spectrum up or down for filter 1.
+
+--- topic
+id: plugin[gl.harmor]/params/aF2ResoWidth
+kind: pluginParam
+param: 73
+title: Part A filter 2 resonance width
+summary: How wide filter 2's resonance is.
+keywords: [filter, resonance, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF2ResoOffset
+kind: pluginParam
+param: 74
+title: Part A filter 2 resonance offset
+summary: Moves filter 2's resonance away from its frequency, up to two octaves.
+keywords: [filter, resonance, offset, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF2SelfOsc
+kind: pluginParam
+param: 75
+title: Part A filter 2 self-oscillation
+summary: Adds a sine at filter 2's frequency.
+keywords: [filter, self oscillation, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aF2AdaptiveEnv
+kind: pluginParam
+param: 76
+title: Part A filter 2 adaptive env
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/aF2AdaptiveReso
+kind: pluginParam
+param: 77
+title: Part A filter 2 adaptive resonance
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/aFilterMix
+kind: pluginParam
+param: 78
+title: Part A filter mix
+summary: Runs part A's two filters in parallel (−100 %) or in series (+100 %).
+keywords: [filter, mix, series, parallel, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPluckDecay
+kind: pluginParam
+param: 79
+title: Part A pluck decay
+summary: Makes part A's partials die away like a plucked string; higher ones fade first.
+keywords: [pluck, decay, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPhaserShape
+kind: pluginParam
+param: 80
+title: Part A phaser shape
+summary: The shape of part A's phaser comb; Linear turns the phaser off.
+keywords: [phaser, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPhaser
+kind: pluginParam
+param: 81
+title: Part A phaser
+summary: How strongly part A's phaser combs the partials.
+keywords: [phaser, amount, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPhaserWidth
+kind: pluginParam
+param: 82
+title: Part A phaser width
+summary: How dense the phaser's comb is.
+keywords: [phaser, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPhaserOffset
+kind: pluginParam
+param: 83
+title: Part A phaser offset
+summary: Moves the phaser's comb along the partials.
+keywords: [phaser, offset, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPhaserMotion
+kind: pluginParam
+param: 84
+title: Part A phaser motion
+summary: How fast the phaser's comb drifts over time, either way.
+keywords: [phaser, motion, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPhaserKey
+kind: pluginParam
+param: 85
+title: Part A phaser key
+summary: Moves the phaser's comb with the key played.
+keywords: [phaser, key, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPhaserScale
+kind: pluginParam
+param: 86
+title: Part A phaser scale
+summary: Whether the comb is spaced in octaves, in Hz, or across the partials.
+keywords: [phaser, scale, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aImageMix
+kind: pluginParam
+param: 87
+title: Part A image mix
+summary: Blends part A's timbre with the loaded image or analysed sound.
+keywords: [image, resynthesis, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once an image or sound is loaded on the Image page.
+
+--- topic
+id: plugin[gl.harmor]/params/aImageGain
+kind: pluginParam
+param: 88
+title: Part A image gain
+summary: The level of part A's image.
+keywords: [image, gain, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aImageStart
+kind: pluginParam
+param: 89
+title: Part A image start
+summary: Where in the image part A starts playing.
+keywords: [image, start, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aImageSmoothing
+kind: pluginParam
+param: 90
+title: Part A image smoothing
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/aImageSpeed
+kind: pluginParam
+param: 91
+title: Part A image speed
+summary: How fast part A plays through its image; negative plays it backwards.
+keywords: [image, speed, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aImageSpeedOct
+kind: pluginParam
+param: 92
+title: Part A image speed octaves
+summary: Changes the image speed in octaves.
+keywords: [image, speed, octave, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aImageSharpen
+kind: pluginParam
+param: 93
+title: Part A image sharpen
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/aImageFreqMode
+kind: pluginParam
+param: 94
+title: Part A image frequency mode
+summary: How the image moves the partials: in octaves, Hz, wide Hz or semitones.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Hz moves a partial 100 Hz per step of the image, wide Hz 1000 Hz, unison a semitone; octaves is the default.
+
+--- topic
+id: plugin[gl.harmor]/params/aImageFreqScale
+kind: pluginParam
+param: 95
+title: Part A image frequency scale
+summary: Scales how far the image's frequency plane moves the partials.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 1 it moves them as far as the image says; negative values move them the other way.
+
+--- topic
+id: plugin[gl.harmor]/params/aFormant
+kind: pluginParam
+param: 96
+title: Part A formant
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/aFormantMix
+kind: pluginParam
+param: 97
+title: Part A formant mix
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/aImageLoop
+kind: pluginParam
+param: 98
+title: Part A image loop
+summary: Whether the image plays once, loops, or plays back and forth.
+keywords: [image, loop, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPredelay
+kind: pluginParam
+param: 99
+title: Part A predelay
+summary: Starts this part that many seconds after the note.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/aPolyRelease
+kind: pluginParam
+param: 100
+title: Part A poly release
+summary: How fast notes fade when the volume envelope is turned off.
+keywords: [release, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bOn
+kind: pluginParam
+param: 101
+title: Part B on
+summary: Turns part B on.
+keywords: [part, on, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bStartPhase
+kind: pluginParam
+param: 102
+title: Part B start phase
+summary: Where part B's partials start their cycle each note.
+keywords: [phase, start, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPhaseRandom
+kind: pluginParam
+param: 103
+title: Part B phase random
+summary: Randomises the start phase of each of part B's partials.
+keywords: [phase, random, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bTimbreMix
+kind: pluginParam
+param: 104
+title: Part B timbre mix
+summary: How far part B moves from timbre 1 towards timbre 2.
+keywords: [timbre, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+How they combine is set by Blend.
+
+--- topic
+id: plugin[gl.harmor]/params/bBlend
+kind: pluginParam
+param: 105
+title: Part B blend
+summary: How part B's two timbres combine: fade, subtract, multiply, maximum, minimum or pluck.
+keywords: [blend, timbre, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Pluck starts on timbre 1 and moves to timbre 2, faster with more timbre mix.
+
+--- topic
+id: plugin[gl.harmor]/params/bSub{n}
+kind: pluginParam
+param: 106
+title: Part B sub {n}
+summary: Adds a sub-harmonic sine under part B's note.
+keywords: [sub, harmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Sub 1 sits an octave down; subs 3 and 4 at one and a half and two and a half times the note. They are not filtered.
+
+--- topic
+id: plugin[gl.harmor]/params/bSubMode
+kind: pluginParam
+param: 109
+title: Part B sub mode
+summary: Around puts the sub partials between harmonics; Below puts them under the note.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Below places them at a half, a third and a quarter of the note's frequency.
+
+--- topic
+id: plugin[gl.harmor]/params/bProtection
+kind: pluginParam
+param: 110
+title: Part B protection
+summary: Keeps part B's lowest partials from being filtered away.
+keywords: [protection, low end, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bClip
+kind: pluginParam
+param: 111
+title: Part B clip
+summary: Limits part B's partials relative to the loudest one.
+keywords: [clip, partials, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Clip mode decides how.
+
+--- topic
+id: plugin[gl.harmor]/params/bClipMode
+kind: pluginParam
+param: 112
+title: Part B clip mode
+summary: How part B's partials are clipped: cap the high ones, or cut the quiet ones.
+keywords: [clip, mode, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bFxDry
+kind: pluginParam
+param: 113
+title: Part B effects / dry
+summary: Left of the middle, part of this part skips the effects; at the left end all of it.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+The share that skips them bypasses the distortion, chorus, delay, reverb and compressor. The middle and the right half send the whole part through the effects.
+
+--- topic
+id: plugin[gl.harmor]/params/bVolume
+kind: pluginParam
+param: 114
+title: Part B volume
+summary: Part B's level; negative values flip its polarity.
+keywords: [volume, level, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bEnvVolume
+kind: pluginParam
+param: 115
+title: Part B env volume
+summary: A second level for part B.
+keywords: [volume, level, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bAutoGain
+kind: pluginParam
+param: 116
+title: Part B auto-gain
+summary: Evens out part B's level as its partials change.
+keywords: [auto gain, level, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bVelAttack
+kind: pluginParam
+param: 117
+title: Part B velocity > attack
+summary: A harder note makes this part's envelope attacks shorter; a softer one longer.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bVelAttackScale
+kind: pluginParam
+param: 118
+title: Part B velocity > attack scale
+summary: A harder note makes the part's envelope decays shorter; a softer one longer.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+The decay is the part from the attack peak to the sustain point.
+
+--- topic
+id: plugin[gl.harmor]/params/bVelRelease
+kind: pluginParam
+param: 119
+title: Part B velocity > release
+summary: A harder note makes the part's envelope releases longer; a softer one shorter.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bTremolo
+kind: pluginParam
+param: 120
+title: Part B tremolo
+summary: How strongly part B's level wobbles.
+keywords: [tremolo, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bTremoloSpeed
+kind: pluginParam
+param: 121
+title: Part B tremolo speed
+summary: How fast part B's tremolo wobbles.
+keywords: [tremolo, speed, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bTremoloGap
+kind: pluginParam
+param: 122
+title: Part B tremolo gap
+summary: Below 50 % the left side wobbles less than the right, for a stereo tremolo.
+keywords: [tremolo, stereo, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bBlurMix
+kind: pluginParam
+param: 123
+title: Part B blur mix
+summary: How much of the harmonic blur is heard.
+keywords: [blur, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bTimeBlurAtt
+kind: pluginParam
+param: 124
+title: Part B time blur attack
+summary: Smooths how fast each of part B's partials rises, up to 10 s.
+keywords: [blur, time, attack, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bTimeBlurDec
+kind: pluginParam
+param: 125
+title: Part B time blur decay
+summary: Smooths how fast each of part B's partials falls, up to 10 s.
+keywords: [blur, time, decay, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bHarmonicBlur
+kind: pluginParam
+param: 126
+title: Part B harmonic blur
+summary: Smears each of part B's partials into its neighbours.
+keywords: [blur, harmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bBlurLow
+kind: pluginParam
+param: 127
+title: Part B blur low
+summary: How much the harmonics below each one count in the harmonic blur.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0.5 neighbours above and below count the same.
+
+--- topic
+id: plugin[gl.harmor]/params/bBlurHigh
+kind: pluginParam
+param: 128
+title: Part B blur high
+summary: How much the harmonics above each one count in the harmonic blur.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0.5 neighbours above and below count the same.
+
+--- topic
+id: plugin[gl.harmor]/params/bPrism
+kind: pluginParam
+param: 129
+title: Part B prism
+summary: Shifts part B's partials away from their harmonics, following the Prism curve.
+keywords: [prism, inharmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing until a Prism curve is drawn on the Curves page.
+
+--- topic
+id: plugin[gl.harmor]/params/bPrismMultiply
+kind: pluginParam
+param: 130
+title: Part B prism multiply
+summary: Multiplies the prism shift instead of adding it.
+keywords: [prism, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bHarmonizer
+kind: pluginParam
+param: 131
+title: Part B harmonizer
+summary: Adds octave copies of part B's partials.
+keywords: [harmonizer, octave, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bHarmWidth
+kind: pluginParam
+param: 132
+title: Part B harmonizer width
+summary: How many octave copies the harmonizer adds.
+keywords: [harmonizer, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bHarmStrength
+kind: pluginParam
+param: 133
+title: Part B harmonizer strength
+summary: How loud the harmonizer's copies are.
+keywords: [harmonizer, strength, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bHarmShift
+kind: pluginParam
+param: 134
+title: Part B harmonizer shift
+summary: Shifts the harmonizer's copies by whole partials; −1 keeps exact octaves.
+keywords: [harmonizer, shift, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bHarmShiftStep
+kind: pluginParam
+param: 135
+title: Part B harmonizer shift step
+summary: How many more harmonics each harmonizer copy moves than the one before.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At -1 every copy moves by the same Harm shift.
+
+--- topic
+id: plugin[gl.harmor]/params/bHarmGap
+kind: pluginParam
+param: 136
+title: Part B harmonizer gap
+summary: How many octaves apart the harmonizer copies sit, beyond one.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 each copy is one octave above the one before.
+
+--- topic
+id: plugin[gl.harmor]/params/bHarmGapStep
+kind: pluginParam
+param: 137
+title: Part B harmonizer gap step
+summary: How much the gap between harmonizer copies grows from copy to copy.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At -1 the gap stays the same.
+
+--- topic
+id: plugin[gl.harmor]/params/bUnison
+kind: pluginParam
+param: 138
+title: Part B unison
+summary: How many detuned copies of part B play, 1 to 9.
+keywords: [unison, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bUnisonType
+kind: pluginParam
+param: 139
+title: Part B unison type
+summary: How part B's unison copies are spread: evenly, smeared, at random, or in Hz.
+keywords: [unison, spread, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Even spreads the same way as Spread.
+
+--- topic
+id: plugin[gl.harmor]/params/bUnisonAlternate
+kind: pluginParam
+param: 140
+title: Part B unison alternate
+summary: Mirrors every second unison copy.
+keywords: [unison, alternate, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bUnisonPan
+kind: pluginParam
+param: 141
+title: Part B unison pan
+summary: How far part B's unison copies spread across the stereo field.
+keywords: [unison, pan, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Above 100 % it spreads no further.
+
+--- topic
+id: plugin[gl.harmor]/params/bUnisonPitch
+kind: pluginParam
+param: 142
+title: Part B unison pitch
+summary: How far part B's unison copies are detuned, up to 75 cents.
+keywords: [unison, detune, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bUnisonPhase
+kind: pluginParam
+param: 143
+title: Part B unison phase
+summary: Spreads the start phases of the unison copies across the cycle.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0.5 every copy starts at the part's own phase.
+
+--- topic
+id: plugin[gl.harmor]/params/bFreqX
+kind: pluginParam
+param: 144
+title: Part B frequency x
+summary: Multiplies part B's pitch, for octaves and intervals.
+keywords: [frequency, multiply, interval, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bFreq
+kind: pluginParam
+param: 145
+title: Part B frequency /
+summary: Divides part B's pitch, for intervals and sub-octaves.
+keywords: [frequency, divide, interval, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bDetuneX
+kind: pluginParam
+param: 146
+title: Part B detune x
+summary: Stretches part B's partials, for bell-like, inharmonic sounds (with Detune ÷).
+keywords: [detune, stretch, inharmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bDetune
+kind: pluginParam
+param: 147
+title: Part B detune /
+summary: Stretches part B's partials, together with Detune ×.
+keywords: [detune, stretch, inharmonic, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPitchEnvRange
+kind: pluginParam
+param: 148
+title: Part B pitch env range
+summary: How far part B's pitch curve can bend the pitch, up to ±60 semitones.
+keywords: [pitch, envelope, range, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once a Pitch curve is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/bVibrato
+kind: pluginParam
+param: 149
+title: Part B vibrato
+summary: How far part B's vibrato moves the pitch, up to 100 cents.
+keywords: [vibrato, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bVibratoSpeed
+kind: pluginParam
+param: 150
+title: Part B vibrato speed
+summary: How fast part B's vibrato moves.
+keywords: [vibrato, speed, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bGlide
+kind: pluginParam
+param: 151
+title: Part B glide
+summary: How long the pitch slides between notes, when Glide or Legato is on.
+keywords: [glide, portamento, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Part B uses part A's setting, so this one has no effect.
+
+--- topic
+id: plugin[gl.harmor]/params/bGlideLimit
+kind: pluginParam
+param: 152
+title: Part B glide limit
+summary: The farthest a glide starts from the new note, in cents.
+keywords: [glide, limit, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Part B uses part A's setting, so this one has no effect.
+
+--- topic
+id: plugin[gl.harmor]/params/bGlideCurve
+kind: pluginParam
+param: 153
+title: Part B glide curve
+summary: Eases the glide out; off, it is straight.
+keywords: [glide, curve, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Part B uses part A's setting, so this one has no effect.
+
+--- topic
+id: plugin[gl.harmor]/params/bGlideVariable
+kind: pluginParam
+param: 154
+title: Part B glide variable
+summary: Makes the glide time grow with the interval: an octave takes the set time.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Small steps take at least a quarter of it.
+
+--- topic
+id: plugin[gl.harmor]/params/bF1Shape
+kind: pluginParam
+param: 155
+title: Part B filter 1 shape
+summary: The shape of part B's filter 1: low pass, high pass, band pass and more, or a drawn curve.
+keywords: [filter, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF1ResoShape
+kind: pluginParam
+param: 156
+title: Part B filter 1 resonance shape
+summary: The shape of filter 1's resonance.
+keywords: [filter, resonance, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF1Freq
+kind: pluginParam
+param: 157
+title: Part B filter 1 frequency
+summary: Filter 1's frequency.
+keywords: [filter, cutoff, frequency, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the spectrum sideways for filter 1.
+
+--- topic
+id: plugin[gl.harmor]/params/bF1Width
+kind: pluginParam
+param: 158
+title: Part B filter 1 width
+summary: How wide filter 1's slope is, from half an octave to eight.
+keywords: [filter, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF1Key
+kind: pluginParam
+param: 159
+title: Part B filter 1 key
+summary: How much filter 1 follows the key played.
+keywords: [filter, key tracking, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF1Env
+kind: pluginParam
+param: 160
+title: Part B filter 1 env
+summary: How far part B's filter curve moves filter 1, either way.
+keywords: [filter, envelope, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once a filter curve is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/bF1Reso
+kind: pluginParam
+param: 161
+title: Part B filter 1 resonance
+summary: How much filter 1 emphasises its frequency.
+keywords: [filter, resonance, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the spectrum up or down for filter 1.
+
+--- topic
+id: plugin[gl.harmor]/params/bF1ResoWidth
+kind: pluginParam
+param: 162
+title: Part B filter 1 resonance width
+summary: How wide filter 1's resonance is.
+keywords: [filter, resonance, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF1ResoOffset
+kind: pluginParam
+param: 163
+title: Part B filter 1 resonance offset
+summary: Moves filter 1's resonance away from its frequency, up to two octaves.
+keywords: [filter, resonance, offset, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF1SelfOsc
+kind: pluginParam
+param: 164
+title: Part B filter 1 self-oscillation
+summary: Adds a sine at filter 1's frequency.
+keywords: [filter, self oscillation, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF1AdaptiveEnv
+kind: pluginParam
+param: 165
+title: Part B filter 1 adaptive env
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/bF1AdaptiveReso
+kind: pluginParam
+param: 166
+title: Part B filter 1 adaptive resonance
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/bF2Shape
+kind: pluginParam
+param: 167
+title: Part B filter 2 shape
+summary: The shape of part B's filter 2: low pass, high pass, band pass and more, or a drawn curve.
+keywords: [filter, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF2ResoShape
+kind: pluginParam
+param: 168
+title: Part B filter 2 resonance shape
+summary: The shape of filter 2's resonance.
+keywords: [filter, resonance, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF2Freq
+kind: pluginParam
+param: 169
+title: Part B filter 2 frequency
+summary: Filter 2's frequency.
+keywords: [filter, cutoff, frequency, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the spectrum sideways for filter 1.
+
+--- topic
+id: plugin[gl.harmor]/params/bF2Width
+kind: pluginParam
+param: 170
+title: Part B filter 2 width
+summary: How wide filter 2's slope is, from half an octave to eight.
+keywords: [filter, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF2Key
+kind: pluginParam
+param: 171
+title: Part B filter 2 key
+summary: How much filter 2 follows the key played.
+keywords: [filter, key tracking, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF2Env
+kind: pluginParam
+param: 172
+title: Part B filter 2 env
+summary: How far part B's filter curve moves filter 2, either way.
+keywords: [filter, envelope, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once a filter curve is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/bF2Reso
+kind: pluginParam
+param: 173
+title: Part B filter 2 resonance
+summary: How much filter 2 emphasises its frequency.
+keywords: [filter, resonance, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the spectrum up or down for filter 1.
+
+--- topic
+id: plugin[gl.harmor]/params/bF2ResoWidth
+kind: pluginParam
+param: 174
+title: Part B filter 2 resonance width
+summary: How wide filter 2's resonance is.
+keywords: [filter, resonance, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF2ResoOffset
+kind: pluginParam
+param: 175
+title: Part B filter 2 resonance offset
+summary: Moves filter 2's resonance away from its frequency, up to two octaves.
+keywords: [filter, resonance, offset, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF2SelfOsc
+kind: pluginParam
+param: 176
+title: Part B filter 2 self-oscillation
+summary: Adds a sine at filter 2's frequency.
+keywords: [filter, self oscillation, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bF2AdaptiveEnv
+kind: pluginParam
+param: 177
+title: Part B filter 2 adaptive env
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/bF2AdaptiveReso
+kind: pluginParam
+param: 178
+title: Part B filter 2 adaptive resonance
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/bFilterMix
+kind: pluginParam
+param: 179
+title: Part B filter mix
+summary: Runs part B's two filters in parallel (−100 %) or in series (+100 %).
+keywords: [filter, mix, series, parallel, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPluckDecay
+kind: pluginParam
+param: 180
+title: Part B pluck decay
+summary: Makes part B's partials die away like a plucked string; higher ones fade first.
+keywords: [pluck, decay, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPhaserShape
+kind: pluginParam
+param: 181
+title: Part B phaser shape
+summary: The shape of part B's phaser comb; Linear turns the phaser off.
+keywords: [phaser, shape, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPhaser
+kind: pluginParam
+param: 182
+title: Part B phaser
+summary: How strongly part B's phaser combs the partials.
+keywords: [phaser, amount, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPhaserWidth
+kind: pluginParam
+param: 183
+title: Part B phaser width
+summary: How dense the phaser's comb is.
+keywords: [phaser, width, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPhaserOffset
+kind: pluginParam
+param: 184
+title: Part B phaser offset
+summary: Moves the phaser's comb along the partials.
+keywords: [phaser, offset, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPhaserMotion
+kind: pluginParam
+param: 185
+title: Part B phaser motion
+summary: How fast the phaser's comb drifts over time, either way.
+keywords: [phaser, motion, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPhaserKey
+kind: pluginParam
+param: 186
+title: Part B phaser key
+summary: Moves the phaser's comb with the key played.
+keywords: [phaser, key, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPhaserScale
+kind: pluginParam
+param: 187
+title: Part B phaser scale
+summary: Whether the comb is spaced in octaves, in Hz, or across the partials.
+keywords: [phaser, scale, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bImageMix
+kind: pluginParam
+param: 188
+title: Part B image mix
+summary: Blends part B's timbre with the loaded image or analysed sound.
+keywords: [image, resynthesis, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once an image or sound is loaded on the Image page.
+
+--- topic
+id: plugin[gl.harmor]/params/bImageGain
+kind: pluginParam
+param: 189
+title: Part B image gain
+summary: The level of part B's image.
+keywords: [image, gain, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bImageStart
+kind: pluginParam
+param: 190
+title: Part B image start
+summary: Where in the image part B starts playing.
+keywords: [image, start, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bImageSmoothing
+kind: pluginParam
+param: 191
+title: Part B image smoothing
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/bImageSpeed
+kind: pluginParam
+param: 192
+title: Part B image speed
+summary: How fast part B plays through its image; negative plays it backwards.
+keywords: [image, speed, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bImageSpeedOct
+kind: pluginParam
+param: 193
+title: Part B image speed octaves
+summary: Changes the image speed in octaves.
+keywords: [image, speed, octave, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bImageSharpen
+kind: pluginParam
+param: 194
+title: Part B image sharpen
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/bImageFreqMode
+kind: pluginParam
+param: 195
+title: Part B image frequency mode
+summary: How the image moves the partials: in octaves, Hz, wide Hz or semitones.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Hz moves a partial 100 Hz per step of the image, wide Hz 1000 Hz, unison a semitone; octaves is the default.
+
+--- topic
+id: plugin[gl.harmor]/params/bImageFreqScale
+kind: pluginParam
+param: 196
+title: Part B image frequency scale
+summary: Scales how far the image's frequency plane moves the partials.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 1 it moves them as far as the image says; negative values move them the other way.
+
+--- topic
+id: plugin[gl.harmor]/params/bFormant
+kind: pluginParam
+param: 197
+title: Part B formant
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/bFormantMix
+kind: pluginParam
+param: 198
+title: Part B formant mix
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/bImageLoop
+kind: pluginParam
+param: 199
+title: Part B image loop
+summary: Whether the image plays once, loops, or plays back and forth.
+keywords: [image, loop, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPredelay
+kind: pluginParam
+param: 200
+title: Part B predelay
+summary: Starts this part that many seconds after the note.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/bPolyRelease
+kind: pluginParam
+param: 201
+title: Part B poly release
+summary: How fast notes fade when the volume envelope is turned off.
+keywords: [release, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Part B uses part A's setting, so this one has no effect.
+
+--- topic
+id: plugin[gl.harmor]/params/modX
+kind: pluginParam
+param: 202
+title: Mod X
+summary: Moves the X mapping curves; the pad sets X and Y together.
+keywords: [x, mod, pad, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once an X map is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/modY
+kind: pluginParam
+param: 203
+title: Mod Y
+summary: Moves the Y mapping curves.
+keywords: [y, mod, pad, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once a Y map is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/modZ
+kind: pluginParam
+param: 204
+title: Mod Z
+summary: Moves the Z mapping curves.
+keywords: [z, mod, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+It acts once a Z map is drawn.
+
+--- topic
+id: plugin[gl.harmor]/params/legato
+kind: pluginParam
+param: 205
+title: Legato
+summary: Glides a held note to the new one without restarting it.
+keywords: [legato, glide, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/glide
+kind: pluginParam
+param: 206
+title: Glide
+summary: Glides every new note from the last one played.
+keywords: [glide, portamento, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/velGlide
+kind: pluginParam
+param: 207
+title: Velocity > glide
+summary: Makes softer notes glide longer.
+keywords: [glide, velocity, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/legatoLimit
+kind: pluginParam
+param: 208
+title: Legato limit
+summary: Notes further apart than this start fresh instead of gliding; 0 is no limit.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/strumMode
+kind: pluginParam
+param: 209
+title: Strum mode
+summary: The order a strummed chord plays in: up, down, alternating, or random.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Up starts with the lowest note, Down with the highest; Alternate turns round with every chord.
+
+--- topic
+id: plugin[gl.harmor]/params/strumTime
+kind: pluginParam
+param: 210
+title: Strum time
+summary: How long a chord takes to strum, from the first note to the last (up to 0.5 s).
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 every note of a chord starts at once.
+
+--- topic
+id: plugin[gl.harmor]/params/strumTension
+kind: pluginParam
+param: 211
+title: Strum tension
+summary: Bends the strum: right bunches the later notes, left the early ones.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 the notes are evenly spaced.
+
+--- topic
+id: plugin[gl.harmor]/params/partMix
+kind: pluginParam
+param: 212
+title: Part mix
+summary: Balances parts A and B; at the middle both play at full level.
+keywords: [parts, mix, balance, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/volume
+kind: pluginParam
+param: 213
+title: Volume
+summary: The level before the effects.
+keywords: [volume, level, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/postVolume
+kind: pluginParam
+param: 214
+title: Post volume
+summary: The level after the effects.
+keywords: [volume, output, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/velVolume
+kind: pluginParam
+param: 215
+title: Velocity > volume
+summary: Makes softer notes quieter.
+keywords: [velocity, volume, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/pitch
+kind: pluginParam
+param: 216
+title: Pitch
+summary: Transposes both parts by up to ±24 semitones.
+keywords: [pitch, transpose, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/lfoAmount
+kind: pluginParam
+param: 217
+title: LFO amount
+summary: Scales the depth of every LFO: 1 as drawn, 0 off, negative upside down.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/mono
+kind: pluginParam
+param: 218
+title: Mono
+summary: How held notes give way to new ones: off, the same note, or every note.
+keywords: [mono, voices, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+Cut all and Release all behave the same; Cut same stays polyphonic.
+
+--- topic
+id: plugin[gl.harmor]/params/voices
+kind: pluginParam
+param: 219
+title: Voices
+summary: How many notes can play at once, up to 12.
+keywords: [voices, polyphony, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+The editor goes to 16; above 12 nothing changes.
+
+--- topic
+id: plugin[gl.harmor]/params/driveType
+kind: pluginParam
+param: 220
+title: Drive type
+summary: The drive's shape, or off.
+keywords: [drive, distortion, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/drive
+kind: pluginParam
+param: 221
+title: Drive
+summary: How hard the drive is pushed.
+keywords: [drive, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/driveAsym
+kind: pluginParam
+param: 222
+title: Drive asymmetry
+summary: Makes the drive lopsided, for even harmonics.
+keywords: [drive, asymmetry, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/driveOut
+kind: pluginParam
+param: 223
+title: Drive out
+summary: The drive's output level.
+keywords: [drive, output, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/driveMix
+kind: pluginParam
+param: 224
+title: Drive mix
+summary: Blends the dry sound with the drive; already fully driven at the middle.
+keywords: [drive, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/driveTone
+kind: pluginParam
+param: 225
+title: Drive tone
+summary: A low-pass filter on the driven sound.
+keywords: [drive, tone, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/chorusVoices
+kind: pluginParam
+param: 226
+title: Chorus voices
+summary: Turns the chorus on (above 0).
+keywords: [chorus, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/chorusDepth
+kind: pluginParam
+param: 227
+title: Chorus depth
+summary: How far the chorus moves.
+keywords: [chorus, depth, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/chorusSpeed
+kind: pluginParam
+param: 228
+title: Chorus speed
+summary: How fast the chorus moves.
+keywords: [chorus, speed, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/chorusDelay
+kind: pluginParam
+param: 229
+title: Chorus delay
+summary: The chorus's base delay.
+keywords: [chorus, delay, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/chorusSpread
+kind: pluginParam
+param: 230
+title: Chorus spread
+summary: The stereo width of the chorus: full is as wide as it goes, 0 is centred.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/chorusCross
+kind: pluginParam
+param: 231
+title: Chorus cross
+summary: How far the right chorus voice sweeps behind the left, in cycles of its sweep.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At the default (a quarter cycle) the two sides move apart the way the chorus always did; at 0 they sweep together.
+
+--- topic
+id: plugin[gl.harmor]/params/chorusMix
+kind: pluginParam
+param: 232
+title: Chorus mix
+summary: How much chorus is heard.
+keywords: [chorus, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/delay
+kind: pluginParam
+param: 233
+title: Delay
+summary: Turns the delay on.
+keywords: [delay, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/delayMode
+kind: pluginParam
+param: 234
+title: Delay mode
+summary: The delay's kind: straight, ping-pong or wide.
+keywords: [delay, ping pong, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/delayFeedback
+kind: pluginParam
+param: 235
+title: Delay feedback
+summary: How many repeats the delay makes.
+keywords: [delay, feedback, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/delayTime
+kind: pluginParam
+param: 236
+title: Delay time
+summary: The delay's time in beats of the song tempo.
+keywords: [delay, time, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/delayOffset
+kind: pluginParam
+param: 237
+title: Delay offset
+summary: The right echo's time against the left: from half as long to twice as long.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle both sides echo together; at the left end the right echo is half as long, at the right end twice as long.
+
+--- topic
+id: plugin[gl.harmor]/params/delayLevel
+kind: pluginParam
+param: 238
+title: Delay level
+summary: How loud the echoes are.
+keywords: [delay, level, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/delayPan
+kind: pluginParam
+param: 239
+title: Delay pan
+summary: Moves the echoes towards the left or right.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At the middle both sides are as loud as before.
+
+--- topic
+id: plugin[gl.harmor]/params/delayLowCut
+kind: pluginParam
+param: 240
+title: Delay low cut
+summary: Thins the echoes: each repeat loses more of the lows below this.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At its lowest it is off.
+
+--- topic
+id: plugin[gl.harmor]/params/delayHighCut
+kind: pluginParam
+param: 241
+title: Delay high cut
+summary: Darkens the echoes: each repeat loses more of the highs above this.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+At its highest it is off.
+
+--- topic
+id: plugin[gl.harmor]/params/delayDamping
+kind: pluginParam
+param: 242
+title: Delay damping
+summary: Makes each repeat darker than the last, more than the gentle damping the delay always has.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/reverb
+kind: pluginParam
+param: 243
+title: Reverb
+summary: Turns the reverb on.
+keywords: [reverb, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/reverbLowCut
+kind: pluginParam
+param: 244
+title: Reverb low cut
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/reverbHighCut
+kind: pluginParam
+param: 245
+title: Reverb high cut
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/reverbPredelay
+kind: pluginParam
+param: 246
+title: Reverb predelay
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/reverbRoom
+kind: pluginParam
+param: 247
+title: Reverb room
+summary: How large the reverb's room is.
+keywords: [reverb, room, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/reverbDiffusion
+kind: pluginParam
+param: 248
+title: Reverb diffusion
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/reverbDecay
+kind: pluginParam
+param: 249
+title: Reverb decay
+summary: How long the reverb lasts, up to 9 s.
+keywords: [reverb, decay, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/reverbDamping
+kind: pluginParam
+param: 250
+title: Reverb damping
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/reverbColour
+kind: pluginParam
+param: 251
+title: Reverb colour
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; Halftone does not use it in 0.8.0.
+
+--- topic
+id: plugin[gl.harmor]/params/reverbMix
+kind: pluginParam
+param: 252
+title: Reverb mix
+summary: How much reverb is heard.
+keywords: [reverb, mix, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/compType
+kind: pluginParam
+param: 253
+title: Comp type
+summary: The final stage: off, a limiter, or warm, hot or burning saturation.
+keywords: [compressor, limiter, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/compAmount
+kind: pluginParam
+param: 254
+title: Comp amount
+summary: How hard the final stage is driven.
+keywords: [compressor, amount, halftone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.harmor]/params/compLow
+kind: pluginParam
+param: 255
+title: Comp low
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/compMid
+kind: pluginParam
+param: 256
+title: Comp mid
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/compHigh
+kind: pluginParam
+param: 257
+title: Comp high
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [halftone, fl projects]
+tags: [plugins, instruments]
+status: draft
+---
+Its value is read from and written back to FL projects; the sound engine has no part that uses it.
+
+--- topic
+id: plugin[gl.harmor]/params/eqCurveMix
+kind: pluginParam
+param: 258
+title: EQ curve mix
+summary: How much of the drawn global EQ curve applies.
+keywords: [halftone]
+tags: [plugins, instruments]
+status: draft
+---

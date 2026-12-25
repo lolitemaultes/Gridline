@@ -1,5 +1,7 @@
 // Gridline — K-98: Project History Timeline & Named Checkpoints.
 #include "HistoryTimeline.h"
+#include "HeldFeatures.h"
+#include "ProjectInterop.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -150,6 +152,8 @@ std::string diffSummary(const Song& a, const Song& b) {
     const int da = static_cast<int>(b.automations.size()) - static_cast<int>(a.automations.size());
     parts.push_back(signedCount(da, "automation clip", "automation clips"));
   }
+  if (std::string v = held::video() ? video::difference(a.video, b.video) : std::string(); !v.empty()) parts.push_back(std::move(v));  // K-94
+  if (held::video() && a.timecode != b.timecode) parts.push_back("song timecode");
   if (parts.empty()) {
     Song ca = a, cb = b;
     ca.historyCheckpoints.clear();
@@ -209,7 +213,7 @@ HistoryCheckpoint captureCheckpoint(const Song& song, const std::string& name, c
 
   char sum[160];
   std::snprintf(sum, sizeof sum, "%d ch · %d pat · %d %s · %d %s · %s BPM", st.channels, st.patterns, st.clips,
-                st.clips == 1 ? "clip" : "clips", st.notes, st.notes == 1 ? "note" : "notes", formatBpm(st.tempo).c_str());
+                st.clips == 1 ? "clip" : "clips", st.notes, st.notes == 1 ? "note" : "notes", formatBpm(st.tempo).c_str());  // count-ok: a checkpoint's stored summary (English data), one/many already
   cp.summary = sum;
   return cp;
 }
@@ -229,13 +233,14 @@ bool decodeCheckpointSong(const HistoryCheckpoint& cp, Song& out, std::string* e
 
 bool saveCheckpoint(Document& doc, const std::string& name, const std::string& timestampIso) {
   HistoryCheckpoint cp = captureCheckpoint(doc.song(), name, timestampIso);
-  doc.editSong("save checkpoint: " + cp.name, [cp = std::move(cp)](Song& s) mutable {
+  const std::string label = "save checkpoint: " + cp.name;  // (before the lambda takes cp: argument order is unspecified)
+  doc.editSong(label, [cp = std::move(cp)](Song& s) mutable {
     s.historyCheckpoints.push_back(std::move(cp));
   });
   return true;
 }
 
-bool restoreCheckpoint(Document& doc, const std::string& checkpointId, std::string* err) {
+bool restoreCheckpoint(Document& doc, const std::string& checkpointId, std::string* err, const std::string& projectFolder) {
   const auto& cps = doc.song().historyCheckpoints;
   auto it = std::find_if(cps.begin(), cps.end(), [&](const HistoryCheckpoint& c) { return c.id == checkpointId; });
   if (it == cps.end()) {
@@ -244,9 +249,12 @@ bool restoreCheckpoint(Document& doc, const std::string& checkpointId, std::stri
   }
   Song restored;
   if (!decodeCheckpointSong(*it, restored, err)) return false;
+  resolveRelativePaths(restored, projectFolder);
+  const Document::PastLocks whole(doc);  // K-581
   const std::string label = "restore checkpoint: " + it->name;
   doc.editSong(label, [restored = std::move(restored)](Song& s) mutable {
     auto kept = std::move(s.historyCheckpoints);
+    if (restored.flOrigin.empty()) restored.flOrigin = std::move(s.flOrigin);  // K-566 (a checkpoint does not hold it)
     s = std::move(restored);
     s.historyCheckpoints = std::move(kept);
   });
@@ -267,7 +275,14 @@ bool deleteCheckpoint(Document& doc, const std::string& checkpointId) {
   return true;
 }
 
+namespace {
+std::atomic<uint64_t> gTimelineBuilds{0};
+}  // namespace
+
+uint64_t sessionTimelineBuilds() { return gTimelineBuilds.load(std::memory_order_relaxed); }
+
 std::vector<TimelineEntry> buildSessionTimeline(const Document& doc, Domain filter) {
+  gTimelineBuilds.fetch_add(1, std::memory_order_relaxed);
   std::vector<TimelineEntry> out;
   const UndoStack& h = doc.history();
   const size_t n = h.size();

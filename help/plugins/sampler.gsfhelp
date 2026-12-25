@@ -1,0 +1,725 @@
+--- topic
+id: plugin[gl.sampler]
+kind: window
+title: Sampler
+summary: A sampler that plays one sample across the keyboard, with loops and envelopes.
+keywords: [sampler, sample, loop, keyboard]
+tags: [plugins, instruments]
+status: draft
+---
+You set a root note, start and end points and loop points with crossfade, and choose forward or ping-pong looping. It has tools to clean up the sample, and the time mode either resamples or stretches.
+
+--- topic
+id: plugin[gl.sampler]/params/rootNote
+kind: pluginParam
+param: 0
+title: Root note
+summary: The key where the sample plays at its own pitch.
+keywords: [root, key, pitch, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Click a key on the keyboard with Alt held to set it.
+
+--- topic
+id: plugin[gl.sampler]/params/fineTune
+kind: pluginParam
+param: 1
+title: Fine tune
+summary: Tunes the sample by up to ±100 cents.
+keywords: [fine, tune, cents, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/attack
+kind: pluginParam
+param: 2
+title: Attack
+summary: How long the volume takes to rise when a note starts.
+keywords: [attack, envelope, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Declick can make it a little longer.
+
+--- topic
+id: plugin[gl.sampler]/params/decay
+kind: pluginParam
+param: 3
+title: Decay
+summary: How long the volume takes to fall to the sustain level.
+keywords: [decay, envelope, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+At the default sustain of 100 % it has no effect.
+
+--- topic
+id: plugin[gl.sampler]/params/sustain
+kind: pluginParam
+param: 4
+title: Sustain
+summary: The level the volume holds while the key is down.
+keywords: [sustain, envelope, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/release
+kind: pluginParam
+param: 5
+title: Release
+summary: How long the sound fades after the key is released.
+keywords: [release, envelope, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+With One shot on, releasing the key does nothing.
+
+--- topic
+id: plugin[gl.sampler]/params/startOffset
+kind: pluginParam
+param: 6
+title: Start
+summary: Where in the sample playback starts.
+keywords: [start, offset, region, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the Start handle on the waveform.
+
+--- topic
+id: plugin[gl.sampler]/params/reverse
+kind: pluginParam
+param: 7
+title: Reverse
+summary: Plays the sample backwards, from End to Start.
+keywords: [reverse, backwards, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/loop
+kind: pluginParam
+param: 8
+title: Loop
+summary: Repeats the part between Loop start and Loop end for as long as the note lasts.
+keywords: [loop, sustain, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/oneShot
+kind: pluginParam
+param: 9
+title: One shot
+summary: Plays the sample to its end even after the key is released.
+keywords: [one shot, drums, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+On by default. With Loop on too, the note loops until it is cut off.
+
+--- topic
+id: plugin[gl.sampler]/params/volume
+kind: pluginParam
+param: 10
+title: Volume
+summary: The instrument's output level.
+keywords: [volume, level, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/end
+kind: pluginParam
+param: 11
+title: End
+summary: Where in the sample playback ends.
+keywords: [end, region, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the End handle on the waveform.
+
+--- topic
+id: plugin[gl.sampler]/params/loopStart
+kind: pluginParam
+param: 12
+title: Loop start
+summary: Where the loop begins.
+keywords: [loop, start, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the Loop In handle on the waveform (shown while Loop is on).
+
+--- topic
+id: plugin[gl.sampler]/params/loopEnd
+kind: pluginParam
+param: 13
+title: Loop end
+summary: Where the loop ends.
+keywords: [loop, end, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/loopMode
+kind: pluginParam
+param: 14
+title: Loop mode
+summary: Forward jumps back to the loop start; ping-pong plays back and forth.
+keywords: [loop, mode, ping pong, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/normalize
+kind: pluginParam
+param: 15
+title: Normalize
+summary: Raises the sample so its loudest peak reaches full level.
+keywords: [normalize, level, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+It takes effect once the sample has been scanned.
+
+--- topic
+id: plugin[gl.sampler]/params/reversePolarity
+kind: pluginParam
+param: 16
+title: Reverse polarity
+summary: Flips the sample's polarity.
+keywords: [polarity, phase, invert, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/removeDc
+kind: pluginParam
+param: 17
+title: Remove DC
+summary: Removes any offset from the sample.
+keywords: [dc, offset, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/swapStereo
+kind: pluginParam
+param: 18
+title: Swap stereo
+summary: Swaps the sample's left and right channels.
+keywords: [swap, stereo, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/fadeIn
+kind: pluginParam
+param: 19
+title: Fade in
+summary: Fades the sample in over part of its length.
+keywords: [fade, in, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/fadeOut
+kind: pluginParam
+param: 20
+title: Fade out
+summary: Fades the sample out over the end of its length.
+keywords: [fade, out, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/loopCrossfade
+kind: pluginParam
+param: 21
+title: Loop crossfade
+summary: Smooths the loop's seam by blending its end into its start.
+keywords: [loop, crossfade, click, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Forward loops only.
+
+--- topic
+id: plugin[gl.sampler]/params/declick
+kind: pluginParam
+param: 22
+title: Declick
+summary: Avoids clicks at the start and end of notes; the settings differ in strength.
+keywords: [declick, click, fade, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/timeMode
+kind: pluginParam
+param: 23
+title: Time mode
+summary: Resample (pitch and speed together) or stretch, which keeps pitch and speed apart.
+keywords: [stretch, resample, time, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Stretch is Gridline's own engine, smooth on sustained sounds; Rubber Band is sharper on drums and uses more CPU.
+
+--- topic
+id: plugin[gl.sampler]/params/pitchShift
+kind: pluginParam
+param: 24
+title: Pitch shift
+summary: Shifts the pitch without changing the speed, up to ±12 semitones.
+keywords: [pitch, shift, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Used in the stretch modes only; Resample ignores it.
+
+--- topic
+id: plugin[gl.sampler]/params/timeStretch
+kind: pluginParam
+param: 25
+title: Time stretch
+summary: Makes the sample longer or shorter without changing its pitch.
+keywords: [stretch, time, length, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Used in the stretch modes only; Resample ignores it.
+2 is twice as long.
+
+--- topic
+id: plugin[gl.sampler]/params/envDelay
+kind: pluginParam
+param: 26
+title: Envelope delay
+summary: Waits before the volume envelope starts.
+keywords: [delay, envelope, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+A note released during the delay is not heard.
+
+--- topic
+id: plugin[gl.sampler]/params/envHold
+kind: pluginParam
+param: 27
+title: Envelope hold
+summary: Holds the full level before the decay begins.
+keywords: [hold, envelope, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/filter
+kind: pluginParam
+param: 28
+title: Filter
+summary: The filter type: low pass (12 or 24 dB), band pass, high pass, notch, or off.
+keywords: [filter, type, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/cutoff
+kind: pluginParam
+param: 29
+title: Cutoff
+summary: The filter's frequency.
+keywords: [cutoff, filter, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the filter graph sideways.
+
+--- topic
+id: plugin[gl.sampler]/params/resonance
+kind: pluginParam
+param: 30
+title: Resonance
+summary: How much the filter emphasises its cutoff.
+keywords: [resonance, filter, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Drag the filter graph up or down.
+
+--- topic
+id: plugin[gl.sampler]/params/filterEnv
+kind: pluginParam
+param: 31
+title: Filter envelope
+summary: How far the filter envelope moves the cutoff, up to ±6 octaves.
+keywords: [filter, envelope, amount, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/filterAttack
+kind: pluginParam
+param: 32
+title: Filter attack
+summary: How long the filter envelope takes to rise.
+keywords: [filter, attack, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/filterDecay
+kind: pluginParam
+param: 33
+title: Filter decay
+summary: How long the filter envelope takes to fall to its sustain.
+keywords: [filter, decay, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/filterSustain
+kind: pluginParam
+param: 34
+title: Filter sustain
+summary: The level the filter envelope holds while the key is down.
+keywords: [filter, sustain, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/filterRelease
+kind: pluginParam
+param: 35
+title: Filter release
+summary: How long the filter envelope fades after release.
+keywords: [filter, release, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/velocityToCutoff
+kind: pluginParam
+param: 36
+title: Velocity to cutoff
+summary: Makes harder notes brighter (or darker, if negative).
+keywords: [velocity, cutoff, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/keyToCutoff
+kind: pluginParam
+param: 37
+title: Key to cutoff
+summary: Makes the cutoff follow the note; 100 % follows it exactly.
+keywords: [key, cutoff, tracking, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/lfoTarget
+kind: pluginParam
+param: 38
+title: LFO target
+summary: What the LFO moves: volume, pan, cutoff or pitch.
+keywords: [lfo, target, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+On pan it replaces the Pan setting. On volume it only turns the sound down.
+
+--- topic
+id: plugin[gl.sampler]/params/lfoShape
+kind: pluginParam
+param: 39
+title: LFO shape
+summary: The LFO's wave: sine, triangle or pulse.
+keywords: [lfo, shape, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/lfoRate
+kind: pluginParam
+param: 40
+title: LFO rate
+summary: How fast the LFO moves; it restarts with each note.
+keywords: [lfo, rate, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/lfoAmount
+kind: pluginParam
+param: 41
+title: LFO amount
+summary: How far the LFO moves its target; 0 is off.
+keywords: [lfo, amount, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/lfoDelay
+kind: pluginParam
+param: 42
+title: LFO delay
+summary: How long the LFO waits after a note starts, then fades in.
+keywords: [lfo, delay, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/pan
+kind: pluginParam
+param: 43
+title: Pan
+summary: Places the sample left or right.
+keywords: [pan, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/velocityToVolume
+kind: pluginParam
+param: 44
+title: Velocity to volume
+summary: How much softer notes are when played softly.
+keywords: [velocity, volume, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/voices
+kind: pluginParam
+param: 45
+title: Voices
+summary: How many notes can sound at once, 1 to 32.
+keywords: [voices, polyphony, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/glide
+kind: pluginParam
+param: 46
+title: Glide
+summary: How long the pitch slides between overlapping notes; works with 1 voice only.
+keywords: [glide, portamento, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sampler]/params/rampIn
+kind: pluginParam
+param: 47
+title: Ramp in
+summary: Fades the sample in from its start.
+keywords: [ramp, fade, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/rampOut
+kind: pluginParam
+param: 48
+title: Ramp out
+summary: Fades the sample out towards its end.
+keywords: [ramp, fade, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/boost
+kind: pluginParam
+param: 49
+title: Boost
+summary: Raises the sample's level, up to 17 times.
+keywords: [boost, gain, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/boostClip
+kind: pluginParam
+param: 50
+title: Boost clip
+summary: Clips the boosted sample at full level.
+keywords: [clip, boost, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/tilt
+kind: pluginParam
+param: 51
+title: Tilt
+summary: Makes the sample darker (positive) or brighter (negative).
+keywords: [tilt, tone, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/preCutoff
+kind: pluginParam
+param: 52
+title: Pre cutoff
+summary: A low-pass filter on the sample itself.
+keywords: [filter, cutoff, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/preResonance
+kind: pluginParam
+param: 53
+title: Pre resonance
+summary: The resonance of that filter.
+keywords: [filter, resonance, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/ringMix
+kind: pluginParam
+param: 54
+title: Ring mix
+summary: How much ring modulation is mixed into the sample.
+keywords: [ring, modulation, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/ringFreq
+kind: pluginParam
+param: 55
+title: Ring frequency
+summary: The ring modulator's frequency.
+keywords: [ring, frequency, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/stereoDelay
+kind: pluginParam
+param: 56
+title: Stereo delay
+summary: Delays one channel by up to 46 ms, for width.
+keywords: [stereo, delay, width, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/timeWarp
+kind: pluginParam
+param: 57
+title: Time warp
+summary: Bends how fast the sample is read through, for a pogo-like effect.
+keywords: [warp, time, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/preReverb
+kind: pluginParam
+param: 58
+title: Pre reverb
+summary: Adds a reverb tail to the end of the sample.
+keywords: [reverb, tail, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/preReverbType
+kind: pluginParam
+param: 59
+title: Pre reverb type
+summary: A room (short) or hall (long) reverb tail.
+keywords: [reverb, room, hall, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/stereoFade
+kind: pluginParam
+param: 60
+title: Stereo fade
+summary: Pans the sample from left to right over its length.
+keywords: [stereo, fade, pan, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Applied to the sample once when it loads, not while it plays.
+
+--- topic
+id: plugin[gl.sampler]/params/timeFollowsTempoFrom
+kind: pluginParam
+param: 61
+title: Time follows tempo from
+summary: The sample's own tempo, so it follows the song tempo; 0 is off.
+keywords: [tempo, sync, bpm, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+In the stretch modes the length follows the tempo; in Resample the pitch moves with it. Drag or scroll the pill to set it; double-click takes the song tempo.

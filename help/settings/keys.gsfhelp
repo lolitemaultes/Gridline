@@ -1,0 +1,70 @@
+--- topic
+id: settings/keys/bindings
+kind: setting
+title: Studio shortcut changes
+summary: Your changes to the Studio shortcut set; empty keeps every default.
+keywords: [shortcuts, keys]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/keys/myKeys
+kind: setting
+title: My keys say
+summary: What is printed on your keys, so keys are named as you see them; no shortcut moves.
+keywords: [keyboard, qwertz, azerty]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/keys/profile
+kind: setting
+title: Shortcut set
+summary: Which default shortcut set applies; choosing a layout can switch it too.
+keywords: [shortcuts, keys, layout]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/keys/typingAtStart
+kind: setting
+title: Typing keyboard at the start
+summary: Whether the typing keyboard plays notes when Gridline opens: as left, on or off.
+keywords: [typing keyboard, start]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/keys/typingLayout
+kind: setting
+title: Typing layout (earlier setting)
+summary: The keyboard choice from earlier versions; it is copied into My keys say once.
+keywords: [keyboard]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/keys/typingOn
+kind: setting
+title: Typing keyboard was on
+summary: Whether the typing keyboard was on when Gridline last quit.
+keywords: [typing keyboard]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/keys/typingRows
+kind: setting
+title: Typing keyboard rows
+summary: Which keys play notes: the home row, or the two rows.
+keywords: [typing keyboard, rows]
+tags: [settings]
+status: draft
+---
+No control sets it.

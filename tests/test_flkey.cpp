@@ -337,6 +337,17 @@ void testPages() {
   expect(r.doc.song().patterns.size() == n + 1 && r.host.pattern == r.doc.song().patterns.back().id, "patterns page: the next pad adds a pattern");
   r.pad(0);
   expect(r.host.pattern == r.doc.song().patterns[0].id, "patterns page: a pad selects its pattern");
+  // A new pattern takes the next free name, also after one in the middle was deleted.
+  {
+    const ObjectId last = r.doc.addPattern("Pattern " + std::to_string(r.doc.song().patterns.size() + 2));
+    r.pad(static_cast<int>(r.doc.song().patterns.size()));
+    int same = 0;
+    for (const auto& p : r.doc.song().patterns) same += p.name == r.doc.song().pattern(r.host.pattern)->name;
+    expect(r.host.pattern != last && same == 1, "patterns page: a new pattern never repeats a name");
+    r.doc.removePattern(r.host.pattern);
+    r.doc.removePattern(last);
+    r.pad(0);
+  }
   // FLkey 2 guide (Patterns Pad Mode): Shift + Page down clones the selected pattern.
   const size_t before = r.doc.song().patterns.size();
   shiftPage();

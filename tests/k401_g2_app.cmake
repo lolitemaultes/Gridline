@@ -1,10 +1,9 @@
 # Gridline - the controller and routing editors of round 22 (Peak Follower, X-Y Pad, X-Y-Z Pad, Formula Mod,
 # Control Deck, Mixer Send, Bus Send, Bus Return) in the real app (hidden, isolated config and HOME, SDL's dummy audio):
-#   in each layout (Studio, Clips, Smooth, Tracker):
+#   in Studio and the Tracker:
 #   1. a right-click on the editor's switch (where it has one) and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on that knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it;
-#      (Peak Follower in Clips: its Smooth toggle by click, see below);
 #   4. a pointer sweep over every item of the plugin window finds no conflicting ImGui ID, nor does Dear ImGui
 #      on any frame of the run;
 #   in Studio:
@@ -81,7 +80,7 @@ endfunction()
 # The pointer goes to each control just before it is pressed: a floating window can still settle in the first frames.
 # Peak Follower: the engine switch's Legacy half; Mixer Send: the Route numbering button; buses: bus 2.
 set(editors
-  "gl.peakctl 15 -40 17 clipsknobhidden"
+  "gl.peakctl 15 -40 17"
   "gl.xyctl 9 0 8"
   "gl.xyzctl - 0 3"
   "gl.formulactl - 0 0"
@@ -89,7 +88,7 @@ set(editors
   "gl.send 4 154 1"
   "gl.bussend 0 53 1"
   "gl.busreturn 0 53 1")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)
@@ -116,33 +115,15 @@ foreach(e IN LISTS editors)
 ")
     set(swp " ${sw}")
   endif()
-  # Peak Follower in Clips: the floating window at full size is cut short by the device chain under it, so its
-  # knob rows sit behind the chain (the window scrolls); there the knob checks use the Link targets' Smooth toggle
-  # by click instead of a knob drag.
-  list(LENGTH e en)
-  set(kn0 ${kn})
   foreach(layout IN LISTS layouts)
-    set(kn ${kn0})
-    set(clickknob 0)
-    if(en GREATER 4 AND layout STREQUAL "live")
-      set(kn 13)
-      set(clickknob 1)
-    endif()
     set(tag "${tname}_${layout}")
-    if(clickknob)
-      set(drag "82 atparam ${kn}
-84 down 0
-85 up 0
-")
-    else()
-      set(drag "82 atparam ${kn}
+    set(drag "82 atparam ${kn}
 84 down 0
 86 atparam ${kn} 0 -10
 88 atparam ${kn} 0 -30
 90 atparam ${kn} 0 -50
 92 up 0
 ")
-    endif()
     run(${tag} ${layout} ${type} "${swa}62 atparam ${kn}
 64 down 1
 65 up 1

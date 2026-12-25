@@ -1,0 +1,746 @@
+--- topic
+id: plugin[gl.hall]
+kind: window
+title: Cloister
+summary: An algorithmic reverb with shimmer, freeze and an input envelope.
+keywords: [reverb, hall, shimmer, freeze]
+tags: [plugins, effects]
+status: draft
+---
+Size, decay, diffusion and modulation shape the tail, with separate low and high decay times. Shimmer adds pitch-shifted copies, Freeze holds the tail, and the envelope ducks, gates or swells the reverb. There are two models, Legacy and Reference.
+
+--- topic
+id: plugin[gl.hall]/params/inputGain
+kind: pluginParam
+param: 0
+title: Input gain
+summary: The level of what goes into the reverb, from −60 to +15 dB.
+keywords: [input, gain, level, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/inputLowCut
+kind: pluginParam
+param: 1
+title: Input low cut
+summary: Keeps lows below this frequency out of the reverb.
+keywords: [low cut, input, filter, reverb]
+tags: [plugins, effects]
+status: draft
+---
+The dry signal is not filtered.
+
+--- topic
+id: plugin[gl.hall]/params/inputHighCut
+kind: pluginParam
+param: 2
+title: Input high cut
+summary: Keeps highs above this frequency out of the reverb.
+keywords: [high cut, input, filter, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/reverbOn
+kind: pluginParam
+param: 3
+title: Reverb
+summary: Turns the reverb tail on or off.
+keywords: [reverb, tail, on, off]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model off silences the whole wet signal; in the Legacy model the early reflections and shimmer still play.
+
+--- topic
+id: plugin[gl.hall]/params/preDelay
+kind: pluginParam
+param: 4
+title: Pre-delay
+summary: The gap before the reverb starts, up to 500 ms.
+keywords: [pre-delay, gap, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Drag the decay graph sideways.
+
+--- topic
+id: plugin[gl.hall]/params/preDelaySync
+kind: pluginParam
+param: 5
+title: Pre-delay sync
+summary: Sets the pre-delay as a note length of the song tempo.
+keywords: [pre-delay, sync, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/preDelaySynced
+kind: pluginParam
+param: 6
+title: Pre-delay note
+summary: The synced pre-delay as a note value.
+keywords: [pre-delay, note, sync]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the editor groups it in the Legacy model card.
+
+--- topic
+id: plugin[gl.hall]/params/size
+kind: pluginParam
+param: 7
+title: Size
+summary: How large the space sounds.
+keywords: [size, room, space, reverb]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model larger rooms are not quieter.
+
+--- topic
+id: plugin[gl.hall]/params/decay
+kind: pluginParam
+param: 8
+title: Decay
+summary: How long the tail lasts: the time it takes to fade by 60 dB.
+keywords: [decay, rt60, tail, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Drag the decay graph up or down. The Reference model stops at 20 s.
+
+--- topic
+id: plugin[gl.hall]/params/character
+kind: pluginParam
+param: 9
+title: Character
+summary: The early reflections' level (Legacy model), or how fast the tail thickens (Reference).
+keywords: [character, density, reflections, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/diffusion
+kind: pluginParam
+param: 10
+title: Diffusion
+summary: How smeared the start of the reverb is: low keeps echoes apart, high blends them.
+keywords: [diffusion, density, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/modRate
+kind: pluginParam
+param: 11
+title: Mod rate
+summary: How fast the tail's modulation moves.
+keywords: [modulation, rate, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the editor groups it in the Legacy model card.
+
+--- topic
+id: plugin[gl.hall]/params/modDepth
+kind: pluginParam
+param: 12
+title: Mod amount
+summary: How much the tail's delays move, for a smoother, chorused tail.
+keywords: [modulation, depth, chorus, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/highDensity
+kind: pluginParam
+param: 13
+title: High quality
+summary: 16 delay lines instead of 8 (Legacy model), or a smoother tail (Reference).
+keywords: [quality, density, lines, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/freeze
+kind: pluginParam
+param: 14
+title: Freeze
+summary: Holds the tail: Freeze stops new sound coming in; Sustain lets it in.
+keywords: [freeze, sustain, infinite, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Infinite and Sustain do the same thing. The Legacy model softly clips the held tail.
+
+--- topic
+id: plugin[gl.hall]/params/lowDecay
+kind: pluginParam
+param: 15
+title: Low decay
+summary: How long the lows last, as a multiple of Decay.
+keywords: [low, decay, bass, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the editor groups it in the Legacy model card.
+
+--- topic
+id: plugin[gl.hall]/params/lowCrossover
+kind: pluginParam
+param: 16
+title: Low crossover
+summary: Where the low band ends, for Low decay.
+keywords: [crossover, low, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the editor groups it in the Legacy model card.
+
+--- topic
+id: plugin[gl.hall]/params/highDecay
+kind: pluginParam
+param: 17
+title: High decay
+summary: How long the highs last, as a multiple of Decay.
+keywords: [high, decay, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the editor groups it in the Legacy model card.
+
+--- topic
+id: plugin[gl.hall]/params/highCrossover
+kind: pluginParam
+param: 18
+title: High crossover
+summary: Where the high band starts, for High decay.
+keywords: [crossover, high, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the editor groups it in the Legacy model card.
+
+--- topic
+id: plugin[gl.hall]/params/shimmerOn
+kind: pluginParam
+param: 19
+title: Shimmer
+summary: Turns on shimmer: pitch-shifted copies that rise through the tail.
+keywords: [shimmer, pitch, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Shimmer gain starts at 0, so raise it to hear it.
+
+--- topic
+id: plugin[gl.hall]/params/shimmerMode
+kind: pluginParam
+param: 20
+title: Shimmer mode
+summary: Feedback shifts the tail again and again; feed-forward shifts the input once.
+keywords: [shimmer, feedback, feed-forward, reverb]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model feed-forward plays two pitched voices into the reverb, set on the shimmer card.
+
+--- topic
+id: plugin[gl.hall]/params/shimmerPitch
+kind: pluginParam
+param: 21
+title: Shimmer pitch
+summary: How far the shimmer is shifted, ±24 semitones; 12 is an octave up.
+keywords: [shimmer, pitch, octave, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/shimmerGain
+kind: pluginParam
+param: 22
+title: Shimmer gain
+summary: How loud the shimmer is; at 0 it is silent.
+keywords: [shimmer, gain, level, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/shimmerDelay
+kind: pluginParam
+param: 23
+title: Shimmer delay
+summary: The delay before the pitch shift, up to 2 s.
+keywords: [shimmer, delay, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/shimmerLowCut
+kind: pluginParam
+param: 24
+title: Shimmer low cut
+summary: Thins the shimmer below this frequency.
+keywords: [shimmer, low cut, filter, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/shimmerHighCut
+kind: pluginParam
+param: 25
+title: Shimmer high cut
+summary: Darkens the shimmer above this frequency.
+keywords: [shimmer, high cut, filter, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/shimmerIntoReverb
+kind: pluginParam
+param: 26
+title: Shimmer into reverb
+summary: How much shimmer enters the tail (Legacy model), or whether it shifts input or tail.
+keywords: [shimmer, reverb, feedback]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model the shimmer always goes into the tail; this picks what it shifts.
+
+--- topic
+id: plugin[gl.hall]/params/envelope
+kind: pluginParam
+param: 27
+title: Envelope
+summary: Ducks, gates or swells the reverb with the input's level.
+keywords: [envelope, duck, gate, swell, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the editor groups it in the Legacy model card.
+The Reference model uses Envelope target instead.
+
+--- topic
+id: plugin[gl.hall]/params/envThreshold
+kind: pluginParam
+param: 28
+title: Env threshold
+summary: The input level the envelope reacts to.
+keywords: [envelope, threshold, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/envAmount
+kind: pluginParam
+param: 29
+title: Env amount
+summary: How strongly the legacy envelope acts.
+keywords: [envelope, amount, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the editor groups it in the Legacy model card.
+
+--- topic
+id: plugin[gl.hall]/params/envAttack
+kind: pluginParam
+param: 30
+title: Env attack
+summary: How fast the envelope reacts as the level rises.
+keywords: [envelope, attack, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/envRelease
+kind: pluginParam
+param: 31
+title: Env release
+summary: How fast the envelope lets go as the level falls.
+keywords: [envelope, release, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/dryLevel
+kind: pluginParam
+param: 32
+title: Dry level
+summary: The level of the dry signal; −60 dB mutes it.
+keywords: [dry, level, mix, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/wetLevel
+kind: pluginParam
+param: 33
+title: Wet level
+summary: The level of the reverb.
+keywords: [wet, level, mix, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/wetEqFreq
+kind: pluginParam
+param: 34
+title: Wet EQ frequency
+summary: The frequency of the EQ band on the reverb.
+keywords: [eq, frequency, wet, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/wetEqGain
+kind: pluginParam
+param: 35
+title: Wet EQ gain
+summary: Raises or lowers the reverb around the EQ frequency, ±18 dB.
+keywords: [eq, gain, wet, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/wetEqQ
+kind: pluginParam
+param: 36
+title: Wet EQ Q
+summary: How narrow the reverb's EQ band is.
+keywords: [eq, q, width, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/width
+kind: pluginParam
+param: 37
+title: Width
+summary: How wide the reverb is: 0 is mono, above 100 % wider.
+keywords: [width, stereo, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/limiter
+kind: pluginParam
+param: 38
+title: Limiter
+summary: Catches peaks: on the whole output (Legacy) or on the reverb only (Reference).
+keywords: [limiter, peaks, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hall]/params/reverbModel
+kind: pluginParam
+param: 39
+title: Reverb model
+summary: Which engine plays: Reference (new) or Legacy (older projects).
+keywords: [model, engine, legacy, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Projects saved before the choice existed load on Legacy. Controls of the other model are dimmed.
+
+--- topic
+id: plugin[gl.hall]/params/brightness
+kind: pluginParam
+param: 40
+title: Brightness
+summary: How long the highs last compared with the lows.
+keywords: [brightness, high, decay, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+Drag the high handle of the decay graph.
+
+--- topic
+id: plugin[gl.hall]/params/modFrequency
+kind: pluginParam
+param: 41
+title: Mod frequency
+summary: How fast the tail's modulation moves, up to 1 Hz.
+keywords: [modulation, rate, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/preDelayTicks
+kind: pluginParam
+param: 42
+title: Pre-delay steps
+summary: The synced pre-delay, in steps and ticks.
+keywords: [pre-delay, sync, steps, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/shimmerDelaySync
+kind: pluginParam
+param: 43
+title: Shimmer delay sync
+summary: Sets the shimmer delay as a note length of the song tempo.
+keywords: [shimmer, sync, tempo, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/shimmerDelayTicks
+kind: pluginParam
+param: 44
+title: Shimmer delay steps
+summary: The synced shimmer delay, in steps and ticks.
+keywords: [shimmer, delay, steps, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/envelopeTarget
+kind: pluginParam
+param: 45
+title: Envelope target
+summary: What the envelope changes: the reverb's level, its decay, or nothing.
+keywords: [envelope, target, wet, decay, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/envScale
+kind: pluginParam
+param: 46
+title: Env scale
+summary: How far, and which way, the envelope moves its target.
+keywords: [envelope, scale, amount, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/envOffset
+kind: pluginParam
+param: 47
+title: Env offset
+summary: Moves the envelope's result up or down, even in silence.
+keywords: [envelope, offset, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/envSmoothing
+kind: pluginParam
+param: 48
+title: Env smoothing
+summary: Smooths the envelope, from 1 to 100 ms.
+keywords: [envelope, smoothing, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/envLowCut
+kind: pluginParam
+param: 49
+title: Env low cut
+summary: Keeps lows out of what the envelope listens to.
+keywords: [envelope, low cut, detector, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/envSidechain
+kind: pluginParam
+param: 50
+title: Env sidechain
+summary: Makes the envelope listen to the sidechain instead of the input.
+keywords: [envelope, sidechain, reverb]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.hall]/params/unpitchedLevel
+kind: pluginParam
+param: 51
+title: Unpitched level
+summary: How much of the plain input goes into the reverb with the two voices.
+keywords: [voices, unpitched, level, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice1Pitch
+kind: pluginParam
+param: 52
+title: Voice 1 pitch
+summary: How far voice 1 is shifted, ±24 semitones.
+keywords: [voice, pitch, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice1Level
+kind: pluginParam
+param: 54
+title: Voice 1 level
+summary: How loud voice 1 is.
+keywords: [voice, level, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice1Delay
+kind: pluginParam
+param: 56
+title: Voice 1 delay
+summary: How long before voice 1 plays, up to 500 ms.
+keywords: [voice, delay, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice1DelaySync
+kind: pluginParam
+param: 58
+title: Voice 1 delay sync
+summary: Sets voice 1's delay as a note length of the song tempo.
+keywords: [voice, sync, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice1DelayTicks
+kind: pluginParam
+param: 60
+title: Voice 1 delay steps
+summary: Voice 1's synced delay, in steps and ticks.
+keywords: [voice, delay, steps, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice2Pitch
+kind: pluginParam
+param: 53
+title: Voice 2 pitch
+summary: How far voice 2 is shifted, ±24 semitones.
+keywords: [voice, pitch, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice2Level
+kind: pluginParam
+param: 55
+title: Voice 2 level
+summary: How loud voice 2 is.
+keywords: [voice, level, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice2Delay
+kind: pluginParam
+param: 57
+title: Voice 2 delay
+summary: How long before voice 2 plays, up to 500 ms.
+keywords: [voice, delay, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice2DelaySync
+kind: pluginParam
+param: 59
+title: Voice 2 delay sync
+summary: Sets voice 2's delay as a note length of the song tempo.
+keywords: [voice, sync, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/voice2DelayTicks
+kind: pluginParam
+param: 61
+title: Voice 2 delay steps
+summary: Voice 2's synced delay, in steps and ticks.
+keywords: [voice, delay, steps, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+Reference model, feed-forward shimmer only.
+
+--- topic
+id: plugin[gl.hall]/params/sidechainSource
+kind: pluginParam
+param: 62
+title: Sidechain source
+summary: Which signal the envelope's sidechain listens to.
+keywords: [sidechain, source, routing]
+tags: [plugins, effects]
+status: draft
+---
+Routing, not sound: the track's sidechain, none, or an input. The editor shows it beside Env sidechain.

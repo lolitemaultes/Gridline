@@ -6,7 +6,7 @@
 #   3. "Go to what they are on" in the other layout selects that object there and keeps the layout;
 #      nothing in the song changes by it.
 #   K-123: Alex's takes and the rating of one reach Sam.
-#   Pairs: Studio with Tracker, Live with Studio, Logic with Tracker (development layouts).
+#   Pair: Studio with Tracker (development layouts).
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k112_collab_layouts_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -41,7 +41,7 @@ function(peerTarget file out)
   set(${out}_layout "${lay}" PARENT_SCOPE)
 endfunction()
 
-foreach(pair "studio;tracker" "live;studio" "logic;tracker")
+foreach(pair "studio;tracker")
   list(GET pair 0 LA)
   list(GET pair 1 LB)
   set(D "${OUT}/${LA}-${LB}")

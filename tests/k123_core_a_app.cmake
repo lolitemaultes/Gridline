@@ -6,7 +6,7 @@
 #   startnote : start on the first sound: Play waits, the input starts the transport and the recording.
 #   latency   : the loopback check: a simulated cable that many frames long is measured exactly, and the
 #               measurement is used for recordings (kept after a quit).
-#   layouts   : the Record window's new controls and the latency check in Studio, Smooth, Clips and Tracker.
+#   layouts   : the Record window's new controls and the latency check in Studio and Tracker.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -DROW=<row> -P k123_core_a_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -166,14 +166,8 @@ elseif(ROW STREQUAL "layouts")
   # Inputs page (latency) and the latency check after a measurement.
   set(script "3 liverec arm 1\n4 recmore quick 1\n")
   set(f 10)
-  foreach(lay studio smooth clips tracker)
-    set(id "${lay}")
-    if(lay STREQUAL "smooth")
-      set(id "logic")
-    elseif(lay STREQUAL "clips")
-      set(id "live")
-    endif()
-    string(APPEND script "${f} recmore layout ${id}\n")
+  foreach(lay studio tracker)
+    string(APPEND script "${f} recmore layout ${lay}\n")
     math(EXPR f "${f} + 10")
     foreach(pg 1 2 4 6)
       math(EXPR a "${f}")
@@ -191,14 +185,14 @@ elseif(ROW STREQUAL "layouts")
   endforeach()
   string(APPEND script "${f} quit discard\n")
   run_app("${script}")
-  foreach(lay studio smooth clips tracker)
+  foreach(lay studio tracker)
     foreach(pg page1 page2 page4 page6 latency)
       if(NOT EXISTS "${OUT}/${lay}_${pg}.ppm")
         message(FATAL_ERROR "FAIL: no screenshot ${lay}_${pg}")
       endif()
     endforeach()
   endforeach()
-  message(STATUS "ok - the Record window pages and the latency check drawn in every layout")
+  message(STATUS "ok - the Record window pages and the latency check drawn in Studio and Tracker")
 else()
   message(FATAL_ERROR "unknown ROW ${ROW}")
 endif()

@@ -14,6 +14,9 @@ enum Param : int {
   PLevel,       // dB
   PStartBeat,   // the song beat where the audio's offset plays (follow mode)
   POffset,      // seconds into the audio heard at the start beat
+  PEnd,         // 0.8.0: seconds into the audio where it stops (0: at the file's end); a sent clip's trimmed end
+  PFadeIn,      // 0.8.0: ms of fade in from the offset (a sent clip's fade in; old states load with 0)
+  PFadeOut,     // 0.8.0: ms of fade out before the end (a sent clip's fade out)
   PCount
 };
 

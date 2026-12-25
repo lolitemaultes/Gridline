@@ -12,6 +12,7 @@
 #include <vector>
 #include "../core/AudioBuffer.h"
 #include "../core/Document.h"
+#include "../core/ReceiptOrigin.h"
 #include "../core/Song.h"
 
 namespace gl::sampled {
@@ -44,6 +45,7 @@ struct Take {
   int64_t trimmedStart = 0;    // frames removed from the start
   int loopStart = 0, loopEnd = 0;  // loopEnd > loopStart: a sustain loop
   std::string file;            // written WAV (renderToSampler)
+  receipt::OriginV2 origin;    // K-321 c: the take's trail (which seconds of which file it plays)
 };
 
 struct Result {

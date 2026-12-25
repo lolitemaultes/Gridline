@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include "../../app/A11yTree.h"
 #include "../../app/App.h"
 #include "../../app/AudioRecordUi.h"
 #include "../../app/BrowserUi.h"
@@ -43,6 +44,7 @@
 #include "../PacksUi.h"
 #include "tracker.h"
 #include "tracker_session.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::trackerpack {
 
@@ -269,7 +271,7 @@ int addFiles(App& a, const PluginTarget& t, const std::vector<std::string>& path
   bool full = false;
   const int first = addSampleFiles(e, paths, &added, &full);
   if (full) a.notify(i18n::tr("All 16 sample slots are taken"));
-  if (added > 0) commit(a, t, e, added == 1 ? "add sample" : "add samples");
+  if (added > 0) commit(a, t, e, added == 1 ? "add sample" : "add samples");  // count-ok: an undo label (English data)
   return first;
 }
 
@@ -302,7 +304,7 @@ void sampleDropTarget(App& a, const PluginTarget& t, Ed& ed, ImVec2 p0, ImVec2 p
       char tip[256];
       if (full) std::snprintf(tip, sizeof tip, "%s", i18n::tr("All 16 sample slots are taken"));
       else if (files.size() == 1) std::snprintf(tip, sizeof tip, i18n::tr("Add %s as a sample"), fs::u8path(files[0]).filename().u8string().c_str());
-      else std::snprintf(tip, sizeof tip, i18n::tr("Add %d files as samples"), static_cast<int>(files.size()));
+      else std::snprintf(tip, sizeof tip, "%s", i18n::plural(static_cast<long>(files.size()), "Add %d file as a sample", "Add %d files as samples").c_str());
       ImGui::SetTooltip("%s", tip);
       a.setHint(tip);
     }
@@ -369,7 +371,7 @@ void editMenuItems(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
   const trk::SampleDef& sd = e.text.def.samples[static_cast<size_t>(k)];
   const bool looped = sd.loop != trk::kLoopOff && sd.loopLength > 0;
   auto clear = [&] { ed.m->selA = ed.m->selB = -1; };
-  if (ImGui::MenuItem(i18n::tr("Cut"), nullptr, false, hasSel && sel.b - sel.a < frames)) {
+  if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), nullptr, false, hasSel && sel.b - sel.a < frames)) {
     Wave w;
     if (waveOf(e, k, inst, w)) clipboard() = waveCopy(w, sel);
     if (editWave(a, t, ed, e, inst, k, "cut sample range", [&](Wave& x) { return waveDelete(x, sel); })) clear();
@@ -424,7 +426,7 @@ void editMenuItems(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
   if (ImGui::MenuItem(i18n::tr("Zoom to the range"), nullptr, false, hasSel)) {
     ed.m->viewStart = sel.a;
     ed.m->viewLen = std::max<double>(std::min<double>(frames, 64.0), sel.b - sel.a);
-    ed.m->viewStart = std::clamp(ed.m->viewStart, 0.0, frames - ed.m->viewLen);
+    ed.m->viewStart = gl::clampSafe(ed.m->viewStart, 0.0, frames - ed.m->viewLen);
   }
   if (ImGui::MenuItem(i18n::tr("Clear the range"), nullptr, false, hasSel)) clear();
   if (ImGui::MenuItem(i18n::tr("Empty the clipboard"), nullptr, false, hasClip)) clipboard() = Wave{};
@@ -459,7 +461,7 @@ void editPopups(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrument
   };
   if (ImGui::BeginPopup("##trkramp")) {
     dimCaption(sel.empty() ? i18n::tr("Volume from the start to the end of the sample") : i18n::tr("Volume from the start to the end of the range"));
-    valueSlider(i18n::tr("Start"), &ed.m->pv.rampStart, 0, 400, "%d%%");
+    valueSlider(i18n::tr(C_("start position", "Start")), &ed.m->pv.rampStart, 0, 400, "%d%%");
     valueSlider(i18n::tr("End"), &ed.m->pv.rampEnd, 0, 400, "%d%%");
     if (ui::TextButton(i18n::tr("Loudest without clipping"), false, 0)) {
       Wave w;
@@ -510,7 +512,7 @@ void editPopups(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrument
     char cur[128];
     std::snprintf(cur, sizeof cur, "%02d %s", ed.m->pv.mixSlot + 1, ed.m->pv.mixSlot >= 0 ? editName(e, ed.m->pv.mixSlot).c_str() : "");
     ImGui::SetNextItemWidth(220);
-    if (ImGui::BeginCombo(i18n::tr("Sample"), cur)) {
+    if (gl::ui::FitBeginCombo(i18n::tr("Sample"), cur)) {
       for (int j = 0; j < trk::kMaxSamples; ++j) {
         if (j == k || !hasSample(e, j)) continue;
         char it[128];
@@ -600,8 +602,8 @@ void waveformPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
   const int32_t frames = static_cast<int32_t>(std::min<size_t>(sp->frames(), 0x3FFFFFFF));
   int32_t& cutA = e.cuts.start[static_cast<size_t>(k)];
   int32_t& cutB = e.cuts.end[static_cast<size_t>(k)];
-  const int32_t s0 = std::clamp(cutA, 0, frames - 1);
-  const int32_t s1 = cutB > 0 ? std::clamp(cutB, s0 + 1, frames) : frames;
+  const int32_t s0 = gl::clampSafe(cutA, 0, frames - 1);
+  const int32_t s1 = cutB > 0 ? gl::clampSafe(cutB, s0 + 1, frames) : frames;
   if (ed.m->viewSlot != k || ed.m->viewLen <= 0 || ed.m->viewLen > frames) {
     ed.m->viewSlot = k;
     ed.m->viewStart = 0;
@@ -643,8 +645,8 @@ void waveformPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
     }
     ImGui::SameLine(0, 2);
     auto zoom = [&](double f, double centre) {
-      const double len = std::clamp(ed.m->viewLen * f, std::min<double>(frames, 64.0), static_cast<double>(frames));
-      ed.m->viewStart = std::clamp(centre - (centre - ed.m->viewStart) * len / ed.m->viewLen, 0.0, frames - len);
+      const double len = gl::clampSafe(ed.m->viewLen * f, std::min<double>(frames, 64.0), static_cast<double>(frames));
+      ed.m->viewStart = gl::clampSafe(centre - (centre - ed.m->viewStart) * len / ed.m->viewLen, 0.0, frames - len);
       ed.m->viewLen = len;
     };
     if (ui::IconButton("##zin", ui::Icon::Plus, false, 22, i18n::tr("Zoom in"))) zoom(0.5, ed.m->viewStart + ed.m->viewLen * 0.5);
@@ -757,12 +759,12 @@ void waveformPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
     } else {  // K-129: away from the flags a drag marks out a range
       ed.selecting = true;
       ed.m->selSlot = k;
-      ed.m->selA = ed.m->selB = static_cast<int32_t>(std::lround(std::clamp(fOf(mouse.x), 0.0, static_cast<double>(frames))));
+      ed.m->selA = ed.m->selB = static_cast<int32_t>(std::lround(gl::clampSafe(fOf(mouse.x), 0.0, static_cast<double>(frames))));
     }
   }
   if (ed.selecting) {
     if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-      ed.m->selB = static_cast<int32_t>(std::lround(std::clamp(fOf(mouse.x), 0.0, static_cast<double>(frames))));
+      ed.m->selB = static_cast<int32_t>(std::lround(gl::clampSafe(fOf(mouse.x), 0.0, static_cast<double>(frames))));
     } else {
       ed.selecting = false;
       // A click leaves no range, only the place a paste goes.
@@ -774,7 +776,7 @@ void waveformPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
     ImGui::EndPopup();
   }
   if (ImGui::IsItemActive() && ed.marker >= 0 && ed.marker < 4) {
-    const auto f = static_cast<int32_t>(std::lround(std::clamp(fOf(mouse.x), 0.0, static_cast<double>(frames))));
+    const auto f = static_cast<int32_t>(std::lround(gl::clampSafe(fOf(mouse.x), 0.0, static_cast<double>(frames))));
     opSampleMarker(a, t, k, ed.marker, f, frames, &e);  // (cp17: the session's op, the same clamps)
   }
   if (ImGui::IsItemDeactivated()) ed.marker = -1;
@@ -784,13 +786,13 @@ void waveformPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
     if (io.KeyShift && wx == 0) std::swap(wh, wx);
     if (wh != 0) {
       const double c = fOf(mouse.x);
-      const double len = std::clamp(ed.m->viewLen * (wh > 0 ? 0.8 : 1.25), std::min<double>(frames, 64.0), static_cast<double>(frames));
-      ed.m->viewStart = std::clamp(c - (c - ed.m->viewStart) * len / ed.m->viewLen, 0.0, frames - len);
+      const double len = gl::clampSafe(ed.m->viewLen * (wh > 0 ? 0.8 : 1.25), std::min<double>(frames, 64.0), static_cast<double>(frames));
+      ed.m->viewStart = gl::clampSafe(c - (c - ed.m->viewStart) * len / ed.m->viewLen, 0.0, frames - len);
       ed.m->viewLen = len;
       ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     }
     if (wx != 0) {
-      ed.m->viewStart = std::clamp(ed.m->viewStart - wx * ed.m->viewLen * 0.1, 0.0, frames - ed.m->viewLen);
+      ed.m->viewStart = gl::clampSafe(ed.m->viewStart - wx * ed.m->viewLen * 0.1, 0.0, frames - ed.m->viewLen);
       ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
     }
     a.setHint(i18n::tr("Drag the flags: sample start and end (below), loop start and end (above). Drag elsewhere: a range. Right-click: edit. Wheel: zoom"));
@@ -809,7 +811,7 @@ void waveformPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
   if (ImGui::IsItemActive()) {
     const float mx = ImGui::GetIO().MousePos.x;
     const double g = ed.grab < 0 ? (t1 - t0) * 0.5 : ed.grab;
-    ed.m->viewStart = std::clamp((mx - g - b0.x) / W * frames, 0.0, frames - ed.m->viewLen);
+    ed.m->viewStart = gl::clampSafe((mx - g - b0.x) / W * frames, 0.0, frames - ed.m->viewLen);
   }
   // Readout.
   ImGui::SetCursorScreenPos(ImVec2(p0.x, b1.y + 4));
@@ -817,12 +819,12 @@ void waveformPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrum
   const double rate = sp->sampleRate > 0 ? sp->sampleRate : 44100.0;
   const Span shown = selectionOf(ed, k);
   if (!shown.empty())
-    std::snprintf(rd, sizeof rd, i18n::tr("Range %d to %d   %d frames   %.3f s"), shown.a, shown.b, shown.b - shown.a, (shown.b - shown.a) / rate);
+    std::snprintf(rd, sizeof rd, "%s", i18n::pluralf(shown.b - shown.a, "Range %d to %d   %d frame   %.3f s", "Range %d to %d   %d frames   %.3f s", shown.a, shown.b, shown.b - shown.a, static_cast<double>((shown.b - shown.a) / rate)).c_str());
   else if (looping)
-    std::snprintf(rd, sizeof rd, i18n::tr("Start %d   End %d   Loop %d to %d   %.2f s at %.1f kHz"), s0, s1, sd.loopStart, sd.loopStart + sd.loopLength,
+    std::snprintf(rd, sizeof rd, i18n::tr("Start %d   End %d   Loop %d to %d   %.2f s at %.1f kHz"), s0, s1, sd.loopStart, sd.loopStart + sd.loopLength,  // count-ok: positions
                   (s1 - s0) / rate, rate / 1000.0);
   else
-    std::snprintf(rd, sizeof rd, i18n::tr("Start %d   End %d   %.2f s at %.1f kHz"), s0, s1, (s1 - s0) / rate, rate / 1000.0);
+    std::snprintf(rd, sizeof rd, i18n::tr("Start %d   End %d   %.2f s at %.1f kHz"), s0, s1, (s1 - s0) / rate, rate / 1000.0);  // count-ok: positions
   ImGui::PushFont(a.fontMono, 10.5f);
   ImGui::PushStyleColor(ImGuiCol_Text, pal().textDim);
   ImGui::TextUnformatted(rd);
@@ -1080,7 +1082,7 @@ void envelopePanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, bool pan, flo
         (pan ? slots.pan : slots.vol)[static_cast<size_t>(k)] = takeEnvSlot(e.text.def, pan);
         if (!saveEnvSlots(envSlotsPath(a), slots)) a.notify(i18n::tr("The envelope slots could not be saved"), true);
       }
-      std::snprintf(it, sizeof it, i18n::tr("Give slot %d its starting shape again"), k + 1);
+      std::snprintf(it, sizeof it, i18n::tr("Give slot %d its starting shape again"), k + 1);  // count-ok: a slot's number
       if (ImGui::MenuItem(it)) {
         const EnvSlots f = factoryEnvSlots();
         (pan ? slots.pan : slots.vol)[static_cast<size_t>(k)] = (pan ? f.pan : f.vol)[static_cast<size_t>(k)];
@@ -1091,7 +1093,7 @@ void envelopePanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, bool pan, flo
   }
   {
     char c[48];
-    std::snprintf(c, sizeof c, i18n::tr("%d of %d points"), static_cast<int>(env.count), trk::kEnvPoints);
+    std::snprintf(c, sizeof c, "%s", i18n::pluralf(trk::kEnvPoints, "%d of %d point", "%d of %d points", static_cast<int>(env.count), trk::kEnvPoints).c_str());
     const float tw = ImGui::CalcTextSize(c).x;
     ImGui::SameLine();
     if (ImGui::GetCursorPosX() + 8 + tw <= 10 + inner) {  // only where it fits beside the slots
@@ -1200,7 +1202,7 @@ void envelopePanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, bool pan, flo
     char hint[200];
     const int i = hot >= 0 ? hot : ed.envDrag[which];
     if (i >= 0 && i < env.count)
-      std::snprintf(hint, sizeof hint, i18n::tr("Point %d: tick %d, level %d   Drag to move, double-click to delete, right-click: sustain and loop"), i + 1,
+      std::snprintf(hint, sizeof hint, i18n::tr("Point %d: tick %d, level %d   Drag to move, double-click to delete, right-click: sustain and loop"), i + 1,  // count-ok: positions
                     static_cast<int>(env.x[static_cast<size_t>(i)]), static_cast<int>(env.y[static_cast<size_t>(i)]));
     else
       std::snprintf(hint, sizeof hint, "%s", i18n::tr("Click to add a point (12 at most)"));
@@ -1378,7 +1380,7 @@ void keyMapPanel(App& a, const PluginTarget& t, Ed& ed, Edit& e, const Instrumen
     char b[160];
     const int slot = builtin ? 0 : e.text.def.keymap[static_cast<size_t>(under)] & 15;
     if (builtin) std::snprintf(b, sizeof b, i18n::tr("%s plays the built-in sound"), keyName(under).c_str());
-    else if (hasSample(e, slot)) std::snprintf(b, sizeof b, i18n::tr("%s plays sample %02d   Drag across keys to give them the selected sample"), keyName(under).c_str(), slot + 1);
+    else if (hasSample(e, slot)) std::snprintf(b, sizeof b, i18n::tr("%s plays sample %02d   Drag across keys to give them the selected sample"), keyName(under).c_str(), slot + 1);  // count-ok: a sample's number
     else std::snprintf(b, sizeof b, i18n::tr("%s plays nothing   Drag across keys to give them the selected sample"), keyName(under).c_str());
     a.setHint(b);
     ImGui::SetTooltip("%s", keyName(under).c_str());
@@ -1885,7 +1887,7 @@ int headerRegionToEntry(App& a, ObjectId channel, int to) {
   }
   const auto frames = static_cast<int32_t>(std::min<size_t>(f->frames(), 0x3FFFFFFF));
   Span r = rangeOf(*c.ed->m, k);
-  r.a = std::clamp(r.a, 0, frames), r.b = std::clamp(r.b, 0, frames);
+  r.a = gl::clampSafe(r.a, 0, frames), r.b = gl::clampSafe(r.b, 0, frames);
   if (r.empty()) {
     a.notify(i18n::tr("Drag a range on the waveform first"));
     return -1;

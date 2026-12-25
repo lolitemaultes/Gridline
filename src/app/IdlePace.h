@@ -86,6 +86,13 @@ inline Wait planWait(const IdlePace& p, double now, bool shown, bool modified, d
 // (`foreign`: the interface is in a window of another process or one Gridline does not manage);
 // never while it is set aside. A click needs the pointer over the window first, so the plugin
 // is running before the click lands.
+// K-546: how often the main loop gives plugin interfaces their timers and event pump between its own
+// frames: while one is in use (120 a second: a 60 Hz timer is then never more than half its period
+// late; the frames gave them 60 at best before), and while one is on
+// screen with Gridline's main window not (minimised or covered: 10 a second, so it does not stop).
+inline constexpr double kPluginTickEngaged = 1.0 / 120.0;
+inline constexpr double kPluginTickShown = 0.1;
+
 inline bool editorInUse(bool foreign, bool shown, bool pointerOver, bool keyboard) {
   if (foreign) return true;
   return shown && (pointerOver || keyboard);

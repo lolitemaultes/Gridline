@@ -2,7 +2,7 @@
 # config folder and HOME, SDL's dummy audio driver), with the in-tree CLAP test effect's interface:
 #   1. by default an installed effect's interface opens inside the main window, in its effect window
 #      (no window of its own), and hides while a dialog is over it, then shows again;
-#      a tooltip over it is cut out of it;
+#      a tooltip or a list over it is cut out of it;
 #   2. closed and opened again many times: one interface at most, never a window of its own;
 #   3. the window menu's choice puts it in a window of its own (kept for the plugin) and the bar's
 #      button brings it back inside;
@@ -11,7 +11,7 @@
 #      transport), a text field of the interface keeps it; an SDL key typed while the interface's
 #      text field has the keyboard is not Gridline's;
 #      an interface never keeps the keyboard it took without a click;
-#   6. the same in the Clips, Smooth and Tracker layouts;
+#   6. the same in the Tracker layout;
 #   7. "In their own windows" (the setting) opens it in a window of its own, as before.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DCLAP=<bundle> -DOUT=<dir> -P plugin_dock_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -23,6 +23,7 @@ set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}")
 set(ENV{HOME} "${OUT}/home")
 set(ENV{GRIDLINE_DEV_PLUGIN_WINDOWS} "1")
 set(ENV{GRIDLINE_TEST_GAIN_GUI} "1")  # the CLAP test gain gets an interface
+set(ENV{GRIDLINE_TEST_X11_GUI} "1")   # (on Linux an X11 window, K-659)
 file(READ "${DEMO}" demo)
 file(WRITE "${OUT}/fixture.gridline.json" "${demo}")
 
@@ -50,8 +51,8 @@ function(mustnot tag regex what)
   message(STATUS "ok - ${what}")
 endfunction()
 
-if(NOT APPLE)
-  message(STATUS "SKIP: the CLAP test effect has an interface on macOS only")
+if(WIN32)
+  message(STATUS "SKIP: the CLAP test effect has an interface on macOS and Linux only")
   return()
 endif()
 
@@ -80,7 +81,37 @@ run(cover "10 junction scan clap ${CLAP}
 100 quit discard
 ")
 must(cover "plugwin frame 50: [^\n]*\n[^\n]*\n  plugwin [^\n]* inside 1 [^\n]* visible [0-9]+,[0-9]+ [1-9][0-9]*x[1-9][0-9]* holes 1 " "a tooltip over it is cut out of it, the rest still shows")
+if(NOT APPLE)
+  must(cover "plugwin frame 50: [^\n]*\n[^\n]*\n  plugwin [^\n]* inside 1 [^\n]* holes 1 [^\n]* cut ([3-9]|[1-9][0-9]+)\n" "its round corners are cut round (rows, not one rectangle)")
+endif()
 must(cover "plugwin frame 90: [^\n]*\n[^\n]*\n  plugwin [^\n]* inside 1 [^\n]* visible [0-9]+,[0-9]+ [1-9][0-9]*x[1-9][0-9]* holes 0 " "the tooltip gone: whole again")
+
+if(NOT APPLE)  # K-667: a screen without the shape extension: it hides under the tooltip, as before
+  set(ENV{GRIDLINE_NO_XSHAPE} "1")
+  run(coverhide "10 junction scan clap ${CLAP}
+14 plugwin pick 1 0 clap:org.gridline.test.gain
+40 plugwin cover 30
+50 plugwin info
+90 plugwin info
+100 quit discard
+")
+  unset(ENV{GRIDLINE_NO_XSHAPE})
+  must(coverhide "plugwin frame 50: [^\n]*\n[^\n]*\n  plugwin [^\n]* inside 1 [^\n]* visible 0,0 0x0 holes 0 " "no shape extension: a tooltip over it hides the interface")
+  must(coverhide "plugwin frame 90: [^\n]*\n[^\n]*\n  plugwin [^\n]* inside 1 [^\n]* visible [0-9]+,[0-9]+ [1-9][0-9]*x[1-9][0-9]* holes 0 " "no shape extension: the tooltip gone, whole again")
+  # The preset list, opened with a click, over the interface's top edge: the rest of the interface stays.
+  run(list "10 junction scan clap ${CLAP}
+14 plugwin pick 1 0 clap:org.gridline.test.gain
+60 move 640 316
+64 down 0
+67 up 0
+90 plugwin info
+94 key escape
+120 plugwin info
+130 quit discard
+")
+  must(list "plugwin frame 90: [^\n]*\n[^\n]*\n  plugwin [^\n]* inside 1 [^\n]* visible [0-9]+,[0-9]+ [1-9][0-9]*x[1-9][0-9]* holes 1 " "the preset list open over it: the rest still shows")
+  must(list "plugwin frame 120: [^\n]*\n[^\n]*\n  plugwin [^\n]* inside 1 [^\n]* visible [0-9]+,[0-9]+ [1-9][0-9]*x[1-9][0-9]* holes 0 " "the list closed: whole again")
+endif()
 
 # 2. Opened and closed again and again.
 set(script "10 junction scan clap ${CLAP}\n14 plugwin pick 1 0 clap:org.gridline.test.gain\n")
@@ -143,6 +174,7 @@ else()
 endif()
 must(popout "plugwin frame 140: 1 windows\n[^\n]*\n  plugwin [^\n]* inside 1 host ${mainhost} " "docked back: the interface is in the main window again")
 
+if(APPLE)
 # 5. Keys.
 run(keys "10 junction scan clap ${CLAP}
 14 plugwin pick 1 0 clap:org.gridline.test.gain
@@ -173,9 +205,12 @@ run(grab "10 junction scan clap ${CLAP}
 ")
 must(grab "plugwin frame 40: playing 0" "stopped at first")
 must(grab "plugwin frame 70: playing 1" "an interface that took the keyboard on its own gives it back: Space reaches Gridline")
+else()
+  message(STATUS "not checked - keys typed while the interface has the keyboard (the test types into its view on macOS only)")
+endif()
 
-# 6. In every layout the effect's interface opens inside, in that layout's effect window.
-foreach(lay live logic tracker)
+# 6. In the Tracker the effect's interface opens inside, in that layout's effect window.
+foreach(lay tracker)
   run(layout-${lay} "10 plugwin scan clap ${CLAP}
 14 plugwin pick 1 0 clap:org.gridline.test.gain
 60 plugwin info

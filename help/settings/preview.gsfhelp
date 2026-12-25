@@ -1,0 +1,34 @@
+--- topic
+id: settings/preview/inSong
+kind: setting
+title: Preview sounds in the song
+summary: Whether a sound of the song is previewed as the song plays it or as its file is.
+keywords: [preview, sounds]
+tags: [settings]
+status: draft
+---
+As in the song it has its cut, pitch, stretch and fades, without mixer effects.
+
+
+--- topic
+id: settings/preview/options
+kind: setting
+title: Preview options shown
+summary: Whether the narrow preview panel shows its sync, start, pitch and speed.
+keywords: [preview, options]
+tags: [settings]
+status: draft
+---
+The wide panel always shows them.
+
+
+--- topic
+id: settings/preview/volume
+kind: setting
+title: Preview volume
+summary: The volume of every preview.
+keywords: [preview, volume]
+tags: [settings]
+status: draft
+---
+It changes neither the song nor its files.

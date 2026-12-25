@@ -39,6 +39,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "../AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 using namespace gl;
 namespace fs = std::filesystem;
@@ -143,7 +144,7 @@ void testDefaults() {
   }
   // Every factory preset does something of its own, stays finite and bounded.
   const PluginInfo* pi = findPlugin("gl.master");
-  expect(pi && pi->presets.size() >= 2 && pi->presets.size() <= 6, "two to six factory presets");
+  expect(pi && pi->presets.size() == 16, "16 factory presets (K-481 batch 15)");
   const Buf hot = noise(0.5, 0.5f);
   const Buf base = run(d, hot);
   int differ = 0;

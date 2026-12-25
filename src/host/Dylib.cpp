@@ -50,6 +50,7 @@ std::shared_ptr<Dylib> Dylib::open(const std::string& path, std::string* err) {
       CFRelease(bundle);
       return fail(why);
     }
+    gl::crash::modulesChanged();  // K-473: a bundle loaded by CoreFoundation is named in a crash report too
     d->handle_ = bundle;
     d->bundle_ = true;
     (*cache)[path] = d;

@@ -485,7 +485,7 @@ def check_rendered(out, forms):
             ET.parse(os.path.join(out, f"chocolatey/{pkg}/{pkg}.nuspec"))
         except (OSError, ValueError, ET.ParseError) as e:
             bad(f"{pkg}: {e}")
-        iss_text = inst_mod.windows_iss(sid, v, [], {})
+        iss_text = inst_mod.windows_iss(sid, v, [], "")  # the script's header only (no plugin files)
         code = re.search(r"^AppId=\{(\{[0-9A-F-]+\})", iss_text, re.M)
         inst = os.path.join(out, f"winget/manifests/g/Gridline/{winget}/{v}/Gridline.{winget}.installer.yaml")
         if not code or f"ProductCode: '{code.group(1)}_is1'" not in read(inst):

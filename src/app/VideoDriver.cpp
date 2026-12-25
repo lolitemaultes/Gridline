@@ -32,10 +32,11 @@ std::string interfaceProblem() { return std::string(); }
 namespace {
 constexpr const char* kSdl2Name = "SDL_VIDEODRIVER";
 constexpr const char* kSdl3Name = "SDL_VIDEO_DRIVER";  // SDL3 and sdl2-compat
+constexpr const char* kWaylandScaleName = "SDL_VIDEO_WAYLAND_SCALE_TO_DISPLAY";
 
 Choice gChoice;
-std::string gSavedSdl2, gSavedSdl3;
-bool gHadSdl2 = false, gHadSdl3 = false;
+std::string gSavedSdl2, gSavedSdl3, gSavedScale;
+bool gHadSdl2 = false, gHadSdl3 = false, gHadScale = false;
 
 void remember(const char* name, std::string& saved, bool& had) {
   const char* v = std::getenv(name);
@@ -77,6 +78,13 @@ void prepare(const std::string& setting) {
   // forth, flashing the screen, whenever a menu, hint or plugin window appears over it. Gridline
   // is a desktop application: its windows stay composited. (A variable the session sets still wins.)
   SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
+  // sdl2-compat hides the display scale from Wayland programs unless told they handle it; SDL 2 ignores
+  // this. Its hint alone does nothing in some versions (2.32.56 sets its own over it while it starts), the
+  // variable works in all; it is taken back after SDL has started (finish), so plugins and other programs
+  // Gridline starts do not get it. A value the session has stays.
+  remember(kWaylandScaleName, gSavedScale, gHadScale);
+  setenv(kWaylandScaleName, "0", 0);
+  SDL_SetHint(kWaylandScaleName, "0");
   remember(kSdl2Name, gSavedSdl2, gHadSdl2);
   remember(kSdl3Name, gSavedSdl3, gHadSdl3);
   Inputs in;
@@ -103,6 +111,7 @@ bool dropRequest() {
 void finish() {
   restore(kSdl2Name, gSavedSdl2, gHadSdl2);
   restore(kSdl3Name, gSavedSdl3, gHadSdl3);
+  restore(kWaylandScaleName, gSavedScale, gHadScale);
   const char* now = SDL_GetCurrentVideoDriver();
   std::string line = std::string("video driver: ") + (now ? now : "none") + " (" + whyText(gChoice.why) + "; session " +
                      (std::getenv("XDG_SESSION_TYPE") ? std::getenv("XDG_SESSION_TYPE") : "unknown") + ")";

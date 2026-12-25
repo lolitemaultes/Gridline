@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.7.9" src="https://img.shields.io/badge/version-0.7.9-0B0B0B?style=flat-square&labelColor=1F1F1F">
+  <img alt="Version 0.8.0" src="https://img.shields.io/badge/version-0.8.0-0B0B0B?style=flat-square&labelColor=1F1F1F">
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-0B0B0B?style=flat-square&labelColor=1F1F1F">
   <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-0B0B0B?style=flat-square&labelColor=1F1F1F">
   <img alt="Plugins: VST3, CLAP, VST2, AU, LV2" src="https://img.shields.io/badge/plugins-VST3%20%7C%20CLAP%20%7C%20VST2%20%7C%20AU%20%7C%20LV2-0B0B0B?style=flat-square&labelColor=1F1F1F">
@@ -56,7 +56,7 @@ Led by the flagships Plasma, Seltmann, Platter, Tideline, Chater and Loupe, each
 <td width="33%" valign="top">
 
 **The Gridline Suite**<br>
-124 of Gridline's own instruments and effects for any DAW, in one VST3, CLAP and AU bundle.
+126 of Gridline's own instruments and effects for any DAW, each its own VST3, CLAP and AU file: take only the ones you want.
 
 </td>
 </tr>
@@ -115,26 +115,26 @@ Get the files for your system from the [latest release](https://github.com/lolit
 | **FreeBSD, OpenBSD, NetBSD** | x86_64 | `.tar.gz`, built and tested on each system |
 | **Chromebooks** | Intel, AMD, ARM | the Linux `.deb` in the Linux development environment, see [docs/chromeos.md](docs/chromeos.md) |
 
-Every app download also carries the [Gridline Suite](docs/gridline-suite.md) and Gridline Suite Mini plugins.
+The app downloads the [Gridline Suite](docs/gridline-suite.md) and Gridline Suite Mini plugins you tick (Settings > Files > Plugins for other programs), one file each; the app itself carries none.
 
 ### Only the plugins
 
-For other music programs, without the app. Gridline Suite (124 instruments and effects) and Gridline Suite Mini (35 compact effects) each come two ways.
+For other music programs, without the app. Gridline Suite (126 instruments and effects) and Gridline Suite Mini (35 compact effects) each come two ways.
 
-Each suite is one plugin bundle per format: one `.vst3`, one `.clap` and, on macOS, one `.component`. Every plugin of the suite is inside that one bundle, and your music program lists each one separately. There are no separate files for single plugins yet; smaller files of their own are planned.
+Every plugin is a file of its own per format (`Plasma.vst3`, `Plasma.clap` and, on macOS, `Plasma.component`), in a folder per suite, so your music program lists only the plugins you take.
 
 | Way | macOS | Windows | Linux | FreeBSD, OpenBSD, NetBSD |
 |---|---|---|---|---|
 | **Installer**: tick the plugins your music program should list, and the formats | `Gridline-Suite-<version>-macos-universal.pkg` | `Gridline-Suite-<version>-windows-setup.exe` (x64 and ARM64) | `Gridline-Suite-<version>-linux-x86_64-setup.run` (or `aarch64`) | `Gridline-Suite-<version>-<system>-x86_64-setup.run` |
-| **All plugins**: every plugin and format, no installer | `Gridline-Suite-<version>-macos-all.zip` | `...-windows-all.zip` | `...-linux-all.zip` | `...-bsd-all.zip` |
+| **All plugins**: every plugin of one format, no installer | `Gridline-Suite-<version>-macos-vst3.zip` (or `-clap`, `-au`) | `...-windows-x64-vst3.zip` (or `arm64`, `-clap`) | `...-linux-x86_64-vst3.zip` (or `aarch64`, `-clap`) | `...-<system>-x86_64-vst3.zip` (or `-clap`) |
 
-Suite Mini files are named the same way with `Gridline-Suite-Mini-`. Formats: VST3 and CLAP everywhere, Audio Unit on macOS.
+Suite Mini files are named the same way with `Gridline-Suite-Mini-`; its all-plugins download is one zip for macOS, Windows, Linux and the BSDs each (`Gridline-Suite-Mini-<version>-linux-all.zip` and so on) with every format. Formats: VST3 and CLAP everywhere, Audio Unit on macOS.
 
 **Which file do I want?**
 
-- You want Gridline itself: take the app download for your system. It includes every Gridline plugin.
-- You only want the plugins in another music program: take the **installer** for your system and tick the plugins and formats you want, even just one. It still installs the one suite bundle per format, which then shows your music program only the plugins you ticked. Run it again to change your picks.
-- You cannot or do not want to run an installer: take the **all plugins** zip and copy the folders yourself (a README inside says where).
+- You want Gridline itself: take the app download for your system. Its plugins for other music programs are a tick away in Settings > Files > Plugins for other programs.
+- You only want the plugins in another music program: take the **installer** for your system and tick the plugins and formats you want, even just one. It installs exactly those files. Run it again to change your picks.
+- You cannot or do not want to run an installer: take the **all plugins** zip of your format and copy the plugins you want yourself (a README inside says where).
 - Not sure about the format: CLAP or VST3 work in most programs; Audio Unit is for macOS programs that only take Audio Units.
 
 <details>
@@ -158,7 +158,7 @@ The [release notes](https://github.com/lolitemaultes/Gridline/releases/latest) h
 
 ## Layouts
 
-**One project, four ways to work.** Arrange the main window as Studio, Clips, Smooth or Tracker. All four are views of the same project, with the same channels, clips, mixer and undo history, so you can start a song in one layout and finish it in another. The layout is your own setting, never part of the project: in a shared session each collaborator works in the layout they like, and every layout keeps your theme.
+**One project, two ways to work.** Arrange the main window as Studio or Tracker. Both are views of the same project, with the same channels, clips, mixer and undo history, so you can start a song in one layout and finish it in another. The layout is your own setting, never part of the project: in a shared session each collaborator works in the layout they like, and every layout keeps your theme.
 
 ### Studio
 
@@ -172,34 +172,6 @@ The [release notes](https://github.com/lolitemaultes/Gridline/releases/latest) h
 - **Mixer beside it** with insert slots, sends and the Stage view a click away.
 - **Panels that pop out** onto another monitor, and windows that keep their place.
 
-### Clips (beta)
-
-<p align="center">
-  <img src="docs/images/layouts/clips.png" alt="The Clips layout playing the demo song: the browser, the arrangement with its track headers on the right, and the device band with the Kick, an EQ curve and a limiter along the bottom" width="100%">
-</p>
-
-*Built around the launch grid and the arrangement. For jamming, performing live and shaping sounds one track at a time.*
-
-Clips is in beta: it is still being finished, but you can use it and try it out. Tell us what you find.
-
-- **Grid or arrangement.** Clips sit as tiles on a stage with a scene column and level meters in the track headers; one button in the control bar (or Tab) switches to the arrangement, drawn as Studio's playlist draws it.
-- **One detail band** along the bottom holds the clip, the devices and the mixer. The devices show the track's instrument and effects side by side, each with a picture of what it does (an EQ curve, a compressor's curve, a reverb's decay) that you drag to set it.
-- **A compact control bar** with the key and scale, punch in and out, Capture to keep the notes you just played without recording, and Draw mode.
-
-### Smooth (beta)
-
-<p align="center">
-  <img src="docs/images/layouts/smooth.png" alt="The Smooth layout playing the demo song: the Library on the left, the inspector with the track's chain, the tracks and regions in the centre and the mixer in the lower pane" width="100%">
-</p>
-
-*The tracks in the centre and everything else one click away. For recording, writing and arranging along one timeline.*
-
-Smooth is in beta: it is still being finished, but you can use it and try it out. Tell us what you find.
-
-- **The Library** lists every sound and effect by kind: click to hear it, double-click to put it on the track.
-- **The inspector** shows one channel card with every function of the channel strip.
-- **One shared lower pane** across the whole width holds the piano roll, a score editor, the steps, the audio editor, the mixer and the track's main controls, and the drawers hold an event list and project and track notes.
-
 ### Tracker
 
 <p align="center">
@@ -209,12 +181,14 @@ Smooth is in beta: it is still being finished, but you can use it and try it out
 *The song as rows of notes, one column per channel, typed from the computer keyboard. For keyboard-first writers and module fans.*
 
 - **The pattern editor** takes notes from two rows of the computer keyboard, with instrument, volume and effect columns.
-- **The header band** holds the order list, a live scope for each channel, the instrument list and the buttons, with pages for the song, piano roll, steps, mixer, LFO board, Stage, pads and audio below it.
-- **Every edit is an ordinary edit** of the project, so the piano roll and the other layouts see the same notes. `.xm` and `.mod` modules open as projects.
+- **The header band** holds the order list, a live scope for each channel, the instrument list and the buttons, with pages for the song, piano roll, steps, mixer, Modulation, Stage, pads and audio below it.
+- **Every edit is an ordinary edit** of the project, so the piano roll and Studio see the same notes. `.xm` and `.mod` modules open as projects.
+
+Clips and Smooth, the two beta layouts of 0.7.9, are being rebuilt and come back in a later version. Projects keep everything they saved for them, and Gridline opens in Studio if you last used one of them. See [docs/clips-and-smooth.md](docs/clips-and-smooth.md).
 
 ### Switching layouts
 
-Pick a layout in **View > Window layout**, from **Layout** on the welcome screen or in **Settings > Interface**. The window switches at once. Each layout can bring its own shortcuts and menus; turn off **Matching shortcuts** or **Matching menus** to keep yours. Each layout remembers your changes to it, and **View > Reset window layout** brings back its default arrangement. Clips and Smooth carry a **Beta** tag in the menu, on the layout cards and in their own top bar while they are being finished. See [docs/workspaces.md](docs/workspaces.md) for pane tabs and workspaces.
+Pick a layout in **View > Window layout**, from **Layout** on the welcome screen or in **Settings > Interface**. The window switches at once. Each layout can bring its own shortcuts and menus; turn off **Matching shortcuts** or **Matching menus** to keep yours. Each layout remembers your changes to it, and **View > Reset window layout** brings back its default arrangement. See [docs/workspaces.md](docs/workspaces.md) for pane tabs and workspaces.
 
 ## Screenshots
 
@@ -254,9 +228,10 @@ Pick a layout in **View > Window layout**, from **Layout** on the welcome screen
 ### Workflow
 
 - **Pattern workflow.** Build loops in the channel rack, arrange them as clips in the playlist and mix them on inserts. Patterns, audio and automation share the same tracks.
-- **Four window layouts.** Studio, Clips, Smooth and Tracker, each a different way into the same project (Clips and Smooth in beta). See [Layouts](#layouts).
+- **The Score.** The piano roll's notes as written music: write and drag them on staves, put words under them, and save sheet music as a PDF or MusicXML. See [docs/score.md](docs/score.md).
+- **Two window layouts.** Studio and Tracker, each a different way into the same project. See [Layouts](#layouts).
 - **Meter changes, MPE and slides.** A song can change meter as it goes. MPE keyboards play every built-in instrument note by note, and each note's pressure and timbre record, edit and play back. Slide notes glide on every instrument.
-- **Movement on every knob.** The LFO board moves any knob with LFOs, Chaos (a smooth movement that never repeats) and Random sources, the same on every export, and every plugin window has eight macro knobs. Draw your own LFO shapes or start from a preset. See [docs/lfo-board.md](docs/lfo-board.md).
+- **Movement on every knob.** The Modulation board moves any knob with LFOs, envelopes, Chaos (a smooth movement that never repeats) and Random sources, the same on every export, and every plugin window has eight macro knobs. Draw your own LFO shapes or start from a preset. See [docs/lfo-board.md](docs/lfo-board.md).
 - **Chords and keys.** A chord lane under the ruler holds the song's chords and key, typed, suggested or read from what plays. See [docs/chord-lane.md](docs/chord-lane.md).
 - **Play it live.** The Pads view turns the song into a clip grid with a crossfader, performance macros and loop layers, in every layout. See [docs/pads.md](docs/pads.md).
 - **Arrangements.** Keep several arrangements of one song and switch between them from the header of any layout, and export one or all of them.
@@ -270,10 +245,13 @@ Pick a layout in **View > Window layout**, from **Layout** on the welcome screen
 ### Recording, editing and mixing
 
 - **Recording.** Audio input with latency compensation and input monitoring, take lanes you comp by dragging, quick punch, a Record window with every setting, and MIDI learn on every control.
+- **Capture.** Play first, decide later: Capture turns what you just played into notes, even when nothing was recording.
+- **Scribe.** Edit the notes inside a recording of a voice or a solo instrument: pitch, timing, length, drift, vibrato and formant. See [docs/scribe.md](docs/scribe.md).
 - **Clip editing.** One Audio clip window for a clip and its sampler, with a Main page and an Advanced view, Loupe's repair tools right on the clip, and render to audio from anywhere. Several selected audio clips change together. Stretched clips follow the project tempo; clips you never stretched keep their audio when the tempo changes. See [docs/audio-clip-editor.md](docs/audio-clip-editor.md).
 - **Stretch and pitch.** One continuous engine, from half speed to four times and an octave either way. Pick Stretch, Resample or, for clips and the sampler, Rubber Band.
 - **Mixer.** Smooth swing, plugin delay compensation, parallel processing on several cores, sends, sidechains, groups, stems and a per-track EQ.
 - **Stage view.** Place tracks on a stage: left and right, near and far, how wide. Split a big project into rooms. See [docs/stage-view.md](docs/stage-view.md).
+- **Surround.** Mix in 5.1 or 7.1 on the Stage, on speakers or on headphones in 3D, and export it. See [docs/stage-view.md](docs/stage-view.md).
 - **Hardware.** Mackie Control and HUI surfaces, Hardware Insert for outboard gear with its round trip measured, MIDI Out to other channels, Novation Launchpad Pro [MK3] and Novation FLkey support, and MIDI devices picked up when you plug them in. See [docs/midi-devices.md](docs/midi-devices.md).
 - **Split stems and Import from URL.** Separate a clip into four or six stems on your own computer ([docs/stems.md](docs/stems.md)), or bring a web page's audio in as a lossless WAV clip ([docs/import-url.md](docs/import-url.md)).
 - **Track Receipt.** Help > Track Receipt... measures which parts of which original recordings a project plays, per song or per marker area, and writes a spreadsheet and a PDF for sample licensing. A helper, not legal advice. See [docs/track-receipt.md](docs/track-receipt.md).
@@ -320,6 +298,8 @@ Pick a layout in **View > Window layout**, from **Layout** on the welcome screen
 | **Plumb** | Pitch correction |
 | **Autox** | Pitch correction for voices, live or recorded, with a Graph and a Needle view |
 | **Junction** | Patching: modules and cables, parallel paths, sidechains, feedback and eight macros |
+| **Furrow** | Moving notches, from a slow phaser to a comb that answers the drums |
+| **Scribe** | The notes of a recording, one by one |
 | **Graticule** | Scope |
 
 Around them: plain-named EQs, dynamics, modulation, physical models and utilities, plus Gridline Suite Mini, 35 compact single-purpose effects.
@@ -427,7 +407,7 @@ See [docs/collaboration.md](docs/collaboration.md).
 
 <br>
 
-Every download carries the **Gridline Suite**: 124 instruments and effects (53 instruments, 71 effects) in one bundle per format: `Gridline Suite.vst3`, `Gridline Suite.clap` and, on macOS, `Gridline Suite.component`. All of them run the same engine inside that one bundle; your music program lists each plugin under the vendor Gridline. There are no separate files for single plugins yet. **Gridline Suite Mini**, 35 compact effects, ships beside it the same way.
+The **Gridline Suite** is 126 instruments and effects (54 instruments, 72 effects), every one a file of its own per format (`Plasma.vst3`, `Plasma.clap` and, on macOS, `Plasma.component`), listed under the vendor Gridline. Take them from Gridline (Settings > Files > Plugins for other programs downloads the ones you tick) or from the release's installers and zips. **Gridline Suite Mini**, 35 compact effects, comes the same way.
 
 - Same DSP and the same resizable, HiDPI editor as inside Gridline.
 - Every parameter named and automatable; effects add **Mix** and **Bypass**.
@@ -500,6 +480,7 @@ cmake --build build --target install-plugins               # copy the bundles in
 
 - **Demo song.** File > New from template > Demo song opens "Gridline", a 4:25 liquid drum & bass track at 174 BPM made only with the built-in instruments, effects and automation: no samples.
 - **Project files** are versioned JSON, saved as `.gridline` (or `.gridlinez`, zipped with their samples). Older files are upgraded on load.
+- **Versions and recovery.** Gridline keeps a version of a changing project every 2 minutes and before every big change, offers a recovery copy after a crash, and has a safe mode without third-party plugins. See [docs/versions-and-recovery.md](docs/versions-and-recovery.md).
 - **Import and export.** MIDI files, DAWproject files, audio export (WAV, FLAC, MP3, OGG, M4A, Opus) and stems.
 - **Scripting and remote control.** Sandboxed Lua scripts, an optional, off by default MCP server for AI assistants, and OSC in and out.
 
@@ -618,13 +599,13 @@ build\gridline-app.exe
 
 | Topic | Guides |
 |---|---|
-| **Editing** | [Automation](docs/automation.md), [Piano roll](docs/piano-roll.md), [Playlist](docs/playlist.md), [Mixer](docs/mixer.md), [Stage view](docs/stage-view.md), [Layers](docs/layers.md), [Slide notes](docs/slide-notes.md), [Meter changes](docs/meter-changes.md), [Channel rack](docs/channel-rack.md), [Chord lane](docs/chord-lane.md), [Pads](docs/pads.md), [Device chain and Braid](docs/device-chain.md), [Swing presets](docs/swing-presets.md) |
-| **Audio** | [Recording](docs/recording.md), [Split stems](docs/stems.md), [Import from URL](docs/import-url.md), [Warp markers](docs/warp-markers.md), [Freeze](docs/freeze.md), [Loop files](docs/loop-files.md), [SFZ](docs/sfz.md), [Drum kits](docs/drum-kits.md), [Sound library](docs/sound-library.md), [Speech](docs/speech.md), [Audio clip window](docs/audio-clip-editor.md), [ARA plugins](docs/ara.md), [Rendering](docs/rendering.md), [Tracker Sampler](docs/tracker-sampler.md), [Track Receipt](docs/track-receipt.md) |
-| **Plugins** | [Gridline Suite](docs/gridline-suite.md), [Plasma](docs/plugins/plasma.md), [Seltmann](docs/plugins/seltmann.md), [Platter scratching](docs/plugins/platter-scratching.md), [Platter recording](docs/plugins/platter-recording.md), [Autox](docs/plugins/autox.md), [Note Script](docs/plugins/note-script.md), [Tideline](docs/plugins/tideline.md), [Chater](docs/plugins/chater.md), [Loupe](docs/plugins/loupe.md), [Synths pack](docs/plugins/synths.md), [Terrace](docs/plugins/terrace.md), [Shaper](docs/plugins/shaper.md), [Patch Player](docs/patch-player.md), [Instruments](docs/instruments.md), [LFO board](docs/lfo-board.md), [Plugin window](docs/plugin-window.md), [Plugins offline](docs/plugin-network.md) |
+| **Editing** | [Automation](docs/automation.md), [Piano roll](docs/piano-roll.md), [Score](docs/score.md), [Playlist](docs/playlist.md), [Mixer](docs/mixer.md), [Stage view](docs/stage-view.md), [Layers](docs/layers.md), [Slide notes](docs/slide-notes.md), [Meter changes](docs/meter-changes.md), [Channel rack](docs/channel-rack.md), [Chord lane](docs/chord-lane.md), [Pads](docs/pads.md), [Device chain and Braid](docs/device-chain.md), [Swing presets](docs/swing-presets.md) |
+| **Audio** | [Recording](docs/recording.md), [Split stems](docs/stems.md), [Import from URL](docs/import-url.md), [Warp markers](docs/warp-markers.md), [Freeze](docs/freeze.md), [Loop files](docs/loop-files.md), [SFZ](docs/sfz.md), [Drum kits](docs/drum-kits.md), [Sound library](docs/sound-library.md), [Speech](docs/speech.md), [Scribe](docs/scribe.md), [Audio clip window](docs/audio-clip-editor.md), [ARA plugins](docs/ara.md), [Rendering](docs/rendering.md), [Tracker Sampler](docs/tracker-sampler.md), [Track Receipt](docs/track-receipt.md) |
+| **Plugins** | [Gridline Suite](docs/gridline-suite.md), [Plasma](docs/plugins/plasma.md), [Seltmann](docs/plugins/seltmann.md), [Platter scratching](docs/plugins/platter-scratching.md), [Platter recording](docs/plugins/platter-recording.md), [Autox](docs/plugins/autox.md), [Note Script](docs/plugins/note-script.md), [Tideline](docs/plugins/tideline.md), [Chater](docs/plugins/chater.md), [Loupe](docs/plugins/loupe.md), [Synths pack](docs/plugins/synths.md), [Terrace](docs/plugins/terrace.md), [Shaper](docs/plugins/shaper.md), [Patch Player](docs/patch-player.md), [Instruments](docs/instruments.md), [Modulation](docs/lfo-board.md), [Plugin window](docs/plugin-window.md), [Plugins offline](docs/plugin-network.md) |
 | **Working together** | [Collaborative projects](docs/collaboration.md), [Relay server](docs/turn-relay.md), [Notes](docs/notes.md) |
 | **Interface** | [Themes](docs/themes.md), [Detachable windows](docs/detachable-windows.md), [Command palette](docs/command-palette.md), [Workspaces](docs/workspaces.md), [Browser tabs](docs/browser-tabs.md), [Keyboard shortcuts](docs/keyboard-shortcuts.md), [Browser keys](docs/browser-keys.md), [Right-click menus](docs/context-menus.md), [Typing keyboard](docs/typing-keyboard.md), [Setup wizard](docs/setup-wizard.md) |
 | **Hardware** | [MIDI devices](docs/midi-devices.md), [MPE](docs/mpe.md), [CV and gate](docs/cv-gate.md), [Launchpad Pro \[MK3\]](docs/controllers/launchpad-pro-mk3.md), [Novation FLkey](docs/controllers/novation-flkey.md), [ASIO on Windows](docs/asio.md), [JACK and PipeWire](docs/jack.md), [Game controller](docs/game-controller.md) |
-| **Systems** | [Debian and Ubuntu](docs/debian.md), [Chromebooks](docs/chromeos.md), [Wayland](docs/wayland.md), [Opening files](docs/opening-files.md), [DAWproject](docs/dawproject.md), [Updates](docs/updates.md), [Data folder](docs/data-folder.md), [Crash reports](docs/crash-reports.md) |
+| **Systems** | [Debian and Ubuntu](docs/debian.md), [Chromebooks](docs/chromeos.md), [Wayland](docs/wayland.md), [Opening files](docs/opening-files.md), [DAWproject](docs/dawproject.md), [Updates](docs/updates.md), [Data folder](docs/data-folder.md), [Crash reports](docs/crash-reports.md), [Versions and recovery](docs/versions-and-recovery.md) |
 | **Automation and scripting** | [Lua scripting](docs/scripting.md), [AI assistants (MCP)](docs/mcp.md), [OSC](docs/osc.md) |
 
 [CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
@@ -641,6 +622,28 @@ Join the [Gridline Discord](https://discord.gg/hGXRCcNvjC) or [r/GridlineDAW](ht
 
 **Contributing.** Bug reports, ideas and pull requests are welcome on [GitHub](https://github.com/lolitemaultes/Gridline). Please build and run the tests (`ctest --test-dir build`) before opening a pull request.
 
+## Credits
+
+**[Contributors](https://github.com/lolitemaultes/Gridline/graphs/contributors)**
+
+- [Leslie Moulatt](https://github.com/lolitemaultes) (lolitemaultes)
+- [Claude](https://github.com/claude) (claude)
+- [donmakarona](https://github.com/donmakarona)
+- [PopcornPanda](https://github.com/PopcornPanda)
+- 990x (990x4445)
+- Renfeld (secretghost1911)
+
+**Active beta testers and bug fixers on the Gridline committee**
+
+| Name | Handle |
+|---|---|
+| nyzx! | nyzinux |
+| 牛牛 | westley87 |
+| IcedQuinn | icedquinn |
+| Alexander Timothy | alexanderthegreatless |
+| DigiCak3⚓ | digicak3 |
+| d.jäger | theaussiecommie |
+
 ## License
 
 Gridline is free software, released under the GNU General Public License v3.0 (see `LICENSE`).
@@ -654,6 +657,7 @@ Gridline is free software, released under the GNU General Public License v3.0 (s
 - The ASIO backend on Windows uses Steinberg's ASIO interface under the GPLv3 option of its dual licence; no SDK file is included (see [docs/asio.md](docs/asio.md)). ASIO is a trademark of Steinberg Media Technologies GmbH.
 - The interface icons in `assets/icons/ui/` use geometry from Lucide (ISC) and Tabler Icons (MIT); see `assets/icons/ui/NOTICE.md`.
 - Platter's controller jog wheel uses scratch code from [Mixxx](https://mixxx.org) 2.4.2 ([source](https://github.com/mixxxdj/mixxx), GPL-2.0-or-later, Copyright (C) 2001-2024 Mixxx Development Team), modified for Gridline (`src/packs/platter/platter_mixxx_scratch.h`); the rest of Platter's scratching follows Mixxx's approach in Gridline's own code. See `third_party/NOTICE.md`.
+- Headphones 3D uses head measurements from the [SADIE II Database](https://doi.org/10.5281/zenodo.12092466) by AudioLab, University of York (Apache License 2.0), repacked for Gridline; see `assets/hrir/NOTICE` and `assets/hrir/LICENSE`.
 - Gridline is an independent project. Trademarks of other products are used only to describe file and plugin compatibility.
 
 </details>

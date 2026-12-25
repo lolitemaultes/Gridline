@@ -1,4 +1,6 @@
 // Gridline - the tracker pattern editor (K-106). See TrackerView.h.
+#include "FitChordsUi.h"
+#include "A11yTree.h"  // K-475 A6
 #include "TrackerOrder.h"
 #include "TrackerView.h"
 #include "../core/Lanes.h"
@@ -22,11 +24,13 @@
 #include "../core/LayoutHomes.h"
 #include "../core/MenuOps.h"
 #include "../core/MidiRecord.h"
+#include "../core/NoteTools.h"
 #include "../core/Params.h"
 #include "../core/TrackerGrid.h"
 #include "../core/XmCompat.h"
 #include "App.h"
 #include "CollabUi.h"
+#include "ContextMenus.h"
 #include "Keys.h"
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
@@ -45,6 +49,7 @@
 #include "WindowRaise.h"
 #include "Widgets.h"
 #include "XmExportUi.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::trackerview {
 
@@ -294,16 +299,16 @@ void clampCursor(const View& v) {
     c = Cursor{};
     return;
   }
-  c.track = std::clamp(c.track, 0, static_cast<int>(v.tracks.size()) - 1);
-  c.column = std::clamp(c.column, 0, v.tracks[static_cast<size_t>(c.track)].columns - 1);
-  c.row = std::clamp(c.row, 0, v.g.rows - 1);
+  c.track = gl::clampSafe(c.track, 0, static_cast<int>(v.tracks.size()) - 1);
+  c.column = gl::clampSafe(c.column, 0, v.tracks[static_cast<size_t>(c.track)].columns - 1);
+  c.row = gl::clampSafe(c.row, 0, v.g.rows - 1);
   if (!fieldShown(c.field)) c.field = Field::Note;
-  c.digit = std::clamp(c.digit, 0, trk::fieldDigits(c.field) - 1);
+  c.digit = gl::clampSafe(c.digit, 0, trk::fieldDigits(c.field) - 1);
   // A block left from before a channel went or the pattern got shorter stays inside the pattern.
   Selection& sel = st().sel;
   const int lastT = static_cast<int>(v.tracks.size()) - 1, lastR = std::max(0, v.g.rows - 1);
-  sel.t0 = std::clamp(sel.t0, 0, lastT), sel.t1 = std::clamp(sel.t1, 0, lastT);
-  sel.r0 = std::clamp(sel.r0, 0, lastR), sel.r1 = std::clamp(sel.r1, 0, lastR);
+  sel.t0 = gl::clampSafe(sel.t0, 0, lastT), sel.t1 = gl::clampSafe(sel.t1, 0, lastT);
+  sel.r0 = gl::clampSafe(sel.r0, 0, lastR), sel.r1 = gl::clampSafe(sel.r1, 0, lastR);
 }
 
 // ---- edits through the Document ----
@@ -380,7 +385,7 @@ void moveRow(const View& v, int d, bool wrap) {
   Cursor& c = st().cur;
   if (v.g.rows <= 0) return;
   if (wrap) c.row = ((c.row + d) % v.g.rows + v.g.rows) % v.g.rows;
-  else c.row = std::clamp(c.row + d, 0, v.g.rows - 1);
+  else c.row = gl::clampSafe(c.row + d, 0, v.g.rows - 1);
 }
 
 // The cursor's place along a track: note column, field, digit.
@@ -608,8 +613,8 @@ void rowEdit(App& a, const View& v0, bool ins, bool everyTrack) {
   // so (the same undo step brings it back).
   if (dropped > 0 && v.p) {
     char b[160];
-    std::snprintf(b, sizeof b, i18n::tr("Row %s's %s dropped off the end (Undo brings it back)"), trk::rowText(v.g.rows - 1, a.settings.getString("tracker.rowBase") != "dec").c_str(),
-                  dropped == 1 ? i18n::tr("note") : i18n::tr("notes"));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(dropped, "Row %s's note dropped off the end (Undo brings it back)", "Row %s's notes dropped off the end (Undo brings it back)",
+                                                  trk::rowText(v.g.rows - 1, a.settings.getString("tracker.rowBase") != "dec")).c_str());
     say(b);
   }
   if (stretch && !ins && lastBarHad) {
@@ -856,7 +861,7 @@ int trackerKey(App& a, const View& v, const KeyEv& k) {
       say(std::string(i18n::tr("Jump")) + " " + std::to_string(j + 1) + ": " + i18n::tr("row") + " " + trk::rowText(c.row, true));
       return 0;
     }
-    const int row = std::clamp(s.jumps[j] >= 0 ? s.jumps[j] : v.g.rows * j / 4, 0, std::max(0, v.g.rows - 1));
+    const int row = gl::clampSafe(s.jumps[j] >= 0 ? s.jumps[j] : v.g.rows * j / 4, 0, std::max(0, v.g.rows - 1));
     s.sel.on = false;
     c.row = row;
     if (ctrl) {  // play the pattern from there
@@ -892,8 +897,8 @@ int trackerKey(App& a, const View& v, const KeyEv& k) {
         const int bars = src.rows / spb, rows = src.rows;
         a.confirm.open = true;
         a.confirm.title = i18n::tr("Make this pattern as long as the copy?");
-        a.confirm.subtitle = std::to_string(v.g.rows) + " " + i18n::tr("rows here") + ", " + std::to_string(rows) + " " +
-                             i18n::tr("copied. Either way the whole pattern is replaced; rows past the copy are cleared.");
+        a.confirm.subtitle = i18n::pluralf(v.g.rows, "%d row here, %d copied. Either way the whole pattern is replaced; rows past the copy are cleared.",
+                                           "%d rows here, %d copied. Either way the whole pattern is replaced; rows past the copy are cleared.", v.g.rows, rows);
         a.confirm.okLabel = i18n::N_("Match length");
         a.confirm.noLabel = i18n::N_("Keep length");
         a.confirm.action = [&a, pid, bars] { pasteWhole(a, Buf::Pattern, pid, bars); };
@@ -905,7 +910,7 @@ int trackerKey(App& a, const View& v, const KeyEv& k) {
       pasteBlock(v, a, which);
       c = keep;
       if (ctrl && !src.empty() && src.rows != v.g.rows)
-        say(std::to_string(src.rows) + " " + i18n::tr("rows pasted; the pattern keeps its length (a whole number of bars)"));
+        say(i18n::plural(src.rows, "%d row pasted; the pattern keeps its length (a whole number of bars)", "%d rows pasted; the pattern keeps its length (a whole number of bars)"));
       return 1;
     }
     s.sel = {true, ctrl ? 0 : c.track, 0, ctrl ? tracks - 1 : c.track, std::max(0, v.g.rows - 1)};
@@ -952,7 +957,7 @@ int trackerKey(App& a, const View& v, const KeyEv& k) {
     static int group = 0;
     const Song& song = a.doc.song();
     const int n = static_cast<int>(song.channels.size()), groups = std::max(1, (n + 7) / 8);
-    group = std::clamp(group, 0, groups - 1);
+    group = gl::clampSafe(group, 0, groups - 1);
     if (k.sc == SDL_SCANCODE_KP_ENTER) {
       group = (group + 1) % groups;
       say(std::string(i18n::tr("Keypad instruments")) + " " + trk::hex2(group * 8 + 1) + "-" + trk::hex2(std::min(n, group * 8 + 8)));
@@ -987,14 +992,14 @@ int trackerKey(App& a, const View& v, const KeyEv& k) {
     if (k.sc != SDL_SCANCODE_UP && k.sc != SDL_SCANCODE_DOWN && k.sc != SDL_SCANCODE_LEFT && k.sc != SDL_SCANCODE_RIGHT) return -1;
     if (!s.sel.on) s.sel = {true, c.track, c.row, c.track, c.row};
     if (k.sc == SDL_SCANCODE_UP || k.sc == SDL_SCANCODE_DOWN) moveRow(v, k.sc == SDL_SCANCODE_UP ? -1 : 1, false);
-    else c.track = std::clamp(c.track + (k.sc == SDL_SCANCODE_LEFT ? -1 : 1), 0, tracks - 1);
+    else c.track = gl::clampSafe(c.track + (k.sc == SDL_SCANCODE_LEFT ? -1 : 1), 0, tracks - 1);
     s.sel.t1 = c.track, s.sel.r1 = c.row;
     return 0;
   }
   if (ctrl) {
     if (shift && (k.sc == SDL_SCANCODE_UP || k.sc == SDL_SCANCODE_DOWN)) {  // the previous / next instrument (its track)
       s.sel.on = false;
-      c.track = std::clamp(c.track + (k.sc == SDL_SCANCODE_UP ? -1 : 1), 0, tracks - 1);
+      c.track = gl::clampSafe(c.track + (k.sc == SDL_SCANCODE_UP ? -1 : 1), 0, tracks - 1);
       c.column = 0, c.field = Field::Note, c.digit = 0;
       return 0;
     }
@@ -1075,7 +1080,7 @@ bool handleKey(App& a, const View& v, const KeyEv& k) {
     case SDL_SCANCODE_LEFT:
     case SDL_SCANCODE_RIGHT: {
       const int d = k.sc == SDL_SCANCODE_LEFT ? -1 : 1;
-      if (shift) extend([&] { c.track = std::clamp(c.track + d, 0, static_cast<int>(v.tracks.size()) - 1); });
+      if (shift) extend([&] { c.track = gl::clampSafe(c.track + d, 0, static_cast<int>(v.tracks.size()) - 1); });
       else s.sel.on = false, moveDigit(v, d);
       return false;
     }
@@ -1243,7 +1248,7 @@ bool handleKey(App& a, const View& v, const KeyEv& k) {
         return trk::putNote(x.notes, tr, g, at, c.column, pitch, vel);
       });
       if (first) {
-        a.doc.addClip(a.curPattern, 0, 0);
+        a.doc.addClip(a.curPattern, 0, std::max<Tick>(0, a.doc.song().live.areaEnd));  // K-489: at the song's start (after a clip grid's storage)
         a.doc.endGroup(false);
       }
       if (!chord) {
@@ -1494,6 +1499,23 @@ ImU32 fieldColour(Field f) {
   }
 }
 
+ImU32 over(ImU32 ground, ImU32 col) { return theme::mix(ground, col | IM_COL32_A_MASK, static_cast<float>(col >> IM_COL32_A_SHIFT) / 255.0f); }
+
+// `col` as it shows on `ground`, moved until it reads there and on `box` (the cursor's box). The answers are
+// kept, since the same few ask for every cell of every frame.
+ImU32 groundInk(ImU32 col, ImU32 ground, ImU32 box, float ratio) {
+  struct Kept {
+    ImU32 col, ground, box, ink;
+    float ratio;
+  };
+  static std::array<Kept, 256> kept{};
+  const uint32_t h = (col * 2654435761u) ^ (ground * 2246822519u) ^ (box * 3266489917u) ^ static_cast<uint32_t>(ratio * 16.0f);
+  Kept& k = kept[(h ^ (h >> 15)) & 255u];
+  if (k.ratio != ratio || k.col != col || k.ground != ground || k.box != box)
+    k = {col, ground, box, theme::readableOnEach(over(ground, col), {ground, box}, ratio), ratio};
+  return k.ink;
+}
+
 }  // namespace
 
 // ---- shared view state ----
@@ -1521,7 +1543,35 @@ void transposeBlock(App& a, int semis) {
   for (int t = t0; t <= t1 && t < static_cast<int>(v.tracks.size()); ++t)
     refused += applyEdit(a, v, t, "transpose", [&](Rows& x, const trk::Track&, const trk::Grid& g) { return trk::transpose(x.notes, g, r0, r1, semis); }).refusedCount;
   a.doc.endGroup(false);
-  if (refused > 0) say(std::to_string(refused) + " " + i18n::tr("notes would leave the note range and stay where they are"));
+  if (refused > 0) say(i18n::plural(refused, "%d note would leave the note range and stays where it is", "%d notes would leave the note range and stay where they are"));
+}
+
+void fitBlock(App& a) {
+  const View v = build(a);
+  if (!v.p || v.tracks.empty()) return;
+  clampCursor(v);
+  int t0, t1, r0, r1;
+  blockRange(&t0, &t1, &r0, &r1);
+  fitui::Target t;
+  t.pattern = v.p->id;
+  const Tick from = v.g.tickOf(r0), to = v.g.tickOf(r1 + 1);
+  for (int k = t0; k <= t1 && k < static_cast<int>(v.tracks.size()); ++k) {
+    const ObjectId ch = v.tracks[static_cast<size_t>(k)].channel;
+    const auto it = v.p->notes.find(ch);
+    if (it == v.p->notes.end() || it->second.empty()) continue;
+    std::vector<bool> sel(it->second.size(), false);
+    bool any = false;
+    for (size_t i = 0; i < sel.size(); ++i)
+      if (it->second[i].start >= from && it->second[i].start < to) sel[i] = any = true;
+    if (!any) continue;
+    t.channels.push_back(ch);
+    t.sel[ch] = sel;
+  }
+  if (t.channels.empty()) {
+    say(i18n::tr("No notes in the marked block"));
+    return;
+  }
+  fitui::open(a, t);
 }
 
 namespace {
@@ -1747,7 +1797,7 @@ void transposeScope(App& a, TransposeScope scope, int semis, bool current) {
       return;
     }
   }
-  if (refused > 0) say(std::to_string(refused) + " " + i18n::tr("notes would leave the note range and stay where they are"));
+  if (refused > 0) say(i18n::plural(refused, "%d note would leave the note range and stays where it is", "%d notes would leave the note range and stay where they are"));
 }
 
 // The Advanced edit box's instrument remap: the old instrument's notes (and rack steps, as notes)
@@ -1813,7 +1863,7 @@ void remapInstrument(App& a, TransposeScope scope, ObjectId from, ObjectId to) {
   }
   a.doc.endGroup(false);
   const Channel* nc = a.doc.song().channel(to);
-  say(moved ? std::to_string(moved) + " " + (moved == 1 ? i18n::tr("note moved to") : i18n::tr("notes moved to")) + " " + (nc ? nc->name : std::string())
+  say(moved ? i18n::plural(moved, "%d note moved to %s", "%d notes moved to %s", nc ? nc->name : std::string())
             : std::string(i18n::tr("The old instrument has no notes there")));
 }
 
@@ -1868,6 +1918,40 @@ void scaleBlock(App& a, bool expand) {
   say(expand ? i18n::tr("The pattern is twice as long, its notes twice as far apart") : i18n::tr("The pattern's notes twice as close"));
 }
 
+// K-499 (GitHub #93): the block (none: the whole pattern) stretched by a typed factor around its first
+// row, rows rounded (trk::stretchRows, tools::scaleTime on the row grid). Refused, nothing changed, when a
+// note would land past the block's (the pattern's) last row: one undo step over every track.
+void stretchBlock(App& a, double factor) {
+  View v = build(a);
+  if (!v.p || v.tracks.empty()) return;
+  clampCursor(v);
+  int t0 = 0, t1 = static_cast<int>(v.tracks.size()) - 1, r0 = 0, r1 = std::max(0, v.g.rows - 1);
+  if (st().sel.on) blockRange(&t0, &t1, &r0, &r1);
+  t1 = std::min(t1, static_cast<int>(v.tracks.size()) - 1);
+  for (int t = t0; t <= t1; ++t) {  // all or nothing: a refused track refuses the block
+    Rows x = rowsOf(*v.p, v.tracks[static_cast<size_t>(t)].channel);
+    const trk::Result r = trk::stretchRows(x.notes, v.g, r0, r1, factor);
+    if (!r.refused.empty()) {
+      say(i18n::tr(r.refused.c_str()));
+      return;
+    }
+  }
+  a.doc.beginGroup("stretch rows");
+  for (int t = t0; t <= t1; ++t)
+    applyEdit(a, v, t, "stretch rows", [&](Rows& x, const trk::Track&, const trk::Grid& g) { return trk::stretchRows(x.notes, g, r0, r1, factor); });
+  a.doc.endGroup(false);
+}
+
+void stretchPrompt(App& a) {
+  menus::openPrompt(i18n::tr("Stretch selection (x2: twice as slow)"), "x2", [&a](const std::string& t) {
+    double f = 1.0;
+    if (!tools::parseScaleFactor(t, &f)) {
+      say(i18n::tr("Not a stretch factor: type a number from 0.0625 to 16, such as 1.5, 3/2 or 150%"));
+      return;
+    }
+    stretchBlock(a, f);
+  });
+}
 
 void blockOp(App& a, BlockOp op) {
   View v;
@@ -1918,7 +2002,7 @@ void interpolate(App& a) {
   }
   a.doc.endGroup(false);
   if (!changed && !refused.empty()) say(i18n::tr(refused.c_str()));
-  else if (changed) say(i18n::tr(f == Field::Pan ? "Pan interpolated" : f == Field::Effect ? "Effect interpolated" : "Volume interpolated"));
+  else if (changed) say(i18n::tr(f == Field::Pan ? i18n::N_("Pan interpolated") : f == Field::Effect ? i18n::N_("Effect interpolated") : i18n::N_("Volume interpolated")));
 }
 
 // R3-06: an instrument picked in the header's list: the cursor goes to its track (the notes typed
@@ -1951,7 +2035,7 @@ void cursorToRow(App& a, ObjectId pattern, ObjectId channel, int row) {
       }
     }
     if (row >= 0 && v.g.rows > 0) {
-      st().cur.row = std::clamp(row, 0, v.g.rows - 1);
+      st().cur.row = gl::clampSafe(row, 0, v.g.rows - 1);
     }
     st().sel.on = false;
   }
@@ -1964,12 +2048,18 @@ void addColumn(App& a, int delta) {
   const trk::Track& t = v.tracks[static_cast<size_t>(st().cur.track)];
   int& extra = st().extraCols[t.channel];
   const int base = std::max(1, t.columns - extra);  // (the song's voices for the channel: songVoices)
-  extra = std::clamp(extra + delta, 0, trk::kMaxColumns - base);
+  extra = gl::clampSafe(extra + delta, 0, trk::kMaxColumns - base);
   if (delta < 0) st().cur.column = std::min(st().cur.column, base + extra - 1);
 }
 bool follow() { return st().follow; }
 void setFollow(bool on) { st().follow = on; }
 int cursorField() { return static_cast<int>(st().cur.field); }
+int cursorTrack() { return st().cur.track; }
+int cursorRow() { return st().cur.row; }
+void setCursor(int track, int row) {
+  State& s = st();
+  s.cur.track = std::max(0, track), s.cur.row = std::max(0, row), s.cur.column = 0, s.cur.field = Field::Note, s.cur.digit = 0;
+}
 
 bool sdlKey(App& a, int scancode, int keycode, int mods, bool down, bool repeat) {
   State& s = st();
@@ -2156,7 +2246,7 @@ void stepInstrument(App& a, int d) {
   if (!v.p || v.tracks.empty()) return;
   State& s = st();
   s.sel.on = false;
-  s.cur.track = std::clamp(s.cur.track + d, 0, static_cast<int>(v.tracks.size()) - 1);
+  s.cur.track = gl::clampSafe(s.cur.track + d, 0, static_cast<int>(v.tracks.size()) - 1);
   s.cur.column = 0, s.cur.field = Field::Note, s.cur.digit = 0;
   a.selChannel = s.cursorChannel = v.tracks[static_cast<size_t>(s.cur.track)].channel;
   s.wantFocus = true;
@@ -2186,7 +2276,7 @@ bool closeFrontPageKey(App& a) {
 }
 
 void exitPage(App& a, const char* window) {
-  static const char* const kStrip[] = {"Playlist", "Piano roll", "Channel rack", "Mixer", "Live pads", "Loupe", "Chop"};
+  static const char* const kStrip[] = {"Playlist", "Piano roll", "Score", "Channel rack", "Mixer", "Live pads", "Loupe", "Chop"};
   bool strip = false;
   for (const char* n : kStrip) strip = strip || std::strcmp(window, n) == 0;
   if (!strip && std::strcmp(window, "Pattern editor") != 0)
@@ -2274,6 +2364,9 @@ void pumpPage(App& a) {
   }
 }
 
+static BarText gBarText;
+BarText patternBarText() { return gBarText; }
+
 void patternEditor(App& a) {
   const PerfScope perfScope(PerfPattern);
   State& s = st();
@@ -2322,9 +2415,9 @@ void patternEditor(App& a) {
     const float fs = ImGui::GetFontSize();
     const float bw = std::round(fs * 9), bh = std::round(fs + 10);
     const char* title = (!v.p ? i18n::tr("No pattern") : i18n::tr("No channels"));
-    const char* line = i18n::tr(!v.p ? (audioOnly ? "Audio and automation clips only (the Song page shows them). A new pattern starts rows of notes"
-                                                  : "Make a pattern to write notes in rows")
-                                     : "Add a track (the header's Add track) to write notes in rows");
+    const char* line = i18n::tr(!v.p ? (audioOnly ? i18n::N_("Audio and automation clips only (the Song page shows them). A new pattern starts rows of notes")
+                                                  : i18n::N_("Make a pattern to write notes in rows"))
+                                     : i18n::N_("Add a track (the header's Add track) to write notes in rows"));
     const float boxW = std::round(std::min(std::max(120.0f, av.x - 16), fs * 34));
     const float wrapW = boxW - 24;
     const float lineH = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, wrapW, line).y;
@@ -2342,7 +2435,7 @@ void patternEditor(App& a) {
         a.doc.beginGroup("new pattern");
         const NewPatternSize ns = newPatternSize(a);  // (no pattern is current here: the classic 64 rows)
         const ObjectId id = a.doc.addPattern(ops::nextPatternName(a.doc.song()), ns.bars, ns.steps);
-        if (id && first) a.doc.addClip(id, 0, 0);
+        if (id && first) a.doc.addClip(id, 0, std::max<Tick>(0, a.doc.song().live.areaEnd));  // K-489: at the song's start
         a.doc.endGroup(false);
         if (id) a.selectPattern(id);
       }
@@ -2390,7 +2483,7 @@ void patternEditor(App& a) {
       s.playRow = static_cast<int>(inPat / v.g.rowTicks);
       s.playFrac = static_cast<float>(inPat % v.g.rowTicks) / static_cast<float>(v.g.rowTicks);
     }
-    if (s.follow && s.playRow >= 0) s.cur.row = std::clamp(s.playRow, 0, v.g.rows - 1);
+    if (s.follow && s.playRow >= 0) s.cur.row = gl::clampSafe(s.playRow, 0, v.g.rows - 1);
     if (a.engine.mode() == PlayMode::Song) s.stacked = stackedAt(song, a.curPattern, static_cast<Tick>(a.engine.position()));
   }
   // The cursor's track is the selected channel (the piano roll, the rack and the typing keyboard
@@ -2561,7 +2654,7 @@ void patternEditor(App& a) {
   auto firstAt = [&](float sx) {  // the track the view starts with at that scroll (the one under its left edge)
     int f = 0;
     while (f + 1 < nTracks && trackX[static_cast<size_t>(f + 1)] <= sx + 0.5f) ++f;
-    return std::clamp(f, 0, lastFirst);
+    return gl::clampSafe(f, 0, lastFirst);
   };
   float& scrollX = s.scrollX;
   int first = firstAt(scrollX);
@@ -2570,19 +2663,19 @@ void patternEditor(App& a) {
   const long long revealKey = (static_cast<long long>(s.cur.track) << 32) ^ static_cast<long long>(std::lround(contentW)) ^
                               (static_cast<long long>(std::lround(viewW)) << 16);
   if (revealKey != s.scrolledFor && nTracks > 0) {
-    const int ct = std::clamp(s.cur.track, 0, nTracks - 1);
+    const int ct = gl::clampSafe(s.cur.track, 0, nTracks - 1);
     if (ct < first) first = ct;
     while (first < ct && trackX[static_cast<size_t>(ct)] + trackW[static_cast<size_t>(ct)] - trackX[static_cast<size_t>(first)] > viewW + 1) ++first;
     s.scrolledFor = revealKey;
   }
   auto scrollTo = [&](int f) {
-    first = std::clamp(f, 0, lastFirst);
+    first = gl::clampSafe(f, 0, lastFirst);
     scrollX = nTracks > 0 ? trackX[static_cast<size_t>(first)] : 0.0f;
   };
   scrollTo(first);
   const float gx0 = a0.x + numW, gx1 = a1.x - numW - M.chordW;  // the tracks' area
   // The whole tracks in view (the cursor's is kept one of them).
-  int lastShown = std::clamp(first, 0, std::max(0, nTracks - 1));
+  int lastShown = gl::clampSafe(first, 0, std::max(0, nTracks - 1));
   while (lastShown + 1 < nTracks && trackX[static_cast<size_t>(lastShown + 1)] + trackW[static_cast<size_t>(lastShown + 1)] - scrollX <= viewW + 1) ++lastShown;
   // cp16 (user): the next track shows in part at the right edge, cut by it, as the Playlist's do
   // (no empty gap); the view still starts on a whole track, and the cursor's track is always whole.
@@ -2602,6 +2695,11 @@ void patternEditor(App& a) {
   // (The rows only: the track headers' mute lamps and column buttons take their own clicks.)
   ImGui::SetCursorScreenPos(ImVec2(a0.x, body0));
   ImGui::InvisibleButton("##trackergrid", ImVec2(std::max(1.0f, a1.x - a0.x), std::max(1.0f, body1 - body0)));
+  if (a11ytree::collecting()) {  // K-475 A6: the pattern is one grid; its value is the cursor's place
+    char at[96];
+    std::snprintf(at, sizeof at, i18n::tr("Row %d, track %d"), s.cur.row, s.cur.track + 1);
+    a11ytree::node(a11y::Role::Grid, i18n::tr("Pattern"), at);
+  }
   const bool hov = ImGui::IsItemHovered();
   auto hit = [&](ImVec2 m, int* track, int* column, Field* field, int* digit, int* row) {
     *row = firstRow + static_cast<int>(std::floor((m.y - body0) / rowH));
@@ -2612,12 +2710,12 @@ void patternEditor(App& a) {
       const float l = trackX[i] + inset[i];
       if (lx >= trackX[i] && lx < trackX[i] + trackW[i] + 1) {
         *track = static_cast<int>(i);
-        *column = std::clamp(static_cast<int>((lx - l) / colW), 0, v.tracks[i].columns - 1);
+        *column = gl::clampSafe(static_cast<int>((lx - l) / colW), 0, v.tracks[i].columns - 1);
         const int ch = std::max(0, static_cast<int>((lx - l - static_cast<float>(*column) * colW) / cw));
         *field = Field::Note;
         for (int f = 0; f < static_cast<int>(Field::Count); ++f)
           if (gShow[f] && ch >= fieldOffset(static_cast<Field>(f))) *field = static_cast<Field>(f);
-        *digit = std::clamp(ch - fieldOffset(*field), 0, trk::fieldDigits(*field) - 1);
+        *digit = gl::clampSafe(ch - fieldOffset(*field), 0, trk::fieldDigits(*field) - 1);
         return;
       }
     }
@@ -2643,12 +2741,21 @@ void patternEditor(App& a) {
       a.selectChannel(v.tracks[static_cast<size_t>(t)].channel);
     }
   }
+  // K-477 H3: a right-click on the pattern opens its block menu (Fit to chords on the marked block)
+  if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && io.MousePos.y >= body0) ImGui::OpenPopup("##trkblockmenu");
+  if (ImGui::BeginPopup("##trkblockmenu")) {
+    const bool ok = fitui::available(a);
+    if (ImGui::MenuItem(i18n::tr("Fit to chords..."), keys::label("piano.fitToChords"), false, ok)) fitBlock(a);
+    fitui::rowHint(a, ok, "Move the notes of the marked block (or the cursor's row) onto the song's chords: one undo step");
+    fitui::devNoteMenuRect(ImGui::GetWindowPos(), ImGui::GetWindowSize());
+    ImGui::EndPopup();
+  }
   if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4) && io.MousePos.y >= body0 && pressTrack >= 0) {
     int t, col, d, row;
     Field f;
     hit(io.MousePos, &t, &col, &f, &d, &row);
     if (t >= 0) {
-      s.sel = {true, pressTrack, pressRow, t, std::clamp(row, 0, v.g.rows - 1)};
+      s.sel = {true, pressTrack, pressRow, t, gl::clampSafe(row, 0, v.g.rows - 1)};
       s.cur.track = t;
     }
   }
@@ -2735,8 +2842,9 @@ void patternEditor(App& a) {
     else if (row % v.g.rowsPerBeat == 0) band(y, y + rowH, a0.x, a1.x, theme::withAlpha(P.gridBeat, 0.7f));
   }
   // The cursor row (fixed in the middle) and the play row.
+  if (P.high) band(centreY, centreY + rowH, a0.x, a1.x, P.well);  // (high contrast: on the plain row's ground, no bar or beat band under it)
   band(centreY, centreY + rowH, a0.x, a1.x, theme::withAlpha(s.edit ? P.arm : P.accent, P.dark ? 0.22f : 0.30f));
-  if (!P.dark) {  // Smooth audit (L5): on light rows the tint alone was faint; a hairline above and below holds the row
+  if (!P.dark || P.high) {  // Smooth audit (L5): on light rows the tint alone was faint; a hairline above and below holds the row
     band(centreY, centreY + 1, a0.x, a1.x, theme::withAlpha(s.edit ? P.arm : P.accent, 0.75f));
     band(centreY + rowH - 1, centreY + rowH, a0.x, a1.x, theme::withAlpha(s.edit ? P.arm : P.accent, 0.75f));
   }
@@ -2745,6 +2853,51 @@ void patternEditor(App& a) {
     if (i >= 0 && i < visRows) band(body0 + static_cast<float>(i) * rowH, body0 + static_cast<float>(i + 1) * rowH, a0.x, a1.x, theme::withAlpha(P.playhead, 0.25f));
   }
   if (s.playRow >= 0 && s.playRow == s.cur.row) band(centreY, centreY + rowH, a0.x, a0.x + 3, P.playhead);
+
+  // The ground a row's text really lies on, layer by layer as above. The cursor's fill goes under the text (drawn before the
+  // cells), and so does the selection in high contrast and on Light's current row; each text there takes an ink that reads
+  // on them. Every other row of Dark and Light keeps its inks; Dark's current row too, but for the field in the cursor's box.
+  const bool rowInk = P.high || !P.dark;
+  const ImU32 cursorCol = s.edit ? P.arm : P.accent;
+  std::vector<ImU32> rowGround;
+  {
+    const ImU32 shade = theme::mix(P.well, P.surface950, 0.75f);
+    const int played = trk::playedRows(a.doc.song(), *v.p, v.g);
+    rowGround.assign(static_cast<size_t>(std::max(0, visRows)), P.well);
+    for (int i = 0; i < visRows; ++i) {
+      const int row = firstRow + i;
+      if (row < 0 || row >= v.g.rows) continue;
+      ImU32& g = rowGround[static_cast<size_t>(i)];
+      const bool cur = row == s.cur.row;
+      if (cur && P.high) {
+        g = theme::mix(g, cursorCol, P.dark ? 0.22f : 0.30f);
+        continue;
+      }
+      if (row >= played) g = theme::mix(g, shade, 0.6f);
+      if (gBeats && row % v.g.rowsPerBar == 0) g = theme::mix(g, P.gridBar, 0.85f);
+      else if (gBeats && row % v.g.rowsPerBeat == 0) g = theme::mix(g, P.gridBeat, 0.7f);
+      if (cur) g = theme::mix(g, cursorCol, P.dark ? 0.22f : 0.30f);
+      else if (row == s.playRow) g = theme::mix(g, P.playhead, 0.25f);
+    }
+  }
+  auto drawSelection = [&](float from, float to) {
+    if (!s.sel.on) return;
+    const int tl = s.sel.tLo(), th = std::min(s.sel.tHi(), static_cast<int>(v.tracks.size()) - 1);
+    const float sx0 = gx0 + trackX[static_cast<size_t>(tl)] - scrollX;
+    const float sx1 = gx0 + trackX[static_cast<size_t>(th)] - scrollX + trackW[static_cast<size_t>(th)];
+    const float sy0 = body0 + static_cast<float>(s.sel.rLo() - firstRow) * rowH, sy1 = body0 + static_cast<float>(s.sel.rHi() - firstRow + 1) * rowH;
+    const float y0 = std::max(sy0, from), y1 = std::min(sy1, to);
+    if (y1 > y0) dl->AddRectFilled(ImVec2(sx0, y0), ImVec2(sx1, y1), P.selection);
+  };
+  // The cursor's box: the digit under it (the note: all three).
+  ImVec2 cell0, cell1;
+  {
+    const float tx = gx0 + trackX[static_cast<size_t>(s.cur.track)] - scrollX;
+    const float cx = std::round(tx + inset[static_cast<size_t>(s.cur.track)] + colW * static_cast<float>(s.cur.column) + 3);
+    const int chars = s.cur.field == Field::Note ? 3 : 1;
+    const float dx = cx + cw * static_cast<float>(fieldOffset(s.cur.field) + (s.cur.field == Field::Note ? 0 : s.cur.digit));
+    cell0 = ImVec2(std::round(dx - 1), centreY), cell1 = ImVec2(std::round(dx + cw * static_cast<float>(chars) + 1), centreY + rowH);
+  }
 
   // ---- row numbers both sides ----
   const bool hex = a.settings.getString("tracker.rowBase") != "dec";
@@ -2755,7 +2908,8 @@ void patternEditor(App& a) {
     const std::string t = trk::rowText(row, hex);
     // cp21 (R21-06): the edit row's number in the values' ink, whatever the beat (before, an off-beat
     // edit row, the last row among them, kept the faint number and the eye lost the row).
-    const ImU32 col = row == s.cur.row ? valueInk() : !gBeats || row % v.g.rowsPerBeat == 0 ? P.text : P.textFaint;
+    ImU32 col = row == s.cur.row ? valueInk() : !gBeats || row % v.g.rowsPerBeat == 0 ? P.text : P.textFaint;
+    if (P.high || (rowInk && row == s.cur.row)) col = groundInk(col, rowGround[static_cast<size_t>(i)], rowGround[static_cast<size_t>(i)], 4.5f);
     const float tw = mono->CalcTextSizeA(pf, FLT_MAX, 0, t.c_str()).x;
     dl->AddText(mono, pf, ImVec2(std::round(a0.x + numW - 6 - tw), y), col, t.c_str());
     dl->AddText(mono, pf, ImVec2(std::round(a1.x - numW + 6), y), col, t.c_str());
@@ -2787,6 +2941,8 @@ void patternEditor(App& a) {
     const auto chords = harmony::resolvedChords(song.harmony);
     const Tick rt = std::max<Tick>(1, v.g.rowTicks);
     int shownChords = 0;
+    const harmonyui::NextChord nextCh = harmonyui::nextChord(a);  // K-477 H6: the next chord's cell, outlined
+    int nextRow = -1;
     for (int i = 0; i < visRows; ++i) {
       const int row = firstRow + i;
       if (row < 0 || row >= v.g.rows) continue;
@@ -2803,14 +2959,24 @@ void patternEditor(App& a) {
       if (starts) {
         const bool cur = row == s.cur.row;
         const std::string sym = starts->symbol();
-        theme::textEllipsis(dl, mono, pf, ImVec2(cxText, y), textW, cur ? valueInk() : fieldColour(Field::Note), sym.c_str());
+        ImU32 col = cur ? valueInk() : fieldColour(Field::Note);
+        if (P.high || (rowInk && cur)) col = groundInk(col, rowGround[static_cast<size_t>(i)], rowGround[static_cast<size_t>(i)], 4.5f);
+        theme::textEllipsis(dl, mono, pf, ImVec2(cxText, y), textW, col, sym.c_str());
+        if (starts->id == nextCh.id) {  // a square 1 px frame in the note field's ink (the Tracker's own look)
+          const float ry = body0 + static_cast<float>(i) * rowH;
+          dl->AddRect(ImVec2(cx0 + 1, ry), ImVec2(cx1 - 1, ry + rowH), fieldColour(Field::Note), 0.0f, 0, 1.0f);
+          nextRow = row;
+        }
         cutTexts += mono->CalcTextSizeA(pf, FLT_MAX, 0, sym.c_str()).x > textW ? 1 : 0;
       } else if (gDots) {
-        dl->AddText(mono, pf, ImVec2(cxText, y), holds ? theme::withAlpha(P.textDim, 0.6f) : faint, holds ? "\xC2\xA6" : "\xC2\xB7\xC2\xB7\xC2\xB7");
+        ImU32 col = holds ? theme::withAlpha(P.textDim, 0.6f) : faint;
+        if (P.high) col = groundInk(col, rowGround[static_cast<size_t>(i)], rowGround[static_cast<size_t>(i)], 3.0f);
+        dl->AddText(mono, pf, ImVec2(cxText, y), col, holds ? "\xC2\xA6" : "\xC2\xB7\xC2\xB7\xC2\xB7");
       }
     }
     dl->PopClipRect();
     harmonyui::devTrackerColumn(cx0, cx1, body0, rowH, firstRow, shownChords, cutTexts, chordCol.head);
+    harmonyui::devTrackerNext(nextRow);
     // the pointer: a double-click types chords at the row, a right-click opens the lane's menu there
     const ImVec2 mp = ImGui::GetIO().MousePos;
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && mp.x >= cx0 && mp.x < cx1 && mp.y >= body0 && mp.y < body1) {
@@ -2860,6 +3026,9 @@ void patternEditor(App& a) {
   // ---- tracks ----
   if (gxEnd < gx1 - 1) dl->AddRectFilled(ImVec2(gxEnd, a0.y), ImVec2(gx1, a1.y), theme::mix(P.well, P.surface950, 0.75f));
   dl->PushClipRect(ImVec2(gx0, a0.y), ImVec2(gxEnd, a1.y), true);
+  if (P.high) drawSelection(body0, body1);
+  else if (rowInk) drawSelection(centreY, centreY + rowH);
+  dl->AddRectFilled(cell0, cell1, theme::withAlpha(cursorCol, 0.30f));
   const Song& sg = a.doc.song();
   const ops::ChannelSolo& solo = soloMemory();
   int hoverTrackHead = -1;
@@ -2960,7 +3129,7 @@ void patternEditor(App& a) {
       ui::Hint(b == 0 ? "One note column fewer (only empty columns go)" : "One more note column (for chords)");
       if (click) {
         int& extra = st().extraCols[ch->id];
-        extra = std::clamp(extra + (b == 0 ? -1 : 1), 0, trk::kMaxColumns - std::max(1, t.columns - extra));
+        extra = gl::clampSafe(extra + (b == 0 ? -1 : 1), 0, trk::kMaxColumns - std::max(1, t.columns - extra));
       }
     }
     // cp16 (user): the header's right edge drags every track wider or narrower (in characters; a
@@ -2997,6 +3166,13 @@ void patternEditor(App& a) {
     // K-347: a Seltmann track names the region each note plays after the note (A, B, ..., P and +1 .. +11
     // for the pattern octave), small in the gap before the instrument field.
     const bool seltTrack = ch && ch->plugin.type == "gl.seltmann";
+    ImU32 cellGround = 0, boxGround = 0;  // under the row's text, and under the cursor's box
+    bool curRow = false;
+    auto cellInk = [&](ImU32 col, bool dim, bool dot = false, bool inBox = false) {
+      if (!P.high && (dot || !curRow || !(rowInk || inBox))) return col;
+      const float need = dot || (dim && !curRow) ? 3.0f : inBox && !P.high ? 4.7f : 4.5f;  // (the box: thin letters' edges are paler)
+      return groundInk(col, cellGround, inBox ? boxGround : cellGround, need);
+    };
     auto regionMark = [&](float cx, float y, int pitch, bool dim) {
       if (!seltTrack || !fieldShown(Field::Note)) return;
       const std::string lab = packs::seltmann::tracker::noteLabel(a, ch->id, pitch);
@@ -3004,7 +3180,7 @@ void patternEditor(App& a) {
       const float w1 = mono->CalcTextSizeA(pf, FLT_MAX, 0, lab.c_str()).x;
       const float sz = std::max(7.0f, std::floor(pf * std::min(0.82f, cw * 1.05f / std::max(1.0f, w1))));
       const ImU32 col = theme::mix(fieldColour(Field::Note), P.led, 0.6f);
-      dl->AddText(mono, sz, ImVec2(cx + cw * 3, y + std::round(pf - sz)), dim ? theme::withAlpha(col, 0.45f) : col, lab.c_str());
+      dl->AddText(mono, sz, ImVec2(cx + cw * 3, y + std::round(pf - sz)), cellInk(dim ? theme::withAlpha(col, 0.45f) : col, dim), lab.c_str());
     };
     const std::vector<Note>& tNotes = notesRef(*v.src[ti], t.channel);
     const std::vector<uint8_t>& tSteps = stepsRef(*v.src[ti], t.channel);
@@ -3039,6 +3215,17 @@ void patternEditor(App& a) {
       const int row = firstRow + i;
       if (row < 0 || row >= v.g.rows) continue;
       const float y = body0 + static_cast<float>(i) * rowH + std::round((rowH - pf) * 0.5f);
+      {
+        curRow = row == s.cur.row;
+        cellGround = rowGround[static_cast<size_t>(i)];
+        const int tn = static_cast<int>(ti);
+        if (s.sel.on && row >= s.sel.rLo() && row <= s.sel.rHi() && tn >= s.sel.tLo() && tn <= s.sel.tHi()) cellGround = over(cellGround, P.selection);
+        boxGround = curRow && tn == s.cur.track ? theme::mix(cellGround, cursorCol, 0.30f) : cellGround;
+        if (v.src[ti] != v.p) {
+          const ImU32 wash = theme::withAlpha(theme::rgb(v.src[ti]->color), 0.08f);
+          cellGround = over(cellGround, wash), boxGround = over(boxGround, wash);
+        }
+      }
       for (int c = 0; c < t.columns; ++c) {
         const float cx = std::round(tx + inset[ti] + colW * static_cast<float>(c) + 3);
         // K-255: past the track's loop a row shows the row the loop plays there, dim.
@@ -3051,7 +3238,8 @@ void patternEditor(App& a) {
         auto put = [&](Field f, const std::string& text, ImU32 col) {
           if (!fieldShown(f)) return;
           if (!gDots && col == faint) return;  // empty fields blank
-          dl->AddText(mono, pf, ImVec2(cx + cw * static_cast<float>(fieldOffset(f)), y), dimmed ? theme::withAlpha(col, 0.45f) : col, text.c_str());
+          dl->AddText(mono, pf, ImVec2(cx + cw * static_cast<float>(fieldOffset(f)), y),
+                      cellInk(dimmed ? theme::withAlpha(col, 0.45f) : col, dimmed, col == faint, curRow && c == s.cur.column && f == s.cur.field && (P.high || static_cast<int>(ti) == s.cur.track)), text.c_str());
         };
         const int mr = row + v.rowOff[ti];
         const size_t mAt = static_cast<size_t>(std::max(0, mr)) * static_cast<size_t>(t.columns) + static_cast<size_t>(c);
@@ -3064,7 +3252,7 @@ void patternEditor(App& a) {
           // new note starts): shown as the module wrote it, read only (module note 49 is C-4).
           else if (mc->note >= 1 && mc->note <= 96) put(Field::Note, trk::noteText(mc->note + 11, gFlats), P.textDim);
           else put(Field::Note, "\xC2\xB7\xC2\xB7\xC2\xB7", faint);
-          if (ce.offGrid && ce.kind == Cell::Off) dl->AddText(mono, pf, ImVec2(cx + cw * 3, y), P.hot, "~");
+          if (ce.offGrid && ce.kind == Cell::Off) dl->AddText(mono, pf, ImVec2(cx + cw * 3, y), cellInk(P.hot, false), "~");
           if (mc->instr) put(Field::Instrument, trk::hex2(mc->instr), theme::withAlpha(fieldColour(Field::Instrument), 0.7f));
           else put(Field::Instrument, "\xC2\xB7\xC2\xB7", faint);
           const std::string vt = trk::moduleVolText(mc->vol), et = trk::moduleEffectText(mc->efx, mc->param);
@@ -3083,7 +3271,7 @@ void patternEditor(App& a) {
             break;
           case Cell::Off:
             put(Field::Note, "OFF", P.textDim);
-            if (ce.offGrid) dl->AddText(mono, pf, ImVec2(cx + cw * 3, y), P.hot, "~");
+            if (ce.offGrid) dl->AddText(mono, pf, ImVec2(cx + cw * 3, y), cellInk(P.hot, false), "~");
             put(Field::Volume, "\xC2\xB7\xC2\xB7", faint);
             put(Field::Pan, "\xC2\xB7\xC2\xB7", faint);
             put(Field::Effect, "\xC2\xB7\xC2\xB7\xC2\xB7", faint);
@@ -3103,12 +3291,12 @@ void patternEditor(App& a) {
             else if (fx.empty()) put(Field::Effect, "\xC2\xB7\xC2\xB7\xC2\xB7", faint);
             else put(Field::Effect, std::string(1, fx[0].letter) + (fx[0].exact ? trk::hex2(fx[0].value) : std::string("!!")), fieldColour(Field::Effect));
             // Marks in the gaps: off the row grid (~), more letters (+), expression or a curved bend (e).
-            if (ce.offGrid) dl->AddText(mono, pf, ImVec2(cx + cw * 3, y), P.hot, "~");
+            if (ce.offGrid) dl->AddText(mono, pf, ImVec2(cx + cw * 3, y), cellInk(P.hot, false), "~");
             if (fx.size() > 1 && fieldShown(Field::Effect))
-              dl->AddText(mono, pf, ImVec2(cx + cw * static_cast<float>(fieldOffset(Field::Effect) - 1), y), P.accent, "+");
+              dl->AddText(mono, pf, ImVec2(cx + cw * static_cast<float>(fieldOffset(Field::Effect) - 1), y), cellInk(P.accent, false), "+");
             if (!n->pressure.empty() || !n->timbre.empty() || !n->bend.empty()) {
               const int at = fieldShown(Field::Pan) ? fieldOffset(Field::Pan) - 1 : fieldShown(Field::Volume) ? fieldOffset(Field::Volume) + 2 : -1;
-              if (at > 0) dl->AddText(mono, pf, ImVec2(cx + cw * static_cast<float>(at), y), P.textDim, "e");
+              if (at > 0) dl->AddText(mono, pf, ImVec2(cx + cw * static_cast<float>(at), y), cellInk(P.textDim, false), "e");
             }
             break;
           }
@@ -3126,14 +3314,14 @@ void patternEditor(App& a) {
             const float bw = std::max(1.0f, std::round(2 * dpp) / dpp);
             const ImVec2 m0(std::round(cx - 3), std::round(y + 1));
             dl->AddRectFilled(m0, ImVec2(m0.x + bw, std::round(y + pf - 1)), P.led);
-            if (ce.offGrid) dl->AddText(mono, pf, ImVec2(cx + cw * 3, y), P.hot, "~");
+            if (ce.offGrid) dl->AddText(mono, pf, ImVec2(cx + cw * 3, y), cellInk(P.hot, false), "~");
             break;
           }
         }
       }
       if (row == v.g.rows - 1 && v.rowOff[ti] == 0 && t.pastEnd > 0) {
         const std::string past = "+" + std::to_string(t.pastEnd);
-        dl->AddText(a.fontRegular, fs * 0.85f, ImVec2(tx + tw - 4 - cw * static_cast<float>(past.size()), y), P.hot, past.c_str());
+        dl->AddText(a.fontRegular, fs * 0.85f, ImVec2(tx + tw - 4 - cw * static_cast<float>(past.size()), y), cellInk(P.hot, false), past.c_str());
       }
     }
     if (t.voices > trk::kMaxColumns - 1) dl->AddText(a.fontRegular, fs * 0.85f, ImVec2(tx + 6, a0.y + headH), P.hot, "+");
@@ -3149,13 +3337,8 @@ void patternEditor(App& a) {
     }
   }
   // Selection.
-  if (s.sel.on) {
-    const int tl = s.sel.tLo(), th = std::min(s.sel.tHi(), static_cast<int>(v.tracks.size()) - 1);
-    const float sx0 = gx0 + trackX[static_cast<size_t>(tl)] - scrollX;
-    const float sx1 = gx0 + trackX[static_cast<size_t>(th)] - scrollX + trackW[static_cast<size_t>(th)];
-    const float sy0 = body0 + static_cast<float>(s.sel.rLo() - firstRow) * rowH, sy1 = body0 + static_cast<float>(s.sel.rHi() - firstRow + 1) * rowH;
-    dl->AddRectFilled(ImVec2(sx0, std::max(sy0, body0)), ImVec2(sx1, std::min(sy1, body1)), P.selection);
-  }
+  if (!P.high && rowInk) drawSelection(body0, centreY), drawSelection(centreY + rowH, body1);
+  else if (!P.high) drawSelection(body0, body1);
   // Collaborators on this pattern: their block (a wash in their colour) and their cursor (the
   // row of their track outlined, their name beside it). Ticks map to rows here, so a cursor from
   // any layout (a piano roll pointer too) lands on the row it is in.
@@ -3201,7 +3384,7 @@ void patternEditor(App& a) {
     ec.tick = static_cast<double>(static_cast<Tick>(s.cur.row) * v.g.rowTicks);
     if (s.sel.on) {
       const int th = std::min(s.sel.tHi(), static_cast<int>(v.tracks.size()) - 1);
-      ec.selChannel0 = v.tracks[static_cast<size_t>(std::clamp(s.sel.tLo(), 0, th))].channel;
+      ec.selChannel0 = v.tracks[static_cast<size_t>(gl::clampSafe(s.sel.tLo(), 0, th))].channel;
       ec.selChannel1 = v.tracks[static_cast<size_t>(th)].channel;
       ec.selTick0 = static_cast<double>(static_cast<Tick>(s.sel.rLo()) * v.g.rowTicks);
       ec.selTick1 = static_cast<double>(static_cast<Tick>(s.sel.rHi() + 1) * v.g.rowTicks);
@@ -3210,17 +3393,9 @@ void patternEditor(App& a) {
   }
   // The cursor: the digit under it, outlined.
   {
-    const trk::Track& t = v.tracks[static_cast<size_t>(s.cur.track)];
-    (void)t;
-    const float tx = gx0 + trackX[static_cast<size_t>(s.cur.track)] - scrollX;
-    const float cx = std::round(tx + inset[static_cast<size_t>(s.cur.track)] + colW * static_cast<float>(s.cur.column) + 3);
-    const int chars = s.cur.field == Field::Note ? 3 : 1;
-    const float dx = cx + cw * static_cast<float>(fieldOffset(s.cur.field) + (s.cur.field == Field::Note ? 0 : s.cur.digit));
-    const ImVec2 c0(std::round(dx - 1), centreY), c1(std::round(dx + cw * static_cast<float>(chars) + 1), centreY + rowH);
-    s.cell0 = c0, s.cell1 = c1;
+    s.cell0 = cell0, s.cell1 = cell1;
     const float in = pixelgrid::strokeIn(1.0f);
-    dl->AddRectFilled(c0, c1, theme::withAlpha(s.edit ? P.arm : P.accent, 0.30f));
-    dl->AddRect(ImVec2(c0.x + in, c0.y + in), ImVec2(c1.x - in, c1.y - in), s.hasKb || keysBorrowedFromPattern() ? P.text : P.textDim);
+    dl->AddRect(ImVec2(cell0.x + in, cell0.y + in), ImVec2(cell1.x - in, cell1.y - in), s.hasKb || keysBorrowedFromPattern() ? P.text : P.textDim);
   }
   dl->PopClipRect();
   // Edit mode: a frame round the pattern in the record role. Keyboard focus: corner marks.
@@ -3309,8 +3484,8 @@ void patternEditor(App& a) {
       if (s.cur.field == Field::Effect && !fx.empty()) right = trk::effectHelp(fx[0].letter, fx[0].value);
       else {
         char b[160];
-        std::snprintf(b, sizeof b, "%s \xC2\xB7 %s %lld \xC2\xB7 %s %lld %s", trk::noteText(n.pitch, gFlats).c_str(), i18n::tr("starts at tick"),
-                      static_cast<long long>(n.start), i18n::tr("lasts"), static_cast<long long>(n.length), i18n::tr("ticks"));
+        std::snprintf(b, sizeof b, "%s \xC2\xB7 %s %lld \xC2\xB7 %s %s", trk::noteText(n.pitch, gFlats).c_str(), i18n::tr("starts at tick"),
+                      static_cast<long long>(n.start), i18n::tr("lasts"), i18n::plural(static_cast<long>(n.length), "%d tick", "%d ticks").c_str());
         right = b;
       }
     } else if (ce.kind == Cell::Step) {
@@ -3360,10 +3535,10 @@ void patternEditor(App& a) {
         if (audio + autos > 0) {
           clipsNote = std::string(i18n::tr("Also in this entry:")) + " ";
           if (audio > 0) {
-            clipsNote += std::to_string(audio) + " " + (audio == 1 ? i18n::tr("audio clip") : i18n::tr("audio clips"));
+            clipsNote += i18n::plural(audio, "%d audio clip", "%d audio clips");
           }
           if (autos > 0) {
-            clipsNote += std::string(audio > 0 ? ", " : "") + std::to_string(autos) + " " + (autos == 1 ? i18n::tr("automation clip") : i18n::tr("automation clips"));
+            clipsNote += std::string(audio > 0 ? ", " : "") + i18n::plural(autos, "%d automation clip", "%d automation clips");
           }
           clipsNote += std::string(" (") + i18n::tr("the Song page's lanes") + ")";
         }
@@ -3385,8 +3560,6 @@ void patternEditor(App& a) {
     // R10-06: a message just said (a refusal, what an edit did) takes the whole bar, the info giving
     // way, so it reads from its start; one still too long has its full text in a hint.
     const bool fresh = ImGui::GetTime() - s.statusT < 4.0 && !s.status.empty() && right == s.status;
-    const float rx = fresh ? b0.x + 8 : b0.x + 8 + mono->CalcTextSizeA(fs, FLT_MAX, 0, info).x + 24;
-    if (!fresh) dl->AddText(mono, fs, ImVec2(b0.x + 8, ty), P.textDim, info);
     const char* mode = s.edit ? i18n::tr("Edit mode") : i18n::tr("Play keys");
     const float mw = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, mode).x;
     // cp17 (user): the tracks' zoom at the bar's right, beside the mode: narrower, wider, every
@@ -3411,8 +3584,24 @@ void patternEditor(App& a) {
       zx -= zw + 8;
       dl->AddText(mono, fs, ImVec2(zx, ty), gZoomEff > 0 ? P.text : P.textDim, zt);
     }
+    // K-615: a bar too narrow for all of it (a panel in a small plugin window) leaves out whole parts, the last first.
+    const char* const sep = " \xC2\xB7 ";
+    const float room = zx - 12 - (b0.x + 8);
+    while (mono->CalcTextSizeA(fs, FLT_MAX, 0, info).x > room) {
+      char* last = nullptr;
+      for (char* q = std::strstr(info, sep); q; q = std::strstr(q + 1, sep)) last = q;
+      if (last) *last = 0;
+      else {
+        info[0] = 0;
+        break;
+      }
+    }
+    const float infoEnd = b0.x + 8 + mono->CalcTextSizeA(fs, FLT_MAX, 0, info).x;
+    gBarText = {fresh ? b0.x + 8 : infoEnd, zx};
+    if (!fresh) dl->AddText(mono, fs, ImVec2(b0.x + 8, ty), P.textDim, info);
+    const float rx = fresh ? b0.x + 8 : infoEnd + 24;
     const float rw = zx - rx - 12;
-    theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(rx, ty), rw, P.text, right.c_str());
+    if (rw > 0) theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(rx, ty), rw, P.text, right.c_str());
     if (!right.empty() && a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, right.c_str()).x > rw && ImGui::IsMouseHoveringRect(ImVec2(rx, b0.y), ImVec2(rx + rw, b1.y)))
       ImGui::SetTooltip("%s", right.c_str());
     dl->AddText(a.fontRegular, fs, ImVec2(b1.x - 8 - mw, ty), s.edit ? P.arm : P.textFaint, mode);

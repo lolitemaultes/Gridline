@@ -26,10 +26,26 @@ sb::tresult PLUGIN_API RunLoop::unregisterEventHandler(sb::Linux::IEventHandler*
 }
 
 sb::tresult PLUGIN_API RunLoop::registerTimer(sb::Linux::ITimerHandler* handler, sb::Linux::TimerInterval ms) {
+  return registerTimerFor(nullptr, handler, ms);
+}
+
+sb::tresult RunLoop::registerTimerFor(const void* owner, sb::Linux::ITimerHandler* handler, sb::Linux::TimerInterval ms) {
   if (!handler) return sb::kInvalidArgument;
   double iv = std::max<double>(1.0, static_cast<double>(ms)) / 1000.0;
-  timers_.push_back({handler, iv, nowSeconds() + iv});
+  timers_.push_back({handler, iv, nowSeconds() + iv, owner});
   return sb::kResultOk;
+}
+
+void RunLoop::setOwnerHidden(const void* owner, bool hidden) {
+  if (!owner) return;
+  const auto it = std::find(hidden_.begin(), hidden_.end(), owner);
+  if (hidden && it == hidden_.end()) hidden_.push_back(owner);
+  if (!hidden && it != hidden_.end()) {
+    hidden_.erase(it);
+    const double now = nowSeconds();
+    for (auto& t : timers_)  // back on screen: its timers are due at their own pace again from now
+      if (t.owner == owner) t.due = std::min(t.due, now + t.interval);
+  }
 }
 
 sb::tresult PLUGIN_API RunLoop::unregisterTimer(sb::Linux::ITimerHandler* handler) {
@@ -57,7 +73,8 @@ void RunLoop::pump() {
   for (auto& t : timers_)
     if (now >= t.due) {
       due.push_back(t.handler);
-      t.due = now + t.interval;
+      const bool hidden = t.owner && std::find(hidden_.begin(), hidden_.end(), t.owner) != hidden_.end();
+      t.due = now + (hidden ? std::max(t.interval, kHiddenInterval) : t.interval);  // K-546
     }
   for (auto* h : due)
     if (std::any_of(timers_.begin(), timers_.end(), [&](const Timer& t) { return t.handler == h; })) h->onTimer();
@@ -68,6 +85,22 @@ RunLoop* runLoop() {
   return r;
 }
 
+sb::tresult PLUGIN_API FrameRunLoop::registerEventHandler(sb::Linux::IEventHandler* handler, sb::Linux::FileDescriptor fd) {
+  return runLoop()->registerEventHandler(handler, fd);
+}
+sb::tresult PLUGIN_API FrameRunLoop::unregisterEventHandler(sb::Linux::IEventHandler* handler) {
+  return runLoop()->unregisterEventHandler(handler);
+}
+sb::tresult PLUGIN_API FrameRunLoop::registerTimer(sb::Linux::ITimerHandler* handler, sb::Linux::TimerInterval ms) {
+  return runLoop()->registerTimerFor(owner_, handler, ms);
+}
+sb::tresult PLUGIN_API FrameRunLoop::unregisterTimer(sb::Linux::ITimerHandler* handler) {
+  return runLoop()->unregisterTimer(handler);
+}
+
+PlugFrame::~PlugFrame() { runLoop()->setOwnerHidden(this, false); }
+void PlugFrame::setHidden(bool hidden) { runLoop()->setOwnerHidden(this, hidden); }
+
 sb::tresult PLUGIN_API PlugFrame::resizeView(sb::IPlugView* view, sb::ViewRect* newSize) {
   if (!view || !newSize) return sb::kInvalidArgument;
   return onResize && onResize(view, newSize) ? sb::kResultOk : sb::kResultFalse;
@@ -76,8 +109,9 @@ sb::tresult PLUGIN_API PlugFrame::resizeView(sb::IPlugView* view, sb::ViewRect* 
 sb::tresult PlugFrame::queryExtra(const sb::TUID iid, void** obj) {
 #if !defined(__APPLE__) && !defined(_WIN32)  // X11 (Linux, the BSDs)
   if (std::memcmp(iid, sb::Linux::IRunLoop::iid.toTUID(), sizeof(sb::TUID)) == 0) {
-    RunLoop* r = runLoop();
-    r->addRef();
+    // K-546: this frame's view of the process-wide loop (its timers tagged as this frame's)
+    auto* r = new FrameRunLoop(this);
+    r->setHeapOwned();  // (born with the one reference the caller takes)
     *obj = static_cast<sb::Linux::IRunLoop*>(r);
     return sb::kResultOk;
   }

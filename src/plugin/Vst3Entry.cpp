@@ -27,10 +27,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
+#elif defined(_WIN32)
+#include <windows.h>
 #endif
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/base/ibstream.h"
@@ -47,6 +54,7 @@
 #include "pluginterfaces/vst/vstspeaker.h"
 #include "PluginCore.h"
 #include "PluginView.h"
+#include "../core/ClampSafe.h"
 #ifdef GRIDLINE_SUITE
 #include "../core/PluginSuite.h"
 #endif
@@ -141,6 +149,131 @@ class RefCounted {
     addRef();                       \
     return kResultOk;               \
   }
+
+// ---------------------------------------------------------------- timer
+
+// K-689: main-thread work while no window is open, about every 30 ms. Linux: the host's run loop, which it gives the
+// factory or initialize() (a host may give none: start() is false then). Windows: a timer of the thread that starts it.
+// macOS: the main run loop. The thread that starts it also stops it.
+constexpr int kIdleMs = 30;
+constexpr double kLoadWaitSeconds = 3;  // the longest a state waits for its sounds in a host that gives no timer
+
+#if defined(__APPLE__)
+class IdleTimer {
+ public:
+  ~IdleTimer() { stop(); }
+  bool start(FUnknown*, std::function<void()> work) {
+    work_ = std::move(work);
+    CFRunLoopTimerContext ctx{};
+    ctx.info = this;
+    timer_ = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.05, kIdleMs / 1000.0, 0, 0,
+                                  [](CFRunLoopTimerRef, void* info) { static_cast<IdleTimer*>(info)->work_(); }, &ctx);
+    if (timer_) CFRunLoopAddTimer(CFRunLoopGetMain(), timer_, kCFRunLoopCommonModes);
+    return timer_ != nullptr;
+  }
+  void stop() {
+    if (!timer_) return;
+    CFRunLoopTimerInvalidate(timer_);
+    CFRelease(timer_);
+    timer_ = nullptr;
+  }
+
+ private:
+  std::function<void()> work_;
+  CFRunLoopTimerRef timer_ = nullptr;
+};
+#elif defined(_WIN32)
+class IdleTimer {
+ public:
+  ~IdleTimer() { stop(); }
+  bool start(FUnknown*, std::function<void()> work) {
+    if (id_) return true;
+    work_ = std::move(work);
+    std::lock_guard<std::mutex> lk(mutex());
+    id_ = SetTimer(nullptr, 0, kIdleMs, &IdleTimer::fired);
+    if (id_) all().push_back({id_, this});
+    return id_ != 0;
+  }
+  void stop() {
+    if (!id_) return;
+    KillTimer(nullptr, id_);
+    std::lock_guard<std::mutex> lk(mutex());
+    auto& v = all();
+    v.erase(std::remove_if(v.begin(), v.end(), [this](const auto& e) { return e.second == this; }), v.end());
+    id_ = 0;
+  }
+
+ private:
+  static std::mutex& mutex() {
+    static std::mutex m;
+    return m;
+  }
+  static std::vector<std::pair<UINT_PTR, IdleTimer*>>& all() {
+    static std::vector<std::pair<UINT_PTR, IdleTimer*>> v;
+    return v;
+  }
+  static void CALLBACK fired(HWND, UINT, UINT_PTR id, DWORD) {
+    IdleTimer* t = nullptr;
+    {
+      std::lock_guard<std::mutex> lk(mutex());
+      for (const auto& e : all())
+        if (e.first == id) t = e.second;
+    }
+    if (t) t->work_();  // (a message still queued when its timer stopped finds none)
+  }
+  std::function<void()> work_;
+  UINT_PTR id_ = 0;
+};
+#else
+class IdleTimer {
+ public:
+  ~IdleTimer() { stop(); }
+  // `context`: what the host gave (may be null).
+  bool start(FUnknown* context, std::function<void()> work) {
+    if (loop_) return true;
+    if (!context || context->queryInterface(Linux::IRunLoop::iid, reinterpret_cast<void**>(&loop_)) != kResultOk || !loop_) {
+      loop_ = nullptr;
+      return false;
+    }
+    handler_ = new Handler;
+    handler_->work = std::move(work);
+    if (loop_->registerTimer(handler_, kIdleMs) == kResultOk) return true;
+    drop();
+    return false;
+  }
+  void stop() {
+    if (!loop_) return;
+    loop_->unregisterTimer(handler_);
+    drop();
+  }
+
+ private:
+  // Its own object: a host that still holds it after stop() calls nothing.
+  class Handler final : public RefCounted, public Linux::ITimerHandler {
+   public:
+    GRIDLINE_REFCOUNT
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+      GRIDLINE_QI(Linux::ITimerHandler)
+      GRIDLINE_QI(FUnknown)
+      *obj = nullptr;
+      return kNoInterface;
+    }
+    void PLUGIN_API onTimer() override {
+      if (work) work();
+    }
+    std::function<void()> work;
+  };
+  void drop() {
+    handler_->work = nullptr;
+    handler_->release();
+    handler_ = nullptr;
+    loop_->release();
+    loop_ = nullptr;
+  }
+  Linux::IRunLoop* loop_ = nullptr;
+  Handler* handler_ = nullptr;
+};
+#endif
 
 // ---------------------------------------------------------------- editor
 
@@ -262,12 +395,17 @@ class GridlineView final : public RefCounted, public IPlugView, public IPlugView
 class Component final : public RefCounted, public IComponent, public IAudioProcessor, public IEditController, public IMidiMapping {
  public:
   // `type`: a Gridline Suite member ("" = the Gridline workstation).
-  Component(Variant v, std::string type, bool sidechain, bool midiInput)
-      : variant_(v), type_(std::move(type)), sidechain_(sidechain), midiInput_(midiInput) {
+  // `host`: the context the host gave the factory (may be null; kept until the end).
+  Component(Variant v, std::string type, bool sidechain, bool midiInput, FUnknown* host)
+      : variant_(v), type_(std::move(type)), sidechain_(sidechain), midiInput_(midiInput), host_(host) {
+    if (host_) host_->addRef();
     for (auto& m : midiValues_) m.store(0.f, std::memory_order_relaxed);
     for (int ch = 0; ch < 16; ++ch) midiValues_[ch * kMidiCtrls + kPitchBend].store(0.5f, std::memory_order_relaxed);
   }
-  ~Component() override { terminate(); }
+  ~Component() override {
+    terminate();
+    if (host_) host_->release();
+  }
   GRIDLINE_REFCOUNT
   tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
     GRIDLINE_QI(IComponent)
@@ -284,7 +422,7 @@ class Component final : public RefCounted, public IComponent, public IAudioProce
   }
 
   // ---- IPluginBase (shared by IComponent and IEditController) ----
-  tresult PLUGIN_API initialize(FUnknown*) override {
+  tresult PLUGIN_API initialize(FUnknown* context) override {
     if (inst_) return kResultOk;
     inst_ = type_.empty() ? std::make_unique<Instance>(variant_) : std::make_unique<Instance>(variant_, type_);
     if (!type_.empty() && !inst_->single()) {  // not a plugin of this build
@@ -317,24 +455,12 @@ class Component final : public RefCounted, public IComponent, public IAudioProce
         handler_->endEdit(static_cast<ParamID>(k));
       };
     }
-#if defined(__APPLE__)
-    // Main-thread housekeeping while no editor is open (the run loop of the host's main thread).
-    CFRunLoopTimerContext ctx{};
-    ctx.info = this;
-    timer_ = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.05, 0.03, 0, 0,
-                                  [](CFRunLoopTimerRef, void* info) { static_cast<Component*>(info)->idle(); }, &ctx);
-    if (timer_) CFRunLoopAddTimer(CFRunLoopGetMain(), timer_, kCFRunLoopCommonModes);
-#endif
+    mainThread_ = std::this_thread::get_id();
+    timed_ = timer_.start(context, [this] { idle(); }) || timer_.start(host_, [this] { idle(); });
     return kResultOk;
   }
   tresult PLUGIN_API terminate() override {
-#if defined(__APPLE__)
-    if (timer_) {
-      CFRunLoopTimerInvalidate(timer_);
-      CFRelease(timer_);
-      timer_ = nullptr;
-    }
-#endif
+    timer_.stop();
     inst_.reset();
     return kResultOk;
   }
@@ -376,6 +502,7 @@ class Component final : public RefCounted, public IComponent, public IAudioProce
   tresult PLUGIN_API activateBus(MediaType, BusDirection, int32, TBool) override { return kResultOk; }
   tresult PLUGIN_API setActive(TBool state) override {
     if (!inst_) return kResultFalse;
+    mainThread_ = std::this_thread::get_id();
     inSetActive_ = true;
     if (state)
       inst_->activate(sampleRate_, maxBlock_);
@@ -393,10 +520,15 @@ class Component final : public RefCounted, public IComponent, public IAudioProce
       if (s->read(buf, static_cast<int32>(sizeof buf), &got) != kResultOk || got <= 0) break;
       data.append(buf, static_cast<size_t>(got));
     }
-    return inst_->loadState(data) ? kResultOk : kResultFalse;
+    if (!inst_->loadState(data)) return kResultFalse;
+    // A host without a run loop may call nothing on its main thread from here on: its sounds are loaded now, or later on
+    // one of the calls that do come.
+    if (!timed_) inst_->awaitSounds(kLoadWaitSeconds);
+    return kResultOk;
   }
   tresult PLUGIN_API getState(IBStream* s) override {
     if (!s || !inst_) return kInvalidArgument;
+    idleOnMain();
     const std::string data = inst_->saveState();
     size_t done = 0;
     while (done < data.size()) {
@@ -422,14 +554,20 @@ class Component final : public RefCounted, public IComponent, public IAudioProce
     return kResultOk;
   }
   tresult PLUGIN_API canProcessSampleSize(int32 s) override { return s == kSample32 ? kResultTrue : kResultFalse; }
-  uint32 PLUGIN_API getLatencySamples() override { return inst_ ? static_cast<uint32>(std::max(0, inst_->latency())) : 0; }
+  uint32 PLUGIN_API getLatencySamples() override {
+    idleOnMain();
+    return inst_ ? static_cast<uint32>(std::max(0, inst_->latency())) : 0;
+  }
   tresult PLUGIN_API setupProcessing(ProcessSetup& setup) override {
     sampleRate_ = setup.sampleRate > 0 ? setup.sampleRate : 44100.0;
     maxBlock_ = std::max<int32>(1, setup.maxSamplesPerBlock);
     if (inst_) inst_->setOffline(setup.processMode == kOffline);
     return kResultOk;
   }
-  tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
+  tresult PLUGIN_API setProcessing(TBool) override {
+    idleOnMain();
+    return kResultOk;
+  }
   uint32 PLUGIN_API getTailSamples() override { return kInfiniteTail; }
   tresult PLUGIN_API process(ProcessData& d) override {
     if (!inst_) return kResultFalse;
@@ -475,7 +613,7 @@ class Component final : public RefCounted, public IComponent, public IAudioProce
         if (el->getEvent(i, ve) != kResultOk) continue;
         GlEvent e;
         e.kind = GlEvent::Midi;
-        e.offset = std::clamp<int32>(ve.sampleOffset, 0, d.numSamples - 1);
+        e.offset = gl::clampSafe<int32>(ve.sampleOffset, 0, d.numSamples - 1);
         if (ve.type == Steinberg::Vst::Event::kNoteOnEvent) {
           const int vel = static_cast<int>(std::lround(std::clamp(ve.noteOn.velocity, 0.f, 1.f) * 127.f));
           e.midi[0] = static_cast<uint8_t>(vel > 0 ? 0x90 | (ve.noteOn.channel & 15) : 0x80 | (ve.noteOn.channel & 15));
@@ -641,12 +779,19 @@ class Component final : public RefCounted, public IComponent, public IAudioProce
   bool takesNotes() const { return type_.empty() || variant_ == Variant::Instrument || midiInput_; }
   int midiParams() const { return takesNotes() ? kMidiParams : 0; }
   void idle() {
-    if (inst_) inst_->idle();
+    if (!inst_ || idling_) return;  // (what it tells the host may bring the host back here)
+    idling_ = true;
+    inst_->idle();
     lastIdle_ = seconds();
+    idling_ = false;
   }
-  // Main-thread calls keep the housekeeping going where no timer runs (Linux without an editor).
+  // Main-thread calls keep the housekeeping going where no timer runs (a Linux host without a run loop for it).
   void idleSoon() {
     if (seconds() - lastIdle_ > 0.1) idle();
+  }
+  // ... from calls some hosts make on their audio thread, or on one that saves: nothing there.
+  void idleOnMain() {
+    if (std::this_thread::get_id() == mainThread_) idleSoon();
   }
   void readParamsOnly(ProcessData& d) {
     const int n = addParamEvents(d, 0);
@@ -698,29 +843,45 @@ class Component final : public RefCounted, public IComponent, public IAudioProce
   double sampleRate_ = 44100.0;
   int32 maxBlock_ = 1024;
   double lastIdle_ = 0;
-  bool inSetActive_ = false;
+  bool inSetActive_ = false, idling_ = false;
+  std::thread::id mainThread_;  // the one that started or activated the plugin
+  FUnknown* host_ = nullptr;
+  IdleTimer timer_;
+  bool timed_ = false;
   GlEvent events_[kMaxEvents];
   std::atomic<float> midiValues_[kMidiParams];  // last value of each MIDI controller parameter
-#if defined(__APPLE__)
-  CFRunLoopTimerRef timer_ = nullptr;
-#endif
 };
 
 // ---------------------------------------------------------------- factory
 
-class Factory final : public RefCounted, public IPluginFactory2 {
+class Factory final : public RefCounted, public IPluginFactory3 {
  public:
+  ~Factory() override { setHostContext(nullptr); }
   GRIDLINE_REFCOUNT
   tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+    GRIDLINE_QI(IPluginFactory3)
     GRIDLINE_QI(IPluginFactory2)
     GRIDLINE_QI(IPluginFactory)
     if (sameIid(iid, FUnknown::iid)) {
-      *obj = static_cast<FUnknown*>(static_cast<IPluginFactory2*>(this));
+      *obj = static_cast<FUnknown*>(static_cast<IPluginFactory3*>(this));
       addRef();
       return kResultOk;
     }
     *obj = nullptr;
     return kNoInterface;
+  }
+  // K-689: the plugins' run loop comes with it (Linux).
+  tresult PLUGIN_API setHostContext(FUnknown* context) override {
+    if (context) context->addRef();
+    if (host_) host_->release();
+    host_ = context;
+    return kResultOk;
+  }
+  tresult PLUGIN_API getClassInfoUnicode(int32 index, PClassInfoW* info) override {
+    PClassInfo2 i2{};
+    if (!info || getClassInfo2(index, &i2) != kResultOk) return kInvalidArgument;
+    info->fromAscii(i2);
+    return kResultOk;
   }
   tresult PLUGIN_API getFactoryInfo(PFactoryInfo* info) override {
     *info = PFactoryInfo{};
@@ -766,7 +927,7 @@ class Factory final : public RefCounted, public IPluginFactory2 {
     FUnknown* inst = nullptr;
     for (const gl::suite::Member* mp : gl::plugin::bundleMembers(GRIDLINE_SUITE))
       if (const gl::suite::Member& m = *mp; same(cid, FUID(m.vst3Uid[0], m.vst3Uid[1], m.vst3Uid[2], m.vst3Uid[3]))) {
-        inst = static_cast<IComponent*>(new Component(m.instrument ? Variant::Instrument : Variant::Effect, m.type, m.sidechain, m.midiInput));
+        inst = static_cast<IComponent*>(new Component(m.instrument ? Variant::Instrument : Variant::Effect, m.type, m.sidechain, m.midiInput, host_));
         break;
       }
     if (!inst) return kNoInterface;
@@ -792,15 +953,18 @@ class Factory final : public RefCounted, public IPluginFactory2 {
     *obj = nullptr;
     FUnknown* inst = nullptr;
     if (same(cid, kInstrumentUid))
-      inst = static_cast<IComponent*>(new Component(Variant::Instrument, "", true, false));
+      inst = static_cast<IComponent*>(new Component(Variant::Instrument, "", true, false, host_));
     else if (same(cid, kEffectUid))
-      inst = static_cast<IComponent*>(new Component(Variant::Effect, "", true, false));
+      inst = static_cast<IComponent*>(new Component(Variant::Effect, "", true, false, host_));
     if (!inst) return kNoInterface;
     const tresult r = inst->queryInterface(iid, obj);
     inst->release();
     return r;
   }
 #endif
+
+ private:
+  FUnknown* host_ = nullptr;
 };
 
 }  // namespace

@@ -28,6 +28,8 @@ void toggleSwingNotesLater(App& a);
 void presetMenuItems(App& a);
 // The chip itself (a combo of `width`), at the cursor.
 void chip(App& a, float width);
+// The least width that shows the chip's name whole.
+float chipNeed(App& a);
 void savePrompt(App& a);
 void importDialog(App& a);
 void exportDialog(App& a);

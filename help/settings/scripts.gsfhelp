@@ -1,0 +1,40 @@
+--- topic
+id: settings/scripts/allowTransport
+kind: setting
+title: Scripts may move playback
+summary: Project scripts and the console may start, stop and move playback; off, only read it.
+keywords: [scripts, transport]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/scripts/enabled
+kind: setting
+title: Run scripts
+summary: Piano roll and controller scripts run, kept apart from the rest of the system.
+keywords: [scripts, lua]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/scripts/maxMillionInstructions
+kind: setting
+title: Script instruction limit
+summary: The most instructions one script run may take, in millions.
+keywords: [scripts, limit]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/scripts/maxSeconds
+kind: setting
+title: Script time limit
+summary: A script running longer than this is stopped, 0.1 to 10 seconds.
+keywords: [scripts, limit, time]
+tags: [settings]
+status: draft
+---
+Controller hooks get at most a quarter of a second.

@@ -1,0 +1,963 @@
+--- topic
+id: plugin[gl.wavetable]
+kind: window
+title: Isoline
+summary: A synth of two wavetable oscillators with warp, unison and two filters.
+keywords: [wavetable, synth, unison, warp]
+tags: [plugins, instruments]
+status: draft
+---
+Each oscillator scans a built-in table and can warp it by bend, sync, mirror, crush or FM. There are two filters and a modulation matrix, and it plays in poly, mono or legato voice modes.
+
+--- topic
+id: plugin[gl.wavetable]/params/volume
+kind: pluginParam
+param: 0
+title: Volume
+summary: The instrument's output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/transpose
+kind: pluginParam
+param: 1
+title: Transpose
+summary: Shifts the whole instrument by up to ±24 semitones.
+keywords: [transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/polyphony
+kind: pluginParam
+param: 2
+title: Polyphony
+summary: How many notes can sound at once in Poly mode, 1 to 32.
+keywords: [polyphony, voices]
+tags: [plugins, instruments]
+status: draft
+---
+Mono and Legato always use one.
+
+--- topic
+id: plugin[gl.wavetable]/params/voiceMode
+kind: pluginParam
+param: 3
+title: Voice mode
+summary: Poly plays chords; Mono and Legato play one note at a time.
+keywords: [poly, mono, legato]
+tags: [plugins, instruments]
+status: draft
+---
+Legato does not restart the envelopes while a key is held.
+
+--- topic
+id: plugin[gl.wavetable]/params/glide
+kind: pluginParam
+param: 4
+title: Glide
+summary: How long the pitch slides from one note to the next; at its lowest it is off.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/velocityToVolume
+kind: pluginParam
+param: 5
+title: Velocity to volume
+summary: How much softer notes are when played softly.
+keywords: [velocity, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAOn
+kind: pluginParam
+param: 6
+title: Oscillator A on
+summary: Turns oscillator A on or off.
+keywords: [oscillator, on]
+tags: [plugins, instruments]
+status: draft
+---
+Oscillator A starts on, B off.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscATable
+kind: pluginParam
+param: 7
+title: Oscillator A table
+summary: Which wavetable oscillator A plays, from ten built-in tables of eight waves each.
+keywords: [wavetable, table, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAPosition
+kind: pluginParam
+param: 8
+title: Oscillator A position
+summary: Where in its table oscillator A plays: scans smoothly through the waves.
+keywords: [position, scan, wavetable]
+tags: [plugins, instruments]
+status: draft
+---
+Drag its display sideways.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAWarp
+kind: pluginParam
+param: 9
+title: Oscillator A warp
+summary: How oscillator A's wave is bent: bend, sync, mirror, crush or FM.
+keywords: [warp, bend, sync, fm]
+tags: [plugins, instruments]
+status: draft
+---
+FM modulates it with the other oscillator. Warp amount sets how much; Off ignores it.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAWarpAmount
+kind: pluginParam
+param: 10
+title: Oscillator A warp amount
+summary: How strongly oscillator A's wave is warped.
+keywords: [warp, amount]
+tags: [plugins, instruments]
+status: draft
+---
+Drag its display up or down.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscACoarse
+kind: pluginParam
+param: 11
+title: Oscillator A coarse
+summary: Tunes oscillator A in semitones, ±36.
+keywords: [coarse, tune, semitone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAFine
+kind: pluginParam
+param: 12
+title: Oscillator A fine
+summary: Tunes oscillator A in cents, ±100.
+keywords: [fine, tune, cents]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscALevel
+kind: pluginParam
+param: 13
+title: Oscillator A level
+summary: How loud oscillator A is.
+keywords: [level, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAPan
+kind: pluginParam
+param: 14
+title: Oscillator A pan
+summary: Places oscillator A left or right.
+keywords: [pan, oscillator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAUnison
+kind: pluginParam
+param: 15
+title: Oscillator A unison
+summary: How many detuned copies oscillator A plays, 1 to 16.
+keywords: [unison, voices, thick]
+tags: [plugins, instruments]
+status: draft
+---
+Detune, Blend and Width do nothing with 1.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscADetune
+kind: pluginParam
+param: 16
+title: Oscillator A detune
+summary: How far oscillator A's unison copies are detuned, up to a semitone.
+keywords: [detune, unison]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscABlend
+kind: pluginParam
+param: 17
+title: Oscillator A blend
+summary: How loud the outer unison copies are against the centre one.
+keywords: [blend, unison]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAStereoWidth
+kind: pluginParam
+param: 18
+title: Oscillator A stereo width
+summary: How far oscillator A's unison copies spread across the stereo field.
+keywords: [width, stereo, unison]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscAPhase
+kind: pluginParam
+param: 19
+title: Oscillator A phase
+summary: Where in its cycle oscillator A starts each note, while Random phase is off.
+keywords: [phase, start]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscARandomPhase
+kind: pluginParam
+param: 20
+title: Oscillator A random phase
+summary: Starts oscillator A at a random point of its cycle each note.
+keywords: [phase, random]
+tags: [plugins, instruments]
+status: draft
+---
+On by default.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBOn
+kind: pluginParam
+param: 21
+title: Oscillator B on
+summary: Turns oscillator B on or off.
+keywords: [oscillator, on]
+tags: [plugins, instruments]
+status: draft
+---
+Oscillator A starts on, B off.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBTable
+kind: pluginParam
+param: 22
+title: Oscillator B table
+summary: Which wavetable oscillator B plays, from ten built-in tables of eight waves each.
+keywords: [wavetable, table, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBPosition
+kind: pluginParam
+param: 23
+title: Oscillator B position
+summary: Where in its table oscillator B plays: scans smoothly through the waves.
+keywords: [position, scan, wavetable]
+tags: [plugins, instruments]
+status: draft
+---
+Drag its display sideways.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBWarp
+kind: pluginParam
+param: 24
+title: Oscillator B warp
+summary: How oscillator B's wave is bent: bend, sync, mirror, crush or FM.
+keywords: [warp, bend, sync, fm]
+tags: [plugins, instruments]
+status: draft
+---
+FM modulates it with the other oscillator. Warp amount sets how much; Off ignores it.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBWarpAmount
+kind: pluginParam
+param: 25
+title: Oscillator B warp amount
+summary: How strongly oscillator B's wave is warped.
+keywords: [warp, amount]
+tags: [plugins, instruments]
+status: draft
+---
+Drag its display up or down.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBCoarse
+kind: pluginParam
+param: 26
+title: Oscillator B coarse
+summary: Tunes oscillator B in semitones, ±36.
+keywords: [coarse, tune, semitone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBFine
+kind: pluginParam
+param: 27
+title: Oscillator B fine
+summary: Tunes oscillator B in cents, ±100.
+keywords: [fine, tune, cents]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBLevel
+kind: pluginParam
+param: 28
+title: Oscillator B level
+summary: How loud oscillator B is.
+keywords: [level, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBPan
+kind: pluginParam
+param: 29
+title: Oscillator B pan
+summary: Places oscillator B left or right.
+keywords: [pan, oscillator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBUnison
+kind: pluginParam
+param: 30
+title: Oscillator B unison
+summary: How many detuned copies oscillator B plays, 1 to 16.
+keywords: [unison, voices, thick]
+tags: [plugins, instruments]
+status: draft
+---
+Detune, Blend and Width do nothing with 1.
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBDetune
+kind: pluginParam
+param: 31
+title: Oscillator B detune
+summary: How far oscillator B's unison copies are detuned, up to a semitone.
+keywords: [detune, unison]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBBlend
+kind: pluginParam
+param: 32
+title: Oscillator B blend
+summary: How loud the outer unison copies are against the centre one.
+keywords: [blend, unison]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBStereoWidth
+kind: pluginParam
+param: 33
+title: Oscillator B stereo width
+summary: How far oscillator B's unison copies spread across the stereo field.
+keywords: [width, stereo, unison]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBPhase
+kind: pluginParam
+param: 34
+title: Oscillator B phase
+summary: Where in its cycle oscillator B starts each note, while Random phase is off.
+keywords: [phase, start]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/oscBRandomPhase
+kind: pluginParam
+param: 35
+title: Oscillator B random phase
+summary: Starts oscillator B at a random point of its cycle each note.
+keywords: [phase, random]
+tags: [plugins, instruments]
+status: draft
+---
+On by default.
+
+--- topic
+id: plugin[gl.wavetable]/params/subLevel
+kind: pluginParam
+param: 36
+title: Sub level
+summary: The level of the sub oscillator under the note.
+keywords: [sub, bass]
+tags: [plugins, instruments]
+status: draft
+---
+It follows Transpose, not the oscillators' tuning.
+
+--- topic
+id: plugin[gl.wavetable]/params/subOctave
+kind: pluginParam
+param: 37
+title: Sub octave
+summary: Whether the sub plays one or two octaves down.
+keywords: [sub, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/subWave
+kind: pluginParam
+param: 38
+title: Sub wave
+summary: The sub oscillator's wave: sine, triangle or square.
+keywords: [sub, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/noiseLevel
+kind: pluginParam
+param: 39
+title: Noise
+summary: Adds noise to the oscillators.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/noiseColour
+kind: pluginParam
+param: 40
+title: Noise colour
+summary: How dark or bright the noise is; 50 % is white.
+keywords: [noise, colour, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/filter1On
+kind: pluginParam
+param: 41
+title: Filter 1 on
+summary: Turns filter 1 on or off.
+keywords: [filter, on]
+tags: [plugins, instruments]
+status: draft
+---
+Filter 1 starts on, filter 2 off.
+
+--- topic
+id: plugin[gl.wavetable]/params/filter1Type
+kind: pluginParam
+param: 42
+title: Filter 1 type
+summary: Filter 1's type: low, band or high pass (12 or 24 dB), notch or peak.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/filter1Cutoff
+kind: pluginParam
+param: 43
+title: Filter 1 cutoff
+summary: Filter 1's frequency.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+Drag its node on the filter graph sideways.
+
+--- topic
+id: plugin[gl.wavetable]/params/filter1Resonance
+kind: pluginParam
+param: 44
+title: Filter 1 resonance
+summary: How much filter 1 emphasises its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/filter1Drive
+kind: pluginParam
+param: 45
+title: Filter 1 drive
+summary: Saturates the sound going into filter 1.
+keywords: [drive, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/filter1KeyTracking
+kind: pluginParam
+param: 46
+title: Filter 1 key tracking
+summary: How much filter 1's cutoff follows the note.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+Centred on middle C.
+
+--- topic
+id: plugin[gl.wavetable]/params/filter2On
+kind: pluginParam
+param: 47
+title: Filter 2 on
+summary: Turns filter 2 on or off.
+keywords: [filter, on]
+tags: [plugins, instruments]
+status: draft
+---
+Filter 1 starts on, filter 2 off.
+
+--- topic
+id: plugin[gl.wavetable]/params/filter2Type
+kind: pluginParam
+param: 48
+title: Filter 2 type
+summary: Filter 2's type: low, band or high pass (12 or 24 dB), notch or peak.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/filter2Cutoff
+kind: pluginParam
+param: 49
+title: Filter 2 cutoff
+summary: Filter 2's frequency.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+Drag its node on the filter graph sideways.
+
+--- topic
+id: plugin[gl.wavetable]/params/filter2Resonance
+kind: pluginParam
+param: 50
+title: Filter 2 resonance
+summary: How much filter 2 emphasises its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/filter2Drive
+kind: pluginParam
+param: 51
+title: Filter 2 drive
+summary: Saturates the sound going into filter 2.
+keywords: [drive, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/filter2KeyTracking
+kind: pluginParam
+param: 52
+title: Filter 2 key tracking
+summary: How much filter 2's cutoff follows the note.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+Centred on middle C.
+
+--- topic
+id: plugin[gl.wavetable]/params/filterRouting
+kind: pluginParam
+param: 53
+title: Filter routing
+summary: Serial runs filter 1 into filter 2; parallel mixes them.
+keywords: [routing, serial, parallel, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/ampEnvAttack
+kind: pluginParam
+param: 54
+title: Amp attack
+summary: How long the volume takes to rise when a note starts.
+keywords: [attack, envelope, amp]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/ampEnvDecay
+kind: pluginParam
+param: 55
+title: Amp decay
+summary: How long the volume takes to fall to the sustain level.
+keywords: [decay, envelope, amp]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/ampEnvSustain
+kind: pluginParam
+param: 56
+title: Amp sustain
+summary: The level the volume holds while the key is down.
+keywords: [sustain, envelope, amp]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/ampEnvRelease
+kind: pluginParam
+param: 57
+title: Amp release
+summary: How long a note fades after release.
+keywords: [release, envelope, amp]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/env{n}Attack
+kind: pluginParam
+param: 58
+title: Envelope {n} attack
+summary: How long envelope {n} takes to rise.
+keywords: [attack, envelope, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Envelopes 2 to 4 only move what the matrix sends them to.
+
+--- topic
+id: plugin[gl.wavetable]/params/env{n}Decay
+kind: pluginParam
+param: 59
+title: Envelope {n} decay
+summary: How long envelope {n} takes to fall to its sustain.
+keywords: [decay, envelope, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Envelopes 2 to 4 only move what the matrix sends them to.
+
+--- topic
+id: plugin[gl.wavetable]/params/env{n}Sustain
+kind: pluginParam
+param: 60
+title: Envelope {n} sustain
+summary: The level envelope {n} holds while the key is down.
+keywords: [sustain, envelope, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Envelopes 2 to 4 only move what the matrix sends them to.
+
+--- topic
+id: plugin[gl.wavetable]/params/env{n}Release
+kind: pluginParam
+param: 61
+title: Envelope {n} release
+summary: How long envelope {n} takes to fade after release.
+keywords: [release, envelope, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Envelopes 2 to 4 only move what the matrix sends them to.
+
+--- topic
+id: plugin[gl.wavetable]/params/lfo{n}Shape
+kind: pluginParam
+param: 70
+title: LFO {n} shape
+summary: The shape of LFO {n}: sine, triangle, ramps, square or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/lfo{n}Rate
+kind: pluginParam
+param: 71
+title: LFO {n} rate
+summary: How fast LFO {n} moves, from 0.02 to 40 Hz.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/lfo{n}TempoSync
+kind: pluginParam
+param: 72
+title: LFO {n} tempo sync
+summary: Locks LFO {n} to the song tempo, at its division.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/lfo{n}Division
+kind: pluginParam
+param: 73
+title: LFO {n} division
+summary: How long one cycle of LFO {n} is when synced.
+keywords: [lfo, division, sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/lfo{n}Retrigger
+kind: pluginParam
+param: 74
+title: LFO {n} retrigger
+summary: Restarts LFO {n} with every note; off, one LFO runs freely for all.
+keywords: [lfo, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+Modulating an LFO's rate only works while it retriggers.
+
+--- topic
+id: plugin[gl.wavetable]/params/mod{n}Source
+kind: pluginParam
+param: 90
+title: Mod {n} source
+summary: What drives modulation row {n}: an envelope, LFO, velocity, key, random or a macro.
+keywords: [modulation, source, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/mod{n}Target
+kind: pluginParam
+param: 91
+title: Mod {n} target
+summary: What modulation row {n} moves.
+keywords: [modulation, target, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+One of: pitch (±24 semitones), an oscillator's pitch, position, warp, level or detune, a filter's cutoff (±6 octaves) or resonance, sub or noise level, volume, pan, or LFO 1 or 2 rate.
+
+--- topic
+id: plugin[gl.wavetable]/params/mod{n}Amount
+kind: pluginParam
+param: 92
+title: Mod {n} amount
+summary: How far, and which way, modulation row {n} moves its target.
+keywords: [modulation, amount, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+Rows that share a target add up.
+
+--- topic
+id: plugin[gl.wavetable]/params/macro{n}
+kind: pluginParam
+param: 114
+title: Macro {n}
+summary: A knob that drives whatever the matrix sends it to.
+keywords: [macro, knob, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+On its own it does nothing.
+
+--- topic
+id: plugin[gl.wavetable]/params/drive
+kind: pluginParam
+param: 118
+title: Drive
+summary: Saturates the whole instrument before the effects.
+keywords: [drive, saturation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/chorus
+kind: pluginParam
+param: 119
+title: Chorus
+summary: Turns the chorus on.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/chorusRate
+kind: pluginParam
+param: 120
+title: Chorus rate
+summary: How fast the chorus moves.
+keywords: [chorus, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/chorusDepth
+kind: pluginParam
+param: 121
+title: Chorus depth
+summary: How far the chorus moves its delay.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/chorusMix
+kind: pluginParam
+param: 122
+title: Chorus mix
+summary: How much chorus is heard.
+keywords: [chorus, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/delay
+kind: pluginParam
+param: 123
+title: Delay
+summary: Turns the ping-pong delay on.
+keywords: [delay, echo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/delayTime
+kind: pluginParam
+param: 124
+title: Delay time
+summary: The delay's time as a note division.
+keywords: [delay, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/delayFeedback
+kind: pluginParam
+param: 125
+title: Delay feedback
+summary: How many repeats the delay makes.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/delayMix
+kind: pluginParam
+param: 126
+title: Delay mix
+summary: How loud the echoes are.
+keywords: [delay, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/reverb
+kind: pluginParam
+param: 127
+title: Reverb
+summary: Turns the reverb on.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/reverbSize
+kind: pluginParam
+param: 128
+title: Reverb size
+summary: How large the room sounds, and how long the reverb lasts.
+keywords: [reverb, size]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/reverbDamping
+kind: pluginParam
+param: 129
+title: Reverb damping
+summary: How quickly the reverb's highs fade.
+keywords: [reverb, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.wavetable]/params/reverbMix
+kind: pluginParam
+param: 130
+title: Reverb mix
+summary: How much reverb is heard.
+keywords: [reverb, mix]
+tags: [plugins, instruments]
+status: draft
+---

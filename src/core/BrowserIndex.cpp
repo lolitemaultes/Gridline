@@ -14,10 +14,13 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <iterator>
+#include <limits>
 #include <fstream>
 #include <sstream>
 #include "../engine/LoopFile.h"
 #include "../engine/Sample.h"
+#include "ClampSafe.h"
 #include "SoundAnalysis.h"
 #include "Json.h"
 #include "PluginBrand.h"
@@ -162,6 +165,22 @@ bool playsOnPatchPlayer(const std::string& path) {
   int b = 0, p = 0;
   const std::string e = extOf(path);
   return e == ".sf2" || e == ".sf3" || splitPatchItem(path, f, b, p);
+}
+
+bool hasListedAudio(const std::string& dir) {
+  std::error_code ec;
+  const fs::path root = fs::u8path(dir);
+  if (!fs::is_directory(root, ec)) return false;
+  for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    std::error_code e2;
+    if (name.empty() || name[0] == '.') {  // hidden: not listed, nor anything inside it
+      if (it->is_directory(e2)) it.disable_recursion_pending();
+      continue;
+    }
+    if (!it->is_directory(e2) && kindOf(it->path().string()) == Kind::Audio) return true;
+  }
+  return false;
 }
 
 Kind kindOf(const std::string& path) {
@@ -592,6 +611,35 @@ std::vector<float> computePeaks(const std::vector<float>& left, const std::vecto
 
 // ------------------------------------------------------------------ search
 
+bool parseNoteName(const std::string& textIn, int& midi, int& pc) {
+  const std::string t = lower(textIn);
+  midi = -1, pc = -1;
+  if (t.empty()) return false;
+  static const int base[7] = {9, 11, 0, 2, 4, 5, 7};  // a b c d e f g
+  if (t[0] < 'a' || t[0] > 'g') return false;
+  int p = base[t[0] - 'a'];
+  size_t i = 1;
+  if (i < t.size() && (t[i] == '#' || t[i] == 'b')) p += t[i] == '#' ? 1 : -1, ++i;
+  p = (p + 12) % 12;
+  if (i == t.size()) {
+    pc = p;
+    return true;
+  }
+  bool neg = false;
+  if (t[i] == '-') neg = true, ++i;
+  if (i == t.size() || i + 2 < t.size()) return false;
+  int oct = 0;
+  for (; i < t.size(); ++i) {
+    if (!std::isdigit(static_cast<unsigned char>(t[i]))) return false;
+    oct = oct * 10 + (t[i] - '0');
+  }
+  if (neg) oct = -oct;
+  const int n = (oct + 1) * 12 + p;
+  if (n < 0 || n > 127) return false;
+  midi = n, pc = p;
+  return true;
+}
+
 Query parseQuery(const std::string& text) {
   Query q;
   std::vector<std::string> parts;
@@ -682,6 +730,95 @@ Query parseQuery(const std::string& text) {
         else if (v == "minor" || v == "min") q.minor = 1;
         continue;
       }
+      if (key == "like") {  // K-478
+        q.like = val;
+        continue;
+      }
+      if (key == "tone") {  // K-478 L3: dark / warm (mid) / bright, or numbers, "a..b"
+        auto bound = [](std::string v, bool hi, float& out) {
+          if (v == "dark") out = hi ? kToneWarm : 0.0f;
+          else if (v == "warm" || v == "mid") out = hi ? kToneBright : kToneWarm;
+          else if (v == "bright") out = hi ? 1.0f : kToneBright;
+          else {
+            char* end = nullptr;
+            const double x = platform::parseDouble(v.c_str(), &end);
+            if (v.empty() || !end || *end || !std::isfinite(x)) return false;
+            out = static_cast<float>(clampSafe(x, 0.0, 1.0));
+          }
+          return true;
+        };
+        const std::string v = lower(val);
+        const size_t dots = v.find("..");
+        const std::string a = dots == std::string::npos ? v : v.substr(0, dots), b = dots == std::string::npos ? v : v.substr(dots + 2);
+        float aLo = 0, aHi = 0, bLo = 0, bHi = 0;  // each end's own span: "bright..dark" covers both
+        if (bound(a, false, aLo) && bound(a, true, aHi) && bound(b, false, bLo) && bound(b, true, bHi))
+          q.toneLo = std::min(aLo, bLo), q.toneHi = std::max(aHi, bHi);
+        continue;
+      }
+      if (key == "shot") {  // K-478 L3: oneshot|loop|long (or commas)
+        std::string v = lower(val);
+        std::replace(v.begin(), v.end(), '|', ',');
+        std::stringstream ss(v);
+        for (std::string w; std::getline(ss, w, ',');) {
+          sound::Shot sh;
+          if (sound::shotFromName(w, sh) && sh != sound::Shot::Unknown && std::find(q.shots.begin(), q.shots.end(), sh) == q.shots.end())
+            q.shots.push_back(sh);
+        }
+        continue;
+      }
+      if (key == "root") {  // K-478 L3: c2..c3, a3, or a (any octave)
+        const size_t dots = val.find("..");
+        int a = -1, b = -1, pa = -1, pb = -1;
+        if (dots == std::string::npos) {
+          if (parseNoteName(val, a, pa)) {
+            if (a >= 0) q.rootLo = q.rootHi = a;
+            else q.rootPc = pa;
+          }
+        } else if (parseNoteName(val.substr(0, dots), a, pa) && parseNoteName(val.substr(dots + 2), b, pb) && a >= 0 && b >= 0) {
+          q.rootLo = std::min(a, b), q.rootHi = std::max(a, b);
+        }
+        continue;
+      }
+      if (key == "loud" || key == "lufs") {  // K-478 L3: -14..-8, >-10, <-20 (LUFS)
+        auto num = [](const std::string& v, float& out) {
+          char* end = nullptr;
+          const double x = platform::parseDouble(v.c_str(), &end);
+          if (v.empty() || !end || *end || !std::isfinite(x)) return false;
+          out = static_cast<float>(x);
+          return true;
+        };
+        const size_t dots = val.find("..");
+        float lo = 0, hi = 0;
+        bool ok = false;
+        if (!val.empty() && (val[0] == '>' || val[0] == '<')) {
+          float x = 0;
+          ok = num(val.substr(val.size() > 1 && val[1] == '=' ? 2 : 1), x);
+          lo = val[0] == '>' ? x : -200.0f;
+          hi = val[0] == '>' ? 50.0f : x;
+        } else if (dots != std::string::npos) {
+          ok = num(val.substr(0, dots), lo) && num(val.substr(dots + 2), hi);
+        } else if (num(val, lo)) {
+          ok = true;
+          hi = lo + 0.5f, lo -= 0.5f;
+        }
+        if (ok) {
+          if (lo > hi) std::swap(lo, hi);
+          q.loudLo = lo, q.loudHi = hi, q.loudSet = true;
+        }
+        continue;
+      }
+      if (key == "fits" || key == "fit") {  // K-478 L3: song (fit::kKeep), >0.8, 0.8
+        const std::string v = lower(val);
+        if (v == "song" || v == "yes" || v == "1") {
+          q.fitsMin = fit::kKeep;
+        } else {
+          const size_t o = !v.empty() && v[0] == '>' ? (v.size() > 1 && v[1] == '=' ? 2 : 1) : 0;
+          char* end = nullptr;
+          const double x = platform::parseDouble(v.c_str() + o, &end);
+          if (o < v.size() && end && !*end && std::isfinite(x)) q.fitsMin = static_cast<float>(clampSafe(x, 0.0, 1.0));
+        }
+        continue;
+      }
       if (key == "beats") {
         double lo = 0, hi = 0;
         if (range(val, lo, hi, 0.5)) q.beatsLo = lo, q.beatsHi = hi;
@@ -724,7 +861,7 @@ bool matches(const FileMeta& m, const Query& q) {
   if (q.beatsHi > 0 && !(m.beats() > 0 && m.beats() >= q.beatsLo && m.beats() <= q.beatsHi)) return false;
   if (!q.sounds.empty()) {
     bool any = false;
-    for (const auto& snd : q.sounds) any = any || m.sound == snd;
+    for (const auto& snd : q.sounds) any = any || m.sound == snd || m.type == snd;  // K-478: the finer type too
     if (!any) {
       const std::vector<std::string> au = autoTags(m.path);  // a name that says it counts too
       for (const auto& snd : q.sounds) any = any || std::find(au.begin(), au.end(), snd) != au.end();
@@ -732,6 +869,23 @@ bool matches(const FileMeta& m, const Query& q) {
     if (!any) return false;
   }
   if (q.lenHi > 0 && !(m.seconds > 0 && m.seconds >= q.lenLo && m.seconds <= q.lenHi)) return false;
+  // K-478 L3: the facts. An entry not yet analysed for them fails tone:, root: and loud:; shot: falls
+  // back on what the index knew before, as SoundFacts decides it (a tempo or a "loop" in the name: a
+  // loop; else over 8 s: long; else a one-shot).
+  if (q.toneHi >= 0 && !(m.tone >= 0 && m.tone >= q.toneLo - 1e-6f && m.tone <= q.toneHi + 1e-6f)) return false;
+  if (q.rootHi >= 0 && !(m.root >= q.rootLo && m.root <= q.rootHi && m.root >= 0)) return false;
+  if (q.rootPc >= 0 && !(m.root >= 0 && m.root % 12 == q.rootPc)) return false;
+  if (q.loudSet && !(m.lufs > -143.0f && m.lufs >= q.loudLo && m.lufs <= q.loudHi)) return false;
+  if (!q.shots.empty()) {
+    sound::Shot sh = m.shot;
+    if (sh == sound::Shot::Unknown && m.kind == Kind::Audio && m.seconds > 0) {
+      const std::vector<std::string> au = autoTags(m.path);
+      const bool saysLoop = std::find(au.begin(), au.end(), "loop") != au.end() ||
+                            std::find(m.fileTags.begin(), m.fileTags.end(), "loop") != m.fileTags.end();
+      sh = m.bpm > 0 || saysLoop ? sound::Shot::Loop : m.seconds > 8.0 ? sound::Shot::Long : sound::Shot::OneShot;
+    }
+    if (std::find(q.shots.begin(), q.shots.end(), sh) == q.shots.end()) return false;
+  }
   std::vector<std::string> autos;
   if (!q.tags.empty() || !q.words.empty()) autos = autoTags(m.path);
   for (const auto& t : q.tags)
@@ -751,6 +905,7 @@ bool matches(const FileMeta& m, const Query& q) {
 
 bool matchesPlugin(const PluginInfo& p, const Query& q, bool favourite) {
   if (!q.kinds.empty() || q.bpmHi > 0 || q.key >= 0 || q.lenHi > 0) return false;
+  if (q.toneHi >= 0 || !q.shots.empty() || q.rootHi >= 0 || q.rootPc >= 0 || q.loudSet || q.fitsMin >= 0 || !q.like.empty()) return false;  // K-478
   if (!q.pluginKinds.empty()) {
     bool ok = false;
     for (const auto& k : q.pluginKinds) {
@@ -820,9 +975,10 @@ std::vector<std::string> libraryTypes(const std::string& presetRoot) {
     if (!it->is_directory(e2)) continue;
     std::string n = it->path().filename().string();
     if (n.empty() || n[0] == '.' || n == "chains" || n == "automation" || n == "grooves") continue;
-    out.push_back(n);
+    out.push_back(presetTypeOfFolder(n));  // (an installed plugin's folder name holds its type as %XX)
   }
   std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());  // (its older folder, named the type itself, too)
   return out;
 }
 
@@ -936,6 +1092,7 @@ const char* dropActionLabel(DropAction a) {
     case DropAction::NewPatchChannel: return "New Patch Player channel";
     case DropAction::LoadPatch: return "Play this patch";
     case DropAction::ReplaceWithPatchPlayer: return "Replace with a Patch Player";
+    case DropAction::NewScribeChannel: return "New Scribe";
   }
   return "";
 }
@@ -944,9 +1101,120 @@ const char* dropActionLabel(DropAction a) {
 
 // Bumped when the analysis changes (2: ACID tempo, 3: loop files' own tempo, key, tags and
 // slices); older cached analyses are redone.
-constexpr double kCacheVersion = 4;  // K-218: the sound kind, tempo and key heard in the audio
+// 4: K-218, the sound kind, tempo and key heard in the audio. 5: K-478, the library's facts (type, one-shot
+// or loop, root, ..., SoundFacts.h) and the likeness file. A version 4 cache still loads: its entries
+// keep everything they had and get their facts in the background (stage B of run()).
+constexpr double kCacheVersion = 5;
+constexpr double kOldestKeptVersion = 4;
+// K-478: an audio type the indexer is less sure of than this gives way to a clear kind word in the name.
+constexpr double kNameWinsUnder = 0.6;
 
-Index::~Index() { stop(); }
+namespace {
+// The facts fields of an entry (not its tempo, key or anything stage A found).
+void copyFacts(const FileMeta& from, FileMeta& to) {
+  to.factsVersion = from.factsVersion;
+  to.type = from.type, to.typeConf = from.typeConf, to.shot = from.shot;
+  to.root = from.root, to.pcMask = from.pcMask, to.beat0 = from.beat0, to.tone = from.tone;
+  to.lufs = from.lufs, to.peakDb = from.peakDb, to.attackMs = from.attackMs, to.decayMs = from.decayMs;
+  to.hasLike = from.hasLike, to.like = from.like;
+}
+uint64_t fnv1a(const std::string& s) {
+  uint64_t h = 1469598103934665603ull;
+  for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
+  return h;
+}
+std::string likenessPathOf(const std::string& cacheFile) {
+  if (cacheFile.empty()) return {};
+  return (fs::path(cacheFile).parent_path() / "browser-likeness.bin").string();
+}
+// browser-likeness.bin: "GLLIKE\0\0", u16 format (1), u16 dimensions (24), u32 count, then per entry
+// u64 FNV-1a of its path, u64 size, i64 mtime, int8[24] (48 bytes). Little-endian.
+constexpr char kLikeMagic[8] = {'G', 'L', 'L', 'I', 'K', 'E', 0, 0};
+constexpr uint16_t kLikeFormat = 1;
+constexpr size_t kLikeHeader = 16, kLikeRecord = 48;
+void putLE(std::string& out, uint64_t v, int bytes) {
+  for (int i = 0; i < bytes; ++i) out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+}
+uint64_t getLE(const unsigned char* p, int bytes) {
+  uint64_t v = 0;
+  for (int i = 0; i < bytes; ++i) v |= static_cast<uint64_t>(p[i]) << (8 * i);
+  return v;
+}
+}  // namespace
+
+std::string Index::likenessFile() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return likenessPathOf(cacheFile_);
+}
+
+std::string Index::likenessBytes() const {
+  std::string out(kLikeMagic, kLikeMagic + 8);
+  putLE(out, kLikeFormat, 2);
+  putLE(out, sound::kLikeDims, 2);
+  const size_t countAt = out.size();
+  putLE(out, 0, 4);
+  uint32_t n = 0;
+  for (const auto& [p, m] : entries_) {
+    if (!m.hasLike || !m.analysed) continue;
+    putLE(out, fnv1a(p), 8);
+    putLE(out, m.size, 8);
+    putLE(out, static_cast<uint64_t>(m.mtime), 8);
+    for (int8_t v : m.like) out.push_back(static_cast<char>(v));
+    ++n;
+  }
+  for (int i = 0; i < 4; ++i) out[countAt + static_cast<size_t>(i)] = static_cast<char>((n >> (8 * i)) & 0xff);
+  return out;
+}
+
+void Index::applyLikeness(const std::string& data) {
+  const auto* b = reinterpret_cast<const unsigned char*>(data.data());
+  // A damaged or foreign file is ignored: the entries without a vector get one again (stage B).
+  if (data.size() < kLikeHeader || std::memcmp(b, kLikeMagic, 8) != 0 || getLE(b + 8, 2) != kLikeFormat ||
+      getLE(b + 10, 2) != static_cast<uint64_t>(sound::kLikeDims))
+    return;
+  const uint64_t n = getLE(b + 12, 4);
+  if (data.size() != kLikeHeader + n * kLikeRecord) return;
+  std::map<uint64_t, const unsigned char*> byHash;
+  for (uint64_t i = 0; i < n; ++i) {
+    const unsigned char* r = b + kLikeHeader + i * kLikeRecord;
+    byHash[getLE(r, 8)] = r;
+  }
+  for (auto& [p, m] : entries_) {
+    auto it = byHash.find(fnv1a(p));
+    if (it == byHash.end()) continue;
+    const unsigned char* r = it->second;
+    if (getLE(r + 8, 8) != m.size || static_cast<int64_t>(getLE(r + 16, 8)) != m.mtime) continue;
+    for (size_t k = 0; k < m.like.size(); ++k) m.like[k] = static_cast<int8_t>(r[24 + k]);
+    m.hasLike = true;
+  }
+}
+
+std::shared_ptr<const Index::LibrarySnapshot> Index::snapshot(double maxAgeSec) const {
+  std::lock_guard<std::mutex> sl(snapMu_);
+  const uint64_t g = gen_.load();
+  const auto now = std::chrono::steady_clock::now();
+  if (snap_ && (snap_->generation == g || (busy_.load() && now - snapAt_ < std::chrono::duration<double>(maxAgeSec)))) return snap_;
+  auto s = std::make_shared<LibrarySnapshot>();
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    s->generation = gen_.load();
+    s->files.reserve(entries_.size());
+    for (const auto& [p, m] : entries_) {
+      if (m.kind != Kind::Audio) continue;
+      SnapshotEntry e;
+      e.path = p, e.type = m.type.empty() ? m.sound : m.type, e.typeConf = m.typeConf, e.shot = m.shot;
+      e.root = m.root, e.pcMask = m.pcMask, e.tone = m.tone, e.seconds = m.seconds, e.bpm = m.bpm;
+      e.hasLike = m.hasLike, e.like = m.like;
+      s->files.push_back(std::move(e));
+    }
+  }
+  s->prepare();
+  snap_ = std::move(s);
+  snapAt_ = now;
+  return snap_;
+}
+
+Index::~Index() { stop(), endAsker(); }
 
 void Index::setCacheFile(const std::string& file) {
   std::lock_guard<std::mutex> lk(mu_);
@@ -963,11 +1231,55 @@ void Index::setPace(const Pace& p) {
   pace_ = p;
 }
 
+void Index::setListening(const Listening& l) {
+  std::lock_guard<std::mutex> lk(mu_);
+  listen_ = l;
+}
+
+void Index::rebuild() {
+  stop();
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    entries_.clear();
+    for (const auto& [p, t] : tags_) {  // (as load() keeps a tagged file it has nothing else about)
+      FileMeta m;
+      m.path = p;
+      m.kind = kindOf(p);
+      m.tags = t;
+      entries_[p] = std::move(m);
+    }
+  }
+  ++gen_;
+  start();
+}
+
 namespace {
 int64_t steadyNs() {
   return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 }  // namespace
+
+Index::Status Index::status() const {
+  Status st;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& [p, m] : entries_) {
+      if (!listable(m.kind)) continue;
+      ++st.files;
+      if (m.kind != Kind::Audio) continue;
+      ++st.audio;
+      if (m.analysed && m.factsVersion >= sound::kFactsVersion) ++st.analysed;
+      else if (listen_.quiet.covers(p)) ++st.quiet;
+      else ++st.waiting;
+    }
+    st.off = !listen_.on;
+  }
+  st.onBattery = !st.off && onBattery_.load();
+  st.busy = busy_.load();
+  st.held = holdUntil_.load() > steadyNs();
+  st.capReached = capReached_.load();
+  return st;
+}
 
 void Index::holdFor(double seconds) {
   const int64_t until = steadyNs() + static_cast<int64_t>(seconds * 1e9);
@@ -1010,6 +1322,7 @@ void Index::start() {
     std::lock_guard<std::mutex> lk(mu_);
     roots = roots_;
     runPace_ = pace_;
+    runListen_ = listen_;
   }
   cancel_ = false;
   busy_ = true;
@@ -1042,7 +1355,7 @@ void Index::stopAtExit() {
   Index* none = nullptr;
   if (!target.compare_exchange_strong(none, this)) return;
   std::atexit([] {
-    if (Index* ix = target.load()) ix->stop();
+    if (Index* ix = target.load()) ix->stop(), ix->endAsker();
   });
 }
 
@@ -1116,10 +1429,38 @@ FileMeta Index::describe(const std::string& path, bool analyse) {
         if (m.bpm <= 0 && !oneShot && an.bpm > 0)  // (one-shots have too few onsets to give one)
           m.bpm = an.bpm, m.bpmHeard = true;
         if (m.key < 0 && an.key >= 0) m.key = an.key, m.minor = an.minor, m.keyHeard = true;
+        applyFacts(m, s->left, rv, s->sampleRate);  // K-478: the facts from the same decode
       }
     }
   }
   return m;
+}
+
+void Index::applyFacts(FileMeta& m, const std::vector<float>& left, const std::vector<float>& right, double rate) {
+  sound::FactsInput in;
+  in.left = left.data();
+  in.right = right.size() == left.size() && right.data() != left.data() ? right.data() : nullptr;
+  in.frames = left.size();
+  in.rate = rate;
+  in.k218.kind = m.sound;
+  in.bpm = m.bpm;
+  const std::vector<std::string> named = autoTags(m.path);
+  in.nameSaysLoop = std::find(named.begin(), named.end(), "loop") != named.end();
+  in.fileSaysOneShot = !m.fileTags.empty() && m.bpm <= 0;
+  const sound::Facts f = sound::describe(in);
+  m.type = f.kind, m.typeConf = f.kindConf, m.shot = f.shot, m.root = f.root, m.pcMask = f.pcMask;
+  m.beat0 = f.beat0, m.tone = f.tone, m.lufs = f.lufs, m.peakDb = f.peakDb, m.attackMs = f.attackMs, m.decayMs = f.decayMs;
+  m.hasLike = f.hasLike, m.like = f.like;
+  // The audio unsure, the name clear: one kind word in the name or its folders decides.
+  if (!m.type.empty() && m.typeConf < kNameWinsUnder) {
+    const auto& known = sound::knownKinds();
+    std::string only;
+    int count = 0;
+    for (const std::string& t : named)
+      if (std::find(known.begin(), known.end(), t) != known.end()) only = t, ++count;
+    if (count == 1) m.type = only, m.typeConf = static_cast<float>(kNameWinsUnder);
+  }
+  m.factsVersion = sound::kFactsVersion;
 }
 
 bool Index::analyseNow(const std::string& path, FileMeta* out) {
@@ -1129,6 +1470,46 @@ bool Index::analyseNow(const std::string& path, FileMeta* out) {
   put(m);
   if (out) *out = m;
   return true;
+}
+
+void Index::analyseSoon(const std::string& path) {
+  std::lock_guard<std::mutex> lk(askMu_);
+  if (path.empty() || path == askNow_) {
+    askNext_.clear();
+    return;
+  }
+  if (asking_) {
+    askNext_ = path;
+    return;
+  }
+  if (asker_.joinable()) gl::threads::safeJoin(asker_);  // (it has ended: this does not wait)
+  asking_ = true;
+  askNow_ = path;
+  asker_ = std::thread([this, now = path]() mutable {
+    gl::threads::setName("gl-index-ask");
+    while (!now.empty()) {
+      analyseNow(now);
+      std::lock_guard<std::mutex> l(askMu_);
+      askNow_.swap(askNext_);
+      askNext_.clear();
+      now = askNow_;
+      asking_ = !now.empty();
+      ++gen_;  // (a list that asked during the last file reads again)
+    }
+  });
+}
+
+bool Index::analysing(const std::string& path) const {
+  std::lock_guard<std::mutex> lk(askMu_);
+  return !path.empty() && (path == askNow_ || path == askNext_);
+}
+
+void Index::endAsker() {
+  {
+    std::lock_guard<std::mutex> lk(askMu_);
+    askNext_.clear();
+  }
+  if (asker_.joinable()) gl::threads::safeJoin(asker_);
 }
 
 void Index::put(const FileMeta& m) {
@@ -1157,8 +1538,165 @@ size_t Index::size() const {
   return entries_.size();
 }
 
+namespace {
+// Ranking works on squared distances. A different type adds more than any two vectors can differ by
+// (24 dimensions of at most 254 steps), so other types come after; a different one-shot / loop adds a
+// little.
+constexpr float kOtherTypePenalty = 1000.0f;
+constexpr float kOtherShotPenalty = 0.25f;
+bool percussiveType(const std::string& t) { return sound::isPercussive(t) || t == "clap" || t == "tom" || t == "riser"; }
+float likeScore(const std::string& tt, sound::Shot ts, const sound::LikeVector& tl, const std::string& ct, sound::Shot cs,
+                const sound::LikeVector& cl, bool anyType) {
+  float d = sound::likeDistanceSq(tl, cl, sound::likeWeights(percussiveType(tt)));
+  if (!anyType && ct != tt) d += kOtherTypePenalty;
+  if (ts != sound::Shot::Unknown && cs != sound::Shot::Unknown && ts != cs) d += kOtherShotPenalty;
+  return d;
+}
+}  // namespace
+
+fit::Sound fitSound(const FileMeta& m) {
+  fit::Sound s;
+  const std::string& t = m.type.empty() ? m.sound : m.type;
+  s.loop = m.shot == sound::Shot::Loop || (m.shot == sound::Shot::Unknown && m.bpm > 0);
+  s.bpm = m.bpm;
+  s.bpmHeard = m.bpmHeard;
+  s.keyHeard = m.keyHeard;
+  if (percussiveType(t)) return s;  // drums have no key (a stray note in a click is not one)
+  if (m.pcMask != 0) s.pcMask = static_cast<uint16_t>(m.pcMask & 0x0FFF);
+  else if (m.root >= 0) s.pcMask = static_cast<uint16_t>(1u << (m.root % 12));
+  else if (m.key >= 0) s.pcMask = sound::scaleMask(m.key, m.minor);
+  return s;
+}
+
+void Index::LibrarySnapshot::prepare() {
+  likes.resize(files.size());
+  typeIds.resize(files.size());
+  shots.resize(files.size());
+  hasLike.resize(files.size());
+  std::map<std::string, uint16_t> ids;
+  for (size_t i = 0; i < files.size(); ++i) {
+    likes[i] = files[i].like;
+    typeIds[i] = ids.emplace(files[i].type, static_cast<uint16_t>(ids.size())).first->second;
+    shots[i] = static_cast<uint8_t>(files[i].shot);
+    hasLike[i] = files[i].hasLike;
+  }
+}
+
+std::string packOf(const std::string& path) {
+  const fs::path p(path);
+  return p.parent_path().parent_path().string();
+}
+
+std::vector<size_t> similar(const Index::LibrarySnapshot& snap, const std::string& pathIn, const LikeOptions& opt) {
+  std::vector<size_t> out;
+  const std::string path = keyOf(pathIn);
+  auto it = std::lower_bound(snap.files.begin(), snap.files.end(), path, [](const Index::SnapshotEntry& e, const std::string& p) { return e.path < p; });
+  if (it == snap.files.end() || it->path != path || !it->hasLike) return out;
+  const Index::SnapshotEntry& t = *it;
+  const std::string pack = opt.samePack ? packOf(t.path) : std::string();
+  const auto& w = sound::likeWeights(percussiveType(t.type));
+  const size_t self = static_cast<size_t>(it - snap.files.begin());
+  const bool flat = snap.likes.size() == snap.files.size();  // prepared (snapshot() always is)
+  const uint16_t tid = flat ? snap.typeIds[self] : 0;
+  const uint8_t tshot = static_cast<uint8_t>(t.shot);
+  // The nearest so far, the farthest of them on top.
+  std::vector<std::pair<float, size_t>> best;
+  if (opt.limit == 0) return out;
+  best.reserve(std::min(opt.limit, snap.files.size()));
+  for (size_t i = 0; i < snap.files.size(); ++i) {
+    if (i == self) continue;
+    bool has, sameType;
+    uint8_t cshot;
+    const sound::LikeVector* cl;
+    if (flat) {
+      has = snap.hasLike[i], sameType = snap.typeIds[i] == tid, cshot = snap.shots[i], cl = &snap.likes[i];
+    } else {
+      const Index::SnapshotEntry& c = snap.files[i];
+      has = c.hasLike, sameType = c.type == t.type, cshot = static_cast<uint8_t>(c.shot), cl = &c.like;
+    }
+    if (!has) continue;
+    if (opt.samePack && packOf(snap.files[i].path) != pack) continue;
+    // Farther than the farthest kept: out as soon as that shows, for most sounds before their vector is read.
+    const float enough = best.size() == opt.limit ? best.front().first : std::numeric_limits<float>::infinity();
+    const bool otherType = !opt.anyType && !sameType;
+    if (otherType && kOtherTypePenalty > enough) continue;
+    float d = sound::likeDistanceSq(t.like, *cl, w, enough);
+    if (otherType) d += kOtherTypePenalty;
+    if (tshot != 0 && cshot != 0 && tshot != cshot) d += kOtherShotPenalty;
+    const std::pair<float, size_t> x{d, i};
+    if (best.size() < opt.limit) {
+      best.push_back(x);
+      std::push_heap(best.begin(), best.end());
+    } else if (x < best.front()) {
+      std::pop_heap(best.begin(), best.end());
+      best.back() = x;
+      std::push_heap(best.begin(), best.end());
+    }
+  }
+  std::sort_heap(best.begin(), best.end());
+  for (const auto& x : best) out.push_back(x.second);
+  return out;
+}
+
+std::string Index::likeTarget(const std::string& like) const {
+  const std::string path = keyOf(like);
+  if (like.empty() || entries_.count(path)) return path;
+  const std::string want = lower(like);
+  const FileMeta* named = nullptr;
+  for (const auto& [p, m] : entries_) {
+    if (m.kind != Kind::Audio) continue;
+    const auto parts = tailParts(p, 1);
+    const std::string name = parts.empty() ? std::string() : lower(parts[0]);
+    if (name != want && (name.size() <= want.size() || name[want.size()] != '.' || name.compare(0, want.size(), want) != 0)) continue;
+    if (!named || (m.hasLike && !named->hasLike)) named = &m;
+  }
+  return named ? named->path : path;
+}
+
 std::vector<FileMeta> Index::search(const Query& q, size_t limit) const {
   std::vector<FileMeta> out;
+  if (!q.like.empty()) {  // K-478: more like this, nearest first
+    std::vector<std::pair<float, const FileMeta*>> scored;  // (the few that are listed are copied, not all)
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      const std::string target = likeTarget(q.like);
+      auto t = entries_.find(target);
+      if (t == entries_.end() || !t->second.hasLike) return out;
+      const FileMeta& tm = t->second;
+      const std::string tt = tm.type.empty() ? tm.sound : tm.type;
+      const std::string pack = q.likeSamePack ? packOf(target) : std::string();
+      Query rest = q;
+      rest.like.clear();
+      for (const auto& [p, m] : entries_) {
+        if (p == target || !m.hasLike || !listable(m.kind) || !matches(m, rest)) continue;
+        if (q.fitsMin >= 0 && fit::fit(fitSound(m), song_, false).score + 1e-6f < q.fitsMin) continue;
+        if (q.likeSamePack && packOf(p) != pack) continue;
+        if (q.likeOwnType && !tt.empty() && (m.type.empty() ? m.sound : m.type) != tt) continue;
+        scored.push_back({likeScore(tt, tm.shot, tm.like, m.type.empty() ? m.sound : m.type, m.shot, m.like, q.likeAnyType), &m});
+      }
+      const size_t n = std::min(limit, scored.size());
+      std::partial_sort(scored.begin(), scored.begin() + static_cast<long>(n), scored.end(),
+                        [](const auto& a, const auto& b) { return a.first != b.first ? a.first < b.first : a.second->path < b.second->path; });
+      for (size_t i = 0; i < n; ++i) out.push_back(*scored[i].second);
+    }
+    return out;
+  }
+  if (q.fitsMin >= 0) {  // K-478 L3: fits the song, best first
+    std::vector<std::pair<float, FileMeta>> scored;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      for (const auto& [p, m] : entries_) {
+        if (!listable(m.kind) || !matches(m, q)) continue;
+        const float sc = fit::fit(fitSound(m), song_, false).score;
+        if (sc + 1e-6f >= q.fitsMin) scored.push_back({sc, m});
+      }
+    }
+    const size_t n = std::min(limit, scored.size());
+    std::partial_sort(scored.begin(), scored.begin() + static_cast<long>(n), scored.end(),
+                      [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second.path < b.second.path; });
+    for (size_t i = 0; i < n; ++i) out.push_back(std::move(scored[i].second));
+    return out;
+  }
   {
     std::lock_guard<std::mutex> lk(mu_);
     for (const auto& [p, m] : entries_) {
@@ -1178,6 +1716,20 @@ std::vector<FileMeta> Index::search(const Query& q, size_t limit) const {
   });
   if (out.size() > limit) out.resize(limit);
   return out;
+}
+
+void Index::setSongContext(const fit::SongContext& c) {
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (song_ == c) return;
+    song_ = c;
+  }
+  ++gen_;  // the fits: results change
+}
+
+fit::SongContext Index::songContext() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return song_;
 }
 
 void Index::setTags(const std::string& pathIn, std::vector<std::string> tags) {
@@ -1287,6 +1839,20 @@ std::vector<std::pair<std::string, int>> Index::tagCounts(size_t limit) const {
   return out;
 }
 
+std::vector<std::pair<std::string, int>> Index::typeCounts() const {
+  std::map<std::string, int> n;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& [p, m] : entries_) {
+      const std::string& t = !m.type.empty() ? m.type : m.sound;
+      if (!t.empty()) ++n[t];
+    }
+  }
+  std::vector<std::pair<std::string, int>> out(n.begin(), n.end());
+  std::stable_sort(out.begin(), out.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
+  return out;
+}
+
 std::vector<std::string> Index::allTags() const {
   std::set<std::string> s;
   {
@@ -1298,7 +1864,7 @@ std::vector<std::string> Index::allTags() const {
 
 bool Index::save() const {
   Json root = Json::makeObject();
-  std::string file;
+  std::string file, like;
   {
     std::lock_guard<std::mutex> lk(mu_);
     file = cacheFile_;
@@ -1325,6 +1891,20 @@ bool Index::save() const {
       if (m.slices > 0) e.object["sl"] = Json::makeNumber(m.slices);
       if (!m.sound.empty()) e.object["snd"] = Json::makeString(m.sound);
       if (m.bpmHeard || m.keyHeard) e.object["heard"] = Json::makeNumber((m.bpmHeard ? 1 : 0) + (m.keyHeard ? 2 : 0));
+      if (m.factsVersion > 0) {  // K-478 (short keys: the cache holds tens of thousands of entries)
+        auto r2 = [](double v) { return std::round(v * 100) / 100; };
+        e.object["fv"] = Json::makeNumber(m.factsVersion);
+        if (!m.type.empty()) e.object["ty"] = Json::makeString(m.type), e.object["tc"] = Json::makeNumber(r2(m.typeConf));
+        if (m.shot != sound::Shot::Unknown) e.object["sh"] = Json::makeNumber(static_cast<int>(m.shot));
+        if (m.root >= 0) e.object["rt"] = Json::makeNumber(m.root);
+        if (m.pcMask) e.object["pm"] = Json::makeNumber(m.pcMask);
+        if (m.beat0 >= 0) e.object["b0"] = Json::makeNumber(std::round(m.beat0 * 1000) / 1000);
+        if (m.tone >= 0) e.object["tn"] = Json::makeNumber(r2(m.tone));
+        if (m.lufs > -144) e.object["lu"] = Json::makeNumber(std::round(m.lufs * 10) / 10);
+        if (m.peakDb > -144) e.object["pk"] = Json::makeNumber(std::round(m.peakDb * 10) / 10);
+        if (m.attackMs >= 0) e.object["at"] = Json::makeNumber(std::round(m.attackMs));
+        if (m.decayMs >= 0) e.object["dc"] = Json::makeNumber(std::round(m.decayMs));
+      }
       files.object[p] = std::move(e);
     }
     root.object["files"] = std::move(files);
@@ -1335,9 +1915,12 @@ bool Index::save() const {
       tags.object[p] = std::move(a);
     }
     root.object["tags"] = std::move(tags);
+    like = likenessBytes();
   }
+  // The disk is written outside the lock: the browser's lookups never wait on it.
   std::error_code ec;
   fs::create_directories(fs::path(file).parent_path(), ec);
+  writeFileAtomic(likenessPathOf(file), like);
   return writeFileAtomic(file, jsonStringify(root, 0));
 }
 
@@ -1353,6 +1936,9 @@ bool Index::load() {
   ss << in.rdbuf();
   Json j;
   if (!jsonParse(ss.str(), j) || j.text("format") != "gridline-browser-index") return false;
+  std::string like;
+  if (std::ifstream lf(likenessPathOf(file), std::ios::binary); lf)
+    like.assign(std::istreambuf_iterator<char>(lf), std::istreambuf_iterator<char>());
   std::lock_guard<std::mutex> lk(mu_);
   if (const Json* t = j.find("tags"); t && t->is(Json::Type::Object))
     for (const auto& [p, a] : t->object) {
@@ -1361,7 +1947,8 @@ bool Index::load() {
         if (x.is(Json::Type::String)) v.push_back(x.str);
       if (!v.empty()) tags_[p] = v;
     }
-  if (const Json* f = j.find("files"); f && f->is(Json::Type::Object) && j.num("version") >= kCacheVersion)  // older analyses are redone
+  // Older analyses are redone; a version 4 cache keeps its entries (their facts come in stage B).
+  if (const Json* f = j.find("files"); f && f->is(Json::Type::Object) && j.num("version") >= kOldestKeptVersion)
     for (const auto& [p, e] : f->object) {
       FileMeta m;
       m.path = p;
@@ -1383,6 +1970,21 @@ bool Index::load() {
       m.sound = e.text("snd");
       const int heard = jsonInt<int>(e.num("heard"));
       m.bpmHeard = heard & 1, m.keyHeard = (heard & 2) != 0;
+      m.factsVersion = jsonInt<int>(e.num("fv"));
+      if (m.factsVersion > 0) {
+        m.type = e.text("ty");
+        m.typeConf = static_cast<float>(e.num("tc"));
+        const int sh = jsonInt<int>(e.num("sh"));
+        m.shot = sh >= 0 && sh <= 3 ? static_cast<sound::Shot>(sh) : sound::Shot::Unknown;
+        m.root = jsonInt<int>(e.num("rt", -1));
+        m.pcMask = static_cast<uint16_t>(jsonInt<int>(e.num("pm")) & 0xfff);
+        m.beat0 = static_cast<float>(e.num("b0", -1));
+        m.tone = static_cast<float>(e.num("tn", -1));
+        m.lufs = static_cast<float>(e.num("lu", -144));
+        m.peakDb = static_cast<float>(e.num("pk", -144));
+        m.attackMs = static_cast<float>(e.num("at", -1));
+        m.decayMs = static_cast<float>(e.num("dc", -1));
+      }
       if (auto t = tags_.find(p); t != tags_.end()) m.tags = t->second;
       entries_[p] = std::move(m);
     }
@@ -1394,12 +1996,12 @@ bool Index::load() {
       m.tags = t;
       entries_[p] = std::move(m);
     }
+  applyLikeness(like);
   ++gen_;
   return true;
 }
 
 void Index::run(std::vector<std::pair<std::string, bool>> roots) {
-  constexpr size_t kMaxFiles = 80000;
   struct Todo {
     std::string path;
     bool analyse;
@@ -1416,6 +2018,19 @@ void Index::run(std::vector<std::pair<std::string, bool>> roots) {
   if (cancel_) platform::normalThisThread();
   const double walkGap = runPace_.walkPerSec > 0 ? 64.0 / runPace_.walkPerSec : 0.0;
   const double fileGap = runPace_.filesPerSec > 0 ? 1.0 / runPace_.filesPerSec : 0.0;
+  // K-478 B5/B6: asked before each sound; false ends the listening of this pass.
+  const auto quiet = [&](const std::string& p) { return !runListen_.on || (!runListen_.quiet.empty() && runListen_.quiet.covers(p)); };
+  auto askAt = std::chrono::steady_clock::time_point{};
+  const auto listening = [&] {
+    if (cancel_ || !runListen_.on) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (runListen_.mayUsePower && now >= askAt) {
+      askAt = now + std::chrono::seconds(5);
+      onBattery_ = !runListen_.mayUsePower();
+    }
+    return !onBattery_.load();
+  };
+  onBattery_ = false;
   auto lap = std::chrono::steady_clock::now();
   size_t walked = 0;
   rest(lap, 0);  // (a hold already asked for: nothing starts while the song plays)
@@ -1462,7 +2077,7 @@ void Index::run(std::vector<std::pair<std::string, bool>> roots) {
       if (fresh) m = old;
       batch.push_back(m);
       changed = true;
-      if (analyse && k == Kind::Audio) todo.push_back({p, true});
+      if (analyse && k == Kind::Audio && !quiet(p)) todo.push_back({p, true});
       if (batch.size() >= 256) {
         std::lock_guard<std::mutex> lk(mu_);
         for (auto& b : batch) {
@@ -1499,6 +2114,7 @@ void Index::run(std::vector<std::pair<std::string, bool>> roots) {
     ++gen_;
   }
   if (changed && !cancel_) save();  // what the walk found survives a pass cut short
+  if (!cancel_) capReached_ = seen.size() >= kMaxFiles;  // K-478 L5: library_status says so
   // 2. Analyse new / changed audio.
   pending_ = todo.size();
   size_t sinceSave = 0;
@@ -1508,7 +2124,7 @@ void Index::run(std::vector<std::pair<std::string, bool>> roots) {
   // check the flag between blocks): the entry is then not stored.
   DecodeCancelScope cancellable(&cancel_);
   for (const auto& t : todo) {
-    if (cancel_) break;
+    if (!listening()) break;
     const auto t0 = std::chrono::steady_clock::now();
     FileMeta m = describe(t.path, true);
     if (cancel_) break;
@@ -1526,7 +2142,65 @@ void Index::run(std::vector<std::pair<std::string, bool>> roots) {
     }
     if (!rest(t0, fileGap)) break;
   }
-  if (changed || !todo.empty()) save();
+  // 3. K-478 stage B: the facts of files analysed before them (a version 4 cache) or whose likeness
+  // vector was lost (a damaged likeness file). Newest folders first: what the user added last is what
+  // they are most likely to look for. Only the facts fields change; tempo, key and tags stay.
+  std::vector<std::string> later;
+  if (!cancel_) {
+    std::vector<std::pair<std::string, int64_t>> cand;
+    std::map<std::string, int64_t> folderNewest;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      for (const auto& [p, m] : entries_) {
+        if (m.kind != Kind::Audio || !m.analysed || m.seconds <= 0 || !seen.count(p) || quiet(p)) continue;
+        if (m.factsVersion >= sound::kFactsVersion && m.hasLike) continue;
+        const std::string dir = fs::path(p).parent_path().string();
+        cand.push_back({p, 0});
+        int64_t& n = folderNewest[dir];
+        n = std::max(n, m.mtime);
+      }
+    }
+    for (auto& [p, t] : cand) t = folderNewest[fs::path(p).parent_path().string()];
+    std::stable_sort(cand.begin(), cand.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
+    for (auto& c : cand) later.push_back(std::move(c.first));
+  }
+  factsPending_ = later.size();
+  bool factsChanged = false;
+  for (const std::string& p : later) {
+    if (!listening()) break;
+    const auto t0 = std::chrono::steady_clock::now();
+    FileMeta cur;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = entries_.find(p);
+      if (it == entries_.end()) {
+        --factsPending_;
+        continue;
+      }
+      cur = it->second;
+    }
+    FileMeta upd = cur;
+    SamplePtr s = cur.size > 0 && cur.size < (96u << 20) ? loadSample(p) : nullptr;
+    if (cancel_) break;
+    if (s) applyFacts(upd, s->left, s->right.vec(), s->sampleRate);
+    else upd.factsVersion = sound::kFactsVersion;  // not decodable: not tried again until it changes
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      auto it = entries_.find(p);
+      if (it != entries_.end() && it->second.size == cur.size && it->second.mtime == cur.mtime) copyFacts(upd, it->second);
+    }
+    factsChanged = true;
+    ++gen_;
+    --factsPending_;
+    if (++sinceSave >= 300 || std::chrono::steady_clock::now() - lastSave > std::chrono::seconds(30)) {
+      save();
+      sinceSave = 0;
+      lastSave = std::chrono::steady_clock::now();
+    }
+    if (!rest(t0, fileGap)) break;
+  }
+  if (changed || !todo.empty() || factsChanged) save();
+  pending_ = done_.load();  // (what this pass leaves is the next one's: no progress stands still)
   busy_ = false;
 }
 

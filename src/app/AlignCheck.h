@@ -53,11 +53,23 @@ struct Ctl {
 struct Text {
   Box r;              // layout box: pen start .. end, line top .. line top + size
   Box ink;            // union of the glyph quads
+  Box shown;          // the part of `ink` its clip rectangle lets through (hasShown; the overlap rule compares it)
+  bool hasShown = false;  // set by the app's readers: a scene built by hand has no clip, its ink is all shown
   float baseline = 0;
   float size = 0;
   bool clipped = false;  // a glyph cut by the clip rectangle (or dropped by it)
+  bool sideCut = false;  // K-539: cut at its left or right (letters missing), not only trimmed at the top / bottom
+  float vCut = 0;        // K-539: the most a glyph quad runs past the clip's top or bottom (px; quads carry padding)
+  uint32_t rgb = 0;      // K-536: the run's colour, 0xRRGGBB (its first glyph's)
+  uint8_t face = 0;      // K-536: look::Face: 0 Inter, 1 Inter bold, 2 mono
   float alpha = 1.0f;    // K-112B (R11-05): the run's opacity (its first glyph's)
   std::string str;
+  // Where the run was read (app audits only): its draw list and the index of its last vertex, so a
+  // fill drawn over it later can be found (alignaudit's "covered" rule).
+  const void* list = nullptr;
+  int vEnd = -1;
+  int vBeg = -1;  // (its first vertex: the letters' own pixels, LineInk.h)
+  float zox = 0, zoy = 0, zs = 1;  // the zoom transform the run was mapped with (draw list -> screen)
 };
 struct Frame {
   Box r;
@@ -344,10 +356,20 @@ inline std::vector<Finding> check(const Scene& sc, const Options& o = {}) {
       for (int i : g) {
         const Text& x = sc.texts[static_cast<size_t>(i)];
         const float d = x.baseline - med;
-        if (std::fabs(d) >= tol)
+        if (std::fabs(d) >= tol) {
           add("baseline", quote(x.str) + " baseline " + (d > 0 ? "below" : "above") + " its row by " + physical(d) + " (" + std::to_string(g.size()) +
                               " texts)",
               d, x.r, Box{});
+          if (std::getenv("GRIDLINE_ALIGN_ROWS")) {  // dev aid: the whole row of a baseline finding (stderr)
+            std::fprintf(stderr, "alignrow %s:", quote(x.str).c_str());
+            for (int k : g) {
+              const Text& m = sc.texts[static_cast<size_t>(k)];
+              std::fprintf(stderr, " [%s %.1f @%.1f x%.0f]", quote(m.str).c_str(), static_cast<double>(m.size), static_cast<double>(m.baseline),
+                           static_cast<double>(m.r.x0));
+            }
+            std::fprintf(stderr, "\n");
+          }
+        }
       }
     }
   }
@@ -370,6 +392,12 @@ inline std::vector<Finding> check(const Scene& sc, const Options& o = {}) {
         const Box& B = sc.texts[b].ink;
         const float ow = overlapLen(A.x0, A.x1, B.x0, B.x1), oh = overlapLen(A.y0, A.y1, B.y0, B.y1);
         if (ow < 0.5f || oh < 0.5f) continue;
+        // K-321o: nothing outside its clip rectangle is drawn: a line scrolled out under a heading does not meet it when
+        // none of it shows, or what shows of the two is at least 1 px apart.
+        const Box& sa = sc.texts[a].hasShown ? sc.texts[a].shown : A;
+        const Box& sb = sc.texts[b].hasShown ? sc.texts[b].shown : B;
+        if (sa.w() <= 0 || sa.h() <= 0 || sb.w() <= 0 || sb.h() <= 0) continue;
+        if (std::max(-overlapLen(sa.x0, sa.x1, sb.x0, sb.x1), -overlapLen(sa.y0, sa.y1, sb.y0, sb.y1)) >= 1.0f) continue;
         // K-164: the same words drawn again within a pixel are one label in a heavier weight (or,
         // exactly a pixel lower, its drop shadow: Smooth's region names, cp48)
         if (sc.texts[a].str == sc.texts[b].str && std::fabs(A.x0 - B.x0) < 1.0f && std::fabs(A.y0 - B.y0) <= 1.0f &&

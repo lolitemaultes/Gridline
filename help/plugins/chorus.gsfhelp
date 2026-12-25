@@ -1,0 +1,177 @@
+--- topic
+id: plugin[gl.chorus]
+kind: window
+title: Chorus
+summary: A chorus of up to three swept voices that thickens the sound.
+keywords: [chorus, modulation, stereo, thicken]
+tags: [plugins, effects]
+status: draft
+---
+Each voice has its own sweep rate and wave; depth, delay and stereo set the spread. Cross type choruses only the highs or only the lows, and feedback pushes it towards flanging. There are two engines: Reference (three voices) and Morph.
+
+--- topic
+id: plugin[gl.chorus]/params/lfo{n}Rate
+kind: pluginParam
+param: 0
+title: LFO {n} rate
+summary: How fast voice {n}'s sweep moves, up to 8 Hz; 0 stops it.
+keywords: [lfo, rate, speed, chorus]
+tags: [plugins, effects]
+status: draft
+---
+In the Morph engine, voices 2 and 3 play only when Voices is set that high.
+
+--- topic
+id: plugin[gl.chorus]/params/depth
+kind: pluginParam
+param: 1
+title: Depth
+summary: How far the delay sweeps, up to half the delay either way.
+keywords: [depth, sweep, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Morph engine only.
+
+--- topic
+id: plugin[gl.chorus]/params/delay
+kind: pluginParam
+param: 2
+title: Delay
+summary: The delay the chorus sweeps around, from 0.05 to 30 ms.
+keywords: [delay, time, chorus]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference engine the sweep rises from here by Sweep depth; in Morph it moves around it.
+
+--- topic
+id: plugin[gl.chorus]/params/mix
+kind: pluginParam
+param: 3
+title: Mix
+summary: Blends the dry signal with the chorus.
+keywords: [mix, dry, wet, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Morph engine only.
+
+--- topic
+id: plugin[gl.chorus]/params/voices
+kind: pluginParam
+param: 4
+title: Voices
+summary: How many chorus voices play, 1 to 3.
+keywords: [voices, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Morph engine only; the Reference engine always uses three.
+
+--- topic
+id: plugin[gl.chorus]/params/stereo
+kind: pluginParam
+param: 7
+title: Stereo
+summary: How far apart the left and right sweeps are, from 0° to 180°.
+keywords: [stereo, phase, width, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Drag the stereo display sideways.
+
+--- topic
+id: plugin[gl.chorus]/params/lfoShape
+kind: pluginParam
+param: 8
+title: LFO shape
+summary: Morphs the sweep from a sine to a triangle.
+keywords: [lfo, shape, sine, triangle, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Morph engine only.
+
+--- topic
+id: plugin[gl.chorus]/params/crossType
+kind: pluginParam
+param: 9
+title: Cross type
+summary: Choruses only the highs or only the lows, or the whole signal (Off).
+keywords: [crossover, highs, lows, chorus]
+tags: [plugins, effects]
+status: draft
+---
+The other band is not chorused, so a bass can keep a solid low end. The full dry signal is still mixed in.
+
+--- topic
+id: plugin[gl.chorus]/params/crossCutoff
+kind: pluginParam
+param: 10
+title: Cross cutoff
+summary: Where the signal is split for Cross type.
+keywords: [crossover, cutoff, frequency, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Drag the spectrum display sideways. The Reference engine stops at about a quarter of the sample rate.
+
+--- topic
+id: plugin[gl.chorus]/params/wetOnly
+kind: pluginParam
+param: 11
+title: Wet only
+summary: Leaves the dry signal out, so only the chorus is heard.
+keywords: [wet, dry, chorus]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chorus]/params/feedback
+kind: pluginParam
+param: 12
+title: Feedback
+summary: Feeds the chorus back into itself, for a more metallic, flanging sound.
+keywords: [feedback, flange, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Negative values feed it back inverted. Morph engine only.
+
+--- topic
+id: plugin[gl.chorus]/params/lfo{n}Wave
+kind: pluginParam
+param: 13
+title: LFO {n} wave
+summary: The shape of voice {n}'s sweep: sine, sine cubed, multi-sine or multi-sine cubed.
+keywords: [lfo, wave, shape, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.chorus]/params/sweepDepth
+kind: pluginParam
+param: 16
+title: Sweep depth
+summary: How far the delay sweeps up from Delay, up to 5 ms.
+keywords: [sweep, depth, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.chorus]/params/referenceEngine
+kind: pluginParam
+param: 17
+title: Reference engine
+summary: Chooses the engine: Reference (three voices) or Morph.
+keywords: [engine, reference, morph, chorus]
+tags: [plugins, effects]
+status: draft
+---
+Reference has three voices, each with its own rate and wave. Morph has 1 to 3 voices, a mix, feedback and a sine-to-triangle sweep. Choruses saved before the choice existed load on Morph.

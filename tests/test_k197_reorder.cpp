@@ -551,7 +551,7 @@ void testFlpExport() {
     if (m.name == "B") B = &m;
   bool target = false;
   if (B)
-    for (int k = 0; k < kEffectSlots && !target; ++k) {
+    for (int k = 0; k < kDefaultEffectSlots && !target; ++k) {
       if (B->slots[static_cast<size_t>(k)].plugin.type != "gl.send") continue;
       const MixerTrack* dt = back.mixerTrack(pluginDest(back, B->id, k, 0));
       target = dt && dt->name == "C";

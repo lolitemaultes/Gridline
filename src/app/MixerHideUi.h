@@ -28,12 +28,6 @@ std::string hiddenLabel(const Song& s);
 void hiddenMenu(App& a);
 // Text reading upwards from `o` (a slim strip's name), at most `maxLen` long (ellipsised).
 void upwardText(ImDrawList* dl, ImFont* f, float fs, ImVec2 o, ImU32 col, const std::string& text, float maxLen);
-// Dev: the columns a mixer view other than Studio's drew this frame (mixer index, x range), printed
-// by "mixhide state" as "  cols i:width ...".
-void beginColumns();
-// Dev: "mixhide smoothview N" asks Smooth's mixer for view N (0 single, 1 tracks, 2 all); -1 when not asked.
-int devSmoothView();
-void noteColumn(size_t index, float x0, float x1);
 // Dev input "mixhide ...": hide|show|narrow|wide <index...>, group <name> <index...>, fold|unfold <name>,
 // showall, state (prints "mixhide frame N: hidden C undo U" and one line per track).
 void devCommand(App& a, const std::vector<std::string>& args, int frame);

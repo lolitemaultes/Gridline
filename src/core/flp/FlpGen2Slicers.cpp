@@ -31,6 +31,7 @@
 #include "../PluginParams.h"
 #include "FlpGen2.h"
 #include "../Platform.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen2 {
 
@@ -349,7 +350,7 @@ void classicFromModel(const sx::Model& md, PluginMapping& m, uint64_t frames) {
       set(m, slModEnv(e, kind, SlEnvD), std::clamp(f.d, 0.002, 10.0));
       set(m, slModEnv(e, kind, SlEnvS), f.s);
       set(m, slModEnv(e, kind, SlEnvR), std::clamp(f.r, 0.002, 10.0));
-      set(m, slModEnv(e, kind, SlEnvAmt), std::clamp(amount, lo, hi));
+      set(m, slModEnv(e, kind, SlEnvAmt), gl::clampSafe(amount, lo, hi));
     };
     const EnvFit pan = fitEnvelope(gr.arts[sx::TPan].env, 0.5);
     modEnv(SlEnvPan, pan, 2.0 * gr.arts[sx::TPan].floats[1] * pan.peak, -1, 1);

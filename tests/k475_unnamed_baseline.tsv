@@ -1,0 +1,15 @@
+# K-475 A6: unnamed controls in the accessibility tree (--a11y-dump of the test song, 1440x900, 100%), per layout
+# and theme. An exact ratchet: k475_tree_app fails when the count differs either way. A change that adds an unnamed
+# control fails until it is named (core/A11y.h, app/A11yTree.h); one that names more lowers the number here.
+# layout	theme	unnamed
+studio	dark	0
+studio	light	0
+tracker	dark	0
+tracker	light	0
+studio-piano	dark	0
+studio-channel	dark	0
+studio-synth	dark	0
+studio-settings	dark	0
+studio-export	dark	0
+studio-open	dark	0
+studio-plugins	dark	0

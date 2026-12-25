@@ -14,6 +14,7 @@
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "seltmann_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann::sui {
 
@@ -42,7 +43,7 @@ void range(const Ed& e, const Sample* s, double f0, double f1, float& mn, float&
   }
   if (!s) return;
   const int64_t n = static_cast<int64_t>(s->frames());
-  const int64_t a = std::clamp<int64_t>(static_cast<int64_t>(f0), 0, n), b = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(f1)), a, n);
+  const int64_t a = gl::clampSafe<int64_t>(static_cast<int64_t>(f0), 0, n), b = gl::clampSafe<int64_t>(static_cast<int64_t>(std::ceil(f1)), a, n);
   bool first = true;
   double sq = 0;
   const bool st = !s->mono() && s->right.size() == s->left.size();
@@ -73,7 +74,7 @@ bool hslider(App& a, const char* id, ImVec2 p0, float w, float& v, float mn, flo
   ImGui::InvisibleButton(id, ImVec2(tw, 22));
   const bool hv = ImGui::IsItemHovered(), ac = ImGui::IsItemActive();
   if (hv && hint) ui::Tooltip(i18n::tr(hint));
-  if (ac) v = std::clamp(mn + (mx - mn) * (ImGui::GetIO().MousePos.x - x0) / std::max(1.0f, tw), mn, mx);
+  if (ac) v = gl::clampSafe(mn + (mx - mn) * (ImGui::GetIO().MousePos.x - x0) / std::max(1.0f, tw), mn, mx);
   const float n = (v - mn) / std::max(1e-6f, mx - mn);
   const float cy = p0.y + 11;
   dl->AddRectFilled(ImVec2(x0, cy - 2), ImVec2(x0 + tw, cy + 2), P.surface900, 2);
@@ -92,7 +93,7 @@ bool hslider(App& a, const char* id, ImVec2 p0, float w, float& v, float mn, flo
 void drawStrip(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const LiveView& lv) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::insetField(dl, p0, p1, P.well, theme::kRadius);
+  skin::insetField(dl, p0, p1, P.well, theme::kRadiusBase);
   const ImVec2 g0(p0.x + 8, p0.y + 3), g1(p1.x - 8, p1.y - 3);
   const float w = g1.x - g0.x;
   SamplePtr smp = sampleOf(e);
@@ -167,7 +168,7 @@ void drawStrip(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const
   ImGui::InvisibleButton("##sov", ImVec2(w, g1.y - g0.y));
   const bool hv = ImGui::IsItemHovered();
   const ImVec2 mp = ImGui::GetIO().MousePos;
-  const double fm = std::clamp(static_cast<double>((mp.x - g0.x) / w) * N, 0.0, N);
+  const double fm = gl::clampSafe(static_cast<double>((mp.x - g0.x) / w) * N, 0.0, N);
   const float rx0 = X(e.m.regionStart), rx1 = X(e.m.regionEnd);
   if (hv && !ImGui::IsItemActive()) {
     if (std::fabs(mp.x - rx0) < 6 || std::fabs(mp.x - rx1) < 6) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
@@ -188,7 +189,7 @@ void drawStrip(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const
   }
   if (ImGui::IsItemActive() && e.dragRegion) {
     const int bpbBars = std::max(0, bars);
-    auto snapBar = [&](double f) { return std::clamp(barOfFrame(m, f), 0, std::max(0, bpbBars)); };
+    auto snapBar = [&](double f) { return gl::clampSafe(barOfFrame(m, f), 0, std::max(0, bpbBars)); };
     const int ba = barOfFrame(m, static_cast<double>(e.m.regionStart)), bb = barOfFrame(m, static_cast<double>(e.m.regionEnd));
     int na = ba, nb = bb;
     if (e.dragRegion == 1) na = std::min(snapBar(fm), bb - 1);
@@ -196,7 +197,7 @@ void drawStrip(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const
     else if (e.dragRegion == 3) {
       const int d = barOfFrame(m, fm) - barOfFrame(m, e.dragGrab);
       const int len = bb - ba;
-      na = std::clamp(ba + d, 0, std::max(0, bpbBars - len));
+      na = gl::clampSafe(ba + d, 0, std::max(0, bpbBars - len));
       nb = na + len;
     } else {
       const int g = snapBar(e.dragGrab), c = snapBar(fm);
@@ -346,7 +347,7 @@ void drawChopSettings(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, float W) 
 void drawWave(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const LiveView& lv) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::insetField(dl, p0, p1, P.well, theme::kRadiusLg);
+  skin::insetField(dl, p0, p1, P.well, theme::kRadiusLgBase);
   if (!e.hasModel) {
     textC(dl, a.fontRegular, theme::kFontCaption, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), P.textDim,
           i18n::tr("The chop appears here once the analysis is done"));
@@ -425,7 +426,7 @@ void drawWave(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const 
   ImGui::InvisibleButton("##sdetail", ImVec2(w, p1.y - p0.y - 4));
   const bool hv = ImGui::IsItemHovered();
   const ImVec2 mp = ImGui::GetIO().MousePos;
-  const double fm = std::clamp(F(mp.x), ra, rb);
+  const double fm = gl::clampSafe(F(mp.x), ra, rb);
   int under = 0;
   for (int q = 0; q < n; ++q)
     if (m.slices[static_cast<size_t>(q)].start <= fm) under = q;
@@ -665,7 +666,7 @@ void drawWave(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1, const 
       }
     }
     if (tw + 24 < rx - p0.x - 80) {
-      dl->AddRectFilled(ImVec2(rx - 12 - tw, p0.y + 2), ImVec2(rx - 4, p0.y + 2 + bh), theme::withAlpha(P.well, 0.92f), theme::kRadiusSm);
+      dl->AddRectFilled(ImVec2(rx - 12 - tw, p0.y + 2), ImVec2(rx - 4, p0.y + 2 + bh), theme::withAlpha(P.well, 0.92f), theme::kRadiusSmBase);
       textR(dl, a.fontMono, theme::kFontLabel, ImVec2(rx - 8, p0.y + 3), P.textDim, b);
     }
   }

@@ -45,6 +45,11 @@ int oneRowBarWidth() {
   return w + (kBarItemCount - 3) * kGap + 2 * kGap;
 }
 
+LoadLine loadLine(float x0, float x1, float load) {
+  x0 += kBarBoxRound, x1 = std::max(x0, x1 - kBarBoxRound);
+  return {x0, x0 + std::clamp(load, 0.0f, 1.0f) * (x1 - x0)};
+}
+
 BarLayout layoutBar(int width, bool route, bool dock) {
   width = std::max(width, kMinWindowW);
   BarLayout L;
@@ -204,6 +209,31 @@ Rect intersect(const Rect& a, const Rect& b) {
   const int x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y), x1 = std::min(a.right(), b.right()), y1 = std::min(a.bottom(), b.bottom());
   if (x1 <= x0 || y1 <= y0) return Rect{};
   return Rect{x0, y0, x1 - x0, y1 - y0};
+}
+
+std::vector<Rect> roundedHoles(const std::vector<Rect>& covers, const std::vector<float>& radii, const Rect& visible) {
+  std::vector<Rect> out;
+  const auto add = [&](const Rect& r) {
+    if (const Rect o = intersect(r, visible); !o.empty()) out.push_back(o);
+  };
+  for (size_t i = 0; i < covers.size(); ++i) {
+    const Rect& c = covers[i];
+    const float r = std::min(i < radii.size() ? radii[i] : 0.0f, 0.5f * static_cast<float>(std::min(c.w, c.h)));
+    const auto inset = [&](int row) {  // where the arc crosses the row's middle, to the nearest unit
+      const float up = r - static_cast<float>(row) - 0.5f;
+      return up <= 0 ? 0 : static_cast<int>(std::lround(r - std::sqrt(r * r - up * up)));
+    };
+    int row = 0;
+    for (int in = inset(0); in > 0; in = inset(row)) {
+      int n = 1;
+      while (inset(row + n) == in) ++n;
+      add(Rect{c.x + in, c.y + row, c.w - in * 2, n});
+      add(Rect{c.x + in, c.bottom() - row - n, c.w - in * 2, n});
+      row += n;
+    }
+    add(Rect{c.x, c.y + row, c.w, c.h - row * 2});
+  }
+  return out;
 }
 
 DockedShow dockedShow(const Rect& full, const Rect& clip, const std::vector<Rect>& covers, bool holesCut) {

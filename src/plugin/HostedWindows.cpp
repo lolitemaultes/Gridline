@@ -9,6 +9,7 @@
 // Dev checks (environment):
 //   GRIDLINE_PLUGIN_OPEN_HOSTED=1     opens every hosted plugin's interface once
 //                                     Gridline's editor has drawn a few frames
+//                                     (another value while it runs: opens them again)
 //   GRIDLINE_PLUGIN_WINDOW_LOG=<file> appends one line per window event
 //   GRIDLINE_PLUGIN_WINDOW_SHOT=<dir> saves each window's image (<format>.png)
 #include <algorithm>
@@ -173,12 +174,16 @@ struct NestedWindow {
     if (external && extFrame[2] > 0) places()[k] = {extFrame[0], extFrame[1]};
     if (!external && resizable) sizes()[k] = {pw, ph};
     devLog("close format=%s name=%s frames=%d", format.c_str(), name.c_str(), win ? win->barFrames() : 0);
+    if (backend && backend->lost()) (void)editor.release();  // (as in the program, K-9: closing it would call the lost plugin)
     editor.reset();  // detaches the plugin's view before its window goes
+    // Drawn last, the bar's own context is the current one, and it goes with the window: bound again, it
+    // ended the whole program (X11: GLXBadContext; macOS: a freed object).
+    const bool barsOwn = win && win->ownsGl(gl);
     win.reset();     // the bar's surface shuts down with its view
     surface.shutdown();
     if (backend) backend->onGoingAway = nullptr;
     backend = nullptr;
-    plugin::restoreGl(gl);
+    plugin::restoreGl(barsOwn ? plugin::GlBinding{} : gl);
     ImGui::SetCurrentContext(imgui);
   }
   ~NestedWindow() { close(); }
@@ -190,6 +195,10 @@ std::map<Key, std::unique_ptr<NestedWindow>>& windows() {
 }
 
 NestedWindow* windowFor(const App* a, const PluginTarget& t) {
+#ifdef GRIDLINE_SINGLE  // K-484: a single-plugin file hosts no other plugins: no window is ever open
+  (void)a, (void)t;
+  return nullptr;
+#endif
   auto it = windows().find(Key{a, t.key()});
   return it != windows().end() && !it->second->dead ? it->second.get() : nullptr;
 }
@@ -286,7 +295,7 @@ std::vector<PluginTarget> hostedTargets(App& a) {
   for (const auto& c : s.channels)
     if (isHostedType(c.plugin.type)) out.push_back(PluginTarget{c.id, -1});
   for (const auto& m : s.mixer)
-    for (int k = 0; k < kEffectSlots && k < static_cast<int>(m.slots.size()); ++k)
+    for (int k = 0; k < static_cast<int>(m.slots.size()); ++k)
       if (isHostedType(m.slots[static_cast<size_t>(k)].plugin.type))out.push_back(PluginTarget{m.id, k});
   return out;
 }
@@ -327,13 +336,19 @@ bool setHostedEditorHidden(const PluginTarget&, bool, unsigned) { return false; 
 bool hostedEditorHidden(const PluginTarget&) { return false; }
 std::vector<PluginTarget> openHostedEditorTargets() {
   std::vector<PluginTarget> out;
+#ifndef GRIDLINE_SINGLE  // K-484: a single-plugin file hosts no other plugins (no window ever opens)
   for (const auto& [k, w] : windows())
     if (k.first == &app() && !w->dead) out.push_back(w->target);
+#endif
   return out;
 }
 bool toggleHostedEditorsHidden() { return false; }
 
 void closeHostedEditor(App& a, const PluginTarget& t, const char*) {  // the reason is logged by the app build only
+#ifdef GRIDLINE_SINGLE
+  (void)a, (void)t;
+  return;
+#endif
   auto it = windows().find(Key{&a, t.key()});
   if (it == windows().end()) return;
   std::unique_ptr<NestedWindow> w = std::move(it->second);
@@ -342,6 +357,10 @@ void closeHostedEditor(App& a, const PluginTarget& t, const char*) {  // the rea
 }
 
 void closeAllHostedEditors(App& a) {
+#ifdef GRIDLINE_SINGLE
+  (void)a;
+  return;
+#endif
   for (auto it = windows().begin(); it != windows().end();) {
     if (it->first.first != &a) {
       ++it;
@@ -354,6 +373,10 @@ void closeAllHostedEditors(App& a) {
 }
 
 bool openHostedEditor(App& a, const PluginTarget& t) {
+#ifdef GRIDLINE_SINGLE
+  (void)a, (void)t;
+  return false;
+#endif
   if (NestedWindow* ex = windowFor(&a, t)) {
     if (ex->win) ex->win->raise();
     return true;
@@ -477,7 +500,8 @@ bool openHostedEditor(App& a, const PluginTarget& t) {
     w.shown = true;
   }
   w.editor = std::move(editor);
-  b->onGoingAway = [raw]() { raw->action = Action::Close; };
+  // At once, while the plugin is still there: closed a turn later, its interface called a freed plugin.
+  b->onGoingAway = [raw]() { raw->close(); };
   devLog("open format=%s name=%s plugin=%dx%d window=%dx%d bar=%d resizable=%d external=%d child=%d", w.format.c_str(), w.name.c_str(), w.pw, w.ph,
          w.L.w, w.L.h, w.L.bar.h, w.resizable ? 1 : 0, w.external ? 1 : 0, w.win->ownedByEditor() ? 1 : 0);
   if (gLog) std::fprintf(stderr, "[plugin-window] opened | %s (%s)\n", w.name.c_str(), w.format.c_str());
@@ -490,12 +514,16 @@ void renderHostedEditors(App&) {}
 
 // 0.7.8: inside the plugin build installed plugins keep the windows the host gives them.
 bool hostedui::opensInside(App&, const PluginTarget&) { return false; }
+bool hostedui::pluginWindowAtMainPoint(float, float, PluginTarget&) { return false; }  // K-476 M3: (touch to link: the program's windows)
+int hostedui::keyboardWindow() { return 0; }
+void hostedui::mainWindowOrigin(int& x, int& y) { x = y = 0; }
 void hostedui::putInterfaceInside(App&, const PluginTarget&, bool) {}
 void hostedui::drawDockedInterface(App&, const PluginTarget&, float) {}
 float hostedui::dockedWidth(App&, const PluginTarget&, float fallback) { return fallback; }
 void hostedui::placeDockedInterfaces() {}
 bool hostedui::dockedKeyEvent(const SDL_Event&) { return false; }
 // (inside a host the palette lives in the host's plugin window, which already has the keyboard)
+void hostedui::dockedKeyboardBack() {}
 void hostedui::keyboardToMainWindow() {}
 bool hostedui::devDockedKey(int, bool) { return false; }
 bool hostedui::devCaptureMainWindow(const std::string&) { return false; }
@@ -506,14 +534,20 @@ void hostedui::closeStandaloneWindow(App& a, const PluginTarget& t) { closeHoste
 bool hostedui::isChainEmbedded(const PluginTarget&) { return false; }
 void hostedui::detachChainEmbed(const PluginTarget&, const char*) {}
 void hostedui::detachAllChainEmbeds(const char*) {}
+// K-569: inside another program an installed plugin always opens in its own window, never in a card.
+devchain::EmbedFallbackReason hostedui::chainRefusal(App&, const PluginTarget&, bool* loading) {
+  if (loading) *loading = false;
+  return devchain::EmbedFallbackReason::NoNativeInterface;
+}
 hostedui::ChainEmbedInfo hostedui::probeChainEmbed(App&, const PluginTarget&, float, float) { return {}; }
-bool hostedui::drawChainInterface(App&, const PluginTarget&, float, float, float, bool) { return false; }
+bool hostedui::drawChainInterface(App&, const PluginTarget&, float, float, float, bool, float, bool) { return false; }
 void hostedui::compositeDockedViewsForScreenshot(SDL_Window*, unsigned char*, int, int) {}
 void hostedui::setMainWindowVisible(bool) {}
 bool hostedui::mainWindowVisible() { return true; }
 bool hostedui::hasVisibleHostedEditor() { return !openHostedEditorTargets().empty(); }
 bool hostedui::hasFloatingOrExternalEditor() { return !openHostedEditorTargets().empty(); }
 void hostedui::devSimulateWayland(bool) {}
+void hostedui::tickEditorTimers(App&) {}  // (pluginWindowsIdle gives each interface its turn)
 
 bool screenshotHostedEditor(const PluginTarget& t, const std::string& pngPath) {
   NestedWindow* w = windowFor(&app(), t);
@@ -525,9 +559,9 @@ void hostedui::pluginWindowsIdle(App& a) {
   // Dev check: every hosted plugin opens its own interface.
   const char* openAll = std::getenv("GRIDLINE_PLUGIN_OPEN_HOSTED");
   if (openAll && *openAll && inst && inst->editorView() && inst->editorView()->frames() >= 3) {
-    static std::map<const App*, bool> done;
-    if (!done[&a]) {
-      done[&a] = true;
+    static std::map<const App*, std::string> done;
+    if (std::string& last = done[&a]; last != openAll) {
+      last = openAll;
       for (const PluginTarget& t : hostedTargets(a)) openHostedEditor(a, t);
     }
   }
@@ -606,6 +640,10 @@ void hostedui::pluginWindowsIdle(App& a) {
 namespace plugin {
 
 void setHostedWindowsVisible(Instance& inst, bool on) {
+#ifdef GRIDLINE_SINGLE  // K-484: no hosted windows in a single-plugin file
+  (void)inst, (void)on;
+  return;
+#endif
   for (auto& [k, w] : windows())
     if (k.first == &inst.app() && w->win && !w->dead) {
       w->hidden = !on;
@@ -625,6 +663,7 @@ namespace gl::viewports {
 bool available() { return false; }
 std::string unavailableReason() { return i18n::N_("Not available inside a plugin host."); }
 void gatherAll() {}
+void queuePointer(ImVec2 p) { ImGui::GetIO().AddMousePosEvent(p.x, p.y); }  // (the overlap crawl runs in the application only)
 int detachedCount() { return 0; }
 void openAttached(const char*) {}
 void togglePopOut(const char*) {}

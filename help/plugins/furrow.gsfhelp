@@ -1,0 +1,1005 @@
+--- topic
+id: plugin[gl.furrow]
+kind: window
+title: Furrow
+summary: Notches that glide through the sound without end, with feedback, effects and LFOs.
+keywords: [notch, phaser, flanger, sweep]
+tags: [plugins, effects]
+status: draft
+---
+The notches gather around Focus and move at Rate. Keep lows leaves the bass alone. Behind the notches there are a filter, a drive, three bands of dynamics and an EQ, in any order. The LFOs can move almost every knob.
+
+Random gives every section new values in one step. The lock after a section's name keeps that section as it is.
+
+--- topic
+id: plugin[gl.furrow]/params/motion
+kind: pluginParam
+param: 0
+title: Motion
+summary: Glide moves the notches along the sound; Shift turns the sound itself round.
+keywords: [motion, glide, shift, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Both can go on in one direction without ever ending.
+
+--- topic
+id: plugin[gl.furrow]/params/rate
+kind: pluginParam
+param: 1
+title: Rate
+summary: How fast the notches move, and which way.
+keywords: [rate, speed, direction]
+tags: [plugins, effects]
+status: draft
+---
+Below 0 they move down, above 0 up. At 0 they stand still. With Clock on Note, Note and Direction set the speed instead.
+
+--- topic
+id: plugin[gl.furrow]/params/clock
+kind: pluginParam
+param: 2
+title: Clock
+summary: Sets the speed in Hz, or as a note value at the song's tempo.
+keywords: [clock, tempo, sync]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/note
+kind: pluginParam
+param: 3
+title: Note
+summary: The note value one cycle of the motion lasts.
+keywords: [note, tempo, length]
+tags: [plugins, effects]
+status: draft
+---
+Clock has to be on Note.
+
+--- topic
+id: plugin[gl.furrow]/params/feel
+kind: pluginParam
+param: 4
+title: Feel
+summary: Plain, dotted or triplet note values.
+keywords: [feel, dotted, triplet]
+tags: [plugins, effects]
+status: draft
+---
+Clock has to be on Note.
+
+--- topic
+id: plugin[gl.furrow]/params/direction
+kind: pluginParam
+param: 5
+title: Direction
+summary: Which way the notches move with the clock on Note.
+keywords: [direction, up, down]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/restart
+kind: pluginParam
+param: 6
+title: Restart
+summary: What starts the motion over: nothing, the song, hits in the sound, or notes.
+keywords: [restart, trigger, song]
+tags: [plugins, effects]
+status: draft
+---
+Song keeps the motion at the same place of the song every time you play it.
+
+--- topic
+id: plugin[gl.furrow]/params/phase
+kind: pluginParam
+param: 7
+title: Phase
+summary: Where in its cycle the motion starts.
+keywords: [phase, start]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/stereo
+kind: pluginParam
+param: 8
+title: Stereo
+summary: How far the right side runs ahead of the left one.
+keywords: [stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+At 100% it is half a cycle ahead.
+
+--- topic
+id: plugin[gl.furrow]/params/notches
+kind: pluginParam
+param: 9
+title: Notches
+summary: How many notches there are between 20 Hz and 20 kHz.
+keywords: [notches, count, number]
+tags: [plugins, effects]
+status: draft
+---
+Between two whole numbers the sound changes evenly.
+
+--- topic
+id: plugin[gl.furrow]/params/focus
+kind: pluginParam
+param: 10
+title: Focus
+summary: The frequency the notches gather around.
+keywords: [focus, frequency, centre]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/pinch
+kind: pluginParam
+param: 11
+title: Pinch
+summary: Draws the notches together around Focus, or pushes them away from it.
+keywords: [pinch, focus, spread]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/sharpness
+kind: pluginParam
+param: 12
+title: Sharpness
+summary: How narrow each notch is.
+keywords: [sharpness, width, q]
+tags: [plugins, effects]
+status: draft
+---
+Higher values cut less of the sound around each notch.
+
+--- topic
+id: plugin[gl.furrow]/params/spacing
+kind: pluginParam
+param: 13
+title: Spacing
+summary: From even steps in pitch to even steps in Hz.
+keywords: [spacing, steps, comb]
+tags: [plugins, effects]
+status: draft
+---
+Even steps in Hz sound like a comb.
+
+--- topic
+id: plugin[gl.furrow]/params/skew
+kind: pluginParam
+param: 14
+title: Skew
+summary: Moves every notch by the same number of Hz.
+keywords: [skew, shift, metallic]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/offset
+kind: pluginParam
+param: 15
+title: Offset
+summary: Delays the notched sound against the plain one, or the other way round.
+keywords: [offset, delay, comb]
+tags: [plugins, effects]
+status: draft
+---
+A few milliseconds add a comb of their own. At 0 there is none.
+
+--- topic
+id: plugin[gl.furrow]/params/layers
+kind: pluginParam
+param: 16
+title: Layers
+summary: Runs the sound through one to four sets of notches in a row.
+keywords: [layers, deep, stack]
+tags: [plugins, effects]
+status: draft
+---
+More layers cut deeper.
+
+--- topic
+id: plugin[gl.furrow]/params/spread
+kind: pluginParam
+param: 17
+title: Spread
+summary: Sets the layers apart in their cycle.
+keywords: [spread, layers, phase]
+tags: [plugins, effects]
+status: draft
+---
+It needs two or more layers.
+
+--- topic
+id: plugin[gl.furrow]/params/feedback
+kind: pluginParam
+param: 18
+title: Feedback
+summary: Sends the notched sound back into the notches.
+keywords: [feedback, ring, resonance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/feedbackAmount
+kind: pluginParam
+param: 19
+title: Feedback amount
+summary: How much of the sound goes back.
+keywords: [feedback, amount]
+tags: [plugins, effects]
+status: draft
+---
+Higher values ring longer.
+
+--- topic
+id: plugin[gl.furrow]/params/feedbackTime
+kind: pluginParam
+param: 20
+title: Feedback time
+summary: How long the sound takes to come back.
+keywords: [feedback, time, delay]
+tags: [plugins, effects]
+status: draft
+---
+Short times ring at a pitch, long ones echo.
+
+--- topic
+id: plugin[gl.furrow]/params/feedbackDamp
+kind: pluginParam
+param: 21
+title: Feedback damp
+summary: Takes highs away on every way round.
+keywords: [feedback, damp, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/feedbackPolarity
+kind: pluginParam
+param: 22
+title: Feedback polarity
+summary: Sends the sound back as it is or turned over.
+keywords: [feedback, polarity, invert]
+tags: [plugins, effects]
+status: draft
+---
+Turned over, other frequencies ring.
+
+--- topic
+id: plugin[gl.furrow]/params/feedbackSoftClip
+kind: pluginParam
+param: 23
+title: Feedback soft clip
+summary: Rounds the loop off softly so it cannot get out of hand.
+keywords: [feedback, clip, limit]
+tags: [plugins, effects]
+status: draft
+---
+Loud highs can bring faint false tones when Amount is near its top and Ceiling at its lowest. Cleaning them would make every echo late, so they stay. A higher Ceiling or less Amount keeps the sound clean.
+
+--- topic
+id: plugin[gl.furrow]/params/feedbackCeiling
+kind: pluginParam
+param: 24
+title: Feedback ceiling
+summary: How loud the loop can get before the soft clip holds it.
+keywords: [feedback, ceiling, limit]
+tags: [plugins, effects]
+status: draft
+---
+Soft clip has to be on.
+
+--- topic
+id: plugin[gl.furrow]/params/feedbackDcFilter
+kind: pluginParam
+param: 25
+title: Feedback DC filter
+summary: Keeps very low rumble from building up in the loop.
+keywords: [feedback, rumble, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/keepLows
+kind: pluginParam
+param: 26
+title: Keep lows
+summary: Lets the sound below the low edge past the notches.
+keywords: [lows, bass, band]
+tags: [plugins, effects]
+status: draft
+---
+A steady bass stays steady.
+
+--- topic
+id: plugin[gl.furrow]/params/lowEdge
+kind: pluginParam
+param: 27
+title: Low edge
+summary: The frequency below which the lows are kept.
+keywords: [lows, edge, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Keep lows has to be on.
+
+--- topic
+id: plugin[gl.furrow]/params/keepHighs
+kind: pluginParam
+param: 28
+title: Keep highs
+summary: Lets the sound above the high edge past the notches.
+keywords: [highs, treble, band]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/highEdge
+kind: pluginParam
+param: 29
+title: High edge
+summary: The frequency above which the highs are kept.
+keywords: [highs, edge, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Keep highs has to be on.
+
+--- topic
+id: plugin[gl.furrow]/params/keptBandsBypass
+kind: pluginParam
+param: 30
+title: Kept bands bypass
+summary: What the kept bands skip: only the notches, or the effects too.
+keywords: [bands, bypass, effects]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/edgeSlope
+kind: pluginParam
+param: 31
+title: Edge slope
+summary: How steeply the kept bands are split off.
+keywords: [slope, steep, split]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/wet
+kind: pluginParam
+param: 32
+title: Wet
+summary: How loud the notched sound is before it is mixed.
+keywords: [wet, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/mix
+kind: pluginParam
+param: 33
+title: Mix
+summary: Blends the plain sound with the notched one.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/autoLevel
+kind: pluginParam
+param: 34
+title: Auto level
+summary: Makes up for the loudness the notches take away.
+keywords: [level, loudness, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/output
+kind: pluginParam
+param: 35
+title: Output
+summary: The level of the whole effect.
+keywords: [output, level, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/effectOrder
+kind: pluginParam
+param: 36
+title: Effect order
+summary: The order the four effects run in.
+keywords: [order, effects, chain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/filter
+kind: pluginParam
+param: 37
+title: Filter
+summary: Turns the filter on.
+keywords: [filter, on]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/filterType
+kind: pluginParam
+param: 38
+title: Filter type
+summary: Low, band, high, notch, or Howl, which sings along at its cutoff.
+keywords: [filter, type, howl]
+tags: [plugins, effects]
+status: draft
+---
+Howl sings while a sound comes in and dies away after it.
+
+--- topic
+id: plugin[gl.furrow]/params/filterCutoff
+kind: pluginParam
+param: 39
+title: Filter cutoff
+summary: The frequency the filter works at.
+keywords: [filter, cutoff, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/filterResonance
+kind: pluginParam
+param: 40
+title: Filter resonance
+summary: Lifts the sound right at the cutoff.
+keywords: [filter, resonance, peak]
+tags: [plugins, effects]
+status: draft
+---
+With Howl, high values make it sing.
+
+--- topic
+id: plugin[gl.furrow]/params/filterDrive
+kind: pluginParam
+param: 41
+title: Filter drive
+summary: Drives the sound into the filter.
+keywords: [filter, drive, warm]
+tags: [plugins, effects]
+status: draft
+---
+It gets dirtier, not louder.
+
+--- topic
+id: plugin[gl.furrow]/params/filterKeyTrack
+kind: pluginParam
+param: 42
+title: Filter key track
+summary: How far the cutoff follows the notes that are played.
+keywords: [filter, notes, track]
+tags: [plugins, effects]
+status: draft
+---
+At 100% it moves with the note; middle C leaves it where it is. It needs MIDI notes.
+
+--- topic
+id: plugin[gl.furrow]/params/filterSpread
+kind: pluginParam
+param: 43
+title: Filter spread
+summary: Sets the cutoffs of left and right apart.
+keywords: [filter, stereo, spread]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/filterMix
+kind: pluginParam
+param: 44
+title: Filter mix
+summary: Blends the sound before and after the filter.
+keywords: [filter, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/drive
+kind: pluginParam
+param: 45
+title: Drive
+summary: Turns the drive on.
+keywords: [drive, on, distortion]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/driveType
+kind: pluginParam
+param: 46
+title: Drive type
+summary: How the sound is bent: soft, uneven, hard, folded, rectified, like tape, or in steps.
+keywords: [drive, type, distortion]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/driveAmount
+kind: pluginParam
+param: 47
+title: Drive amount
+summary: How strongly the sound is driven.
+keywords: [drive, amount, gain]
+tags: [plugins, effects]
+status: draft
+---
+The level is made up for, so it gets dirtier, not louder.
+
+--- topic
+id: plugin[gl.furrow]/params/driveTone
+kind: pluginParam
+param: 48
+title: Drive tone
+summary: Tilts the driven sound toward its lows or its highs.
+keywords: [drive, tone, tilt]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/driveBias
+kind: pluginParam
+param: 49
+title: Drive bias
+summary: Bends the two halves of the wave unevenly.
+keywords: [drive, bias, harmonics]
+tags: [plugins, effects]
+status: draft
+---
+This brings in even harmonics.
+
+--- topic
+id: plugin[gl.furrow]/params/driveOversampling
+kind: pluginParam
+param: 50
+title: Drive oversampling
+summary: Works at a higher sample rate, with fewer false tones.
+keywords: [drive, quality, aliasing]
+tags: [plugins, effects]
+status: draft
+---
+Turn it off to save processor time.
+
+--- topic
+id: plugin[gl.furrow]/params/driveOutput
+kind: pluginParam
+param: 51
+title: Drive output
+summary: The level after the drive.
+keywords: [drive, output, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/driveMix
+kind: pluginParam
+param: 52
+title: Drive mix
+summary: Blends the clean sound with the driven one.
+keywords: [drive, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/span
+kind: pluginParam
+param: 53
+title: Span
+summary: Turns Span on, which evens out three bands on their own.
+keywords: [span, dynamics, compressor]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/spanLowSplit
+kind: pluginParam
+param: 54
+title: Span low split
+summary: Where the low and the middle band meet.
+keywords: [span, split, low]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/spanHighSplit
+kind: pluginParam
+param: 55
+title: Span high split
+summary: Where the middle and the high band meet.
+keywords: [span, split, high]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/spanDepth
+kind: pluginParam
+param: 56
+title: Span depth
+summary: How strongly Lift and Tame work.
+keywords: [span, depth, amount]
+tags: [plugins, effects]
+status: draft
+---
+At 0% the sound keeps its dynamics.
+
+--- topic
+id: plugin[gl.furrow]/params/spanLift
+kind: pluginParam
+param: 57
+title: Span lift
+summary: Raises the quiet parts of each band.
+keywords: [span, lift, quiet]
+tags: [plugins, effects]
+status: draft
+---
+Hiss and silence stay down.
+
+--- topic
+id: plugin[gl.furrow]/params/spanTame
+kind: pluginParam
+param: 58
+title: Span tame
+summary: Lowers the loud parts of each band.
+keywords: [span, tame, loud]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/spanSpeed
+kind: pluginParam
+param: 59
+title: Span speed
+summary: How fast Span follows the sound.
+keywords: [span, speed, attack, release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/spanOutput
+kind: pluginParam
+param: 60
+title: Span output
+summary: The level after Span.
+keywords: [span, output, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/spanMix
+kind: pluginParam
+param: 61
+title: Span mix
+summary: Blends the sound before and after Span.
+keywords: [span, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/eq
+kind: pluginParam
+param: 62
+title: EQ on
+summary: Turns the EQ on.
+keywords: [eq, on, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/lowShelfFrequency
+kind: pluginParam
+param: 63
+title: Low shelf frequency
+summary: Where the low shelf sits.
+keywords: [eq, low, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/lowShelfGain
+kind: pluginParam
+param: 64
+title: Low shelf gain
+summary: Raises or lowers everything below the low shelf.
+keywords: [eq, low, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/bellFrequency
+kind: pluginParam
+param: 65
+title: Bell frequency
+summary: The middle of the bell.
+keywords: [eq, bell, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/bellGain
+kind: pluginParam
+param: 66
+title: Bell gain
+summary: Raises or lowers the sound around the bell.
+keywords: [eq, bell, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/bellQ
+kind: pluginParam
+param: 67
+title: Bell Q
+summary: How narrow the bell is.
+keywords: [eq, bell, width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/highShelfFrequency
+kind: pluginParam
+param: 68
+title: High shelf frequency
+summary: Where the high shelf sits.
+keywords: [eq, high, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/highShelfGain
+kind: pluginParam
+param: 69
+title: High shelf gain
+summary: Raises or lowers everything above the high shelf.
+keywords: [eq, high, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/eqOutput
+kind: pluginParam
+param: 70
+title: EQ output
+summary: The level after the EQ.
+keywords: [eq, output, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/triggerSource
+kind: pluginParam
+param: 71
+title: Trigger source
+summary: What counts as a hit: this sound, the sidechain, or MIDI notes.
+keywords: [trigger, sidechain, midi]
+tags: [plugins, effects]
+status: draft
+---
+It matters when the motion or an LFO restarts on hits.
+
+--- topic
+id: plugin[gl.furrow]/params/triggerSensitivity
+kind: pluginParam
+param: 72
+title: Trigger sensitivity
+summary: How small a hit still counts.
+keywords: [trigger, sensitivity, hits]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/triggerAttack
+kind: pluginParam
+param: 73
+title: Trigger attack
+summary: How suddenly a sound has to start to count as a hit.
+keywords: [trigger, attack, hits]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/triggerRelease
+kind: pluginParam
+param: 74
+title: Trigger release
+summary: How soon after a loud sound the next hit is heard.
+keywords: [trigger, release, hits]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/triggerHold
+kind: pluginParam
+param: 75
+title: Trigger hold
+summary: The shortest time between two hits.
+keywords: [trigger, hold, gap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/focusFollowsNotes
+kind: pluginParam
+param: 76
+title: Focus follows notes
+summary: Moves Focus to the last note that was played.
+keywords: [focus, notes, midi]
+tags: [plugins, effects]
+status: draft
+---
+It needs MIDI notes.
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}
+kind: pluginParam
+param: 77
+title: LFO {n}
+summary: Turns LFO {n} on or off.
+keywords: [lfo, on, modulation]
+tags: [plugins, effects]
+status: draft
+---
+An LFO moves the knobs it is linked to.
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Clock
+kind: pluginParam
+param: 78
+title: LFO {n} clock
+summary: Sets the speed of LFO {n} in Hz, or as a note value.
+keywords: [lfo, clock, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Rate
+kind: pluginParam
+param: 79
+title: LFO {n} rate
+summary: How fast LFO {n} runs, in Hz.
+keywords: [lfo, rate, speed]
+tags: [plugins, effects]
+status: draft
+---
+Its clock has to be on Hz.
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Note
+kind: pluginParam
+param: 80
+title: LFO {n} note
+summary: The note value one cycle of LFO {n} lasts.
+keywords: [lfo, note, tempo]
+tags: [plugins, effects]
+status: draft
+---
+Its clock has to be on Note.
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Feel
+kind: pluginParam
+param: 81
+title: LFO {n} feel
+summary: Plain, dotted or triplet note values for LFO {n}.
+keywords: [lfo, feel, triplet]
+tags: [plugins, effects]
+status: draft
+---
+Its clock has to be on Note.
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Phase
+kind: pluginParam
+param: 82
+title: LFO {n} phase
+summary: Where in its shape LFO {n} starts.
+keywords: [lfo, phase, start]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Offset
+kind: pluginParam
+param: 83
+title: LFO {n} offset
+summary: Moves the whole swing of LFO {n} up or down.
+keywords: [lfo, offset]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Smooth
+kind: pluginParam
+param: 84
+title: LFO {n} smooth
+summary: Rounds off the corners and jumps of LFO {n}.
+keywords: [lfo, smooth, glide]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Restart
+kind: pluginParam
+param: 85
+title: LFO {n} restart
+summary: What starts LFO {n} over: nothing, the song, hits, or notes.
+keywords: [lfo, restart, trigger]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.furrow]/params/lfo{n}Play
+kind: pluginParam
+param: 86
+title: LFO {n} play
+summary: Runs LFO {n} round and round, or once.
+keywords: [lfo, loop, once]
+tags: [plugins, effects]
+status: draft
+---
+Once, it holds its last value until it starts over.

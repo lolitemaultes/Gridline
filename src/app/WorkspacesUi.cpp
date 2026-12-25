@@ -50,15 +50,16 @@ ws::Set load(App& a, Preset p) {
 }
 
 // One workspace that keeps nothing of its own: nothing to keep (the layout's arrangement is the workspace).
-bool plainSingle(const ws::Set& s) {
+// A name of its own is kept (K-517: renaming the only workspace was lost, its first name came back).
+bool plainSingle(const ws::Set& s, Preset p) {
   if (s.items.size() > 1 || !s.autoSave) return false;
   if (s.items.empty()) return true;
   const ws::Workspace& w = s.items[0];
-  return !w.hasOwnBar() && !w.hasOwnPins() && w.keepWindows && w.keepPanes;
+  return !w.hasOwnBar() && !w.hasOwnPins() && w.keepWindows && w.keepPanes && w.name == ws::initial(p, ws::Arrangement{}).items[0].name;
 }
 
 void store(App& a, Preset p, const ws::Set& s) {
-  const std::string text = plainSingle(s) ? std::string() : ws::toJson(s);
+  const std::string text = plainSingle(s, p) ? std::string() : ws::toJson(s);
   if (layoutui::hasDevOverride()) gRunText[static_cast<int>(p)] = text;
   else if (a.settings.getString(ws::settingsKey(p)) != text) a.settings.set(ws::settingsKey(p), text);
 }
@@ -77,7 +78,9 @@ void apply(App& a, Preset p, const ws::Arrangement& r, bool windows = true, bool
   if (windows) {
     for (const layoutui::WindowFlag& f : layoutui::windowFlags(a))
       if (!dialogWindow(f.window)) *f.open = r.open.count(f.window) > 0;
-    if (p == Preset::Studio) a.showPlaylist = true;  // Studio's main view never goes
+    // A window closed in this workspace stays closed (K-512: the Playlist came back on every switch).
+    // Studio is never left with no window at all: then its main view, the Playlist, opens.
+    if (p == Preset::Studio && r.open.empty()) a.showPlaylist = true;
   }
   if (!panes) return;
   if (layoutui::shellBuilt(a, p)) {
@@ -171,6 +174,46 @@ void addStarters(App& a) {
 int gRename = -1;  // the workspace being renamed in the strip
 char gRenameBuf[ws::kMaxName * 4 + 1] = {};
 int gMenuFor = -1;
+// View > Workspaces > Rename workspace...: a small box names the active workspace (the strip, which also
+// renames with a double-click or its right-click menu, is hidden while a layout has one workspace).
+bool gRenameBoxAsk = false;   // opens next frame
+int gRenameBox = -1;          // the workspace it names
+char gRenameBoxBuf[ws::kMaxName * 4 + 1] = {};
+
+void openRenameBox(App& a) {
+  const ws::Set s = current(a, layoutui::active());
+  if (s.active < 0 || s.active >= static_cast<int>(s.items.size())) return;
+  gRenameBox = s.active;
+  std::snprintf(gRenameBoxBuf, sizeof gRenameBoxBuf, "%s", s.items[static_cast<size_t>(s.active)].name.c_str());
+  gRenameBoxAsk = true;
+}
+
+void drawRenameBox(App& a) {
+  if (gRenameBox < 0) return;
+  if (gRenameBoxAsk) ImGui::OpenPopup("##wsrenamebox"), gRenameBoxAsk = false;
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.3f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowViewport(vp->ID);
+  if (ImGui::BeginPopup("##wsrenamebox")) {
+    ImGui::TextUnformatted(i18n::tr("Workspace name"));
+    ImGui::SetNextItemWidth(240);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    const bool enter = ImGui::InputText("##wsname", gRenameBoxBuf, sizeof gRenameBoxBuf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    if (enter || ImGui::Button(i18n::tr("Rename"))) {
+      rename(a, gRenameBox, gRenameBoxBuf);
+      gRenameBox = -1;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(i18n::tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      gRenameBox = -1;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  } else {
+    gRenameBox = -1;  // clicked away
+  }
+}
 
 }  // namespace
 
@@ -178,6 +221,7 @@ bool gDrawer = false;
 
 float drawStrip(App& a, ImVec2 pos, float width) {
   const Preset p = layoutui::active();
+  drawRenameBox(a);  // (whether the strip shows or not)
   // K-256: Settings > Layouts > Switching: the strip always, once there are two workspaces, or never (the
   // keys, the menu and the drawer still switch).
   const int when = static_cast<int>(a.settings.getNumber("ui.workspaceStrip"));
@@ -213,7 +257,9 @@ float drawStrip(App& a, ImVec2 pos, float width) {
     const bool hov = ImGui::IsItemHovered();
     if (hov) ImGui::SetTooltip("%s", gDrawer ? i18n::tr("Hide the workspace cards") : i18n::tr("Show every workspace as a card"));
     dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + pw, y0 + h), gDrawer ? P.surface600 : hov ? theme::mix(P.surface700, P.surface600, 0.5f) : P.surface700, h * 0.5f);
-    dl->AddText(a.fontRegular, fs, ImVec2(x + 8, std::round(y0 + (h - fs) * 0.5f)), gDrawer || hov ? P.text : P.textDim, name);
+    // K-535 (K-491 follow-up): the lit pill's name at 4.5:1 on its face (the theme's text read 4.15:1 on surface600 in Dark)
+    dl->AddText(a.fontRegular, fs, ImVec2(x + 8, std::round(y0 + (h - fs) * 0.5f)),
+                gDrawer ? theme::readableOn(P.text, P.surface600, 4.5f) : hov ? P.text : P.textDim, name);
     ui::drawIcon(dl, gDrawer ? ui::Icon::ChevronUp : ui::Icon::ChevronDown, ImVec2(x + pw - 11, y0 + h * 0.5f), 10, P.textDim);
     x += pw + theme::kS2;
   }
@@ -263,13 +309,18 @@ float drawStrip(App& a, ImVec2 pos, float width) {
     if (on) dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + tabW, y0 + h), P.surface600, 4.0f);
     else if (hov) dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + tabW, y0 + h), theme::withAlpha(P.surface600, 0.5f), 4.0f);
     float tx = x + 10;
-    dl->AddText(on ? a.fontBold : a.fontRegular, fs, ImVec2(tx, std::round(y0 + (h - fs) * 0.5f)), on || hov ? P.text : P.textDim, w.name.c_str());
+    dl->AddText(on ? a.fontBold : a.fontRegular, fs, ImVec2(tx, std::round(y0 + (h - fs) * 0.5f)),
+                on ? theme::readableOn(P.text, P.surface600, 4.5f) : hov ? P.text : P.textDim, w.name.c_str());  // K-535: 4.5:1 on the lit tab
     tx += tw + 6;
     if (w.changed()) {  // changed since it was saved
       dl->AddCircleFilled(ImVec2(tx + 1, y0 + h * 0.5f), 2.5f, P.accent);
       tx += 8;
     }
-    if (*key) dl->AddText(a.fontRegular, fs * 0.85f, ImVec2(tx, std::round(y0 + (h - fs * 0.85f) * 0.5f)), P.textFaint, key);
+    if (*key) {  // K-535: the key stays quiet (faint), but 3:1 on the lit tab's face (it read 1.45:1 there in Dark)
+      const ImU32 kc = on ? theme::readableOn(P.textFaint, P.surface600, 3.0f) : P.textFaint;
+      if (kc != P.textFaint) theme::quietInk(kc);  // (quiet words: the ink audit and the Light pass hold them to 3:1)
+      dl->AddText(a.fontRegular, fs * 0.85f, ImVec2(tx, std::round(y0 + (h - fs * 0.85f) * 0.5f)), kc, key);
+    }
     x += tabW + 2;
   }
   // "+": a new workspace from the current arrangement.
@@ -397,6 +448,7 @@ void menu(App& a) {
   const Preset p = layoutui::active();
   ws::Set s = current(a, p);
   if (ImGui::MenuItem(i18n::tr("New workspace"))) addNew(a, "");
+  if (ImGui::MenuItem(i18n::tr("Rename workspace..."))) openRenameBox(a);
   if (ImGui::MenuItem(i18n::tr("Add starter workspaces"))) addStarters(a);
   if (ImGui::MenuItem(i18n::tr("Close workspace"), nullptr, false, s.items.size() > 1)) closeIndex(a, s.active);
   // K-256: every workspace as a card, and the full editor in Settings > Layouts.
@@ -715,8 +767,9 @@ float drawDrawer(App& a, ImVec2 pos, float width) {
       // what it holds
       char line[128];
       const char* sizes = w.keepPanes ? i18n::tr("sizes") : i18n::tr("no sizes");
-      std::snprintf(line, sizeof line, i18n::tr("%d windows / %s / %s"), static_cast<int>(w.open.size()), sizes,
-                    w.ownPins ? i18n::tr("own pins") : w.ownBar ? i18n::tr("own bar") : i18n::tr("layout pins"));
+      std::snprintf(line, sizeof line, "%s",
+                    i18n::pluralf(static_cast<long>(w.open.size()), "%d window / %s / %s", "%d windows / %s / %s", static_cast<int>(w.open.size()), sizes,
+                                  w.ownPins ? i18n::tr("own pins") : w.ownBar ? i18n::tr("own bar") : i18n::tr("layout pins")).c_str());
       theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(ix, cy), iw, P.textFaint, line);
       if (w.changed) dl->AddCircleFilled(ImVec2(ix + iw - 3, cy + theme::kFontCaption * 0.5f), 2.5f, P.accent);
       cy += theme::kFontCaption + 8;
@@ -829,12 +882,19 @@ void devCommand(App& a, const std::vector<std::string>& args) {
     const std::string bad = layoutui::switchCheck(a);
     std::printf("WORKSPACE switchcheck %s\n", bad.empty() ? "ok" : bad.c_str());
     std::fflush(stdout);
+  } else if (c == "open") {  // K-512: the windows open now (their stable names), in the order of the flags
+    std::string names;
+    for (const layoutui::WindowFlag& f : layoutui::windowFlags(a))
+      if (*f.open && !dialogWindow(f.window)) names += std::string(names.empty() ? "" : ",") + f.window;
+    std::printf("WORKSPACE open %s\n", names.empty() ? "-" : names.c_str());
+    std::fflush(stdout);
   } else if (c == "dock") {  // K-256: the active workspace's dock plan
     const ws::Set s = current(a, p);
     const ws::Workspace* w = ws::activeWorkspace(s);
     std::printf("WORKSPACE dock %s\n", w ? w->current.dock.c_str() : "-");
     std::fflush(stdout);
   }
+  else if (c == "renamebox") openRenameBox(a);  // as View > Workspaces > Rename workspace...
   else if (c == "rename" && args.size() > 2) {
     ws::Set s = current(a, p);
     std::string name = args[2];

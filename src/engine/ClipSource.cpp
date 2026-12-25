@@ -9,6 +9,7 @@
 #include "../core/PluginParams.h"
 #include "SamplePrecompute.h"
 #include "pitch/ScribeLink.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -186,8 +187,8 @@ bool clipWindow(const ClipSource& src, bool reversed, const Clip& c, double& a, 
   if (!src.ok()) return false;
   double lo = 0, hi = 0;
   clipLimits(src, reversed, lo, hi);
-  a = std::clamp(std::max(0.0, c.audioStart), lo, hi);
-  b = c.audioEnd > c.audioStart ? std::clamp(c.audioEnd, lo, hi) : hi;
+  a = gl::clampSafe(std::max(0.0, c.audioStart), lo, hi);
+  b = c.audioEnd > c.audioStart ? gl::clampSafe(c.audioEnd, lo, hi) : hi;
   return b > a;
 }
 
@@ -217,7 +218,7 @@ double warpedSpan(const std::vector<WarpPoint>& w, double a, double b) {
 
 void mirrorClipWindow(Clip& c, double seconds) {
   if (!(seconds > 0)) return;
-  const double a = std::clamp(c.audioStart, 0.0, seconds);
+  const double a = gl::clampSafe(c.audioStart, 0.0, seconds);
   const double b = c.audioEnd > c.audioStart ? std::min(c.audioEnd, seconds) : seconds;
   const double na = std::max(0.0, seconds - b), nb = seconds - a;
   c.audioStart = na < 1e-12 ? 0.0 : na;

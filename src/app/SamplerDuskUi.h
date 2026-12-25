@@ -17,6 +17,7 @@
 #include "../core/Platform.h"
 #include "../core/PluginParams.h"
 #include "../core/SampleWarp.h"
+#include "../core/SurroundOps.h"
 #include "../engine/ClipSource.h"
 #include "../engine/Dsp.h"
 #include "../engine/Sample.h"
@@ -26,6 +27,8 @@
 #include "InstrumentSkin.h"
 #include "PluginEditorsCommon.h"
 #include "WarpWave.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl::samplerdusk {
 
@@ -144,6 +147,7 @@ inline bool actionButton(App& a, const dusk::Canvas& cv, const char* id, float x
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, cv.sz(w, h));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, a11y::buttonName(lbl, hint)), a11ytree::hint(hint);  // K-475 A8g
   const bool hov = ImGui::IsItemHovered();
   const float r = cv.d(3.0f);
   if (accent) {
@@ -177,32 +181,20 @@ inline bool pidValueBar(App& a, const dusk::Canvas& cv, ParamId pid, int idSeed,
   const bool changed = pui::dragParamTrack(a, pid, *desc, val, p0.x, p1.x - p0.x, true);
   const double disp = changed ? val : shown;
   const float norm = static_cast<float>(std::clamp(desc->toNormalized(disp), 0.0, 1.0));
-  const auto& C = cv.c;
   const float r = cv.d(3.0f);
-  const ImU32 fillCol = accentCol ? accentCol : C.hot;
 
-  cv.dl->AddRectFilled(p0, p1, hov || act ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, r);
-  cv.dl->AddRect(p0, p1, act ? C.onBorder : C.fieldBorder, r, 0, 1.0f);
-  const bool bip = desc->min < 0.0 && desc->max > 0.0;
-  const float bx0 = p0.x + cv.d(2.0f), bx1 = p1.x - cv.d(2.0f), bw = std::max(1.0f, bx1 - bx0);
-  const float by0 = p1.y - cv.d(2.8f), by1 = p1.y - cv.d(0.8f);
-  if (bip) {
-    const float z = bx0 + bw * static_cast<float>(desc->toNormalized(0.0));
-    const float vx = bx0 + bw * norm;
-    cv.dl->AddRectFilled(ImVec2(std::min(z, vx), by0), ImVec2(std::max(z, vx) + 1.0f, by1), theme::withAlpha(fillCol, 0.88f), 1.0f);
-  } else if (norm > 0.002f) {
-    cv.dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * norm, by1), theme::withAlpha(fillCol, 0.88f), 1.0f);
-  }
+  const theme::BarLook look = dusk::barField(cv, p0, p1, r, *desc, norm, accentCol, hov, act, false, 0, true, &fmt);
   const std::string vs = fmt ? fmt(disp) : desc->format(disp);
   cv.dl->PushClipRect(ImVec2(p0.x + 2.0f, p0.y), ImVec2(p1.x - 2.0f, p1.y), true);
   ImGui::PushFont(nullptr, cv.font(9.8f));
-  const float ly = theme::textTop(ImGui::GetFont(), cv.font(9.8f), p0.y, p1.y - p0.y - cv.d(2.0f));
-  cv.dl->AddText(ImVec2(p0.x + cv.d(6.0f), ly), C.textDim, label);
+  const float ly = theme::textTop(ImGui::GetFont(), cv.font(9.8f), p0.y, p1.y - p0.y);
+  cv.dl->AddText(ImVec2(p0.x + cv.d(dusk::kBarPad), ly), look.name, label);
   ImGui::PopFont();
   ImGui::PushFont(app().fontMono, cv.font(9.6f));
   const ImVec2 vsz = ui::TextSizeExact(vs.c_str());
-  const float vy = theme::textTop(ImGui::GetFont(), cv.font(9.6f), p0.y, p1.y - p0.y - cv.d(2.0f));
-  cv.dl->AddText(ImVec2(p1.x - cv.d(6.0f) - vsz.x, vy), act ? C.textHi : fillCol, vs.c_str());
+  const float vy = dusk::fieldTop(dusk::fieldBase(cv, 9.8f, p0.y, p1.y - p0.y));  // on the name's line
+  dusk::noteBar(cv, p0, p1, label, 9.8f, vsz.x);
+  cv.dl->AddText(ImVec2(p1.x - cv.d(dusk::kBarPad) - vsz.x, vy), look.value, vs.c_str());
   ImGui::PopFont();
   cv.dl->PopClipRect();
   ImGui::PopID();
@@ -211,77 +203,14 @@ inline bool pidValueBar(App& a, const dusk::Canvas& cv, ParamId pid, int idSeed,
 
 inline void statusField(const dusk::Canvas& cv, float x, float y, float w, float h, const char* label, const char* valText,
                         float fill01, ImU32 accentCol) {
-  const auto& C = cv.c;
-  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
-  const float r = cv.d(3.0f);
-  cv.dl->AddRectFilled(p0, p1, C.fieldBg, r);
-  cv.dl->AddRect(p0, p1, C.fieldBorder, r, 0, 1.0f);
-  const float bx0 = p0.x + cv.d(2.0f), bx1 = p1.x - cv.d(2.0f), bw = std::max(1.0f, bx1 - bx0);
-  const float by0 = p1.y - cv.d(2.8f), by1 = p1.y - cv.d(0.8f);
-  const float f = std::clamp(fill01, 0.0f, 1.0f);
-  if (f > 0.002f) {
-    cv.dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * f, by1), theme::withAlpha(accentCol, 0.85f), 1.0f);
-  }
-  cv.dl->PushClipRect(ImVec2(p0.x + 2.0f, p0.y), ImVec2(p1.x - 2.0f, p1.y), true);
-  ImGui::PushFont(nullptr, cv.font(9.6f));
-  const float ly = theme::textTop(ImGui::GetFont(), cv.font(9.6f), p0.y, p1.y - p0.y - cv.d(2.0f));
-  cv.dl->AddText(ImVec2(p0.x + cv.d(6.0f), ly), C.textDim, label);
-  ImGui::PopFont();
-  ImGui::PushFont(app().fontMono, cv.font(9.4f));
-  const ImVec2 vsz = ui::TextSizeExact(valText);
-  const float vy = theme::textTop(ImGui::GetFont(), cv.font(9.4f), p0.y, p1.y - p0.y - cv.d(2.0f));
-  cv.dl->AddText(ImVec2(p1.x - cv.d(6.0f) - vsz.x, vy), accentCol, valText);
-  ImGui::PopFont();
-  cv.dl->PopClipRect();
+  (void)fill01;
+  dusk::plainReadout(cv, x, y, w, h, label, valText, accentCol, 9.5f, false, 6.0f);
 }
 
 // Coloured segmented pill selector matching Dusk Grid accent per card (amber / cyan / lime / violet).
 inline bool accentSegSwitch(App& a, const PluginTarget& t, const dusk::Canvas& cv, int param, float x, float y, float w, float h,
                             const char* const* labels, int count, ImU32 col, float fontPt = 9.4f) {
-  const Song& s = a.doc.song();
-  const ParamId pid = t.pid(param);
-  auto desc = describeParam(s, pid);
-  if (!desc || desc->choices.empty()) return false;
-  const int n = count > 0 ? std::min(count, static_cast<int>(desc->choices.size())) : static_cast<int>(desc->choices.size());
-  const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
-  const auto& C = cv.c;
-  bool changed = false;
-  ImGui::PushID(param);
-  const float cw = w / static_cast<float>(n);
-  const float r = cv.d(3.0f);
-  for (int i = 0; i < n; ++i) {
-    const float sx = x + cw * static_cast<float>(i);
-    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < n ? 1.5f : 0.0f), y + h);
-    ImGui::PushID(i);
-    ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##sseg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) {
-      a.doc.setParam(pid, static_cast<double>(i), false);
-      changed = true;
-    }
-    const bool hov = ImGui::IsItemHovered(), on = (i == cur);
-    if (i == 0) pui::devItemHere(pid);
-    pui::paramMenuItem(a, pid);  // automation, MIDI link and macro menu
-    if (on) {
-      const ImU32 ot = theme::mix(C.cardTop, col, C.dark ? 0.24f : 0.16f);
-      const ImU32 ob = theme::mix(C.fieldBg, col, C.dark ? 0.14f : 0.10f);
-      dusk::vgradRect(cv.dl, p0, p1, ot, ob, r);
-      cv.dl->AddRect(p0, p1, theme::withAlpha(col, C.dark ? 0.70f : 0.80f), r, 0, 1.0f);
-      cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.8f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.8f)), col, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
-      cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), C.cardSheen, 1.0f);
-      cv.dl->AddRect(p0, p1, C.raisedBorder, r, 0, 1.0f);
-    }
-    const char* lbl = labels ? labels[i] : desc->choices[static_cast<size_t>(i)].c_str();
-    ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(fontPt));
-    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(fontPt), p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.5f) : 0.0f)),
-                      on ? col : hov ? C.text : C.textDim, lbl);
-    ImGui::PopFont();
-    if (hov) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)]);
-    ImGui::PopID();
-  }
-  ImGui::PopID();
-  return changed;
+  return dusk::segSwitch(a, t, cv, param, x, y, w, h, labels, count, fontPt, col);  // K-633: one joined control
 }
 
 // 3-choice Time Mode segmented switch mapping UI index (0 Stretch, 1 Rubber Band, 2 Resample)
@@ -294,14 +223,13 @@ inline void stretchModeSeg(App& a, const PluginTarget& t, const dusk::Canvas& cv
   int curI = 0;
   for (int i = 0; i < 3; ++i)
     if (stretch::kChoices[i] == cur) curI = i;
-  const auto& C = cv.c;
-  const float cw = w / 3.0f;
-  const float r = cv.d(3.0f);
   ImGui::PushID(SmpStretchMode);
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+  dusk::segTrack(cv, ta, tb);  // K-542: one track, the chosen mode the soft tint (no lit edge, no underline)
   for (int i = 0; i < 3; ++i) {
     const stretch::Mode m = stretch::kChoices[i];
-    const float sx = x + cw * static_cast<float>(i);
-    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i < 2 ? 1.5f : 0.0f), y + h);
+    ImVec2 p0, p1;
+    ui::face::segmentRect(ta, tb, 3, i, 0.0f, &p0, &p1);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
     if (ImGui::InvisibleButton("##stm", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != curI) {
@@ -309,101 +237,80 @@ inline void stretchModeSeg(App& a, const PluginTarget& t, const dusk::Canvas& cv
       if (onSet) onSet(pick);
       else a.doc.setParam(pid, static_cast<double>(pick), false);
     }
-    const bool hov = ImGui::IsItemHovered(), on = (i == curI);
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive(), on = (i == curI);
+    if (a11ytree::collecting()) {  // K-475 A8g
+      a11ytree::node(a11y::Role::Radio, i18n::tr(stretch::modeName(m)));
+      a11ytree::states(on ? a11y::state::Selected : 0);
+    }
     if (i == 0) pui::devItemHere(pid);
     pui::paramMenuItem(a, pid);  // automation, MIDI link and macro menu
-    if (on) {
-      const ImU32 ot = theme::mix(C.cardTop, col, C.dark ? 0.24f : 0.16f);
-      const ImU32 ob = theme::mix(C.fieldBg, col, C.dark ? 0.14f : 0.10f);
-      dusk::vgradRect(cv.dl, p0, p1, ot, ob, r);
-      cv.dl->AddRect(p0, p1, theme::withAlpha(col, C.dark ? 0.72f : 0.82f), r, 0, 1.0f);
-      cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.8f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.8f)), col, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
-      cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), C.cardSheen, 1.0f);
-      cv.dl->AddRect(p0, p1, C.raisedBorder, r, 0, 1.0f);
-    }
-    const char* lbl = i18n::tr(stretch::modeName(m));
-    ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(9.2f));
-    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.2f), p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.5f) : 0.0f)),
-                      on ? col : hov ? C.text : C.textDim, lbl);
-    ImGui::PopFont();
-    if (hov) a.setHint(std::string("Time mode: ") + stretch::modeHint(m));
+    dusk::segInTrack(cv, ta, tb, 3, i, on, hov, held, false, col, i18n::tr(stretch::modeName(m)), 9.2f, "smp::stretchModeSeg");
+    if (hov) a.setHint(keycaps::fill(i18n::N_("Time mode: %s"), {stretch::modeHint(m)}));
     ImGui::PopID();
   }
   ImGui::PopID();
 }
 
-// Glowing TIME FOLLOWS TEMPO (SmpFitTempo) interactive pill.
+// K-542: TIME FOLLOWS TEMPO (SmpFitTempo, the source BPM; 0 = fixed). It was one glowing pill with a dot; now its two
+// parts are separate controls on the row's line: "Follow tempo" with an [Off | On] pair (On takes the song's tempo,
+// Off fixes it), and the source BPM field beside it (drag or scroll to set it, right-click: fixed). The rectangle is
+// the one the pill took; `h` is the row's control height.
 inline void fitTempoPill(App& a, const PluginTarget& t, const dusk::Canvas& cv, float x, float y, float w, float h, ImU32 colHot, ImU32 colLed) {
+  (void)colLed;
   const Song& s = a.doc.song();
   const ParamId pid = t.pid(SmpFitTempo);
   auto desc = describeParam(s, pid);
   if (!desc) return;
   double val = getParam(s, pid).value_or(0.0);
-  const auto& C = cv.c;
-  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
-  ImGui::PushID(SmpFitTempo);
-  ImGui::SetCursorScreenPos(p0);
-  ImGui::InvisibleButton("##smp_fit", cv.sz(w, h));
-  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  pui::devItemHere(pid);
-  pui::paramMenuItem(a, pid);  // automation, MIDI link and macro menu
-  const ImGuiIO& io = ImGui::GetIO();
-  if (act && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f)) {
-    const double next = std::clamp(val + static_cast<double>(io.MouseDelta.x) * 0.5, 0.0, 1000.0);
-    a.doc.setParam(pid, next, true);
-    val = next;
-  }
-  if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-  if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-    a.doc.setParam(pid, 0.0, false);
-    val = 0.0;
-  } else if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-    const double next = val > 0.01 ? 0.0 : std::clamp(s.tempo, 20.0, 400.0);
-    a.doc.setParam(pid, next, false);
-    val = next;
-  } else if (hov && io.MouseWheel != 0.0f) {
-    const double next = std::clamp(val + static_cast<double>(io.MouseWheel) * 1.0, 0.0, 1000.0);
-    a.doc.setParam(pid, next, false);
-    val = next;
-  }
-
   const bool on = val > 0.01;
+  const auto& C = cv.c;
+  ImGui::PushID(SmpFitTempo);
+  const float fieldW = std::min(84.0f, std::floor(w * 0.4f)), pairCellW = w - fieldW - 6.0f;
+  dusk::OnOffOpts oo;
+  oo.accent = colHot, oo.fontPt = 9.6f, oo.name = "Time follows tempo";
+  oo.textTop = &dusk::rowTextTop;  // on the baseline of the row's value fields
+  bool first = true;
+  const int side = dusk::onOffDraw(cv, "##fit", x, y, pairCellW, h, "Follow tempo", on, oo, [&](int) {
+    if (first) pui::devItemHere(pid);
+    first = false;
+    pui::paramMenuItem(a, pid);
+    if (ImGui::IsItemHovered()) a.setHint("Time follows tempo: On plays the sample at the song's tempo from its source BPM (set beside); Off keeps it fixed");
+  });
+  if (side == 1) a.doc.setParam(pid, std::clamp(s.tempo, 20.0, 400.0), false), val = std::clamp(s.tempo, 20.0, 400.0);
+  if (side == 0) a.doc.setParam(pid, 0.0, false), val = 0.0;
+  // the source BPM: a field (only live while following)
+  const float fx = x + w - fieldW;
+  const ImVec2 p0 = cv.p(fx, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  ImGui::InvisibleButton("##smp_fit", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) {  // K-475 A8g: the tempo the sample was made at
+    a11ytree::node(a11y::Role::Slider, i18n::tr("Source BPM"), val > 0.01 ? std::to_string(static_cast<int>(std::lround(val))) : std::string());
+    a11ytree::states(val > 0.01 ? 0 : a11y::state::Disabled);
+  }
+  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  pui::paramMenuItem(a, pid);
+  const ImGuiIO& io = ImGui::GetIO();
+  if (val > 0.01) {
+    if (act && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f)) {
+      val = std::clamp(val + static_cast<double>(io.MouseDelta.x) * 0.5, 20.0, 1000.0);
+      a.doc.setParam(pid, val, true);
+    }
+    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+    if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) a.doc.setParam(pid, 0.0, false), val = 0.0;
+    else if (hov && io.MouseWheel != 0.0f) val = std::clamp(val + static_cast<double>(io.MouseWheel), 20.0, 1000.0), a.doc.setParam(pid, val, false);
+  }
+  const bool live = val > 0.01;
   const float r = cv.d(3.5f);
-  if (on) {
-    dusk::vgradRect(cv.dl, p0, p1, C.onTop, C.onBot, r);
-    cv.dl->AddRect(p0, p1, C.onBorder, r, 0, 1.0f);
-    cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(4.0f), p1.y - cv.d(2.8f)), ImVec2(p1.x - cv.d(4.0f), p1.y - cv.d(0.8f)), colHot, 1.0f);
-  } else {
-    cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, r);
-    cv.dl->AddRect(p0, p1, hov ? C.onBorder : C.fieldBorder, r, 0, 1.0f);
-  }
-
-  const ImVec2 lc(p0.x + cv.d(12.0f), (p0.y + p1.y) * 0.5f);
-  const float lr = cv.d(3.2f);
-  if (on) {
-    if (C.dark) cv.dl->AddCircleFilled(lc, lr * 2.1f, theme::withAlpha(colLed, 0.26f), 14);
-    cv.dl->AddCircleFilled(lc, lr, colLed, 14);
-  } else {
-    cv.dl->AddCircleFilled(lc, lr, C.wellBg, 14);
-    cv.dl->AddCircle(lc, lr, C.textFaint, 14, 1.0f);
-  }
-
-  const float tx = p0.x + cv.d(22.0f);
-  cv.dl->PushClipRect(ImVec2(tx, p0.y), ImVec2(p1.x - cv.d(5.0f), p1.y), true);
-  ImGui::PushFont(app().fontMonoBold, cv.font(7.6f));
-  cv.dl->AddText(ImVec2(tx, p0.y + cv.d(3.5f)), C.textDim, "TIME FOLLOWS TEMPO");
+  cv.dl->AddRectFilled(p0, p1, live && hov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, r);
+  cv.dl->AddRect(p0, p1, C.fieldBorder, r, 0, 1.0f);
+  char vbuf[32];
+  if (live) std::snprintf(vbuf, sizeof vbuf, "%.1f BPM", val);
+  else std::snprintf(vbuf, sizeof vbuf, "%s", i18n::tr("fixed"));
+  ImGui::PushFont(app().fontMono, cv.font(9.6f));
+  theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.6f), p0, p1, live ? C.text : C.textFaint, vbuf);
   ImGui::PopFont();
-  char vbuf[48];
-  if (on) std::snprintf(vbuf, sizeof vbuf, "follows from %.1f BPM", val);
-  else std::snprintf(vbuf, sizeof vbuf, "fixed tempo (double-click to set)");
-  ImGui::PushFont(on ? app().fontMonoBold : app().fontMono, cv.font(9.4f));
-  cv.dl->AddText(ImVec2(tx, p0.y + cv.d(15.0f)), on ? colHot : C.textDim, vbuf);
-  ImGui::PopFont();
-  cv.dl->PopClipRect();
-
-  if (hov) a.setHint("Time follows tempo: drag or scroll to set source BPM, double-click to toggle song BPM, right-click for fixed");
+  if (hov) a.setHint(live ? "Source BPM: the tempo the sample was played at (drag or scroll to set, right-click: fixed)"
+                          : "Source BPM: switch Follow tempo on to set it");
   ImGui::PopID();
 }
 
@@ -480,20 +387,24 @@ inline void drawHeroWaveform(App& a, const PluginTarget& t, const dusk::Canvas& 
   }
   dusk::dashedLine(cv.dl, ImVec2(p0.x + padL, cyL), ImVec2(p1.x - padR, cyL), C.gridSub, cv.d(2.0f), cv.d(4.0f));
   dusk::dashedLine(cv.dl, ImVec2(p0.x + padL, cyR), ImVec2(p1.x - padR, cyR), C.gridSub, cv.d(2.0f), cv.d(4.0f));
-  cv.dl->AddText(ImVec2(p0.x + padL + cv.d(3.0f), cyL - ampH + cv.d(1.0f)), C.textFaint, "L");
-  cv.dl->AddText(ImVec2(p0.x + padL + cv.d(3.0f), cyR - ampH + cv.d(1.0f)), C.textFaint, "R");
   ImGui::PopFont();
 
   const float startP = std::clamp(ed::val(st, SmpStart), 0.0f, 1.0f);
-  const float endP = std::clamp(ed::val(st, SmpEnd, 1.0f), std::min(1.0f, startP + 0.001f), 1.0f);
+  const float endP = gl::clampSafe(ed::val(st, SmpEnd, 1.0f), std::min(1.0f, startP + 0.001f), 1.0f);
   const bool loopOn = ed::bval(st, SmpLoop);
   const float loopS = std::clamp(ed::val(st, SmpLoopStart), 0.0f, 1.0f);
-  const float loopE = std::clamp(ed::val(st, SmpLoopEnd, 1.0f), std::min(1.0f, loopS + 0.001f), 1.0f);
+  const float loopE = gl::clampSafe(ed::val(st, SmpLoopEnd, 1.0f), std::min(1.0f, loopS + 0.001f), 1.0f);
   const float fadeIn = std::clamp(ed::val(st, SmpFadeIn), 0.0f, 0.5f);
   const float fadeOut = std::clamp(ed::val(st, SmpFadeOut), 0.0f, 0.5f);
   const float loopXf = std::clamp(ed::val(st, SmpLoopXfade), 0.0f, 0.5f);
   const bool reverse = ed::bval(st, SmpReverse);
   const bool swapSt = ed::bval(st, SmpSwapStereo);
+
+  const float xStart = p0.x + padL + startP * pw;
+  const float xEnd = p0.x + padL + endP * pw;
+  const float xLoop0 = p0.x + padL + loopS * pw;
+  const float xLoop1 = p0.x + padL + loopE * pw;
+  std::function<void()> hintText;  // the words of the empty display, drawn over the trim shade
 
   // Stereo L/R waveform rendering from actual loaded sample (or clean empty prompt)
   const SampleWarp sw8 = sampleWarpOf(st);
@@ -565,17 +476,40 @@ inline void drawHeroWaveform(App& a, const PluginTarget& t, const dusk::Canvas& 
     cv.dl->AddPolyline(topR.data(), cols, rimR, 0, cv.d(1.0f));
     cv.dl->AddPolyline(botR.data(), cols, rimR, 0, cv.d(1.0f));
   } else {
+    // K-660: no grid line runs through the hint, it stands beside the Start and End lines, and the trim shade lies under its
+    // words, not over them (a hint, not a disabled control: AA on the region wash, k457)
     ImGui::PushFont(nullptr, cv.font(10.5f));
-    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(10.5f), ImVec2(p0.x + padL, p0.y + padT), ImVec2(p1.x - padR, p0.y + padT + ph),
-                      C.textFaint, st.data.empty() ? "Drop an audio file here, or click Replace sample..." : "Decoding sample...");
+    const char* hint = st.data.empty() ? "Drop an audio file here, or click Replace sample..." : "Decoding sample...";
+    ImFont* hf = ImGui::GetFont();
+    const float hz = cv.font(10.5f), hw = hf->CalcTextSizeA(hz, FLT_MAX, 0.0f, hint).x;
+    const ImVec2 at(dusk::clearX(p0.x + padL, p1.x - padR, hw, {xStart, xEnd, loopOn ? xLoop0 : xStart, loopOn ? xLoop1 : xEnd}, cv.d(6.0f)),
+                    theme::textTop(hf, hz, p0.y + padT, ph));
+    dusk::plotLabel(cv.dl, at, 0, hint, 0, hz);
+    hintText = [=, &cv, &C] { cv.dl->AddText(hf, hz, at, C.textDim, hint); };
     ImGui::PopFont();
   }
 
-  const float xStart = p0.x + padL + startP * pw;
-  const float xEnd = p0.x + padL + endP * pw;
-  const float xLoop0 = p0.x + padL + loopS * pw;
-  const float xLoop1 = p0.x + padL + loopE * pw;
   const float yTop = p0.y + padT, yBot = p0.y + padT + ph;
+
+  // The channel letters, on a plain field in the well's own colour (the waveform runs behind it): at the left edge, or right of
+  // a handle's line and flag that stand there. Under the trim curtains, as the waveform is.
+  {
+    ImGui::PushFont(app().fontMono, cv.font(7.6f));
+    const float marks[4] = {xStart, xEnd, xLoop0, xLoop1};
+    const ImVec2 ls = ImGui::CalcTextSize("R");
+    float lx = p0.x + padL + cv.d(3.0f);
+    for (int pass = 0; pass < 4; ++pass)
+      for (int k = 0; k < (loopOn ? 4 : 2); ++k) {
+        const float m0 = marks[k] - cv.d(k % 2 == 0 ? 2.0f : 8.0f), m1 = marks[k] + cv.d(k % 2 == 0 ? 8.0f : 2.0f);  // the line and its flag, 2 px clear
+        if (lx < m1 && lx + ls.x > m0) lx = m1 + cv.d(1.0f);
+      }
+    for (int k = 0; k < 2; ++k) {
+      const ImVec2 at(lx, (k ? cyR : cyL) - ampH + cv.d(1.0f));
+      cv.dl->AddRectFilled(ImVec2(at.x - cv.d(1.0f), at.y), ImVec2(at.x + ls.x + cv.d(1.0f), at.y + ls.y), C.wellBg);
+      cv.dl->AddText(at, C.textFaint, k ? "R" : "L");
+    }
+    ImGui::PopFont();
+  }
 
   // Start / End shaded trim curtains
   const ImU32 curtainCol = theme::withAlpha(P.dark ? P.surface950 : P.surface700, C.dark ? 0.72f : 0.44f);
@@ -593,6 +527,8 @@ inline void drawHeroWaveform(App& a, const PluginTarget& t, const dusk::Canvas& 
     }
     cv.dl->AddRectFilled(ImVec2(xLoop0, yTop), ImVec2(xLoop1, yTop + cv.d(3.8f)), theme::withAlpha(colHot, 0.85f), cv.d(1.0f));
   }
+
+  if (hintText) hintText();
 
   // Fade In / Fade Out dashed lime curves + glowing handles
   const float spanW = std::max(1.0f, xEnd - xStart);
@@ -653,6 +589,7 @@ inline void drawHeroWaveform(App& a, const PluginTarget& t, const dusk::Canvas& 
       if (dist < best) best = dist, nearMk = k;
     }
   }
+  if (dusk::lg::tracing()) std::fprintf(stderr, "plottick start %.4f %.1f %.1f\nplottick end %.4f %.1f %.1f\nplottick span 1.0 %.1f %.1f\n", startP, xStart, (yTop + yBot) * 0.5f, endP, xEnd, (yTop + yBot) * 0.5f, p0.x + padL, p0.x + padL + pw);  // (dev: k660_graph_pointer_app)
   if (ImGui::IsItemActivated()) drag = nearMk;
   if (act && drag >= 0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.5f)) {
     const int k = drag, other = k ^ 1;
@@ -683,8 +620,9 @@ inline void drawHeroWaveform(App& a, const PluginTarget& t, const dusk::Canvas& 
   std::snprintf(sBuf, sizeof sBuf, "START %d%%", static_cast<int>(std::lround(startP * 100.0f)));
   std::snprintf(eBuf, sizeof eBuf, "END %d%%", static_cast<int>(std::lround(endP * 100.0f)));
   const ImVec2 sSz = ui::TextSizeExact(sBuf), eSz = ui::TextSizeExact(eBuf);
-  const float sxLbl = std::clamp(xStart + cv.d(4.0f), p0.x + padL, p1.x - padR - sSz.x);
-  const float exLbl = std::clamp(xEnd - cv.d(4.0f) - eSz.x, sxLbl + sSz.x + cv.d(8.0f), p1.x - padR - eSz.x);
+  // (K-660: START leaves room for END: with both markers at the far end END used to hang out of the display)
+  const float sxLbl = gl::clampSafe(xStart + cv.d(4.0f), p0.x + padL, p1.x - padR - eSz.x - cv.d(8.0f) - sSz.x);
+  const float exLbl = gl::clampSafe(xEnd - cv.d(4.0f) - eSz.x, sxLbl + sSz.x + cv.d(8.0f), p1.x - padR - eSz.x);
   cv.dl->AddText(ImVec2(sxLbl, ly), C.textHi, sBuf);
   cv.dl->AddText(ImVec2(exLbl, ly), C.textHi, eBuf);
   if (loopOn) {
@@ -704,7 +642,11 @@ inline void drawHeroWaveform(App& a, const PluginTarget& t, const dusk::Canvas& 
   if (hov)
     a.setHint(warping ? "Warp mode: click to add a warp marker, drag to stretch, double-click removes it"
                       : "Interactive stereo waveform · drag Start/End/Loop handles or drop an audio file");
-  if (t.isChannel()) warpwave::sampleWell(a, t.owner, "##smpwarp", p0, p1, smp, C.text);
+  if (t.isChannel()) {
+    warpwave::WellOpts wo;
+    wo.buttonRight = 44;  // (the End handle's flag and the fade-out dot stand in this corner)
+    warpwave::sampleWell(a, t.owner, "##smpwarp", p0, p1, smp, C.text, wo);
+  }
 }
 
 inline void drawDualEnvScope(const dusk::Canvas& cv, ImVec2 p0, ImVec2 p1, const PluginState& st, ImU32 colHot, ImU32 colMod) {
@@ -751,7 +693,7 @@ inline void drawFilterBodeScope(App& a, const PluginTarget& t, const dusk::Canva
   };
   const float y0 = p0.y + padT + ph * 0.42f;
   auto dbToY = [&](double db) {
-    return std::clamp(y0 - static_cast<float>(std::clamp(db, -24.0, 14.0)) * (ph * 0.50f / 22.0f), p0.y + padT + cv.d(2.0f), p0.y + padT + ph - cv.d(2.0f));
+    return gl::clampSafe(y0 - static_cast<float>(std::clamp(db, -24.0, 14.0)) * (ph * 0.50f / 22.0f), p0.y + padT + cv.d(2.0f), p0.y + padT + ph - cv.d(2.0f));
   };
 
   dusk::dashedLine(cv.dl, ImVec2(p0.x + padL, y0), ImVec2(p1.x - padR, y0), C.gridLine, cv.d(2.5f), cv.d(3.5f));
@@ -918,9 +860,17 @@ inline void drawEditor(App& a, const PluginTarget& t, float width, const DrawOpt
   {
     const std::string fileName = rawPath.empty() ? std::string("No sample loaded") : std::filesystem::path(rawPath).filename().string();
     char metaBuf[128] = "";
+    // K-480 Q6: a 5.1 / 7.1 file plays its front pair unless this project folds it (SurroundSettings::foldFiles).
+    const int fileCh = smp ? smp->fileChannels : 0;
+    const bool surroundFile = fileCh == 6 || fileCh == 8;
+    const bool folded = surroundFile && a.doc.song().surround.folds(rawPath);
     if (smp) {
-      std::snprintf(metaBuf, sizeof metaBuf, "%.1f kHz \xC2\xB7 %s \xC2\xB7 %.2f s", smp->sampleRate / 1000.0,
-                    smp->mono() ? "MONO" : "STEREO", smp->seconds());
+      char kind[32];
+      if (surroundFile)
+        std::snprintf(kind, sizeof kind, "%s \xC2\xB7 %s", fileCh == 6 ? "5.1" : "7.1", folded ? "FOLDED" : "FRONT L/R");
+      else
+        std::snprintf(kind, sizeof kind, "%s", smp->monoFile() ? "MONO" : "STEREO");
+      std::snprintf(metaBuf, sizeof metaBuf, "%.1f kHz \xC2\xB7 %s \xC2\xB7 %.2f s", smp->sampleRate / 1000.0, kind, smp->seconds());
     }
     const float fileW = opts.inClipEditor ? std::clamp(220.0f + extra * 0.35f, 200.0f, 380.0f) : 320.0f;
     const ImVec2 fp0 = cv.p(mx + 8.0f, 10.0f), fp1 = cv.p(mx + 8.0f + fileW, 32.0f);
@@ -963,6 +913,15 @@ inline void drawEditor(App& a, const PluginTarget& t, float width, const DrawOpt
     if (actionButton(a, cv, "##smp_loupe", bx, 10, loupeW, 22, "Edit in Loupe", "Edit this sample in Loupe: every edit comes back to this channel"))
       doLoupe();
     bx += loupeW + 10.0f;
+
+    if (surroundFile) {  // K-480 Q6: fold this file to stereo, or play its front pair (one undo step, this project only)
+      const float foldW = 112.0f;
+      const char* hint = folded ? "Every speaker of this surround file is mixed into left and right. Click to hear only its front pair again"
+                                : "Only the front left and right of this surround file play. Click to mix every speaker into left and right";
+      if (actionButton(a, cv, "##smp_fold", bx - 4.0f, 10, foldW, 22, folded ? "Folded to stereo" : "Fold to stereo", hint, folded))
+        surround::setFileFolded(a.doc, rawPath, !folded);
+      bx += foldW + 6.0f;
+    }
 
     if (opts.inClipEditor && t.isChannel()) {
       // Compact Channel strip (Volume / Pan / Pitch) right-aligned on the top bar so ClipEditor Main view exposes all channel controls cleanly
@@ -1021,8 +980,8 @@ inline void drawEditor(App& a, const PluginTarget& t, float width, const DrawOpt
     const float fitW = 208.0f + extra * 0.22f;
     const float remW = fullW - 24.0f - segW - fitW - 5.0f * 8.0f;
     const float vfW = std::floor(remW * 0.25f);
-    stretchModeSeg(a, t, cv, sx, 220, segW, 22, colHot, opts.onSetStretchMode);
-    fitTempoPill(a, t, cv, sx + segW + 8.0f, 210, fitW, 32, colHot, colLed);
+    stretchModeSeg(a, t, cv, sx, 216, segW, 22, colHot, opts.onSetStretchMode);  // centred on the row's line (215 + 24 / 2)
+    fitTempoPill(a, t, cv, sx + segW + 8.0f, 215, fitW, 24, colHot, colLed);  // K-542: on the row's line (pair + BPM field)
     const float vx0 = sx + segW + 8.0f + fitW + 8.0f;
     dusk::valueBar(a, t, cv, SmpTimeStretch, vx0, 215, vfW, 24, "Time Stretch", colHot, fmtTimes);
     dusk::valueBar(a, t, cv, SmpPitchShift, vx0 + vfW + 8.0f, 215, vfW, 24, "Pitch Shift", colMod, fmtCents);
@@ -1065,7 +1024,7 @@ inline void drawEditor(App& a, const PluginTarget& t, float width, const DrawOpt
     dusk::comboField(a, t, cv, SmpDeclick, ix, r3Y + 84.0f, iw, 21, "Declick", C.textHi);
 
     const float c4 = iw / 4.0f;
-    dusk::knob(a, t, cv, SmpStart, ix + c4 * 0.5f, r3Y + 116.0f, 26, "Start", c4, C.textHi, false, fmtPct);
+    dusk::knob(a, t, cv, SmpStart, ix + c4 * 0.5f, r3Y + 116.0f, 26, C_("start position", "Start"), c4, C.textHi, false, fmtPct);
     dusk::knob(a, t, cv, SmpEnd, ix + c4 * 1.5f, r3Y + 116.0f, 26, "End", c4, C.textHi, false, fmtPct);
     dusk::knob(a, t, cv, SmpLoopStart, ix + c4 * 2.5f, r3Y + 116.0f, 26, "Loop In", c4, colHot, false, fmtPct);
     dusk::knob(a, t, cv, SmpLoopEnd, ix + c4 * 3.5f, r3Y + 116.0f, 26, "Loop Out", c4, colHot, false, fmtPct);
@@ -1083,6 +1042,8 @@ inline void drawEditor(App& a, const PluginTarget& t, float width, const DrawOpt
     else if (ed::bval(st, SmpNormalize)) std::snprintf(procTag, sizeof procTag, "PRE-NORM");
     else std::snprintf(procTag, sizeof procTag, "%d ACTIVE", activeProc);
     dusk::caption(cv, ix, r3Y + 258.0f, iw, "SAMPLE PROCESSING", procTag, activeProc > 0 ? colLed : C.textDim);
+    const dusk::OnOffBlock left(ix, halfW, {"Normalize", "Rev Polarity"});  // K-545: one pair width down the column
+    const dusk::OnOffBlock right(ix + halfW + 6.0f, iw - halfW - 6.0f, {"Remove DC", "Swap Stereo"});
     dusk::togglePill(a, t, cv, SmpNormalize, ix, r3Y + 277.0f, halfW, 22, "Normalize", true, colLed);
     dusk::togglePill(a, t, cv, SmpRemoveDc, ix + halfW + 6.0f, r3Y + 277.0f, iw - halfW - 6.0f, 22, "Remove DC", true, colLed);
     dusk::togglePill(a, t, cv, SmpPolarity, ix, r3Y + 306.0f, halfW, 22, "Rev Polarity", true, colHot);
@@ -1239,6 +1200,7 @@ inline void drawEditor(App& a, const PluginTarget& t, float width, const DrawOpt
     detail::vrule(cv, rx - 11.0f, r4Y + 30.0f, 82.0f);
     static const char* const kRooms[2] = {"Room", "Hall"};
     accentSegSwitch(a, t, cv, SmpPreReverbType, rx, r4Y + 34.0f, rightPanelW, 22, kRooms, 2, colViolet, 9.2f);
+    const dusk::OnOffBlock column(rx, rightPanelW, {"Boost Clip", "Stereo Fade"});  // K-545: one pair width down the column
     dusk::togglePill(a, t, cv, SmpPreClip, rx, r4Y + 64.0f, rightPanelW, 21, "Boost Clip", true, colRose);
     dusk::togglePill(a, t, cv, SmpPreFadeStereo, rx, r4Y + 92.0f, rightPanelW, 21, "Stereo Fade", true, colViolet);
   }

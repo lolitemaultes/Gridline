@@ -46,8 +46,7 @@ layout. Only its octave keys and the octave menu change it. Selecting another ch
 preset, replacing an instrument or clicking into a plugin's window leaves it where it was, and the
 same key plays the same note.
 
-The first note key plays C of the octave picked. In Studio, at octave 4, **Z** plays 48. On the A
-row of Clips and Smooth, **A** plays 60. The Tracker counts octaves as its pattern editor does: at
+The first note key plays C of the octave picked. In Studio, at octave 4, **Z** plays 48. The Tracker counts octaves as its pattern editor does: at
 octave 4, **Z** plays C-4 (60), wherever the keyboard is (the pattern, the instrument list, a plugin
 window or the Sample editor), and F1 to F8 pick the octave there.
 

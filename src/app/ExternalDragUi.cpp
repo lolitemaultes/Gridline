@@ -2,7 +2,6 @@
 #include "ExternalDragUi.h"
 #include "../core/ThreadName.h"
 #include "Keys.h"
-#include "LiveLook.h"
 #include "../core/RemoteFs.h"
 #include "../core/ProjectFiles.h"
 #include <algorithm>
@@ -104,12 +103,6 @@ void cancel(App& a, bool byUser) {
   }
 }
 
-std::string fmt(const char* f, int n, const char* s) {
-  char buf[256];
-  std::snprintf(buf, sizeof buf, f, n, s);
-  return buf;
-}
-
 // What the drag shows next to the pointer.
 void preview() {
   const size_t n = st.items.size();
@@ -120,7 +113,7 @@ void preview() {
                         : k == Kind::Folder                   ? ui::Icon::Folder
                         : k == Kind::Project || k == Kind::Flp ? ui::Icon::Song
                                                                : ui::Icon::File;
-  std::string text = n == 1 ? xdrop::displayName(first) : fmt(i18n::tr("%d files: %s"), static_cast<int>(n), xdrop::displayName(first).c_str());
+  std::string text = n == 1 ? xdrop::displayName(first) : i18n::pluralf(static_cast<long>(n), "%d file: %s", "%d files: %s", static_cast<int>(n), xdrop::displayName(first).c_str());
   if (n > 1) text += ", …";
   ui::DragPreview(icon, text.c_str(), k == Kind::Audio ? theme::rgb(theme::role::kPaint) : 0);
 }
@@ -287,15 +280,8 @@ void beginFrame(App& a) {
     // No window took the drag last frame: what dropping here would do.
     if (GImGui->DragDropAcceptIdPrev == 0 && !st.items.empty() && !isDevPlugin(st.items)) {
       const xdrop::Plan p = browserui::planFor(a, st.items, browse::DropTarget::Workspace, browserui::DropPlace{}, browserui::currentMods());
-      bool projects = true;  // N46-06 (see openFiles): in Clips only projects open from here
-      for (const xdrop::Item& it : st.items) projects = projects && (xdrop::kindOf(it) == browse::Kind::Project || xdrop::kindOf(it) == browse::Kind::Flp);
-      if (livelook::active(a) && !projects) {
-        a.setHint(i18n::tr("Drop files on a track, a slot or the empty column to make clips"));
-        xdrop::setHoverAccepted(false);
-      } else {
-        if (!p.label.empty()) a.setHint(p.label);
-        xdrop::setHoverAccepted(p.accepted());
-      }
+      if (!p.label.empty()) a.setHint(p.label);
+      xdrop::setHoverAccepted(p.accepted());
     } else {
       xdrop::setHoverAccepted(true);
     }
@@ -310,7 +296,7 @@ void beginFrame(App& a) {
           ++waitingN;
           if (name.empty()) name = xdrop::displayName(d.items[i]), prog = d.progress[i];
         }
-    std::string h = waitingN == 1 ? std::string(i18n::tr("Receiving ")) + name : fmt(i18n::tr("Receiving %d files (%s …)"), waitingN, name.c_str());
+    std::string h = waitingN == 1 ? std::string(i18n::tr("Receiving ")) + name : i18n::pluralf(waitingN, "Receiving %d file (%s …)", "Receiving %d files (%s …)", waitingN, name.c_str());
     if (prog >= 0) h += " " + std::to_string(static_cast<int>(prog * 100)) + "%";
     a.setHint(h);
   }
@@ -364,7 +350,7 @@ void defer(App& a, const std::vector<xdrop::Item>& items, browse::DropTarget tar
     }
   }
   gDeferred.push_back(std::move(d));
-  a.notify(n == 1 ? std::string(i18n::tr("Receiving the dropped file…")) : fmt(i18n::tr("Receiving %d dropped files…"), n, ""));
+  a.notify(n == 1 ? std::string(i18n::tr("Receiving the dropped file…")) : i18n::plural(n, "Receiving %d dropped file…", "Receiving %d dropped files…"));
 }
 
 // ------------------------------------------------------------------- SDL

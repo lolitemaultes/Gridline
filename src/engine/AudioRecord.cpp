@@ -5,11 +5,15 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include "../core/ClipLock.h"
 #include "../core/Automation.h"
+#include "../core/ReceiptOrigin.h"
 #include "../core/TrackModes.h"
 #include "../packs/edison/edison.h"
 #include "ArmedRing.h"
+#include "ProvenanceRender.h"
 #include "ClipOps.h"
+#include "../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -86,6 +90,7 @@ void AudioRecorder::pump(AudioEngine& engine, const Rings& rings) {
       RecordedTake t;
       t.mixer = e.mixer;
       t.startTick = e.tick;
+      t.clock = e.clock;      // K-321n
       t.armStart = e.armPos;  // K-123 (0.7.7)
       t.punchIn = e.punch;
       if (t.punchIn) t.punchInTick = e.tick;
@@ -196,7 +201,36 @@ int recordTrackFor(const Song& song, ObjectId mixer) {
   return i;
 }
 
-TakePlacement takePlacement(const Song& song, const std::vector<RecordedTake>& takes, size_t i, const TakeCommitOptions& o) {
+int addTrackForTake(Song& song, ObjectId mixer, int at) {
+  const int t = at >= 0 ? at : trackmodes::usedTrackCount(song);
+  if (!trackmodes::insertTrackAt(song, t)) return -1;
+  if (song.mixerTrack(mixer) && mixer != song.masterId() && trackmodes::recordTrack(song, mixer) < 0)
+    song.tracks[static_cast<size_t>(t)].mode = TrackMode::Audio, song.tracks[static_cast<size_t>(t)].mixer = mixer;
+  return t;
+}
+
+namespace {
+// The rows a mixer track's takes need: one, or one for each pass where they stack.
+int takeRows(const std::vector<RecordedTake>& takes, ObjectId mixer, bool lanes) {
+  int lo = 0, hi = -1;
+  for (const RecordedTake& t : takes)
+    if (t.frames() > 0 && t.mixer == mixer) lo = hi < 0 ? t.pass : std::min(lo, t.pass), hi = std::max(hi, t.pass);
+  return hi < 0 ? 0 : lanes ? 1 : hi - lo + 1;
+}
+// Where the take's track is; for one that was deleted, the track addTrackForTake makes for it.
+int homeTrack(const Song& song, const std::vector<RecordedTake>& takes, ObjectId mixer, const TakeCommitOptions& o) {
+  const auto at = o.homes.find(mixer);
+  if (at == o.homes.end()) return recordTrackFor(song, mixer);
+  if (at->second >= 0) return at->second;
+  int t = trackmodes::usedTrackCount(song);
+  for (auto it = o.homes.begin(); it != at; ++it)
+    if (it->second < 0) t += takeRows(takes, it->first, o.lanes);
+  return t;
+}
+}  // namespace
+
+// Where a take goes when no track is locked.
+static TakePlacement ownPlacement(const Song& song, const std::vector<RecordedTake>& takes, size_t i, const TakeCommitOptions& o) {
   TakePlacement r;
   if (i >= takes.size()) return r;
   const RecordedTake& t = takes[i];
@@ -217,13 +251,64 @@ TakePlacement takePlacement(const Song& song, const std::vector<RecordedTake>& t
   r.color = mt && mt->color != 0x50565E ? mt->color : 0xC8724E;
   // The track's lane (later passes stack below).
   // K-123: as lanes every pass stays on the track; otherwise later passes stack below.
-  r.track = std::clamp(recordTrackFor(song, t.mixer) + (r.grouped && !o.lanes ? t.pass - firstPass : 0), 0, kMaxPlaylistTracks - 1);
+  r.track = std::clamp(homeTrack(song, takes, t.mixer, o) + (r.grouped && !o.lanes ? t.pass - firstPass : 0), 0, kMaxPlaylistTracks - 1);
   if (r.grouped) {
     r.lane = o.lanes;
     r.take = t.pass - firstPass;
     r.muted = o.muteEarlierTakes && t.pass != lastPass;
   }
   return r;
+}
+
+TakePlacement takePlacement(const Song& song, const std::vector<RecordedTake>& takes, size_t i, const TakeCommitOptions& o) {
+  const TakePlacement r = ownPlacement(song, takes, i, o);
+  return cliplock::locked(song, r.track) && i < takes.size() && takes[i].frames() > 0 ? takePlacements(song, takes, o)[i] : r;
+}
+
+std::vector<TakePlacement> takePlacements(const Song& song, const std::vector<RecordedTake>& takes, const TakeCommitOptions& o) {
+  std::vector<TakePlacement> out(takes.size());
+  bool any = false;
+  for (size_t i = 0; i < takes.size(); ++i) {
+    if (takes[i].frames() == 0) continue;
+    out[i] = ownPlacement(song, takes, i, o);
+    any = any || cliplock::locked(song, out[i].track);
+  }
+  if (!any) return out;
+  TempoMap map;
+  map.build(song);
+  // The takes that stay hold their place; then each mixer track's takes of a locked track move as one.
+  std::vector<cliplock::Span> taken;
+  std::map<std::pair<ObjectId, int>, cliplock::Span> away;
+  std::vector<std::pair<ObjectId, int>> order;
+  for (size_t i = 0; i < takes.size(); ++i) {
+    if (takes[i].frames() == 0) continue;
+    const TakeSpan sp = takeSpan(map, takes[i].startTick, takes[i].frames(), o.sampleRate);
+    const cliplock::Span at{out[i].track, sp.start, sp.start + sp.length};
+    if (!cliplock::locked(song, at.track)) {
+      taken.push_back(at);
+      continue;
+    }
+    const auto key = std::make_pair(takes[i].mixer, at.track);
+    if (auto it = away.find(key); it != away.end()) {
+      it->second.start = std::min(it->second.start, at.start), it->second.end = std::max(it->second.end, at.end);
+    } else {
+      away.emplace(key, at);
+      order.push_back(key);
+    }
+  }
+  for (const auto& key : order) {
+    cliplock::Span& at = away[key];
+    const int to = cliplock::freeTrack(song, at.track, at.start, at.end, taken);
+    if (to < 0) continue;  // (every track there can be is used: it stays, rather than be lost)
+    at.track = to;
+    taken.push_back(at);
+  }
+  for (size_t i = 0; i < takes.size(); ++i) {
+    if (takes[i].frames() == 0) continue;
+    const auto it = away.find(std::make_pair(takes[i].mixer, out[i].track));
+    if (it != away.end() && it->second.track != out[i].track) out[i].lockedFrom = out[i].track, out[i].track = it->second.track;
+  }
+  return out;
 }
 
 TakeSpan takeSpan(const TempoMap& map, double startTick, int64_t frames, double sampleRate) {
@@ -256,11 +341,11 @@ void punchCrossfade(Song& song, const TempoMap& map, ObjectId clipId, const Reco
   Tick cutA = ts, cutB = te;
   if (t.punchIn && t.punchInTick >= 0) {
     cutA = static_cast<Tick>(std::ceil(map.tickAtSeconds(map.secondsAt(t.punchInTick) + fade * 0.5) - 1e-6));
-    cutA = std::clamp<Tick>(cutA, ts + 1, te);
+    cutA = gl::clampSafe<Tick>(cutA, ts + 1, te);
   }
   if (t.punchOut && t.punchOutTick >= 0) {
     cutB = static_cast<Tick>(std::floor(map.tickAtSeconds(map.secondsAt(t.punchOutTick) - fade * 0.5) + 1e-6));
-    cutB = std::clamp<Tick>(cutB, ts, te - 1);
+    cutB = gl::clampSafe<Tick>(cutB, ts, te - 1);
   }
   const double inLen = t.punchIn ? secs(ts, cutA) : 0.0, outLen = t.punchOut ? secs(cutB, te) : 0.0;
   // The old audio on the track under the take (not takes in lanes: the comp looks after those).
@@ -396,7 +481,8 @@ std::vector<RecordedTake> recoverLastPass(const ArmRings& rings, double sampleRa
   return out;
 }
 
-TakeCommitResult commitTakes(Song& song, const std::vector<RecordedTake>& takes, const TakeCommitOptions& o) {
+TakeCommitResult commitTakes(Song& song, const std::vector<RecordedTake>& takes, const TakeCommitOptions& options) {
+  TakeCommitOptions o = options;
   TakeCommitResult res;
   if (takes.empty()) return res;
   std::error_code ec;
@@ -404,10 +490,18 @@ TakeCommitResult commitTakes(Song& song, const std::vector<RecordedTake>& takes,
   TempoMap map;
   map.build(song);
   const double sr = o.sampleRate > 0 ? o.sampleRate : 44100.0;
+  // K-94: tracks at the end for the takes whose own was deleted, in the order homeTrack counts them.
+  for (auto it = o.homes.begin(); it != o.homes.end();) {
+    const int rows = it->second < 0 ? takeRows(takes, it->first, o.lanes) : 0;
+    const int first = res.newTracks.empty() ? trackmodes::usedTrackCount(song) : res.newTracks.back() + 1;
+    if (it->second < 0) it->second = first;
+    bool room = true;
+    for (int k = 0; k < rows && room; ++k)
+      if (room = addTrackForTake(song, it->first, first + k) >= 0; room) res.newTracks.push_back(first + k);
+    it = room ? std::next(it) : o.homes.erase(it);
+  }
   // Placements first (from the song as it was before any take is placed).
-  std::vector<TakePlacement> place(takes.size());
-  for (size_t i = 0; i < takes.size(); ++i)
-    if (takes[i].frames() > 0) place[i] = takePlacement(song, takes, i, o);
+  const std::vector<TakePlacement> place = takePlacements(song, takes, o);
   // One take group id per grouped mixer track.
   std::map<ObjectId, ObjectId> group;
   for (size_t i = 0; i < takes.size(); ++i)
@@ -429,7 +523,21 @@ TakeCommitResult commitTakes(Song& song, const std::vector<RecordedTake>& takes,
     const std::string& name = pl.name;
     const std::string path = packs::edison::renderPath(o.dir, cleanFileName(name), packs::edison::audioHash(a));
     std::string err;
-    if (!packs::edison::writeWavFile(path, packs::edison::makeContent(a), o.bits == 24 || o.bits == 16 ? o.bits : 32, &err)) {
+    packs::edison::Content content = packs::edison::makeContent(a);
+    if (o.trail && t.clock >= 0) {
+      // The live pass's seconds the take's frames were played at (the punch pad's too); the
+      // leading silence before them plays nothing.
+      const double lead = static_cast<double>(pad) / sr, held = static_cast<double>(t.frames()) / sr;
+      receipt::OriginV2 og = o.trail->origin(held, 0, "record", static_cast<double>(t.clock - t.padBefore) / sr);
+      for (receipt::SourceMap& m : og.maps) {
+        if (!m.rep.empty()) m.segs = receipt::expand(m), m.rep.clear();
+        for (receipt::Seg& g : m.segs) g[0] += lead, g[1] += lead;
+      }
+      og.length = lead + held;
+      if (!og.maps.empty()) packs::edison::setProv(content, std::make_shared<const receipt::OriginV2>(std::move(og)));
+    }
+    // origin: record (the live pass's trail of the take, K-321n)
+    if (!packs::edison::writeWavFile(path, content, o.bits == 24 || o.bits == 16 ? o.bits : 32, &err)) {
       res.error = err.empty() ? "could not write " + path : err;
       continue;
     }
@@ -444,10 +552,13 @@ TakeCommitResult commitTakes(Song& song, const std::vector<RecordedTake>& takes,
     ch.mixerTrack = t.mixer != kNoId && song.mixerTrack(t.mixer) ? t.mixer : song.masterId();
     song.channels.push_back(ch);
     res.channels.push_back(ch.id);
+    res.tracks.push_back(pl.track);
+    res.lockedFrom.push_back(pl.lockedFrom);
     // Clip on the track's lane (later passes stack below).
     const int track = pl.track;
     if (static_cast<int>(song.tracks.size()) <= track) song.tracks.resize(static_cast<size_t>(track) + 1);
-    if (o.nameTracks && song.tracks[static_cast<size_t>(track)].name.empty())  // K-123: a lane track takes the base name ("Guitar")
+    const bool made = std::find(res.newTracks.begin(), res.newTracks.end(), track) != res.newTracks.end();  // (it is named as any new track)
+    if (o.nameTracks && !made && song.tracks[static_cast<size_t>(track)].name.empty())  // K-123: a lane track takes the base name ("Guitar")
       song.tracks[static_cast<size_t>(track)].name = pl.lane ? takeBaseName(song, t.mixer, o.naming) : name;
     Clip c;
     c.id = song.allocateId();

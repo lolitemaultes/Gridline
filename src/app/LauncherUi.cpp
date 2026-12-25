@@ -1,4 +1,5 @@
 // Gridline - J-141: the welcome launcher (see LauncherUi.h, core/Launcher.h).
+#include "GsfLive.h"
 #include "LauncherUi.h"
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
@@ -36,6 +37,7 @@
 #include "Theme.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::launcherui {
 
@@ -305,7 +307,7 @@ std::string ageText(int64_t then, int64_t now) {
     case recents::AgeUnit::Minutes: std::snprintf(b, sizeof b, tr("%d min ago"), g.count); return b;
     case recents::AgeUnit::Hours: std::snprintf(b, sizeof b, tr("%d h ago"), g.count); return b;
     case recents::AgeUnit::Yesterday: return tr("Yesterday");
-    case recents::AgeUnit::Days: std::snprintf(b, sizeof b, tr("%d days ago"), g.count); return b;
+    case recents::AgeUnit::Days: std::snprintf(b, sizeof b, tr("%d days ago"), g.count); return b;  // count-ok: 2 or more (1 is Yesterday)
     case recents::AgeUnit::Date: {
       static const char* months[] = {i18n::N_("Jan"), i18n::N_("Feb"), i18n::N_("Mar"), i18n::N_("Apr"), i18n::N_("May"), i18n::N_("Jun"),
                                      i18n::N_("Jul"), i18n::N_("Aug"), i18n::N_("Sep"), i18n::N_("Oct"), i18n::N_("Nov"), i18n::N_("Dec")};
@@ -334,7 +336,7 @@ std::string facts(const preview::Sketch& k) {
   std::string s = tempoText(k.tempo);
   char b[32];
   if (k.kind == preview::Kind::Arrangement && k.bars > 0) {
-    std::snprintf(b, sizeof b, k.bars == 1 ? tr("%d bar") : tr("%d bars"), k.bars);
+    std::snprintf(b, sizeof b, "%s", i18n::plural(k.bars, "%d bar", "%d bars").c_str());
     s += std::string("  \xC2\xB7  ") + b;
   } else if (k.kind == preview::Kind::Pattern) {
     s += std::string("  \xC2\xB7  ") + tr("Pattern");
@@ -439,7 +441,7 @@ void buildTiles(App& a, std::vector<Tile>& tiles, std::vector<launcher::Item>& i
       t.meta = age.empty() ? f : f.empty() ? age : age + "  \xC2\xB7  " + f;
     }
   } else {
-    section(tr("Start"));
+    section(tr(C_("begin", "Start")));
     {
       Tile s;
       s.kind = TileKind::Starter;
@@ -594,8 +596,8 @@ bool railRow(App& a, const char* id, const Rect& r, ui::Icon icon, const char* l
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(r.w, r.h));
   const float t = animate(ImGui::GetItemID(), ImGui::IsItemHovered());
   const ImVec2 a0(r.x, r.y + 2), a1(r.r(), r.b() - 2);
-  if (selected) dl->AddRectFilled(a0, a1, C.fillHover, theme::kRadiusLg);
-  else if (t > 0) dl->AddRectFilled(a0, a1, theme::withAlpha(C.fillHover, t), theme::kRadiusLg);
+  if (selected) dl->AddRectFilled(a0, a1, C.fillHover, theme::radiusLg());
+  else if (t > 0) dl->AddRectFilled(a0, a1, theme::withAlpha(C.fillHover, t), theme::radiusLg());
   if (selected) dl->AddRectFilled(ImVec2(r.x, r.y + 9), ImVec2(r.x + 2, r.b() - 9), C.accent, 1.0f);
   const ImU32 tc = selected || t > 0.5f ? C.text : theme::mix(C.dim, C.text, t);
   if (glyph >= 0) layoutui::drawGlyph(dl, ImVec2(r.x + 18, r.y + r.h * 0.5f), 16, static_cast<layout::Preset>(glyph), tc);
@@ -689,6 +691,7 @@ bool drawTile(App& a, int index, const Tile& t, ImVec2 p, const launcher::Layout
   ImGui::SetCursorScreenPos(p);
   ImGui::SetNextItemAllowOverlap();
   bool activated = ImGui::InvisibleButton("##tile", ImVec2(L.tileW, L.tileH));
+  gsf::live::item(("tiles/tile[~tile:" + std::to_string(index) + "]").c_str());  // K-482 H1: a recent file or template (transient: the list changes)
   const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
   const bool held = ImGui::IsItemActive();
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && t.kind != TileKind::New) {
@@ -705,7 +708,7 @@ bool drawTile(App& a, int index, const Tile& t, ImVec2 p, const launcher::Layout
   }
   const float ht = animate(ImGui::GetID("##hov"), hov || (focused && S.keyNav));
   const float dim = t.missing ? 0.55f : 1.0f;
-  const float r = theme::kRadiusLg + 2;
+  const float r = theme::radiusLg() + 2;
   // Card.
   dl->AddRectFilled(p, p1, theme::mix(C.card, C.cardHover, ht), r);
   const ImVec2 t0(p.x + 1, p.y + 1), t1(p1.x - 1, p.y + L.thumbH);
@@ -786,7 +789,7 @@ bool drawTile(App& a, int index, const Tile& t, ImVec2 p, const launcher::Layout
     }
     const bool mh = ImGui::IsItemHovered();
     if (mh) ImGui::SetTooltip("%s", tr("More"));
-    dl->AddRectFilled(m0, ImVec2(m0.x + bs, m0.y + bs), theme::withAlpha(mh ? C.cardHover : C.card, 0.92f), theme::kRadius + 1);
+    dl->AddRectFilled(m0, ImVec2(m0.x + bs, m0.y + bs), theme::withAlpha(mh ? C.cardHover : C.card, 0.92f), theme::radius() + 1);
     ui::drawIcon(dl, ui::Icon::More, ImVec2(m0.x + bs * 0.5f, m0.y + bs * 0.5f), 14, mh ? C.text : C.dim);
     bool fh = false;
     if (t.kind == TileKind::Recent && !t.fav) {
@@ -795,7 +798,7 @@ bool drawTile(App& a, int index, const Tile& t, ImVec2 p, const launcher::Layout
       if (ImGui::InvisibleButton("##fav", ImVec2(bs, bs))) toggleFavourite(a, t);
       fh = ImGui::IsItemHovered();
       if (fh) ImGui::SetTooltip("%s", tr("Add to favourites"));
-      dl->AddRectFilled(f0, ImVec2(f0.x + bs, f0.y + bs), theme::withAlpha(fh ? C.cardHover : C.card, 0.92f), theme::kRadius + 1);
+      dl->AddRectFilled(f0, ImVec2(f0.x + bs, f0.y + bs), theme::withAlpha(fh ? C.cardHover : C.card, 0.92f), theme::radius() + 1);
       ui::drawIcon(dl, fh ? ui::Icon::HeartFilled : ui::Icon::Heart, ImVec2(f0.x + bs * 0.5f, f0.y + bs * 0.5f + 0.5f), 14,
                    fh ? C.heart : C.dim);
     }
@@ -864,8 +867,10 @@ void drawLayoutPage(App& a, const launcher::Layout& L, ImVec2 origin) {
     ImGui::SetCursorScreenPos(ImVec2(base.x, y));
     const int picked = layoutui::cards(a, w, 380.0f, S.layoutFocus, S.keyNav);
     if (picked >= 0) S.layoutFocus = picked;
-    const layoutui::CardGrid g = layoutui::cardGrid(w, layout::kPresetCount, 380.0f, 150.0f);
-    y += g.height(layout::kPresetCount) + 28;
+    layout::Preset offered[layout::kPresetCount];
+    const int nOffered = layoutui::offered(offered);
+    const layoutui::CardGrid g = layoutui::cardGrid(w, nOffered, 380.0f, 150.0f);
+    y += g.height(nOffered) + 28;
     ImGui::SetCursorScreenPos(ImVec2(base.x, y));
     layoutui::linkedOptions(a, std::min(w, 640.0f));
     y = ImGui::GetItemRectMax().y + 18;
@@ -1074,7 +1079,7 @@ void draw(App& a) {
         const Rect& r = L.headerIcons[i];
         hit = ImGui::InvisibleButton(btn[i].id, ImVec2(r.w, r.h));
         const bool hov = ImGui::IsItemHovered();
-        if (btn[i].active || hov) dl->AddRectFilled(scr(r), ImVec2(o.x + r.r(), o.y + r.b()), btn[i].active ? C.fillHover : theme::withAlpha(C.fillHover, 0.7f), theme::kRadiusLg);
+        if (btn[i].active || hov) dl->AddRectFilled(scr(r), ImVec2(o.x + r.r(), o.y + r.b()), btn[i].active ? C.fillHover : theme::withAlpha(C.fillHover, 0.7f), theme::radiusLg());
         layoutui::drawGlyph(dl, ImVec2(o.x + r.x + r.w * 0.5f, o.y + r.y + r.h * 0.5f), 16, layoutui::active(), btn[i].active || hov ? C.text : C.dim);
       } else {
         hit = ui::IconButton(btn[i].id, btn[i].icon, btn[i].active, L.headerIcons[i].w, btn[i].hint);
@@ -1121,7 +1126,7 @@ void draw(App& a) {
       const ImVec2 sp = scr(L.search);
       ImGui::SetCursorScreenPos(sp);
       ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(32, std::round((L.search.h - theme::kFontBody) * 0.5f)));
-      ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, theme::kRadiusLg + 2);
+      ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, theme::radiusLg() + 2);
       ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
       ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::vec(C.fill));
       ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::vec(C.fillHover));
@@ -1137,7 +1142,7 @@ void draw(App& a) {
       ImGui::PopStyleColor(4);
       ImGui::PopStyleVar(3);
       ui::drawIcon(dl, ui::Icon::Search, ImVec2(sp.x + 17, sp.y + L.search.h * 0.5f), 14, searching ? C.text : C.faint);
-      if (searching) dl->AddRect(sp, ImVec2(sp.x + L.search.w, sp.y + L.search.h), C.accent, theme::kRadiusLg + 2, 0, 1.5f);
+      if (searching) dl->AddRect(sp, ImVec2(sp.x + L.search.w, sp.y + L.search.h), C.accent, theme::radiusLg() + 2, 0, 1.5f);
     }
     if (L.back.w > 0) {
       const ImVec2 bp = scr(L.back);
@@ -1145,8 +1150,8 @@ void draw(App& a) {
       const bool clicked = ImGui::InvisibleButton("##back", ImVec2(L.back.w, L.back.h));
       const float t = animate(ImGui::GetItemID(), ImGui::IsItemHovered());
       const ImVec2 b1(bp.x + L.back.w, bp.y + L.back.h);
-      dl->AddRectFilled(bp, b1, theme::mix(C.fill, C.fillHover, t), theme::kRadiusLg + 2);
-      dl->AddRect(bp, b1, theme::mix(C.line, C.lineHover, t), theme::kRadiusLg + 2);
+      dl->AddRectFilled(bp, b1, theme::mix(C.fill, C.fillHover, t), theme::radiusLg() + 2);
+      dl->AddRect(bp, b1, theme::mix(C.line, C.lineHover, t), theme::radiusLg() + 2);
       ui::drawIcon(dl, ui::Icon::ChevronLeft, ImVec2(bp.x + 18, bp.y + L.back.h * 0.5f), 14, C.text);
       dl->AddCircleFilled(ImVec2(b1.x - 15, bp.y + L.back.h * 0.5f), 3.0f, C.accent);
       textAt(dl, a.fontRegular, theme::kFontBody, ImVec2(bp.x + 32, bp.y + (L.back.h - theme::kFontBody) * 0.5f - 1), C.text, tr("Back to project"),
@@ -1166,7 +1171,7 @@ void draw(App& a) {
   for (size_t i = 0; i < items.size(); ++i)
     if (items[i] == launcher::Item::Tile) tileIdx.push_back(static_cast<int>(i));
   const int nTiles = static_cast<int>(tileIdx.size());
-  S.focus = nTiles ? std::clamp(S.focus, 0, nTiles - 1) : 0;
+  S.focus = nTiles ? gl::clampSafe(S.focus, 0, nTiles - 1) : 0;
   if (S.view == 3) drawLayoutPage(a, L, o);
   ImGui::SetCursorScreenPos(scr(L.grid));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -1201,7 +1206,7 @@ void draw(App& a) {
       if (items[i] == launcher::Item::Section) {
         const std::string up = [&] {
           std::string s = tiles[i].name;
-          for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+          s = i18n::upper(s);
           return s;
         }();
         gdl->AddText(a.fontMono, theme::kFontLabel, ImVec2(std::round(p.x + 2), std::round(p.y + r.h - 22)), C.faint, up.c_str());
@@ -1243,20 +1248,26 @@ void draw(App& a) {
   const bool mine = !nav || std::string(nav->RootWindow ? nav->RootWindow->Name : nav->Name).find("##launcher") != std::string::npos;
   if (!popup && mine && !a.fileDialog.open && !a.confirmDiscard && S.view == 3) {
     // K-130: the layout page: arrows move between the cards, Enter or Space picks, Esc goes back.
-    const int n = layout::kPresetCount;
+    // K-534 D1b: the cards offered (Studio and the Tracker); the focus is a preset, moved through them.
+    layout::Preset offered[layout::kPresetCount];
+    const int n = layoutui::offered(offered);
     const int cols = layoutui::cardGrid(L.grid.w, n, 380.0f, 150.0f).cols;
+    int at = 0;
+    for (int k = 0; k < n; ++k)
+      if (static_cast<int>(offered[k]) == S.layoutFocus) at = k;
+    auto go = [&](int k) { S.layoutFocus = static_cast<int>(offered[gl::clampSafe(k, 0, n - 1)]); };
     auto move = [&](int d) {
-      if (S.keyNav) S.layoutFocus = std::clamp(S.layoutFocus + d, 0, n - 1);
+      if (S.keyNav) go(at + d);
       S.keyNav = true;
     };
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) move(1);
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) move(-1);
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) move(cols);
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) move(-cols);
-    if (ImGui::IsKeyPressed(ImGuiKey_Home)) S.layoutFocus = 0, S.keyNav = true;
-    if (ImGui::IsKeyPressed(ImGuiKey_End)) S.layoutFocus = n - 1, S.keyNav = true;
+    if (ImGui::IsKeyPressed(ImGuiKey_Home)) go(0), S.keyNav = true;
+    if (ImGui::IsKeyPressed(ImGuiKey_End)) go(n - 1), S.keyNav = true;
     if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) || ImGui::IsKeyPressed(ImGuiKey_Space)) {
-      S.layoutFocus = std::clamp(S.layoutFocus, 0, n - 1);
+      go(at);  // (a focus left on a card no longer offered lands on one that is)
       layoutui::choose(a, static_cast<layout::Preset>(S.layoutFocus), layout::linkedFromSettings(a.settings));
       S.keyNav = true;
     }
@@ -1268,7 +1279,7 @@ void draw(App& a) {
     if (!io.WantTextInput) {
       auto move = [&](int d) {
         if (!nTiles) return;
-        if (S.keyNav) S.focus = std::clamp(S.focus + d, 0, nTiles - 1);
+        if (S.keyNav) S.focus = gl::clampSafe(S.focus + d, 0, nTiles - 1);
         S.keyNav = true;
         S.scrollToFocus = true;
       };

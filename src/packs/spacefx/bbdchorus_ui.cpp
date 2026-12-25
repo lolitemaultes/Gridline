@@ -6,6 +6,7 @@
 // Controls a mode does not read are veiled (the fixed modes set times, speed and shape; the reference model's
 // fixed modes also set feedback, high pass, L/R phase, mix and invert).
 // Grid: cards 12 px from the edges and 8 px apart; knob rows 26 px under a card's top, switch rows at +96.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -16,6 +17,7 @@
 #include "k401fx_ui.h"
 #include "sfx_flcurves.h"
 #include "spacefx.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx {
 
@@ -91,7 +93,7 @@ void editorBbdChorusK401(App& a, const PluginTarget& t, float width) {
       char b[16];
       std::snprintf(b, sizeof b, "%.*f s", span < 2 ? 2 : 1, span * i / 4.0);
       const float tw = ui::TextSizeExact(b).x;
-      cv.dl->AddText(ImVec2(std::clamp(x - tw * 0.5f, g0.x, g1.x - tw), g1.y + cv.d(4.0f)), C.textDim, b);
+      cv.dl->AddText(ImVec2(gl::clampSafe(x - tw * 0.5f, g0.x, g1.x - tw), g1.y + cv.d(4.0f)), C.textDim, b);
     }
     ImGui::PopFont();
     for (int c = 0; c < 2; ++c) {
@@ -117,6 +119,7 @@ void editorBbdChorusK401(App& a, const PluginTarget& t, float width) {
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(g0);
     ImGui::InvisibleButton("##curve", ImVec2(g1.x - g0.x, g1.y - g0.y));
+    gsf::live::item("delayCurve");
     if (ImGui::IsItemHovered()) {
       char h[128];
       std::snprintf(h, sizeof h, "Delay sweeps %.2f to %.2f ms; the right channel runs %.0f%% of a cycle behind the left", lo, hi, lr * 100.0);
@@ -177,7 +180,7 @@ void editorBbdChorusK401(App& a, const PluginTarget& t, float width) {
     knob(a, t, cv, BcPhaseLR, cellX(kx, kw, 3, 5), cy + 26, "L/R phase", colL, 84,
          [](double v) { char b[16]; std::snprintf(b, sizeof b, "%.0f\xC2\xB0", v * 360.0); return std::string(b); });
     ImGui::EndDisabled();
-    knob(a, t, cv, BcStartPhase, cellX(kx, kw, 4, 5), cy + 26, "Start", colL, 84,
+    knob(a, t, cv, BcStartPhase, cellX(kx, kw, 4, 5), cy + 26, C_("start position", "Start"), colL, 84,
          [](double v) { char b[16]; std::snprintf(b, sizeof b, "%.0f\xC2\xB0", v * 360.0); return std::string(b); });
     // switches row
     const float sw = (gw - 24 - kGap) * 0.5f;

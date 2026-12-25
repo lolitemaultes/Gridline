@@ -1,5 +1,6 @@
 // Gridline — default workspace geometry (J-28). See Workspace.h.
 #include "Workspace.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 
@@ -30,7 +31,7 @@ Layout defaultLayout(float w, float h, int channels) {
   const float rackW = std::floor(std::min(700.0f, L.playlist.w - 2 * margin));
   const float rackH = std::floor(std::min(rackHeightFor(channels), H * 0.72f));
   float rx = L.playlist.x + std::max(margin, std::min(L.playlist.w * 0.10f, (L.playlist.w - rackW) * 0.5f));
-  float ry = std::floor(L.playlist.y + std::clamp(H * 0.16f, margin, std::max(margin, H - rackH - margin)));
+  float ry = std::floor(L.playlist.y + gl::clampSafe(H * 0.16f, margin, std::max(margin, H - rackH - margin)));
   L.rack = {std::floor(rx), ry, rackW, rackH};
   return L;
 }

@@ -85,7 +85,41 @@ int main() {
   expect(!theme::isDark() && !p.dark, "light applied");
   expect(rgbOf(p.accent) == 0x3D63DD, "accent override applied");
   expect(rgbOf(p.led) == 0x4ECCFF && rgbOf(p.meterLow) == 0x4ECCFF, "LED override applied (and the low meter range)");
-  expect(p.hot == lightBase.hot && p.playhead == lightBase.playhead, "roles without overrides keep the theme colours");
+  expect(p.playhead == lightBase.playhead, "roles without overrides keep the theme colours (playhead)");
+  {
+    // K-492: the lit colour has no override either, but these darker panels would make it less readable than the
+    // stock theme has it, so the theme guard moves it: only because some face's contrast would drop below
+    // min(stock contrast, 4.5:1), toward ink, and only as far as it must (the tightest face lands on its need).
+    using Face = ImU32 theme::Palette::*;
+    const Face faces[] = {&theme::Palette::surface950, &theme::Palette::surface900, &theme::Palette::surface800,
+                          &theme::Palette::surface700, &theme::Palette::field,      &theme::Palette::well};
+    bool wouldDrop = false, allMet = true;
+    float tightest = 99.0f;
+    for (Face f : faces) {
+      const float need = std::min(4.5f, theme::contrastRatio(lightBase.hot, lightBase.*f));
+      if (theme::contrastRatio(lightBase.hot, p.*f) < need - 0.01f) wouldDrop = true;
+      const float got = theme::contrastRatio(p.hot, p.*f);
+      if (got < need - 0.01f) allMet = false;
+      tightest = std::min(tightest, got - need);
+    }
+    expect(wouldDrop && p.hot != lightBase.hot, "the guard engages: the stock lit colour would read worse on these panels");
+    expect(allMet, "the guarded lit colour reads as well as the stock one on every face (up to 4.5:1)");
+    expect(tightest < 0.05f, "the guarded lit colour moved only as far as it must (tightest face within 0.05 of its need)");
+    expect(lum(p.hot) < lum(lightBase.hot), "on the light theme it moves toward ink");
+  }
+  {
+    // K-492: where the guard does not engage (the stock themes, overrides that do not touch the panels or text), every
+    // colour stays exactly the theme's, the lit colour included.
+    for (int dk = 0; dk < 2; ++dk) {
+      theme::Tweaks only;
+      only.accent = 0x3D63DD;
+      only.led = 0x4ECCFF;
+      const theme::Palette g = theme::makePalette(dk != 0, only), base = theme::makePalette(dk != 0, theme::Tweaks{});
+      expect(g.hot == base.hot && g.text == base.text && g.textDim == base.textDim && g.playhead == base.playhead &&
+                 g.surface900 == base.surface900 && g.surface800 == base.surface800 && g.field == base.field && g.well == base.well,
+             dk ? "dark, accent and LED overrides: every other colour exact" : "light, accent and LED overrides: every other colour exact");
+    }
+  }
   expect(lum(p.surface900) < lum(lightBase.surface900), "negative brightness darkens the panels");
   expect(std::fabs(lum(p.text) - lum(p.surface900)) > std::fabs(lum(lightBase.text) - lum(lightBase.surface900)) - 0.05f,
          "positive contrast keeps text at least as far from the panels");
@@ -192,22 +226,22 @@ int main() {
       std::memcpy(colsBefore, ImGui::GetStyle().Colors, sizeof colsBefore);
       bool same = true;
       layout::Linked all;
-      for (layout::Preset p : {layout::Preset::Live, layout::Preset::Logic, layout::Preset::Studio, layout::Preset::Live}) {
+      for (layout::Preset p : {layout::Preset::Tracker, layout::Preset::Studio, layout::Preset::Studio, layout::Preset::Tracker}) {
         layout::choose(ls, p, all);
         theme::applyFromSettings(ls);
         same = same && samePal(theme::pal(), before) && std::memcmp(colsBefore, ImGui::GetStyle().Colors, sizeof colsBefore) == 0 &&
                ui::controlStyle() == ui::ControlStyle::Hairline;
       }
       expect(same, dark ? "dark: every layout keeps the palette, style colours and control style" : "light: every layout keeps the palette, style colours and control style");
-      // The slate theme itself: a Live or Logic layout draws the stock dark palette.
+      // The slate theme itself: a Tracker or Studio layout draws the stock dark palette.
       if (dark) {
         Settings plain;
-        layout::choose(plain, layout::Preset::Logic, all);
+        layout::choose(plain, layout::Preset::Tracker, all);
         theme::applyFromSettings(plain);
-        expect(samePal(theme::pal(), theme::makePalette(true, theme::Tweaks{})), "logic layout: the stock slate palette");
-        layout::choose(plain, layout::Preset::Live, all);
+        expect(samePal(theme::pal(), theme::makePalette(true, theme::Tweaks{})), "tracker layout: the stock slate palette");
+        layout::choose(plain, layout::Preset::Studio, all);
         theme::applyFromSettings(plain);
-        expect(samePal(theme::pal(), theme::makePalette(true, theme::Tweaks{})), "live layout: the stock slate palette");
+        expect(samePal(theme::pal(), theme::makePalette(true, theme::Tweaks{})), "studio layout: the stock slate palette");
       }
     }
   }

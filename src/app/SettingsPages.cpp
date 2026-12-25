@@ -23,17 +23,18 @@
 #include <string>
 #include <vector>
 #include "../../third_party/imgui/imgui.h"
-#include "../core/Backup.h"
 #include "../core/I18n.h"
 #include "../core/Log.h"
 #include "../core/Project.h"
 #include "App.h"
+#include "BrowserUi.h"
 #include "ScriptUi.h"
 #include "Theme.h"
 #include "SuiteUi.h"
 #include "TrackReceiptUi.h"
 #include "UpdateUi.h"
 #include "UrlImportUi.h"
+#include "VersionsUi.h"
 #include "Widgets.h"
 
 namespace gl {
@@ -71,7 +72,7 @@ void generalSettingsPage(App& a, float fieldW) {
         labels[i] = tr(names[i]);
         if (cur == modes[i]) idx = i;
       }
-      label("Start");
+      label(C_("begin", "Start"));
       if (ui::OptionRow("startup", labels, 3, &idx, fieldW)) st.set("general.startup", std::string(modes[idx]));
     } else
       for (int i = 0; i < 3; ++i)
@@ -108,11 +109,11 @@ void generalSettingsPage(App& a, float fieldW) {
     const std::string cur = i18n::language();
     std::string name = cur;
     for (const auto& l : langs)
-      if (l.code == cur) name = l.name;
+      if (l.code == cur) name = ui::languageShown(l.code, l.name);
     if (ui::BeginCombo("##lang", name.c_str(), fieldW)) {
       for (const auto& l : langs) {
         if (!i18n::offered(l) && l.code != cur) continue;  // K-88: catalogues under 90% are listed as coming
-        if (ImGui::Selectable((l.name + "##" + l.code).c_str(), l.code == cur))
+        if (ImGui::Selectable((ui::languageShown(l.code, l.name) + "##" + l.code).c_str(), l.code == cur))
           ui::confirmLanguage(a, l.code);  // J-77: applied at once, Keep / Revert in both languages
       }
       ImGui::EndCombo();
@@ -122,7 +123,7 @@ void generalSettingsPage(App& a, float fieldW) {
     // K-88: catalogues still being translated (under 90% of the interface) are not offered yet.
     std::string coming;
     for (const auto& l : langs)
-      if (!i18n::offered(l)) coming += (coming.empty() ? "" : ", ") + l.name;
+      if (!i18n::offered(l)) coming += (coming.empty() ? "" : ", ") + ui::languageShown(l.code, l.name);
     if (!coming.empty()) {
       label("Coming");
       ImGui::AlignTextToFramePadding();
@@ -303,9 +304,10 @@ void fileSettingsPage(App& a, float fieldW) {
   folder("Templates", a.templatesDir());
   folder("Piano roll scripts", userScriptsDir(a, "pianoroll"));
   folder("Controller scripts", userScriptsDir(a, "controllers"));
-  folder("Backups", a.backups->policy().globalFolder);
+  folder("Versions", versionsui::root(a));  // K-472 V2
   ui::EndSection();
   dataFolderSection(a, fieldW);  // K-265
+  browserui::librarySettings(a);  // K-478 B6
   cacheui::settingsSection(a);  // K-45
 
   ui::BeginSection(tr("SCRIPTS"));
@@ -341,8 +343,8 @@ void fileSettingsPage(App& a, float fieldW) {
     pianoRollScripts(a, true);
     controllerScripts(a, true);
     shutdownControllerScripts();
-    a.notify(std::to_string(pianoRollScripts(a).size()) + " piano roll and " + std::to_string(controllerScripts(a).size()) +
-             " controller scripts");
+    a.notify(i18n::pluralf(static_cast<long>(controllerScripts(a).size()), "%d piano roll and %d controller script", "%d piano roll and %d controller scripts",
+                           static_cast<int>(pianoRollScripts(a).size()), static_cast<int>(controllerScripts(a).size())));
   }
   ui::EndSection();
   suiteui::settingsSection(a);  // J-131: Gridline Suite in the plug-in folders
@@ -474,8 +476,8 @@ bool colorChip(const char* id, uint32_t* col, bool enabled) {
   const ImVec2 q = ImGui::GetCursorScreenPos();
   const bool click = ImGui::InvisibleButton(id, ImVec2(h * 1.6f, h));
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(q, ImVec2(q.x + h * 1.6f, q.y + h), theme::rgb(*col, enabled ? 1.0f : 0.35f), theme::kRadius);
-  dl->AddRect(q, ImVec2(q.x + h * 1.6f, q.y + h), ImGui::IsItemHovered() ? pal().text : pal().lineStrong, theme::kRadius);
+  dl->AddRectFilled(q, ImVec2(q.x + h * 1.6f, q.y + h), theme::rgb(*col, enabled ? 1.0f : 0.35f), theme::radius());
+  dl->AddRect(q, ImVec2(q.x + h * 1.6f, q.y + h), ImGui::IsItemHovered() ? pal().text : pal().lineStrong, theme::radius());
   ImGui::EndDisabled();
   const std::string pop = std::string(id) + "pop";
   if (click) ImGui::OpenPopup(pop.c_str());
@@ -526,70 +528,6 @@ void newColorsPanel(App& a, float fieldW) {
   ImGui::PushTextWrapPos(0);
   ImGui::TextColored(theme::vec(pal().textFaint), "%s", tr("Only new channels and patterns follow this; the ones you have keep their colours (right-click one to change it)."));
   ImGui::PopTextWrapPos();
-}
-
-void backupRestorePanel(App& a, float fieldW) {
-  Settings& st = a.settings;
-  const auto& P = pal();
-  ui::BeginSection(tr("AUTOSAVE"));
-  bool as = st.getBool("backup.autosave");
-  if (ImGui::Checkbox(tr("Save the project file itself every"), &as)) st.set("backup.autosave", as);
-  ImGui::SameLine();
-  int mins = static_cast<int>(st.getNumber("backup.autosaveMinutes"));
-  ImGui::SetNextItemWidth(140);
-  if (ImGui::SliderInt("##asmin", &mins, 1, 60, mins == 1 ? "minute" : "%d minutes")) st.set("backup.autosaveMinutes", mins);
-  ui::Hint("Only projects that have been saved once; backups keep the older states");
-  ui::EndSection();
-
-  ui::BeginSection(tr("RESTORE"));
-  auto list = a.backups->list(a.projectPath);
-  std::reverse(list.begin(), list.end());  // newest first
-  static int pick = 0;
-  pick = std::clamp(pick, 0, std::max(0, static_cast<int>(list.size()) - 1));
-  ImGui::TextColored(theme::vec(P.textDim), "%s",
-                     (std::to_string(list.size()) + (list.size() == 1 ? " backup of " : " backups of ") +
-                      (a.projectPath.empty() ? std::string("this unsaved project") : fs::path(a.projectPath).filename().string()))
-                         .c_str());
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface950));
-  ImGui::BeginChild("##backups", ImVec2(std::max(fieldW, ImGui::GetContentRegionAvail().x), 110), ImGuiChildFlags_Borders);
-  for (size_t i = 0; i < list.size(); ++i) {
-    std::error_code ec;
-    auto sz = fs::file_size(list[i], ec);
-    char row[512];
-    std::snprintf(row, sizeof row, "%s   %.0f KB##b%zu", fs::path(list[i]).filename().string().c_str(), ec ? 0.0 : static_cast<double>(sz) / 1024.0, i);
-    if (ImGui::Selectable(row, pick == static_cast<int>(i))) pick = static_cast<int>(i);
-  }
-  if (list.empty()) ImGui::TextColored(theme::vec(P.textFaint), "%s", tr("No backups yet: they are written while you work."));
-  ImGui::EndChild();
-  ImGui::PopStyleColor();
-  const bool any = !list.empty();
-  if (ui::TextButton(tr("Restore"), false, 0, "Replace the project with the selected backup (undoable)") && any) {
-    Song s;
-    std::string err;
-    if (loadProject(list[static_cast<size_t>(pick)], s, &err)) {
-      a.backupBeforeRiskyEdit();  // K-472 V0
-      a.engine.stopToStart();
-      a.doc.editSong("restore backup", [&s](Song& x) { x = s; });
-      a.notify("Restored " + fs::path(list[static_cast<size_t>(pick)]).filename().string());
-    } else {
-      a.notify("Could not read the backup: " + err, true);
-    }
-  }
-  ImGui::SameLine();
-  if (ui::TextButton(tr("Open as new project"), false, 0, "Opens the backup as a separate, unsaved project") && any) {
-    std::string path = list[static_cast<size_t>(pick)];
-    a.guardUnsaved([&a, path]() {
-      Song s;
-      std::string err;
-      if (loadProject(path, s, &err))
-        a.startProject(std::move(s));
-      else
-        a.notify("Could not read the backup: " + err, true);
-    });
-  }
-  ImGui::SameLine();
-  if (ui::TextButton(tr("Show folder"))) a.notify("Backups: " + a.backups->folderFor(a.projectPath));
-  ui::EndSection();
 }
 
 void hintSettingsPanel(App& a, float fieldW) {

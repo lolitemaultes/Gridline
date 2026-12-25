@@ -1,0 +1,569 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet" xmlns:html="http://www.w3.org/TR/REC-html40">
+ <DocumentProperties xmlns="urn:schemas-microsoft-com:office:office"><Title>Golden Project Track Receipt</Title><Author>Gridline</Author></DocumentProperties>
+ <Styles>
+  <Style ss:ID="Default" ss:Name="Normal"><Font ss:FontName="Arial" ss:Size="10"/></Style>
+  <Style ss:ID="title"><Font ss:FontName="Arial" ss:Size="14" ss:Bold="1"/></Style>
+  <Style ss:ID="h"><Font ss:FontName="Arial" ss:Size="10" ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#262C30" ss:Pattern="Solid"/></Style>
+  <Style ss:ID="note"><Font ss:FontName="Arial" ss:Size="9" ss:Italic="1" ss:Color="#5D676C"/></Style>
+  <Style ss:ID="warn"><Font ss:FontName="Arial" ss:Size="10" ss:Bold="1" ss:Color="#D9443F"/></Style>
+  <Style ss:ID="n1"><NumberFormat ss:Format="0.0"/></Style>
+  <Style ss:ID="n0"><NumberFormat ss:Format="0"/></Style>
+  <Style ss:ID="pct"><NumberFormat ss:Format="0.00"/></Style>
+  <Style ss:ID="fill"><Interior ss:Color="#FFF4E8" ss:Pattern="Solid"/></Style>
+  <Style ss:ID="fillpct"><Interior ss:Color="#FFF4E8" ss:Pattern="Solid"/><NumberFormat ss:Format="0.00"/></Style>
+ </Styles>
+ <Worksheet ss:Name="Licences">
+  <Table>
+   <Column ss:Width="130"/>
+   <Column ss:Width="170"/>
+   <Column ss:Width="150"/>
+   <Column ss:Width="70"/>
+   <Column ss:Width="80"/>
+   <Column ss:Width="60"/>
+   <Column ss:Width="300"/>
+   <Column ss:Width="70"/>
+   <Column ss:Width="70"/>
+   <Column ss:Width="70"/>
+   <Column ss:Width="160"/>
+   <Column ss:Width="220"/>
+   <Column ss:Width="90"/>
+   <Column ss:Width="300"/>
+   <Column ss:Width="70"/>
+   <Column ss:Width="140"/>
+   <Column ss:Width="90"/>
+   <Column ss:Width="120"/>
+   <Column ss:Width="110"/>
+   <Row>
+    <Cell ss:StyleID="title"><Data ss:Type="String">Track Receipt: Golden Project</Data></Cell>
+    <Cell ss:StyleID="note"><Data ss:Type="String">Format 2</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="note"><Data ss:Type="String">A helper, not legal advice. Check the figures against your licence on Tracklib.</Data></Cell>
+   </Row>
+   <Row>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Artist</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Title</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Stems used</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Seconds used</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Tier to choose (s)</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Over 60 s</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Parts used (original)</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Category</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Share %</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Fee</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Rights holders</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Notes</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Licence (song page)</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Song page</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Release year</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Genres</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Key</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Label</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Region</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Copper Lane</Data></Cell>
+    <Cell><Data ss:Type="String">Night Ferry</Data></Cell>
+    <Cell><Data ss:Type="String">Vocals</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">6</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">15</Data></Cell>
+    <Cell><Data ss:Type="String">no</Data></Cell>
+    <Cell><Data ss:Type="String">0:20.0-0:26.0 (6.0 s)</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fillpct"><Data ss:Type="Number">5</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fill"/>
+    <Cell><Data ss:Type="String"></Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Neon Harbor</Data></Cell>
+    <Cell><Data ss:Type="String">Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String">Drums_separated, Master</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">8.5</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">15</Data></Cell>
+    <Cell><Data ss:Type="String">no</Data></Cell>
+    <Cell><Data ss:Type="String">0:10.0-0:14.5 (4.5 s), 0:40.0-0:44.0 (4.0 s)</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">B</Data></Cell>
+    <Cell ss:StyleID="fillpct"><Data ss:Type="Number">15</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">250 EUR</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">Harbor Records (master), Lantern Songs (publishing)</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Velvet Static</Data></Cell>
+    <Cell><Data ss:Type="String">Glass Orchard</Data></Cell>
+    <Cell><Data ss:Type="String">Keys</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">2</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">2</Data></Cell>
+    <Cell><Data ss:Type="String">no</Data></Cell>
+    <Cell><Data ss:Type="String">0:04.0-0:06.0 (2.0 s)</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fill"/>
+    <Cell><Data ss:Type="String"></Data></Cell>
+   </Row>
+  </Table>
+ </Worksheet>
+ <Worksheet ss:Name="Usage">
+  <Table>
+   <Column ss:Width="150"/>
+   <Column ss:Width="230"/>
+   <Column ss:Width="110"/>
+   <Column ss:Width="230"/>
+   <Column ss:Width="70"/>
+   <Column ss:Width="200"/>
+   <Column ss:Width="200"/>
+   <Column ss:Width="50"/>
+   <Column ss:Width="160"/>
+   <Row>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Song</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">File</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Stem</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Where in the project</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Bars</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Part of the file</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Part of the original</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Starts</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Counted</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String">Neon Harbor-Paper Lanterns-Drums_separated--130.00bpm-Am-[Clearance Required].wav</Data></Cell>
+    <Cell><Data ss:Type="String">Drums_separated</Data></Cell>
+    <Cell><Data ss:Type="String">Playlist track 2, audio clip</Data></Cell>
+    <Cell><Data ss:Type="String">1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:10.0-0:14.5</Data></Cell>
+    <Cell><Data ss:Type="String">0:10.0-0:14.5</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">16</Data></Cell>
+    <Cell><Data ss:Type="String">yes</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String">Neon Harbor-Paper Lanterns-Master--130.00bpm-Am-[Clearance Required].wav</Data></Cell>
+    <Cell><Data ss:Type="String">Master</Data></Cell>
+    <Cell><Data ss:Type="String">Channel 3 'Chops' (Sampler)</Data></Cell>
+    <Cell><Data ss:Type="String">1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:11.0-0:13.0, 0:40.0-0:44.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:11.0-0:13.0, 0:40.0-0:44.0</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">12</Data></Cell>
+    <Cell><Data ss:Type="String">yes</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Glass Orchard</Data></Cell>
+    <Cell><Data ss:Type="String">Velvet Static-Glass Orchard-Keys--96.00bpm-C-[Clearance Required].wav</Data></Cell>
+    <Cell><Data ss:Type="String">Keys</Data></Cell>
+    <Cell><Data ss:Type="String">Channel 4 'Keys' (a VST3 instrument)</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell><Data ss:Type="String">whole file (not measured)</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">5</Data></Cell>
+    <Cell><Data ss:Type="String">yes, estimated: edit in Track Receipt</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Night Ferry</Data></Cell>
+    <Cell><Data ss:Type="String">Copper Lane-Night Ferry-Vocals--88.00bpm-Dm-[Clearance Required].wav</Data></Cell>
+    <Cell><Data ss:Type="String">Vocals</Data></Cell>
+    <Cell><Data ss:Type="String">Playlist track 5, audio clip</Data></Cell>
+    <Cell><Data ss:Type="String">1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:20.0-0:26.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:20.0-0:26.0</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">2</Data></Cell>
+    <Cell><Data ss:Type="String">yes</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">-</Data></Cell>
+    <Cell><Data ss:Type="String">Royalty free kick.wav</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell><Data ss:Type="String">Channel 1 'Kick' (Sampler)</Data></Cell>
+    <Cell><Data ss:Type="String">1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0-0:00.4</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0-0:00.4</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">200</Data></Cell>
+    <Cell><Data ss:Type="String">no (not ticked)</Data></Cell>
+   </Row>
+  </Table>
+ </Worksheet>
+ <Worksheet ss:Name="Areas">
+  <Table>
+   <Column ss:Width="150"/>
+   <Column ss:Width="70"/>
+   <Column ss:Width="60"/>
+   <Column ss:Width="60"/>
+   <Column ss:Width="200"/>
+   <Column ss:Width="260"/>
+   <Column ss:Width="80"/>
+   <Column ss:Width="80"/>
+   <Column ss:Width="80"/>
+   <Column ss:Width="260"/>
+   <Row>
+    <Cell ss:StyleID="title"><Data ss:Type="String">By marker area</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="note"><Data ss:Type="String">What each marker area uses of each original, counted as if the area were a song of its own.</Data></Cell>
+   </Row>
+   <Row>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Area</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Bars</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">From</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">To</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Song</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">File</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Seconds used</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Tier to choose (s)</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Sounds for (s)</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Notes</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Intro</Data></Cell>
+    <Cell><Data ss:Type="String">bars 1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">Copper Lane - Night Ferry</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">6</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">15</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">Some of it may play in more than one area: counted in each.</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Intro</Data></Cell>
+    <Cell><Data ss:Type="String">bars 1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">Night Ferry</Data></Cell>
+    <Cell><Data ss:Type="String">Copper Lane-Night Ferry-Vocals--88.00bpm-Dm-[Clearance Required].wav</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">6</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">seconds of this file</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Intro</Data></Cell>
+    <Cell><Data ss:Type="String">bars 1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">Neon Harbor - Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">8.5</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">15</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">Some of it may play in more than one area: counted in each.</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Intro</Data></Cell>
+    <Cell><Data ss:Type="String">bars 1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String">Neon Harbor-Paper Lanterns-Drums_separated--130.00bpm-Am-[Clearance Required].wav</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">4.5</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">seconds of this file</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Intro</Data></Cell>
+    <Cell><Data ss:Type="String">bars 1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String">Neon Harbor-Paper Lanterns-Master--130.00bpm-Am-[Clearance Required].wav</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">6</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">seconds of this file</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Intro</Data></Cell>
+    <Cell><Data ss:Type="String">bars 1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">Velvet Static - Glass Orchard</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">2</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">2</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">Some of it may play in more than one area: counted in each.</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Intro</Data></Cell>
+    <Cell><Data ss:Type="String">bars 1-9</Data></Cell>
+    <Cell><Data ss:Type="String">0:00.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">Glass Orchard</Data></Cell>
+    <Cell><Data ss:Type="String">Velvet Static-Glass Orchard-Keys--96.00bpm-C-[Clearance Required].wav</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">2</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">seconds of this file</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Drop</Data></Cell>
+    <Cell><Data ss:Type="String">bars 9-25</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:48.0</Data></Cell>
+    <Cell><Data ss:Type="String">Copper Lane - Night Ferry</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">6</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">15</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">Some of it may play in more than one area: counted in each.</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Drop</Data></Cell>
+    <Cell><Data ss:Type="String">bars 9-25</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:48.0</Data></Cell>
+    <Cell><Data ss:Type="String">Night Ferry</Data></Cell>
+    <Cell><Data ss:Type="String">Copper Lane-Night Ferry-Vocals--88.00bpm-Dm-[Clearance Required].wav</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">6</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">seconds of this file</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Drop</Data></Cell>
+    <Cell><Data ss:Type="String">bars 9-25</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:48.0</Data></Cell>
+    <Cell><Data ss:Type="String">Neon Harbor - Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">8.5</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">15</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">Some of it may play in more than one area: counted in each.</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Drop</Data></Cell>
+    <Cell><Data ss:Type="String">bars 9-25</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:48.0</Data></Cell>
+    <Cell><Data ss:Type="String">Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String">Neon Harbor-Paper Lanterns-Drums_separated--130.00bpm-Am-[Clearance Required].wav</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">4.5</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">seconds of this file</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Drop</Data></Cell>
+    <Cell><Data ss:Type="String">bars 9-25</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:48.0</Data></Cell>
+    <Cell><Data ss:Type="String">Paper Lanterns</Data></Cell>
+    <Cell><Data ss:Type="String">Neon Harbor-Paper Lanterns-Master--130.00bpm-Am-[Clearance Required].wav</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">6</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">seconds of this file</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Drop</Data></Cell>
+    <Cell><Data ss:Type="String">bars 9-25</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:48.0</Data></Cell>
+    <Cell><Data ss:Type="String">Velvet Static - Glass Orchard</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">2</Data></Cell>
+    <Cell ss:StyleID="n0"><Data ss:Type="Number">2</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">Some of it may play in more than one area: counted in each.</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Drop</Data></Cell>
+    <Cell><Data ss:Type="String">bars 9-25</Data></Cell>
+    <Cell><Data ss:Type="String">0:16.0</Data></Cell>
+    <Cell><Data ss:Type="String">0:48.0</Data></Cell>
+    <Cell><Data ss:Type="String">Glass Orchard</Data></Cell>
+    <Cell><Data ss:Type="String">Velvet Static-Glass Orchard-Keys--96.00bpm-C-[Clearance Required].wav</Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">2</Data></Cell>
+    <Cell><Data ss:Type="String"></Data></Cell>
+    <Cell ss:StyleID="n1"><Data ss:Type="Number">0</Data></Cell>
+    <Cell><Data ss:Type="String">seconds of this file</Data></Cell>
+   </Row>
+  </Table>
+ </Worksheet>
+ <Worksheet ss:Name="Release">
+  <Table>
+   <Column ss:Width="170"/>
+   <Column ss:Width="320"/>
+   <Row>
+    <Cell ss:StyleID="title"><Data ss:Type="String">Your release</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Field</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Value</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Song title</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">Late Signals</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Performer / artist</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">The Example Duo</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Licensee</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">ISRC</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Release date</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">2027-03-01</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Distributor</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Reference copy</Data></Cell>
+    <Cell><Data ss:Type="String">MP3, at most 10 MB</Data></Cell>
+   </Row>
+   <Row>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="note"><Data ss:Type="String">Report master revenue to Tracklib at least every 6 months.</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Report by (1)</Data></Cell>
+    <Cell><Data ss:Type="String">2027-09-01</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Report by (2)</Data></Cell>
+    <Cell><Data ss:Type="String">2028-03-01</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Report by (3)</Data></Cell>
+    <Cell><Data ss:Type="String">2028-09-01</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Report by (4)</Data></Cell>
+    <Cell><Data ss:Type="String">2029-03-01</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Report by (5)</Data></Cell>
+    <Cell><Data ss:Type="String">2029-09-01</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Report by (6)</Data></Cell>
+    <Cell><Data ss:Type="String">2030-03-01</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="note"><Data ss:Type="String">Beat sales and leases: each buyer needs a licence of their own.</Data></Cell>
+   </Row>
+  </Table>
+ </Worksheet>
+ <Worksheet ss:Name="Splits">
+  <Table>
+   <Column ss:Width="220"/>
+   <Column ss:Width="110"/>
+   <Column ss:Width="220"/>
+   <Row>
+    <Cell ss:StyleID="title"><Data ss:Type="String">Splits (master and publishing)</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="note"><Data ss:Type="String">The share of each licence applies to the master and to the publishing. Type shares in the Licences sheet.</Data></Cell>
+   </Row>
+   <Row>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Master</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Share %</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Rights holders</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Night Ferry (Copper Lane)</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=Licences!R5C9"><Data ss:Type="Number">5</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Paper Lanterns (Neon Harbor)</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=Licences!R6C9"><Data ss:Type="Number">15</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">Harbor Records (master), Lantern Songs (publishing)</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Glass Orchard (Velvet Static)</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=Licences!R7C9"><Data ss:Type="Number">0</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Total to sample rightsholders</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=Licences!R5C9+Licences!R6C9+Licences!R7C9"><Data ss:Type="Number">20</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Yours (you / your label)</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=100-(Licences!R5C9+Licences!R6C9+Licences!R7C9)"><Data ss:Type="Number">80</Data></Cell>
+   </Row>
+   <Row>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Publishing (PRO registration)</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Share %</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Rights holders</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Night Ferry (Copper Lane)</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=Licences!R5C9"><Data ss:Type="Number">5</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Paper Lanterns (Neon Harbor)</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=Licences!R6C9"><Data ss:Type="Number">15</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">Harbor Records (master), Lantern Songs (publishing)</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Glass Orchard (Velvet Static)</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=Licences!R7C9"><Data ss:Type="Number">0</Data></Cell>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Total to sample rightsholders</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=Licences!R5C9+Licences!R6C9+Licences!R7C9"><Data ss:Type="Number">20</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">Your writers (100 minus the samples)</Data></Cell>
+    <Cell ss:StyleID="pct" ss:Formula="=100-(Licences!R5C9+Licences!R6C9+Licences!R7C9)"><Data ss:Type="Number">80</Data></Cell>
+   </Row>
+   <Row>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Your writers and publishers</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Share of yours %</Data></Cell>
+    <Cell ss:StyleID="h"><Data ss:Type="String">Role / PRO / IPI</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">A. Writer</Data></Cell>
+    <Cell ss:StyleID="fillpct"><Data ss:Type="Number">50</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">Composer / PRS / 00000000000</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">B. Writer</Data></Cell>
+    <Cell ss:StyleID="fillpct"><Data ss:Type="Number">50</Data></Cell>
+    <Cell ss:StyleID="fill"><Data ss:Type="String">Lyricist / GEMA</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fill"/>
+    <Cell ss:StyleID="fill"/>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="note"><Data ss:Type="String">Tracklib registers each sample on its side (for example 90 / 10), listing only your writers and publishers.</Data></Cell>
+   </Row>
+  </Table>
+ </Worksheet>
+</Workbook>

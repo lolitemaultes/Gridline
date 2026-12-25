@@ -982,6 +982,98 @@ int main() {
     expect(fmp > 0.05 && fm >= 0 && fm < 0.01 && fmpNoise >= 0 && fmpNoise < 0.01, "FMP from an oscillator stops the carrier instead of running it backwards");
   }
 
+  // ---- K-485 matrix destinations and the sub's fine tune, measured on the reference (key 60, LFO 1 / constant source)
+  {
+    PluginState st;
+    pl::ImportReport rep;
+    // the sub's fine tune is read (cents): -46.2341 -> 254.73 Hz, coarse 7 + fine 30 -> 398.85 Hz on the source
+    auto subBody = [](double coarse, double fine) {
+      return obj({{"Oscillator0", plain({{"kParamEnable", num(0)}})},
+                  {"Oscillator4", plain({{"kParamEnable", num(1)}, {"kParamCoarsePit", num(coarse)}, {"kParamFine", num(fine)}})}});
+    };
+    expect(import(subBody(0, -46.2341), st, rep, cache), "sub fine tune preset imports");
+    const double sf = frequency(render(st, 60, 0.6, 0.6), 0.1, 0.6);
+    expect(import(subBody(7, 30), st, rep, cache), "sub coarse + fine preset imports");
+    const double sf2 = frequency(render(st, 60, 0.6, 0.6), 0.1, 0.6);
+    bool unreadFine = false;
+    for (const auto& u : rep.unread) unreadFine = unreadFine || u == "Oscillator.kParamFine";
+    std::printf("# sub fine tune: %.2f Hz (source 254.73), coarse 7 + fine 30: %.2f Hz (source 398.85)\n", sf, sf2);
+    expect(std::fabs(sf - 254.73) < 0.5 && std::fabs(sf2 - 398.85) < 0.6 && !unreadFine, "the sub's fine tune is played like the source");
+
+    auto route = [](int src, int mid, const char* type, const char* key, double amt) {
+      return obj({{"destModuleTypeString", str(type)}, {"destModuleID", num(mid)}, {"destModuleParamName", str(key)},
+                  {"source", arr({num(src), num(0)})}, {"plainParams", obj({{"kParamAmount", num(amt)}})}});
+    };
+    auto oscBody = [](std::initializer_list<std::pair<const char*, Json>> extra) {
+      Json o = plain({{"kParamEnable", num(1)}});
+      for (const auto& kv : extra) o.object["plainParams"].object[kv.first] = kv.second;
+      o.object["WTOsc0"] = plain({{"kParamRandomPhase", num(0)}});
+      return o;
+    };
+    // a route to the Hz offset outside Ratio mode moves nothing (constant source at 10 %: still 261.63 Hz)
+    Json hz = obj({{"Oscillator0", oscBody({})}, {"ModSlot0", route(38, 0, "Oscillator", "kParamHzOffset", 10)}});
+    expect(import(hz, st, rep, cache), "Hz offset route imports");
+    const double fh = frequency(render(st, 60, 0.6, 0.6), 0.1, 0.6);
+    std::printf("# Hz offset route outside Ratio mode: %.2f Hz (source 261.63)\n", fh);
+    expect(std::fabs(fh - 261.63) < 0.5, "a Hz offset route outside Ratio mode moves nothing");
+
+    // an octave route on the imported law picks the knob's values through equal-width bins: a constant source at
+    // 30 % lands on +3 octaves (2093 Hz on the source), not round(2.4) = +2
+    Json oc = obj({{"Oscillator0", oscBody({})}, {"ModSlot0", route(38, 0, "Oscillator", "kParamOctave", 30)}});
+    expect(import(oc, st, rep, cache), "octave route imports");
+    const double fo = frequency(render(st, 60, 0.6, 0.6), 0.1, 0.6);
+    // the semitone knob: 25 values, a constant source at 10 % lands on +3 semitones (round(2.4) would be +2)
+    Json se = obj({{"Oscillator0", oscBody({})}, {"ModSlot0", route(38, 0, "Oscillator", "kParamPitch", 10)}});
+    expect(import(se, st, rep, cache), "semitone route imports");
+    const double fs3 = frequency(render(st, 60, 0.6, 0.6), 0.1, 0.6);
+    std::printf("# stepped routes: octave +30 %% %.1f Hz (source 2093.0), semitone +10 %% %.2f Hz (expected 311.13)\n", fo, fs3);
+    expect(std::fabs(fo - 2093.0) < 4 && std::fabs(fs3 - 311.13) < 0.8, "octave / semitone routes land on the source's knob values");
+
+    // a routed initial phase moves the running phase: LFO 1 (2 Hz triangle) at 50 % bends key 60 by +2 Hz while it
+    // rises (263.63 Hz on the source over 0.02 .. 0.23 s) and -2 Hz while it falls
+    Json ip = obj({{"Oscillator0", oscBody({})}, {"ModSlot0", route(6, 0, "WTOsc", "kParamInitialPhase", 50)}});
+    expect(import(ip, st, rep, cache), "initial phase route imports");
+    const auto y = render(st, 60, 0.6, 0.6);
+    const double up = frequency(y, 0.03, 0.22), down = frequency(y, 0.28, 0.47);
+    std::printf("# initial phase on LFO 1: %.2f Hz rising, %.2f Hz falling (source 263.63 / 259.60)\n", up, down);
+    expect(std::fabs(up - 263.63) < 0.4 && std::fabs(down - 259.60) < 0.4 && finite(y), "a routed initial phase bends the pitch like the source");
+    // K-485 round 2: a jump of the source glides in. Envelope 1 at 50 % on the initial phase: its attack does not move
+    // the phase at once, it glides there (one-pole 80 ms): the source plays 264.73 Hz over 0.02 .. 0.1 s and
+    // 262.69 Hz over 0.1 .. 0.2 s before settling at 261.63 (an instant jump would stay at 261.63 throughout)
+    Json ie = obj({{"Oscillator0", oscBody({})}, {"ModSlot0", route(2, 0, "WTOsc", "kParamInitialPhase", 50)}});
+    expect(import(ie, st, rep, cache), "initial phase route from envelope 1 imports");
+    const auto ye = render(st, 60, 0.6, 0.6);
+    const double g1 = frequency(ye, 0.02, 0.1), g2 = frequency(ye, 0.1, 0.2), g3 = frequency(ye, 0.4, 0.6);
+    std::printf("# initial phase on envelope 1: %.2f / %.2f / %.2f Hz (source 264.73 / 262.69 / 261.63)\n", g1, g2, g3);
+    expect(std::fabs(g1 - 264.73) < 0.4 && std::fabs(g2 - 262.69) < 0.3 && std::fabs(g3 - 261.63) < 0.1 && finite(ye),
+           "a jump on a routed initial phase glides in like the source");
+  }
+
+  // ---- K-485 round 2: an imported FX unit's output comes in from its first input (measured on the reference's click
+  // and sine probes): silent for 9 samples, then 1 - 0.8 e^(-m / 2.5) - 0.2 e^(-m / 20); a flat EQ shows it alone
+  {
+    PluginState st;
+    pl::ImportReport rep;
+    Json plainSaw = obj({{"Oscillator0", obj({{"WTOsc0", plain({{"kParamRandomPhase", num(0)}})}})}});
+    Json eqSaw = obj({{"Oscillator0", obj({{"WTOsc0", plain({{"kParamRandomPhase", num(0)}})}})},
+                      {"FXRack0", obj({{"FX", arr({obj({{"type", num(pl::FxEq - 1)}, {"FXEQ", plain({{"kParamEnable", num(1)}})}})})}})}});
+    expect(import(plainSaw, st, rep, cache), "plain saw imports");
+    const auto a = render(st, 60, 0.05, 0.05);
+    expect(import(eqSaw, st, rep, cache), "saw through a flat EQ imports");
+    const auto b = render(st, 60, 0.05, 0.05);
+    size_t first = 0;
+    while (first < a.size() && a[first] == 0.f) ++first;
+    double early = 0, ea = 0, mid = 0, ma = 0, late = 0, la = 0;
+    for (size_t i = first; i < first + 9 && i < a.size(); ++i) early += std::fabs(b[i]), ea += std::fabs(a[i]);
+    for (size_t i = first + 12; i < first + 16 && i < a.size(); ++i) mid += std::fabs(b[i]), ma += std::fabs(a[i]);
+    for (size_t i = first + 400; i < first + 800 && i < a.size(); ++i) late += std::fabs(b[i]), la += std::fabs(a[i]);
+    const double rm = mid / std::max(1e-9, ma), rl = late / std::max(1e-9, la);
+    std::printf("# FX onset through a flat EQ: first 9 samples %.4f of the dry level, 12..16 %.3f (law ~0.6), later %.4f\n",
+                early / std::max(1e-9, ea), rm, rl);
+    expect(ea > 0 && early < 1e-6 * ea && rm > 0.45 && rm < 0.8 && std::fabs(rl - 1) < 0.01,
+           "an imported FX unit fades in from its first input like the source");
+  }
+
   // ---- old states pad the new parameters with their defaults (noise tone off, even unison mix)
   {
     PluginState st = defaultPluginState(pl::kType);

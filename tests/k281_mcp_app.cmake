@@ -49,6 +49,8 @@ endmacro()
 
 # Every palette row is listed.
 string(REGEX MATCHALL "ROW\t[^\n]*" rows "${out}")
+# The palette's Help rows are help topics, not commands: list_commands leaves them to the help tool (user 12-14).
+list(FILTER rows EXCLUDE REGEX "^ROW\thelp\t")
 list(LENGTH rows nrows)
 reply(list_commands 0 lc)
 reply(list_commands 1 lc2)
@@ -58,6 +60,9 @@ if(NOT m OR CMAKE_MATCH_1 LESS nrows OR nrows LESS 100 OR CMAKE_MATCH_1 GREATER 
   message(SEND_ERROR "FAIL: list_commands total (${CMAKE_MATCH_1}) against the palette's ${nrows} rows")
 endif()
 set(listed "${lc}${lc2}${lc3}")
+if(listed MATCHES "\"kind\": *\"help\"")
+  message(SEND_ERROR "FAIL: list_commands lists a help topic (the help tool reads those)")
+endif()
 set(missing 0)
 foreach(r IN LISTS rows)
   string(REGEX REPLACE "^ROW\t[^\t]*\t([^\t]*)\t.*" "\\1" id "${r}")

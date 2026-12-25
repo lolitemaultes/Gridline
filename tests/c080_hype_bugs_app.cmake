@@ -1,9 +1,6 @@
 # Gridline - c080-hype-bugs: the release-shot fixes in the real app (hidden, isolated config and HOME, SDL's
 # dummy audio). The demo song with a key marker (Db major) on bar 1 beside its first section marker:
-#   1. the Clips toolbar's key box reads the song's key ("Db / Major") in a Dark and in a Light run alike,
-#      from the first frames on, with the notes editor never drawn (it read "C / No scale" or "C#");
-#   2. the Tracker's chord column fits its head ("Db major") and the chords: nothing cut;
-#   3. on the dummy driver (no real-time deadline) the CPU readouts give no reading ("--"), not 100 %.
+# the Tracker's chord column fits its head ("Db major") and the chords: nothing cut.
 #   cmake -DAPP=<gridline-app> -DSRC=<gridline source dir> -DOUT=<dir> -P c080_hype_bugs_app.cmake
 cmake_minimum_required(VERSION 3.18)
 file(REMOVE_RECURSE "${OUT}")
@@ -59,29 +56,7 @@ macro(has var regex)
   endif()
 endmacro()
 
-set(keyscript "3 keybox\n4 typing off\n5 toasts clear\n12 keybox\n30 harmonytype \"Gb Ab Fm Bbm\"\n40 keybox\n50 cpu\n")
-# 1. the key box, Dark and Light (the same song, the same answer)
-run(clips_dark live "" "${keyscript}")
-set(dark "${out}")
-run(clips_light live "--light" "${keyscript}")
-set(light "${out}")
-foreach(theme dark light)
-  set(o "${${theme}}")
-  has(o "keybox frame 12: Db / Major")
-  check(${_has} "${theme}: the key box reads Db / Major before any chord")
-  has(o "keybox frame 40: Db / Major")
-  check(${_has} "${theme}: and after chords were typed")
-  has(o "keybox frame [0-9]+: C[#]")
-  if(_has)
-    check(0 "${theme}: never C sharp")
-  else()
-    check(1 "${theme}: never C sharp")
-  endif()
-  has(o "cpu frame 50 engine [-0-9.]+ realtime 0 shown --")
-  check(${_has} "${theme}: the dummy driver gives no CPU reading")
-endforeach()
-
-# 2. the Tracker's chord column: its head and chords fit
+# the Tracker's chord column: its head and chords fit
 run(tracker tracker "" "4 typing off\n5 toasts clear\n10 harmonytype \"Gb Ab Fm Bbm Ebm7 Abmaj7\"\n40 harmony\n50 keybox\n")
 has(out "trackercol 1 chords [0-9]+ width [0-9.]+ cut 0 head \"Db major\"")
 check(${_has} "tracker: the chord column's head is Db major and nothing is cut")

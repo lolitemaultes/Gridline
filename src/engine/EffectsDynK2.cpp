@@ -23,6 +23,8 @@
 #include "Dsp.h"
 #include "EffectRest.h"
 #include "Effects.h"
+#include "../core/ClampSafe.h"
+#include "Spatial.h"
 
 namespace gl {
 
@@ -73,7 +75,7 @@ struct StageChain {
 class SlidingMax {
  public:
   explicit SlidingMax(int cap) : cap_(cap), val_(static_cast<size_t>(cap)), idx_(static_cast<size_t>(cap)) {}
-  void setWindow(int w) { w_ = std::clamp(w, 1, cap_ - 1); }
+  void setWindow(int w) { w_ = gl::clampSafe(w, 1, cap_ - 1); }
   float push(float x) {
     while (tail_ > head_ && val_[static_cast<size_t>((tail_ - 1) % cap_)] <= x) --tail_;
     val_[static_cast<size_t>(tail_ % cap_)] = x;
@@ -97,7 +99,7 @@ class MovingRms {
  public:
   explicit MovingRms(int cap) : cap_(cap), ring_(static_cast<size_t>(cap), 0.f) {}
   void setWindow(int w) {
-    w = std::clamp(w, 1, cap_ - 1);
+    w = gl::clampSafe(w, 1, cap_ - 1);
     if (w != w_) {
       w_ = w;
       recompute();
@@ -246,12 +248,101 @@ class LimiterK2 final : public Effect {
         yl = saturate(yl, satT, satRange, satInv);
         yr = saturate(yr, satT, satRange, satInv);
       } else {
-        yl = std::clamp(yl, -ceil, ceil);
-        yr = std::clamp(yr, -ceil, ceil);
+        yl = gl::clampSafe(yl, -ceil, ceil);
+        yr = gl::clampSafe(yr, -ceil, ceil);
       }
       L[i] = static_cast<float>(yl);
       R[i] = static_cast<float>(yr);
       outPk = std::max(outPk, std::max(std::fabs(yl), std::fabs(yr)));
+      minG = std::min(minG, gainToDb(std::max(1e-9, g / pre)));
+    }
+    meter_ = static_cast<float>(minG);
+    in_ = static_cast<float>(gainToDb(maxIn));
+    m_[0] = static_cast<float>(minG);
+    m_[1] = static_cast<float>(minComp);
+    m_[2] = static_cast<float>(minGate);
+    m_[3] = static_cast<float>(gainToDb(outPk));
+  }
+
+  // K-480 S6a: the bed, linked: the peak and the compressor's RMS over every channel but the LFE, one gain
+  // on all of them (each through its own look-ahead line and the same output stage).
+  bool prepareBed() override {
+    if (bedLines_.empty()) bedLines_.assign(spatial::kMaxBed - 2, std::vector<float>(kCap, 0.f));
+    return true;
+  }
+  void processBed(const PluginState& s, const ProcessContext& ctx, float* const* ch, int nch, int lfe, int n) override {
+    using namespace pp;
+    if (bedLines_.empty() || nch < 2) return;
+    nch = std::min(nch, spatial::kMaxBed);
+    float* line[spatial::kMaxBed];
+    line[0] = dl_.data(), line[1] = dr_.data();
+    for (int c = 2; c < nch; ++c) line[c] = bedLines_[static_cast<size_t>(c - 2)].data();
+    const double sr = ctx.sampleRate;
+    auto smp = [&](double sec) { return sec * sr; };
+    const double pre = dbToGain(prm(s, LimGain));
+    const double ceil = dbToGain(prm(s, LimCeiling));
+    const double ceilEff = ceil * (prm(s, LimSafety) >= 0.5f ? 0.975 : 1.0);
+    const int A = lookahead(s, sr);
+    const int W = std::max(std::max(A, 1), static_cast<int>(smp(prm(s, LimHold, 0.01f))));
+    peak_.setWindow(W);
+    atkStages_.set(A > 0 ? iprm(s, LimAtkCurve, 2) + 1 : 0, 0.8 * A, 0.8 * A);
+    const bool wideRel = prm(s, LimRange) >= 0.5f;
+    const double rel = prm(s, wideRel ? LimReleaseW : LimRelease, 0.0855f);
+    relStages_.set(rel > 0 ? iprm(s, LimRelCurve, 2) + 1 : 0, 0.0, smp(rel));
+    const LimComp law = LimComp::from(s);
+    rms_.setWindow(std::max(1, static_cast<int>(smp(prm(s, LimCompRms, 0.001f)))));
+    double catk = prm(s, LimCompAttack, 0.0001f);
+    if (catk < 0.00011) catk = 0;
+    compStages_.set(iprm(s, LimCompCurve) + 1, smp(catk), smp(prm(s, wideRel ? LimCompReleaseW : LimCompRelease, 0.248f)));
+    const bool side = iprm(s, LimSidechain) > 0 && io_.scL && io_.scR;
+    const double gThrDb = prm(s, LimGateThresh, -80);
+    const double gateThr = gThrDb <= -79.9 ? 0.0 : std::min(dbToGain(gThrDb), ceilEff);
+    const double noiseGain = prm(s, LimGateFloor) <= -79.9f ? 0.0 : dbToGain(prm(s, LimGateFloor));
+    const double gateCoef = std::exp(-4.605170185988091 / std::max(1.0, smp(prm(s, wideRel ? LimGateReleaseW : LimGateRelease, 0.05f))));
+    const double satT = dbToGain(prm(s, LimSaturation));
+    const bool sat = satT < 0.999;
+    const double satCeil = std::min(ceil, 1.0);
+    const double satRange = std::max(1.5e-5, satCeil - satT), satInv = 1.0 / satRange;
+    int heard = 0;
+    for (int c = 0; c < nch; ++c) heard += c != lfe;
+    const double inv = 1.0 / std::max(1, heard);
+    double minG = 0, minComp = 0, minGate = 0, outPk = 0, maxIn = 0;
+    for (int i = 0; i < n; ++i) {
+      double pk = 0, ms = 0;
+      for (int c = 0; c < nch; ++c) {
+        if (c == lfe) continue;
+        const double x = ch[c][i];
+        pk = std::max(pk, std::fabs(x));
+        ms += x * x;
+      }
+      maxIn = std::max(maxIn, pk);
+      double env = relStages_.run(peak_.push(static_cast<float>(pk)));
+      double g = pre;
+      if (law.on) {
+        const double lv = compStages_.run(rms_.push(side ? 0.5 * (io_.scL[i] * io_.scL[i] + io_.scR[i] * io_.scR[i]) : ms * inv));
+        const double cg = law.gainDb(lv);
+        g = pre * dbToGain(cg);
+        minComp = std::min(minComp, cg);
+      } else {
+        rms_.push(0);
+      }
+      if (env * g > ceilEff) g = ceilEff / env;
+      if (env < gateThr) {
+        const double before = g;
+        g = (prevG_ - noiseGain) * gateCoef + noiseGain;
+        if (before > 1e-12) minGate = std::min(minGate, gainToDb(std::max(1e-9, g / before)));
+      }
+      prevG_ = g;
+      g = atkStages_.run(g);
+      const int rp = (wp_ - A + kCap) % kCap;
+      for (int c = 0; c < nch; ++c) {
+        line[c][static_cast<size_t>(wp_)] = ch[c][i];
+        double y = line[c][static_cast<size_t>(rp)] * g;
+        y = sat ? saturate(y, satT, satRange, satInv) : gl::clampSafe(y, -ceil, ceil);
+        ch[c][i] = static_cast<float>(y);
+        outPk = std::max(outPk, std::fabs(y));
+      }
+      wp_ = (wp_ + 1) % kCap;
       minG = std::min(minG, gainToDb(std::max(1e-9, g / pre)));
     }
     meter_ = static_cast<float>(minG);
@@ -272,6 +363,7 @@ class LimiterK2 final : public Effect {
   void reset() override {
     std::fill(dl_.begin(), dl_.end(), 0.f);
     std::fill(dr_.begin(), dr_.end(), 0.f);
+    for (auto& l : bedLines_) std::fill(l.begin(), l.end(), 0.f);
     peak_.reset();
     rms_.reset();
     atkStages_.reset(1.0);
@@ -298,6 +390,7 @@ class LimiterK2 final : public Effect {
   }
   SideIo io_;
   std::vector<float> dl_, dr_;
+  std::vector<std::vector<float>> bedLines_;  // K-480 S6a: look-ahead lines of bed channels 3..8 (prepareBed)
   SlidingMax peak_;
   MovingRms rms_;
   StageChain atkStages_, relStages_, compStages_;
@@ -370,6 +463,7 @@ struct CompLaw {
 class CompK2 final : public Effect {
  public:
   static constexpr int kLa = 64;
+  static constexpr int kDly = 2048;
   void setSideIo(const SideIo& io) override { io_ = io; }
   static double coef10(double ms, double sr) { return ms <= 0 ? 0.0 : std::pow(0.1, 1.0 / (ms * sr * 0.001)); }
 
@@ -449,6 +543,143 @@ class CompK2 final : public Effect {
     in_ = static_cast<float>(gainToDb(maxIn));
   }
 
+  // K-480 S6a: the bed, linked: the detector is the loudest channel but the LFE (each through its own DC
+  // high-pass and key filter), one gain on all of them; the output limiter hears every channel.
+  struct Bed {
+    double ap[spatial::kMaxBed] = {}, prev[spatial::kMaxBed] = {};
+    Biquad key[spatial::kMaxBed];
+    float dly[spatial::kMaxBed][kDly] = {}, raw[spatial::kMaxBed][kDly] = {};
+    double al[spatial::kMaxBed][kLa] = {};
+  };
+  bool prepareBed() override {
+    if (!bed_) bed_ = std::make_unique<Bed>();
+    return true;
+  }
+  void processBed(const PluginState& s, const ProcessContext& ctx, float* const* ch, int nch, int lfe, int n) override {
+    using namespace pp;
+    if (!bed_ || nch < 1) return;
+    Bed& b = *bed_;
+    nch = std::min(nch, spatial::kMaxBed);
+    const double sr = ctx.sampleRate;
+    if (sr != sr_) {
+      sr_ = sr;
+      double t = std::tan(3.0 * kPi / sr);
+      hpC_ = (t - 1.0) / (t + 1.0);
+    }
+    const CompLaw law = CompLaw::from(s);
+    const double makeup = dbToGain(prm(s, CmpOutput) + prm(s, CmpMakeup));
+    const bool vintage = law.vintage;
+    const bool fast = prm(s, CmpFastRelease) >= 0.5f;
+    const double atkMs = prm(s, CmpAttack, 0.005f) * 1000.0, relMs = prm(s, CmpRelease, 0.12f) * 1000.0;
+    const double detUp = coef10(0.01, sr), detDown = coef10(1.0, sr);
+    const double gAtk = coef10(atkMs < 0.11 ? 0.0 : atkMs, sr);
+    const double relFastC = coef10(relMs * (fast ? 0.1 : 1.0), sr), relC = coef10(relMs, sr), holdC = relC;
+    const bool rmsDet = iprm(s, CmpDetector) == 1;
+    const double rmsC = std::exp(-1.0 / std::max(1.0, 0.015 * sr));
+    const double hpf = prm(s, CmpKeyHpf, 20);
+    const bool useHpf = hpf > 20.5;
+    if (useHpf && hpf != bedKeyHz_) {
+      bedKeyHz_ = hpf;
+      for (auto& k : b.key) k.set(Biquad::HighPass, sr, hpf, 0.7071, 0);
+      for (auto& k : key_) k.set(Biquad::HighPass, sr, hpf, 0.7071, 0);
+      keyHz_ = hpf;
+    }
+    const int la = lookahead(s, sr);
+    const double mix = gl::clampSafe(static_cast<double>(prm(s, CmpMix, 1)), 0.0, 1.0);
+    const double dryTrim = dbToGain(prm(s, CmpOutput));
+    const bool limiter = limiterOn(s);
+    const bool side = iprm(s, CmpSidechain) > 0 && io_.scL && io_.scR;
+    double maxGr = 0, maxIn = 0, sv[spatial::kMaxBed];
+    for (int i = 0; i < n; ++i) {
+      double det = 0;
+      for (int c = 0; c < nch; ++c) {
+        const double x = ch[c][i] + 1e-30;
+        b.ap[c] = (x - b.ap[c]) * hpC_ + b.prev[c];
+        b.prev[c] = x;
+        sv[c] = (x - b.ap[c]) * 0.5;
+        if (!side && c != lfe) det = std::max(det, std::fabs(useHpf ? b.key[c].process(sv[c]) : sv[c]));
+      }
+      if (side) {
+        double kl = io_.scL[i], kr = io_.scR[i];
+        if (useHpf) kl = key_[0].process(kl), kr = key_[1].process(kr);
+        det = std::max(std::fabs(kl), std::fabs(kr));
+      }
+      maxIn = std::max(maxIn, det);
+      if (rmsDet) {
+        ms_ = det * det + (ms_ - det * det) * rmsC;
+        det = std::sqrt(ms_ * 2.0);
+      }
+      det += 1e-30;
+      env_ = det + (env_ - det) * (det <= env_ ? detDown : detUp);
+      const double g = law.gain(std::log(env_));
+      gs_ = g + (gs_ - g) * (g <= gs_ ? gAtk : relDyn_);
+      hold_ = (hold_ - gs_) * holdC + gs_;
+      if (hold_ < gs_) hold_ = gs_;
+      double depth = vintage ? (0.707 - gs_) * 1.414 : hold_ - gs_;
+      relDyn_ = std::max(0.0, (relFastC - relC) * depth + relC);
+      maxGr = std::min(maxGr, gainToDb(gs_));
+      const int rp = (wp_ - la + kDly) % kDly;
+      const double gg = gs_ * makeup;
+      double o[spatial::kMaxBed];
+      double pk = 0;
+      for (int c = 0; c < nch; ++c) {
+        b.dly[c][wp_] = static_cast<float>(sv[c]);
+        b.raw[c][wp_] = ch[c][i];
+        const double w = b.dly[c][rp] * gg, d = b.raw[c][rp] * dryTrim;
+        o[c] = d + (w - d) * mix;
+        pk = std::max(pk, std::fabs(o[c]));
+      }
+      wp_ = (wp_ + 1) % kDly;
+      if (limiter) {
+        outGain(pk);
+        for (int c = 0; c < nch; ++c) {
+          const double y = b.al[c][apos_];
+          b.al[c][apos_] = o[c];
+          o[c] = y * curG_;
+        }
+        apos_ = (apos_ + 1) % kLa;
+      }
+      for (int c = 0; c < nch; ++c) ch[c][i] = static_cast<float>(o[c]);
+    }
+    meter_ = static_cast<float>(maxGr);
+    in_ = static_cast<float>(gainToDb(maxIn));
+  }
+  // The output limiter's gain for a sample whose loudest channel is `pk` (outLimit's gain path; the bed
+  // delays each channel itself).
+  void outGain(double pk) {
+    auto recover = [&](double target) {
+      if (cnt_ < 1) {
+        rate_ = (0.09 - rate_) * 5e-5 + rate_;
+        lg_ = (target - lg_) * rate_ + lg_;
+      }
+    };
+    if (pk <= 1.0) {
+      recover(1.0);
+    } else {
+      double need = 0.9885531 / pk;
+      if (lg_ <= need) {
+        recover(need);
+      } else {
+        lg_ = need;
+        double cur = curG_;
+        if (cnt_ < 1)
+          for (double& v : gr_) v = cur;
+        cnt_ = kLa;
+        rate_ = 0;
+        for (int j = 0; j < kLa * 2; ++j) {
+          int idx = (gpos_ + j) % (kLa * 2);
+          double w = std::min(1.0, static_cast<double>(j + 1) / kLa);
+          double v = (3.0 - 2.0 * w) * (need - cur) * w * w + cur;
+          if (gr_[idx] > v) gr_[idx] = v;
+        }
+      }
+    }
+    if (cnt_ > 0) --cnt_;
+    curG_ = gr_[gpos_];
+    gr_[gpos_] = lg_;
+    gpos_ = (gpos_ + 1) % (kLa * 2);
+  }
+
   // 0 dBFS limiter: 64-sample look-ahead, smoothstep attack ramp, adaptive recovery.
   void outLimit(double& l, double& r) {
     double pk = std::max(std::fabs(l), std::fabs(r));
@@ -506,6 +737,15 @@ class CompK2 final : public Effect {
     std::fill(std::begin(rawL_), std::end(rawL_), 0.f);
     std::fill(std::begin(rawR_), std::end(rawR_), 0.f);
     key_[0].clear(), key_[1].clear();
+    if (bed_) {
+      Bed& b = *bed_;
+      std::fill(std::begin(b.ap), std::end(b.ap), 0.0);
+      std::fill(std::begin(b.prev), std::end(b.prev), 0.0);
+      for (auto& k : b.key) k.clear();
+      for (auto& l : b.dly) std::fill(std::begin(l), std::end(l), 0.f);
+      for (auto& l : b.raw) std::fill(std::begin(l), std::end(l), 0.f);
+      for (auto& l : b.al) std::fill(std::begin(l), std::end(l), 0.0);
+    }
   }
   float meter() const override { return meter_; }
   float inputLevel() const override { return in_; }
@@ -516,7 +756,6 @@ class CompK2 final : public Effect {
   }
 
  private:
-  static constexpr int kDly = 2048;
   static int lookahead(const PluginState& s, double sr) {
     return std::clamp(static_cast<int>(prm(s, pp::CmpLookahead) * 0.001 * sr), 0, kDly - 2);
   }
@@ -529,6 +768,8 @@ class CompK2 final : public Effect {
   int cnt_ = 0, gpos_ = 0, apos_ = 0, wp_ = 0;
   float dl_[kDly] = {}, dr_[kDly] = {}, rawL_[kDly] = {}, rawR_[kDly] = {};
   Biquad key_[2];
+  std::unique_ptr<Bed> bed_;  // K-480 S6a (prepareBed)
+  double bedKeyHz_ = -1;
   float meter_ = 0, in_ = -120;
 };
 
@@ -712,7 +953,7 @@ class MultibandK2 final : public Effect {
     const bool indep = iprm(s, MbEdgeMode) == 1;
     double fL = prm(s, MbLowXover, 300.3f), fH = prm(s, MbHighXover, 9236.7f);
     double fML = indep ? prm(s, MbMidLowEdge, 300.3f) : fL, fMH = indep ? prm(s, MbMidHighEdge, 9236.7f) : fH;
-    auto clampF = [&](double f) { return std::clamp(f, 20.0, sr * 0.45); };
+    auto clampF = [&](double f) { return gl::clampSafe(f, 20.0, sr * 0.45); };
     fL = clampF(fL), fH = clampF(fH), fML = clampF(fML), fMH = clampF(fMH);
     const int ftype = filterType(s);
     if (fL != f_[0] || fH != f_[1] || fML != f_[2] || fMH != f_[3] || sr != sr_ || ftype != ftype_) {
@@ -917,7 +1158,7 @@ class TransientK2 final : public Effect {
     const double bal = std::clamp(static_cast<double>(prm(s, TrBalance)), -1.0, 1.0);
     const double wLow = std::min(1.0, 1.0 - bal), wHigh = std::min(1.0, 1.0 + bal);
     const double mix = std::clamp(static_cast<double>(prm(s, TrMix, 1)), 0.0, 1.0);
-    const double split = std::clamp(static_cast<double>(prm(s, TrSplit, 253.75f)), 1.0, sr * 0.45);
+    const double split = gl::clampSafe(static_cast<double>(prm(s, TrSplit, 253.75f)), 1.0, sr * 0.45);
     if (split != split_ || sr != sr_) {
       split_ = split, sr_ = sr;
       double t = std::tan(kPi * split / sr);
@@ -1046,7 +1287,7 @@ double compGainDb(const PluginState& s, double levelDb) { return gainToDb(CompLa
 void multibandBandResponses(const PluginState& s, double sr, const double* hz, int count, double* low, double* mid, double* high) {
   using namespace pp;
   const bool indep = iprm(s, MbEdgeMode) == 1;
-  auto clampF = [&](double f) { return std::clamp(f, 20.0, sr * 0.45); };
+  auto clampF = [&](double f) { return gl::clampSafe(f, 20.0, sr * 0.45); };
   const double fL = clampF(prm(s, MbLowXover, 300.3f)), fH = clampF(prm(s, MbHighXover, 9236.7f));
   const double fML = clampF(indep ? prm(s, MbMidLowEdge, 300.3f) : fL), fMH = clampF(indep ? prm(s, MbMidHighEdge, 9236.7f) : fH);
   const int ft = std::clamp(iprm(s, MbFilterType), 0, 2);

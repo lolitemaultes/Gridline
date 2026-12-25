@@ -429,7 +429,7 @@ void testOutputs(const std::string& outDir) {
   std::string why;
   expect(xml.find("<?mso-application progid=\"Excel.Sheet\"?>") != std::string::npos, "xml: SpreadsheetML processing instruction");
   expect(xmlBalanced(xml, why), ("xml: well-formed " + why).c_str());
-  expect(xml.find("Worksheet ss:Name=\"Licenses\"") != std::string::npos && xml.find("ss:Name=\"Usage\"") != std::string::npos &&
+  expect(xml.find("Worksheet ss:Name=\"Licences\"") != std::string::npos && xml.find("ss:Name=\"Usage\"") != std::string::npos &&
              xml.find("ss:Name=\"Release\"") != std::string::npos && xml.find("ss:Name=\"Splits\"") != std::string::npos,
          "xml: four sheets");
   expect(xml.find("ss:Formula=\"=100-(") != std::string::npos, "xml: splits use formulas");

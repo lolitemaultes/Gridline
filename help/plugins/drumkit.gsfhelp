@@ -1,0 +1,340 @@
+--- topic
+id: plugin[gl.drumkit]
+kind: window
+title: Drum Model
+summary: A kit of 16 modelled drums, one per key, from membranes to bars and bells.
+keywords: [drums, kit, modelled, percussion]
+tags: [plugins, instruments]
+status: draft
+---
+Each pad has its own shape (membrane, tom, bar, plate, bell or tabla), tension, decay, strike position, pitch bend, noise layer, choke group and drive. A three-band EQ, a limiter and lo-fi act on the whole kit.
+
+--- topic
+id: plugin[gl.drumkit]/params/baseNote
+kind: pluginParam
+param: 0
+title: Base note
+summary: The key that plays pad 1; each pad above it is one key higher.
+keywords: [base note, key, map]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/velocity
+kind: pluginParam
+param: 1
+title: Velocity
+summary: How much velocity changes the level and hardness of each hit.
+keywords: [velocity, dynamics]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 every hit plays at the same level.
+
+--- topic
+id: plugin[gl.drumkit]/params/volume
+kind: pluginParam
+param: 2
+title: Volume
+summary: The kit's overall level, before the EQ.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Level.
+
+--- topic
+id: plugin[gl.drumkit]/params/low
+kind: pluginParam
+param: 3
+title: Low
+summary: Boosts or cuts the kit's lows, around 110 Hz, by up to 12 dB.
+keywords: [eq, low, bass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/mid
+kind: pluginParam
+param: 4
+title: Mid
+summary: Boosts or cuts the kit's mids, around 1.2 kHz, by up to 12 dB.
+keywords: [eq, mid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/high
+kind: pluginParam
+param: 5
+title: High
+summary: Boosts or cuts the kit's highs, above about 6.5 kHz, by up to 12 dB.
+keywords: [eq, high, treble]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/limiter
+kind: pluginParam
+param: 6
+title: Limiter
+summary: Keeps the kit's peaks just under full level.
+keywords: [limiter, peak]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/loFi
+kind: pluginParam
+param: 7
+title: Lo-fi
+summary: Lowers the sample rate and bit depth for a gritty sound; at 0 it is off.
+keywords: [lo-fi, crush, bit depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Level
+kind: pluginParam
+param: 8
+title: Pad {n} level
+summary: How loud pad {n} is.
+keywords: [pad, level]
+tags: [plugins, instruments]
+status: draft
+---
+With drive up, it also drives the pad harder.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Pan
+kind: pluginParam
+param: 9
+title: Pad {n} pan
+summary: Where pad {n} sits between left and right.
+keywords: [pad, pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Tune
+kind: pluginParam
+param: 10
+title: Pad {n} tune
+summary: Tunes pad {n} by up to 24 semitones.
+keywords: [pad, tune, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Mute
+kind: pluginParam
+param: 11
+title: Pad {n} mute
+summary: Stops pad {n} from playing new hits.
+keywords: [pad, mute]
+tags: [plugins, instruments]
+status: draft
+---
+A hit already ringing carries on. You can also right-click the pad.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Shape
+kind: pluginParam
+param: 12
+title: Pad {n} shape
+summary: What pad {n} is made of: membrane, tom, bar, plate, bell or tabla.
+keywords: [pad, shape, model]
+tags: [plugins, instruments]
+status: draft
+---
+Bell sounds an octave below the tension.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Tension
+kind: pluginParam
+param: 13
+title: Pad {n} tension
+summary: Pad {n}'s main pitch, in Hz.
+keywords: [pad, tension, pitch, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Spread
+kind: pluginParam
+param: 14
+title: Pad {n} spread
+summary: How far apart pad {n}'s upper tones are.
+keywords: [pad, spread, overtones]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Decay
+kind: pluginParam
+param: 15
+title: Pad {n} decay
+summary: How long pad {n} rings.
+keywords: [pad, decay, ring]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Material
+kind: pluginParam
+param: 16
+title: Pad {n} material
+summary: How fast pad {n}'s upper tones die away compared with its main tone.
+keywords: [pad, material, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Position
+kind: pluginParam
+param: 17
+title: Pad {n} position
+summary: Where pad {n} is struck: the edge brings out the upper tones.
+keywords: [pad, position, strike]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Bend
+kind: pluginParam
+param: 18
+title: Pad {n} bend
+summary: How far pad {n}'s pitch starts above or below and falls back.
+keywords: [pad, bend, pitch drop]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}BendTime
+kind: pluginParam
+param: 19
+title: Pad {n} bend time
+summary: How fast pad {n}'s pitch falls back after the strike.
+keywords: [pad, bend, time]
+tags: [plugins, instruments]
+status: draft
+---
+After this time about a third of the bend is left; it settles after about five times as long.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Hardness
+kind: pluginParam
+param: 20
+title: Pad {n} hardness
+summary: How hard the mallet is; harder sounds brighter.
+keywords: [pad, hardness, mallet]
+tags: [plugins, instruments]
+status: draft
+---
+Harder hits add hardness when velocity is up.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Click
+kind: pluginParam
+param: 21
+title: Pad {n} click
+summary: Adds a short click at the start of each hit on pad {n}.
+keywords: [pad, click, transient]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Noise
+kind: pluginParam
+param: 22
+title: Pad {n} noise
+summary: Adds a layer of noise to pad {n}, like snare wires.
+keywords: [pad, noise, snare]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Level in the noise card.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}NoiseDecay
+kind: pluginParam
+param: 23
+title: Pad {n} noise decay
+summary: How long pad {n}'s noise rings.
+keywords: [pad, noise, decay]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Decay.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}NoiseTone
+kind: pluginParam
+param: 24
+title: Pad {n} noise tone
+summary: The pitch of pad {n}'s noise.
+keywords: [pad, noise, tone]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Tone.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Wires
+kind: pluginParam
+param: 25
+title: Pad {n} wires
+summary: Makes pad {n}'s noise follow the drum's ring, like snare wires.
+keywords: [pad, wires, snare]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Choke
+kind: pluginParam
+param: 26
+title: Pad {n} choke
+summary: Pad {n}'s choke group: a hit fades out every pad still ringing in the same group.
+keywords: [pad, choke, group]
+tags: [plugins, instruments]
+status: draft
+---
+0 is no group. The pad also chokes itself.
+
+--- topic
+id: plugin[gl.drumkit]/params/pad{n}Drive
+kind: pluginParam
+param: 27
+title: Pad {n} drive
+summary: How hard pad {n} is driven into distortion.
+keywords: [pad, drive, distortion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drumkit]/params/keyMode
+kind: pluginParam
+param: 328
+title: Key mode
+summary: One pad per key, or every key playing pad 1 at its own pitch.
+keywords: [key mode, pitched]
+tags: [plugins, instruments]
+status: draft
+---

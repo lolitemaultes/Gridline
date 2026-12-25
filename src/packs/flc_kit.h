@@ -25,7 +25,7 @@ struct Ctx {
 
 inline std::string upper(const char* s) {
   std::string u = s ? s : "";
-  for (char& c : u) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  u = i18n::upper(u);
   return u;
 }
 

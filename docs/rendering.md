@@ -10,11 +10,10 @@ the piano roll. The render is sample for sample what that part plays in the song
 
 - a channel's menu in the channel rack (the rack selection when the channel is part of it, else the
   channel alone), with **The whole pattern (every channel)...** at the end;
-- a pattern clip's menu in the playlist, in every layout (in Smooth: a region's **Render** submenu);
+- a pattern clip's menu in the playlist, in every layout;
 - the piano roll's Edit menu, as **Render selected notes** (no notes selected: all of the channel's
   notes in the pattern);
-- an instrument's menu in the Clips layout's device band, the track menu in Smooth, and the instrument
-  list and song order menus in Tracker.
+- the instrument list and song order menus in Tracker.
 
 The submenu names what it renders, then lists quick destinations that use your last options, and
 **Render options...**, which opens the render sheet.
@@ -23,17 +22,37 @@ The submenu names what it renders, then lists quick destinations that use your l
 
 | Destination | What you get |
 | --- | --- |
-| Audio clip (Smooth: audio region, Tracker: sample in the song) | A new channel playing the render, on a free track where the source plays. |
+| Audio clip (Tracker: sample in the song) | A new channel playing the render, on a free track where the source plays. |
 | Replace | A clip becomes an audio clip in its place; a pattern's clips all become audio; rows and notes give way to one sampler note. |
 | Slicer channel | A Kerf channel with one slice per hit and notes that play the slices: in the same pattern for rows and notes, or in a new pattern placed where a clip or pattern plays. At most 64 slices. |
 | One-shot sampler channel | A new sampler channel below, trimmed to the sound, with the first note's key as its root key. |
 | Drum pad | The next free pad of the drum pad channel takes the render. |
-| Loupe | The render opens in Loupe to edit (in Smooth, in the lower pane). |
+| Loupe | The render opens in Loupe to edit. |
 | Library | Saved in the project's Rendered folder (shown in the browser), tagged as a loop or a one-shot (see below). |
 | File | A WAV or FLAC file where you choose. |
 
 Every destination that changes the song is one undo step. The notice that follows has **Undo**,
 **Open in Loupe** and **Options...**.
+
+With several rows selected in the channel rack, **Each as its own audio clip** renders each selected
+channel on its own (one render per channel, not one mix) and places each as an audio clip on a free
+track where the pattern plays, all in one undo step. Rendering keeps the instruments that played the
+rows loaded: to free their memory, **Freeze** them (or **Hibernate** them; see
+[Freezing, hibernating and resting](freeze.md)).
+
+**Replace with the render (unloads the plugin)**, on its own row above the sheet's buttons, applies to
+the **Audio clip** and **Replace in place** destinations (and to **Each as its own audio clip**): the
+source rows are muted and their instruments freeze, so their plugins unload and give back their
+memory. **Unfreeze** brings them back. The checkbox is remembered for each project.
+
+Whole tracks render the same way. In the mixer, **Render selected tracks to audio clips** (a mixer
+track's menu) renders each selected track, the master left out, over the song: its sources and its
+effects, as the Export window's parts make a stem. Each lands as an audio clip at the song's start,
+playing where the track sends its sound. In the playlist, a track's **Render to an audio clip** (or
+**Render N tracks to audio clips** with several track headers selected) renders each track's clips,
+through the mixer, as one audio clip on a free track below it, from its first clip. Each batch is one
+undo step. With **Replace with the render** on for the project, the tracks are muted and their
+instruments freeze.
 
 ## The render sheet
 
@@ -64,15 +83,14 @@ uses the automatic tag.
 
 ## The Export audio window
 
-**File > Export > Render to file (WAV, FLAC, MP3, Ogg)...** (Clips **File > Export audio...**, Tracker **Project or
+**File > Export > Render to file (WAV, FLAC, MP3, Ogg)...** (Tracker **Project or
 section...**) opens one window for every audio export. **Marker areas...**, **Mixer tracks
 (stems)...**, the playlist track rows and a pattern's **Render pattern to file...** open the same
 window with their choice already made.
 
-- **What to export**: four cards at the top. **Whole song** (Clips **Arrangement**), **Time
-  selection** (Smooth **Cycle area**; or **Between markers**, from one marker to another),
-  **Marker areas** (see below) and **Current pattern** (Clips **Current clip**, Smooth **Current
-  region**). Each card says what it holds.
+- **What to export**: four cards at the top. **Whole song**, **Time selection** (or **Between
+  markers**, from one marker to another), **Marker areas** (see below) and **Current pattern**.
+  Each card says what it holds.
 - **Arrangement** (when the project has more than one): **Current** renders the arrangement you
   are on, or pick another one by name; when rendering to files, **All arrangements** writes every
   arrangement to its own file.
@@ -102,6 +120,8 @@ window with their choice already made.
 - **Format**: WAV, FLAC, MP3, Ogg, AAC and Opus, each with its own setting. MP3, Ogg, AAC and Opus
   need an encoder program (see below). **In WAV files** keeps the tempo and the markers in the
   file. There are also **Channels** (stereo or mono) and **Also a MIDI file of the notes**.
+- **Surround** (only on a project with surround on, see [Surround files](#surround-files)): the
+  speakers, Headphones or the stereo fold-down.
 - **Quality and processing**: the sample rate, dither, resampling and oversampling, the master
   and mixer track effects, **Every note plays** (channels ignore their voice limits) and
   **Normalize** (to a peak level, or to a loudness under a peak ceiling).
@@ -110,20 +130,43 @@ The line beside **Cancel** and **Render** sums up what you will get, for example
 in all · WAV 24-bit · 44.1 kHz`. The window's choices are your own: they are not saved in the
 project and do not reach the others in a collaboration session.
 
+## Surround files
+
+On a project with surround on (5.1 or 7.1), the window has a **Surround** row:
+
+- **5.1 speakers (6 channels)** or **7.1 speakers (8 channels)**: WAV and FLAC files carry every
+  speaker's channel, in the usual order (L, R, C, LFE, Ls, Rs; in 7.1 L, R, C, LFE, Lb, Rb, Ls, Rs),
+  and WAV files say which speaker each channel is for. MP3, Ogg, AAC and Opus files get the stereo
+  fold-down.
+- **Headphones (two ears)**: the surround mix as two ears, as **Listen on: Headphones** plays it.
+- **Stereo fold-down**: every speaker folded into left and right, as a stereo system plays it.
+
+What you hear on this computer (Listen on) does not change the files: the row decides.
+
+- With the speakers chosen, **Channels** is greyed out on **Stereo**: a mono choice is not used,
+  and the files have all the speaker channels.
+- Separate files (stems and the other parts) have the same channels as the full mix: with the
+  speakers chosen, each part is a 6- or 8-channel file.
+- **Normalize** to a loudness measures every speaker channel, weighted as the loudness standard
+  (ITU-R BS.1770) asks: the surround speakers at the sides count a little more and the subwoofer
+  not at all.
+
+A project exported as an `.flp` file keeps each track's stereo pan; the surround places are listed
+in the export report as not exported.
+
 ## Exporting a song in parts
 
 Choose **Separate files** under **Split** to write one file per mixer track, per playlist track or
 per track group. The parts are named with **Each part** (for example `Song - 03 Snare`). With one kind of split on, the parts go in the folder you chose, next
 to the full mix. With two or three kinds on, each kind goes in a folder of its own there (**Mixer
-tracks**, **Playlist tracks**, **Track groups**; in Smooth **Channel strips** and **Tracks**, in
-Clips **Tracks**), so a mixer track and a playlist track with the same name never replace each
-other's file. A name that would still repeat in one folder (a part name pattern without the
+tracks**, **Playlist tracks**, **Track groups**), so a mixer track and a playlist track with the same
+name never replace each other's file. A name that would still repeat in one folder (a part name pattern without the
 number) gets ` 2`, ` 3` added.
 
 ## Exporting marker areas
 
 When one arrangement holds several songs, put a marker at the start of each and choose **File >
-Export > Marker areas...** (in Clips **File > Other imports and exports > Export marker areas...**).
+Export > Marker areas...**.
 Each marker area runs from its marker to the next marker, and the last one to the end of the song.
 The stretch before the first marker is an area only when something plays there. Meter and key
 markers do not start an area, and markers at the same place start one area.

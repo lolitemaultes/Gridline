@@ -1,5 +1,6 @@
 // Gridline - K-123 core B (0.7.7 recording rows): take ratings, solo and the takes list; the MIDI input
-// filter; Recover what I just played; channels armed for notes. Everything runs on simulated input.
+// filter; channels armed for notes. Everything runs on simulated input. (K-479: Recover what I just played is
+// Capture now: tests/test_k479_capture.cpp.)
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -219,75 +220,6 @@ void testFilter() {
   fs::remove_all(dir, ec);
 }
 
-// ---- 3: Recover what I just played ----
-void testRecoverPattern() {
-  Document doc(makeEmptySong());
-  const ObjectId ch = doc.addChannel("Keys", "gl.synth");
-  const ObjectId pat = doc.song().patterns[0].id;
-  NoteCapture cap;
-  CaptureTime at{CaptureTime::Pattern, 96, pat};
-  cap.noteOn(ch, 60, 100, 1.0, at);
-  cap.noteOff(ch, 60, 1.5, 192);
-  at.tick = 300;
-  cap.noteOn(ch, 64, 90, 2.0, at);
-  cap.noteOff(ch, 64, 2.2, 340);
-  at.tick = 20;  // the pattern looped
-  cap.noteOn(ch, 67, 80, 2.5, at);
-  cap.noteOff(ch, 67, 2.7, 60);
-  const uint64_t undoBefore = doc.history().stateSerial();
-  const NoteCapture::Recovered r = cap.recover(doc, pat, 120, raw(), 3.0);
-  const std::vector<Note> v = notesOf(doc.song(), pat, ch);
-  expect(r.timed && r.notes == 3 && r.pattern == pat, "pattern mode: three notes put back in time");
-  expect(has(v, 96, 60, 96) && has(v, 300, 64, 40) && has(v, 20, 67, 40), "each where it was heard (also after the loop wrapped)");
-  expect(doc.history().stateSerial() != undoBefore && doc.history().undoLabel() == "recover played notes", "one undo step");
-  expect(cap.size() == 0, "what was kept is used up");
-  doc.undo();
-  expect(notesOf(doc.song(), pat, ch).empty(), "one undo removes them");
-}
-
-void testRecoverSong() {
-  Document doc(makeEmptySong());
-  const ObjectId ch = doc.addChannel("Keys", "gl.synth");
-  const ObjectId pat = doc.song().patterns[0].id;
-  NoteCapture cap;
-  CaptureTime at{CaptureTime::Song, 2 * kBar + 48, kNoId};
-  cap.noteOn(ch, 60, 100, 10.0, at);
-  cap.noteOff(ch, 60, 10.2, 2 * kBar + 120);
-  at.tick = 3 * kBar + 10;
-  cap.noteOn(ch, 62, 100, 11.0, at);
-  cap.noteOff(ch, 62, 11.1, 3 * kBar + 50);
-  const NoteCapture::Recovered r = cap.recover(doc, pat, 120, raw(), 12.0);
-  const Clip* c = doc.song().clip(r.clip);
-  expect(r.timed && r.notes == 2 && c && c->start == 2 * kBar, "song mode: a take clip at the bar the phrase was played in");
-  const std::vector<Note> v = notesOf(doc.song(), r.pattern, ch);
-  expect(has(v, 48, 60, 72) && has(v, kBar + 10, 62, 40), "the notes at their places in the take");
-}
-
-void testRecoverStopped() {
-  Document doc(makeEmptySong());
-  const ObjectId ch = doc.addChannel("Keys", "gl.synth");
-  const ObjectId pat = doc.song().patterns[0].id;
-  NoteCapture cap;
-  cap.noteOn(ch, 60, 100, 0.0);  // played while the transport stood still
-  cap.noteOff(ch, 60, 100.0);
-  cap.noteOn(ch, 61, 100, 300.0);  // two minutes later: the first is forgotten
-  expect(cap.size() == 1, "notes are kept for two minutes");
-  cap.noteOff(ch, 61, 300.5);
-  cap.noteOn(ch, 62, 100, 301.0);
-  cap.noteOff(ch, 62, 301.25);
-  const NoteCapture::Recovered r = cap.recover(doc, pat, 120, raw(), 302.0);
-  const std::vector<Note> v = notesOf(doc.song(), pat, ch);
-  // 120 BPM, 96 ticks a beat: 192 ticks a second.
-  expect(!r.timed && r.notes == 2 && has(v, 0, 61, 96) && has(v, 192, 62, 48), "stopped: the phrase from the pattern's start, timed as played");
-  // A phrase partly played while playing and partly while stopped goes in the same way.
-  NoteCapture mix;
-  mix.noteOn(ch, 70, 100, 1.0, CaptureTime{CaptureTime::Pattern, 50, pat});
-  mix.noteOff(ch, 70, 1.1, 70);
-  mix.noteOn(ch, 71, 100, 1.5);
-  mix.noteOff(ch, 71, 1.6);
-  expect(!mix.recover(doc, pat, 120, raw(), 2.0).timed, "a phrase partly played while stopped: placed from the start");
-}
-
 // ---- 4: channels armed for notes ----
 void testArming() {
   const ObjectId a = 11, b = 12, c = 13;
@@ -316,9 +248,6 @@ int main() {
   testSoloKeepsComp();
   testRatingsShared();
   testFilter();
-  testRecoverPattern();
-  testRecoverSong();
-  testRecoverStopped();
   testArming();
   return finish();
 }

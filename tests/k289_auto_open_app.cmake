@@ -1,11 +1,10 @@
 # Gridline - K-289: which adds open a window by themselves, in the real app (hidden, isolated config
-# and HOME, SDL's dummy audio driver), in the Studio, Clips and Smooth layouts:
+# and HOME, SDL's dummy audio driver), in Studio:
 #   1. an instrument from the channel rack's Add menu opens its window (an empty sampler too);
 #   2. an audio file added to the rack never opens one: dropped from the browser, opened with a
 #      double-click in the browser, dropped from the desktop;
 #   3. a drop onto a mixer track opens nothing: an audio file (an impulse response), a built-in
-#      effect, an installed effect (Clips opens an installed plugin's window when it is put on a
-#      track by hand: not for a mixer drop);
+#      effect;
 #   4. an AI tool's add_channel opens nothing.
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DCLAP=<GridlineTest.clap> -DOUT=<dir> -P k289_auto_open_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -53,11 +52,7 @@ function(view tag f)
   set(v_fx "${CMAKE_MATCH_5}" PARENT_SCOPE)
 endfunction()
 
-foreach(layout studio live logic)
-  set(lay "")
-  if(NOT layout STREQUAL "studio")
-    set(lay --layout ${layout})
-  endif()
+foreach(layout studio)
   run(${layout} 200 "5 toasts clear
 6 closeplugins
 10 instview
@@ -85,7 +80,7 @@ foreach(layout studio live logic)
 98 mcp call add_channel {}
 104 instview
 106 channels
-" ${lay})
+")
   set(tag ${layout})
   view(${tag} 10)
   if(NOT v_open STREQUAL "-" OR NOT v_fx EQUAL -1)
@@ -120,32 +115,4 @@ foreach(layout studio live logic)
   endif()
 endforeach()
 
-# An installed effect dropped on a mixer track in Clips (its windows open for a plugin put on a track
-# by hand): it stays closed. An installed instrument from the Add menu still opens.
-if(EXISTS "${CLAP}")
-  foreach(layout live)
-    run(hosted_${layout} 120 "5 toasts clear
-10 junction scan clap \"${CLAP}\"
-14 addvia dropmixer clap:org.gridline.test.gain
-30 instview
-40 addvia rack clap:org.gridline.test.synth
-60 instview
-" --layout ${layout} --plugin gl.patcher)  # (a scan runs from a Junction editor)
-    set(tag hosted_${layout})
-    if(NOT ${tag}_err MATCHES "\\[plugin-window\\] placed \\| clap:org.gridline.test.gain: stays closed")
-      fail(${tag} "the installed effect dropped on a mixer track was set to open its window: ${${tag}_err}")
-    endif()
-    if(${tag}_err MATCHES "placed \\| clap:org.gridline.test.gain: opens")
-      fail(${tag} "the installed effect dropped on a mixer track opens its window")
-    endif()
-    view(${tag} 30)
-    if(NOT v_fx EQUAL -1)
-      fail(${tag} "the installed effect's drop opened mixer slot ${v_fx}")
-    endif()
-    if(NOT ${tag}_err MATCHES "placed \\| clap:org.gridline.test.synth: opens")
-      fail(${tag} "the installed instrument from the Add menu did not open its window: ${${tag}_err}")
-    endif()
-    message(STATUS "ok - ${layout}: an installed effect dropped on a mixer track stays closed; an instrument from the Add menu opens")
-  endforeach()
-endif()
-message(STATUS "k289: auto-open rules hold in every layout")
+message(STATUS "k289: auto-open rules hold in Studio")

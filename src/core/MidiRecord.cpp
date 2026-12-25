@@ -1,4 +1,7 @@
 #include "MidiRecord.h"
+#include "ClipLock.h"
+#include "I18n.h"
+#include "Midi2Ump.h"
 #include "Meter.h"
 #include "NoteBend.h"
 #include "NoteExprEdit.h"
@@ -21,7 +24,7 @@ constexpr double kRecordThin = 0.004;
 }  // namespace
 
 const char* autoRecordTargetName(AutoRecordTarget t) {
-  static const char* n[] = {"Automatic", "Pattern events", "Automation clips"};
+  static const char* n[] = {i18n::N_("Automatic"), i18n::N_("Pattern events"), i18n::N_("Automation clips")};
   int i = static_cast<int>(t);
   return i >= 0 && i < static_cast<int>(AutoRecordTarget::Count) ? n[i] : "?";
 }
@@ -111,7 +114,11 @@ bool armedRecords(const std::vector<ObjectId>& armed, ObjectId channel) {
 // ------------------------------------------------------------ NoteRecorder ----
 
 void NoteRecorder::beginPattern(Document& doc, ObjectId pattern, const RecordOptions& o, Tick loopLength, const RecordSetup& setup) {
-  *this = NoteRecorder{};
+  {
+    const bool batched = batched_;  // (K-479: set before begin)
+    *this = NoteRecorder{};
+    batched_ = batched;
+  }
   const Pattern* p = doc.song().pattern(pattern);
   if (!p) return;
   active_ = true;
@@ -124,7 +131,11 @@ void NoteRecorder::beginPattern(Document& doc, ObjectId pattern, const RecordOpt
 }
 
 void NoteRecorder::beginSong(Document& doc, ObjectId pattern, const RecordOptions& o, const RecordSetup& setup) {
-  *this = NoteRecorder{};
+  {
+    const bool batched = batched_;  // (K-479: set before begin)
+    *this = NoteRecorder{};
+    batched_ = batched;
+  }
   active_ = true;
   song_ = true;
   opt_ = o;
@@ -135,6 +146,7 @@ void NoteRecorder::beginSong(Document& doc, ObjectId pattern, const RecordOption
 }
 
 void NoteRecorder::edit(Document& doc, const std::function<void()>& fn) {
+  const Document::PastLocks recorded(doc);  // K-581
   const uint64_t before = doc.history().stateSerial();
   if (step_ != 0 && before == step_ && doc.groupDepth() == 0 && doc.history().canAmend()) {
     doc.amendStep(step_, fn);  // into this recording's step
@@ -192,6 +204,7 @@ void NoteRecorder::cutHeld(Document& doc, double at) {
 }
 
 void NoteRecorder::newPass(Document& doc) {
+  flushBatch(doc);  // K-479: the pass's notes, before a take moves on
   commitAutomation(doc);
   ++pass_;
   replace_.clear();
@@ -237,6 +250,7 @@ bool NoteRecorder::ensureTake(Document& doc, double tick, ObjectId channel) {
   // The track: below the last take (a loop's passes stack), the channel's instrument track (PL-08), or
   // the first free unassigned track.
   auto freeAt = [&](int t) {
+    if (cliplock::locked(s, t)) return false;  // K-581
     if (t < static_cast<int>(s.tracks.size()) && s.tracks[static_cast<size_t>(t)].mode != TrackMode::Unassigned) return false;
     for (const auto& c : s.playlist)
       if (c.track == t && c.start < origin + bar && c.start + s.clipLength(c) > origin) return false;
@@ -248,6 +262,11 @@ bool NoteRecorder::ensureTake(Document& doc, double tick, ObjectId channel) {
       if (freeAt(t)) track = t;
   if (track < 0 && !nextTake && setup_.track >= 0 && setup_.track < static_cast<int>(s.tracks.size())) track = setup_.track;  // R05-02
   if (track < 0 && !nextTake) track = trackmodes::instrumentTrackOf(s, channel);
+  if (cliplock::locked(s, track)) {  // K-581: the recording's own track is locked: a free one below it (settleTakes: when it runs into clips there)
+    Tick to = origin + bar;
+    if (setup_.punchOut > setup_.punchIn) to = std::max(to, setup_.punchOut);
+    if (const int t = cliplock::freeTrack(s, track, origin, to); t >= 0) lockedFrom_ = track, track = t;
+  }
   for (int t = 0; t < kMaxPlaylistTracks && track < 0; ++t)
     if (freeAt(t)) track = t;
   if (track < 0) track = 0;
@@ -403,13 +422,31 @@ void NoteRecorder::commitNote(Document& doc, const Held& h, int pitch, double en
     }
     exprlane::simplify(lane, dim == ExprDim::Pitch ? 0.02f : 0.004f, bend::kMaxPoints);
   }
-  edit(doc, [&] { doc.addNote(pat, ch, note); });
+  if (batched_ && opt_.overdub) batch_[{pat, ch}].push_back(note);  // K-479: written with the pass
+  else edit(doc, [&] { doc.addNote(pat, ch, note); });
   if (h.pass == pass_) mine_.push_back(Mine{pat, ch, qs, pitch});
   ++recorded_;
 }
 
+void NoteRecorder::flushBatch(Document& doc) {
+  if (batch_.empty()) return;
+  auto pending = std::move(batch_);
+  batch_.clear();
+  edit(doc, [&] {
+    for (auto& [key, add] : pending) {
+      const Pattern* p = doc.song().pattern(key.first);
+      if (!p) continue;
+      std::vector<Note> ns;
+      if (auto it = p->notes.find(key.second); it != p->notes.end()) ns = it->second;
+      ns.insert(ns.end(), add.begin(), add.end());
+      doc.setNotes(key.first, key.second, std::move(ns), "add note");
+    }
+  });
+}
+
 void NoteRecorder::clearReplaced(Document& doc, double upTo) {
   if (opt_.overdub || replace_.empty()) return;
+  flushBatch(doc);  // (K-479: what it clears is read from the song; batching is for overdub, so this is a guard)
   for (auto& [ch, r] : replace_) {
     double to = upTo;
     if (song_ && setup_.punchOut > setup_.punchIn) to = std::min(to, static_cast<double>(setup_.punchOut));
@@ -532,7 +569,7 @@ void NoteRecorder::commitAutomation(Document& doc) {
           int track = 0;
           for (; track < static_cast<int>(so.tracks.size()); ++track) {
             if (!trackmodes::clipAllowed(so, ClipKind::Automation, track)) continue;  // PL-08: not on instrument tracks
-            bool busy = false;
+            bool busy = cliplock::locked(so, track);  // K-581: the recording is never lost to a lock
             for (const auto& c : so.playlist)
               if (c.track == track && c.start <= last && c.start + so.clipLength(c) > start) busy = true;
             if (!busy) break;
@@ -602,9 +639,33 @@ void NoteRecorder::end(Document& doc, double tick) {
   position(doc, tick);
   cutHeld(doc, song_ ? tick : fold(tick));
   clearReplaced(doc, song_ ? tick : fold(tick));
+  flushBatch(doc);
   commitAutomation(doc);
+  settleTakes(doc);
   foldTakes(doc);
   active_ = false;
+}
+
+void NoteRecorder::settleTakes(Document& doc) {
+  if (!song_ || lockedFrom_ < 0) return;
+  for (ObjectId id : takeClips_) {
+    const Song& s = doc.song();
+    const Clip* c = s.clip(id);
+    if (!c) continue;
+    const Tick a = c->start, b = a + s.clipLength(*c);
+    const bool over = std::any_of(s.playlist.begin(), s.playlist.end(), [&](const Clip& o) {
+      return o.id != id && o.track == c->track && o.start < b && o.start + s.clipLength(o) > a;
+    });
+    const int to = over ? cliplock::freeTrack(s, lockedFrom_, a, b, {}, id) : -1;
+    if (to < 0) continue;
+    if (c->track == track_ && id == clip_) track_ = to;
+    edit(doc, [&] {
+      doc.editSong("take track", [&](Song& x) {
+        if (static_cast<int>(x.tracks.size()) <= to) x.tracks.resize(static_cast<size_t>(to) + 1);
+        if (Clip* m = x.clip(id)) m->track = to;
+      });
+    });
+  }
 }
 
 void NoteRecorder::foldTakes(Document& doc) {
@@ -674,156 +735,6 @@ void NoteRecorder::foldTakes(Document& doc) {
 void StepRecorder::press(int pitch, int velocity) {
   down_.insert(pitch);
   chord_[pitch] = std::clamp(velocity, 1, 127);
-}
-
-// ---- K-112c: capture ----
-
-void NoteCapture::noteOn(ObjectId channel, int pitch, int velocity, double seconds, const CaptureTime& at) {
-  // K-123: the last two minutes (and at most kMax notes).
-  size_t old = 0;
-  while (old < played_.size() && seconds - played_[old].on > kKeepSeconds && played_[old].off >= 0) ++old;
-  if (played_.size() - old >= kMax) old = played_.size() - kMax + 1;
-  if (old > 0) played_.erase(played_.begin(), played_.begin() + static_cast<std::ptrdiff_t>(old));
-  played_.push_back(Played{channel, pitch, std::clamp(velocity, 1, 127), seconds, -1.0, at, -1.0});
-}
-
-void NoteCapture::noteOff(ObjectId channel, int pitch, double seconds, double tick) {
-  for (auto it = played_.rbegin(); it != played_.rend(); ++it) {
-    if (it->channel == channel && it->pitch == pitch && it->off < 0) {
-      it->off = std::max(seconds, it->on);
-      it->offTick = tick;
-      return;
-    }
-  }
-}
-
-std::vector<size_t> NoteCapture::lastPhrase(double now, double gapSeconds) const {
-  const ObjectId ch = lastChannel();
-  std::vector<size_t> mine;
-  for (size_t i = 0; i < played_.size(); ++i) {
-    if (played_[i].channel == ch) mine.push_back(i);
-  }
-  if (mine.empty()) return mine;
-  auto offOf = [&](size_t i) { return played_[i].off < 0 ? std::max(now, played_[i].on) : played_[i].off; };  // still held: up to now
-  // The last phrase: back from the last note while the gap before each note is short.
-  size_t first = mine.size() - 1;
-  double reach = played_[mine[first]].on;  // the earliest start in the phrase so far
-  for (size_t k = mine.size() - 1; k-- > 0;) {
-    if (reach - offOf(mine[k]) > gapSeconds) break;
-    first = k;
-    reach = std::min(reach, played_[mine[k]].on);
-  }
-  return std::vector<size_t>(mine.begin() + static_cast<std::ptrdiff_t>(first), mine.end());
-}
-
-NoteCapture::Recovered NoteCapture::recover(Document& doc, ObjectId pattern, double bpm, const RecordOptions& o, double now, double gapSeconds) {
-  Recovered out;
-  const std::vector<size_t> phrase = lastPhrase(now, gapSeconds);
-  if (phrase.empty()) return out;
-  const Song& s0 = doc.song();
-  // Timed: every note of the phrase was played while the transport played, in one play mode (and, in
-  // pattern mode, one pattern that is still there).
-  const CaptureTime& t0 = played_[phrase.front()].at;
-  bool timed = t0.mode != CaptureTime::Stopped && s0.channel(played_[phrase.front()].channel) != nullptr;
-  for (size_t i : phrase) {
-    const CaptureTime& t = played_[i].at;
-    timed = timed && t.mode == t0.mode && t.tick >= 0 && (t0.mode != CaptureTime::Pattern || t.pattern == t0.pattern);
-  }
-  if (timed && t0.mode == CaptureTime::Pattern && !s0.pattern(t0.pattern)) timed = false;
-  if (timed && t0.mode == CaptureTime::Song && !s0.pattern(pattern)) timed = false;
-  if (!timed) {
-    out.pattern = pattern;
-    out.notes = commit(doc, pattern, bpm, o.quantize ? o.grid : 0, now, gapSeconds);
-    return out;
-  }
-  // As a recording would have had it: the notes in the order they were played and let go, each at
-  // the tick it was heard, through a NoteRecorder (merge, no takes per pass), one undo step.
-  const double ticksPerSecond = bpm > 0 ? bpm / 60.0 * static_cast<double>(s0.ppq) : 0.0;
-  struct Ev {
-    double sec, tick;
-    bool on;
-    size_t i;
-  };
-  std::vector<Ev> evs;
-  double first = 1e300, last = 0;
-  for (size_t i : phrase) {
-    const Played& p = played_[i];
-    double offTick = p.offTick;
-    if (p.off < 0 || offTick < 0) {  // still held, or let go after the transport stopped: its length as played
-      offTick = p.at.tick + std::max(1.0, ((p.off < 0 ? std::max(now, p.on) : p.off) - p.on) * ticksPerSecond);
-    }
-    evs.push_back({p.on, p.at.tick, true, i});
-    evs.push_back({p.off < 0 ? std::max(now, p.on) : p.off, offTick, false, i});
-    first = std::min(first, p.at.tick);
-    last = std::max(last, offTick);
-  }
-  std::stable_sort(evs.begin(), evs.end(), [](const Ev& a, const Ev& b) { return a.sec != b.sec ? a.sec < b.sec : (a.on && !b.on); });
-  RecordOptions ro = o;
-  ro.overdub = true;
-  ro.takes = false;
-  ro.notes = true;
-  ro.grid = std::max<Tick>(1, o.grid);
-  NoteRecorder r;
-  RecordSetup st;
-  doc.beginGroup("recover played notes");
-  if (t0.mode == CaptureTime::Pattern) {
-    const Pattern* p = s0.pattern(t0.pattern);
-    st.start = 0;
-    r.beginPattern(doc, t0.pattern, ro, std::max<Tick>(1, s0.patternContentLength(*p)), st);
-    out.pattern = t0.pattern;
-  } else {
-    st.start = std::max<Tick>(0, static_cast<Tick>(std::floor(first)));
-    r.beginSong(doc, pattern, ro, st);
-  }
-  for (const Ev& e : evs) {
-    const Played& p = played_[e.i];
-    if (e.on) {
-      r.noteOn(doc, p.channel, p.pitch, p.velocity, e.tick);
-    } else {
-      r.position(doc, e.tick);
-      r.noteOff(doc, p.channel, p.pitch, e.tick);
-    }
-  }
-  r.end(doc, last);
-  doc.endGroup();
-  out.notes = r.notesRecorded();
-  out.timed = true;
-  if (t0.mode == CaptureTime::Song) {
-    out.pattern = r.pattern();
-    out.clip = r.takeClip();
-  }
-  clear();
-  return out;
-}
-
-int NoteCapture::commit(Document& doc, ObjectId pattern, double bpm, Tick grid, double now, double gapSeconds) {
-  const Song& s = doc.song();
-  const ObjectId ch = lastChannel();
-  if (ch == kNoId || !s.pattern(pattern) || !s.channel(ch) || bpm <= 0) {
-    clear();
-    return 0;
-  }
-  std::vector<Played> mine;
-  for (size_t i : lastPhrase(now, gapSeconds)) mine.push_back(played_[i]);
-  for (Played& p : mine) {
-    if (p.off < 0) p.off = std::max(now, p.on);  // still held: up to now
-  }
-  const double t0 = mine.front().on;
-  const double ticksPerSecond = bpm / 60.0 * static_cast<double>(s.ppq);
-  std::vector<Note> notes;
-  if (auto it = s.pattern(pattern)->notes.find(ch); it != s.pattern(pattern)->notes.end()) notes = it->second;
-  int added = 0;
-  for (const Played& p : mine) {
-    Tick start = static_cast<Tick>(std::llround((p.on - t0) * ticksPerSecond));
-    if (grid > 0) start = (start + grid / 2) / grid * grid;
-    const Tick len = std::max<Tick>(1, static_cast<Tick>(std::llround((p.off - p.on) * ticksPerSecond)));
-    notes.push_back(Note(std::max<Tick>(0, start), len, p.pitch, p.velocity));
-    ++added;
-  }
-  std::stable_sort(notes.begin(), notes.end(), [](const Note& a, const Note& b) { return a.start != b.start ? a.start < b.start : a.pitch < b.pitch; });
-  doc.setNotes(pattern, ch, std::move(notes), "capture");
-  clear();
-  return added;
 }
 
 bool StepRecorder::release(Document& doc, ObjectId pattern, ObjectId channel, int pitch) {
@@ -1162,6 +1073,24 @@ std::vector<int> TypingKeyboard::releaseAll() {
   for (const auto& [k, n] : held_) v.insert(v.end(), n.begin(), n.end());
   held_.clear();
   return v;
+}
+
+bool perNoteExpression(uint8_t umpKind, uint8_t index, uint8_t note, uint32_t value, double bendRange, ExprDim& dim, float& out) {
+  using K = midi2::HighResMidiEvent::Kind;
+  if (umpKind == static_cast<uint8_t>(K::PerNotePitchBend)) {
+    dim = ExprDim::Pitch;
+    out = static_cast<float>((static_cast<double>(value) - 2147483648.0) / 2147483648.0 * bendRange);
+    return true;
+  }
+  if (umpKind != static_cast<uint8_t>(K::RegisteredPerNoteCtrl) || index < 1 || index > 3) return false;
+  if (index == 3) {  // pitch 7.25: the note's absolute pitch
+    dim = ExprDim::Pitch;
+    out = static_cast<float>(static_cast<double>(value) / 33554432.0 - static_cast<double>(note));
+    return true;
+  }
+  dim = index == 1 ? ExprDim::Timbre : ExprDim::Pressure;
+  out = static_cast<float>(static_cast<double>(value) / 4294967295.0);
+  return true;
 }
 
 }  // namespace gl

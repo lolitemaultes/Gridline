@@ -1,6 +1,6 @@
 # Gridline - the redrawn tool editors (Shaper, Utility, Hardware Insert, MIDI Out, Pixel Tone, Finger Bass,
-# Enhance, Overdrive) in the real app (hidden, isolated config and HOME, SDL's dummy audio), in each layout
-# (Studio, Clips, Smooth, Tracker):
+# Enhance, Overdrive) in the real app (hidden, isolated config and HOME, SDL's dummy audio), in Studio and
+# the Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it (an editor without switches, "-", checks a second knob's menu);
@@ -64,20 +64,19 @@ function(plugv frame k)
   endif()
 endfunction()
 
-# <type> <window name> <switch parameter> <knob parameter> <switch click offset, logical px> <fx|gen>
+# <type> <window name> <switch parameter> <knob parameter> <switch click offset, logical px>
 # (Finger Bass has no switch: its Treble knob stands in for the menu check, and the flip is skipped. A row of
-# segments puts its pointer target on the first, lit, segment: the offset clicks the next one. An effect's
-# window in Smooth carries the track's name, Kick.)
+# segments puts its pointer target on the first, lit, segment: the offset clicks the next one.)
 set(editors
-  "gl.shaper Shaper 81 57 0 fx"
-  "gl.utility Utility 10 0 0 fx"
-  "gl.hwinsert Hardware 2 3 100 fx"
-  "gl.midiout MIDI 7 8 100 gen"
-  "gl.pixeltone Pixel 5 0 0 gen"
-  "gl.fingerbass Finger - 0 0 gen"
-  "gl.enhance Enhance 1 0 140 fx"
-  "gl.overdrive Overdrive 3 2 0 fx")
-set(layouts studio live logic tracker)
+  "gl.shaper Shaper 81 57 0"
+  "gl.utility Utility 10 0 0"
+  "gl.hwinsert Hardware 2 3 100"
+  "gl.midiout MIDI 7 8 100"
+  "gl.pixeltone Pixel 5 0 0"
+  "gl.fingerbass Finger - 0 0"
+  "gl.enhance Enhance 1 0 140"
+  "gl.overdrive Overdrive 3 2 0")
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)
@@ -86,7 +85,6 @@ foreach(e IN LISTS editors)
   list(GET e 2 sw)
   list(GET e 3 kn)
   list(GET e 4 dx)
-  list(GET e 5 kind)
   set(flip 1)
   if(sw STREQUAL "-")
     set(sw 2)
@@ -96,9 +94,6 @@ foreach(e IN LISTS editors)
   foreach(layout IN LISTS layouts)
     set(tag "${tname}_${layout}")
     set(sweep "${win}")
-    if(layout STREQUAL "logic" AND kind STREQUAL "fx")
-      set(sweep "Kick")
-    endif()
     run(${tag} ${layout} ${type} "20 atparam ${sw}
 52 down 1
 53 up 1

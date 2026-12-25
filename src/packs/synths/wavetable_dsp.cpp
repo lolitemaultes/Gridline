@@ -6,6 +6,7 @@
 // except where a warp mode deliberately adds a discontinuity.
 #include <complex>
 #include "synths_common.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -532,7 +533,7 @@ class WavetableGen final : public Generator {
       const F& f = f_[k];
       if (!f.on) continue;
       double oct = f.keyTrack * (v.target - 60.0) / 12.0 + d[WdF1Cutoff + 2 * k] * 6.0;
-      double cut = std::clamp(f.cutoff * std::pow(2.0, oct), 16.0, std::min(20000.0, sr_ * 0.45));
+      double cut = gl::clampSafe(f.cutoff * std::pow(2.0, oct), 16.0, std::min(20000.0, sr_ * 0.45));
       double res = std::clamp(f.reso + d[WdF1Reso + 2 * k], 0.0, 1.0);
       v.flt[k][0].set(sr_, cut, res, f.type);
       v.flt[k][1].set(sr_, cut, res, f.type);

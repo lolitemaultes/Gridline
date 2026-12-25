@@ -1,6 +1,6 @@
 # Gridline - the round 22 note processor editors (Arpeggiator, Chord Generator, Note Sequencer, Key Remap, Key
 # Zones, Velocity Scale, Colour Router) in the real app (hidden, isolated config and HOME, SDL's dummy audio):
-#   in each layout (Studio, Clips, Smooth, Tracker), for each editor on the channel window's Misc page:
+#   in Studio and the Tracker, for each editor on the channel window's Misc page:
 #   1. a right-click on one of its switches and on one of its knobs or fields opens the parameter menu;
 #   2. a real pointer drag on that control changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch changes it;
@@ -90,7 +90,7 @@ set(editors
   "gl.split 4912 0 4903 h"
   "gl.velscale 4906 0 4901 v"
   "gl.colormap 4916 84 4904 v")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)

@@ -8,7 +8,6 @@
 #include "../engine/SampleWarpRender.h"
 #include "../packs/edison/edison.h"
 #include "App.h"
-#include "LayoutPresets.h"
 #include "../core/LayoutPreset.h"
 #include "Keys.h"
 #include "Theme.h"
@@ -88,14 +87,17 @@ void glyph(ImDrawList* dl, ImVec2 c, float size, ImU32 col) {
   dl->AddLine(ImVec2(x, top + w), ImVec2(x, top + h), col, 1.5f);
 }
 
-const char* modeWord() { return layoutui::active() == layout::Preset::Logic ? i18n::N_("Flex") : i18n::N_("Warp"); }
+const char* modeWord() { return i18n::N_("Warp"); }
+
+float modeButtonWidth(const char* label, float height) {  // icon, 6 px, word, 7 px
+  return std::round(height * 0.9f + (label ? ImGui::CalcTextSize(i18n::tr(label)).x + 12.0f : 0.0f));
+}
 
 bool modeButton(const char* id, bool on, const char* label, float height, const char* hint) {
   const theme::Palette& P = theme::pal();
   const char* text = label ? i18n::tr(label) : nullptr;
   const float h = height > 0 ? height : ImGui::GetFrameHeight();
-  const float tw = text ? ImGui::CalcTextSize(text).x : 0.0f;
-  const float w = std::round(h * 0.9f + (text ? tw + 10.0f : 0.0f));
+  const float w = modeButtonWidth(label, h);
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h));
   const bool hov = ImGui::IsItemHovered();
@@ -112,7 +114,7 @@ bool modeButton(const char* id, bool on, const char* label, float height, const 
   dl->AddRect(p0, p1, on ? teal : theme::withAlpha(P.text, hov ? 0.30f : 0.14f), 3.0f);
   const ImU32 ink = on ? teal : hov ? P.text : P.textDim;
   glyph(dl, ImVec2(p0.x + h * 0.45f + (text ? 2.0f : 0.0f), (p0.y + p1.y) * 0.5f), h * 0.55f, ink);
-  if (text) dl->AddText(ImVec2(p0.x + h * 0.9f, std::round(p0.y + (h - ImGui::GetFontSize()) * 0.5f)), ink, text);
+  if (text) dl->AddText(ImVec2(std::round(p0.x + h * 0.9f + 5.0f), std::round(p0.y + (h - ImGui::GetFontSize()) * 0.5f)), ink, text);
   if (hint) ui::Hint(hint);
   return clicked;
 }
@@ -265,14 +267,14 @@ bool sampleMenu(App& a, SampleWarp& w, const Sample* smp, const MenuOpts& o) {
   if (ImGui::MenuItem(i18n::tr("Add at transients"), nullptr, false, smp != nullptr)) {
     const int n = sampleWarpAtOnsets(w.markers, sampleOnsetsSec(*smp), fileSec);
     if (n > 0) changed = true;
-    a.setHint(n > 0 ? std::to_string(n) + " " + i18n::tr("warp markers added") : std::string(i18n::tr("No transients found")));
+    a.setHint(n > 0 ? i18n::plural(n, "%d warp marker added", "%d warp markers added") : std::string(i18n::tr("No transients found")));
   }
   const double strength = std::clamp(a.settings.getNumber("playlist.quantizeStrength"), 0.0, 1.0);
   const double beat = o.gridStep > 0 ? o.gridStep : w.bpm > 0 ? 60.0 / w.bpm : 0.0;
   if (ImGui::MenuItem(i18n::tr("Quantize to the grid"), nullptr, false, beat > 0 && !w.markers.empty())) {
     const int n = sampleWarpQuantize(w.markers, beat / 4.0, strength, fileSec);
     if (n > 0) changed = true;
-    a.setHint(std::to_string(n) + " " + i18n::tr("warp markers quantized"));
+    a.setHint(i18n::plural(n, "%d warp marker quantized", "%d warp markers quantized"));
   }
   if (ImGui::BeginMenu(i18n::tr("Strength"))) {
     for (int pct : {100, 75, 50, 25})
@@ -321,6 +323,12 @@ std::shared_ptr<const Sample> shownSample(const SampleWarp& w, const std::shared
   return w.active() && smp ? warpedSample(smp, w) : smp;
 }
 
+namespace {
+float buttonHeight(float wellH) { return std::max(19.0f, std::min(20.0f, wellH * 0.18f)); }
+}  // namespace
+
+float buttonStrip(float wellH) { return std::ceil(buttonHeight(wellH)) + 8.0f; }
+
 bool sampleWell(App& a, ObjectId channel, const char* id, ImVec2 p0, ImVec2 p1, const std::shared_ptr<const Sample>& smp, ImU32 ink, const WellOpts& o) {
   const Channel* ch = a.doc.song().channel(channel);
   if (!ch || !sampleWarpSupported(ch->plugin.type)) return false;
@@ -331,8 +339,8 @@ bool sampleWell(App& a, ObjectId channel, const char* id, ImVec2 p0, ImVec2 p1, 
   bool changed = false;
   std::string label = "warp mode";
   // The mode button, at the well's top right.
-  const float bh = std::max(16.0f, std::min(20.0f, (p1.y - p0.y) * 0.18f));
-  const float bw = std::round(bh * 0.9f + ImGui::CalcTextSize(i18n::tr(modeWord())).x + 10.0f);
+  const float bh = buttonHeight(p1.y - p0.y);
+  const float bw = modeButtonWidth(modeWord(), bh);
   const ImVec2 cur = ImGui::GetCursorScreenPos();
   ImGui::SetCursorScreenPos(ImVec2(p1.x - bw - o.buttonRight, p0.y + 4));
   if (modeButton("##warpbtn", w.on, modeWord(), bh, "Warp mode: markers on the sample stretch it, every note plays the warped sample")) {
@@ -395,6 +403,14 @@ bool sampleWell(App& a, ObjectId channel, const char* id, ImVec2 p0, ImVec2 p1, 
   ImGui::SetCursorScreenPos(cur);
   ImGui::PopID();
   return w.on;
+}
+
+void channelMenu(App& a, ObjectId channel, const std::shared_ptr<const Sample>& smp) {
+  const Channel* ch = a.doc.song().channel(channel);
+  if (!ch || !sampleWarpSupported(ch->plugin.type)) return;
+  SampleWarp w = sampleWarpOf(ch->plugin);
+  const SampleWarp before = w;
+  if (sampleMenu(a, w, smp.get(), MenuOpts{}) && w != before) a.doc.editChannel(channel, "sample warp", [&w](Channel& c) { setSampleWarp(c.plugin, w); });
 }
 
 }  // namespace gl::warpwave

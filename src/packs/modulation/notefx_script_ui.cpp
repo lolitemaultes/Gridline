@@ -184,11 +184,51 @@ ScriptUi& sync(const EditTarget& e) {
   return u;
 }
 
+// K-488: the editor's grid. Title-row controls sit 6 px under the card's top, 22 px tall (on the card title's
+// centre line), 8 px apart; the status line's text shares its top (card bottom - 25) with the knob values'.
+constexpr float kRowY = 6.0f, kRowH = nfx::kCtl - 4.0f, kRowGap = 8.0f, kBtnW = 118.0f, kExamplesW = 160.0f, kModeW = 104.0f;
+constexpr float kValueFromBottom = 25.0f;
+
+// Top (design px) of a line of text in `f` at `pt` whose capitals are centred on the band y .. y + h.
+float centredTop(const dusk::Canvas& cv, ImFont* f, float pt, float y, float h) {
+  return (theme::textTop(f, cv.font(pt), cv.p(0, y).y, cv.d(h)) - cv.o.y) / cv.s;
+}
+// The design y of the middle of the capitals of a line drawn with its top at `top`.
+float capMiddle(const dusk::Canvas& cv, ImFont* f, float pt, float top) {
+  ImFontBaked* b = f ? f->GetFontBaked(cv.font(pt)) : nullptr;
+  const ImFontGlyph* g = b ? b->FindGlyph('H') : nullptr;
+  return g ? top + (g->Y0 + g->Y1) * 0.5f / cv.s : top + pt * 0.5f;
+}
+
+// A menu field in the title row (Examples): the label in the buttons' type, left, and a chevron. True when clicked.
+bool menuField(const dusk::Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, const char* hint) {
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  const bool clicked = ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+  const bool hov = ImGui::IsItemHovered();
+  cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, cv.d(4.0f));
+  cv.dl->AddRect(p0, p1, hov ? cv.c.onBorder : cv.c.fieldBorder, cv.d(4.0f), 0, 1.0f);
+  const float chevX = p1.x - cv.d(11.0f);
+  dusk::chevronDown(cv.dl, ImVec2(chevX, (p0.y + p1.y) * 0.5f), cv.d(3.4f), cv.c.textDim);
+  cv.dl->PushClipRect(ImVec2(p0.x + 2.0f, p0.y), ImVec2(chevX - cv.d(6.0f), p1.y), true);
+  ImGui::PushFont(nullptr, cv.font(lg::kFBody));
+  // (at the size it is placed for: the rounded current size stood one screen row lower than the button beside it, at 150 %)
+  cv.dl->AddText(ImGui::GetFont(), cv.font(lg::kFBody), ImVec2(std::round(p0.x + cv.d(10.0f)), theme::textTop(ImGui::GetFont(), cv.font(lg::kFBody), p0.y, p1.y - p0.y)), hov ? cv.c.textHi : cv.c.text,
+                 i18n::tr(label));
+  ImGui::PopFont();
+  cv.dl->PopClipRect();
+  if (hov && hint) app().setHint(i18n::tr(hint));
+  lg::geo("btn", id, x, y, w, h);
+  return clicked;
+}
+
 std::string knobLabel(const ns::Program& p, int k) {
   const ns::Knob& kn = p.knobs[static_cast<size_t>(k)];
   return kn.name.empty() ? std::string(1, static_cast<char>('a' + k)) : kn.name;
 }
 int knobParamOf(int k) { return k < 3 ? NsA + k : NsD + (k - 3); }
+
+constexpr float kRollLabelW = 34.0f, kRollGap = 8.0f;  // (at least) the In / Out captions' column, between the two rolls
 
 void rolls(const dusk::Canvas& cv, float x, float y, float w, float h, const std::vector<nfx::RollNote>& in, const std::vector<nfx::RollNote>& out,
            double span, double playhead) {
@@ -199,9 +239,11 @@ void rolls(const dusk::Canvas& cv, float x, float y, float w, float h, const std
   const int mid = (lo + hi) / 2;
   if (hi - lo < 17) lo = mid - 9, hi = mid + 9;
   lo = std::max(0, lo - 1), hi = std::min(127, hi + 1);
-  const float lw = 34.0f, gap = 8.0f, rh = (h - gap) * 0.5f;
-  nfx::caption(cv, x, y + rh * 0.5f - 6.0f, "In");
-  nfx::caption(cv, x, y + rh + gap + rh * 0.5f - 6.0f, "Out");
+  const float lw = nfx::captionColumn(cv, {"In", "Out"}, kRollLabelW), gap = kRollGap, rh = (h - gap) * 0.5f;
+  // the captions' capitals centred on their rolls (K-488)
+  nfx::caption(cv, x, centredTop(cv, app().fontBold, lg::kFCap, y, rh), "In");
+  nfx::caption(cv, x, centredTop(cv, app().fontBold, lg::kFCap, y + rh + gap, rh), "Out");
+  lg::geo("text", "preview.inlabel", x, y, lw, rh);
   nfx::roll(cv, x + lw, y, w - lw, rh, lo, hi, span, in, playhead, 4, 0.25);
   nfx::roll(cv, x + lw, y + rh + gap, w - lw, rh, lo, hi, span, out, playhead, 4, 0.25);
   lg::geo("graph", "preview.in", x + lw, y, w - lw, rh);
@@ -226,7 +268,6 @@ void scriptEditorB(EditTarget& e, bool wide) {
   const bool applied = !u.dirty;
   const char* live = !enabled ? "off" : applied && errs == 0 ? "running" : errs ? "last valid script" : "not applied";
   nfx::titleBand(a, cv, kType, "rewrites each note with a few lines of code", i18n::tr(live), enabled && errs == 0 && applied);
-  if (wide) cv.dl->AddLine(cv.p(nfx::kW - 1.0f, 40.0f), cv.p(W - 1.0f, 40.0f), cv.c.cardBorder, 1.0f);  // the band's hairline across the window
 
   // ---------------------------------------------------------------- Script
   const float x0 = nfx::kM, in = nfx::kPadIn;
@@ -236,10 +277,11 @@ void scriptEditorB(EditTarget& e, bool wide) {
   const float sy = nfx::kTop, sh = wide ? H - nfx::kTop - nfx::kM : 312.0f;
   nfx::card(cv, "script", x0, sy, sw, sh, "Script");
   // Examples menu and Apply live, in the card's title row
-  const float rowY = sy + 6.0f;
-  if (lg::field(cv, "##examples", x0 + sw - in - 118.0f - 8.0f - 160.0f, rowY, 160.0f, nfx::kCtl - 4.0f, i18n::tr("Examples"), true, 0,
-                "Insert an example script (it replaces the text; Undo brings yours back)", lg::kFValue))
-    ImGui::OpenPopup("##nsexamples");
+  const float rowY = sy + kRowY;
+  const float applyX = x0 + sw - in - kBtnW, examplesX = applyX - kRowGap - kExamplesW;
+  const bool examplesHit = menuField(cv, "##examples", examplesX, rowY, kExamplesW, kRowH, "Examples", "Insert an example script (it replaces the text; Undo brings yours back)");
+  nfx::a11yName(a11y::Role::ComboBox, i18n::tr("Examples"));  // K-475 A8c: a menu of example scripts
+  if (examplesHit) ImGui::OpenPopup("##nsexamples");
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##nsexamples");
   if (ImGui::BeginPopup("##nsexamples")) {
     for (const ns::Example& ex : ns::examples()) {
@@ -253,9 +295,10 @@ void scriptEditorB(EditTarget& e, bool wide) {
     }
     ImGui::EndPopup();
   }
-  if (lg::button(cv, "##applylive", x0 + sw - in - 118.0f, rowY, 118.0f, nfx::kCtl - 4.0f, "Apply live", u.live,
-                 "Apply live: a valid script runs 300 ms after you stop typing (Ctrl+Enter applies at once)"))
-    u.live = !u.live;
+  const bool liveHit = lg::button(cv, "##applylive", applyX, rowY, kBtnW, kRowH, "Apply live", u.live,
+                                  "Apply live: a valid script runs 300 ms after you stop typing (Ctrl+Enter applies at once)");
+  nfx::a11yName(a11y::Role::Toggle, i18n::tr("Apply live"), u.live ? a11y::state::Pressed : 0);  // K-475 A8c
+  if (liveHit) u.live = !u.live;
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##nslive");
   if (ImGui::BeginPopup("##nslive")) {
     if (ImGui::MenuItem(i18n::tr("Apply live"), nullptr, u.live)) u.live = !u.live;
@@ -266,7 +309,7 @@ void scriptEditorB(EditTarget& e, bool wide) {
     }
     ImGui::EndPopup();
   }
-  lg::geo("btn", "applylive", x0 + sw - in - 118.0f, rowY, 118.0f, nfx::kCtl - 4.0f);
+  lg::geo("btn", "applylive", applyX, rowY, kBtnW, kRowH);
   // the code pane
   const float paneY = sy + lg::kTitleH, paneH = sh - lg::kTitleH - 34.0f;
   codeedit::Style cs;
@@ -280,6 +323,8 @@ void scriptEditorB(EditTarget& e, bool wide) {
     u.editT = ImGui::GetTime();
     recompile(u);
   }
+  if (a11ytree::collecting())  // K-475 A8c: the script's text area (codeedit adds it as ##code), named; its text is never sent
+    a11ytree::nodeFor(ImGui::GetID("##code"), a11y::Role::TextField, i18n::tr("Script"));
   lg::geo("graph", "code", x0 + in, paneY, sw - 2 * in, paneH);
   const int errsNow = errorCount(u.prog);
   if (u.dirty && errsNow == 0 && (u.ed.submit || (u.live && ImGui::GetTime() - u.editT >= 0.3)))
@@ -288,7 +333,8 @@ void scriptEditorB(EditTarget& e, bool wide) {
     a.setHint(i18n::tr("The script has errors: the last valid script keeps running"));
   // status line
   {
-    const float y = paneY + paneH + 8.0f;
+    // K-488: the text's top 25 px over the card's bottom (as the knob values' in the knobs card), the LED on its capitals
+    const float ty = sy + sh - kValueFromBottom;
     std::string msg;
     bool bad = false;
     if (errsNow > 0) {
@@ -298,7 +344,7 @@ void scriptEditorB(EditTarget& e, bool wide) {
           d = &x;
           break;
         }
-      msg = (errsNow == 1 ? std::string(i18n::tr("1 error")) : std::to_string(errsNow) + " " + i18n::tr("errors")) + "  \xC2\xB7  " + i18n::tr("line") + " " +
+      msg = i18n::plural(errsNow, "%d error", "%d errors") + "  \xC2\xB7  " + i18n::tr("line") + " " +
             std::to_string(d ? d->line : 0) + ": " + (d ? d->message : std::string());
       bad = true;
     } else {
@@ -310,7 +356,7 @@ void scriptEditorB(EditTarget& e, bool wide) {
       int nk = 0;
       for (const auto& kn : u.prog.knobs) nk += kn.declared;
       msg = std::string(u.dirty ? i18n::tr("Valid, not applied yet") : i18n::tr("Compiled")) + "  \xC2\xB7  " + blocks;
-      if (nk) msg += "  \xC2\xB7  " + std::to_string(nk) + " " + i18n::tr(nk == 1 ? "knob" : "knobs");
+      if (nk) msg += "  \xC2\xB7  " + i18n::plural(nk, "%d knob", "%d knobs");
     }
     if (auto rt = a.builder.noteFxRuntime(e.owner, e.noteFx))
       if (auto* fx = dynamic_cast<NoteScriptFx*>(rt->fx.get())) {
@@ -318,15 +364,19 @@ void scriptEditorB(EditTarget& e, bool wide) {
       }
     if (u.overflow && ImGui::GetTime() - u.overflowT < 4.0 && !bad)
       msg = u.overflow == 2 ? i18n::tr("A note took too many steps: it was stopped there") : i18n::tr("Too many notes at once: some were left out");
-    const ImVec2 led = cv.p(x0 + in + 5.0f, y + 9.0f);
-    cv.dl->AddCircleFilled(led, cv.d(3.2f), bad ? theme::pal().danger : (u.dirty ? theme::pal().hot : cv.c.led), 12);
+    const float ledY = capMiddle(cv, app().fontMono, lg::kFValue, ty);
+    cv.dl->AddCircleFilled(cv.p(x0 + in + 3.2f, ledY), cv.d(3.2f), bad ? theme::pal().danger : (u.dirty ? theme::pal().hot : cv.c.led), 12);
     char lc[48];
     std::snprintf(lc, sizeof lc, "%s %d, %s %d", i18n::tr("Ln"), codeedit::caretLine(u.ed), i18n::tr("Col"), codeedit::caretCol(u.ed));
     const float lcw = lg::textW(cv, app().fontMono, lg::kFValue, lc);
-    cv.dl->PushClipRect(cv.p(x0 + in + 14.0f, y), cv.p(x0 + sw - in - lcw - 12.0f, y + 18.0f), true);
-    lg::text(cv, app().fontMono, lg::kFValue, x0 + in + 14.0f, y + 2.0f, bad ? theme::pal().danger : cv.c.textDim, msg.c_str());
+    const float mx = x0 + in + 15.0f, mx1 = x0 + sw - in - lcw - 16.0f;  // (16: at least 8 px clear of Ln / Col)
+    cv.dl->PushClipRect(cv.p(mx, ty - 2.0f), cv.p(mx1, ty + 16.0f), true);
+    lg::text(cv, app().fontMono, lg::kFValue, mx, ty, bad ? theme::pal().danger : cv.c.textDim, msg.c_str());
     cv.dl->PopClipRect();
-    lg::textRight(cv, app().fontMono, lg::kFValue, x0 + sw - in, y + 2.0f, cv.c.textDim, lc);
+    lg::textRight(cv, app().fontMono, lg::kFValue, x0 + sw - in, ty, cv.c.textDim, lc);
+    lg::geo("text", "status.led", x0 + in, ledY - 3.2f, 6.4f, 6.4f);
+    lg::geo("text", "status", mx, ty, std::min(mx1 - mx, lg::textW(cv, app().fontMono, lg::kFValue, msg.c_str())), lg::kFValue);
+    lg::geo("text", "status.caret", x0 + sw - in - lcw, ty, lcw, lg::kFValue);
   }
 
   // ---------------------------------------------------------------- Preview
@@ -345,11 +395,24 @@ void scriptEditorB(EditTarget& e, bool wide) {
   const float ph = H - nfx::kM - kh - nfx::kG - py;
   nfx::card(cv, "preview", px, py, pw, ph, "Preview");
   {
-    const float bw = 104.0f, by = py + 6.0f;
-    if (lg::button(cv, "##played", px + pw - in - 2 * bw - 6.0f, by, bw, nfx::kCtl - 4.0f, "Played notes", u.mode == 0, "Show the notes just played through the script"))
-      u.mode = 0;
-    if (lg::button(cv, "##phrase", px + pw - in - bw, by, bw, nfx::kCtl - 4.0f, "Test phrase", u.mode == 1, "Run a four-note phrase through the script, with no sound"))
-      u.mode = 1;
+    const float by = py + kRowY;
+    // K-633: one choice of two is one track (they were two loose buttons 8 px apart); its right end with the graph's
+    static const char* const kModes[2] = {i18n::N_("Played notes"), i18n::N_("Test phrase")};
+    static const char* const kHints[2] = {i18n::N_("Show the notes just played through the script"), i18n::N_("Run a four-note phrase through the script, with no sound")};
+    const float bx = px + pw - in - 2 * kModeW;
+    const ImVec2 ta = cv.p(bx, by), tb = cv.p(bx + 2 * kModeW, by + kRowH);
+    dusk::segTrack(cv, ta, tb);
+    const int was = u.mode;
+    for (int i = 0; i < 2; ++i) {
+      const ImVec2 p0 = cv.p(bx + kModeW * static_cast<float>(i), by), p1 = cv.p(bx + kModeW * static_cast<float>(i + 1), by + kRowH);
+      ImGui::SetCursorScreenPos(p0);
+      if (ImGui::InvisibleButton(i ? "##phrase" : "##played", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)))) u.mode = i;
+      const bool hv = ImGui::IsItemHovered();
+      if (hv) a.setHint(i18n::tr(kHints[i]));
+      dusk::segInTrack(cv, ta, tb, 2, i, was == i, hv, ImGui::IsItemActive(), false, 0, i18n::tr(kModes[i]), lg::kFBody, "script::preview");
+      lg::geo("btn", kModes[i], bx + kModeW * static_cast<float>(i), by, kModeW, kRowH);
+      nfx::a11yName(a11y::Role::Radio, i18n::tr(kModes[i]), was == i ? a11y::state::Selected : 0);  // K-475 A8c: the preview's two modes
+    }
   }
   std::vector<nfx::RollNote> rin, rout;
   const ImU32 inCol = cv.c.textDim, outCol = cv.c.hot;
@@ -387,9 +450,17 @@ void scriptEditorB(EditTarget& e, bool wide) {
     }
     if (!u.played.empty()) playhead = last - from;
   }
-  rolls(cv, px + in, py + lg::kTitleH, pw - 2 * in, ph - lg::kTitleH - in, rin, rout, span, playhead);
-  if (u.mode == 0 && u.played.empty())
-    lg::text(cv, app().fontRegular, lg::kFBody, px + in + 44.0f, py + lg::kTitleH + 8.0f, cv.c.textFaint, i18n::tr("Play some notes to see them here"));
+  const float rollsH = ph - lg::kTitleH - in;
+  rolls(cv, px + in, py + lg::kTitleH, pw - 2 * in, rollsH, rin, rout, span, playhead);
+  if (u.mode == 0 && u.played.empty()) {
+    // K-488: centred on the In roll's grid (right of its key strip), not over the keys
+    const float gx0 = px + in + nfx::captionColumn(cv, {"In", "Out"}, kRollLabelW) + 18.0f, gx1 = px + pw - in - 4.0f, gy = py + lg::kTitleH, gh = (rollsH - kRollGap) * 0.5f;
+    ImGui::PushFont(app().fontRegular, cv.font(lg::kFBody));
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFBody), cv.p(gx0, gy), cv.p(gx1, gy + gh), cv.c.textFaint, i18n::tr("Play some notes to see them here"));
+    ImGui::PopFont();
+    const float tw = lg::textW(cv, app().fontRegular, lg::kFBody, i18n::tr("Play some notes to see them here"));
+    lg::geo("text", "preview.empty", (gx0 + gx1 - tw) * 0.5f, gy + gh * 0.5f - 6.0f, tw, 12.0f);
+  }
 
   // ---------------------------------------------------------------- Knobs
   const float ky = py + ph + nfx::kG;
@@ -398,12 +469,12 @@ void scriptEditorB(EditTarget& e, bool wide) {
     // cleanup-079: Enabled in the card's title row (as Apply live in the script card's), the knobs on equal
     // cells across the card's whole width (a short row no longer leaves the middle of the card empty)
     const int n = nShown;
-    const float tw = 118.0f;
-    lg::toggle(a, t, cv, NsEnable, px + pw - in - tw, ky + 6.0f, tw, nfx::kCtl - 4.0f, "Enabled");
+    lg::toggle(a, t, cv, NsEnable, px + pw - in - kBtnW, ky + kRowY, kBtnW, kRowH, "Enabled");
     const int cols = std::min(n, perRow);
-    const float cell = std::min(140.0f, (pw - 2 * in) / static_cast<float>(std::max(1, cols)));
+    // K-488: whole-px cells, so every knob sits on a whole design px (a 92.67 px cell put them on fractions and blurred their rims)
+    const float cell = 2.0f * std::floor(std::min(140.0f, (pw - 2 * in) / static_cast<float>(std::max(1, cols))) * 0.5f);  // even: whole-px centres
     const float diam = std::min(44.0f, cell - 22.0f);
-    const float rowX = px + (pw - cell * static_cast<float>(cols)) * 0.5f;
+    const float rowX = std::round(px + (pw - cell * static_cast<float>(cols)) * 0.5f);
     for (int i = 0; i < n; ++i) {
       const int k = shown[i];
       const ns::Knob kn = prog.knobs[static_cast<size_t>(k)];
@@ -413,6 +484,7 @@ void scriptEditorB(EditTarget& e, bool wide) {
         return nfx::fmt(std::fabs(kn.hi - kn.lo) >= 10 ? "%.1f" : "%.2f", d);
       };
       const int col = i % perRow, row = i / perRow;
+      if (kn.declared && kn.hi > kn.lo) pui::nextDefault(t.pid(knobParamOf(k)), (kn.def - kn.lo) / (kn.hi - kn.lo));  // K-563: reset goes to the script's own default
       lg::knob(a, t, cv, knobParamOf(k), rowX + cell * (static_cast<float>(col) + 0.5f), ky + lg::kTitleH + 2.0f + kKnobRowH * static_cast<float>(row), diam,
                label.c_str(), std::min(cell, 96.0f), 0, fmtv);
     }
@@ -427,6 +499,7 @@ void scriptEditorB(EditTarget& e, bool wide) {
 //   tab           presses Tab (accepts the completion row or expands a template)
 //   set <text>    replaces the whole text (as typing would)
 //   show          prints the pane: applied, errors, the first mark, the text
+//   mode <played|phrase>  shows the preview's played notes or its test phrase
 bool scriptDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args) {
   if (cmd != "nscript") return false;
   if (args.size() < 3) return true;
@@ -461,6 +534,8 @@ bool scriptDevCommand(App& a, const std::string& cmd, const std::vector<std::str
     codeedit::pressTab(u.ed, host, codeedit::Style{});
   } else if (verb == "end") {
     u.ed.caret = u.ed.anchor = static_cast<int>(u.ed.src.size());
+  } else if (verb == "mode") {  // mode played|phrase: the preview's view
+    u.mode = un == "played" ? 0 : 1;
   } else if (verb == "set") {
     u.ed.src = un;
     u.ed.caret = u.ed.anchor = static_cast<int>(un.size());

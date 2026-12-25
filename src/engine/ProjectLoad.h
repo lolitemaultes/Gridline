@@ -52,7 +52,7 @@ struct LogLine {
 
 // The current step, for the window ("Starting plugin %s (%d of %d)").
 struct Now {
-  enum class Kind { Idle, Reading, Unpacking, Converting, Listing, Plugin, Sample, Building, Failed, Choosing };
+  enum class Kind { Idle, Reading, Unpacking, Converting, Listing, Plugin, Sample, Building, Failed, Choosing, Warming };
   Kind kind = Kind::Idle;
   std::string name;  // plugin / sample
   int index = 0, count = 0;  // 1-based
@@ -69,6 +69,7 @@ struct Request {
   bool sketch = true;   // draw the welcome launcher sketch on the worker
   int devDelayMs = 0;   // dev / tests: every plugin preparation and the reading take this long longer
   int devReadDelayMs = 0;  // dev / tests: every chunk read from the file takes this long longer
+  int devWarmDelayMs = 0;  // tests (K-471 P7): every effect warm-up on the warm threads takes this long longer
   std::string unpackCache;  // where archives from drives unpack ("": archive::defaultCacheRoot())
   double stallSeconds = kStallSeconds;
   bool askProject = false;  // an archive with several equal projects asks which (choices / choose)
@@ -156,12 +157,17 @@ class Loader {
   Result& result() { return res_; }
   ProgramBuilder& prepared() { return pre_; }
 
+  // K-471 P7 (tests): effect warm-ups handed to the warm threads, and those finished (acquire).
+  int warmQueued() const;
+  int warmFinished() const;
+
   // Abandoned readers still running (tests: none after joinFinished()).
   size_t retiredRunning();
   void joinFinished();
 
  private:
   struct Job;
+  struct WarmPool;  // K-471 P7: the effects' first-block warm-ups, on threads of their own
   struct SampleItem {
     std::string path;
     double requestedAt = 0;
@@ -182,6 +188,9 @@ class Loader {
   std::vector<std::pair<std::shared_ptr<Job>, std::thread>> retired_;
   Result res_;
   ProgramBuilder pre_;
+  std::unique_ptr<WarmPool> warm_;  // (stopped and joined before pre_ is dropped or handed over)
+  int warmPushed_ = 0, warmDoneBefore_ = 0;  // (this load's; the pool's count is kept when it stops)
+  void stopWarm();
   std::vector<ProgramBuilder::PreloadItem> items_;
   size_t nextItem_ = 0;
   int announced_ = -1;  // index of the item announced last frame (runs this frame)

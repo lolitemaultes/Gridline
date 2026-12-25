@@ -1,4 +1,5 @@
 // Gridline: OSC in the app (see OscUi.h).
+#include "RecordSetupUi.h"
 #include "OscUi.h"
 #include <algorithm>
 #include <chrono>
@@ -10,6 +11,7 @@
 #include <vector>
 #include "../../third_party/imgui/imgui.h"
 #include "../core/I18n.h"
+#include "../host/SafeMode.h"
 #include "../core/Log.h"
 #include "../core/OscControl.h"
 #include "../core/OscServer.h"
@@ -37,6 +39,7 @@ struct Host final : OscHost {
   Document& doc() override { return a.doc; }
   bool playing() const override { return a.engine.playing(); }
   void play() override {
+    recsetupui::markQuiet(a);  // K-524: an OSC start never asks
     if (!a.engine.playing()) menuparity::playPressed(a);
   }
   void pause() override { a.engine.pause(); }
@@ -44,6 +47,7 @@ struct Host final : OscHost {
   bool recording() const override { return a.recordArmed; }
   void setRecording(bool on) override {
     if (a.recordArmed == on) return;
+    if (on) recsetupui::markQuiet(a);  // K-524
     a.recordArmed = on;
     a.notify(on ? tr("Recording armed") : tr("Recording off"));
   }
@@ -199,7 +203,7 @@ void label(const char* text) { ui::FormLabelFit(tr(text), 168.0f, pal().textDim)
 bool listening() { return S.server && S.server->running(); }
 
 void tick(App& a) {
-  if (!a.settings.getBool("osc.enabled")) {
+  if (!a.settings.getBool("osc.enabled") || host::safemode::on()) {  // K-473: off in safe mode
     if (S.server && S.server->running()) stopServer();
     S.error.clear();
     return;
@@ -389,9 +393,10 @@ void settingsSection(App& a, float fieldW) {
   if (listening()) {
     const OscServer::Status ss = S.server->status();
     label("Received");
-    ImGui::TextColored(theme::vec(P.textDim), tr("%llu messages, %llu malformed, %llu refused, %llu dropped"),
-                       static_cast<unsigned long long>(ss.received), static_cast<unsigned long long>(ss.malformed),
-                       static_cast<unsigned long long>(ss.refused), static_cast<unsigned long long>(ss.dropped));
+    ImGui::TextColored(theme::vec(P.textDim), "%s",
+                       i18n::pluralf(static_cast<long>(ss.received), "%llu message, %llu malformed, %llu refused, %llu dropped", "%llu messages, %llu malformed, %llu refused, %llu dropped",
+                                     static_cast<unsigned long long>(ss.received), static_cast<unsigned long long>(ss.malformed),
+                                     static_cast<unsigned long long>(ss.refused), static_cast<unsigned long long>(ss.dropped)).c_str());
     if (!ss.lastProblem.empty()) {
       label("");
       ui::TextFit(ss.lastProblem.c_str(), std::max(80.0f, ImGui::GetContentRegionAvail().x), P.danger);
@@ -400,11 +405,11 @@ void settingsSection(App& a, float fieldW) {
   label("Activity");
   if (S.seen.empty()) {
     ImGui::TextColored(theme::vec(P.textFaint), "%s", tr("Nothing received yet."));
-  } else if (ImGui::BeginTable("##oscseen", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit,
+  } else if (ui::BeginRowTable("##oscseen", 3, ImGuiTableFlags_SizingFixedFit,
                                ImVec2(std::max(200.0f, ImGui::GetContentRegionAvail().x), 0))) {
     ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Result"), ImGuiTableColumnFlags_WidthFixed, 110);
-    ImGui::TableSetupColumn(tr("From"), ImGuiTableColumnFlags_WidthFixed, 150);
+    ImGui::TableSetupColumn(tr(C_("sender", "From")), ImGuiTableColumnFlags_WidthFixed, 150);
     for (const auto& s : S.seen) {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
@@ -459,7 +464,7 @@ void settingsSection(App& a, float fieldW) {
     else if (S.feedbackKey.empty())
       ImGui::TextColored(theme::vec(P.textFaint), "%s", tr("Waiting for a first message to answer."));
     else
-      ImGui::TextColored(theme::vec(P.textDim), tr("%llu messages sent to %s"), static_cast<unsigned long long>(S.feedbackSent), S.feedbackKey.c_str());
+      ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::pluralf(static_cast<long>(S.feedbackSent), "%llu message sent to %s", "%llu messages sent to %s", static_cast<unsigned long long>(S.feedbackSent), S.feedbackKey.c_str()).c_str());
   }
   ImGui::EndDisabled();
   ImGui::EndDisabled();

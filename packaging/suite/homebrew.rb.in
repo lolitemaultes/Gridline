@@ -1,10 +1,12 @@
 # Homebrew cask for @SUITE_NAME@ (for a tap of Gridline's own): the plugins without the app.
 # Template: packaging/render.py fills in the version and checksum.
+# It runs the official plugin installer for all users: every plugin, in every format (VST3, CLAP,
+# Audio Unit), one file each in /Library/Audio/Plug-Ins/<format>/@SUITE_NAME@.
 cask "@SUITE_PKG@" do
   version "@VERSION@"
-  sha256 "@SHA256:@SUITE_KEY@-macos-all.zip@"
+  sha256 "@SHA256:@SUITE_KEY@-macos-universal.pkg@"
 
-  url "https://github.com/lolitemaultes/Gridline/releases/download/v#{version}/@SUITE_FILE@-#{version}-macos-all.zip"
+  url "https://github.com/lolitemaultes/Gridline/releases/download/v#{version}/@SUITE_FILE@-#{version}-macos-universal.pkg"
   name "@SUITE_NAME@"
   desc "@SUITE_DESC@"
   homepage "https://github.com/lolitemaultes/Gridline"
@@ -16,15 +18,17 @@ cask "@SUITE_PKG@" do
 
   depends_on macos: ">= :big_sur"
 
-  vst3_plugin "@SUITE_NAME@/VST3/Gridline Suite/@SUITE_NAME@.vst3"
-  audio_unit_plugin "@SUITE_NAME@/Components/@SUITE_NAME@.component"
-  artifact "@SUITE_NAME@/CLAP/Gridline Suite/@SUITE_NAME@.clap", target: "~/Library/Audio/Plug-Ins/CLAP/@SUITE_NAME@.clap"
+  pkg "@SUITE_FILE@-#{version}-macos-universal.pkg"
+
+  uninstall script:  {
+              executable: "/Library/Application Support/Gridline/@SUITE_NAME@/Uninstall @SUITE_NAME@.command",
+              sudo:       true,
+            },
+            pkgutil: "org.gridline.suite.@SUITE_ID@.*"
 
   caveats <<~EOS
-    @SUITE_NAME@ is signed ad hoc, not notarised. If your music program cannot open the
-    plugins, remove the download flag, then rescan plugins:
-      xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/@SUITE_NAME@.vst3 \
-        ~/Library/Audio/Plug-Ins/CLAP/@SUITE_NAME@.clap ~/Library/Audio/Plug-Ins/Components/@SUITE_NAME@.component
-    The Gridline app (cask gridline) already carries these plugins: install one or the other.
+    Every plugin of @SUITE_NAME@ is installed for all users. To take only some plugins, run the
+    installer yourself, or use Gridline (Settings > Files > Plugins for other programs).
+    The installer is signed ad hoc, not notarised. Rescan plugins in your music program.
   EOS
 end

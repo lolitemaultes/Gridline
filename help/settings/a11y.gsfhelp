@@ -1,0 +1,45 @@
+--- topic
+id: settings/a11y/highContrastOffered
+kind: setting
+title: High contrast notice shown
+summary: Set once Gridline offered its high-contrast theme because the system asked for it.
+keywords: [high contrast, theme, notice]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/a11y/keyHints
+kind: setting
+title: Key hints
+summary: With keyboard focus on a control, the hint bar names the keys that work on it.
+keywords: [keyboard, focus, hints, accessibility]
+tags: [settings]
+status: draft
+---
+{cmd:a11y.nextPane} moves between panes and Tab between controls. With this on, the hint bar says which keys
+adjust, press or open the control that has focus, or move the cursor of a grid. On by default; it shows nothing until you
+use the keyboard this way.
+
+--- topic
+id: settings/a11y/focusWidth
+kind: setting
+title: Focus outline
+summary: How wide the outline round the focused pane and control is: 2, 3 or 4 px.
+keywords: [focus, outline, keyboard, accessibility]
+tags: [settings]
+status: draft
+---
+The outline is drawn in the focus colour, which nothing else uses. It grows with the interface size.
+
+--- topic
+id: settings/a11y/announceCollab
+kind: setting
+title: Announce collaborators' edits
+summary: A screen reader says who edited what in a shared project.
+keywords: [screen reader, collaboration, announcements, accessibility]
+tags: [settings]
+status: draft
+---
+For example "Sam edited the playlist". Off by default, because a busy session says a lot. Transport changes, undo and
+redo, saving, export and errors are always announced.

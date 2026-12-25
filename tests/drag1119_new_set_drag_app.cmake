@@ -1,18 +1,11 @@
-# Gridline - drag-1119: a clip dragged in one go across several tracks of a new set, in each layout, driven by
+# Gridline - drag-1119: a clip dragged in one go across several tracks of a new set in Studio, driven by
 # scripted pointer input in the real app (hidden, isolated config and HOME, the layout chosen as a person
 # chooses it: the real settings keys, no --layout), over many frames:
-#   1. a new set of the layout is saved, and one pattern clip put on its first track (nothing selected);
-#   2. the clip is pressed (Clips: on its title bar) and dragged a bar on and three rows down over 30 frames:
-#      Studio: on track 3; Smooth: on track 3 (the rows below the new set's one track are spare rows that take
-#      no room until used: the region stopped on the last row and could not go down at all); Clips: the new
-#      set's tracks are two MIDI tracks over two audio tracks: the clip stays on the last MIDI track (1) and
-#      still follows the pointer in time (the whole move stopped as the pointer reached an audio track);
-#      smoothinst-1119: the new set's clip plays nothing, so the track it lands on stays as it was; Smooth: with
-#      a note of the Synth channel in it, the empty spare track it lands on takes that instrument (linked to the
-#      channel, which no other track plays); Studio: the track stays as it was;
-#   3. Smooth: the same drag with a region shown part-way (the dock tree rebuilt under the pressed button):
-#      the drag goes on to track 3 (it ended on the first track it reached).
-#   cmake -DAPP=<gridline-app> -DOUT=<dir> -DLAYOUT=studio|logic|live -P drag1119_new_set_drag_app.cmake
+#   1. a new set is saved, and one pattern clip put on its first track (nothing selected);
+#   2. the clip is pressed and dragged a bar on and three rows down over 30 frames: it lands on track 3;
+#      smoothinst-1119: the new set's clip plays nothing, so the track it lands on stays as it was; with a
+#      note of the Synth channel in it, the track stays as it was too.
+#   cmake -DAPP=<gridline-app> -DOUT=<dir> -DLAYOUT=studio -P drag1119_new_set_drag_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
@@ -61,15 +54,10 @@ if(NOT song MATCHES "\"patterns\": \\[[^{]*{[^}]*\"id\": ([0-9]+)")
 endif()
 set(pat ${CMAKE_MATCH_1})
 set(clip "{\"id\": 91, \"length\": 768, \"pattern\": ${pat}, \"start\": 0, \"track\": 0}")
-set(live "")
-if(LAYOUT STREQUAL "live")
-  set(live "\"live\": {\"view\": \"arrangement\"}, ")
-endif()
-string(REGEX REPLACE "\"playlist\": \\[[ \n]*\\]" "${live}\"playlist\": [${clip}]" song "${song}")
+string(REGEX REPLACE "\"playlist\": \\[[ \n]*\\]" "\"playlist\": [${clip}]" song "${song}")
 string(REGEX REPLACE "\"nextId\": *[0-9]+" "\"nextId\": 200" song "${song}")
 file(WRITE "${OUT}/song.gridline.json" "${song}")
-# smoothinst-1119: the same with a note of the Synth channel in the clip's pattern (Studio and Smooth: Clips'
-# new set has no channels)
+# smoothinst-1119: the same with a note of the Synth channel in the clip's pattern
 set(synth_ch "")
 string(JSON nch LENGTH "${song}" channels)
 if(nch GREATER 0)
@@ -81,7 +69,7 @@ if(nch GREATER 0)
     endif()
   endforeach()
 endif()
-if(NOT LAYOUT STREQUAL "live" AND synth_ch STREQUAL "")
+if(synth_ch STREQUAL "")
   fail("the new set has no Synth channel")
 endif()
 string(REGEX REPLACE "\"notes\": {}" "\"notes\": {\"${synth_ch}\": [{\"length\": 24, \"pitch\": 60, \"start\": 0, \"velocity\": 100}]}"
@@ -108,12 +96,9 @@ if(NOT out MATCHES "\n  track 0 top ([-0-9]+)[.0-9]* h ([0-9]+)")
   fail("no geometry for track 0")
 endif()
 set(rowH ${CMAKE_MATCH_2})
-math(EXPR down "${rowH} * 3")  # three rows of the first track's height (Smooth's spare rows have none yet)
+math(EXPR down "${rowH} * 3")  # three rows of the first track's height
 math(EXPR px "(${x0} + ${x1}) / 2")
 math(EXPR py "(${y0} + ${y1}) / 2")
-if(LAYOUT STREQUAL "live")  # Clips: a clip moves by its title bar (the body selects time)
-  math(EXPR py "${y0} + 5")
-endif()
 
 # drag <tag> <extra line or "">: pressed, dragged a bar on and three rows down over 30 frames, let go.
 function(drag tag extra)
@@ -140,13 +125,8 @@ function(want what got expect)
 endfunction()
 
 drag(plain "")
-if(LAYOUT STREQUAL "live")
-  want("the MIDI clip stays on the last MIDI track over the audio tracks" "${c_track}" "1")
-  want("and follows the pointer a bar on" "${c_start}" "384")
-else()
-  want("the clip goes three tracks down in one drag" "${c_track}" "3")
-  want("and a bar on" "${c_start}" "384")
-endif()
+want("the clip goes three tracks down in one drag" "${c_track}" "3")
+want("and a bar on" "${c_start}" "384")
 
 # smoothinst-1119: the linked channel of track <i> in the song saved after drag <tag> ("" when none)
 function(track_channel tag i var)
@@ -163,22 +143,11 @@ function(track_channel tag i var)
 endfunction()
 track_channel(plain 3 landed_ch)
 want("a clip that plays nothing leaves the track it lands on as it was" "${landed_ch}" "")
-if(NOT LAYOUT STREQUAL "live")
-  set(drag_song "${OUT}/noted.gridline.json")
-  drag(noted "")
-  set(drag_song "${OUT}/song.gridline.json")
-  track_channel(noted 0 first_ch)
-  track_channel(noted 3 landed_ch)
-  want("a clip with a note goes three tracks down too" "${c_track}" "3")
-  want("the track it came from stays as it was" "${first_ch}" "")
-  if(LAYOUT STREQUAL "logic")
-    want("the empty spare track takes the instrument of the region moved onto it" "${landed_ch}" "${synth_ch}")
-  else()
-    want("the track the clip lands on stays as it was (no instrument linked)" "${landed_ch}" "")
-  endif()
-endif()
-
-if(LAYOUT STREQUAL "logic")
-  drag(rebuild "44 layout show logic.right\n")
-  want("a region shown part-way through the drag: it goes on to track 3" "${c_track}" "3")
-endif()
+set(drag_song "${OUT}/noted.gridline.json")
+drag(noted "")
+set(drag_song "${OUT}/song.gridline.json")
+track_channel(noted 0 first_ch)
+track_channel(noted 3 landed_ch)
+want("a clip with a note goes three tracks down too" "${c_track}" "3")
+want("the track it came from stays as it was" "${first_ch}" "")
+want("the track the clip lands on stays as it was (no instrument linked)" "${landed_ch}" "")

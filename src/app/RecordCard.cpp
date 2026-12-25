@@ -1,24 +1,31 @@
 // Gridline — K-123: the Recording card, the record strip and the Record window. See RecordCard.h.
 // One look for all three: an 8 px grid, a label column and a value column, quiet headings, one
 // primary action (Record and play, or Stop), slim continuous level meters and a mono time readout.
+#include "ListFade.h"
 #include "RecordCard.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <set>
 #include <vector>
+#include "../core/MixerOps.h"  // K-358 R2
 #include "../core/I18n.h"
 #include "../core/LevelMeter.h"
 #include "../core/Meter.h"
 #include "../core/MidiRecord.h"
 #include "../core/RecordInfo.h"
 #include "AudioRecordUi.h"
+#include "CaptureUi.h"
 #include "DialogLayout.h"
 #include "J31Ui.h"
-#include "LiveLook.h"
-#include "LogicPlugins.h"
+#include "ClipGridView.h"
+#include "TransportShared.h"
 #include "MenuParityUi.h"
+#include "LocationsUi.h"  // K-358 R1
+#include "RecordSetupsUi.h"  // K-358 R3
 #include "RecordLook.h"
 #include "RecordRowsUi.h"
 #include "RecordMoreUi.h"
@@ -268,15 +275,15 @@ namespace {
 
 // ---- the Record window ----
 
-enum Page { kReady = 0, kMode, kStart, kTakes, kInputs, kNotes, kFiles, kPages };
+enum Page { kReady = 0, kMode, kStart, kTakes, kInputs, kNotes, kFiles, kLocations, kPages };  // K-358 R1: Locations appended
 const char* pageName(int p) {
-  static const char* n[] = {"Ready", "Mode and punch", "Count-in", "Takes", "Inputs and monitoring", "Notes", "Files"};
+  static const char* n[] = {"Ready", "Mode and punch", "Count-in", "Takes", "Inputs and monitoring", C_("musical notes", "Notes"), "Files", "Locations"};
   return p >= 0 && p < kPages ? n[p] : "";
 }
 const char* pageCaption(int p) {
   static const char* n[] = {"What the next take does", "Where a take starts and stops", "How a take begins", "What happens to each pass",
                             "Input, trim and listening of the armed tracks", "Recording from MIDI devices and the typing keyboard",
-                            "How takes are written"};
+                            "How takes are written", "Numbered markers and ranges to go to (a range is the punch range)"};
   return p >= 0 && p < kPages ? n[p] : "";
 }
 
@@ -339,7 +346,7 @@ void drawFull(App& a, State& S, const Live& Lv) {
   const Song& s = a.doc.song();
   // K-325 (round 2): the Settings window's frame in each layout (its size, padding, page navigation,
   // Smooth's inset panel and its form), with Render's footer (DialogFooter, buttons from 96 wide).
-  ui::PlaceNextDialog(livelook::active(a) ? ImVec2(980, 600) : ImVec2(860, 560), ImGuiCond_Appearing, ImVec2(660, 360));
+  ui::PlaceNextDialog(ImVec2(860, 560), ImGuiCond_Appearing, ImVec2(660, 360));
   bool open = true;
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
   const bool shown = ImGui::Begin(i18n::tr("Record###recordwindow"), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings);
@@ -356,7 +363,7 @@ void drawFull(App& a, State& S, const Live& Lv) {
   const SettingsNav nav = settingsNav(a);
   {
     using I = ui::Icon;
-    static const I kIcons[kPages] = {I::Record, I::Trim, I::Metronome, I::LoopArrows, I::InputJack, I::CatMidi, I::Folder};
+    static const I kIcons[kPages] = {I::Record, I::Trim, I::Metronome, I::LoopArrows, I::InputJack, I::CatMidi, I::Folder, I::Flag};
     const char* names[kPages];
     const char* hints[kPages];
     for (int p = 0; p < kPages; ++p) {
@@ -388,9 +395,9 @@ void drawFull(App& a, State& S, const Live& Lv) {
       reclook::rlSection("NEXT TAKE");
       rowValue("Mode", std::string(a.recPunch && sel ? "Punch at the time selection" : "From the playhead") +
                            (recmore::quickPunch(a) ? ", quick punch" : ""));
-      if (a.settings.getBool("record.startOnNote")) rowValue("Start", "On the first note");  // K-123 (0.7.7)
+      if (a.settings.getBool("record.startOnNote")) rowValue(C_("begin", "Start"), "On the first note");  // K-123 (0.7.7)
       rowValue("Pre-roll", a.settings.getBool("record.preRoll") ? std::to_string(static_cast<int>(a.settings.getNumber("record.preRollBeats"))) + " beats" : "Off");
-      rowValue("Count-in", a.countInBars ? std::to_string(a.countInBars) + (a.countInBars == 1 ? " bar" : " bars") : "Off");
+      rowValue("Count-in", a.countInBars ? i18n::plural(a.countInBars, "%d bar", "%d bars") : "Off");
       rowValue("Loop passes", a.settings.getBool("record.takeLanes") ? "Take lanes on the track" : "Tracks below");
       rowValue("Armed tracks", armedN ? std::to_string(armedN) : std::string(i18n::tr("None yet: arm tracks on Inputs and monitoring")), armedN ? 0 : P.textFaint);
       reclook::rlSection("FILES");
@@ -422,23 +429,20 @@ void drawFull(App& a, State& S, const Live& Lv) {
       static const char* kPunch[] = {"Off", "At the time selection"};
       ImGui::BeginDisabled(recording);
       if (reclook::rlChoice(a, "##punch", kPunch, 2, &pv, 0,
-                            logicplug::active(a) ? "In song mode, records only inside the tracks area's time selection"
-                                                 : "In song mode, records only inside the playlist's time selection")) {
+                            "In song mode, records only inside the playlist's time selection")) {
         a.recPunch = pv == 1;
       }
       ImGui::EndDisabled();
       if (sel) {
         const MeterMap mm(s);
+        const int64_t ob = livelook::arrangementOrigin(a) > 0 ? mm.barIndex(livelook::arrangementOrigin(a)) : 0;  // K-489
         auto pos = [&](Tick t) {
           const MeterMap::Bbt b = mm.toBbt(t);
-          return "bar " + std::to_string(b.bar + 1) + " beat " + std::to_string(b.beat + 1);
+          return "bar " + std::to_string(b.bar - ob + 1) + " beat " + std::to_string(b.beat + 1);
         };
         rowValue("Range", pos(a.playlist.selStart) + " to " + pos(a.playlist.selEnd));
       } else {
-        // D9 (R14-14): Smooth's word for the arrangement, as its own menus and hints say it
-        rowValue("Range", logicplug::active(a) ? i18n::tr("No time selection: drag in the tracks area's ruler")
-                                               : i18n::tr("No time selection: drag in the playlist's ruler"),
-                 P.textFaint);
+        rowValue("Range", i18n::tr("No time selection: drag in the playlist's ruler"), P.textFaint);
       }
       {  // K-123 (0.7.7): quick punch
         bool q = recmore::quickPunch(a);
@@ -479,7 +483,7 @@ void drawFull(App& a, State& S, const Live& Lv) {
           reclook::rlValue(i18n::tr("Nothing yet: armed tracks keep what they hear while the transport plays"), P.textFaint);
         } else {
           ImGui::AlignTextToFramePadding();
-          ImGui::TextColored(theme::vec(P.text), "%s", (recinfo::clock(held) + (tracks == 1 ? std::string(" on 1 track") : " on " + std::to_string(tracks) + " tracks")).c_str());
+          ImGui::TextColored(theme::vec(P.text), "%s", (recinfo::clock(held) + " " + i18n::plural(tracks, "on %d track", "on %d tracks")).c_str());
           ImGui::SameLine(0, 2 * kG);
           ImGui::BeginDisabled(recording || a.audioRecFinishing);
           if (reclook::rlButton(a, "Recover the last pass", Kind::Normal, 0, "Places what the armed tracks heard in the last pass the transport played, where it was played (one undo step)")) {
@@ -524,10 +528,6 @@ void drawFull(App& a, State& S, const Live& Lv) {
     case kTakes: {
       reclook::rlSection("PASSES");
       boolSetting(a, "Take lanes", "record.takeLanes", "On: every pass of a loop lands on the track as a lane to comp from. Off: passes stack on the tracks below");
-      if (logicplug::active(a)) {  // K-112B (R14-04): Smooth's arrange
-        boolSetting(a, "Take folders", "record.midi.takeFolders",
-                    "On: notes recorded over regions on the track make a take folder with them (the new take plays, the others stay as lanes). Off: the take stacks on them");
-      }
       boolSetting(a, "Drop silent takes", "record.ignoreSilent", "Takes that never rise above -60 dBFS are not placed in the playlist");
       reclook::rlSection("AFTER RECORDING");
       boolSetting(a, "Disarm tracks", "record.autoUnarm", "Disarms every track when recording stops");
@@ -535,7 +535,11 @@ void drawFull(App& a, State& S, const Live& Lv) {
       reclook::rlLabel("Name takes after");
       int nm = static_cast<int>(a.settings.getNumber("record.naming")) > 0 ? 1 : 0;
       static const char* kNames[] = {"Mixer track", "Audio input"};
-      if (reclook::rlChoice(a, "##naming", kNames, 2, &nm, 0)) a.settings.set("record.naming", nm);
+      {  // K-358 R4 review: one of two, one joined control (as the Monitor choice)
+        const char* named[] = {i18n::tr(kNames[0]), i18n::tr(kNames[1])};
+        if (ui::Segmented("##naming", named, 2, &nm)) a.settings.set("record.naming", nm);
+        ui::Hint("Takes are named after the mixer track they were recorded on, or after the audio input");
+      }
       recordrows::takesList(a, recording);  // K-123 (2.7): every track's takes, rated, soloed, auditioned
       break;
     }
@@ -543,6 +547,8 @@ void drawFull(App& a, State& S, const Live& Lv) {
       reclook::rlSection("MONITORING");
       boolSetting(a, "Input only", "record.monitor.inputOnly", "On: armed tracks in Auto always hear their input. Off: inside the punch range only, and the playback around it");
       boolSetting(a, "Low latency", "record.monitor.lowLatency", "While recording, armed tracks skip their effects that add latency");
+      reclook::rlSection("NOTHING ARMED");  // K-524
+      boolSetting(a, "Ask to set up", "record.askArm", "Record and Play with no mixer track armed asks whether to arm one with your audio input");
       {  // K-123 (0.7.7): the latency check
         reclook::rlSection("LATENCY");
         const double sr = std::max(1.0, a.engine.sampleRate());
@@ -559,6 +565,29 @@ void drawFull(App& a, State& S, const Live& Lv) {
           recmore::openLatencyCheck(a);
         }
       }
+      recsetsui::drawSection(a, recording);  // K-358 R3: record setups (save, recall, rename, delete)
+      {  // K-358 R2: record groups (above the tracks, which grow as they arm): Arm together, and the group's arm button
+        const auto groups = mixops::groupNames(s);
+        if (!groups.empty()) reclook::rlSection("GROUPS");
+        for (const auto& g : groups) {
+          ImGui::PushID(g.c_str());
+          ui::FormLabelFit(g.c_str(), reclook::kColumn, P.text);  // a name: not translated
+          bool together = mixops::groupArmed(s, g);
+          if (reclook::rlToggle(a, "##together", &together,
+                                together ? "Arming or disarming one member arms or disarms the whole group (record-safe tracks stay off)"
+                                         : "Turn on Arm together to arm the whole group from here (record-safe tracks stay off)"))
+            mixops::setGroupArm(a.doc, g, together);
+          ImGui::SameLine(0, kG);
+          ImGui::AlignTextToFramePadding();
+          ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Arm together"));
+          if (together) {
+            ImGui::SameLine(0, kG * 2);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            groupArmButton(a, g, ImVec2(at.x, std::round(at.y + (ImGui::GetFrameHeight() - 14) * 0.5f)));
+          }
+          ImGui::PopID();
+        }
+      }
       // The tracks: the name in the label column, the track's input panel (with its meter) on the
       // control column, so its rows line up with the switches above.
       int shown = 0;
@@ -568,7 +597,10 @@ void drawFull(App& a, State& S, const Live& Lv) {
         ImGui::PushID(static_cast<int>(m.id));
         ui::FormLabelFit(trackName(s, m).c_str(), reclook::kColumn, P.text);  // a name: not translated
         ImGui::BeginGroup();
-        mixerInputPanel(a, m, std::min(420.0f, ImGui::GetContentRegionAvail().x));
+        // K-544: one fixed label column for Input / Monitor / Trim, so every control starts at one x
+        const float formCol = std::ceil(std::max({ImGui::CalcTextSize(i18n::tr("Input")).x, ImGui::CalcTextSize(i18n::tr("Monitor")).x,
+                                                  ImGui::CalcTextSize(i18n::tr(C_("input gain", "Trim"))).x})) + theme::kS2;
+        mixerInputPanel(a, m, std::min(420.0f, ImGui::GetContentRegionAvail().x), formCol, true);
         ImGui::EndGroup();
         ImGui::PopID();
       }
@@ -582,7 +614,7 @@ void drawFull(App& a, State& S, const Live& Lv) {
     case kNotes: {
       RecordOptions& o = a.recOptions;
       reclook::rlSection("WHAT RECORDS");
-      boolRow(a, "Notes", "##notes", o.notes, "Notes played on a MIDI device or the typing keyboard record into the selected channel");
+      boolRow(a, C_("musical notes", "Notes"), "##notes", o.notes, "Notes played on a MIDI device or the typing keyboard record into the selected channel");
       boolRow(a, "Controller moves", "##ctl", o.automation, "Moves of controls and linked controllers record as automation");
       // K-123 (4.1): the rest of the input filter (yours: kept in this computer's settings).
       boolRow(a, "Pitch bend", "##bend", o.bend, "Pitch bend records: an MPE note's bend with the note, a linked bend as automation");
@@ -592,7 +624,6 @@ void drawFull(App& a, State& S, const Live& Lv) {
       static const char* kOver[] = {"Merge", "Replace"};
       static const char* kQ[] = {"Off", "Starts", "Starts and lengths"};
       static const char* kT[] = {"Automatic", "Pattern events", "Automation clips"};
-      static const char* kTClips[] = {"Automatic", "Clip envelopes", "Automation clips"};  // clips-audit (F11): no patterns in Clips
       const float segW = 0;  // fitted, as Settings
       reclook::rlLabel("Loop passes");
       int ov = o.overdub ? 0 : 1;
@@ -606,21 +637,23 @@ void drawFull(App& a, State& S, const Live& Lv) {
       reclook::rlLabel("Controller moves into");
       int t = static_cast<int>(o.autoTarget);
       ImGui::BeginDisabled(recording);
-      if (reclook::rlChoice(a, "##target", livelook::active(a) ? kTClips : kT, 3, &t, segW,
-                               livelook::active(a) ? "Automatic: envelopes in the clip in the clip grid, automation clips in the arrangement"
-                                                   : "Automatic: pattern events in pattern mode, automation clips in song mode")) o.autoTarget = static_cast<AutoRecordTarget>(t);
+      if (reclook::rlChoice(a, "##target", kT, 3, &t, segW,
+                               "Automatic: pattern events in pattern mode, automation clips in song mode")) o.autoTarget = static_cast<AutoRecordTarget>(t);
       ImGui::EndDisabled();
       reclook::rlSection("PLAYED WHILE NOT RECORDING");  // K-123 (4.2)
       reclook::rlLabel("Kept");
       {
-        const int kept = a.capture.size();
+        const int kept = capture::keptNotes(a);  // K-479: the played log's (not captured yet)
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(theme::vec(kept ? P.text : P.textFaint), "%s",
-                           kept ? (std::to_string(kept) + (kept == 1 ? " note" : " notes") + " from the last two minutes").c_str() : i18n::tr("Nothing yet"));
+                           kept ? i18n::plural(kept, "%d note from the last %s", "%d notes from the last %s",
+                                               i18n::plural(played::keepMinutesOf(a.settings), "%d minute", "%d minutes"))
+                                      .c_str()
+                                : i18n::tr("Nothing yet"));
         ImGui::SameLine(0, 2 * kG);
         ImGui::BeginDisabled(recording || kept == 0);
-        if (reclook::rlButton(a, "Recover what I just played", Kind::Normal, 0, "The last phrase goes in where it was played (or at the pattern's start when the transport was stopped)")) {
-          recordrows::recoverPlayed(a);
+        if (reclook::rlButton(a, "Capture what I just played", Kind::Normal, 0, "The last phrase goes in where it was played (or from the start of a pattern when the transport stood still)")) {
+          recordrows::capturePlayed(a);
         }
         ImGui::EndDisabled();
       }
@@ -659,10 +692,32 @@ void drawFull(App& a, State& S, const Live& Lv) {
       }
       break;
     }
+    case kLocations:  // K-358 R1
+      locui::drawPage(a, recording);
+      break;
     default: break;
   }
   reclook::rlSectionsEnd();
   settingsFormEnd();
+  {  // K-544 (coordinator 12-18): a page that scrolls on below its bottom edge; GL_RECORD_PAGEEDGE reports it
+    const float contentH = ImGui::GetCursorPosY(), viewH = ImGui::GetWindowHeight(), sy = ImGui::GetScrollY();
+    const bool more = contentH - sy > viewH + 1.0f;
+    bool faded = false;  // (what was drawn, not what was meant: the report below)
+    if (more) {  // the shared list fade (ui::listBottomFade) in the page's own ground, not over the scrollbar
+      const auto& Pp = pal();
+      const ImU32 bg = ImGui::GetColorU32(ImGuiCol_WindowBg);
+      const ImU32 ground = panel ? theme::mix(bg, Pp.dark ? Pp.ink : Pp.text, Pp.dark ? 0.22f : 0.04f) : bg;
+      const ImVec2 wp = ImGui::GetWindowPos();
+      const float x1 = wp.x + ImGui::GetWindowWidth() - (ImGui::GetScrollMaxY() > 0 ? ImGui::GetStyle().ScrollbarSize : 0.0f);
+      ImDrawList* fdl = ImGui::GetWindowDrawList();
+      fdl->PushClipRect(wp, ImVec2(wp.x + ImGui::GetWindowWidth(), wp.y + viewH), false);
+      const int before = fdl->VtxBuffer.Size;
+      ui::listBottomFade(fdl, wp.x, wp.y + viewH, x1, 24.0f, ground);
+      faded = fdl->VtxBuffer.Size > before;
+      fdl->PopClipRect();
+    }
+    if (std::getenv("GL_RECORD_PAGEEDGE")) std::fprintf(stderr, "record page edge: page %d more %d fade %d\n", S.page, more ? 1 : 0, faded ? 1 : 0);
+  }
   ImGui::EndChild();
   // Footer, as Render's: a rule, then back to the card and the main action at the right; while a
   // take records, its time and size at the left on the buttons' line.
@@ -879,7 +934,7 @@ void draw(App& a) {
       const float tw = textW(a.fontMonoBold, big, t.c_str());
       std::string l1;
       if (recording) l1 = takeLine(Lv);
-      else l1 = Lv.armed.empty() ? std::string(i18n::tr("No track is armed")) : std::to_string(Lv.armed.size()) + (Lv.armed.size() == 1 ? " track armed" : " tracks armed");
+      else l1 = Lv.armed.empty() ? std::string(i18n::tr("No track is armed")) : i18n::plural(static_cast<long>(Lv.armed.size()), "%d track armed", "%d tracks armed");
       const std::string l2 = diskLine(Lv);
       const float lx = p.x + tw + 2 * kG;
       dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(lx, p.y + 2), P.textDim, l1.c_str());

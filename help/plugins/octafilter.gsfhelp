@@ -1,0 +1,852 @@
+--- topic
+id: plugin[gl.octafilter]
+kind: window
+title: Octa Filter
+summary: A chain of eight filter units with drawn modulation, an envelope follower and LFOs.
+keywords: [filter, multimode, modulation, envelope follower]
+tags: [plugins, effects]
+status: draft
+---
+Each unit has a multimode filter, a drawn waveshaper, pan and volume, and can feed the next unit. Each unit's cutoff follows the envelope follower, one of ten drawn beat-timed patterns, and LFOs; by default every LFO is off, because Master LFO level starts at 0. Legacy and Reference engines are offered.
+
+--- topic
+id: plugin[gl.octafilter]/params/engine
+kind: pluginParam
+param: 480
+title: Engine
+summary: Legacy or Reference (the default); older projects open with Legacy.
+keywords: [engine]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/masterLevel
+kind: pluginParam
+param: 0
+title: Master level
+summary: The output level of all units together.
+keywords: [master, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/masterLfoLevel
+kind: pluginParam
+param: 1
+title: Master LFO level
+summary: Scales every LFO at once; at 0 (the default) all LFOs are off.
+keywords: [lfo, master]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/followerLevel
+kind: pluginParam
+param: 2
+title: Follower level
+summary: How loud the input the envelope follower hears is.
+keywords: [follower, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/followerAttack
+kind: pluginParam
+param: 3
+title: Follower attack
+summary: How fast the envelope follower rises.
+keywords: [follower, attack]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/followerRelease
+kind: pluginParam
+param: 4
+title: Follower release
+summary: How fast the envelope follower falls.
+keywords: [follower, release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/followerReadsUnit1
+kind: pluginParam
+param: 14
+title: Follower reads unit 1
+summary: Lets the envelope follower listen to unit 1 instead of the input.
+keywords: [follower, unit]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/pattern
+kind: pluginParam
+param: 5
+title: Pattern
+summary: Which of the 10 drawn, beat-timed envelopes plays.
+keywords: [pattern, envelope]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/syncPatternChanges
+kind: pluginParam
+param: 10
+title: Sync pattern changes
+summary: Keeps a newly chosen pattern in time with the song.
+keywords: [pattern, sync]
+tags: [plugins, effects]
+status: draft
+---
+Legacy engine only; Reference always does.
+
+--- topic
+id: plugin[gl.octafilter]/params/modulationX
+kind: pluginParam
+param: 6
+title: Modulation X
+summary: A free control read by the drawn X maps.
+keywords: [mod x, map]
+tags: [plugins, effects]
+status: draft
+---
+It does nothing until a map is drawn.
+
+--- topic
+id: plugin[gl.octafilter]/params/modulationY
+kind: pluginParam
+param: 7
+title: Modulation Y
+summary: A free control read by the drawn Y maps.
+keywords: [mod y, map]
+tags: [plugins, effects]
+status: draft
+---
+It does nothing until a map is drawn.
+
+--- topic
+id: plugin[gl.octafilter]/params/smoothModulation
+kind: pluginParam
+param: 8
+title: Smooth modulation
+summary: Smooths sudden jumps in X and Y.
+keywords: [smooth, modulation]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/removeDcOffset
+kind: pluginParam
+param: 9
+title: Remove DC offset
+summary: Removes any offset from the output.
+keywords: [dc, offset]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/hqEnvelopes
+kind: pluginParam
+param: 11
+title: HQ envelopes
+summary: Updates the modulation more often for smoother movement.
+keywords: [quality, envelope]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/oversampling
+kind: pluginParam
+param: 12
+title: Oversampling
+summary: Runs the units at 2 to 16 times the rate.
+keywords: [oversampling, quality]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.octafilter]/params/hqShaper
+kind: pluginParam
+param: 15
+title: HQ shaper
+summary: Smoother shaper curves.
+keywords: [shaper, quality]
+tags: [plugins, effects]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.octafilter]/params/soloUnit
+kind: pluginParam
+param: 13
+title: Solo unit
+summary: Lets only one unit be heard.
+keywords: [solo, unit]
+tags: [plugins, effects]
+status: draft
+---
+The others still feed the next unit.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}On
+kind: pluginParam
+param: 31
+title: Unit {n} on
+summary: Turns unit {n} on.
+keywords: [unit, on]
+tags: [plugins, effects]
+status: draft
+---
+Unit 1 starts on. An off unit also breaks the chain to the next.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}Input
+kind: pluginParam
+param: 26
+title: Unit {n} input
+summary: How much of the plugin's input reaches unit {n}; negative inverts it.
+keywords: [unit, input]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ToNextUnit
+kind: pluginParam
+param: 27
+title: Unit {n} to next unit
+summary: Feeds unit {n}'s output into the next unit.
+keywords: [unit, chain]
+tags: [plugins, effects]
+status: draft
+---
+The next unit must be on.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}FilterMode
+kind: pluginParam
+param: 28
+title: Unit {n} filter mode
+summary: How many filter stages unit {n} uses, plain or staggered, or off.
+keywords: [filter, mode, stages]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}FilterType
+kind: pluginParam
+param: 29
+title: Unit {n} filter type
+summary: The filter type: multimode, low- or high-pass, band, shelf, peak or ladder.
+keywords: [filter, type]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}Cutoff
+kind: pluginParam
+param: 17
+title: Unit {n} cutoff
+summary: Where unit {n}'s filter works.
+keywords: [cutoff, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}Resonance
+kind: pluginParam
+param: 18
+title: Unit {n} resonance
+summary: How sharp unit {n}'s filter is; for band, peak and shelf types, how wide.
+keywords: [resonance, width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}AlternateResonance
+kind: pluginParam
+param: 30
+title: Unit {n} alternative resonance
+summary: A different resonance character for unit {n}'s filter.
+keywords: [resonance, alternative]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}LowGainDrive
+kind: pluginParam
+param: 19
+title: Unit {n} low, gain or drive
+summary: The multimode low-pass level, the shelf or peak gain, or the ladder's drive.
+keywords: [low, gain, drive]
+tags: [plugins, effects]
+status: draft
+---
+At its default the gain and drive types are at their strongest. Switching a unit to a shelf or peak while this is still at its default sets it to 0 dB; switching to the ladder in the Reference engine sets a moderate drive.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}Band
+kind: pluginParam
+param: 20
+title: Unit {n} band
+summary: How much band-pass unit {n}'s multimode filter mixes in.
+keywords: [band, multimode]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}High
+kind: pluginParam
+param: 21
+title: Unit {n} high
+summary: How much high-pass unit {n}'s multimode filter mixes in.
+keywords: [high, multimode]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}EnvelopeAmount
+kind: pluginParam
+param: 16
+title: Unit {n} envelope amount
+summary: How far the follower, pattern and LFO move unit {n}'s cutoff.
+keywords: [envelope, amount, cutoff]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperOn
+kind: pluginParam
+param: 32
+title: Unit {n} shaper on
+summary: Turns on unit {n}'s drawn waveshaper.
+keywords: [shaper, on]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperBipolar
+kind: pluginParam
+param: 33
+title: Unit {n} shaper bipolar
+summary: Lets the shaper curve treat the negative half of the wave on its own.
+keywords: [shaper, bipolar]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperPreAmp
+kind: pluginParam
+param: 22
+title: Unit {n} shaper pre-amp
+summary: How hard unit {n} drives its shaper.
+keywords: [shaper, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperMix
+kind: pluginParam
+param: 23
+title: Unit {n} shaper mix
+summary: How much of unit {n}'s shaped sound is heard.
+keywords: [shaper, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}Pan
+kind: pluginParam
+param: 24
+title: Unit {n} pan
+summary: Places unit {n} left or right.
+keywords: [pan]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}Volume
+kind: pluginParam
+param: 25
+title: Unit {n} volume
+summary: How loud unit {n} is.
+keywords: [volume]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}PanLfoSpeed
+kind: pluginParam
+param: 160
+title: Unit {n} pan LFO speed
+summary: How fast the LFO moving unit {n}'s pan runs, in cycles per beat.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+It runs only once its curve is drawn and the master LFO level is above 0.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}PanLfoTension
+kind: pluginParam
+param: 161
+title: Unit {n} pan LFO tension
+summary: Bends the wave of the LFO moving unit {n}'s pan.
+keywords: [lfo, tension]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}PanLfoSkew
+kind: pluginParam
+param: 162
+title: Unit {n} pan LFO skew
+summary: Moves the peak of the LFO moving unit {n}'s pan.
+keywords: [lfo, skew]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}PanLfoPulseWidth
+kind: pluginParam
+param: 163
+title: Unit {n} pan LFO pulse width
+summary: Squares off the LFO moving unit {n}'s pan.
+keywords: [lfo, pulse width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}PanLfoPhase
+kind: pluginParam
+param: 164
+title: Unit {n} pan LFO phase
+summary: Where in its cycle the LFO moving unit {n}'s pan starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}VolumeLfoSpeed
+kind: pluginParam
+param: 165
+title: Unit {n} volume LFO speed
+summary: How fast the LFO moving unit {n}'s volume runs, in cycles per beat.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+It runs only once its curve is drawn and the master LFO level is above 0.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}VolumeLfoTension
+kind: pluginParam
+param: 166
+title: Unit {n} volume LFO tension
+summary: Bends the wave of the LFO moving unit {n}'s volume.
+keywords: [lfo, tension]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}VolumeLfoSkew
+kind: pluginParam
+param: 167
+title: Unit {n} volume LFO skew
+summary: Moves the peak of the LFO moving unit {n}'s volume.
+keywords: [lfo, skew]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}VolumeLfoPulseWidth
+kind: pluginParam
+param: 168
+title: Unit {n} volume LFO pulse width
+summary: Squares off the LFO moving unit {n}'s volume.
+keywords: [lfo, pulse width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}VolumeLfoPhase
+kind: pluginParam
+param: 169
+title: Unit {n} volume LFO phase
+summary: Where in its cycle the LFO moving unit {n}'s volume starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}CutoffLfoSpeed
+kind: pluginParam
+param: 170
+title: Unit {n} cutoff LFO speed
+summary: How fast the LFO moving unit {n}'s cutoff runs, in cycles per beat.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+It runs only once its curve is drawn and the master LFO level is above 0.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}CutoffLfoTension
+kind: pluginParam
+param: 171
+title: Unit {n} cutoff LFO tension
+summary: Bends the wave of the LFO moving unit {n}'s cutoff.
+keywords: [lfo, tension]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}CutoffLfoSkew
+kind: pluginParam
+param: 172
+title: Unit {n} cutoff LFO skew
+summary: Moves the peak of the LFO moving unit {n}'s cutoff.
+keywords: [lfo, skew]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}CutoffLfoPulseWidth
+kind: pluginParam
+param: 173
+title: Unit {n} cutoff LFO pulse width
+summary: Squares off the LFO moving unit {n}'s cutoff.
+keywords: [lfo, pulse width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}CutoffLfoPhase
+kind: pluginParam
+param: 174
+title: Unit {n} cutoff LFO phase
+summary: Where in its cycle the LFO moving unit {n}'s cutoff starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ResonanceLfoSpeed
+kind: pluginParam
+param: 175
+title: Unit {n} resonance LFO speed
+summary: How fast the LFO moving unit {n}'s resonance runs, in cycles per beat.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+It runs only once its curve is drawn and the master LFO level is above 0.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ResonanceLfoTension
+kind: pluginParam
+param: 176
+title: Unit {n} resonance LFO tension
+summary: Bends the wave of the LFO moving unit {n}'s resonance.
+keywords: [lfo, tension]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ResonanceLfoSkew
+kind: pluginParam
+param: 177
+title: Unit {n} resonance LFO skew
+summary: Moves the peak of the LFO moving unit {n}'s resonance.
+keywords: [lfo, skew]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ResonanceLfoPulseWidth
+kind: pluginParam
+param: 178
+title: Unit {n} resonance LFO pulse width
+summary: Squares off the LFO moving unit {n}'s resonance.
+keywords: [lfo, pulse width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ResonanceLfoPhase
+kind: pluginParam
+param: 179
+title: Unit {n} resonance LFO phase
+summary: Where in its cycle the LFO moving unit {n}'s resonance starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}LowLfoSpeed
+kind: pluginParam
+param: 180
+title: Unit {n} low LFO speed
+summary: How fast the LFO moving unit {n}'s low runs, in cycles per beat.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+It runs only once its curve is drawn and the master LFO level is above 0.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}LowLfoTension
+kind: pluginParam
+param: 181
+title: Unit {n} low LFO tension
+summary: Bends the wave of the LFO moving unit {n}'s low.
+keywords: [lfo, tension]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}LowLfoSkew
+kind: pluginParam
+param: 182
+title: Unit {n} low LFO skew
+summary: Moves the peak of the LFO moving unit {n}'s low.
+keywords: [lfo, skew]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}LowLfoPulseWidth
+kind: pluginParam
+param: 183
+title: Unit {n} low LFO pulse width
+summary: Squares off the LFO moving unit {n}'s low.
+keywords: [lfo, pulse width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}LowLfoPhase
+kind: pluginParam
+param: 184
+title: Unit {n} low LFO phase
+summary: Where in its cycle the LFO moving unit {n}'s low starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}BandLfoSpeed
+kind: pluginParam
+param: 185
+title: Unit {n} band LFO speed
+summary: How fast the LFO moving unit {n}'s band runs, in cycles per beat.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+It runs only once its curve is drawn and the master LFO level is above 0.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}BandLfoTension
+kind: pluginParam
+param: 186
+title: Unit {n} band LFO tension
+summary: Bends the wave of the LFO moving unit {n}'s band.
+keywords: [lfo, tension]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}BandLfoSkew
+kind: pluginParam
+param: 187
+title: Unit {n} band LFO skew
+summary: Moves the peak of the LFO moving unit {n}'s band.
+keywords: [lfo, skew]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}BandLfoPulseWidth
+kind: pluginParam
+param: 188
+title: Unit {n} band LFO pulse width
+summary: Squares off the LFO moving unit {n}'s band.
+keywords: [lfo, pulse width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}BandLfoPhase
+kind: pluginParam
+param: 189
+title: Unit {n} band LFO phase
+summary: Where in its cycle the LFO moving unit {n}'s band starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}HighLfoSpeed
+kind: pluginParam
+param: 190
+title: Unit {n} high LFO speed
+summary: How fast the LFO moving unit {n}'s high runs, in cycles per beat.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+It runs only once its curve is drawn and the master LFO level is above 0.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}HighLfoTension
+kind: pluginParam
+param: 191
+title: Unit {n} high LFO tension
+summary: Bends the wave of the LFO moving unit {n}'s high.
+keywords: [lfo, tension]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}HighLfoSkew
+kind: pluginParam
+param: 192
+title: Unit {n} high LFO skew
+summary: Moves the peak of the LFO moving unit {n}'s high.
+keywords: [lfo, skew]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}HighLfoPulseWidth
+kind: pluginParam
+param: 193
+title: Unit {n} high LFO pulse width
+summary: Squares off the LFO moving unit {n}'s high.
+keywords: [lfo, pulse width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}HighLfoPhase
+kind: pluginParam
+param: 194
+title: Unit {n} high LFO phase
+summary: Where in its cycle the LFO moving unit {n}'s high starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperMixLfoSpeed
+kind: pluginParam
+param: 195
+title: Unit {n} shaper mix LFO speed
+summary: How fast the LFO moving unit {n}'s shaper mix runs, in cycles per beat.
+keywords: [lfo, speed]
+tags: [plugins, effects]
+status: draft
+---
+It runs only once its curve is drawn and the master LFO level is above 0.
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperMixLfoTension
+kind: pluginParam
+param: 196
+title: Unit {n} shaper mix LFO tension
+summary: Bends the wave of the LFO moving unit {n}'s shaper mix.
+keywords: [lfo, tension]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperMixLfoSkew
+kind: pluginParam
+param: 197
+title: Unit {n} shaper mix LFO skew
+summary: Moves the peak of the LFO moving unit {n}'s shaper mix.
+keywords: [lfo, skew]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperMixLfoPulseWidth
+kind: pluginParam
+param: 198
+title: Unit {n} shaper mix LFO pulse width
+summary: Squares off the LFO moving unit {n}'s shaper mix.
+keywords: [lfo, pulse width]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.octafilter]/params/unit{n}ShaperMixLfoPhase
+kind: pluginParam
+param: 199
+title: Unit {n} shaper mix LFO phase
+summary: Where in its cycle the LFO moving unit {n}'s shaper mix starts.
+keywords: [lfo, phase]
+tags: [plugins, effects]
+status: draft
+---

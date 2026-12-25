@@ -1,0 +1,70 @@
+--- topic
+id: plugin[gl.meter]
+kind: window
+title: Level Meter
+summary: A level meter that shows peak and RMS levels without changing the sound.
+keywords: [meter, level, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+Mode shows peak, RMS or both, and Scale sets how far down the bars reach: 36, 60 or 96 dB. Hold and Fall set how the peak marker and bars move, and True peak also measures peaks between samples.
+
+--- topic
+id: plugin[gl.meter]/params/mode
+kind: pluginParam
+param: 0
+title: Mode
+summary: Shows peak, RMS, or both.
+keywords: [mode, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.meter]/params/scale
+kind: pluginParam
+param: 1
+title: Scale
+summary: How far down the meter reaches: 36, 60 or 96 dB below full.
+keywords: [scale, range]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.meter]/params/hold
+kind: pluginParam
+param: 2
+title: Hold
+summary: How long the peak marker stays before it falls.
+keywords: [hold, peak]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.meter]/params/fall
+kind: pluginParam
+param: 3
+title: Fall
+summary: How fast the bars fall.
+keywords: [fall, release]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.meter]/params/truePeak
+kind: pluginParam
+param: 4
+title: True peak
+summary: Measures peaks between samples as well.
+keywords: [true peak]
+tags: [plugins, effects]
+status: draft
+---
+Off, the true peak reading shows the sample peak.

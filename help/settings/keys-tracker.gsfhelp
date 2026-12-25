@@ -1,0 +1,10 @@
+--- topic
+id: settings/keys/bindings/tracker
+kind: setting
+title: Tracker shortcut changes
+summary: Your changes to the Tracker shortcut set; empty keeps every default.
+keywords: [shortcuts, keys, tracker]
+tags: [settings]
+status: draft
+---
+Kept apart from the Studio set's changes, so each layout's shortcuts come back as you left them after a restart.

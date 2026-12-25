@@ -7,6 +7,7 @@
 #include "../../packs/spectral/spectral.h"
 #include "../../packs/spectral/turntable.h"
 #include "../PluginParams.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::enc {
 
@@ -237,7 +238,7 @@ Encoder vocoder() {
     const size_t knobs = kVocLevels + 4 * static_cast<size_t>(bands);
     if (b.size() < knobs + 12 * 4) return;
     auto put = [&](int tag, double raw, double lo, double hi) {
-      putI32(b, knobs + 4 * static_cast<size_t>(tag), static_cast<int32_t>(std::lround(std::clamp(raw, lo, hi))));
+      putI32(b, knobs + 4 * static_cast<size_t>(tag), static_cast<int32_t>(std::lround(gl::clampSafe(raw, lo, hi))));
     };
     auto freqRaw = [](double hz) { return 65536.0 * std::log(1.0 + std::max(0.0, hz - 10.0) * 100.0 / 15990.0) / std::log(101.0); };
     auto lvlRaw = [](double db) { return db <= -60 ? 0.0 : 128.0 * std::pow(10.0, db / 20.0); };

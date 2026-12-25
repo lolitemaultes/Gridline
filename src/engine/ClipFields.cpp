@@ -9,6 +9,7 @@
 #include "../core/PluginParams.h"
 #include "ClipOps.h"
 #include "ClipSource.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::clipfields {
 
@@ -30,7 +31,7 @@ double speedOf(const Clip& c) { return 100.0 / std::max(1e-6, c.stretch); }
 void store(const Song& s, const TempoMap& tm, Clip& c, Field f, double v) {
   double lo = 0, hi = 0;
   range(f, lo, hi);
-  if (!isSwitch(f)) v = std::clamp(v, lo, hi);
+  if (!isSwitch(f)) v = gl::clampSafe(v, lo, hi);
   switch (f) {
     case Field::GainDb: c.gain = clipgain::fromDb(v <= clipgain::kMinDb ? clipgain::kMinDb - 0.1 : v); break;
     case Field::Pan: c.pan = static_cast<float>(std::clamp(v / 100.0, -1.0, 1.0)); break;

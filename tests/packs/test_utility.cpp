@@ -88,11 +88,18 @@ void testCatalogue() {
     expect(info != nullptr, (std::string("catalogue has ") + t).c_str());
     if (!info) continue;
     expect(info->kind == PluginKind::Effect, (std::string(t) + " is an effect").c_str());
-    expect(info->presets.size() >= 2 && info->presets.size() <= 6, (std::string(t) + " has 2-6 presets").c_str());
+    // K-481 batch 16: the Filter group has 16 factory presets each.
+    const std::string ty = t;
+    if (ty == "gl.drawneq" || ty == "gl.bankeq" || ty == "gl.freefilter" || ty == "gl.fastlp" || ty == "gl.bassboost")
+      expect(info->presets.size() == 16, (ty + " has 16 presets (K-481 batch 16)").c_str());
+    else if (ty == "gl.mute" || ty == "gl.stereomatrix")  // K-481 batch 18: the Misc group has 10 each
+      expect(info->presets.size() == 10, (ty + " has 10 presets (K-481 batch 18)").c_str());
+    else
+      expect(info->presets.size() >= 2 && info->presets.size() <= 6, (ty + " has 2-6 presets").c_str());
     expect(createEffect(t) != nullptr, (std::string(t) + " creates").c_str());
     PluginState s;
     s.type = t;
-    s.params = {0.5f};
+    s.params.assign(1, 0.5f);
     normalizePluginState(s);
     expect(s.params.size() == info->params.size(), (std::string(t) + " normalize pads params").c_str());
   }
@@ -509,6 +516,30 @@ void testNotes() {
 
 }  // namespace
 
+// K-660: a sonogram fed in hops after a slow frame: every column it asks for is still held (one that was not drew an empty,
+// panel-coloured line through the picture), and a short backlog loses nothing.
+void testSonogramResume() {
+  auto ring = std::make_unique<StereoRing>();
+  std::vector<float> x(StereoRing::kSize, 0.5f), l(4096), r(4096);
+  for (int k = 0; k < 8; ++k) ring->write(x.data(), x.data(), static_cast<int>(x.size()));
+  const uint64_t w = ring->written();
+  constexpr size_t hop = 512;
+  int lost = 0, skipped = 0;
+  for (size_t n : {size_t{1024}, size_t{2048}, size_t{4096}})
+    for (uint64_t back = 0; back < 60000; back += 100) {
+      const uint64_t was = w - back;
+      uint64_t last = StereoRing::resume(was, w, n, hop);
+      if (last != was && back + n < 20000) ++skipped;
+      while (last + hop <= w) {
+        last += hop;
+        if (!ring->readAt(last, l.data(), r.data(), n)) ++lost;
+      }
+    }
+  if (lost) std::printf("  %d columns asked for frames that are gone\n", lost);
+  expect(lost == 0, "sonogram: every column after a slow frame is still held");
+  expect(skipped == 0, "sonogram: a short backlog is drawn whole");
+}
+
 int main() {
   testCatalogue();
   testGeneric();
@@ -520,5 +551,6 @@ int main() {
   testMeters();
   testClockMuteSend();
   testNotes();
+  testSonogramResume();
   return finish();
 }

@@ -1,4 +1,8 @@
 #include "Theme.h"
+#include "../core/ClampSafe.h"
+#include "../core/HighContrast.h"
+#include "App.h"
+#include "ControlStyle.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include <algorithm>
 #include <cmath>
@@ -14,12 +18,16 @@ namespace {
 Palette gPal;
 Palette gBasePal;
 bool gDark = true;
+bool gHigh = false;  // K-475 A3
 uint64_t gThemeGen = 0;
 MarkTextureFn gMarkTex = nullptr;
 
 constexpr ImU32 hex(uint32_t rrggbb, uint8_t a = 255) {
   return IM_COL32((rrggbb >> 16) & 0xFF, (rrggbb >> 8) & 0xFF, rrggbb & 0xFF, a);
 }
+// Pure white and black, named once: the far ends text is moved toward to read on a face (contrastText, readableOn,
+// readableOnEach, lighten), not palette colours.
+constexpr ImU32 kPureWhite = IM_COL32_WHITE, kPureBlack = IM_COL32_BLACK;
 }  // namespace
 
 const Palette& pal() { return gPal; }
@@ -50,6 +58,12 @@ void resetPaletteStack() {
 uint64_t generation() { return gThemeGen; }
 
 bool isDark() { return gDark; }
+bool isHighContrast() { return gHigh; }
+void setHighContrast(bool high) {
+  gHigh = high;
+  apply(gDark);
+}
+void setHighContrastQuiet(bool high) { gHigh = high; }
 
 ImU32 rgb(uint32_t rrggbb, float alpha) {
   const float a = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
@@ -74,8 +88,56 @@ ImU32 mix(ImU32 a, ImU32 b, float t) {
 
 ImVec4 vec(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 
-ImU32 lit(ImU32 role) { return gPal.dark ? role : mix(role, (role & IM_COL32_A_MASK) | hex(0x101418, 0), 0.34f); }
+ImU32 lit(ImU32 role) {
+  if (gPal.high) return readableOn(role, gPal.surface600, 3.0f);  // K-475 A3: every lit mark 3:1 on every face
+  return gPal.dark ? role : mix(role, (role & IM_COL32_A_MASK) | hex(0x101418, 0), 0.34f);
+}
 ImU32 litRole(uint32_t rrggbb, float alpha) { return lit(rgb(rrggbb, alpha)); }
+
+const FamilyRole& familyRole(Family f) {
+  static const FamilyRole kTable[kFamilies] = {
+      {Family::None, "", 0, "", ""},
+      {Family::Synth, "synth", role::kStamp, "kStamp", "Synths and sound sources"},
+      {Family::Sample, "sample", role::kSlice, "kSlice", "Samplers, drums and audio editing"},
+      {Family::Space, "space", role::kGraph, "kGraph", "Delay, reverb, modulation, time"},
+      {Family::Dynamics, "dynamics", role::kMenu, "kMenu", "Dynamics and loudness"},
+      {Family::Tone, "tone", role::kMute, "kMute", "Filters, EQ, drive"},
+      {Family::Voice, "voice", role::kSnap, "kSnap", "Voice, pitch and spectral"},
+      {Family::Structure, "structure", role::kPlay, "kPlay", "Routing, control, notes, measuring"},
+  };
+  const int i = static_cast<int>(f);
+  return kTable[i >= 0 && i < kFamilies ? i : 0];
+}
+
+Family familyFromColour(uint32_t rrggbb) {
+  for (int i = 1; i < kFamilies; ++i)
+    if (familyRole(static_cast<Family>(i)).rrggbb == (rrggbb & 0xFFFFFFu)) return static_cast<Family>(i);
+  return Family::None;
+}
+
+ImU32 familyAccent(Family f, float alpha) {
+  if (f == Family::None) return withAlpha(gPal.hot, alpha);
+  return litRole(familyRole(f).rrggbb, alpha);
+}
+
+ImU32 familyPartner(Family f, float alpha) {
+  // light yellow beside purple, blue and pink; sky blue beside orange; light purple beside the greens
+  const Palette& p = gPal;
+  uint32_t rrggbb = p.dark ? role::kPartnerWarm : role::kPartnerWarmLight;
+  if (f == Family::Dynamics) rrggbb = p.dark ? role::kPartnerCool : role::kPartnerCoolLight;
+  if (f == Family::Voice || f == Family::Structure) rrggbb = role::kPartnerPurple;
+  const ImU32 accent = familyAccent(f) | IM_COL32_A_MASK;
+  ImU32 c = litRole(rrggbb);
+  // Moved on, light faces' darker way or dark faces' lighter way, until it reads on every face and is a step from the
+  // accent in brightness as well as in hue.
+  for (int i = 0; i < 24; ++i) {
+    float worst = 99.0f;
+    for (ImU32 face : {p.well, p.field, p.surface950, p.surface900, p.surface800, p.surface700}) worst = std::min(worst, contrastRatio(c, face | IM_COL32_A_MASK));
+    if (worst >= 3.05f && contrastRatio(c, accent) >= 1.4f) break;
+    c = mix(c, p.dark ? kPureWhite : kPureBlack, 0.06f);
+  }
+  return withAlpha(c, alpha);
+}
 
 ImU32 content(uint32_t rrggbb, float alpha) {
   ImU32 c = rgb(rrggbb, alpha);
@@ -89,8 +151,26 @@ ImU32 content(uint32_t rrggbb, float alpha) {
 ImU32 contrastText(ImU32 bg) {
   ImVec4 v = vec(bg);
   float lum = 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z;
-  return lum > 0.55f ? hex(0x000000) : hex(0xFFFFFF);
+  return lum > 0.55f ? kPureBlack : kPureWhite;
 }
+
+namespace {
+ImU32 over(ImU32 bg, ImU32 fg) {  // fg (with its alpha) over an opaque bg
+  const float a = static_cast<float>((fg >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f;
+  return mix(bg | IM_COL32_A_MASK, fg | IM_COL32_A_MASK, a);
+}
+}  // namespace
+
+ImU32 chordToneMark(const Palette& p, ImU32* faces) {
+  // The roll's row backgrounds (PianoRoll.cpp): the well, a black key's row, an out-of-scale row.
+  const ImU32 well = p.well | IM_COL32_A_MASK;
+  const ImU32 black = over(well, withAlpha(p.ink, 1.25f * (p.dark ? 0.16f : 0.05f)));
+  const ImU32 outScale = over(black, withAlpha(p.ink, p.dark ? 0.22f : 0.08f));
+  if (faces) faces[0] = well, faces[1] = black, faces[2] = outScale;
+  return readableOnEach(rgb(theme::role::kSnap), {well, black, outScale}, 3.0f);
+}
+
+ImU32 chordToneWash(const Palette& p, bool root) { return over(p.well | IM_COL32_A_MASK, withAlpha(rgb(theme::role::kSnap), root ? 0.20f : 0.10f)); }
 
 ImU32 tint(ImU32 role) { return gPal.whiteGlyphs ? (gPal.text & ~IM_COL32_A_MASK) | (role & IM_COL32_A_MASK) : lit(role); }
 ImU32 tintRole(uint32_t rrggbb, float alpha) { return tint(rgb(rrggbb, alpha)); }
@@ -99,6 +179,16 @@ ImU32 clipInk(ImU32 base, bool muted) {
   const Palette& p = gPal;
   if (p.dark) return mix(base, p.clipInk, muted ? 0.0f : p.clipInkAmount);
   return mix(base, p.clipInk, muted ? 0.15f : p.clipInkAmount);
+}
+
+ImU32 primaryFaceText(ImU32 face) {
+  return contrastRatio(kPureBlack, face) >= contrastRatio(kPureWhite, face) ? kPureBlack : kPureWhite;
+}
+
+ImU32 primaryFace(ImU32 hot, int state) {
+  if (state <= 0) return hot;
+  const ImU32 away = primaryFaceText(hot) == kPureBlack ? kPureWhite : kPureBlack;
+  return mix(hot, away, state == 1 ? 0.12f : 0.22f);
 }
 
 float contrastRatio(ImU32 a, ImU32 b) {
@@ -111,6 +201,231 @@ float contrastRatio(ImU32 a, ImU32 b) {
   };
   const float x = l(a), y = l(b);
   return (std::max(x, y) + 0.05f) / (std::min(x, y) + 0.05f);
+}
+ImU32 selectedStrip(const Palette& p) { return mix(p.surface700, p.paper, 0.04f); }
+ImU32 knobGround(const Palette& p, const KnobSeat& seat) { return seat.ground ? seat.ground : seat.selected ? selectedStrip(p) : p.surface800; }
+ImU32 knobCap(const Palette& p, const KnobSeat& seat) {
+  const ImU32 ground = knobGround(p, seat);
+  auto own = [&](bool selected) { return p.dark ? (selected ? mix(p.surface600, p.paper, 0.09f) : p.surface600) : selected ? p.surface800 : p.surface700; };
+  ImU32 cap = own(seat.selected);
+  if (seat.ground && contrastRatio(cap, ground) < kKnobCapContrast) {
+    if (const ImU32 other = own(!seat.selected); contrastRatio(other, ground) >= kKnobCapContrast) return other;
+    cap = own(p.dark);
+  }
+  ImU32 out = cap;  // (a palette of the user's own may have flatter faces)
+  for (int i = 1; i <= 20 && contrastRatio(out, ground) < kKnobCapContrast; ++i) out = mix(cap, p.text, 0.03f * static_cast<float>(i));
+  return out;
+}
+ImU32 knobCapHot(const Palette& p, const KnobSeat& seat) {
+  const ImU32 cap = knobCap(p, seat), ground = knobGround(p, seat);
+  if (p.dark || contrastRatio(cap, kPureBlack) <= contrastRatio(ground, kPureBlack)) return mix(cap, p.text, 0.12f);
+  if (const ImU32 out = mix(cap, p.paper, 0.7f); contrastRatio(out, cap) >= 1.05f) return out;
+  ImU32 out = ground;  // (it is white already: the first shade that stands out darker)
+  for (int i = 1; i <= 20 && contrastRatio(out, ground) < kKnobCapContrast; ++i) out = mix(ground, p.text, 0.03f * static_cast<float>(i));
+  return out;
+}
+
+ImU32 readableOn(ImU32 col, ImU32 bg, float ratio) {
+  const ImU32 opaque = bg | IM_COL32_A_MASK;
+  const ImU32 strong = contrastRatio(kPureWhite, opaque) >= contrastRatio(kPureBlack, opaque) ? kPureWhite : kPureBlack;
+  ImU32 c = col;
+  for (int i = 0; i < 24 && contrastRatio(c, opaque) < ratio; ++i) c = mix(c, strong, 0.12f);
+  return contrastRatio(c, opaque) < ratio ? strong : c;
+}
+
+ImU32 readableOnEach(ImU32 col, std::initializer_list<ImU32> faces, float ratio) {
+  auto worst = [&](ImU32 c) {
+    float w = 99.0f;
+    for (ImU32 f : faces) w = std::min(w, contrastRatio(c, f | IM_COL32_A_MASK));
+    return w;
+  };
+  const ImU32 white = kPureWhite, black = kPureBlack;
+  const ImU32 strong = worst(white) >= worst(black) ? white : black;
+  ImU32 c = col;
+  for (int i = 0; i < 30 && worst(c) < ratio; ++i) c = mix(c, strong, 0.10f);
+  return worst(c) < ratio ? strong : c;
+}
+
+namespace {
+struct QuietInks {
+  int frame = -1, n = 0;
+  ImU32 c[8] = {};
+};
+QuietInks& quiet() {
+  static QuietInks q;
+  const int f = ImGui::GetCurrentContext() ? ImGui::GetFrameCount() : 0;
+  if (q.frame != f) q.frame = f, q.n = 0;
+  return q;
+}
+}  // namespace
+void quietInk(ImU32 col) {
+  QuietInks& q = quiet();
+  for (int i = 0; i < q.n; ++i)
+    if (q.c[i] == (col | IM_COL32_A_MASK)) return;
+  if (q.n < 8) q.c[q.n++] = col | IM_COL32_A_MASK;
+}
+bool isQuietInk(ImU32 col) {
+  QuietInks& q = quiet();
+  for (int i = 0; i < q.n; ++i)
+    if (q.c[i] == (col | IM_COL32_A_MASK)) return true;
+  return false;
+}
+int quietInks(ImU32* out, int max) {
+  QuietInks& q = quiet();
+  const int n = std::min(q.n, max);
+  for (int i = 0; i < n; ++i) out[i] = q.c[i];
+  return n;
+}
+
+// G2b: faint text now reads at AA, as strong as some enabled labels; a disabled label (exempt from AA) stays a
+// clear step quieter than an enabled one: 1.5 below an enabled label's contrast on its face, at least 2:1, and never
+// stronger than faint text.
+ImU32 disabledInk(const Palette& p, ImU32 face) {
+  // HUNT-1119 after G2b: halfway from the enabled ink to its face. G2b raised textFaint to AA, so textFaint (the old
+  // start) is nearly as bright as a live label on a dark face; half the way keeps a disabled label readable (about
+  // 2.4:1 or more) and clearly quieter (at most 0.75x the enabled ink's brightness in Dark and its distance from the
+  // face in Light; test_hunt1119_disabled_ink)
+  return mix(readableOn(p.text, face, 4.5f), face, 0.5f);
+}
+
+ButtonLook buttonLook(const Palette& p, ButtonKind kind, bool on, bool hov, bool held, bool disabled) {
+  ButtonLook b{};
+  b.edgeW = 1.0f;
+  b.underline = false;
+  if (disabled) {
+    b.face = mix(p.surface700, p.surface800, 0.5f);
+    b.edge = p.line;
+    b.text = disabledInk(p, b.face);
+    return b;  // K-542: a disabled toggle that is on is as flat as one that is off (no underline)
+  }
+  b.face = held ? p.surface600 : hov ? mix(p.surface700, p.surface600, 0.5f) : p.surface700;
+  b.edge = hov ? p.lineStrong : p.line;
+  if (kind == ButtonKind::Primary) {
+    // Raised and a step lighter (darker on light faces: toward the text), a firm edge; no lit colour.
+    b.face = mix(b.face, p.text, held ? 0.10f : hov ? 0.22f : 0.16f);
+    b.edge = mix(p.lineStrong, p.text, hov ? 0.5f : 0.35f);
+  } else if (kind == ButtonKind::Toggle && on) {
+    // K-542 (user 2026-12-17): on is the soft accent tint with the label in the accent; no lit edge, no underline
+    const FaceLook f = switchLook(p, true, hov, held);
+    b.face = f.face, b.text = f.text;
+    return b;
+  }
+  b.text = readableOn(p.text, b.face, 4.5f);
+  return b;
+}
+
+// K-542: see Theme.h.
+ImU32 trackFill(const Palette& p) { return p.dark ? p.surface950 : p.field; }
+ImU32 trackEdge(const Palette& p) { return p.dark && !p.high ? 0 : p.line; }
+ImU32 onTint(const Palette& p, ImU32 accent, ImU32 under) {
+  ImU32 f = mix(under, accent ? accent : p.hot, p.dark ? 0.25f : 0.20f) | IM_COL32_A_MASK;
+  // kept dark enough (light enough, on light faces) for an accent label to reach AA on it: a light accent (green,
+  // yellow) over a lifted face could leave no colour that reads at 4.5:1 (as K-492's clearFace keeps lit faces)
+  const ImU32 side = p.dark ? IM_COL32_WHITE : IM_COL32_BLACK, back = p.dark ? IM_COL32_BLACK : IM_COL32_WHITE;
+  for (int i = 0; i < 40 && contrastRatio(side, f) < 5.2f; ++i) f = mix(f, back, 0.05f) | IM_COL32_A_MASK;
+  return f;
+}
+ImU32 accentInk(const Palette& p, ImU32 accent, std::initializer_list<ImU32> faces) {
+  const ImU32 a = (accent ? accent : p.hot) | IM_COL32_A_MASK;
+  // lightened on dark faces, a darker accent on light ones; then only as far again as AA needs on every face
+  return readableOnEach(p.dark ? mix(a, IM_COL32_WHITE, 0.30f) : mix(a, IM_COL32_BLACK, 0.30f), faces, 4.5f);
+}
+ImU32 shownTab(const Palette& p) { return segmentLook(p, true, false, false).face; }  // one tint with the lit buttons
+ImU32 shownTabInk(const Palette& p) { return segmentLook(p, true, false, false).text; }
+FaceLook segmentLook(const Palette& p, bool on, bool hov, bool held, bool disabled, ImU32 accent) {
+  const ImU32 track = trackFill(p);
+  FaceLook f{};
+  f.edge = 0;
+  if (disabled) {
+    f.face = on ? mix(track, p.textFaint, 0.12f) | IM_COL32_A_MASK : 0;
+    f.text = disabledInk(p, on ? f.face : track);
+    return f;
+  }
+  if (on) {
+    const ImU32 rest = onTint(p, accent, p.dark ? track : p.paper);
+    const ImU32 lift = mix(rest, p.text, 0.06f) | IM_COL32_A_MASK;
+    f.face = held || hov ? lift : rest;
+    f.text = accentInk(p, accent, {rest, lift});
+    // K-628: in high contrast lit is more than a colour: a line in the accent round the tint, seen on it and on what is round it
+    if (p.high) f.ring = readableOnEach((accent ? accent : p.hot) | IM_COL32_A_MASK, {rest, lift, track, p.surface900, p.surface800}, 3.0f);
+    return f;
+  }
+  f.face = held ? mix(track, p.text, 0.12f) | IM_COL32_A_MASK : hov ? mix(track, p.text, 0.07f) | IM_COL32_A_MASK : 0;
+  f.text = readableOn(hov || held ? p.text : p.textDim, f.face ? f.face : track, 4.5f);
+  return f;
+}
+BarLook barLook(const Palette& p, ImU32 ground, ImU32 accent, bool hov, bool held, bool quiet, ImU32 rest) {
+  // of the lit cell's strength (onTint: 0.25 dark, 0.20 light): 60 %, 80 % while pointed at or dragged
+  const float full = p.dark ? 0.25f : 0.20f, k = (hov || held ? 0.80f : 0.60f) * (quiet ? 0.5f : 1.0f);
+  const float alpha = p.high ? 0.35f : full * k;
+  ImU32 c = (accent ? accent : p.hot) | IM_COL32_A_MASK;
+  BarLook l{};
+  l.fill = withAlpha(c, alpha);
+  ImU32 on = mix(ground, c, alpha) | IM_COL32_A_MASK;
+  if (!p.dark && !p.high) {
+    // The accents of the Light theme are darkened to read as lines and text; at this strength over white they turn grey.
+    // Same hue, purer and at least as light, over the white of the field at rest, so pointing at it does not grey it.
+    float h, s, v;
+    const ImVec4 f = ImGui::ColorConvertU32ToFloat4(c);
+    ImGui::ColorConvertRGBtoHSV(f.x, f.y, f.z, h, s, v);
+    const float low = 1.0f - 0.95f * (1.0f - v * (1.0f - s)) / 0.80f;  // the drag stays under the lit cell of this colour
+    v += (std::max(v, 0.7f) - v) * std::min(1.0f, 2.0f * s);  // (a grey stays as dark as it is)
+    s = gl::clampSafe(1.0f - low / v, 0.0f, std::min(std::max(s, 0.8f), s * 1.5f));
+    c = ImGui::ColorConvertFloat4ToU32(ImColor::HSV(h, s, v));
+    l.fill = on = mix(rest ? rest : ground, c, alpha) | IM_COL32_A_MASK;
+  }
+  l.name = readableOnEach(quiet ? p.textFaint : p.textDim, {ground, on}, 4.6f);
+  l.value = readableOnEach(held ? (p.dark ? p.paper : p.text) : quiet ? p.textFaint : p.text, {ground, on}, 4.6f);
+  return l;
+}
+// K-628: the one outline of a button, in windows and in plugins. Light: the face is nearly the panel's own colour, so the
+// outline shows the button: 3:1 on both panels. High contrast: the strong neutral line. Dark: the quiet hairline.
+static ImU32 buttonEdge(const Palette& p, bool hov, bool held) {
+  if (p.high) return hov || held ? p.text : p.lineStrong;
+  if (p.dark) return hov ? p.lineStrong : p.line;
+  return readableOnEach(hov || held ? mix(p.lineStrong, p.text, 0.35f) : p.lineStrong, {p.surface900, p.surface800}, 3.0f);
+}
+FaceLook switchLook(const Palette& p, bool on, bool hov, bool held, bool disabled, ImU32 accent) {
+  FaceLook f{};
+  if (disabled) {
+    f.face = mix(p.surface700, p.surface800, 0.5f);
+    f.edge = p.line;
+    f.text = disabledInk(p, f.face);
+    return f;
+  }
+  const ImU32 plain = held ? p.surface600 : hov ? mix(p.surface700, p.surface600, 0.5f) : p.surface700;
+  f.edge = buttonEdge(p, hov, held);
+  if (on) {  // K-628: one lit face for every control: the joined switch's
+    const FaceLook s = segmentLook(p, true, hov, held, false, accent);
+    f.face = s.face, f.text = s.text, f.ring = s.ring;
+  } else {
+    f.face = plain;
+    f.text = readableOn(p.text, plain, 4.5f);
+  }
+  return f;
+}
+
+FaceLook buttonLook(const Palette& p, bool on, bool hov, bool held, bool disabled, ImU32 accent) {
+  FaceLook f = switchLook(p, on, hov, held, disabled, accent);
+  if (disabled || p.high) return f;
+  // dark: the hairline is darker than the panels, so the face shows the button: a clear step from both panels
+  if (p.dark && !on) {
+    ImU32 rest = p.surface700;  // hovered and held faces rise by as much as the resting one, so their order stays
+    for (int i = 0; i < 12 && std::min(contrastRatio(rest, p.surface900), contrastRatio(rest, p.surface800)) < 1.4f; ++i)
+      rest = mix(rest, p.text, 0.04f) | IM_COL32_A_MASK, f.face = mix(f.face, p.text, 0.04f) | IM_COL32_A_MASK;
+    f.text = readableOn(p.text, f.face, 4.5f);
+  }
+  if (on && held) f.face = mix(f.face, p.text, p.dark ? 0.08f : 0.07f) | IM_COL32_A_MASK, f.text = readableOn(f.text, f.face, 4.5f);
+  return f;
+}
+FaceLook mainLook(const Palette& p, bool hov, bool held, bool disabled, ImU32 accent) {
+  if (disabled) return buttonLook(p, false, false, false, true);  // greyed: as every other greyed button, nothing of the accent
+  FaceLook f{};
+  const ImU32 a = accent ? accent : p.hot;
+  f.face = primaryFace(a, held ? 2 : hov ? 1 : 0);
+  f.edge = 0;
+  f.text = primaryFaceText(a);
+  return f;
 }
 
 float brightnessAmount(float brightness) {
@@ -136,8 +451,29 @@ struct BlackFaces {
 // Moves a colour toward white (amount > 0) or toward its pitch-black face `black` (< 0), alpha kept.
 ImU32 lighten(ImU32 c, float amount, uint32_t black) {
   if (amount == 0.0f) return c;
-  const ImU32 target = (c & IM_COL32_A_MASK) | (amount > 0 ? (hex(0xFFFFFF) & ~IM_COL32_A_MASK) : (hex(black) & ~IM_COL32_A_MASK));
+  const ImU32 target = (c & IM_COL32_A_MASK) | (amount > 0 ? (kPureWhite & ~IM_COL32_A_MASK) : (hex(black) & ~IM_COL32_A_MASK));
   return mix(c, target, std::min(1.0f, std::fabs(amount)));
+}
+
+// K-492: `from` moved toward `to` only as far as it must for `ok` (bisected on the mix; `to` itself when even that fails).
+template <class Ok>
+static ImU32 nearestReadable(ImU32 from, ImU32 to, const Ok& ok) {
+  if (!ok(mix(from, to, 1.0f))) return mix(from, to, 1.0f);
+  float lo = 0.0f, hi = 1.0f;
+  for (int i = 0; i < 24; ++i) {
+    const float mid = 0.5f * (lo + hi);
+    (ok(mix(from, to, mid)) ? hi : lo) = mid;
+  }
+  return mix(from, to, hi);
+}
+
+// K-492: `c` at full brightness, its hue and saturation kept (alpha kept).
+static ImU32 brightest(ImU32 c) {
+  const ImVec4 v = ImGui::ColorConvertU32ToFloat4(c);
+  float h = 0, sat = 0, val = 0, r = 0, g = 0, b = 0;
+  ImGui::ColorConvertRGBtoHSV(v.x, v.y, v.z, h, sat, val);
+  ImGui::ColorConvertHSVtoRGB(h, sat, 1.0f, r, g, b);
+  return ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, v.w));
 }
 
 void applyTweaks(Palette& p, const Tweaks& t) {
@@ -214,13 +550,44 @@ void applyTweaks(Palette& p, const Tweaks& t) {
   // them would not read). Dim and faint text stay steps of the same white over the panels.
   if (t.whiteText && p.dark) {
     p.text = p.paper;
-    p.textDim = mix(p.paper, p.surface900, 0.30f);
-    p.textFaint = mix(p.paper, p.surface900, 0.52f);
+    p.textDim = mix(p.paper, p.surface900, 0.22f);  // G2b: both at AA on the panels
+    p.textFaint = mix(p.paper, p.surface900, 0.38f);
     p.logo = p.paper;
     p.stepOn = mix(p.stepOn, p.paper, 0.6f);
     p.knobFill = mix(p.knobFill, p.paper, 0.6f);
     p.clipInkAmount = 0.62f;
     p.whiteGlyphs = true;
+  }
+  // K-492: no tweak makes text or the lit colour less readable than the stock theme has them, up to AA (text 4.5:1,
+  // or as readable as the stock colour is there when that is less), on every face they are drawn on
+  // (panels, buttons, fields, wells). A colour too close to a face moves toward white or black only as far as it must:
+  // a dark red lit colour on dark olive panels is lightened, the hue kept. Every screen gets it from the palette.
+  if (!(t == Tweaks{})) {
+    const Palette stock = makePalette(p.dark, Tweaks{});
+    ImU32 Palette::* const faceRoles[] = {&Palette::surface950, &Palette::surface900, &Palette::surface800, &Palette::surface700, &Palette::field, &Palette::well};
+    // Each colour keeps the side it has in the stock theme (light text and lit colour on dark faces, dark on light
+    // ones): it moves further to that side, and a face it cannot clear even at white (or black), such as dark faces
+    // made mid-grey by the brightness, moves back the other way until it does. Both only ever move apart, so it settles.
+    auto lum = [](ImU32 c) { return contrastRatio(c, kPureBlack); };
+    auto guard = [&](ImU32 Palette::*role, float target) {
+      const ImU32 side = lum(stock.*role) >= lum(stock.surface900) ? p.paper : p.ink, back = side == p.paper ? p.ink : p.paper;
+      for (int pass = 0; pass < 2; ++pass)
+        for (const auto f : faceRoles) {
+          const float need = std::min(target, contrastRatio(stock.*role, stock.*f));
+          if (contrastRatio(p.*role, p.*f) >= need) continue;
+          auto ok = [&](ImU32 c) { return contrastRatio(c, p.*f) >= need; };
+          // toward paper, a colour first brightens in its own hue (a dark red lit colour becomes a clear red, not a
+          // pale pink), and only then, if that is not enough, toward paper itself
+          const ImU32 vivid = side == p.paper ? brightest(p.*role) : side;
+          const ImU32 viaHue = nearestReadable(p.*role, vivid, ok);
+          p.*role = ok(viaHue) ? viaHue : nearestReadable(vivid, side, ok);
+          if (contrastRatio(p.*role, p.*f) < need) p.*f = nearestReadable(p.*f, back, [&](ImU32 c) { return contrastRatio(p.*role, c) >= need; });
+        }
+    };
+    guard(&Palette::text, 4.5f);
+    guard(&Palette::textDim, 4.5f);
+    guard(&Palette::textFaint, 4.5f);  // G2b
+    guard(&Palette::hot, 4.5f);
   }
   // K-395: defensive readability invariant — text must never become unreadable against its panel.
   const float minTextContrast = k < 0.0f ? 2.0f : 4.5f;
@@ -232,6 +599,24 @@ void applyTweaks(Palette& p, const Tweaks& t) {
 }  // namespace
 
 const Tweaks& tweaks() { return gTweaks; }
+
+// G2b: the chord-tone colours are set by contrast against the grid well, so Light reads like Dark: the fill takes the
+// least kSnap alpha (from the stock 0.10 / 0.20) whose composite over the well is the step asked for; the mark moves
+// kSnap toward the side away from the well only as far as 3:1 needs.
+static ImU32 overWell(ImU32 c, float a) { return mix(gPal.well, (c & ~IM_COL32_A_MASK) | IM_COL32_A_MASK, a); }
+ImU32 chordToneFill(bool root) {
+  const ImU32 c = chordToneMark(root);
+  const float need = root ? 1.6f : 1.25f;
+  float a = root ? 0.20f : 0.10f;
+  while (a < 1.0f && contrastRatio(overWell(c, a), gPal.well) < need) a += 0.01f;
+  return withAlpha(c, std::min(a, 1.0f));
+}
+ImU32 chordToneMark(bool) {
+  const ImU32 c = litRole(role::kSnap);
+  const ImU32 away = contrastRatio(gPal.paper, gPal.well) >= contrastRatio(gPal.ink, gPal.well) ? gPal.paper : gPal.ink;
+  return nearestReadable(c, away, [](ImU32 m) { return contrastRatio(m, gPal.well) >= 3.0f; });
+}
+
 
 namespace {
 Palette gDarkFaces;
@@ -248,6 +633,64 @@ void applyWithTweaks(bool dark, const Tweaks& t) {
   gTweaks = t;
   apply(dark);
 }
+
+namespace {
+// K-475 A3: the high-contrast palettes. Near-black (or white) faces, white (or black) text, every line and
+// state role at least 3:1 on every face (k475 test), a focus colour used for nothing else.
+Palette highContrastPalette(bool dark) {
+  Palette p{};
+  p.dark = dark;
+  p.high = true;
+  p.paper = hex(highcontrast::kPaper);
+  p.ink = hex(highcontrast::kInk);
+  const highcontrast::Roles& r = dark ? highcontrast::kDark : highcontrast::kLight;
+  p.surface950 = hex(r.surface950);
+  p.surface900 = hex(r.surface900);
+  p.surface800 = hex(r.surface800);
+  p.surface700 = hex(r.surface700);
+  p.surface600 = hex(r.surface600);
+  p.line = hex(r.line);
+  p.lineStrong = hex(r.lineStrong);
+  p.text = hex(r.text);
+  p.textDim = hex(r.textDim);
+  p.textFaint = hex(r.textFaint);
+  p.accent = hex(r.accent);
+  p.hot = hex(r.hot);
+  p.focus = hex(r.focus);
+  p.led = hex(r.led);
+  p.danger = hex(r.danger);
+  p.playhead = hex(r.playhead);
+  p.meterLow = hex(r.meterLow);
+  p.meterMid = hex(r.meterMid);
+  p.stepOff = hex(r.stepOff);
+  p.stepOffAlt = hex(r.stepOffAlt);
+  p.stepOn = hex(r.stepOn);
+  p.gridBar = hex(r.gridBar);
+  p.gridBeat = hex(r.gridBeat);
+  p.gridStep = hex(r.gridStep);
+  p.well = hex(r.well);
+  p.field = hex(r.field);
+  p.knobFill = hex(r.knobFill);
+  p.keyWhite = hex(r.keyWhite);
+  p.keyBlack = hex(r.keyBlack);
+  p.logo = dark ? p.paper : p.ink;
+  p.chrome = p.surface950;
+  p.meterHigh = p.danger;
+  p.clipInk = dark ? p.paper : p.ink;
+  p.clipInkAmount = 0.6f;
+  p.whiteGlyphs = false;
+  p.solo = p.hot;
+  p.muteLamp = p.led;
+  p.arm = p.danger;
+  p.loopStrip = p.hot;  // no meaning carried by alpha below 0.5
+  p.monitor = p.hot;
+  p.launch = p.led;
+  p.selection = withAlpha(p.accent, 0.5f);
+  return p;
+}
+}  // namespace
+
+Palette makePalette(bool dark, const Tweaks& t, bool high) { return high ? highContrastPalette(dark) : makePalette(dark, t); }
 
 Palette makePalette(bool dark, const Tweaks& t) {
   Palette p{};
@@ -268,8 +711,8 @@ Palette makePalette(bool dark, const Tweaks& t) {
     p.line = hex(0x293034);
     p.lineStrong = hex(0x5A6368);
     p.text = hex(0xD5DBDF);
-    p.textDim = hex(0xA2ABB0);
-    p.textFaint = hex(0x778186);
+    p.textDim = hex(0xB9C0C3);  // G2b: AA (4.5:1) on chrome, panels, wells and fields; 3:1 on raised faces
+    p.textFaint = hex(0xA2A9AC);
     p.stepOff = hex(0x4A535A);
     p.stepOffAlt = hex(0x5E4A52);
     p.stepOn = hex(0xE3E8EB);
@@ -300,8 +743,8 @@ Palette makePalette(bool dark, const Tweaks& t) {
     p.line = hex(0xB7C0C6);
     p.lineStrong = hex(0x929DA4);
     p.text = hex(0x1B2226);
-    p.textDim = hex(0x4C575D);
-    p.textFaint = hex(0x7B868C);
+    p.textDim = hex(0x3F484D);  // G2b: as the dark theme's
+    p.textFaint = hex(0x535A5E);
     p.stepOff = hex(0xC8D0D5);
     p.stepOffAlt = hex(0xDCC6CD);
     p.stepOn = hex(0x5A666D);
@@ -336,13 +779,16 @@ Palette makePalette(bool dark, const Tweaks& t) {
   if (p.monitor == kUnset) p.monitor = p.hot;
   if (p.launch == kUnset) p.launch = p.led;
   if (p.selection == kUnset) p.selection = withAlpha(p.accent, 0.35f);
+  // K-475 A3: the focus outline is the accent outside high contrast, taken as far toward ink or paper as it must go to
+  // read 3:1 on every face (WCAG 2.2 focus appearance); it is drawn only while keyboard focus is on.
+  p.focus = readableOnEach(p.accent, {p.field, p.well, p.surface950, p.surface900, p.surface800, p.surface700, p.surface600}, 3.0f);
   return p;
 }
 
 void apply(bool dark) {
   gDark = dark;
-  gBasePal = makePalette(dark, gTweaks);
-  gDarkFaces = gBasePal.dark ? gBasePal : makePalette(true, gTweaks);
+  gBasePal = makePalette(dark, gTweaks, gHigh);
+  gDarkFaces = gBasePal.dark ? gBasePal : makePalette(true, gTweaks, gHigh);
   // K-395: if apply() runs while a temporary palette (plugin skin / Smooth faces) is pushed,
   // update the stack's base slot so unwinding scopes always lands on the new theme rather than
   // restoring the previous theme's palette.
@@ -370,19 +816,19 @@ void applyImGuiStyle() {
   s.ScrollbarRounding = 10;
   s.ScrollbarPadding = 2;
   s.GrabMinSize = 12;
-  s.GrabRounding = kRadiusSm;
+  s.GrabRounding = kRadiusSmBase;
   s.WindowBorderSize = 1;
   s.ChildBorderSize = 1;
   s.PopupBorderSize = 1;
   s.FrameBorderSize = 1;  // fields, checkboxes and sliders read as controls on every surface
-  s.TabBorderSize = 0;
+  s.TabBorderSize = p.high ? 1.0f : 0.0f;  // K-475 A3: tabs outlined in high contrast
   s.TabBarBorderSize = 1;
-  s.TabBarOverlineSize = 2;
-  s.WindowRounding = kRadiusLg;
-  s.ChildRounding = kRadiusLg;
-  s.FrameRounding = kRadius;
-  s.PopupRounding = kRadiusLg;
-  s.TabRounding = kRadius;
+  s.TabBarOverlineSize = p.high ? 2.0f : 0.0f;  // the focused pane's tab is tinted; high contrast also keeps the bar
+  s.WindowRounding = kRadiusLgBase;
+  s.ChildRounding = kRadiusLgBase;
+  s.FrameRounding = kRadiusBase;
+  s.PopupRounding = kRadiusLgBase;
+  s.TabRounding = kRadiusBase;
   s.WindowMinSize = ImVec2(160, 96);
   s.WindowTitleAlign = ImVec2(0.0f, 0.5f);
   s.WindowMenuButtonPosition = ImGuiDir_None;  // no docking triangle in tab bars
@@ -407,7 +853,10 @@ void applyImGuiStyle() {
   // Menus, combos and tooltips: a panel one step off the window slate with a
   // dark (light theme: strong) outline, so popups read above any surface.
   c[ImGuiCol_PopupBg] = V(popupBg(p));
-  c[ImGuiCol_Border] = V(dark ? p.line : p.lineStrong);  // dark hairlines on slate, visible on light fields
+  c[ImGuiCol_Border] = V(p.high ? p.line : dark ? p.line : p.lineStrong);  // dark hairlines on slate, visible on light fields
+  // K-628: the buttons ImGui draws itself (a number field's - and +, a dialog's own) have the flat button's hairline
+  GImGuiGridlineButtonPlain = ImGui::ColorConvertFloat4ToU32(c[ImGuiCol_Border]);
+  GImGuiGridlineButtonEdge = ui::controlStyle() == ui::ControlStyle::Tracker ? 0 : buttonLook(p, false, false, false).edge;
   c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
   c[ImGuiCol_FrameBg] = V(p.field);
   c[ImGuiCol_FrameBgHovered] = V(dark ? mix(p.field, p.surface700, 0.35f) : p.surface700);
@@ -426,9 +875,9 @@ void applyImGuiStyle() {
   c[ImGuiCol_UnsavedMarker] = V(p.hot);
   c[ImGuiCol_SliderGrab] = V(p.knobFill);
   c[ImGuiCol_SliderGrabActive] = V(p.hot);
-  c[ImGuiCol_Button] = V(p.surface800);
-  c[ImGuiCol_ButtonHovered] = V(p.surface700);
-  c[ImGuiCol_ButtonActive] = V(p.surface600);
+  c[ImGuiCol_Button] = V(buttonLook(p, false, false, false).face);  // K-628
+  c[ImGuiCol_ButtonHovered] = V(buttonLook(p, false, true, false).face);
+  c[ImGuiCol_ButtonActive] = V(buttonLook(p, false, true, true).face);
   c[ImGuiCol_Header] = V(p.surface700);
   c[ImGuiCol_HeaderHovered] = V(dark ? mix(p.surface700, p.surface600, 0.5f) : p.surface700);  // menu / list hover bar
   c[ImGuiCol_HeaderActive] = V(p.surface600);
@@ -441,7 +890,7 @@ void applyImGuiStyle() {
   c[ImGuiCol_InputTextCursor] = acc;
   c[ImGuiCol_Tab] = V(p.chrome);
   c[ImGuiCol_TabHovered] = V(p.surface800);
-  c[ImGuiCol_TabSelected] = V(p.surface900);
+  c[ImGuiCol_TabSelected] = V(shownTab(p));
   c[ImGuiCol_TabSelectedOverline] = acc;
   c[ImGuiCol_TabDimmed] = V(p.chrome);
   c[ImGuiCol_TabDimmedSelected] = V(p.surface900);
@@ -457,7 +906,7 @@ void applyImGuiStyle() {
   c[ImGuiCol_TableRowBgAlt] = V(withAlpha(p.text, 0.03f));
   c[ImGuiCol_TextSelectedBg] = V(withAlpha(p.accent, 0.45f));
   c[ImGuiCol_DragDropTarget] = acc;
-  c[ImGuiCol_NavCursor] = acc;
+  c[ImGuiCol_NavCursor] = acc;  // (K-475: hidden while keyboard focus is on; A11yKeys draws its own outline in p.focus)
   c[ImGuiCol_NavWindowingHighlight] = acc;
   c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, dark ? 0.6f : 0.3f);
 }
@@ -584,10 +1033,16 @@ float drawLockup(ImDrawList* dl, ImVec2 pos, float height, ImU32 fg, ImU32 bg, I
 // ------------------------------------------------------------------ text ----
 
 namespace {
+void (*gCutWatch)(const char*, float, float) = nullptr;
+}  // namespace
+void watchCutTexts(void (*seen)(const char* text, float width, float need)) { gCutWatch = seen; }
+
+namespace {
 std::string fitImpl(ImFont* font, float size, const char* text, float maxW) {
   auto width = [&](const char* b, const char* e) { return font->CalcTextSizeA(size, 1e9f, 0, b, e).x; };
   const char* end = text + std::strlen(text);
   if (width(text, end) <= maxW) return text;
+  if (gCutWatch) gCutWatch(text, maxW, width(text, end));
   const char* ell = "\xE2\x80\xA6";  // …
   float ew = width(ell, ell + 3);
   if (maxW <= ew) return "";
@@ -612,11 +1067,25 @@ std::string fitImpl(ImFont* font, float size, const char* text, float maxW) {
 }
 }  // namespace
 
+std::string fitTextAt(ImFont* font, float size, const char* text, float maxW) {
+  if (!font) font = ImGui::GetFont();
+  if (size <= 0) size = ImGui::GetFontSize();
+  return text ? fitImpl(font, size, text, maxW) : std::string();
+}
+
 void textEllipsis(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxW, ImU32 col, const char* text) {
   if (!font) font = ImGui::GetFont();
   if (size <= 0) size = ImGui::GetFontSize();
   std::string s = fitImpl(font, size, text, maxW);
   if (!s.empty()) dl->AddText(font, size, pos, col, s.c_str());
+}
+
+float baselineOf(ImFont* font, float size, float lineTop) {
+  if (!font) font = ImGui::GetFont();
+  if (size <= 0) size = ImGui::GetFontSize();
+  ImFontBaked* b = font->GetFontBaked(size);
+  const ImFontGlyph* cap = b ? b->FindGlyph('H') : nullptr;
+  return lineTop + (cap ? cap->Y1 : size * 0.8f);
 }
 
 float textTop(ImFont* font, float size, float top, float h) {
@@ -626,7 +1095,10 @@ float textTop(ImFont* font, float size, float top, float h) {
   const ImFontGlyph* cap = b ? b->FindGlyph('H') : nullptr;
   if (!b || !cap) return std::round(top + (h - size) * 0.5f);
   const float capTop = cap->Y0, base = cap->Y1;  // from the line's top
-  return std::round(top + h * 0.5f - (capTop + base) * 0.5f);
+  const float y = top + h * 0.5f - (capTop + base) * 0.5f, d = ImGui::GetCurrentContext()->FontRasterizerDensity;
+  if (std::fabs(d - std::round(d)) < 0.001f) return std::round(y);
+  const float line = std::round(b->Ascent);
+  return std::round((y + line) * d) / d - line;  // K-614: between whole scales the baseline on the nearest device row, where the text is drawn
 }
 
 void inkX(ImFont* font, float size, const char* text, float* x0, float* x1) {
@@ -707,5 +1179,7 @@ const char* fitText(const char* text, float maxW) {
   buf[slot] = fitImpl(ImGui::GetFont(), ImGui::GetFontSize(), text, maxW);
   return buf[slot].c_str();
 }
+
+ImFont* numFont(const App& a) { return a.fontMono; }
 
 }  // namespace gl::theme

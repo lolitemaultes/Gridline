@@ -117,8 +117,10 @@ jobs:
   media-tools:
     # J-192: yt-dlp (its official binary) and ffmpeg (built from the official source: audio only,
     # LGPL) for Import from URL, checked against the SHA-256 in tools/release/media-tools.json.
-    # The packages carry the folder; the zip (no yt-dlp) is a release file of its own, which
-    # Gridline installs on first use where a package has none (docs/import-url.md).
+    # K-498: the packages no longer carry them; the release publishes the zip, which Gridline sets up
+    # behind the splash (and on first use of Import from URL).
+    # The zip (no yt-dlp: that one comes from yt-dlp's own release) is a release file of its own
+    # (docs/import-url.md).
     name: Media tools ${{ matrix.target }}
     needs: version
     runs-on: ${{ matrix.os }}
@@ -154,11 +156,6 @@ jobs:
             *) sudo apt-get update -q && sudo apt-get install -y -q nasm zlib1g-dev make xz-utils; "${fetch[@]}" ;;
           esac
           rm -rf media/work
-          tar -C media -cf "media/tools-${{ matrix.target }}.tar" tools  # keeps the execute bits through the artifact
-      - uses: actions/upload-artifact@v4
-        with:
-          name: media-tools-folder-${{ matrix.target }}
-          path: media/tools-${{ matrix.target }}.tar
       - uses: actions/upload-artifact@v4
         with:
           name: gridline-media-tools-${{ matrix.target }}
@@ -166,9 +163,9 @@ jobs:
 
   macos:
     name: macOS universal
-    needs: [version, media-tools]
+    needs: version
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       VER: ${{ needs.version.outputs.version }}
       VERNUM: ${{ needs.version.outputs.numeric }}
@@ -179,20 +176,17 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_BUNDLED_SDL2=ON -DGRIDLINE_DEV_ASSETS=OFF \
             "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DGRIDLINE_GUI_TESTS=OFF -DGRIDLINE_RELEASE_SYMBOLS=ON
-          cmake --build build -j4 --target gridline gridline-app gridline_vst3 gridline_clap gridline_au gridline_suite_gridline gridline_suite_mini
+          cmake --build build -j4 --target gridline gridline-app gridline_vst3 gridline_clap gridline_au
+          # Every Gridline Suite and Suite Mini plugin as its own file per format (the plugin downloads).
+          cmake --build build -j4 --target gridline_singles
       - name: Disk image window tools (dmgbuild)
         run: python3 -m venv "$RUNNER_TEMP/dmgvenv" && "$RUNNER_TEMP/dmgvenv/bin/pip" install --quiet dmgbuild==1.6.7
-      - uses: actions/download-artifact@v4
-        with:
-          name: media-tools-folder-macos-universal
-          path: media
       - name: Disk image
         env:
           GRIDLINE_PYTHON: ${{ runner.temp }}/dmgvenv/bin/python
-          GRIDLINE_MEDIA_TOOLS: ${{ github.workspace }}/media/tools
           GRIDLINE_DMG_REQUIRE_LAYOUT: "1"
         run: |
-          tar -C media -xf media/tools-macos-universal.tar
+          # K-498: no yt-dlp / ffmpeg inside the app (Gridline sets them up behind the splash)
           bash tools/release/package-macos.sh build "$VER" dist universal
       - name: Check
         run: |
@@ -207,29 +201,11 @@ jobs:
             b="$(plutil -extract CFBundleVersion raw "$p/Contents/Info.plist")"
             echo "$p: $v ($b)"; test "$v" = "$VERNUM"; test "$b" = "$VERNUM"  # numbers only (macOS)
           done
-          # Gridline Suite inside the app (installed into ~/Library/Audio/Plug-Ins on first launch).
-          suite="$root/Gridline.app/Contents/Resources/Suite"
-          for p in "Gridline Suite.vst3" "Gridline Suite.clap" "Gridline Suite.component"; do
-            test "$(plutil -extract CFBundleShortVersionString raw "$suite/$p/Contents/Info.plist")" = "$VERNUM"
-            lipo -archs "$suite/$p/Contents/MacOS/Gridline Suite" | grep -q arm64
-            lipo -archs "$suite/$p/Contents/MacOS/Gridline Suite" | grep -q x86_64
-            grep -q "^Gridline Suite $VER " "$suite/$p/Contents/Resources/gridline-suite.txt"
-          done
-          plutil -extract AudioComponents raw "$suite/Gridline Suite.component/Contents/Info.plist"
-          # Gridline Suite Mini next to it (same checks).
-          for p in "Gridline Suite Mini.vst3" "Gridline Suite Mini.clap" "Gridline Suite Mini.component"; do
-            test "$(plutil -extract CFBundleShortVersionString raw "$suite/$p/Contents/Info.plist")" = "$VERNUM"
-            lipo -archs "$suite/$p/Contents/MacOS/Gridline Suite Mini" | grep -q arm64
-            lipo -archs "$suite/$p/Contents/MacOS/Gridline Suite Mini" | grep -q x86_64
-            grep -q "^Gridline Suite Mini $VER " "$suite/$p/Contents/Resources/gridline-suite.txt"
-          done
-          plutil -extract AudioComponents raw "$suite/Gridline Suite Mini.component/Contents/Info.plist"
+          # K-484: the app carries no plugins for other programs (it downloads the ticked ones).
+          test ! -e "$root/Gridline.app/Contents/Resources/Suite"
           "$root/Gridline.app/Contents/MacOS/gridline" suite status
-          # Import from URL's tools (J-192)
-          tools="$root/Gridline.app/Contents/Resources/tools"
-          for t in yt-dlp ffmpeg ffprobe; do lipo -archs "$tools/$t" | grep -q arm64; lipo -archs "$tools/$t" | grep -q x86_64; done
-          "$tools/ffmpeg" -hide_banner -version | head -1
-          test -f "$tools/SOURCES.txt" && test -d "$tools/LICENSES"
+          # K-498: Import from URL's tools are no longer inside the app (set up behind the splash)
+          test ! -e "$root/Gridline.app/Contents/Resources/tools"
           if otool -L "$root/Gridline.app/Contents/MacOS/gridline-app" | grep -q libSDL2; then echo "SDL2 must be built in"; exit 1; fi
           test "$("$root/Gridline.app/Contents/MacOS/gridline-app" --version)" = "Gridline $VER"
           test "$(arch -x86_64 "$root/gridline" --version)" = "Gridline $VER"
@@ -241,8 +217,9 @@ jobs:
             --screenshot "$RUNNER_TEMP/app.ppm" --frames 5 --no-ui-sounds && test -s "$RUNNER_TEMP/app.ppm" || echo "::warning::no window server for the app check"
           hdiutil detach /tmp/gldmg
       - name: Plugin downloads (Gridline Suite and Suite Mini, K-308)
-        # The pick-your-plugins .pkg and the all-plugins zip of each suite (tools/release/suite-release.py;
-        # the same steps run in packaging.yml as a test). Bundles signed ad hoc; the .pkg is unsigned.
+        # The pick-your-plugins .pkg and the all-plugins zips of each suite, every plugin its own file
+        # (tools/release/suite-release.py; the same steps run in packaging.yml as a test). Bundles signed
+        # ad hoc; the .pkg is unsigned.
         run: |
           python3 tools/release/suite-release.py stage build suite-in --cli build/gridline
           python3 tools/release/suite-release.py build --family macos --version "$VER" --input suite-in --out suite-dist --license LICENSE --sign
@@ -267,7 +244,7 @@ jobs:
 
   windows:
     name: Windows ${{ matrix.arch }}
-    needs: [version, media-tools]
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 120
     strategy:
@@ -293,11 +270,8 @@ jobs:
           if [ "${{ matrix.arch }}" = "arm64" ]; then extra="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"; fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DGRIDLINE_BUNDLED_SDL2=ON \
             -DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_GUI_TESTS=OFF -DGRIDLINE_RELEASE_SYMBOLS=ON $extra
-          cmake --build build -j4 --target gridline gridline-app gridline_vst3 gridline_clap gridline_suite_gridline gridline_suite_mini
-      - uses: actions/download-artifact@v4
-        with:
-          name: media-tools-folder-windows-${{ matrix.arch }}
-          path: media
+          cmake --build build -j4 --target gridline gridline-app gridline_vst3 gridline_clap
+          cmake --build build -j4 --target gridline_singles  # every plugin its own file (the plugin downloads)
       - name: Stage
         run: |
           name="Gridline-$VER-windows-${{ matrix.arch }}"
@@ -309,35 +283,28 @@ jobs:
           cp build/plugins/Gridline.clap "$stage/plugins/CLAP/"
           cp -r build/plugins/Gridline-assets "$stage/plugins/CLAP/"
           rm -rf "$stage/plugins/VST3/Gridline.vst3/Contents/Resources/assets/sounds/src" "$stage/plugins/CLAP/Gridline-assets/sounds/src"
-          # Gridline Suite (always installed into Common Files\VST3 and Common Files\CLAP)
-          cp -r "build/plugins/Gridline Suite.vst3" "$stage/plugins/VST3/"
-          cp "build/plugins/Gridline Suite.clap" "$stage/plugins/CLAP/"
-          cp -r "build/plugins/Gridline Suite-assets" "$stage/plugins/CLAP/"
-          rm -rf "$stage/plugins/VST3/Gridline Suite.vst3/Contents/Resources/assets/sounds/src" "$stage/plugins/CLAP/Gridline Suite-assets/sounds/src"
-          cp -r "build/plugins/Gridline Suite Mini.vst3" "$stage/plugins/VST3/"
-          cp "build/plugins/Gridline Suite Mini.clap" "$stage/plugins/CLAP/"
-          cp -r "build/plugins/Gridline Suite Mini-assets" "$stage/plugins/CLAP/"
-          rm -rf "$stage/plugins/VST3/Gridline Suite Mini.vst3/Contents/Resources/assets/sounds/src" "$stage/plugins/CLAP/Gridline Suite Mini-assets/sounds/src"
-          # Import from URL's tools (J-192)
-          tar -C "$stage" -xf "media/tools-windows-${{ matrix.arch }}.tar"
-          test -f "$stage/tools/ffmpeg.exe" && test -f "$stage/tools/yt-dlp.exe"
+          # K-484: no Gridline Suite in the app's installer (Gridline downloads the ticked plugins)
+          if ls "$stage/plugins/VST3" "$stage/plugins/CLAP" | grep -q "Gridline Suite"; then echo "no Gridline Suite in the app package"; exit 1; fi
+          # K-498: no Import from URL tools in the package (Gridline sets them up behind the splash)
+          test ! -e "$stage/tools"
           sed -e "s/@VERSION@/$VER/g" -e "s/@ARCH@/${{ matrix.arch }}/g" tools/release/README-windows.txt | sed 's/$/\r/' > "$stage/README.txt"
           echo "STAGE=$stage" >> "$GITHUB_ENV"
           echo "NAME=$name" >> "$GITHUB_ENV"
-      - name: Suite bundles for the plugin downloads (K-308, packed in the windows-plugins job)
+      - name: Plugin files for the plugin downloads (K-308, packed in the windows-plugins job)
         run: |
           cli=()
           if [ "${{ matrix.arch }}" = "x64" ]; then cli=(--cli build/gridline.exe); fi  # (the ARM64 build cannot run here)
-          python tools/release/suite-release.py stage build suite-in "${cli[@]}"
+          python tools/release/suite-release.py stage build suite-in "${cli[@]}" --tar "suite-bundles-windows-${{ matrix.arch }}.tar.xz"
       - uses: actions/upload-artifact@v4
         with:
           name: suite-bundles-windows-${{ matrix.arch }}
-          path: suite-in
+          path: suite-bundles-windows-${{ matrix.arch }}.tar.xz
+          compression-level: 0
           retention-days: 3
       - name: Check version resources
         shell: pwsh
         run: |
-          foreach ($f in @("$env:STAGE/gridline.exe", "$env:STAGE/gridline-app.exe", "$env:STAGE/plugins/CLAP/Gridline.clap", "$env:STAGE/plugins/CLAP/Gridline Suite.clap", "$env:STAGE/plugins/CLAP/Gridline Suite Mini.clap")) {
+          foreach ($f in @("$env:STAGE/gridline.exe", "$env:STAGE/gridline-app.exe", "$env:STAGE/plugins/CLAP/Gridline.clap")) {
             $v = (Get-Item $f).VersionInfo
             Write-Output "$f : $($v.ProductVersion) / $($v.FileVersion)"
             if ($v.ProductVersion -ne $env:VER) { throw "version resource of $f is $($v.ProductVersion), expected $env:VER" }
@@ -383,12 +350,9 @@ jobs:
           if ($out -ne "Gridline $env:VER") { throw "installed gridline.exe says $out" }
           if (-not (Test-Path "$env:CommonProgramFiles\VST3\Gridline.vst3")) { throw "VST3 plugin not installed" }
           if (-not (Test-Path "$env:CommonProgramFiles\CLAP\Gridline.clap")) { throw "CLAP plugin not installed" }
-          if (-not (Test-Path "$env:CommonProgramFiles\VST3\Gridline Suite.vst3")) { throw "Gridline Suite VST3 not installed" }
-          if (-not (Test-Path "$env:CommonProgramFiles\CLAP\Gridline Suite.clap")) { throw "Gridline Suite CLAP not installed" }
-          if (-not (Test-Path "$env:CommonProgramFiles\CLAP\Gridline Suite-assets")) { throw "Gridline Suite CLAP assets not installed" }
-          if (-not (Test-Path "$env:CommonProgramFiles\VST3\Gridline Suite Mini.vst3")) { throw "Gridline Suite Mini VST3 not installed" }
-          if (-not (Test-Path "$env:CommonProgramFiles\CLAP\Gridline Suite Mini.clap")) { throw "Gridline Suite Mini CLAP not installed" }
-          if (-not (Test-Path "$env:CommonProgramFiles\CLAP\Gridline Suite Mini-assets")) { throw "Gridline Suite Mini CLAP assets not installed" }
+          # K-484: the app's setup installs no Gridline Suite (the app downloads the ticked plugins)
+          if (Test-Path "$env:CommonProgramFiles\VST3\Gridline Suite.vst3") { throw "the app's setup must not install the Gridline Suite" }
+          if (Test-Path "$env:CommonProgramFiles\CLAP\Gridline Suite.clap") { throw "the app's setup must not install the Gridline Suite" }
           & "$dir\gridline.exe" suite status
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Gridline\Gridline.lnk")) { throw "no Start menu entry" }
           if (-not (Test-Path "$dir\tools\ffmpeg.exe")) { throw "Import from URL's ffmpeg not installed" }
@@ -421,7 +385,7 @@ jobs:
     name: Plugin downloads (Windows)
     needs: [version, windows]
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       VER: ${{ needs.version.outputs.version }}
     defaults:
@@ -431,12 +395,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: suite-bundles-windows-x64
-          path: suite-in/x64
-      - uses: actions/download-artifact@v4
-        with:
-          name: suite-bundles-windows-arm64
-          path: suite-in/arm64
+          pattern: suite-bundles-windows-*
+          path: suite-tars
+          merge-multiple: true
       - name: Inno Setup
         shell: pwsh
         run: |
@@ -447,6 +408,7 @@ jobs:
           "ISCC=$(Join-Path $iscc 'ISCC.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Setups and all-plugins zips
         run: |
+          for a in x64 arm64; do python tools/release/suite-release.py unpack "suite-tars/suite-bundles-windows-$a.tar.xz" "suite-in/$a"; done
           python tools/release/suite-release.py build --family windows --version "$VER" --input x64=suite-in/x64 --input arm64=suite-in/arm64 \
             --out suite-dist --license LICENSE --iscc "$ISCC"
           python tools/release/suite-release.py check --family windows --version "$VER" --dir suite-dist --catalogues suite-in/x64 --install
@@ -484,7 +446,7 @@ jobs:
     # steps run in that container (their shell is docker exec); the checks run on the Ubuntu 22.04
     # runner itself, which installs the .deb as a user there would.
     name: Linux ${{ matrix.arch }}
-    needs: [version, media-tools]
+    needs: version
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -515,22 +477,18 @@ jobs:
         run: |
           sudo sh tools/ci/install-deps.sh apt
           sudo apt-get install -y -q rpm dpkg-dev file desktop-file-utils
-      - uses: actions/download-artifact@v4
-        with:
-          name: media-tools-folder-linux-${{ matrix.arch }}
-          path: media
       - name: Build
         shell: docker exec gl-build bash -e {0}
         run: |
-          tar -C media -xf "media/tools-linux-${{ matrix.arch }}.tar"  # J-192: Import from URL's tools (share/gridline/tools)
+          # K-498: no Import from URL tools in the packages (Gridline sets them up behind the splash)
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DGRIDLINE_DEV_ASSETS=OFF \
-            -DGRIDLINE_INSTALL_PLUGINS=ON -DGRIDLINE_GUI_TESTS=OFF -DGRIDLINE_RELEASE_SYMBOLS=ON "-DGRIDLINE_MEDIA_TOOLS_DIR=$PWD/media/tools"
-          cmake --build build -j4 --target gridline gridline-app gridline_vst3 gridline_clap gridline_suite_gridline gridline_suite_mini
-          # A crash code resolves to functions and lines with these (tools/crash_symbolize.py); the program stays small.
-          mkdir -p symbols
-          objcopy --only-keep-debug build/gridline-app symbols/gridline-app.debug
-          objcopy --strip-debug --add-gnu-debuglink=symbols/gridline-app.debug build/gridline-app
-          (cd symbols && python3 -m zipfile -c "Gridline-$VER-symbols-linux-${{ matrix.arch }}.zip" gridline-app.debug)
+            -DGRIDLINE_INSTALL_PLUGINS=ON -DGRIDLINE_GUI_TESTS=OFF -DGRIDLINE_RELEASE_SYMBOLS=ON
+          cmake --build build -j4 --target gridline gridline-app gridline_vst3 gridline_clap
+          cmake --build build -j4 --target gridline_singles  # every plugin its own file (the plugin downloads)
+          # A crash code resolves to functions and lines with these (tools/crash_symbolize.py); the programs stay small.
+          # K-498: every shipped binary (the app, the CLI, each plugin .clap and VST3 .so), before anything is packed.
+          bash tools/release/split-symbols.sh build symbols
+          (cd symbols && python3 -m zipfile -c "Gridline-$VER-symbols-linux-${{ matrix.arch }}.zip" *.debug)
       - name: Packages (.deb, .rpm, .tar.gz)
         shell: docker exec gl-build bash -e {0}
         run: |
@@ -547,10 +505,10 @@ jobs:
           install -m 755 tools/release/install-unix.sh "stage/$name/install.sh"  # K-14: menus, icons, file type
           tar -C stage -czf "dist/$name.tar.gz" "$name"
           bash tools/ci/check-linux-icons.sh "stage/$name"  # K-14: window class, desktop entry and icons agree
-      - name: Suite bundles for the plugin downloads (K-308, packed in the linux-plugins job)
+      - name: Plugin files for the plugin downloads (K-308, packed in the linux-plugins job)
         shell: docker exec gl-build bash -e {0}
         run: |
-          python3 tools/release/suite-release.py stage build suite-in --cli build/gridline --tar "suite-bundles-linux-${{ matrix.arch }}.tar"
+          python3 tools/release/suite-release.py stage build suite-in --cli build/gridline --tar "suite-bundles-linux-${{ matrix.arch }}.tar.xz"
       - name: Desktop entry and AppStream metadata
         run: |
           desktop-file-validate assets/linux/gridline.desktop
@@ -567,12 +525,7 @@ jobs:
           chmod +x linuxdeploy
           rm -rf AppDir
           DESTDIR="$PWD/AppDir" cmake --install build
-          # The AppImage carries the Gridline Suite in usr/share/gridline/suite; Gridline offers to
-          # copy it into ~/.vst3 and ~/.clap on first launch (hosts cannot scan inside the image).
-          mkdir -p AppDir/usr/share/gridline/suite
-          mv "AppDir/usr/lib/vst3/Gridline Suite.vst3" "AppDir/usr/lib/clap/Gridline Suite.clap" "AppDir/usr/lib/clap/Gridline Suite-assets" \
-            "AppDir/usr/lib/vst3/Gridline Suite Mini.vst3" "AppDir/usr/lib/clap/Gridline Suite Mini.clap" \
-            "AppDir/usr/lib/clap/Gridline Suite Mini-assets" AppDir/usr/share/gridline/suite/
+          # K-484: no plugins for other programs inside the image (Gridline downloads the ticked ones).
           rm -rf AppDir/usr/share/gridline/assets/sounds/src AppDir/usr/lib/vst3 AppDir/usr/lib/clap
           desktop=AppDir/usr/share/applications/gridline.desktop
           echo "X-AppImage-Version=$VER" >> "$desktop"
@@ -647,13 +600,9 @@ jobs:
           test "$("$app" --version)" = "Gridline $VER"
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$app" --appimage-extract > /dev/null)
           grep -x "X-AppImage-Version=$VER" "$RUNNER_TEMP/squashfs-root/gridline.desktop"
-          test -f "$RUNNER_TEMP/squashfs-root/usr/share/gridline/suite/Gridline Suite.clap"
-          test -d "$RUNNER_TEMP/squashfs-root/usr/share/gridline/suite/Gridline Suite.vst3"
-          test -f "$RUNNER_TEMP/squashfs-root/usr/share/gridline/suite/Gridline Suite Mini.clap"
-          test -d "$RUNNER_TEMP/squashfs-root/usr/share/gridline/suite/Gridline Suite Mini.vst3"
+          test ! -e "$RUNNER_TEMP/squashfs-root/usr/share/gridline/suite"  # K-484
           bash tools/ci/smoke.sh "$RUNNER_TEMP/squashfs-root/usr/bin/gridline" "$VER"
-          "$RUNNER_TEMP/squashfs-root/usr/share/gridline/tools/ffmpeg" -hide_banner -version | head -1  # J-192
-          test -x "$RUNNER_TEMP/squashfs-root/usr/share/gridline/tools/yt-dlp"
+          test ! -e "$RUNNER_TEMP/squashfs-root/usr/share/gridline/tools"  # K-498: set up behind the splash instead
           xvfb-run -a sh -c "GRIDLINE_CONFIG_HOME=$RUNNER_TEMP/cfg $app --hidden --size 800x600 --screenshot $RUNNER_TEMP/app.ppm --frames 5 --no-ui-sounds"
           test -s "$RUNNER_TEMP/app.ppm"
           sudo apt-get install -y -q x11-utils
@@ -668,21 +617,18 @@ jobs:
           sudo apt-get install -y -q "./$deb"
           test "$(/usr/bin/gridline --version)" = "Gridline $VER"
           test -f /usr/lib/vst3/Gridline.vst3/Contents/$arch-linux/Gridline.so
-          test -f "/usr/lib/vst3/Gridline Suite.vst3/Contents/$arch-linux/Gridline Suite.so"
-          test -f "/usr/lib/clap/Gridline Suite.clap"
-          test -f "/usr/lib/vst3/Gridline Suite Mini.vst3/Contents/$arch-linux/Gridline Suite Mini.so"
-          test -f "/usr/lib/clap/Gridline Suite Mini.clap"
-          /usr/bin/gridline suite status | grep -q "installed for all users"
+          if ls /usr/lib/vst3 /usr/lib/clap | grep "Gridline Suite"; then echo "::error::the app's package carries the Gridline Suite"; exit 1; fi  # K-484
+          /usr/bin/gridline suite status
           bash tools/ci/smoke.sh /usr/bin/gridline "$VER"
           bash tools/ci/check-linux-icons.sh /usr  # K-14: the installed .deb
           sudo apt-get remove -y -q gridline
           tar -tzf "dist/Gridline-$VER-linux-$arch.tar.gz" | grep -q "bin/gridline-app"
           tar -tzf "dist/Gridline-$VER-linux-$arch.tar.gz" | grep -q "share/icons/hicolor/scalable/apps/gridline.svg"
           tar -tzf "dist/Gridline-$VER-linux-$arch.tar.gz" | grep -q "/install.sh$"
-          tar -tzf "dist/Gridline-$VER-linux-$arch.tar.gz" | grep -q "share/gridline/tools/ffmpeg"
+          tar -tzf "dist/Gridline-$VER-linux-$arch.tar.gz" > "$RUNNER_TEMP/tar-names.txt"
+          if grep "share/gridline/tools/" "$RUNNER_TEMP/tar-names.txt"; then echo "::error::the .tar.gz carries media tools"; exit 1; fi  # K-498
           dpkg-deb -c "$deb" | grep -q "usr/share/metainfo/com.lolitemaultes.Gridline.metainfo.xml"
-          tar -tzf "dist/Gridline-$VER-linux-$arch.tar.gz" | grep -q "lib/clap/Gridline Suite.clap"
-          tar -tzf "dist/Gridline-$VER-linux-$arch.tar.gz" | grep -q "lib/clap/Gridline Suite Mini.clap"
+          if grep "Gridline Suite" "$RUNNER_TEMP/tar-names.txt"; then echo "::error::the .tar.gz carries the Gridline Suite"; exit 1; fi  # K-484
       - name: The .rpm installs on Fedora
         run: |
           docker run --rm -v "$PWD:/w" -w /w fedora:latest sh -c \
@@ -702,17 +648,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: suite-bundles-linux-${{ matrix.arch }}
-          path: suite-bundles-linux-${{ matrix.arch }}.tar
+          path: suite-bundles-linux-${{ matrix.arch }}.tar.xz
+          compression-level: 0
           retention-days: 3
 
   linux-plugins:
-    # K-308: Gridline Suite and Suite Mini for Linux: a pick-your-plugins .run per processor and one
-    # all-plugins zip with both processors, from both builds' suite bundles (tars keep the execute
-    # bits). One .run is installed into a scratch folder and removed again.
-    name: Plugin downloads (Linux)
+    # K-308: Gridline Suite and Suite Mini for Linux: a pick-your-plugins .run per processor and the
+    # all-plugins zips, from both builds' plugin files (tars keep the execute bits). K-484: built in
+    # three parts on separate runners (each Suite .run is ~18 minutes of xz on 4 cores), then put
+    # together and checked in linux-plugins-check.
+    name: Plugin downloads (Linux, ${{ matrix.part }})
     needs: [version, linux]
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { part: suite-x86_64, only: "--only run:gridline:x86_64" }
+          - { part: suite-aarch64, only: "--only run:gridline:aarch64" }
+          - { part: zips-and-mini, only: "--only zips --only run:mini:x86_64 --only run:mini:aarch64" }
     env:
       VER: ${{ needs.version.outputs.version }}
     steps:
@@ -722,11 +677,42 @@ jobs:
           pattern: suite-bundles-linux-*
           path: suite-tars
           merge-multiple: true
-      - name: Installers and all-plugins zips
+      - name: Installers and all-plugins zips (${{ matrix.part }})
         run: |
-          for a in x86_64 aarch64; do mkdir -p "suite-in/$a" && tar -C "suite-in/$a" -xf "suite-tars/suite-bundles-linux-$a.tar"; done
+          for a in x86_64 aarch64; do python3 tools/release/suite-release.py unpack "suite-tars/suite-bundles-linux-$a.tar.xz" "suite-in/$a"; done
           python3 tools/release/suite-release.py build --family linux --version "$VER" --input x86_64=suite-in/x86_64 --input aarch64=suite-in/aarch64 \
-            --out suite-dist --license LICENSE
+            --out suite-dist --license LICENSE ${{ matrix.only }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-plugins-part-${{ matrix.part }}
+          path: suite-dist/Gridline-Suite-*
+          compression-level: 0
+          retention-days: 3
+
+  linux-plugins-check:
+    # The parts of linux-plugins together: every file there, checked (one .run installed into a
+    # scratch folder and removed again), and uploaded as the release's Linux plugin downloads.
+    name: Plugin downloads (Linux)
+    needs: [version, linux, linux-plugins]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      VER: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: suite-bundles-linux-x86_64
+          path: suite-tars
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-plugins-part-*
+          path: suite-dist
+          merge-multiple: true
+      - name: Check
+        run: |
+          python3 tools/release/suite-release.py unpack suite-tars/suite-bundles-linux-x86_64.tar.xz suite-in/x86_64
           python3 tools/release/suite-release.py check --family linux --version "$VER" --dir suite-dist --catalogues suite-in/x86_64 --install
       - uses: actions/upload-artifact@v4
         with:
@@ -753,7 +739,11 @@ jobs:
       - if: matrix.os == 'freebsd'
         uses: vmactions/freebsd-vm@v1
         with:
-          release: "14"  # the newest 14.x release (a pinned point release reaches its end of life)
+          # The OLDEST supported point release, not the newest: a binary linked against a newer base system's
+          # libc++ needs its newer symbols (built on 14.5, the archive failed on 15.0 and 15.1 with an undefined
+          # std::__hash_memory). Move it on to the next point release when this one reaches its end of life;
+          # bsd-runcheck runs the archive on the newest 15.x.
+          release: "14.4"
           usesh: true
           mem: 8192
           envs: "GRIDLINE_PACKAGE GRIDLINE_CMAKE_ARGS GRIDLINE_NO_PLUGIN_SCAN"
@@ -778,12 +768,12 @@ jobs:
           prepare: sh tools/ci/install-deps.sh netbsd
           run: sh tools/ci/bsd-build.sh
       - run: ls -l dist && test -s dist/Gridline-*-${{ matrix.os }}-*.tar.gz
-      - name: Suite bundles for the plugin downloads (K-308, packed in the bsd-plugins job)
+      - name: Plugin files for the plugin downloads (K-308, packed in the bsd-plugins job)
         run: |
-          f="$(ls dist/Gridline-*-${{ matrix.os }}-*.tar.gz)"
-          label="$(basename "$f" .tar.gz)"; label="${label#Gridline-"$GRIDLINE_PACKAGE"-}"  # freebsd-x86_64
-          mkdir -p unpacked && tar -C unpacked -xzf "$f"
-          python3 tools/release/suite-release.py stage "unpacked/$(basename "$f" .tar.gz)" suite-in --tar "suite-bundles-$label.tar"
+          f="$(ls dist/Gridline-*-${{ matrix.os }}-*-singles.tar.xz)"   # every plugin its own file (tools/ci/bsd-build.sh)
+          label="$(basename "$f" -singles.tar.xz)"; label="${label#Gridline-"$GRIDLINE_PACKAGE"-}"  # freebsd-x86_64
+          mkdir -p singles && tar -C singles -xJf "$f" && rm -f "$f"
+          python3 tools/release/suite-release.py stage singles suite-in --tar "suite-bundles-$label.tar.xz"
       - uses: actions/upload-artifact@v4
         with:
           name: gridline-${{ matrix.os }}
@@ -791,17 +781,70 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: suite-bundles-bsd-${{ matrix.os }}
-          path: suite-bundles-*.tar
+          path: suite-bundles-*.tar.xz
+          compression-level: 0
           retention-days: 3
+
+  bsd-runcheck:
+    # The FreeBSD archive, built on the oldest supported release, runs on the newest 15.x: the command-line
+    # program renders the test song, the app draws a few hidden frames under Xvfb, and every plugin library
+    # loads with all its symbols bound (RTLD_NOW). Catches a base-system library the archive needs symbols from
+    # that the newer release does not have.
+    name: FreeBSD 15 run check
+    needs: [version, bsd]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: gridline-freebsd
+          path: runcheck
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15"  # the newest 15.x release
+          usesh: true
+          mem: 4096
+          prepare: |
+            n=1
+            until pkg install -y sdl2 libX11 mesa-libs sndio xorg-vfbserver xauth bash python3; do
+              [ "$n" -ge 4 ] && exit 1
+              sleep $((n * 20)); n=$((n + 1))
+            done
+          run: |
+            set -eu
+            freebsd-version
+            cd runcheck && tar -xzf Gridline-*-freebsd-*.tar.gz && dir="$(ls -d Gridline-*-freebsd-*/ | head -n 1)"
+            export GRIDLINE_NO_PLUGIN_SCAN=1 GRIDLINE_CONFIG_HOME="$PWD/cfg" HOME="$PWD/home"
+            mkdir -p "$HOME"
+            "$dir/bin/gridline" render ../tests/fixtures/test_song.gridline.json -o out.wav --sr 44100 --bits 16
+            test -s out.wav
+            Xvfb :99 -screen 0 1280x1024x24 >/dev/null 2>&1 &
+            sleep 3
+            DISPLAY=:99 SDL_AUDIODRIVER=dummy "$dir/bin/gridline-app" --hidden --size 800x600 --screenshot app.ppm --frames 5 --no-ui-sounds
+            test -s app.ppm
+            find "$dir" \( -name '*.clap' -o -path '*.vst3/Contents/*/*.so' \) -type f | while read -r lib; do
+              python3 -c 'import ctypes, os, sys; ctypes.CDLL(sys.argv[1], mode=os.RTLD_NOW)' "$lib"
+              echo "loads: $lib"
+            done
 
   bsd-plugins:
     # K-308: Gridline Suite and Suite Mini for FreeBSD, OpenBSD and NetBSD: a pick-your-plugins .run
-    # per system and one all-plugins zip with a folder per system. The suite bundles come from the
-    # BSD archives; the member catalogues (the same on every system) from the Linux build.
-    name: Plugin downloads (BSD)
+    # per system and the all-plugins zips. The plugin files come from the BSD archives; the member
+    # catalogues (the same on every system) from the Linux build. K-484: built in parts on separate
+    # runners (each Suite .run is ~18 minutes of xz), then put together in bsd-plugins-check.
+    name: Plugin downloads (BSD, ${{ matrix.part }})
     needs: [version, linux, bsd]
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { part: suite-freebsd, only: "--only run:gridline:freebsd-x86_64" }
+          - { part: suite-openbsd, only: "--only run:gridline:openbsd-x86_64" }
+          - { part: suite-netbsd, only: "--only run:gridline:netbsd-x86_64" }
+          - { part: zips-and-mini, only: "--only zips --only run:mini:freebsd-x86_64 --only run:mini:openbsd-x86_64 --only run:mini:netbsd-x86_64" }
     env:
       VER: ${{ needs.version.outputs.version }}
     steps:
@@ -815,17 +858,47 @@ jobs:
         with:
           name: suite-bundles-linux-x86_64
           path: suite-tars
-      - name: Installers and all-plugins zip
+      - name: Installers and all-plugins zips (${{ matrix.part }})
         run: |
-          mkdir -p cat && tar -C cat -xf suite-tars/suite-bundles-linux-x86_64.tar catalogue-gridline.json catalogue-mini.json
+          mkdir -p cat && tar -C cat -xJf suite-tars/suite-bundles-linux-x86_64.tar.xz catalogue-gridline.json catalogue-mini.json
           inputs=()
-          for t in suite-tars/suite-bundles-*bsd-*.tar; do
-            label="$(basename "$t" .tar)"; label="${label#suite-bundles-}"   # freebsd-x86_64
-            mkdir -p "suite-in/$label" && tar -C "suite-in/$label" -xf "$t" && cp cat/catalogue-*.json "suite-in/$label/"
+          for t in suite-tars/suite-bundles-*bsd-*.tar.xz; do
+            label="$(basename "$t" .tar.xz)"; label="${label#suite-bundles-}"   # freebsd-x86_64
+            python3 tools/release/suite-release.py unpack "$t" "suite-in/$label" && cp cat/catalogue-*.json "suite-in/$label/"
             inputs+=(--input "$label=suite-in/$label")
           done
-          test "${#inputs[@]}" -eq 6 || { echo "::error::expected the suite bundles of three BSD systems"; exit 1; }
-          python3 tools/release/suite-release.py build --family bsd --version "$VER" "${inputs[@]}" --out suite-dist --license LICENSE
+          test "${#inputs[@]}" -eq 6 || { echo "::error::expected the plugin files of three BSD systems"; exit 1; }
+          python3 tools/release/suite-release.py build --family bsd --version "$VER" "${inputs[@]}" --out suite-dist --license LICENSE ${{ matrix.only }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bsd-plugins-part-${{ matrix.part }}
+          path: suite-dist/Gridline-Suite-*
+          compression-level: 0
+          retention-days: 3
+
+  bsd-plugins-check:
+    # The parts of bsd-plugins together: every file there and checked, then uploaded as the
+    # release's BSD plugin downloads.
+    name: Plugin downloads (BSD)
+    needs: [version, linux, bsd-plugins]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      VER: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: suite-bundles-linux-x86_64
+          path: suite-tars
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bsd-plugins-part-*
+          path: suite-dist
+          merge-multiple: true
+      - name: Check
+        run: |
+          mkdir -p cat && tar -C cat -xJf suite-tars/suite-bundles-linux-x86_64.tar.xz catalogue-gridline.json catalogue-mini.json
           python3 tools/release/suite-release.py check --family bsd --version "$VER" --dir suite-dist --catalogues cat
       - uses: actions/upload-artifact@v4
         with:
@@ -900,12 +973,15 @@ jobs:
 
   release:
     name: Checksums and release
-    needs: [version, media-tools, macos, windows, windows-plugins, linux, linux-plugins, bsd, bsd-plugins, debian, chromeos]
+    needs: [version, media-tools, macos, windows, windows-plugins, linux, linux-plugins, linux-plugins-check, bsd, bsd-runcheck, bsd-plugins, bsd-plugins-check, debian, chromeos]
     runs-on: ubuntu-latest
     env:
       VER: ${{ needs.version.outputs.version }}
       PRERELEASE: ${{ needs.version.outputs.prerelease }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
       # The release files (gridline-*) and the notes; not the build-only artifacts (suite bundles, media tool folders).
       - uses: actions/download-artifact@v4
         with:
@@ -922,22 +998,21 @@ jobs:
           cp dl/release-notes/notes.md .
           cd files
           for f in *; do case "$f" in *"$VER"*) ;; *) echo "::error::$f has no version in its name"; exit 1 ;; esac; done
-          # Gridline Suite and Suite Mini (K-308): per suite, the macOS .pkg, the Windows setup, five .run
-          # installers and four all-plugins zips.
-          for s in Gridline-Suite Gridline-Suite-Mini; do
-            for f in "$s-$VER-macos-universal.pkg" "$s-$VER-windows-setup.exe" \
-                     "$s-$VER-linux-x86_64-setup.run" "$s-$VER-linux-aarch64-setup.run" \
-                     "$s-$VER-freebsd-x86_64-setup.run" "$s-$VER-openbsd-x86_64-setup.run" "$s-$VER-netbsd-x86_64-setup.run" \
-                     "$s-$VER-macos-all.zip" "$s-$VER-windows-all.zip" "$s-$VER-linux-all.zip" "$s-$VER-bsd-all.zip"; do
-              test -s "$f" || { echo "::error::missing release file $f"; exit 1; }
-            done
-          done
+          # Gridline Suite and Suite Mini (K-308, K-484): per suite, the macOS .pkg, the Windows setup, five
+          # .run installers and the all-plugins archives (every plugin its own file), as the tools name them.
+          python3 -I ../src/tools/release/suite-release.py --print-names "$VER" > ../suite-names.txt
+          while IFS= read -r f; do
+            test -s "$f" || { echo "::error::missing release file $f"; exit 1; }
+          done < ../suite-names.txt
           # GitHub's limits: 2 GiB per release file, 1000 files per release.
           n="$(find . -maxdepth 1 -type f | wc -l)"
           if [ "$n" -gt 900 ]; then echo "::error::$n release files, near GitHub's 1000 per release"; exit 1; fi
           big="$(find . -type f -size +1900M)"
           if [ -n "$big" ]; then echo "::error::near GitHub's 2 GiB limit per release file: $big"; exit 1; fi
           { echo "### Release files ($n)"; echo; echo '```'; ls -l | awk 'NR > 1 { printf "%10.1f MB  %s\n", $5 / 1e6, $9 }'; du -ch . | tail -1; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Gridline-<v>-downloads.json (every file: product, kind, system, size, SHA-256; and every file inside
+          # the all-plugins zips, which the app downloads one plugin at a time) before SHA256SUMS, which covers it.
+          python3 -I ../src/tools/release/downloads.py list . --version "$VER" --out "Gridline-$VER-downloads.json"
           sha256sum Gridline-* > "Gridline-$VER-SHA256SUMS"
           cat "Gridline-$VER-SHA256SUMS"
           sha256sum -c "Gridline-$VER-SHA256SUMS"
@@ -945,15 +1020,10 @@ jobs:
         with:
           name: Gridline-${{ needs.version.outputs.version }}-all
           path: files/*
-      - uses: actions/checkout@v4
-        with:
-          path: src
-      - name: Downloads list and the release page's download sections
+      - name: The release page's download sections
         run: |
-          # Gridline-<v>-downloads.json (every file: product, kind, system, plugin, size, SHA-256) and
-          # the release body: the notes, then Downloads with the app, Gridline Suite, Suite Mini and Extras.
-          python3 -I src/tools/release/downloads.py list files --version "$VER" --sums "files/Gridline-$VER-SHA256SUMS" \
-            --out "files/Gridline-$VER-downloads.json"
+          # The release body: the notes, then Downloads with the app, Gridline Suite, Suite Mini and Extras
+          # (from Gridline-<v>-downloads.json, written before SHA256SUMS above).
           python3 -I src/tools/release/downloads.py body "files/Gridline-$VER-downloads.json" --notes notes.md --out notes-body.md
           mv notes-body.md notes.md
           cat notes.md

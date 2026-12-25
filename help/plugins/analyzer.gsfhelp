@@ -1,0 +1,106 @@
+--- topic
+id: plugin[gl.analyzer]
+kind: window
+title: Analyzer
+summary: Shows the sound as a spectrum, scope, sonogram, level meter or stereo view.
+keywords: [analyzer, spectrum, scope, meter, visual]
+tags: [plugins, effects]
+status: draft
+---
+View picks the display. Display gain, dB range, tilt and smoothing set how the spectrum is drawn. Peak hold draws a slowly falling peak line, and Freeze stops the display.
+
+--- topic
+id: plugin[gl.analyzer]/params/view
+kind: pluginParam
+param: 0
+title: View
+summary: What to show: spectrum, scope, both, sonogram, meter or stereo.
+keywords: [view, display]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.analyzer]/params/displayGain
+kind: pluginParam
+param: 1
+title: Display gain
+summary: Raises or lowers the spectrum on the display.
+keywords: [gain, display]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.analyzer]/params/stereo
+kind: pluginParam
+param: 2
+title: Stereo
+summary: Shows left and right separately.
+keywords: [stereo, display]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.analyzer]/params/peakHold
+kind: pluginParam
+param: 3
+title: Peak hold
+summary: Shows a slowly falling peak line.
+keywords: [peak, hold]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.analyzer]/params/dbRange
+kind: pluginParam
+param: 4
+title: dB range
+summary: How many dB the display shows, down from the top.
+keywords: [range, db]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.analyzer]/params/tilt
+kind: pluginParam
+param: 5
+title: Tilt
+summary: Tilts the spectrum up towards the highs, in dB per octave.
+keywords: [tilt, slope]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.analyzer]/params/smoothing
+kind: pluginParam
+param: 6
+title: Smoothing
+summary: How smoothly the display moves.
+keywords: [smoothing]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.analyzer]/params/freeze
+kind: pluginParam
+param: 7
+title: Freeze
+summary: Stops the display.
+keywords: [freeze, pause]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.

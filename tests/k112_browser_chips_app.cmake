@@ -1,10 +1,8 @@
-# Gridline - K-112c: the Live browser's filter rows, in the real app (hidden, isolated config and
-# HOME, a folder of samples added to the browser):
-#   1. Live, a place that lists files (Folders): chips for the tags the files carry (kick, snare
-#      among them), the most used first;
-#   2. a click on the first chip searches for its tag; a second click clears the search;
-#   3. Studio draws no filter rows on its first look (All tab); K-218: its Sounds tab shows them.
-# Screenshot: <OUT>/chips.ppm.
+# Gridline - K-112c: the browser's filter rows, in the real app (hidden, isolated config and
+# HOME, a folder of samples added to the browser): Studio's All tab draws no tag chips on its first look;
+# K-218: its Sounds tab shows them. K-478 L3 (Q7, user 12-18): the All tab shows the filter row (Type, Key,
+# Tempo, Length, Tone, Fits this song), and a search typed in the field lights its chip.
+# Screenshot: <OUT>/studio.ppm.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P k112_browser_chips_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -28,11 +26,7 @@ function(run tag layout script)
   file(WRITE "${cfg}/gridline/settings.json"
        "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"${layout}\", \"keys.profile\": \"${layout}\", \"ui.menuStyle\": \"${layout}\"}}\n")
   set(ENV{GRIDLINE_CONFIG_HOME} "${cfg}")
-  if("${layout}" STREQUAL "live")  # c080-clips-c: Clips' browser is a drawer, closed on a new start: these checks open it first.
-    file(WRITE "${OUT}/${tag}.txt" "2 layout show live.browser\n${script}")
-  else()
-    file(WRITE "${OUT}/${tag}.txt" "${script}")
-  endif()
+  file(WRITE "${OUT}/${tag}.txt" "${script}")
   execute_process(COMMAND "${APP}" "${OUT}/fixture.gridline.json" --hidden --no-ui-sounds --fixed-dt 16 --size 1440x900
                           --frames 90 --screenshot "${OUT}/${tag}.ppm" --dev-input "${OUT}/${tag}.txt"
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
@@ -59,36 +53,41 @@ function(chips_at var frame)
   set(${var}_tags "${CMAKE_MATCH_3}" PARENT_SCOPE)
 endfunction()
 
-# ---- Live: the chips, then a click on the first one (and again)
-run(live live "6 browser cat folders\n40 browser chips\n42 sdlat brchip\n44 browser chips\n44 sdldown 0\n45 sdlup 0\n50 browser chips\n52 sdlat brchip\n54 sdldown 0\n55 sdlup 0\n60 browser chips\n")
-chips_at(c0 40)
-check("live: chips drawn (${c0_n})" c0_n GREATER 1)
-# (The index holds only this folder and the empty Gridline folders: GRIDLINE_FL_DATA points at an empty one.)
-check("... kick and snare among them (${c0_tags})" c0_tags MATCHES " kick=[0-9]+" AND c0_tags MATCHES " snare=[0-9]+")
-string(REGEX MATCHALL "=[0-9]+" counts "${c0_tags}")
-set(prev 999999999)
-set(sorted 1)
-foreach(c IN LISTS counts)
-  string(SUBSTRING "${c}" 1 -1 v)
-  if(v GREATER prev)
-    set(sorted 0)
+function(filterrow_at var frame)
+  string(REGEX MATCH "browserfilterrow frame ${frame}: chips ([0-9]+) search \"([^\"]*)\" labels \"([^\"]*)\"" m "${out}")
+  if(m STREQUAL "")
+    message(FATAL_ERROR "FAIL: no browserfilterrow line at frame ${frame}\nOutput:\n${out}")
   endif()
-  set(prev ${v})
-endforeach()
-check("... the most used first" sorted EQUAL 1)
-# (the tag first when the button goes down: the files' tags still come in while the index fills, and a
-# recount may reorder the chips until the pointer is on them; from then on they hold still)
-chips_at(cd 44)
-string(REGEX MATCH "^ ([^=]+)=" _ "${cd_tags}")
-set(want "tag:${CMAKE_MATCH_1}")
-chips_at(c1 50)
-check("a click on it searches for the tag (${c1_q})" c1_q STREQUAL want)
-chips_at(c2 60)
-check("a second click clears the search" NOT c2_q)
+  set(${var}_n "${CMAKE_MATCH_1}" PARENT_SCOPE)
+  set(${var}_labels "${CMAKE_MATCH_3}" PARENT_SCOPE)
+  set(${var}_missing "" PARENT_SCOPE)
+  set(${var}_inside "" PARENT_SCOPE)
+  string(REGEX MATCH "browserfilterrow frame ${frame}: [^\n]* missing ([0-9]+) inside ([0-9]+)" m2 "${out}")
+  if(NOT m2 STREQUAL "")
+    set(${var}_missing "${CMAKE_MATCH_1}" PARENT_SCOPE)
+    set(${var}_inside "${CMAKE_MATCH_2}" PARENT_SCOPE)
+  endif()
+endfunction()
 
-# ---- Studio: no filter rows on its first look (All tab); K-218: on the Sounds tab they show
-run(studio studio "6 browser tab 0\n40 browser chips\n42 browser tab 3\n80 browser chips\n")
+# ---- Studio: no tag chips on its first look (All tab); K-218: on the Sounds tab they show.
+# K-478 L3 (Q7, user 12-18): the All tab now shows the filter row. The check before it read:
+#   check("studio: no chips on the All tab (${s0_n})" s0_n EQUAL 0)
+# under the heading "Studio: no filter rows on its first look (All tab)". The tag chips are still none
+# there (the same check below); the filter row is new and checked beside it.
+run(studio studio "6 browser tab 0\n40 browser chips\n41 browser filterrow\n42 browser tab 3\n80 browser chips\n82 browser search key:am\n86 browser filterrow\n")
 chips_at(s0 40)
-check("studio: no chips on the All tab (${s0_n})" s0_n EQUAL 0)
+check("studio: no tag chips on the All tab (${s0_n})" s0_n EQUAL 0)
+filterrow_at(f0 41)
+check("studio: the All tab shows the filter row (${f0_n}: ${f0_labels})" f0_n EQUAL 6)
+string(FIND "${f0_labels}" "Key" f0_key)
+check("studio: the filter row has a Key chip" NOT f0_key EQUAL -1)
+# Coordinator zoom check (12-18): every chip drawn whole inside the panel at 1440x900 (the row wraps rather
+# than cutting Tone / Fits this song at the edge), and no label character the font lacks (the drop
+# arrow drew as "?").
+check("studio: no chip label character missing from the font (${f0_missing})" f0_missing STREQUAL "0")
+check("studio: all six chips inside the panel (${f0_inside})" f0_inside STREQUAL "6")
+filterrow_at(f1 86)
+string(FIND "${f1_labels}" "Key: A min" f1_key)
+check("studio: typing key:am lights the Key chip (${f1_labels})" NOT f1_key EQUAL -1)
 chips_at(s1 80)
 check("studio: chips on the Sounds tab (${s1_n})" s1_n GREATER 1)

@@ -1,0 +1,19 @@
+--- topic
+id: settings/debug/logLevel
+kind: setting
+title: Log detail
+summary: How much the log records: errors, warnings, information or everything.
+keywords: [log, debug]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/debug/logToFile
+kind: setting
+title: Log file
+summary: Also writes the log to gridline.log in the settings folder.
+keywords: [log, file, debug]
+tags: [settings]
+status: draft
+---

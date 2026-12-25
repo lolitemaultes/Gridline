@@ -8,57 +8,6 @@ namespace {
 
 Style studio() { return Style{}; }  // the defaults are Studio's own values
 
-// Live (Clips): a control bar under its own menu row, inset rounded panels on a backdrop with gaps,
-// small rows, open-arc knobs, line-capped faders, twin meters, track headers on the right.
-// K-452 (the user's pick C, 2026-11-29): Studio's controls and colours inside Clips' inset bands: Studio's
-// buttons, fields, padding, corners, label size and menus; the bands (margins, gaps, their rounding) and the
-// row density stay Clips'.
-Style live() {
-  Style s;
-  s.preset = Preset::Live;
-  s.menus = MenuPlace::OwnRow;
-  s.menuRowH = 24;
-  s.controlBarH = 45;
-  s.statusBarH = 28;
-  s.panels = PanelShape::Inset;
-  s.tabs = TabKind::None;
-  s.outerMargin = 8;
-  s.panelGap = 6;
-  s.panelRounding = 6;
-  s.tabRounding = 4;
-  s.listRowH = 19;
-  s.trackRowH = 56;
-  s.inspectorRowH = 20;
-  s.mixerStripW = 76;
-  s.rowSpacing = 4;
-  s.itemSpacingX = 6;
-  s.knob = KnobKind::OpenArc;
-  s.fader = FaderKind::LineCap;
-  s.meter = MeterKind::Twin;
-  s.trackHeaders = HeaderSide::Right;
-  return s;
-}
-
-// Logic (Smooth): one control bar and a centred display under the menu row, the inspector and panes
-// with segmented title tabs.
-// K-452 (the user's pick A, 2026-11-29): Studio's styling all the way: Studio's panels, gaps, corners,
-// outlines, fields, padding, label size, controls and status bar. The arrangement of the panes, the
-// inspector, the row density and the layout's own words stay Smooth's.
-Style logic() {
-  Style s;
-  s.preset = Preset::Logic;
-  s.menus = MenuPlace::OwnRow;
-  s.menuRowH = 24;
-  s.controlBarH = 48;  // K-452: Studio's bar height (its 36 px groups with Studio's 6 px above and below)
-  // (K-452, the user's pick: Studio's status bar along the foot; Smooth had none)
-  s.tabs = TabKind::Segmented;
-  s.listRowH = 20;
-  s.trackRowH = 44;
-  s.inspectorRowH = 22;
-  s.mixerStripW = 96;
-  return s;
-}
-
 // Tracker: a thin menu row, a compact transport row, square frames with hairlines, steppers and
 // bevel buttons, segmented meters, numbers in the monospaced face, the densest rows.
 Style tracker() {
@@ -96,7 +45,7 @@ Style tracker() {
 }  // namespace
 
 const Style& style(Preset p) {
-  static const Style s[kLayoutCount] = {studio(), live(), logic(), tracker()};
+  static const Style s[kLayoutCount] = {studio(), tracker()};
   const int i = static_cast<int>(p);
   return i >= 0 && i < kLayoutCount ? s[i] : s[0];
 }
@@ -106,6 +55,14 @@ float topBarHeight(const Style& s, bool menusInWindow) {
 }
 
 bool isStudio(const Style& s) { return s.preset == Preset::Studio; }
+
+float cornerScale(double setting) {
+  if (setting == 0.0) return 0.0f;
+  if (setting == 2.0) return 2.0f;
+  return 1.0f;
+}
+
+float cornerFactor(const Style& s, double setting) { return s.preset == Preset::Tracker ? 1.0f : cornerScale(setting); }
 
 std::string describe(const Style& s) {
   char b[1024];

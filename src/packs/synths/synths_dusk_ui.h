@@ -3,6 +3,9 @@
 // with zero hardcoded colour literals, zero audio-thread cost, and full undo/MIDI-link/automation
 // bindings on every control.
 #pragma once
+#include "bar_span.h"
+#include "../hdr_band_check.h"
+#include "../../app/A11yTree.h"  // K-475 A8b
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -13,6 +16,9 @@
 #include "../../app/icons/Wordmark.h"
 #include "../../core/PluginBrand.h"
 #include "synths_widgets.h"
+#include "../../app/ThemeFamily.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::synths::duskx {
 
@@ -54,11 +60,10 @@ inline void rule(const Canvas& cv, float x, float y, float w) {
 inline void badge(const Canvas& cv, float x, float y, float w, float h, const char* text, ImU32 col, float fontPt = 9.4f) {
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   const float r = cv.d(3.0f);
-  cv.dl->AddRectFilled(p0, p1, theme::withAlpha(col, cv.c.dark ? 0.16f : 0.13f), r);
-  cv.dl->AddRect(p0, p1, theme::withAlpha(col, cv.c.dark ? 0.48f : 0.55f), r, 0, 1.0f);
+  ui::face::plate(cv.dl, p0, p1, r);  // K-536: read-only, so no lit edge
   const float fsz = cv.font(std::max(9.0f, fontPt));
   ImGui::PushFont(app().fontMonoBold, fsz);
-  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, col, text);
+  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, gl::dusk::plateInk(cv, col), text);
   ImGui::PopFont();
 }
 
@@ -81,7 +86,7 @@ inline bool powerTitleToggle(App& a, const PluginTarget& t, const Canvas& cv, in
   pui::paramMenuItem(a, pid, *desc);
   if (hov) {
     cv.dl->AddRectFilled(ImVec2(p0.x - cv.d(2.0f), p0.y), ImVec2(p1.x, p1.y), theme::withAlpha(accentCol, 0.10f), cv.d(3.0f));
-    a.setHint(desc->name + ": " + (on ? "on" : "off") + "   (click to toggle · right-click for menu)");
+    a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click to toggle · right-click for menu)") : i18n::N_("%s: off   (click to toggle · right-click for menu)"), {i18n::trParam(desc->name)}));
   }
   const float cy = (p0.y + p1.y) * 0.5f;
   dusk::powerIcon(cv.dl, ImVec2(p0.x + cv.d(6.0f), cy), cv.d(4.8f), on, accentCol, cv.c.textFaint, cv.c.dark);
@@ -102,53 +107,42 @@ inline bool segSwitchTone(App& a, const PluginTarget& t, const Canvas& cv, int p
   auto desc = describeParam(s, pid);
   if (!desc || desc->choices.empty()) return false;
   const int n = count > 0 ? std::min(count, static_cast<int>(desc->choices.size())) : static_cast<int>(desc->choices.size());
-  const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
-  const ImU32 tc = toneCol ? toneCol : cv.c.hot;
-  const auto& P = theme::pal();
-  const ImU32 onTop = theme::mix(P.surface800, tc, P.dark ? 0.24f : 0.16f);
-  const ImU32 onBot = theme::mix(P.surface900, tc, P.dark ? 0.15f : 0.10f);
-  const ImU32 onBorder = theme::withAlpha(tc, P.dark ? 0.68f : 0.80f);
+  const int cur = gl::clampSafe(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
   bool changed = false;
   ImGui::PushID(param);
   const float cw = w / static_cast<float>(n);
-  const float r = cv.d(3.0f);
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+  dusk::segTrack(cv, ta, tb);  // K-542: one track; the chosen segment is the soft tint of the tone
   bool anyHov = false;
+  const dusk::SegSplit split = dusk::segSplit(cv, w, n, std::max(9.0f, fontPt), [&](int i) {
+    return i18n::tr(labels ? labels[i] : desc->choices[static_cast<size_t>(i)].c_str());
+  });
   for (int i = 0; i < n; ++i) {
-    const float sx = x + cw * static_cast<float>(i);
-    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < n ? 1.0f : 0.0f), y + h);
+    const float sx = x + (split.own ? split.x[i] : cw * static_cast<float>(i)), sw = split.own ? split.x[i + 1] - split.x[i] : cw;
+    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + sw, y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##dsegt", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) {
+    const bool segHit = ImGui::InvisibleButton("##dsegt", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    pui::nameParamItem(t.pid(param), i);  // K-482 H1
+    if (segHit && i != cur) {
       a.doc.setParam(pid, static_cast<double>(i), false);
       changed = true;
     }
-    const bool hov = ImGui::IsItemHovered(), on = (i == cur);
+    const bool hov = ImGui::IsItemHovered(), on = (i == cur), held = ImGui::IsItemActive();
     anyHov = anyHov || hov;
     if (i == 0) {
       audit::bindControl(pid);
       pui::devItemHere(pid);
     }
     pui::paramMenuItem(a, pid, *desc);  // automation, MIDI link and macro menu on every segment
-    if (on) {
-      dusk::vgradRect(cv.dl, p0, p1, onTop, onBot, r);
-      cv.dl->AddRect(p0, p1, onBorder, r, 0, 1.0f);
-      cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.2f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.5f)), tc, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-      cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
-      cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
-    }
-    const char* lbl = labels ? labels[i] : desc->choices[static_cast<size_t>(i)].c_str();
-    const float fsz = cv.font(std::max(9.0f, fontPt));
-    ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(2.0f) : 0.0f)),
-                      on ? tc : hov ? cv.c.text : cv.c.textDim, lbl);
-    ImGui::PopFont();
-    if (hov) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)] + "   (click or scroll)");
+    // K-545i (K-546 finding): the segment's word in the interface language (it drew English everywhere)
+    const char* lbl = i18n::tr(labels ? labels[i] : desc->choices[static_cast<size_t>(i)].c_str());
+    dusk::segInTrack(cv, ta, tb, n, i, on, hov, held, false, toneCol, lbl, std::max(9.0f, fontPt), "duskx::segSwitchTone", &split);
+    if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click or scroll)"), {i18n::trParam(desc->name), labels ? std::string(lbl) : i18n::tr(desc->choices[static_cast<size_t>(i)].c_str())}));
     ImGui::PopID();
   }
   if (anyHov && ImGui::GetIO().MouseWheel != 0.0f) {
-    const int next = std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
+    const int next = gl::clampSafe(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
     if (next != cur) {
       a.doc.setParam(pid, static_cast<double>(next), false);
       changed = true;
@@ -159,42 +153,43 @@ inline bool segSwitchTone(App& a, const PluginTarget& t, const Canvas& cv, int p
 }
 
 // Colour-toned illuminated toggle pill (with optional glowing LED).
+// K-542 option A: a section's own on/off (it has no name of its own beside it: the section's title names it) is the
+// shared power switch, an s x s square; `name` is what it switches, for the keyboard and a screen reader.
+inline bool sectionPower(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float s, const char* name, ImU32 toneCol) {
+  dusk::OnOffOpts o;
+  o.accent = toneCol, o.name = name;
+  return dusk::onOff(a, t, cv, param, x, y, s, s, "", o);
+}
+
 inline bool toggleTone(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* label,
                        bool withLed, ImU32 toneCol, float fontPt = 9.4f) {
+  if (withLed) {  // K-542 (user 2026-12-17): no LED-dot switch: an [Off | On] pair beside the name, in the section's colour
+    dusk::OnOffOpts o;
+    o.accent = toneCol, o.fontPt = std::max(9.0f, fontPt);
+    return dusk::onOff(a, t, cv, param, x, y, w, h, label, o);
+  }
   const Song& s = a.doc.song();
   const ParamId pid = t.pid(param);
   auto desc = describeParam(s, pid);
   if (!desc) return false;
   const bool on = getParam(s, pid).value_or(0.0) >= 0.5;
   const ImU32 tc = toneCol ? toneCol : cv.c.hot;
-  const auto& P = theme::pal();
-  const ImU32 onTop = theme::mix(P.surface800, tc, P.dark ? 0.24f : 0.16f);
-  const ImU32 onBot = theme::mix(P.surface900, tc, P.dark ? 0.15f : 0.10f);
-  const ImU32 onBorder = theme::withAlpha(tc, P.dark ? 0.68f : 0.80f);
   ImGui::PushID(param);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton("##dtogt", cv.sz(w, h));
-  const bool hov = ImGui::IsItemHovered();
+  const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
   audit::bindControl(pid);
   pui::devItemHere(pid);
   if (clicked) a.doc.setParam(pid, on ? 0.0 : 1.0, false);
   pui::paramMenuItem(a, pid, *desc);
-  const float r = cv.d(3.0f);
-  if (on) {
-    dusk::vgradRect(cv.dl, p0, p1, onTop, onBot, r);
-    cv.dl->AddRect(p0, p1, onBorder, r, 0, 1.0f);
-    cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.2f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.5f)), tc, 1.0f);
-  } else {
-    dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-    cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
-    cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
-  }
+  // K-542: the soft tint of the tone when on, a plain face when off; no lit border, no underline
+  const theme::FaceLook look = ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), on, hov, held, false, toneCol, "duskx::toggleTone");
   const char* lbl = label ? label : desc->name.c_str();
   const float fsz = cv.font(std::max(9.0f, fontPt));
   ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
   if (withLed) {
-    const ImVec2 lc(p0.x + cv.d(8.5f), (p0.y + p1.y) * 0.5f - (on ? cv.d(0.6f) : 0.0f));
+    const ImVec2 lc(p0.x + cv.d(8.5f), (p0.y + p1.y) * 0.5f);
     const float lr = cv.d(2.8f);
     if (on) {
       if (cv.c.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(tc, 0.25f), 14);
@@ -203,16 +198,18 @@ inline bool toggleTone(App& a, const PluginTarget& t, const Canvas& cv, int para
       cv.dl->AddCircleFilled(lc, lr, cv.c.fieldBg, 14);
       cv.dl->AddCircle(lc, lr, cv.c.textFaint, 14, 1.0f);
     }
-    const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y - (on ? cv.d(2.0f) : 0.0f));
+    const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y);
     const float tx0 = p0.x + cv.d(15.0f);
     theme::textEllipsis(cv.dl, ImGui::GetFont(), fsz, ImVec2(tx0, ty), std::max(4.0f, p1.x - cv.d(3.5f) - tx0),
-                        on ? cv.c.textHi : hov ? cv.c.text : cv.c.textDim, lbl);
+                        look.text, lbl);
   } else {
-    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(2.0f) : 0.0f)),
-                      on ? tc : hov ? cv.c.text : cv.c.textDim, lbl);
+    // K-542 (b15 gate): a worded face notes whether its name is whole, as dusk::onOff does; fitted as centreText fits it
+    const std::string shown = theme::fitTextAt(ImGui::GetFont(), fsz, lbl, std::max(4.0f, p1.x - p0.x - 2.0f));
+    togglelog::noteFit("duskx::toggleTone", lbl, shown == lbl);
+    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, look.text, lbl);
   }
   ImGui::PopFont();
-  if (hov) a.setHint(desc->name + ": " + (on ? "on" : "off") + "   (click to switch · right-click for menu)");
+  if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click to switch · right-click for menu)") : i18n::N_("%s: off   (click to switch · right-click for menu)"), {i18n::trParam(desc->name)}));
   ImGui::PopID();
   return clicked;
 }
@@ -220,42 +217,57 @@ inline bool toggleTone(App& a, const PluginTarget& t, const Canvas& cv, int para
 // Compact Dusk Grid choice dropdown with ellipsized text, wheel stepping, and right-click param menu.
 inline bool comboFieldCompact(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h,
                               const char* label = nullptr, ImU32 valCol = 0, float fontPt = 9.6f,
-                              const char* const* shortLabels = nullptr) {
+                              const char* const* shortLabels = nullptr, bool translate = false) {
+  // K-545m: `translate`: the values and the list in the interface language (an editor turns it on when its texts are all translated)
+  const auto shown = [&](const std::string& v) { return translate ? i18n::trParam(v) : v; };
   const Song& s = a.doc.song();
   const ParamId pid = t.pid(param);
   auto desc = describeParam(s, pid);
   if (!desc || desc->choices.empty()) return false;
   const int n = static_cast<int>(desc->choices.size());
-  const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
+  const int cur = gl::clampSafe(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
   bool changed = false;
   ImGui::PushID(param);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
+  audit::nextField();  // K-544: a field (the crowding check takes an even section grid of fields as layout)
   if (ImGui::InvisibleButton("##dcfc", cv.sz(w, h))) ImGui::OpenPopup("##dcfc_pop");
   const bool hov = ImGui::IsItemHovered();
   audit::bindControl(pid);
   pui::devItemHere(pid);
   if (hov && ImGui::GetIO().MouseWheel != 0.0f) {
-    const int next = std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
+    const int next = gl::clampSafe(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
     if (next != cur) {
       a.doc.setParam(pid, static_cast<double>(next), false);
       changed = true;
     }
   }
   pui::paramMenuItem(a, pid, *desc);
-  if (hov) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(cur)] + "   (click or scroll · right-click for menu)");
+  if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click or scroll · right-click for menu)"), {i18n::trParam(desc->name), i18n::trParam(desc->choices[static_cast<size_t>(cur)])}));
   const float r = cv.d(3.5f);
   cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, r);
   cv.dl->AddRect(p0, p1, hov ? cv.c.onBorder : cv.c.fieldBorder, r, 0, 1.0f);
 
-  const char* curStr = shortLabels ? shortLabels[cur] : desc->choices[static_cast<size_t>(cur)].c_str();
+  const std::string curText = shown(shortLabels ? std::string(shortLabels[cur]) : desc->choices[static_cast<size_t>(cur)]);
+  const char* curStr = curText.c_str();
   const float chevX = p1.x - cv.d(8.5f);
   dusk::chevronDown(cv.dl, ImVec2(chevX, (p0.y + p1.y) * 0.5f), cv.d(2.8f), cv.c.textDim);
   const float fsz = cv.font(std::max(9.0f, fontPt));
-  const float rightLim = chevX - cv.d(5.0f);
   ImGui::PushFont(nullptr, fsz);
+  // K-545: the value ends clear of the arrow (it touched it); a value that needs the last px of a narrow field takes them
+  const float need = ui::TextSizeExact(curStr).x + (label && *label ? ui::TextSizeExact(label).x + cv.d(10.5f) : cv.d(6.0f));
+  const float rightLim = chevX - (need <= chevX - cv.d(8.5f) - p0.x ? cv.d(8.5f) : cv.d(5.0f));
   const float ty = theme::textTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y);
   const ImU32 vc = valCol ? valCol : cv.c.text;
+  if (togglelog::armed()) {  // K-545 (tests): the room at the longest choice
+    float widest = 0;
+    for (int i = 0; i < n; ++i)
+      widest = std::max(widest, ui::TextSizeExact(shown(shortLabels ? std::string(shortLabels[i]) : desc->choices[static_cast<size_t>(i)]).c_str()).x);
+    const bool named = label && *label;  // (a list with no name beside it: only its arrow)
+    const float room = rightLim - p0.x - cv.d(6.0f) - (named ? ui::TextSizeExact(label).x : 0.0f) - widest;
+    togglelog::noteField("duskx::comboFieldCompact", named ? label : curStr, named ? room / cv.d(1.0f) : 99.0f,
+                         (chevX - cv.d(2.8f) - rightLim) / cv.d(1.0f));
+  }
   if (label && *label) {
     const float lx = p0.x + cv.d(6.0f);
     const ImVec2 lsz = ui::TextSizeExact(label);
@@ -276,7 +288,7 @@ inline bool comboFieldCompact(App& a, const PluginTarget& t, const Canvas& cv, i
 
   if (ImGui::BeginPopup("##dcfc_pop")) {
     for (int i = 0; i < n; ++i) {
-      if (ImGui::Selectable(desc->choices[static_cast<size_t>(i)].c_str(), i == cur)) {
+      if (ImGui::Selectable(shown(desc->choices[static_cast<size_t>(i)]).c_str(), i == cur)) {
         a.doc.setParam(pid, static_cast<double>(i), false);
         changed = true;
       }
@@ -287,8 +299,7 @@ inline bool comboFieldCompact(App& a, const PluginTarget& t, const Canvas& cv, i
   return changed;
 }
 
-// Recessed Dusk Grid horizontal slider pill: subtle low-alpha fill + crisp 2px accent strictly
-// along the bottom edge, with text centered strictly in the upper band (never cut by the bar!).
+// Recessed Dusk Grid horizontal slider pill: its ground, level and colours are the shared ones (dusk::barField).
 inline bool valueBarCompact(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h,
                             const char* label, ImU32 accentCol, float fontPt = 9.6f,
                             const std::function<std::string(double)>& fmt = {}, ImU32 negCol = 0, bool dimmed = false) {
@@ -302,7 +313,9 @@ inline bool valueBarCompact(App& a, const PluginTarget& t, const Canvas& cv, int
   ImGui::PushID(param);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
+  audit::nextField();  // K-544: a field (the crowding check takes an even section grid of fields as layout)
   ImGui::InvisibleButton("##dvbc", cv.sz(w, h));
+  pui::nameParamItem(t.pid(param));  // K-482 H1
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const bool changed = pui::dragParamTrack(a, pid, *desc, val, p0.x, p1.x - p0.x, true);
   const double disp = changed ? val : shown;
@@ -311,53 +324,31 @@ inline bool valueBarCompact(App& a, const PluginTarget& t, const Canvas& cv, int
   const float r = cv.d(3.5f);
   const ExtColors e = extColors(cv);
   const ImU32 rawCol = (bip && disp < -1e-6 && negCol != 0) ? negCol : (accentCol ? accentCol : cv.c.hot);
-  const ImU32 fillCol = dimmedCol(cv, rawCol, dimmed);
 
-  // Recessed pill background
-  const ImU32 bgCol = hov || act ? theme::mix(e.barWellBg, cv.c.raisedTop, 0.30f) : e.barWellBg;
-  cv.dl->AddRectFilled(p0, p1, bgCol, r);
+  const theme::BarLook look = dusk::barField(cv, p0, p1, r, *desc, norm, rawCol, hov, act, dimmed, e.barWellBg, true, &fmt);
 
-  // Low-alpha interior fill + crisp 2px accent bar strictly pinned to the bottom edge
-  const float barH = std::max(1.5f, cv.d(2.0f));
-  const float bx0 = p0.x + cv.d(1.5f), bx1 = p1.x - cv.d(1.5f), bw = std::max(1.0f, bx1 - bx0);
-  const float by1 = p1.y - cv.d(0.6f);
-  const float by0 = by1 - barH;
-  const float fillAlpha = dimmed ? (cv.c.dark ? 0.06f : 0.05f) : (cv.c.dark ? 0.13f : 0.11f);
-  if (bip) {
-    const float z = bx0 + bw * static_cast<float>(desc->toNormalized(0.0));
-    const float vx = bx0 + bw * norm;
-    if (std::fabs(vx - z) > 0.5f) {
-      cv.dl->AddRectFilled(ImVec2(std::min(z, vx), p0.y + 1.0f), ImVec2(std::max(z, vx), by0 - 0.5f),
-                           theme::withAlpha(fillCol, fillAlpha), cv.d(1.5f));
-    }
-    cv.dl->AddRectFilled(ImVec2(std::min(z, vx), by0), ImVec2(std::max(z, vx) + 1.0f, by1),
-                         theme::withAlpha(fillCol, dimmed ? 0.55f : 0.92f), cv.d(1.0f));
-  } else if (norm > 0.002f) {
-    cv.dl->AddRectFilled(ImVec2(bx0, p0.y + 1.0f), ImVec2(bx0 + bw * norm, by0 - 0.5f),
-                         theme::withAlpha(fillCol, fillAlpha), cv.d(1.5f));
-    cv.dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * norm, by1),
-                         theme::withAlpha(fillCol, dimmed ? 0.55f : 0.92f), cv.d(1.0f));
-  }
-  cv.dl->AddRect(p0, p1, act ? theme::withAlpha(fillCol, 0.78f) : cv.c.fieldBorder, r, 0, 1.0f);
-
-  // Text strictly in upper band [p0.y, by0 - 1px] — never touched by bottom accent bar
-  const float textH = std::max(4.0f, (by0 - cv.d(1.0f)) - p0.y);
+  // K-544 (batch 3 review): the text centred on the whole field, as the dropdowns beside it (one baseline per row)
+  const float textH = p1.y - p0.y;
   const float fsz = cv.font(std::max(9.0f, fontPt));
   const std::string vs = fmt ? fmt(disp) : desc->format(disp);
-  cv.dl->PushClipRect(ImVec2(p0.x + cv.d(2.0f), p0.y), ImVec2(p1.x - cv.d(2.0f), by0), true);
+  cv.dl->PushClipRect(ImVec2(p0.x + cv.d(2.0f), p0.y), ImVec2(p1.x - cv.d(2.0f), p1.y), true);
   if (label && *label) {
     ImGui::PushFont(nullptr, fsz);
     const float ly = theme::textTop(ImGui::GetFont(), fsz, p0.y, textH);
-    cv.dl->AddText(ImVec2(p0.x + cv.d(6.0f), ly), dimmed ? cv.c.textDim : cv.c.textDim, label);
+    const float lw = ui::TextSizeExact(label).x;
+    cv.dl->AddText(ImVec2(p0.x + cv.d(dusk::kBarPad), ly), look.name, label);
     ImGui::PopFont();
     ImGui::PushFont(app().fontMono, fsz);
     const ImVec2 vsz = ui::TextSizeExact(vs.c_str());
-    const float vy = theme::textTop(ImGui::GetFont(), fsz, p0.y, textH);
-    cv.dl->AddText(ImVec2(p1.x - cv.d(6.0f) - vsz.x, vy), act ? cv.c.textHi : fillCol, vs.c_str());
+    // K-544 (sweep batch 3 review): the label is whole when it and the value fit with their margins and a 6 px gap
+    dusk::noteFieldRoom("duskx::valueBarCompact", cv, *desc, fmt, disp, label, lw, p1.x - p0.x - cv.d(2.0f * dusk::kBarPad));
+    togglelog::noteFit("duskx::valueBarCompact", label, lw + vsz.x + cv.d(2.0f * dusk::kBarPad + 6.0f) <= p1.x - p0.x);
+    const float vy = dusk::fieldTop(dusk::fieldBase(cv, std::max(9.0f, fontPt), p0.y, textH));  // on the name's line
+    cv.dl->AddText(ImVec2(p1.x - cv.d(dusk::kBarPad) - vsz.x, vy), look.value, vs.c_str());
     ImGui::PopFont();
   } else {
     ImGui::PushFont(app().fontMono, fsz);
-    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, by0 - cv.d(0.8f)), act ? cv.c.textHi : fillCol, vs.c_str());
+    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, look.value, vs.c_str());
     ImGui::PopFont();
   }
   cv.dl->PopClipRect();
@@ -382,6 +373,7 @@ inline bool knobCompact(App& a, const PluginTarget& t, const Canvas& cv, int par
   const ImVec2 p0(center.x - r, center.y - r);
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##dkc", ImVec2(r * 2.0f, r * 2.0f));
+  pui::nameParamItem(t.pid(param));  // K-482 H1
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   audit::nextKind(align::kKnob);
   const pui::KnobTravel tv = pui::knobTravel(a, pid, *desc);
@@ -469,6 +461,7 @@ inline bool vFader(App& a, const PluginTarget& t, const Canvas& cv, int param, f
   const ImVec2 hp1 = cv.p(cx + hitW * 0.5f, y + trackH);
   ImGui::SetCursorScreenPos(hp0);
   ImGui::InvisibleButton("##dvf", ImVec2(hp1.x - hp0.x, hp1.y - hp0.y));
+  pui::nameParamItem(t.pid(param));  // K-482 H1
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const float trTop = hp0.y + cv.d(thumbH * 0.5f);
   const float trLen = std::max(4.0f, (hp1.y - hp0.y) - cv.d(thumbH));
@@ -558,7 +551,7 @@ inline std::string fmtCt(double v) {
 }
 
 inline std::string fmtPan(double v) {
-  if (std::fabs(v) < 0.01) return "Centred";
+  if (std::fabs(v) < 0.01) return i18n::tr("Centred");
   char b[16];
   std::snprintf(b, sizeof b, "%s %d", v < 0 ? "L" : "R", static_cast<int>(std::lround(std::fabs(v) * 100.0)));
   return b;
@@ -637,7 +630,7 @@ inline void drawFilterBodeCurve(const Canvas& cv, ImVec2 p0, ImVec2 p1, const st
   };
   auto dbY = [&](double db) {
     const float y = y0db - static_cast<float>(std::clamp(db, -28.0, 18.0)) * (dbSpan * 0.56f / 28.0f);
-    return std::clamp(y, p0.y + cv.d(3.0f), plotBot);
+    return gl::clampSafe(y, p0.y + cv.d(3.0f), plotBot);
   };
 
   constexpr double kGridHz[3] = {100.0, 1000.0, 10000.0};
@@ -684,16 +677,17 @@ inline void drawFilterBodeCurve(const Canvas& cv, ImVec2 p0, ImVec2 p1, const st
 // ---- Plugin header standard (title band and page tabs), shared by the synth flagship editors ----
 
 // The family colour of a plugin's wordmark tile (deepened on light faces): the page tabs' selected bar.
-inline ImU32 familyColour(const char* type) {
-  const ImU32 m = icons::wordmark::markColour(type);
-  return m ? theme::lit(m) : theme::pal().hot;
-}
+inline ImU32 familyColour(const char* type) { return theme::familyAccent(std::string(type)); }  // GSF G2: the family role
 
 // Title band, 40 design px tall at (x, y), w wide: the plugin's wordmark 24 px tall at 8, 8, its tagline
 // (12 px, dim) 12 px after the name when there is room for it next to a right slot of `rightSlotW`. Drawn on
 // the editor surface, no fill and no rule. Returns the band's bottom (y + 40).
 inline float titleBand(App& a, const Canvas& cv, const char* type, float x, float y, float w, float rightSlotW = 0) {
   pui::noteBand(type, rightSlotW);
+  // K-543 gate (tests, GL_HEADER_CHECK): a band that keeps the editor's own controls under the plugin header is a
+  // second top row (k543_header_one_row_app counts these lines; shrink-only)
+  if (static const bool chk = std::getenv("GL_HEADER_CHECK") != nullptr; chk && rightSlotW > 0 && pui::hostShowsName())
+    packs::hdrband::report(type, rightSlotW);
   if (pui::hostShowsName()) return y + 40.0f;  // B2: the plugin header names it (the band is cropped, or is the strip)
   const ImVec2 at = cv.p(x + 8.0f, y + 8.0f);
   float nameW = pui::wordmarkAt(cv.dl, type, ImVec2(std::round(at.x), std::round(at.y)), std::round(cv.d(24.0f)));
@@ -720,14 +714,13 @@ inline float titleBand(App& a, const Canvas& cv, const char* type, float x, floa
   return y + 40.0f;
 }
 
-// Page tabs (level 2: 26 px, 12 px padding, 13 px text; `compact` level 3: 22 px, 10 px, 12 px), 8 px apart,
-// from x. The page shown is per-person view state (`idx`, never in the plugin state, never synced or undone).
+// Page tabs (level 2: 26 px, 12 px padding, 13 px text; `compact` level 3: 22 px, 10 px, 12 px), K-542 (design owner
+// 12-17): one track from x, the tabs touching in it, the chosen one the tinted face (no coloured bar). The page shown is per-person view state (`idx`, never in the plugin state, never synced or undone).
 // `dots` (optional, n entries) lights a small status dot on a tab (a page that is in use). Returns true when
 // the page changed. Too many tabs for `w`: padding shrinks to 8 px, then the last ones move into a More menu.
 inline bool pageTabs(App& a, const Canvas& cv, const char* id, const char* const* labels, int n, int& idx, float x, float y, float w,
                      ImU32 family, bool compact = false, const bool* dots = nullptr, const char* const* hints = nullptr) {
-  const auto& P = theme::pal();
-  const float h = compact ? 22.0f : 26.0f, fpt = compact ? 12.0f : 13.0f, gap = 8.0f;
+  const float h = compact ? 22.0f : 26.0f, fpt = compact ? 12.0f : 13.0f, gap = 0.0f;
   float pad = compact ? 10.0f : 12.0f;
   ImGui::PushFont(nullptr, cv.font(fpt));
   std::vector<float> tw(static_cast<size_t>(n));
@@ -743,21 +736,30 @@ inline bool pageTabs(App& a, const Canvas& cv, const char* id, const char* const
   while (shown > 1 && total(shown, pad) + (shown < n ? gap + moreW : 0.0f) > w) --shown;
   bool changed = false;
   ImGui::PushID(id);
+  const float trackW = total(shown, pad) + (shown < n ? moreW : 0.0f);
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + trackW, y + h);
+  dusk::segTrack(cv, ta, tb);
+  // a tab's face inside the track: 2 px in from the track's ends, 1 px either side of a joint
+  auto face = [&](ImVec2 p0, ImVec2 p1, bool on, bool hov, bool held) {
+    const ImVec2 f0(p0.x + (p0.x - ta.x < 0.5f ? cv.d(2.0f) : cv.d(1.0f)), p0.y + cv.d(2.0f));
+    const ImVec2 f1(p1.x - (tb.x - p1.x < 0.5f ? cv.d(2.0f) : cv.d(1.0f)), p1.y - cv.d(2.0f));
+    return ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), on, hov, held, false, family, "duskx::pageTabs");
+  };
   float cx = x;
   for (int i = 0; i < shown; ++i) {
     const float bw = tw[static_cast<size_t>(i)] + pad * 2.0f;
     const ImVec2 p0 = cv.p(cx, y), p1 = cv.p(cx + bw, y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##pt", ImVec2(p1.x - p0.x, p1.y - p0.y)) && idx != i) idx = i, changed = true;
+    const bool ptHit = ImGui::InvisibleButton("##pt", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    gsf::live::item(((std::strstr(id, "pages") ? std::string("pages") : gsf::camel(id)) + "/page[#option:" + std::to_string(i) + "]").c_str());  // K-482 H1; GSF: a second row of tabs is named by its id (##curveKind -> curveKind/page[#option:i])
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Tab, a11y::labelText(i18n::tr(labels[i]))), a11ytree::states(idx == i ? a11y::state::Selected : 0);  // K-475 A8b
+    if (ptHit && idx != i) idx = i, changed = true;
     const bool hov = ImGui::IsItemHovered(), on = idx == i;
-    if (on) {
-      cv.dl->AddRectFilled(p0, p1, P.dark ? P.surface800 : theme::mix(P.surface800, P.paper, 0.6f), cv.d(theme::kRadius));
-      cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(2.0f), p1.y - cv.d(2.0f)), ImVec2(p1.x - cv.d(2.0f), p1.y), family);
-    } else if (hov) {
-      cv.dl->AddRectFilled(p0, p1, theme::mix(P.surface900, P.surface800, 0.5f), cv.d(theme::kRadius));
-    }
-    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(fpt), p0, p1, on || hov ? P.text : P.textDim, i18n::tr(labels[i]));
+    const theme::FaceLook l = face(p0, p1, on, hov, ImGui::IsItemActive());
+    ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(fpt));
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(fpt), p0, p1, l.text, i18n::tr(labels[i]));
+    ImGui::PopFont();
     if (dots && dots[i]) cv.dl->AddCircleFilled(ImVec2(p1.x - cv.d(4.5f), p0.y + cv.d(4.5f)), cv.d(2.2f), cv.c.led, 12);
     if (hov) a.setHint(hints && hints[i] ? std::string(i18n::tr(hints[i])) : std::string(i18n::tr(labels[i])));
     ImGui::PopID();
@@ -768,10 +770,8 @@ inline bool pageTabs(App& a, const Canvas& cv, const char* id, const char* const
     ImGui::SetCursorScreenPos(p0);
     if (ImGui::InvisibleButton("##more", ImVec2(p1.x - p0.x, p1.y - p0.y))) ImGui::OpenPopup("##morepop");
     const bool sel = idx >= shown;
-    if (sel || ImGui::IsItemHovered())
-      cv.dl->AddRectFilled(p0, p1, theme::mix(P.surface900, P.surface800, sel ? 1.0f : 0.5f), cv.d(theme::kRadius));
-    if (sel) cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(2.0f), p1.y - cv.d(2.0f)), ImVec2(p1.x - cv.d(2.0f), p1.y), family);
-    dusk::chevronDown(cv.dl, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), cv.d(3.5f), sel ? P.text : P.textDim);
+    const theme::FaceLook l = face(p0, p1, sel, ImGui::IsItemHovered(), ImGui::IsItemActive());
+    dusk::chevronDown(cv.dl, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), cv.d(3.5f), l.text);
     if (ImGui::IsItemHovered()) a.setHint(i18n::tr("More pages"));
     if (ImGui::BeginPopup("##morepop")) {
       for (int i = shown; i < n; ++i)
@@ -793,41 +793,38 @@ inline bool glyphSwitch(App& a, const PluginTarget& t, const Canvas& cv, int par
   auto desc = describeParam(s, pid);
   if (!desc || desc->choices.empty()) return false;
   const int n = std::min(count, static_cast<int>(desc->choices.size()));
-  const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
-  const auto& P = theme::pal();
+  const int cur = gl::clampSafe(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
   bool changed = false;
   ImGui::PushID(param);
-  const float gapW = 3.0f, cw = (w - gapW * static_cast<float>(n - 1)) / static_cast<float>(n);
+  // K-542/544: one track, the glyph segments joined inside it (hit cells touch), the chosen one the soft tint in the
+  // section's colour; no separate boxes, no lit border
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+  dusk::segTrack(cv, ta, tb);
   for (int i = 0; i < n; ++i) {
-    const float sx = x + (cw + gapW) * static_cast<float>(i);
-    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw, y + h);
+    ImVec2 p0, p1, f0, f1;
+    ui::face::segmentRect(ta, tb, n, i, 0.0f, &p0, &p1);
+    ui::face::segmentRect(ta, tb, n, i, cv.d(2.0f), &f0, &f1, cv.d(2.0f));
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##gsw", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) {
+    const bool gswHit = ImGui::InvisibleButton("##gsw", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+    pui::nameParamItem(pid, i);  // K-482 H1
+    if (gswHit && i != cur) {
       a.doc.setParam(pid, static_cast<double>(i), false);
       changed = true;
     }
-    const bool hov = ImGui::IsItemHovered(), on = i == cur;
+    const bool hov = ImGui::IsItemHovered(), on = i == cur, held = ImGui::IsItemActive();
     if (i == 0) {
       audit::bindControl(pid);
       pui::devItemHere(pid);
     }
     pui::paramMenuItem(a, pid, *desc);
-    const float r = cv.d(3.0f);
-    if (on) {
-      dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, toneCol, P.dark ? 0.24f : 0.16f),
-                      theme::mix(P.surface900, toneCol, P.dark ? 0.15f : 0.10f), r);
-      cv.dl->AddRect(p0, p1, theme::withAlpha(toneCol, P.dark ? 0.68f : 0.80f), r, 0, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-      cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
-    }
-    const float gw = std::min(p1.x - p0.x - cv.d(10.0f), cv.d(24.0f)), gh = p1.y - p0.y - cv.d(10.0f);
-    ui2::glyph(cv.dl, glyphs[i], ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), gw, gh, on ? toneCol : hov ? cv.c.text : cv.c.textDim);
+    const theme::FaceLook l = ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), on, hov, held, false, toneCol, "duskx::glyphSwitch");
+    const float gw = std::min(f1.x - f0.x - cv.d(8.0f), cv.d(24.0f)), gh = f1.y - f0.y - cv.d(8.0f);
+    ui2::glyph(cv.dl, glyphs[i], ImVec2((f0.x + f1.x) * 0.5f, (f0.y + f1.y) * 0.5f), gw, gh, on ? l.text : hov ? cv.c.text : cv.c.textDim);
     if (hov) {
-      a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)] + "   (click or scroll)");
+      a.setHint(keycaps::fill(i18n::N_("%s: %s   (click or scroll)"), {i18n::trParam(desc->name), i18n::tr(desc->choices[static_cast<size_t>(i)].c_str())}));
       if (ImGui::GetIO().MouseWheel != 0.0f) {
-        const int next = std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
+        const int next = gl::clampSafe(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
         if (next != cur) a.doc.setParam(pid, static_cast<double>(next), false), changed = true;
       }
     }
@@ -837,8 +834,25 @@ inline bool glyphSwitch(App& a, const PluginTarget& t, const Canvas& cv, int par
   return changed;
 }
 
-// Live output scope of the instrument (its tap), trigger-aligned, inside a well; a flat line when silent.
-inline void outputScope(App& a, const PluginTarget& t, const Canvas& cv, ImVec2 p0, ImVec2 p1, ImU32 col) {
+// The word "Output" at a scope well's left end, in the interface's language. Returns where the scope begins: 8 px after the
+// word (the curve is inset by 4 of them), so a wave never runs through it.
+inline float outputWord(const Canvas& cv, ImVec2 p0, ImVec2 p1) {
+  ImGui::PushFont(app().fontRegular, std::max(13.0f, cv.d(13.0f)));  // (the font size 13 is 11 px of Inter)
+  const char* word = i18n::tr("Output");
+  const ImVec2 sz = ui::TextSizeExact(word);
+  const ImVec2 at(std::round(p0.x + cv.d(8.0f)), std::round((p0.y + p1.y - sz.y) * 0.5f));
+  cv.dl->AddText(at, theme::readableOn(cv.c.textDim, cv.c.wellBg), word);
+  ImGui::PopFont();
+  const float x = std::ceil(at.x + sz.x + 8.0f - cv.d(4.0f));
+  if (dusk::lg::tracing())  // (dev: the word's box and the curve's first pixel column)
+    std::fprintf(stderr, "outputword %.0f %.0f %.0f %.0f wave %.0f\n", at.x, at.y, at.x + sz.x, at.y + sz.y, x + cv.d(4.0f));
+  return x;
+}
+
+// Live output scope of the instrument (its tap), trigger-aligned, inside a well; a flat line when silent. `word`: the well
+// says "Output" itself (one without a heading above it).
+inline void outputScope(App& a, const PluginTarget& t, const Canvas& cv, ImVec2 p0, ImVec2 p1, ImU32 col, bool word = false) {
+  if (word) p0.x = outputWord(cv, p0, p1);
   const float midY = std::round((p0.y + p1.y) * 0.5f) + 0.5f;
   dusk::dashedLine(cv.dl, ImVec2(p0.x + cv.d(4.0f), midY), ImVec2(p1.x - cv.d(4.0f), midY), cv.c.gridLine, cv.d(2.0f), cv.d(3.0f));
   const ScopeTap* tap = t.tap(a);
@@ -859,7 +873,9 @@ inline void outputScope(App& a, const PluginTarget& t, const Canvas& cv, ImVec2 
     const float v = buf[std::min(2047, start + k * 900 / 160)];
     pts[k] = ImVec2(p0.x + cv.d(4.0f) + (p1.x - p0.x - cv.d(8.0f)) * static_cast<float>(k) / 159.0f, midY - v * g);
   }
+  cv.dl->PushClipRect(p0, p1, true);  // (a sharp peak's glow stays inside the well)
   dusk::glowPoly(cv.dl, pts, 160, col, cv.d(1.4f), cv.c.dark);
+  cv.dl->PopClipRect();
 }
 
 // The ADSR the synth engines run (dsp::Adsr: linear attack, exponential decay and release with a time
@@ -896,6 +912,7 @@ inline void adsrRealCurve(const Canvas& cv, ImVec2 p0, ImVec2 p1, double att, do
 }
 
 // Small caption (mono, 9 pt) at a design position; `right` puts its right edge at x.
+
 inline void tag(const Canvas& cv, float x, float y, const char* text, ImU32 col, bool right = false, bool bold = false) {
   ImGui::PushFont(bold ? app().fontMonoBold : app().fontMono, cv.font(9.0f));
   ImVec2 p = cv.p(x, y);
@@ -927,26 +944,16 @@ inline void auditionKeys(App& a, const PluginTarget& t, const Canvas& cv, float 
 // `on`. Returns true on a click.
 inline bool actionButton(App& a, const Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, bool on,
                          ImU32 toneCol, const char* hint = nullptr, float fontPt = 9.6f) {
-  const auto& P = theme::pal();
   const ImU32 tc = toneCol ? toneCol : cv.c.hot;
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, cv.sz(w, h));
-  const bool hov = ImGui::IsItemHovered();
-  const float r = cv.d(3.0f);
-  if (on) {
-    dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, tc, P.dark ? 0.24f : 0.16f), theme::mix(P.surface900, tc, P.dark ? 0.15f : 0.10f), r);
-    cv.dl->AddRect(p0, p1, theme::withAlpha(tc, P.dark ? 0.68f : 0.80f), r, 0, 1.0f);
-    cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.2f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.5f)), tc, 1.0f);
-  } else {
-    dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-    cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
-    cv.dl->AddRect(p0, p1, hov ? theme::withAlpha(tc, 0.7f) : cv.c.raisedBorder, r, 0, 1.0f);
-  }
+  const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+  // K-542 (batch 3 review): the shared toggle face: the soft tint of the tone when on; no lit border, no underline
+  const theme::FaceLook look = ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), on, hov, held, false, tc, "duskx::actionButton");
   const float fsz = cv.font(std::max(9.0f, fontPt));
   ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(2.0f) : 0.0f)), on ? tc : hov ? cv.c.text : cv.c.textDim,
-                    i18n::tr(label));
+  theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, p1, look.text, i18n::tr(label));
   ImGui::PopFont();
   if (hov && hint) a.setHint(i18n::tr(hint));
   return clicked;
@@ -961,46 +968,38 @@ inline bool valueSeg(App& a, const PluginTarget& t, const Canvas& cv, int param,
   const ParamId pid = t.pid(param);
   auto desc = describeParam(s, pid);
   if (!desc) return false;
-  const auto& P = theme::pal();
   const ImU32 tc = toneCol ? toneCol : cv.c.hot;
   bool changed = false, anyHov = false;
   ImGui::PushID(param);
-  const float cw = w / static_cast<float>(n), r = cv.d(3.0f);
+  // K-542 (batch 3 review): one track; the hit cells are whole, touching slices, the chosen one tinted (no lit box)
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+  dusk::segTrack(cv, ta, tb);
   for (int i = 0; i < n; ++i) {
-    const float sx = x + cw * static_cast<float>(i);
-    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < n ? 1.0f : 0.0f), y + h);
+    ImVec2 p0, p1;
+    ui::face::segmentRect(ta, tb, n, i, 0.0f, &p0, &p1);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
     if (ImGui::InvisibleButton("##vseg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) {
       a.doc.setParam(pid, static_cast<double>(values[i]), false);
       changed = true;
     }
-    const bool hov = ImGui::IsItemHovered(), on = i == cur;
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive(), on = i == cur;
+    if (a11ytree::collecting()) {  // K-475 A8g
+      a11ytree::node(a11y::Role::Radio, a11y::labelText(labels[i]));
+      a11ytree::states(on ? a11y::state::Selected : 0);
+    }
     anyHov = anyHov || hov;
     if (i == 0) {
       audit::bindControl(pid);
       pui::devItemHere(pid);
     }
     pui::paramMenuItem(a, pid, *desc);
-    if (on) {
-      dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, tc, P.dark ? 0.24f : 0.16f), theme::mix(P.surface900, tc, P.dark ? 0.15f : 0.10f), r);
-      cv.dl->AddRect(p0, p1, theme::withAlpha(tc, P.dark ? 0.68f : 0.80f), r, 0, 1.0f);
-      cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(3.5f), p1.y - cv.d(2.2f)), ImVec2(p1.x - cv.d(3.5f), p1.y - cv.d(0.5f)), tc, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-      cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
-      cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
-    }
-    const float fsz = cv.font(std::max(9.0f, fontPt));
-    ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-    theme::centreText(cv.dl, ImGui::GetFont(), fsz, p0, ImVec2(p1.x, p1.y - (on ? cv.d(2.0f) : 0.0f)), on ? tc : hov ? cv.c.text : cv.c.textDim,
-                      labels[i]);
-    ImGui::PopFont();
-    if (hov) a.setHint(desc->name + ": " + labels[i] + "   (click or scroll)");
+    dusk::segInTrack(cv, ta, tb, n, i, on, hov, held, false, tc, labels[i], std::max(9.0f, fontPt), "duskx::valueSeg");
+    if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click or scroll)"), {i18n::trParam(desc->name), labels[i]}));
     ImGui::PopID();
   }
   if (anyHov && ImGui::GetIO().MouseWheel != 0.0f) {
-    const int next = std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
+    const int next = gl::clampSafe(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, n - 1);
     if (next != cur) a.doc.setParam(pid, static_cast<double>(values[next]), false), changed = true;
   }
   ImGui::PopID();

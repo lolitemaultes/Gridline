@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include "NoteTools.h"
+#include "ClampSafe.h"
 
 namespace gl::melody {
 
@@ -86,7 +87,7 @@ std::vector<Note> generate(const Context& cx, const Settings& in) {
   std::vector<Note> out;
   Settings s = in;
   s.low = std::clamp(s.low, 0, 126);
-  s.high = std::clamp(s.high, s.low + 1, 127);
+  s.high = gl::clampSafe(s.high, s.low + 1, 127);
   if (s.high - s.low < 5) s.high = std::min(127, s.low + 5);
   s.density = std::clamp(s.density, 0.0, 1.0);
   s.chordTones = std::clamp(s.chordTones, 0.0, 1.0);
@@ -107,7 +108,7 @@ std::vector<Note> generate(const Context& cx, const Settings& in) {
   tonic.root = pc(cx.keyRoot);
   {
     const auto& sc = tools::scales();
-    const auto& st = sc[static_cast<size_t>(std::clamp(keyScale, 1, static_cast<int>(sc.size()) - 1))].steps;
+    const auto& st = sc[static_cast<size_t>(gl::clampSafe(keyScale, 1, static_cast<int>(sc.size()) - 1))].steps;
     const int third = st.size() >= 3 ? st[2] : 4, fifth = st.size() >= 5 ? st[4] : 7;
     tonic.tones[static_cast<size_t>(tonic.root)] = true;
     tonic.tones[static_cast<size_t>(pc(tonic.root + third))] = true;
@@ -248,7 +249,7 @@ std::vector<Note> generate(const Context& cx, const Settings& in) {
           for (int p = s.low; p <= s.high; ++p)
             if (ch.tones[static_cast<size_t>(pc(p))] && std::abs(p - (prev >= 0 ? prev : static_cast<int>(tgt))) < bd)
               bd = std::abs(p - (prev >= 0 ? prev : static_cast<int>(tgt))), best = p;
-          chosen = best >= 0 ? best : std::clamp(static_cast<int>(std::lround(tgt)), s.low, s.high);
+          chosen = best >= 0 ? best : gl::clampSafe(static_cast<int>(std::lround(tgt)), s.low, s.high);
         } else {
           std::stable_sort(cands.begin(), cands.end(), [](const C& a, const C& b) { return a.sc > b.sc; });
           const double r = rng.uni();

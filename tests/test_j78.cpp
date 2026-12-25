@@ -523,6 +523,24 @@ void testToastText() {
 
 }  // namespace
 
+// K-534: the card's lead sentence (its own line, semibold) and the rest of the text.
+static void testToastLead() {
+  std::string lead, rest;
+  gl::toast::splitLead("Clips and Smooth are being rebuilt. Your projects are untouched. More.", lead, rest);
+  expect(lead == "Clips and Smooth are being rebuilt." && rest == "Your projects are untouched. More.", "lead: the first sentence and the rest");
+  gl::toast::splitLead("One line without a stop", lead, rest);
+  expect(lead.empty() && rest == "One line without a stop", "lead: none without a sentence end");
+  gl::toast::splitLead("Only one sentence.", lead, rest);
+  expect(lead.empty() && rest == "Only one sentence.", "lead: none when nothing follows");
+  gl::toast::splitLead("Saved to v1.2.3 now", lead, rest);
+  expect(lead.empty() && rest == "Saved to v1.2.3 now", "lead: a dot inside a word is no sentence end");
+  gl::toast::splitLead("\xE6\x96\x87\xE3\x80\x82\xE6\xAC\xA1", lead, rest);
+  expect(lead == "\xE6\x96\x87\xE3\x80\x82" && rest == "\xE6\xAC\xA1", "lead: a full-width stop");
+  std::string same = "First. Second.";
+  gl::toast::splitLead(same, lead, same);
+  expect(lead == "First." && same == "Second.", "lead: the rest may be the text itself");
+}
+
 int main() {
   scratch = (fs::temp_directory_path() / "gl_j78").string();
   fs::remove_all(scratch);
@@ -535,5 +553,6 @@ int main() {
   testZipRoundTrip();
   testFlpFileWriting();
   testToastText();
+  testToastLead();
   return finish();
 }

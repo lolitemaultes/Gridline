@@ -1,6 +1,8 @@
 #include "Song.h"
+#include "SongLookup.h"
 #include "NoteBend.h"
 #include "PluginParams.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -10,11 +12,66 @@
 namespace gl {
 
 namespace {
+thread_local SongLookupStats tLookups;
+
 template <typename V>
 int indexOf(const V& v, ObjectId id) {
+  ++tLookups.lookups;
   for (size_t i = 0; i < v.size(); ++i)
-    if (v[i].id == id) return static_cast<int>(i);
+    if (v[i].id == id) {
+      tLookups.visits += i + 1;
+      return static_cast<int>(i);
+    }
+  tLookups.visits += v.size();
+  ++tLookups.misses;
+  if (id == kNoId) ++tLookups.noIdMisses;
   return -1;
+}
+
+// K-471 P4: the table of `v` (see IdIndex).
+template <typename V>
+void buildIndex(IdIndex& x, const V& v) {
+  size_t cap = 16;
+  while (cap < v.size() * 2) cap <<= 1;
+  x.keys.assign(cap, 0);
+  x.vals.assign(cap, -1);
+  const size_t mask = cap - 1;
+  for (size_t i = 0; i < v.size(); ++i) {
+    size_t h = (static_cast<size_t>(v[i].id) * 2654435761u) & mask;
+    while (x.vals[h] >= 0 && x.keys[h] != v[i].id) h = (h + 1) & mask;
+    if (x.vals[h] < 0) {  // the first entry of an id keeps it (as a list search finds it)
+      x.keys[h] = v[i].id;
+      x.vals[h] = static_cast<int32_t>(i);
+    }
+  }
+  x.data = v.data();
+  x.size = v.size();
+  ++tLookups.rebuilds;
+  tLookups.visits += v.size();
+}
+
+int findInIndex(const IdIndex& x, ObjectId id) {
+  if (x.vals.empty()) return -1;
+  const size_t mask = x.vals.size() - 1;
+  for (size_t h = (static_cast<size_t>(id) * 2654435761u) & mask;; h = (h + 1) & mask) {
+    if (x.vals[h] < 0) return -1;
+    if (x.keys[h] == id) return x.vals[h];
+  }
+}
+
+// The interface thread's look-up: the index, checked against the list; anything else as before.
+template <typename V>
+int indexOf(const V& v, ObjectId id, IdIndex& x) {
+  if (!onInterfaceThread()) return indexOf(v, id);
+  if (x.data != static_cast<const void*>(v.data()) || x.size != v.size()) buildIndex(x, v);
+  ++tLookups.lookups;
+  ++tLookups.visits;
+  const int i = findInIndex(x, id);
+  if (i >= 0 && static_cast<size_t>(i) < v.size() && v[static_cast<size_t>(i)].id == id) return i;
+  --tLookups.lookups;  // counted again by the list search
+  const int j = indexOf(v, id);
+  if (j >= 0) buildIndex(x, v);  // the list changed under the index: rebuild it
+  return j;
 }
 
 // Visits every tick value of the song (positions and lengths).
@@ -100,49 +157,52 @@ int Song::lfoIndex(ObjectId id) const {
 }
 
 Channel* Song::channel(ObjectId id) {
-  int i = indexOf(channels, id);
+  int i = indexOf(channels, id, idIndex_[0]);
   return i < 0 ? nullptr : &channels[static_cast<size_t>(i)];
 }
 const Channel* Song::channel(ObjectId id) const {
-  int i = indexOf(channels, id);
+  int i = indexOf(channels, id, idIndex_[0]);
   return i < 0 ? nullptr : &channels[static_cast<size_t>(i)];
 }
 Pattern* Song::pattern(ObjectId id) {
-  int i = indexOf(patterns, id);
+  int i = indexOf(patterns, id, idIndex_[1]);
   return i < 0 ? nullptr : &patterns[static_cast<size_t>(i)];
 }
 const Pattern* Song::pattern(ObjectId id) const {
-  int i = indexOf(patterns, id);
+  int i = indexOf(patterns, id, idIndex_[1]);
   return i < 0 ? nullptr : &patterns[static_cast<size_t>(i)];
 }
 Clip* Song::clip(ObjectId id) {
-  int i = indexOf(playlist, id);
+  int i = indexOf(playlist, id, idIndex_[2]);
   return i < 0 ? nullptr : &playlist[static_cast<size_t>(i)];
 }
 const Clip* Song::clip(ObjectId id) const {
-  int i = indexOf(playlist, id);
+  int i = indexOf(playlist, id, idIndex_[2]);
   return i < 0 ? nullptr : &playlist[static_cast<size_t>(i)];
 }
 MixerTrack* Song::mixerTrack(ObjectId id) {
-  int i = indexOf(mixer, id);
+  int i = indexOf(mixer, id, idIndex_[3]);
   return i < 0 ? nullptr : &mixer[static_cast<size_t>(i)];
 }
 const MixerTrack* Song::mixerTrack(ObjectId id) const {
-  int i = indexOf(mixer, id);
+  int i = indexOf(mixer, id, idIndex_[3]);
   return i < 0 ? nullptr : &mixer[static_cast<size_t>(i)];
 }
 AutomationClip* Song::automation(ObjectId id) {
-  int i = indexOf(automations, id);
+  int i = indexOf(automations, id, idIndex_[4]);
   return i < 0 ? nullptr : &automations[static_cast<size_t>(i)];
 }
 const AutomationClip* Song::automation(ObjectId id) const {
-  int i = indexOf(automations, id);
+  int i = indexOf(automations, id, idIndex_[4]);
   return i < 0 ? nullptr : &automations[static_cast<size_t>(i)];
 }
-int Song::channelIndex(ObjectId id) const { return indexOf(channels, id); }
-int Song::patternIndex(ObjectId id) const { return indexOf(patterns, id); }
-int Song::clipIndex(ObjectId id) const { return indexOf(playlist, id); }
-int Song::mixerIndex(ObjectId id) const { return indexOf(mixer, id); }
+SongLookupStats songLookupStats() { return tLookups; }
+void resetSongLookupStats() { tLookups = SongLookupStats{}; }
+
+int Song::channelIndex(ObjectId id) const { return indexOf(channels, id, idIndex_[0]); }
+int Song::patternIndex(ObjectId id) const { return indexOf(patterns, id, idIndex_[1]); }
+int Song::clipIndex(ObjectId id) const { return indexOf(playlist, id, idIndex_[2]); }
+int Song::mixerIndex(ObjectId id) const { return indexOf(mixer, id, idIndex_[3]); }
 
 std::vector<int> flRouteOutputs(const Song& song, int mixerIndex) {
   std::vector<int> r;
@@ -303,6 +363,20 @@ std::vector<const ModLink*> lfoLinksOn(const Song& song, ObjectId owner, uint32_
   return out;
 }
 
+bool keyModLinks(std::vector<ModLink>& links, Song& song) {
+  bool changed = false;
+  for (size_t i = 0; i < links.size(); ++i) {
+    bool dup = links[i].id == kNoId;
+    for (size_t k = 0; k < i && !dup; ++k) dup = links[k].id == links[i].id;
+    if (!dup) continue;
+    links[i].id = song.allocateId();
+    changed = true;
+  }
+  return changed;
+}
+
+bool keyModLinks(Song& song) { return keyModLinks(song.modLinks, song); }
+
 const ModLink* findLfoLink(const Song& song, ObjectId lfo, ObjectId owner, uint32_t index) {
   for (const auto& l : song.modLinks)
     if (l.owner == owner && l.index == index && l.isLfo() && l.sourceOwner == lfo) return &l;
@@ -400,7 +474,7 @@ void normalizeCurveShape(CurveShape& s) {
   s.bend = s.bend == s.bend ? std::clamp(s.bend, -1.0f, 1.0f) : kCurveDefaultBend;
   if (s.points.empty()) return;
   for (auto& p : s.points) {
-    auto fix = [](float v, float lo, float hi, float def) { return v == v ? std::clamp(v, lo, hi) : def; };
+    auto fix = [](float v, float lo, float hi, float def) { return v == v ? gl::clampSafe(v, lo, hi) : def; };
     p.x = fix(p.x, 0.0f, 1.0f, 0.0f);
     p.y = fix(p.y, 0.0f, 1.0f, 0.0f);
     p.curve = fix(p.curve, -1.0f, 1.0f, 0.0f);

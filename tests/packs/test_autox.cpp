@@ -38,6 +38,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "../AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 using namespace gl;
 namespace ax = gl::packs::autox;
@@ -181,7 +182,8 @@ void testCatalogue() {
   expect(info->params.size() == static_cast<size_t>(ax::AxCount), "catalogue: every parameter described");
   expect(info->midiInput, "catalogue: reads MIDI notes (targets)");
   expect(info->editorWidth == 1000, "catalogue: editor width");
-  expect(info->presets.size() == 10, "catalogue: ten factory presets (K-400b: the user asked for ten)");
+  // K-400b asked for ten presets; the user-approved K-481 plan took the bank to 16 (batch 17; the K-400b ten come first, unchanged).
+  expect(info->presets.size() == 16, "catalogue: 16 factory presets (K-481 batch 17; the K-400b ten come first)");
   const PluginState d = defaultPluginState(ax::kType);
   expect(d.params[ax::AxScale] == 0 && info->params[ax::AxScale].choices[0] == "Chromatic", "defaults: scale is Chromatic");
   expect(d.params[ax::AxEngine] == ax::EnLive, "defaults: Live engine");
@@ -932,6 +934,18 @@ void testHarmony() {
   const Buf midi = run(st(0, ax::HiNone, ax::HmMidi), in, 256, &ports);
   expect(toneDb(midi.L, 0.9, midiHz(60)) > toneDb(off.L, 0.9, midiHz(60)) + 15 && toneDb(midi.L, 0.9, midiHz(67)) > toneDb(off.L, 0.9, midiHz(67)) + 15,
          "harmony: MIDI chord voices go to the held notes");
+  {  // K-535: MIDI port picks the port the chord is read from (it read every port)
+    auto onPort = [&](int port) {
+      PluginState s = st(0, ax::HiNone, ax::HmMidi);
+      s.params[static_cast<size_t>(ax::AxMidiPort)] = static_cast<float>(port);
+      return run(s, in, 256, &ports);
+    };
+    const Buf other = onPort(1), same = onPort(0);
+    std::printf("# harmony, chord on port 0: C4 with MIDI port 1 %.1f dB, port 0 %.1f dB (off %.1f)\n", toneDb(other.L, 0.9, midiHz(60)),
+                toneDb(same.L, 0.9, midiHz(60)), toneDb(off.L, 0.9, midiHz(60)));
+    expect(toneDb(other.L, 0.9, midiHz(60)) < toneDb(off.L, 0.9, midiHz(60)) + 3, "harmony: a chord held on another port is not voiced");
+    expect(toneDb(same.L, 0.9, midiHz(60)) > toneDb(off.L, 0.9, midiHz(60)) + 15, "harmony: a chord held on the chosen port is voiced");
+  }
   // Double: the same pitch, a wider image.
   const Buf dbl = run(state({{ax::AxEngine, ax::EnStudio}, {ax::AxSpeed, 1}, {ax::AxHarmMode, ax::HmDouble}, {ax::AxHarm2, ax::HiThirdUp},
                              {ax::AxHarmSpread, 1}, {ax::AxHarmLevel, 0}}),

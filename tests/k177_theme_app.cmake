@@ -75,7 +75,7 @@ endfunction()
 set(darkMode "\"theme.mode\": \"dark\", \"ui.darkTheme\": true")
 run(dark "${darkMode}" "")
 run(black "${darkMode}, \"theme.brightness\": -1, \"theme.whiteText\": true" "")
-run(live "${darkMode}" "20 theme brightness -1\n30 theme whitetext on\n")
+run(switched "${darkMode}" "20 theme brightness -1\n30 theme whitetext on\n")
 run(light "\"theme.mode\": \"light\", \"ui.darkTheme\": false" "")
 
 # 1. default dark
@@ -110,7 +110,7 @@ check("black: waveforms come from the theme, lighter with white text (${wave} vs
 check("black: the desktop title bar is dark with a black caption (${cap})" fdark EQUAL 1 AND cap STREQUAL "#000000")
 
 # 3. live switch = fresh start (frame.count differs: windows updated twice)
-string(REGEX REPLACE " frame\\.count=[0-9]+" "" a "${dump_live}")
+string(REGEX REPLACE " frame\\.count=[0-9]+" "" a "${dump_switched}")
 string(REGEX REPLACE " frame\\.count=[0-9]+" "" b "${dump_black}")
 check("live switch gives the colours of a fresh pitch-black white-text start" a STREQUAL b)
 

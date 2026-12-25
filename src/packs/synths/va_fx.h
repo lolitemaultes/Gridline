@@ -13,6 +13,7 @@
 #include <vector>
 #include "../../engine/Dsp.h"
 #include "synths_common.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths::va {
 
@@ -47,8 +48,8 @@ class StereoDelay {
     depth_ = std::clamp(depth, 0.0, 1.0);
     wet_ = wet;
     for (int c = 0; c < 2; ++c) {
-      lo_[c].setFreq(sr, std::clamp(loCut, 10.0, sr * 0.45));
-      hi_[c].setFreq(sr, std::clamp(hiCut, 50.0, sr * 0.45));
+      lo_[c].setFreq(sr, gl::clampSafe(loCut, 10.0, sr * 0.45));
+      hi_[c].setFreq(sr, gl::clampSafe(hiCut, 50.0, sr * 0.45));
     }
   }
   bool on() const { return on_; }
@@ -122,6 +123,20 @@ class Chorus {
     }
   }
 
+  // K-481: `n` frames of silence went by without process() (the instrument rested): the sweep and the write
+  // position move on exactly as process() would have moved them on silence.
+  void rest(int n) {
+    if (!on_) return;
+    const double inc = rate_ / sr_;
+    for (int i = 0; i < n; ++i) {
+      buf_[0][static_cast<size_t>(w_)] = 0.f;
+      buf_[1][static_cast<size_t>(w_)] = 0.f;
+      w_ = (w_ + 1) & (kLen - 1);
+      ph_ += inc;
+      if (ph_ >= 1) ph_ -= 1;
+    }
+  }
+
  private:
   static constexpr int kLen = 8192;
   std::vector<float> buf_[2];
@@ -151,7 +166,7 @@ class Phaser {
       if (ph_ >= 1) ph_ -= 1;
       for (int c = 0; c < 2; ++c) {
         const double lfo = std::sin(dsp::kTwoPi * (ph_ + 0.25 * c));
-        const double hz = std::clamp(centre_ * std::pow(2.0, 2.5 * depth_ * lfo), 40.0, sr_ * 0.45);
+        const double hz = gl::clampSafe(centre_ * std::pow(2.0, 2.5 * depth_ * lfo), 40.0, sr_ * 0.45);
         double y = io[c][i] + last_[c] * fb_;
         for (auto& s : st_[c]) {
           s.setFreq(sr_, hz);
@@ -193,7 +208,7 @@ class Reverb {
     for (int c = 0; c < 2; ++c) {
       for (int i = 0; i < 8; ++i) comb_[c][i].len = std::max(1, static_cast<int>((kComb[i] + (c ? 31 : 0)) * scale));
       for (int i = 0; i < 4; ++i) ap_[c][i].len = std::max(1, static_cast<int>((kAp[i] + (c ? 31 : 0)) * scale));
-      hc_[c].setFreq(sr, std::clamp(hiCut, 200.0, sr * 0.45));
+      hc_[c].setFreq(sr, gl::clampSafe(hiCut, 200.0, sr * 0.45));
     }
     fb_ = 0.68 + 0.3 * std::clamp(decay, 0.0, 1.0);
     damp_ = 0.05 + 0.6 * std::clamp(damp, 0.0, 1.0);

@@ -4,15 +4,19 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>
 #include "../../third_party/imgui/imgui.h"
+#include "../../third_party/imgui/imgui_internal.h"
 #include "../core/HistoryTimeline.h"
 #include "../core/I18n.h"
 #include "App.h"
+#include "RecordSpillUi.h"
 #include "Theme.h"
 #include "UndoUi.h"
+#include "VersionsUi.h"
 #include "Widgets.h"
 
 namespace gl::historyui {
@@ -20,6 +24,12 @@ namespace gl::historyui {
 namespace {
 
 using theme::pal;
+
+// K-545b: a domain's name as shown (history::domainName is the English name, in core/HistoryTimeline.cpp, which the
+// extractor does not read): "Notes" with its sense.
+const char* domainText(history::Domain d) {
+  return i18n::tr(d == history::Domain::Notes ? C_("musical notes", "Notes") : history::domainName(d));
+}
 
 // Checkpoint markers: the theme's solo colour (a warm gold in both themes).
 ImU32 goldColor() { return pal().solo; }
@@ -84,14 +94,64 @@ struct CheckpointCache {
   }
 };
 
+// K-538: the session rows' tops (wrapped labels), measured again when the rows, the width or the font change.
+struct RowsLayout {
+  uint64_t builds = ~uint64_t{0};
+  history::Domain filter = history::Domain::All;
+  float width = -1.0f, font = -1.0f;
+  std::vector<float> top;  // top[i]: row i's top; top.back(): the rows' height
+};
+
 struct UiState {
   history::Domain filter = history::Domain::All;
+  RowsLayout rowsLayout;
+  bool versions = false;  // K-472 V4: the Versions chip (the project's versions only)
   bool savingOpen = false;
   char nameBuf[128] = "";
   bool focusName = false;
   bool wasShown = false;
   CheckpointCache cache;
 };
+
+// K-471 P3: the session timeline, worked out again only when the undo history changes (its size,
+// position, first and last state, or another project), not on every frame the window is open.
+struct TimelineCache {
+  uint64_t epoch = ~uint64_t{0}, first = 0, last = 0;
+  size_t size = ~size_t{0}, pos = 0;
+  std::vector<history::TimelineEntry> entries;  // buildSessionTimeline(All)
+  size_t stepBase = 0;                          // entries[stepBase + i]: undo step i (the start of the session at i = 0)
+  history::Domain rowsFilter = history::Domain::All;
+  bool rowsValid = false;
+  std::vector<size_t> rows;  // the entries the session list shows with rowsFilter
+  uint64_t builds = 0;
+};
+TimelineCache gTimeline;
+
+const TimelineCache& timeline(const Document& doc, history::Domain filter) {
+  TimelineCache& c = gTimeline;
+  const UndoStack& h = doc.history();
+  const size_t n = h.size();
+  const uint64_t first = n ? h.serialAt(0) : 0, last = n ? h.serialAt(n - 1) : 0;
+  if (c.epoch != doc.projectEpoch() || c.size != n || c.pos != h.position() || c.first != first || c.last != last) {
+    c.epoch = doc.projectEpoch(), c.size = n, c.pos = h.position(), c.first = first, c.last = last;
+    c.entries = history::buildSessionTimeline(doc, history::Domain::All);
+    c.stepBase = 0;
+    while (c.stepBase < c.entries.size() && c.entries[c.stepBase].isCheckpoint) ++c.stepBase;
+    c.rowsValid = false;
+    ++c.builds;
+  }
+  if (!c.rowsValid || c.rowsFilter != filter) {
+    c.rows.clear();
+    for (size_t i = 0; i < c.entries.size(); ++i) {
+      const history::TimelineEntry& e = c.entries[i];
+      if (e.isCheckpoint) continue;
+      if (filter != history::Domain::All && (e.undoIndex == 0 || e.domain != filter)) continue;
+      c.rows.push_back(i);
+    }
+    c.rowsFilter = filter, c.rowsValid = true;
+  }
+  return c;
+}
 
 UiState& uiState() {
   static UiState s;
@@ -113,7 +173,7 @@ void drawScrubberBar(App& a, float width) {
   const auto& cps = a.doc.song().historyCheckpoints;
   const size_t n = h.size();
   const size_t pos = h.position();
-  const float barH = 62.0f;
+  const float barH = 70.0f;  // (K-677: the labels below the current step's mark, which ends 48 px down)
 
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -124,8 +184,8 @@ void drawScrubberBar(App& a, float width) {
   const bool active = ImGui::IsItemActive();
 
   // Background panel.
-  dl->AddRectFilled(p0, p1, P.field, theme::kRadius);
-  dl->AddRect(p0, p1, hovered || active ? P.lineStrong : P.line, theme::kRadius);
+  dl->AddRectFilled(p0, p1, P.field, theme::radius());
+  dl->AddRect(p0, p1, hovered || active ? P.lineStrong : P.line, theme::radius());
 
   const float padX = 16.0f;
   const float trackX0 = p0.x + padX;
@@ -166,7 +226,9 @@ void drawScrubberBar(App& a, float width) {
     const float tickBot = isCur ? railY + 10.0f : railY + 6.0f;
     ImU32 col = isCur ? P.hot : applied ? P.textDim : P.textFaint;
     if (i > 0 && !isCur) {
-      const history::Domain d = history::classifyEditLabel(h.labelAt(i - 1));
+      const TimelineCache& tl = timeline(a.doc, uiState().filter);  // K-471 P3: no label copy per tick per frame
+      const size_t ei = tl.stepBase + i;
+      const history::Domain d = ei < tl.entries.size() ? tl.entries[ei].domain : history::classifyEditLabel(h.labelAt(i - 1));
       col = applied ? theme::mix(domainColor(d, P), P.text, 0.25f) : theme::withAlpha(P.textFaint, 0.65f);
     }
     dl->AddLine(ImVec2(tx, tickTop), ImVec2(tx, tickBot), col, isCur ? 2.5f : 1.5f);
@@ -196,8 +258,21 @@ void drawScrubberBar(App& a, float width) {
     drawDiamond(dl, ImVec2(dx, diamondY), nearMouse ? 7.0f : 6.0f, goldColor(), P.ink);
   }
 
+  // K-472 V4: this session's versions, small glyphs on the markers' line (under a checkpoint's diamond at the same step).
+  std::string hoveredVersion;
+  for (const versions::Mark& m : versionsui::scrubberMarks(a)) {
+    if (n == 0) break;
+    const float vx = std::round(posToX(m.undoPos));
+    const bool nearMouse = hoveredCp < 0 && hovered && std::fabs(mouse.x - vx) <= 7.0f && std::fabs(mouse.y - diamondY) <= 9.0f;
+    if (nearMouse) hoveredVersion = m.id;
+    const ui::Icon ic = m.icon == versions::RowIcon::Save ? ui::Icon::Save : m.icon == versions::RowIcon::Shield ? ui::Icon::Shield
+                        : m.icon == versions::RowIcon::Flag ? ui::Icon::Flag : m.icon == versions::RowIcon::Warning ? ui::Icon::Warning : ui::Icon::Clock;
+    dl->AddLine(ImVec2(vx + 0.5f, diamondY + 7.0f), ImVec2(vx + 0.5f, railY - 4.0f), theme::withAlpha(P.textDim, 0.45f), 1.0f);
+    ui::drawIcon(dl, ic, ImVec2(vx, diamondY), nearMouse ? 14.0f : 12.0f, nearMouse ? P.text : m.icon == versions::RowIcon::Warning ? P.hot : P.textDim);
+  }
+
   // Labels on the left/right edges of the scrubber.
-  const char* startTxt = i18n::tr("Start");
+  const char* startTxt = i18n::tr(C_("start position", "Start"));
   char posBuf[64];
   std::snprintf(posBuf, sizeof posBuf, i18n::tr("Step %zu / %zu"), pos, n);
   dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(p0.x + 8.0f, p1.y - 16.0f), P.textFaint, startTxt);
@@ -206,7 +281,9 @@ void drawScrubberBar(App& a, float width) {
 
   // Hover tooltip for checkpoints or nearest undo step.
   if (hovered) {
-    if (hoveredCp >= 0) {
+    if (!hoveredVersion.empty()) {
+      ImGui::SetTooltip("%s", versionsui::markText(a, hoveredVersion).c_str());
+    } else if (hoveredCp >= 0) {
       const auto& cp = cps[static_cast<size_t>(hoveredCp)];
       ImGui::BeginTooltip();
       ImGui::TextColored(theme::vec(goldColor()), "%s", cp.name.c_str());
@@ -223,7 +300,7 @@ void drawScrubberBar(App& a, float width) {
         const std::string lbl = h.labelAt(idx - 1);
         const history::Domain d = history::classifyEditLabel(lbl);
         ImGui::Text("#%zu  %s", idx, i18n::tr(lbl.c_str()));
-        ImGui::TextColored(theme::vec(P.textDim), "%s · %s", i18n::tr(history::domainName(d)),
+        ImGui::TextColored(theme::vec(P.textDim), "%s · %s", domainText(d),
                            history::formatTimeShort(h.timestampAt(idx - 1)).c_str());
       }
       ImGui::EndTooltip();
@@ -236,38 +313,51 @@ void drawCheckpointCard(App& a, const HistoryCheckpoint& cp, size_t idx, float w
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
-  const float cardH = 74.0f;
   const float pad = 10.0f;
-  const float btnW = 72.0f;
+  const float btnW = std::max({72.0f, ui::TextButtonWidth("Restore"), ui::TextButtonWidth("Delete")});  // K-545: a longer word gets its room
   const float btnGap = 6.0f;
   const float btnBlockW = btnW * 2.0f + btnGap + pad;
   const float textX = p0.x + pad + 18.0f;
   const float textMaxW = std::max(80.0f, width - (textX - p0.x) - btnBlockW - 8.0f);
 
+  // K-538: the name, the summary and the difference wrap, and the card grows to hold them (no text is cut).
+  const std::string ts = history::formatTimestampDisplay(cp.timestampIso);
+  const float tsW = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, ts.c_str()).x;
+  const float nameMaxW = std::max(60.0f, textMaxW - tsW - 10.0f);
+  const std::string& diff = st.cache.diffVsCurrent(cp, a.doc.song(), a.doc.revision());
+  std::string diffLine = std::string(i18n::tr("vs current: ")) + diff;
+  for (size_t at = diffLine.find("->"); at != std::string::npos; at = diffLine.find("->", at)) diffLine.replace(at, 2, "\xE2\x86\x92"), at += 3;  // → (as the versions')
+  const float nameH = a.fontBold->CalcTextSizeA(theme::kFontBody, 1e9f, nameMaxW, cp.name.c_str()).y;
+  const float sumH = ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, textMaxW, cp.summary.c_str()).y;
+  const float diffH = ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, textMaxW, diffLine.c_str()).y;
+  // (one line each: the name at +10, the summary at +30, the difference at +49, 74 tall, as before; each extra line adds its height)
+  const float bodyLine = a.fontBold->CalcTextSizeA(theme::kFontBody, 1e9f, 0, "Ag").y;
+  const float capLine = ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, "Ag").y;
+  const float nameY = p0.y + 10.0f;
+  const float sumY = nameY + 20.0f + std::max(0.0f, nameH - bodyLine);
+  const float diffY = sumY + 19.0f + std::max(0.0f, sumH - capLine);
+  const float cardH = std::max(74.0f, std::ceil(diffY + std::max(diffH, capLine) + (74.0f - 49.0f - capLine) - p0.y));
+
   // Card frame.
-  dl->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + cardH), P.surface800, theme::kRadius);
-  dl->AddRect(p0, ImVec2(p0.x + width, p0.y + cardH), P.line, theme::kRadius);
+  dl->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + cardH), P.surface800, theme::radius());
+  dl->AddRect(p0, ImVec2(p0.x + width, p0.y + cardH), P.line, theme::radius());
   // Subtle golden left accent strip.
   dl->AddRectFilled(ImVec2(p0.x, p0.y + 4.0f), ImVec2(p0.x + 3.0f, p0.y + cardH - 4.0f), goldColor(), 1.5f);
 
   // Golden diamond badge.
   drawDiamond(dl, ImVec2(p0.x + pad + 6.0f, p0.y + 18.0f), 5.5f, goldColor(), P.ink);
 
-  // Row 1: Checkpoint name (left) + timestamp (right of text column).
-  const std::string ts = history::formatTimestampDisplay(cp.timestampIso);
-  const float tsW = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, ts.c_str()).x;
-  const float nameMaxW = std::max(60.0f, textMaxW - tsW - 10.0f);
-  theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(textX, p0.y + 10.0f), nameMaxW, P.text, cp.name.c_str());
+  // Row 1: Checkpoint name (left, wrapped) + timestamp (right of text column).
+  dl->AddText(a.fontBold, theme::kFontBody, ImVec2(textX, nameY), P.text, cp.name.c_str(), nullptr, nameMaxW);
   dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(p0.x + width - btnBlockW - tsW - 10.0f, p0.y + 12.0f), P.textDim, ts.c_str());
 
   // Row 2: Snapshot stats summary.
-  theme::textEllipsis(dl, ImGui::GetFont(), theme::kFontCaption, ImVec2(textX, p0.y + 30.0f), textMaxW, P.textDim, cp.summary.c_str());
+  dl->AddText(ImGui::GetFont(), theme::kFontCaption, ImVec2(textX, sumY), P.textDim, cp.summary.c_str(), nullptr, textMaxW);
 
   // Row 3: Live diff vs current song.
-  const std::string& diff = st.cache.diffVsCurrent(cp, a.doc.song(), a.doc.revision());
-  const std::string diffLine = std::string(i18n::tr("vs current: ")) + diff;
-  const ImU32 diffCol = diff == "No differences" ? P.textFaint : P.accent;
-  theme::textEllipsis(dl, ImGui::GetFont(), theme::kFontCaption, ImVec2(textX, p0.y + 49.0f), textMaxW, diffCol, diffLine.c_str());
+  const ImU32 diffCol = diff == "No differences" ? P.textFaint
+                          : P.dark ? theme::readableOn(P.accent, P.surface800) : theme::accentInk(P, P.hot, {P.surface800});  // (K-677: 4.5:1 on the card)
+  dl->AddText(ImGui::GetFont(), theme::kFontCaption, ImVec2(textX, diffY), diffCol, diffLine.c_str(), nullptr, textMaxW);
 
   // Right-aligned Restore and Delete buttons.
   ImGui::PushID(static_cast<int>(idx));
@@ -315,6 +405,27 @@ void populateDemo(App& a) {
   a.showHistoryTimeline = true;
 }
 
+static ImVec2 gDevSize(0, 0);
+void devSize(float w, float h) { gDevSize = ImVec2(w, h); }
+
+bool onVersions(App& a) { return a.showHistoryTimeline && uiState().versions; }
+
+void openAll(App& a) {
+  UiState& st = uiState();
+  st.versions = false;
+  st.filter = history::Domain::All;
+  if (a.showHistoryTimeline) st.wasShown = false;
+  a.showHistoryTimeline = true;
+}
+
+void openVersions(App& a) {
+  UiState& st = uiState();
+  st.versions = true;
+  st.filter = history::Domain::All;
+  if (a.showHistoryTimeline) st.wasShown = false;  // brought to the front
+  a.showHistoryTimeline = true;
+}
+
 void draw(App& a) {
   UiState& st = uiState();
   if (!a.showHistoryTimeline) {
@@ -327,8 +438,9 @@ void draw(App& a) {
   ImGui::SetNextWindowSize(ImVec2(760, 560), ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowSizeConstraints(ImVec2(480, 360), ImVec2(1400, 1000));
   ui::PlaceNextDialog(ImVec2(760, 560), ImGuiCond_FirstUseEver);
+  if (gDevSize.x > 0) ImGui::SetNextWindowSize(gDevSize, ImGuiCond_Always), gDevSize = ImVec2(0, 0);
 
-  const bool open = ImGui::Begin(ui::windowTitle("Project history timeline").c_str(), &a.showHistoryTimeline);
+  const bool open = ImGui::Begin(ui::windowTitle("Project history timeline").c_str(), &a.showHistoryTimeline, ImGuiWindowFlags_NoCollapse);  // K-537
   if (!open) {
     ImGui::End();
     return;
@@ -350,16 +462,18 @@ void draw(App& a) {
     }
     ImGui::SameLine(0, theme::kS3);
     ImGui::BeginDisabled(!h.canUndo());
-    if (ui::TextButton(i18n::tr("Undo"), false, 68, "Undo the last step")) undoui::undo(a);
+    if (ui::TextButton(i18n::tr("Undo"), false, std::max(68.0f, ui::TextButtonWidth("Undo")), "Undo the last step")) undoui::undo(a);
     ImGui::EndDisabled();
     ImGui::SameLine(0, theme::kS2);
     ImGui::BeginDisabled(!h.canRedo());
-    if (ui::TextButton(i18n::tr("Redo"), false, 68, "Redo the next step")) undoui::redo(a);
+    if (ui::TextButton(i18n::tr("Redo"), false, std::max(68.0f, ui::TextButtonWidth("Redo")), "Redo the next step")) undoui::redo(a);
     ImGui::EndDisabled();
 
     const size_t cpCount = a.doc.song().historyCheckpoints.size();
-    char info[96];
-    std::snprintf(info, sizeof info, i18n::tr("%zu edits · %zu checkpoints"), h.size(), cpCount);
+    // K-538: "1 edit", "1 checkpoint" (the interface language's plural forms).
+    const std::string infoText = i18n::plural(static_cast<long>(h.size()), "%d edit", "%d edits") + " \xC2\xB7 " +
+                                 i18n::plural(static_cast<long>(cpCount), "%d checkpoint", "%d checkpoints");
+    const char* info = infoText.c_str();
     const float iw = ImGui::CalcTextSize(info).x;
     const float avail = ImGui::GetContentRegionAvail().x;
     if (avail > iw + 16.0f) {
@@ -411,9 +525,11 @@ void draw(App& a) {
     for (size_t i = 0; i < sizeof(kFilters) / sizeof(kFilters[0]); ++i) {
       if (i > 0) ImGui::SameLine(0, theme::kS2);
       const history::Domain d = kFilters[i];
-      const bool sel = st.filter == d;
-      if (ui::TextButton(i18n::tr(history::domainName(d)), sel, 0)) st.filter = d;
+      const bool sel = st.filter == d && !st.versions;
+      if (ui::TextButton(domainText(d), sel, 0)) st.filter = d, st.versions = false;
     }
+    ImGui::SameLine(0, theme::kS2);
+    if (ui::TextButton(i18n::tr("Versions"), st.versions, 0, "The versions of this project kept on this computer")) st.versions = true, st.filter = history::Domain::All;
   }
 
   ImGui::Dummy(ImVec2(0, theme::kS2));
@@ -426,7 +542,10 @@ void draw(App& a) {
   const auto& cps = a.doc.song().historyCheckpoints;
 
   std::string restoreId, deleteId;
-  if (st.filter == history::Domain::All || st.filter == history::Domain::Checkpoints) {
+  if (st.versions) {
+    recspillui::versionsCard(a, bodyW);  // K-472 V7 follow-up: a recording kept after a crash
+    versionsui::historySection(a, bodyW, true);
+  } else if (st.filter == history::Domain::All || st.filter == history::Domain::Checkpoints) {
     ui::Label(i18n::tr("SAVED CHECKPOINTS"));
     if (cps.empty()) {
       ImGui::TextColored(theme::vec(P.textFaint), "%s",
@@ -439,28 +558,54 @@ void draw(App& a) {
     }
   }
 
-  if (st.filter != history::Domain::Checkpoints) {
+  if (!st.versions && st.filter == history::Domain::All) {
+    ImGui::Dummy(ImVec2(0, theme::kS1));
+    versionsui::historySection(a, bodyW, false);  // K-472 V4: the newest few, under the checkpoints
+  }
+
+  if (!st.versions && st.filter != history::Domain::Checkpoints) {
     if (st.filter == history::Domain::All) ImGui::Dummy(ImVec2(0, theme::kS1));
     ui::Label(i18n::tr("SESSION EDIT HISTORY"));
-    const auto entries = history::buildSessionTimeline(a.doc, st.filter);
-    int editRows = 0;
+    // K-471 P3: the entries come from the cache; only the rows in view are drawn. K-538: a long label wraps and its
+    // row grows (no text is cut); the rows' tops are measured again only when the rows, the width or the font change.
+    const TimelineCache& tl = timeline(a.doc, st.filter);
+    const int editTotal = static_cast<int>(tl.rows.size());
     const float rowH = ImGui::GetFontSize() + 12.0f;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    for (const auto& e : entries) {
-      if (e.isCheckpoint) continue;
-      ++editRows;
-      const ImVec2 q = ImGui::GetCursorScreenPos();
-      const float w = ImGui::GetContentRegionAvail().x;
+    size_t jumpTo = ~size_t{0};
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float pillOff = 62.0f, pillW = 72.0f, lblOff = pillOff + pillW + 12.0f;
+    const float tsWmax = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, "00:00:00").x;
+    const float lblMaxW = std::max(40.0f, w - 10.0f - tsWmax - 10.0f - lblOff);
+    RowsLayout& lay = st.rowsLayout;
+    if (lay.builds != tl.builds || lay.filter != st.filter || lay.width != lblMaxW || lay.font != ImGui::GetFontSize() || lay.top.size() != tl.rows.size() + 1) {
+      lay.builds = tl.builds, lay.filter = st.filter, lay.width = lblMaxW, lay.font = ImGui::GetFontSize();
+      lay.top.assign(1, 0.0f);
+      for (size_t r : tl.rows) {
+        const float lh = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), 1e9f, lblMaxW, i18n::tr(tl.entries[r].label.c_str())).y;
+        lay.top.push_back(lay.top.back() + std::max(rowH, std::ceil(lh) + 12.0f));
+      }
+    }
+    const ImVec2 base = ImGui::GetCursorScreenPos();
+    const ImRect clip = ImGui::GetCurrentWindow()->ClipRect;
+    // The first row whose bottom is in view, then rows until one starts below it.
+    int row = static_cast<int>(std::upper_bound(lay.top.begin() + 1, lay.top.end(), clip.Min.y - base.y) - (lay.top.begin() + 1));
+    for (; row < editTotal && base.y + lay.top[static_cast<size_t>(row)] < clip.Max.y; ++row) {
+      const history::TimelineEntry& e = tl.entries[tl.rows[static_cast<size_t>(row)]];
+      const int editRows = row + 1;
+      const ImVec2 q(base.x, base.y + lay.top[static_cast<size_t>(row)]);
+      const float h = lay.top[static_cast<size_t>(row) + 1] - lay.top[static_cast<size_t>(row)];
+      ImGui::SetCursorScreenPos(q);
       if (e.current) {
-        dl->AddRectFilled(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(P.accent, 0.22f), theme::kRadiusSm);
+        dl->AddRectFilled(q, ImVec2(q.x + w, q.y + h), theme::withAlpha(P.accent, 0.22f), theme::radiusSm());
       } else if (editRows % 2 == 0) {
-        dl->AddRectFilled(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(P.text, 0.03f), theme::kRadiusSm);
+        dl->AddRectFilled(q, ImVec2(q.x + w, q.y + h), theme::withAlpha(P.text, 0.03f), theme::radiusSm());
       }
       ImGui::PushID(static_cast<int>(e.undoIndex) + 10000);
-      const bool clicked = ImGui::Selectable("##step", e.current, 0, ImVec2(w, rowH));
+      const bool clicked = ImGui::Selectable("##step", e.current, 0, ImVec2(w, h));
       ImGui::PopID();
 
-      const float cy = std::round(q.y + rowH * 0.5f);
+      const float cy = std::round(q.y + rowH * 0.5f);  // (the first line's middle)
       const float ty = std::round(q.y + (rowH - ImGui::GetFontSize()) * 0.5f);
       // Current indicator dot.
       if (e.current) {
@@ -472,13 +617,12 @@ void draw(App& a) {
       dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(q.x + 20.0f, ty + 1.0f),
                   e.applied ? P.textDim : P.textFaint, idxBuf);
 
-      // Domain pill.
-      const char* domTxt = i18n::tr(history::domainName(e.domain));
-      const float pillX = q.x + 62.0f;
-      const float pillW = 72.0f;
+      // Domain pill (one line tall, on the first line).
+      const char* domTxt = domainText(e.domain);
+      const float pillX = q.x + pillOff;
       const ImU32 dCol = domainColor(e.domain, P);
       dl->AddRectFilled(ImVec2(pillX, q.y + 3.0f), ImVec2(pillX + pillW, q.y + rowH - 3.0f),
-                        theme::withAlpha(dCol, e.applied ? 0.18f : 0.08f), theme::kRadiusSm);
+                        theme::withAlpha(dCol, e.applied ? 0.18f : 0.08f), theme::radiusSm());
       const float dtw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, domTxt).x;
       dl->AddText(a.fontMono, theme::kFontLabel,
                   ImVec2(std::round(pillX + (pillW - dtw) * 0.5f), ty + 1.0f),
@@ -489,16 +633,16 @@ void draw(App& a) {
       const float tsX = q.x + w - tsw - 10.0f;
       dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(tsX, ty + 1.0f), P.textFaint, e.timestamp.c_str());
 
-      // Edit label between pill and timestamp.
-      const float lblX = pillX + pillW + 12.0f;
-      const float lblMaxW = std::max(40.0f, tsX - lblX - 10.0f);
+      // Edit label between pill and timestamp, wrapped.
       const ImU32 txtCol = e.current ? P.text : e.applied ? P.text : P.textFaint;
-      theme::textEllipsis(dl, ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(lblX, ty), lblMaxW, txtCol,
-                          i18n::tr(e.label.c_str()));
+      dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(q.x + lblOff, ty), txtCol, i18n::tr(e.label.c_str()), nullptr, lblMaxW);
 
-      if (clicked) a.doc.jumpTo(e.undoIndex);
+      if (clicked) jumpTo = e.undoIndex;
     }
-    if (editRows == 0) {
+    ImGui::SetCursorScreenPos(ImVec2(base.x, base.y + lay.top.back()));
+    ImGui::Dummy(ImVec2(w, 0.0f));
+    if (jumpTo != ~size_t{0}) a.doc.jumpTo(jumpTo);
+    if (editTotal == 0) {
       ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("No edits matching this filter."));
     }
   }
@@ -506,8 +650,8 @@ void draw(App& a) {
 
   if (!restoreId.empty()) {
     std::string err;
-    a.backupBeforeRiskyEdit();  // K-472 V0: the checkpoint replaces the song
-    if (history::restoreCheckpoint(a.doc, restoreId, &err)) {
+    a.backupBeforeRiskyEdit("restoring a checkpoint");  // K-472: the checkpoint replaces the song
+    if (history::restoreCheckpoint(a.doc, restoreId, &err, std::filesystem::path(a.projectPath).parent_path().string())) {
       a.notify("Checkpoint restored");
     } else {
       a.notify("Could not restore checkpoint: " + err, true);

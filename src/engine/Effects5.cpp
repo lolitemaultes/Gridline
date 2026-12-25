@@ -2,6 +2,7 @@
 // Phaser, Auto Pan, Freq Shifter. Audio thread only; buffers are sized when
 // the sample rate changes (never per block).
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -11,6 +12,7 @@
 #include "Dsp.h"
 #include "EffectRest.h"
 #include "Effects.h"
+#include "LoopHold.h"
 #include "ClassicDelay.h"
 #include "ClassicModFx.h"
 #include "FlFilterRef.h"
@@ -18,12 +20,15 @@
 #include "Delay3Ref.h"
 #include "FullReverbRef.h"
 #include "PlateReverb.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
 using namespace dsp;
 
 namespace {
+
+std::atomic<uint64_t> gLineClears{0};  // K-471 P7 (tests: effectLineClears)
 
 float param(const PluginState& s, int i, float dflt = 0.f) {
   return i >= 0 && i < static_cast<int>(s.params.size()) ? s.params[static_cast<size_t>(i)] : dflt;
@@ -35,24 +40,32 @@ bool bparam(const PluginState& s, int i, bool dflt = false) { return param(s, i,
 struct Line {
   std::vector<float> buf;
   size_t w = 0;
+  bool clean = true;  // K-471 P7: nothing but zeros since it was zeroed (clear() has nothing to do)
   void init(size_t len) {
     buf.assign(std::max<size_t>(len, 4), 0.f);
     w = 0;
+    clean = true;
   }
   void push(float x) {
     buf[w] = x;
     w = (w + 1) % buf.size();
+    clean = false;
   }
   float read(double d) const {
     double len = static_cast<double>(buf.size());
-    d = std::clamp(d, 1.0, len - 2);
+    d = gl::clampSafe(d, 1.0, len - 2);
     double rp = static_cast<double>(w) - d;
     while (rp < 0) rp += len;
     size_t i0 = static_cast<size_t>(rp) % buf.size(), i1 = (i0 + 1) % buf.size();
     float fr = static_cast<float>(rp - std::floor(rp));
     return buf[i0] + (buf[i1] - buf[i0]) * fr;
   }
-  void clear() { std::fill(buf.begin(), buf.end(), 0.f); }
+  void clear() {
+    if (clean) return;  // (an effect's warm-up allocates its lines and resets them: they are new)
+    std::fill(buf.begin(), buf.end(), 0.f);
+    clean = true;
+    gLineClears.fetch_add(1, std::memory_order_relaxed);
+  }
   // K-142 (0.7.8 close): n pushes of silence at once.
   void pushZeros(size_t n) {
     const size_t sz = buf.size();
@@ -110,9 +123,10 @@ class FilterFx final : public Effect {
     for (int j = 0; j < n; ++j) {
       if ((ctr_++ & 15) == 0) {  // coefficient update on the effect's own clock
         cur_ = cur_ <= 0 ? target_ : cur_ + (target_ - cur_) * 0.25;
+        const double g = Svf::gOf(sr, cur_);  // one tan for the four filters (Q-16: as the compiler did before)
         for (int c = 0; c < 2; ++c) {
-          f_[c][0].set(sr, cur_, steep ? reso * 0.75 : reso);
-          f_[c][1].set(sr, cur_, 0.0);
+          f_[c][0].setG(g, steep ? reso * 0.75 : reso);
+          f_[c][1].setG(g, 0.0);
           if (mode >= 4) {
             Biquad::Type t = mode == 4 ? Biquad::LowShelf : mode == 5 ? Biquad::Peak : Biquad::HighShelf;
             for (int k = 0; k < 2; ++k) {
@@ -178,6 +192,11 @@ class FilterFx final : public Effect {
 // (cross-fed lines, mono input into the left), off (dry only).
 class DelayRef {
  public:
+  // K-546: its longest echo now, in samples (both heads, the crossfading old ones, the modulation, the
+  // diffusers, 90 samples and 50 ms of margin, as the native model's): the faint rule's gap.
+  double longestEcho() const {
+    return std::max({echoT_, curA_, curB_, xf_ > 0 ? std::max(oldA_, oldB_) : 0.0}) + echoMod_ + echoDif_ + 90 + 0.05 * sr_;
+  }
   void process(const PluginState& s, const ProcessContext& ctx, float* L, float* R, int n) {
     using namespace pp;
     if (sr_ != ctx.sampleRate) init(ctx.sampleRate);
@@ -221,7 +240,9 @@ class DelayRef {
     const double Q = dly::filterQ(fmode, param(s, DlyResonance));
     // Crush.
     const double bits = param(s, DlyBits, 16), rateHz = param(s, DlyRate3, 48000);
-    const bool crushBits = bits < 15.999, crushRate = rateHz < sr_ * 0.999;
+    // (K-535: the range's top, 48 kHz, is "no rate reduction" at any sample rate, as in the other models; compared
+    // only with the sample rate, at 88.2 / 96 kHz the default held every echo to 48 kHz)
+    const bool crushBits = bits < 15.999, crushRate = rateHz < 47999 && rateHz < sr_ * 0.999;
     const double steps = std::pow(2.0, bits - 1);
     const double hold = crushRate ? sr_ / std::max(10.0, rateHz) : 1.0;
     // Distortion.
@@ -232,6 +253,7 @@ class DelayRef {
     // Diffusion (two all-passes per line; spread sets their lengths).
     const double diff = param(s, DlyDiffusion), dsp_ = param(s, DlyDiffSpread, 0.5f);
     const int dl1 = std::clamp(static_cast<int>((0.003 + 0.02 * dsp_) * sr_), 8, 8000), dl2 = std::clamp(static_cast<int>((0.005 + 0.035 * dsp_) * sr_), 8, 8000);
+    echoT_ = std::max(tA, tB), echoMod_ = depth, echoDif_ = dl1 + dl2;  // K-546: longestEcho()
     // Output tone and width.
     const double tone = param(s, DlyTone);
     if (tone != tone_) {
@@ -312,19 +334,20 @@ class DelayRef {
         return x;
       };
       const double mono = (inL + inR) * 0.5 * inLevel;
+      auto back = [&](double y) { return dist == 0 ? holdFeedback(y * fb) : y * fb; };  // K-694: no distortion to stop the loop
       switch (type) {
         case 0: {  // fake stereo: one line, the feedback taken from the longer side
           double fbTap = off < 0 ? ya : yb;
-          lines_[0].push(static_cast<float>(chain(0, mono + fbTap * fb)));
+          lines_[0].push(static_cast<float>(chain(0, mono + back(fbTap))));
           break;
         }
         case 1:  // true stereo
-          lines_[0].push(static_cast<float>(chain(0, inL * inLevel + ya * fb)));
-          lines_[1].push(static_cast<float>(chain(1, inR * inLevel + yb * fb)));
+          lines_[0].push(static_cast<float>(chain(0, inL * inLevel + back(ya))));
+          lines_[1].push(static_cast<float>(chain(1, inR * inLevel + back(yb))));
           break;
         default:  // ping-pong: mono input into the left line, lines cross-feed
-          lines_[0].push(static_cast<float>(chain(0, mono + yb * fb)));
-          lines_[1].push(static_cast<float>(chain(1, ya * fb)));
+          lines_[0].push(static_cast<float>(chain(0, mono + back(yb))));
+          lines_[1].push(static_cast<float>(chain(1, back(ya))));
           break;
       }
       double oa = ya, ob = yb;
@@ -357,6 +380,7 @@ class DelayRef {
   }
   double sr_ = 0, maxDelay_ = 0, modA_ = 0, modS_ = 0, ph_ = 0, tone_ = 9;
   double curA_ = -1, curB_ = -1, oldA_ = 0, oldB_ = 0, xf_ = 0;
+  double echoT_ = 0, echoMod_ = 0, echoDif_ = 0;  // K-546: the last block's target time, modulation depth, diffusers
   double env_[2] = {0, 0}, held_[2] = {0, 0}, holdPh_[2] = {0, 0};
   Line lines_[2];
   Svf svf_[2];
@@ -392,12 +416,12 @@ class DelayFx final : public Effect {
       float raw[26];
       for (int k = 0; k < 26; ++k) raw[k] = param(s, DlyD3Raw0 + k);
       d3_.process(raw, ctx.tempo, L, R, n);
-      gap_ = static_cast<int>(12.5 * d3Sr_);
+      gap_ = static_cast<int>(d3_.longestEcho());  // K-546 (was its longest line, 12.5 s)
       return;
     }
     if (bparam(s, DlyModel)) {
       ref_.process(s, ctx, L, R, n);
-      gap_ = static_cast<int>(12.5 * ctx.sampleRate);
+      gap_ = static_cast<int>(ref_.longestEcho());  // K-546 (was its longest line, 12.5 s)
       return;
     }
     if (sr_ != ctx.sampleRate) {
@@ -524,6 +548,7 @@ class DelayFx final : public Effect {
         wl = shape(0, sL, lpL_, hpL_), wr = shape(1, sR, lpR_, hpR_);
       } else {
         double fl = shape(0, yl, lpL_, hpL_) * fb, fr = shape(1, yr, lpR_, hpR_) * fb;
+        if (distType == 0) fl = holdFeedback(fl), fr = holdFeedback(fr);  // K-694: no distortion to stop the loop
         switch (mode) {
           case 1:  // ping-pong: mono input into the left line, lines cross-feed
             dl_.push(static_cast<float>((sL + sR) * 0.5 + fr));
@@ -570,7 +595,7 @@ class DelayFx final : public Effect {
     if (model == 0)
       return param(s, DlyModDepth) != 0 || param(s, DlyModCutoff) != 0 || param(s, DlyRateReduce, 48000) < 47999;
     if (model == 1)
-      return param(s, DlyModDepth) != 0 || param(s, DlyModCutoff) != 0 || param(s, DlyRate3, 48000) < ctx.sampleRate * 0.999;
+      return param(s, DlyModDepth) != 0 || param(s, DlyModCutoff) != 0 || (param(s, DlyRate3, 48000) < 47999 && param(s, DlyRate3, 48000) < ctx.sampleRate * 0.999);
     return false;
   }
   bool canDeferRest(const PluginState& s, const ProcessContext& ctx) const override {
@@ -982,6 +1007,7 @@ class ReverbFx final : public Effect {
     for (int a = 0; a < 4; ++a) {
       al_[a].buf.assign(static_cast<size_t>(aps[a] * k), 0.f);
       ar_[a].buf.assign(static_cast<size_t>((aps[a] + 23) * k), 0.f);
+      al_[a].i = ar_[a].i = 0;  // (a lower rate: the place it was at lay past the shorter buffer's end)
     }
     pre_.init(static_cast<size_t>(1.0 * sr) + 8);
     preS_.init(static_cast<size_t>(1.0 * sr) + 8);
@@ -1277,7 +1303,7 @@ class PhaserFx final : public Effect {
         double ph = std::fmod(ph_ + c * stereo, 1.0);
         double lfo = manual ? -1.0 : tri ? (ph < 0.25 ? ph * 4 : ph < 0.75 ? 2 - ph * 4 : ph * 4 - 4) : std::sin(kTwoPi * ph);
         double f = minmax ? fmin * std::pow(fmax / fmin, 0.5 + 0.5 * lfo) : centre * std::pow(2.0, depth * 2.0 * lfo);
-        f = std::clamp(f, 20.0, sr * 0.45);
+        f = gl::clampSafe(f, 20.0, sr * 0.45);
         double t = std::tan(kPi * f / sr);
         double a = (t - 1) / (t + 1);
         double x = ch[c][i] + last_[c] * fb;
@@ -1379,6 +1405,7 @@ class AutoPanFx final : public Effect {
         ph = free_ + phase;
       }
       ph -= std::floor(ph);
+      lastPh_ = static_cast<float>(ph - phase - std::floor(ph - phase));  // K-538: the LFO's own phase (editor's scope)
       double v = apShape(shape, ph);
       sm_ += (v - sm_) * (shape >= 2 ? 0.02 : 1.0);  // soften square/saw edges
       double pl, pr;
@@ -1417,6 +1444,7 @@ class AutoPanFx final : public Effect {
         double p = p0, g = g0;
         if (target) {
           double ph = free_ - std::floor(free_);
+          lastPh_ = static_cast<float>(ph);  // K-538
           double lfo = shape == 1 ? (ph < 0.25 ? 4 * ph : ph < 0.75 ? 2 - 4 * ph : 4 * ph - 4) : shape == 2 ? (ph < 0.5 ? 1.0 : -1.0) : std::sin(kTwoPi * ph);
           if (target == 1) p = std::clamp(p + amount * lfo, -1.0, 1.0);
           else g = std::max(0.0, g + amount * 0.5 * lfo);
@@ -1456,6 +1484,7 @@ class AutoPanFx final : public Effect {
         if (target) {
           phase_ += inc * static_cast<uint32_t>(kCtl);
           const double ph = static_cast<double>(phase_ >> 18) / 16384.0;
+          lastPh_ = static_cast<float>(ph);  // K-538
           const double lfo = shape == 1 ? (ph < 0.25 ? 4 * ph : ph < 0.75 ? 2 - 4 * ph : 4 * ph - 4) : shape == 2 ? (ph < 0.5 ? 1.0 : -1.0) : std::sin(kTwoPi * ph);
           if (target == 1) p = std::clamp(p + static_cast<float>(amount * lfo), -1.f, 1.f);
           else g = std::max(0.f, g + static_cast<float>(amount * 0.5 * lfo));
@@ -1482,10 +1511,14 @@ class AutoPanFx final : public Effect {
       R[i] = static_cast<float>(g2_[2] * r + g2_[3] * l);
     }
   }
-  int meters(float* out, int max) const override {  // current pan (-1 .. 1) / volume on the volume knob's scale (editor's pad)
+  // Current pan (-1 .. 1) / volume on the volume knob's scale (editor's pad); K-538: and the phase (0 .. 1) the LFO was
+  // last read at, before the Phase knob's offset (the editor's sweep scope puts its dot there on the drawn curve).
+  int meters(float* out, int max) const override {
     if (max < 2) return 0;
     out[0] = lastPan_, out[1] = lastVol_;
-    return 2;
+    if (max < 3) return 2;
+    out[2] = lastPh_;
+    return 3;
   }
 
  private:
@@ -1495,7 +1528,7 @@ class AutoPanFx final : public Effect {
   uint32_t phase_ = 0;                                    // LFO law 2 phase
   int ctl_ = 0;  // samples left in the current control period (classic engine)
   bool primed_ = false;
-  float lastPan_ = 0, lastVol_ = 1;
+  float lastPan_ = 0, lastVol_ = 1, lastPh_ = 0;
 };
 
 // ======================================================================= Freq Shifter
@@ -1562,7 +1595,8 @@ class FreqShiftFx final : public Effect {
           h_[c].process(x, I, Q);
           y[c] = I * warp(std::cos(phc), shape[c]) - Q * warp(std::sin(phc), shape[c]);
         }
-        last_[c] = y[c];
+        // the two halves add up to more than the input at some shifts and shapes: from about 70 % the loop grew without end
+        last_[c] = holdFeedback(y[c]);
       }
       if (width < 0.999) {
         double m = 0.5 * (y[0] + y[1]), sd = 0.5 * (y[0] - y[1]) * width;
@@ -1662,5 +1696,8 @@ std::unique_ptr<Effect> createEffectW5(const std::string& type) {
   if (type == "gl.freqshift") return std::make_unique<FreqShiftFx>();
   return nullptr;
 }
+
+uint64_t effectLineClears() { return gLineClears.load(std::memory_order_relaxed); }
+void resetEffectLineClears() { gLineClears.store(0, std::memory_order_relaxed); }
 
 }  // namespace gl

@@ -58,7 +58,20 @@ class Doc {
   // A clickable area on the current page that opens `uri` (a web address; ASCII).
   void link(double x, double y, double w, double h, const std::string& uri);
 
+  // A drawing kept once in the file and shown many times (a letter's outline): PDF path operators in its own units, y up,
+  // inside the box. useForm shows it with its zero at (x, y), `scale` points a unit, in the fill colour of the moment.
+  int addForm(const std::string& content, double x0, double y0, double x1, double y1);
+  void useForm(int form, double x, double y, double scale);
+
+  // A part of a font in the file: just the letters shown, each with its outline (as addForm's), so that the text can be
+  // searched and copied. `name`: the font's; `perEm`: its units an em. showLetter puts one at (x, y), `size` points an em.
+  int addFont(const std::string& name, double perEm);
+  int addLetter(int font, const std::string& content, double x0, double y0, double x1, double y1, double advance, unsigned codePoint);
+  void showLetter(int font, int letter, double x, double y, double size);
+  void setFontNotice(const std::string& t) { notice_ = t; }  // the copyright and licence of the fonts in it
+
   void setTitle(const std::string& t) { title_ = t; }
+  void setCreator(const std::string& t) { creator_ = t; }  // what made it
   // The finished file.
   std::string finish() const;
 
@@ -70,7 +83,21 @@ class Doc {
   std::vector<std::string> links_;  // per page: its link annotations (PDF dictionaries)
   int page_ = -1;
   double pathStartX_ = 0, pathStartY_ = 0, lastX_ = 0, lastY_ = 0;
-  std::string title_;
+  std::string title_, creator_ = "Gridline Track Receipt";
+  std::vector<std::string> forms_;  // whole objects
+  struct Letter {
+    std::string content;
+    double x0, y0, x1, y1, advance;
+    unsigned codePoint;
+  };
+  struct Font {
+    std::string name;
+    double perEm;
+    std::vector<Letter> letters;
+  };
+  std::vector<Font> fonts_;
+  std::string notice_;
+  bool plain_ = false;  // text() was used: the two standard fonts
 };
 
 // UTF-8 to WinAnsi bytes (Latin-1 range kept, a few typographic marks mapped, others '?').

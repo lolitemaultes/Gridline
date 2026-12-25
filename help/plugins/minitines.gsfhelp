@@ -1,0 +1,77 @@
+--- topic
+id: plugin[gl.minitines]
+kind: window
+title: Tines
+summary: A tuned comb filter that makes the sound ring at a set pitch.
+keywords: [comb filter, resonance, metallic, tuned]
+tags: [plugins, effects]
+status: draft
+---
+Feedback sets how strongly it rings; negative values sound an octave lower and hollow. Damp darkens the ringing, Stereo tunes the right side up by as much as 12 semitones, and Polarity adds the ringing to the dry sound or subtracts it.
+
+--- topic
+id: plugin[gl.minitines]/params/frequency
+kind: pluginParam
+param: 0
+title: Frequency
+summary: The pitch the comb rings at.
+keywords: [frequency, pitch, comb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minitines]/params/feedback
+kind: pluginParam
+param: 1
+title: Feedback
+summary: How strongly it rings; negative sounds an octave lower and hollow.
+keywords: [feedback, resonance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minitines]/params/damp
+kind: pluginParam
+param: 2
+title: Damp
+summary: Darkens the ringing.
+keywords: [damp, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minitines]/params/stereo
+kind: pluginParam
+param: 3
+title: Stereo
+summary: Tunes the right side up by up to 12 semitones.
+keywords: [stereo, tune]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minitines]/params/polarity
+kind: pluginParam
+param: 4
+title: Polarity
+summary: Adds or subtracts the ringing from the dry sound.
+keywords: [polarity, invert]
+tags: [plugins, effects]
+status: draft
+---
+Only heard with mix below 100%.
+
+--- topic
+id: plugin[gl.minitines]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

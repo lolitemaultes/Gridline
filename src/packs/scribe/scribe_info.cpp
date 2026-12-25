@@ -28,11 +28,19 @@ void appendInfos(std::vector<PluginInfo>& v) {
   p.params[PLevel] = lin("Level", "dB", -24, 12, 0);
   p.params[PStartBeat] = lin("Start beat", "", 0, 16384, 0);
   p.params[POffset] = lin("Audio offset", "s", 0, 3600, 0);
+  p.params[PEnd] = lin("Audio end", "s", 0, 3600, 0);  // (0: the file's end; old states load with 0)
+  p.params[PFadeIn] = lin("Fade in", "ms", 0, 10000, 0);  // (a sent clip's fades; old states load with 0)
+  p.params[PFadeOut] = lin("Fade out", "ms", 0, 10000, 0);
   p.presets = {
       {"Edited take", V{}},
       {"Original voice", V{{PBypass, 1.f}}},
       {"Played by notes", V{{PFollow, 0.f}}},
-      {"Quiet guide", V{{PLevel, -9.f}}},
+      {"Quiet guide", V{{PLevel, -5.f}}},
+      // K-481 (2026-12-15): edges and level (target 8).
+      {"Soft entry", V{{PFadeIn, 60.f}}},
+      {"Soft exit", V{{PFadeOut, 250.f}}},
+      {"Gentle edges", V{{PFadeIn, 30.f}, {PFadeOut, 120.f}}},
+      {"Forward guide", V{{PLevel, 3.f}}},
   };
   p.editorWidth = 1100;  // K-84 phase 6: the note canvas
   p.editorMinWidth = 780;

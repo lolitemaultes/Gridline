@@ -31,30 +31,46 @@ in the `recovery` folder of Gridline's settings folder. A normal quit removes th
 written beside the old one and only then takes its place, so if writing it fails (on a full disk,
 for example) the last good copy stays as it was.
 
-Recovery copies are separate from the timed backups you can set in **Settings**, which are kept
-whether or not Gridline crashes.
+The copy is written 2 seconds after an edit (at least every 5 seconds while you keep editing), in
+the background. When Gridline's settings folder is on a network drive, the copy is kept on this
+computer instead, and the recovery still finds it.
 
-## Backups
+Recovery copies are separate from versions, which are kept whether or not Gridline crashes.
 
-**Settings > Backup** sets how often Gridline writes a backup of a project with unsaved changes:
-**Never** (with a reminder every 10 minutes), **Rarely** (every 15 minutes), **Occasionally** (every
-10 minutes), **Regularly** (every 5 minutes, the default), **Frequently** (every 5 minutes and before
-risky edits) or **Very frequently** (every minute and before risky edits). A risky edit is one that
-replaces the whole song: restoring a backup or a checkpoint, and newly found plugins taking the
-place of their stand-ins in the project. The same page sets how many backups are kept (100 by
-default), whether they go next to a saved project or in the `Backup` folder of Gridline's settings
-folder, and lists the open project's backups to **Restore** or **Open as new project**.
-**File > Revert to last backup** loads the newest one, as one undo step.
+## Versions
 
-Backups belong to one project: two projects with the same name in different folders keep their
-backups apart, and Revert to last backup always loads a backup of the project that is open.
-Backups written by earlier versions are still listed.
+While a project changes, Gridline keeps a version of it. **Settings > Versions and recovery** sets
+how often: every 1, 2 (the default), 5, 10 or 15 minutes, or only on saves and big changes. A
+version is also kept before an edit that replaces much of the project (restoring a checkpoint,
+newly found plugins taking the place of their stand-ins), on every save, before every restore,
+after a crash recovery, and before an older project file is saved in the new format (that one is
+kept for 90 days).
 
-If a backup cannot be written, Gridline says so once and tries again after longer and longer waits,
-up to every 10 minutes, until one works again.
+Older versions thin out: within the last hour one per 2 minutes is kept, then one per 10 minutes
+up to a day, one per hour up to a week and one per day up to 60 days. The newest three, the newest
+good one and the ones you **Keep** always stay. Versions of a project use at most 500 MB (or 20
+times the project's size, whichever is more) and 5 GB for all projects; the page sets both, and no
+version is written while the disk has under 5 GB free. They are kept in the `versions` folder of
+Gridline's settings folder, or next to the project if you choose, and are left out of system
+backups.
 
-Saving a project and writing a backup make sure the file is fully on the disk before it replaces
-the old one, so a power cut right after a save cannot leave an empty or cut-short file.
+The page lists the open project's versions to **Restore** (one undo step; the project as it is now
+is kept as a version first), **Open as new project**, **Keep** or **Delete**, and shows the disk
+they use with **Delete all**. **File > Revert to last version** restores the newest version that
+differs from what is open. In a shared project only its admin can restore a version for everyone;
+the others can open one as a separate project. Backups written by earlier versions of Gridline are
+listed below the versions, to open as a new project.
+
+Versions belong to one project, by an id saved in the project file: a project keeps its versions
+when it is moved or renamed, and a copy of a project file starts versions of its own at its first
+save. If a version cannot be written, Gridline says so once and tries again after longer and longer
+waits, up to every 10 minutes. A version is checked after it is written, and a damaged one never
+replaces a good one.
+
+Autosave (off by default) also writes the project file itself every few minutes; it stays on for
+anyone who had switched it on. Saving a project and writing a version make sure the file is fully
+on the disk before it replaces the old one, so a power cut right after a save cannot leave an empty
+or cut-short file.
 
 ## When the graphics driver restarts
 

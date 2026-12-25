@@ -16,9 +16,12 @@
 #include "DuskGridUi.h"
 #include "KeyGlide.h"
 #include "KeyLight.h"
+#include "HeaderPartsTable.h"
 #include "PluginEditorsB2.h"
 #include "PluginEditorsCommon.h"
 #include "../core/Platform.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -145,17 +148,17 @@ void editorTrio(App& a, const PluginTarget& t, float width) {
     for (int i = 0; i <= kWaveN; ++i) {
       const float u = static_cast<float>(i) / static_cast<float>(kWaveN);
       const float ph1 = u * 2.0f;
-      const float ph2 = ph1 * std::clamp(rat[1], 0.25f, 4.0f);
+      // K-535: hard sync: osc 2 restarts with every cycle of osc 1 (and is heard with it)
+      const float ph2 = (osc2Mod == 4 ? ph1 - std::floor(ph1) : ph1) * std::clamp(rat[1], 0.25f, 4.0f);
       const float ph3 = ph1 * std::clamp(rat[2], 0.25f, 4.0f);
       const float o2 = sgn[1] * tercetWaveSample(sh[1], ph2) * lv[1];
       const float o3 = sgn[2] * tercetWaveSample(sh[2], ph3) * lv[2];
       float p1 = ph1;
       if (osc2Mod == 2 || osc2Mod == 3) p1 += o2 * 0.45f;
       if (osc3Mode == 3 || osc3Mode == 4) p1 += o3 * 0.45f;
-      if (osc2Mod == 4) p1 = std::fmod(ph1 * std::max(1.0f, rat[1]), 1.0f);
       float o1 = sgn[0] * tercetWaveSample(sh[0], p1) * lv[0];
       if (osc2Mod == 1) o1 *= (0.35f + o2);
-      float mix = o1 + (osc2Mod == 0 ? o2 : 0.0f);
+      float mix = o1 + (osc2Mod == 0 || osc2Mod == 4 ? o2 : 0.0f);
       if (osc3Mode == 0) mix += o3;
       else if (osc3Mode == 1) mix *= (0.5f + 0.5f * o3);
       else if (osc3Mode == 2) mix *= o3;
@@ -212,6 +215,9 @@ void editorTrio(App& a, const PluginTarget& t, float width) {
       const PluginTarget tt = t;
       chooseSample(a, "Custom wave sample", st.data, [&a, tt](const std::string& p) { urlimportui::loadPluginSample(a, tt, p); });
     }
+    if (a11ytree::collecting())  // K-475 A8c: loads the custom wave's sample; its file as the value
+      a11ytree::node(a11y::Role::Button, i18n::tr("Custom Wave"),
+                     st.data.empty() ? std::string(i18n::tr("Load sample...")) : std::filesystem::path(st.data).filename().string());
     const bool hov = ImGui::IsItemHovered();
     if (hov) a.setHint("Custom-wave oscillators play one cycle of this sample (click to load)");
     const bool anyCustom = ed::ival(st, SynOsc1Shape) == 7 || ed::ival(st, SynOsc2Shape) == 7 || ed::ival(st, SynOsc3Shape) == 7;
@@ -229,6 +235,7 @@ void editorTrio(App& a, const PluginTarget& t, float width) {
     const ImVec2 up0 = cv.p(202, 266), up1 = cv.p(224, 288);
     ImGui::SetCursorScreenPos(up0);
     if (ImGui::InvisibleButton("##cwurl", cv.sz(22, 22)) && t.isChannel()) urlimportui::openForPlugin(a, t, 0);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Import from URL"));  // K-475 A8c
     const bool uhov = ImGui::IsItemHovered();
     if (uhov) a.setHint("Import from URL: a web link's audio as the custom wave");
     cv.dl->AddRectFilled(up0, up1, uhov ? theme::mix(C.fieldBg, C.raisedTop, 0.30f) : C.fieldBg, cv.d(3.0f));
@@ -277,9 +284,10 @@ void editorTrio(App& a, const PluginTarget& t, float width) {
     dusk::knob(a, t, cv, SynOsc1Detune + i, cx0 + c3 * 2.0f, oy + 184, 26, "St Det", c3, 0, false, fmtCt);
     // Role footer
     char roleBuf[48];
-    if (i == 0) std::snprintf(roleBuf, sizeof roleBuf, osc2Mod == 4 ? "Carrier / Synced" : "Carrier / Stereo");
+    if (i == 0) std::snprintf(roleBuf, sizeof roleBuf, osc2Mod == 4 ? "Sync Master" : "Carrier / Stereo");
     else if (i == 1) {
-      if (osc2Mod > 0) std::snprintf(roleBuf, sizeof roleBuf, "Modulates Osc 1 (%s)", kModNames[osc2Mod]);
+      if (osc2Mod == 4) std::snprintf(roleBuf, sizeof roleBuf, "Synced to Osc 1");
+      else if (osc2Mod > 0) std::snprintf(roleBuf, sizeof roleBuf, "Modulates Osc 1 (%s)", kModNames[osc2Mod]);
       else std::snprintf(roleBuf, sizeof roleBuf, "Stereo Layer");
     } else {
       if (osc3Mode > 0) std::snprintf(roleBuf, sizeof roleBuf, "Osc 3 %s Mod", kOsc3Names[osc3Mode]);
@@ -331,7 +339,7 @@ void editorTrio(App& a, const PluginTarget& t, float width) {
     const double slopeMul = ftype == 1 ? 2.0 : 1.0;
 
     auto dbToY = [&](double db) {
-      return std::clamp(y0db - static_cast<float>(std::clamp(db, -28.0, 14.0)) * (fh * 0.54f / 28.0f), fp0.y + cv.d(3.0f), fp1.y - cv.d(3.0f));
+      return gl::clampSafe(y0db - static_cast<float>(std::clamp(db, -28.0, 14.0)) * (fh * 0.54f / 28.0f), fp0.y + cv.d(3.0f), fp1.y - cv.d(3.0f));
     };
     constexpr int N = 80;
     ImVec2 pts[N + 1];
@@ -509,51 +517,7 @@ void keysRule(const dusk::Canvas& cv, float x, float y, float w) {
 // Theme-compliant segmented switch with customizable active accent role (e.g. C.mod for Tremolo/Auto-Pan).
 bool keysSegCol(App& a, const PluginTarget& t, const dusk::Canvas& cv, int param, float x, float y, float w, float h,
                 const char* const* labels, int count, ImU32 activeCol, float fontPt = 9.8f) {
-  const Song& s = a.doc.song();
-  const ParamId pid = t.pid(param);
-  auto desc = describeParam(s, pid);
-  if (!desc || desc->choices.empty()) return false;
-  const int n = count > 0 ? std::min(count, static_cast<int>(desc->choices.size())) : static_cast<int>(desc->choices.size());
-  const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
-  bool changed = false;
-  const auto& P = theme::pal();
-  const ImU32 onTop = theme::mix(P.surface800, activeCol, P.dark ? 0.22f : 0.16f);
-  const ImU32 onBot = theme::mix(P.surface900, activeCol, P.dark ? 0.15f : 0.10f);
-  const ImU32 onBorder = theme::withAlpha(activeCol, P.dark ? 0.68f : 0.80f);
-  ImGui::PushID(param);
-  const float cw = w / static_cast<float>(n);
-  const float r = cv.d(3.0f);
-  for (int i = 0; i < n; ++i) {
-    const float sx = x + cw * static_cast<float>(i);
-    const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < n ? 1.5f : 0.0f), y + h);
-    ImGui::PushID(i);
-    ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##kseg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) {
-      a.doc.setParam(pid, static_cast<double>(i), false);
-      changed = true;
-    }
-    const bool hov = ImGui::IsItemHovered(), on = (i == cur);
-    if (i == 0) pui::devItemHere(pid);
-    pui::paramMenuItem(a, pid);  // automation, MIDI link and macro menu
-    if (on) {
-      dusk::vgradRect(cv.dl, p0, p1, onTop, onBot, r);
-      cv.dl->AddRect(p0, p1, onBorder, r, 0, 1.0f);
-      cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(4.0f), p1.y - cv.d(3.0f)), ImVec2(p1.x - cv.d(4.0f), p1.y - cv.d(1.0f)), activeCol, 1.0f);
-    } else {
-      dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-      cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
-      cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
-    }
-    const char* lbl = labels ? labels[i] : desc->choices[static_cast<size_t>(i)].c_str();
-    ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(std::max(9.0f, fontPt)));
-    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(std::max(9.0f, fontPt)), p0, ImVec2(p1.x, p1.y - (on ? cv.d(1.5f) : 0.0f)),
-                      on ? activeCol : hov ? cv.c.text : cv.c.textDim, lbl);
-    ImGui::PopFont();
-    if (hov) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)]);
-    ImGui::PopID();
-  }
-  ImGui::PopID();
-  return changed;
+  return dusk::segSwitch(a, t, cv, param, x, y, w, h, labels, count, std::max(9.0f, fontPt), activeCol);  // K-633: one joined control
 }
 
 void editorKeys(App& a, const PluginTarget& t, float width) {
@@ -602,6 +566,9 @@ void editorKeys(App& a, const PluginTarget& t, float width) {
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(ip0);
     ImGui::InvisibleButton("##kinfo", ImVec2(ip1.x - ip0.x, ip1.y - ip0.y));
+    if (a11ytree::collecting())  // K-475 A8c: an info mark (its tooltip lists the models): no control
+      a11ytree::node(a11y::Role::Image, i18n::tr("About the models"),
+                     i18n::tr("Tine / Reed / Bright tine / Soft: modelled electric pianos\nGrand / Upright piano: hammered-string models"));
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%s", i18n::tr("Tine / Reed / Bright tine / Soft: modelled electric pianos\nGrand / Upright piano: hammered-string models"));
   }
@@ -628,11 +595,11 @@ void editorKeys(App& a, const PluginTarget& t, float width) {
     const double fMin = 120.0, fMax = 18000.0;
     const double logSpan = std::log10(fMax / fMin);
     auto fToX = [&](double f) {
-      return wp0.x + padL + static_cast<float>(std::clamp(std::log10(std::clamp(f, fMin, fMax) / fMin) / logSpan, 0.0, 1.0)) * pw;
+      return wp0.x + padL + static_cast<float>(std::clamp(std::log10(gl::clampSafe(f, fMin, fMax) / fMin) / logSpan, 0.0, 1.0)) * pw;
     };
     const float y0 = wp0.y + padT + ph * 0.42f;
     auto dbToY = [&](double db) {
-      return std::clamp(y0 - static_cast<float>(db) * (ph * 0.56f / 20.0f), wp0.y + padT + cv.d(2.0f), wp0.y + padT + ph - cv.d(1.0f));
+      return gl::clampSafe(y0 - static_cast<float>(db) * (ph * 0.56f / 20.0f), wp0.y + padT + cv.d(2.0f), wp0.y + padT + ph - cv.d(1.0f));
     };
 
     // Frequency gridlines
@@ -666,6 +633,8 @@ void editorKeys(App& a, const PluginTarget& t, float width) {
     const double f0 = 261.63;
     const double vRaw = 0.85;
     const double vEff = velCurve == 1 ? std::sqrt(vRaw) : velCurve == 2 ? vRaw * vRaw : vRaw;
+    char bellLbl[16] = "";
+    ImVec2 bellAt(0, 0);  // the bell spike's tip (its tag is drawn over the EQ curve, below)
     if (model < 4) {
       static const double modRatio[4] = {1.0, 2.0, 1.0, 1.0};
       static const double bellRatio[4] = {14.0, 7.0, 19.0, 14.0};
@@ -690,12 +659,8 @@ void editorKeys(App& a, const PluginTarget& t, float width) {
       const float bx = fToX(fBell), by = dbToY(bellDb);
       cv.dl->AddLine(ImVec2(bx, wp0.y + padT + ph), ImVec2(bx, by), theme::withAlpha(purple, 0.92f), cv.d(3.4f));
       dusk::glowDot(cv.dl, ImVec2(bx, by), cv.d(2.6f), purple, C.dark);
-      char bLbl[16];
-      std::snprintf(bLbl, sizeof bLbl, "%.0ff BELL", bellRatio[model]);
-      ImGui::PushFont(a.fontMono, cv.font(9.0f));
-      const ImVec2 bts = ui::TextSizeExact(bLbl);
-      cv.dl->AddText(ImVec2(bx - cv.d(6.0f) - bts.x, by - bts.y * 0.5f), purple, bLbl);
-      ImGui::PopFont();
+      std::snprintf(bellLbl, sizeof bellLbl, "%.0ff BELL", bellRatio[model]);
+      bellAt = ImVec2(bx, by);
     } else {
       // Hammered-string 14-partial model (Grand / Upright exact startPiano formula)
       const bool upright = model == 5;
@@ -729,6 +694,18 @@ void editorKeys(App& a, const PluginTarget& t, float width) {
     const ImVec2 mNode(fToX(muffleHz), dbToY(keysToneDb(muffleHz, muffleHz, trebleDb, sr)));
     dusk::glowDot(cv.dl, mNode, cv.d(3.2f), C.mod, C.dark);
     cv.dl->AddCircleFilled(mNode, cv.d(1.8f), C.wellBg, 12);
+    // K-539: the bell's tag after the curve, on the well's ground (the curve passes under it, never through
+    // the words): right of the spike (the bell is the highest partial), left only at the plot's right edge.
+    if (bellLbl[0]) {
+      ImGui::PushFont(a.fontMono, cv.font(9.0f));
+      const ImVec2 bts = ui::TextSizeExact(bellLbl);
+      float bLx = bellAt.x + cv.d(6.0f);
+      if (bLx + bts.x + cv.d(2.0f) > wp0.x + padL + pw) bLx = bellAt.x - cv.d(6.0f) - bts.x;
+      const float bLy = bellAt.y - bts.y * 0.5f;
+      cv.dl->AddRectFilled(ImVec2(bLx - cv.d(2.0f), bLy - cv.d(1.0f)), ImVec2(bLx + bts.x + cv.d(2.0f), bLy + bts.y + cv.d(1.0f)), C.wellBg, cv.d(2.0f));
+      cv.dl->AddText(ImVec2(bLx, bLy), purple, bellLbl);
+      ImGui::PopFont();
+    }
 
     // Top-inside scope labels
     ImGui::PushFont(a.fontMono, cv.font(9.0f));
@@ -1137,7 +1114,7 @@ void editorKeys(App& a, const PluginTarget& t, float width) {
       }
     }
     if (hov && hoverNote >= 0) {
-      a.setHint(ed::noteName(hoverNote) + "   (click or drag to audition · vertical position sets velocity)");
+      a.setHint(keycaps::fill(i18n::N_("%s   (click or drag to audition · vertical position sets velocity)"), {ed::noteName(hoverNote)}));
     }
     ImGui::PopID();
   }
@@ -1146,10 +1123,14 @@ void editorKeys(App& a, const PluginTarget& t, float width) {
 }
 
 // B2: each editor's top bar on the plugin header row (b2ed strip pass): design x range, centre line, pull.
-const pui::HeaderPartsReg kHdrTercet("gl.synth", b2ed::stripParts<editorTrio, 498, 733, 23>);
-const pui::HeaderPartsReg kHdrKeys("gl.keys", b2ed::stripParts<editorKeys, 204, 852, 24, 64>);
+constexpr pui::HeaderPartsEntry kHeaderParts[] = {
+    {"gl.synth", b2ed::stripParts<editorTrio, 498, 733, 23>},
+    {"gl.keys", b2ed::stripParts<editorKeys, 204, 852, 24, 64>},
+};
 
 }  // namespace
+
+pui::HeaderPartsFn instrHeaderParts(const std::string& type) { return pui::findParts(kHeaderParts, type); }
 
 bool drawInstrumentEditorJ2(App& a, const PluginTarget& t, float width) {
   const PluginState* st = t.state(a.doc.song());

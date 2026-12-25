@@ -15,12 +15,13 @@
 #include "../../packs/spacefx/spacefx.h"
 #include "../../packs/utility/utility.h"
 #include "FlpDec3.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::dec3 {
 
 namespace {
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 // Logarithmic map of v in lo..hi onto a..b.
 double logMap(double v, double lo, double hi, double a, double b) {
   double u = clampd((v - lo) / (hi - lo), 0, 1);

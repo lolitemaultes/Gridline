@@ -1,0 +1,89 @@
+--- topic
+id: cmd:options.typingKeyboard
+kind: command
+title: Typing keyboard to piano
+summary: Turns playing notes from the computer keyboard on or off.
+keywords: [typing, keyboard]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:typing.octave1
+kind: command
+title: Typing keyboard octave 1
+summary: Sets the typing keyboard's octave to 1.
+keywords: [typing, octave]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:typing.octave2
+kind: command
+title: Typing keyboard octave 2
+summary: Sets the typing keyboard's octave to 2.
+keywords: [typing, octave]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:typing.octave3
+kind: command
+title: Typing keyboard octave 3
+summary: Sets the typing keyboard's octave to 3.
+keywords: [typing, octave]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:typing.octave4
+kind: command
+title: Typing keyboard octave 4
+summary: Sets the typing keyboard's octave to 4.
+keywords: [typing, octave]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:typing.octave5
+kind: command
+title: Typing keyboard octave 5
+summary: Sets the typing keyboard's octave to 5.
+keywords: [typing, octave]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:typing.octave6
+kind: command
+title: Typing keyboard octave 6
+summary: Sets the typing keyboard's octave to 6.
+keywords: [typing, octave]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:typing.octave7
+kind: command
+title: Typing keyboard octave 7
+summary: Sets the typing keyboard's octave to 7.
+keywords: [typing, octave]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:typing.octave8
+kind: command
+title: Typing keyboard octave 8
+summary: Sets the typing keyboard's octave to 8.
+keywords: [typing, octave]
+tags: [keys]
+status: draft
+---

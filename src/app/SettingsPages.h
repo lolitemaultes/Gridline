@@ -20,8 +20,9 @@ void projectDefaultsPanel(App& a);
 // choice (with the selected channel's colour) handed to the document.
 void newColorsPanel(App& a, float fieldW);
 void publishNewColors(App& a);
-void backupRestorePanel(App& a, float fieldW);
 void hintSettingsPanel(App& a, float fieldW);
+// K-475 A9 (A11ySettingsUi.cpp): Settings > Accessibility (appended as page kAccessibilitySettingsTab).
+void accessibilitySettingsPage(App& a, float fieldW);
 // J-55 (SettingsKeysTheme.cpp): keyboard shortcut editor, theme page, and the
 // read-only shortcut list of Help > Keyboard shortcuts.
 void shortcutSettingsPage(App& a, float fieldW);
@@ -41,6 +42,7 @@ void drawSettingsPage(App& a, int page, float fieldW);
 // K-256: the Layouts page (LayoutSettingsUi.cpp): each layout's control bar, panels, workspaces, pinned
 // commands and switching; Studio's zone keys (K-340).
 constexpr int kLayoutsSettingsTab = 13;
+constexpr int kAccessibilitySettingsTab = 14;  // K-475 A9
 void layoutsSettingsPage(App& a, float fieldW);
 // The layout the page shows next time (View > Window layout > Layout settings, the bar list's More).
 void showLayoutsPageFor(int layout);

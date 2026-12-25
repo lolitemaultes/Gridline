@@ -64,7 +64,7 @@ void phaserImported(FxUnit& u, const float* p, float* L, float* R, int n, const 
   const double width = std::clamp(P("kParamWidth") / 360.0, 0.0, 1.0);
   const int poles = std::clamp(static_cast<int>(std::lround(P("kParamNumPoles"))), 1, 18);
   double wk[18];
-  for (int k = 0; k < poles; ++k) wk[k] = 2.0 * std::sin(3.14159265358979 * std::clamp(f0 * (1.0 + kPhaserSpread[k] * spread), 0.0, sr * 0.25) / sr);
+  for (int k = 0; k < poles; ++k) wk[k] = 2.0 * std::sin(3.14159265358979 * gl::clampSafe(f0 * (1.0 + kPhaserSpread[k] * spread), 0.0, sr * 0.25) / sr);
   const double m = std::clamp(P("kParamWet") / 100.0, 0.0, 1.0), mw = 0.5 - 0.5 * std::cos(1.5707963267948966 * m);
   const float gWet = static_cast<float>(mw), gDry = static_cast<float>(1 - mw * mw);
   for (int i = 0; i < n; ++i) {
@@ -123,7 +123,7 @@ void flangerImported(FxUnit& u, const float* p, float* L, float* R, int n, const
       u.flTri[ch] += (t - u.flTri[ch]) * k1;
       const double tgt = u.flTri[ch] * 0.007 * dep * sr + 0.0001 * sr;
       u.flD[ch] += (tgt - u.flD[ch]) * k2;
-      const double rd = u.ml[ch].tapCubic(static_cast<float>(std::clamp(u.flD[ch], 2.0, maxD)));
+      const double rd = u.ml[ch].tapCubic(static_cast<float>(gl::clampSafe(u.flD[ch], 2.0, maxD)));
       const double xs = io[ch] / kSrcUnit, v = std::fabs(xs + 1.5) - std::fabs(xs - 1.5);
       const double x = 0.5 * v - v * v * v / 54.0;
       double& lp = u.flLp[ch];
@@ -172,7 +172,7 @@ void bodeImported(FxUnit& u, const float* p, float* L, float* R, int n, const Fx
     static const double kStep[3] = {1.0, 4.0 / 3.0, 0.75};
     secs = std::exp2(std::round(idx / 3.0)) * 120.0 * kStep[idx % 3] / (4096.0 * std::max(20.0, c.tempo));
   }
-  const float dly = static_cast<float>(std::clamp(sr * (secs - 0.00027) - 11.0, 2.0, static_cast<double>(u.bd[0].n - 8)));
+  const float dly = static_cast<float>(gl::clampSafe(sr * (secs - 0.00027) - 11.0, 2.0, static_cast<double>(u.bd[0].n - 8)));
   const double blur = std::clamp(P("kParamBlur") / 100.0, 0.0, 1.0), blurT = sr * 0.25 * blur * blur;
   if (u.blLen < 0) u.blLen = blurT;
   const double m = std::clamp(P("kParamWet") / 100.0, 0.0, 1.0);
@@ -213,7 +213,7 @@ void bodeImported(FxUnit& u, const float* p, float* L, float* R, int n, const Fx
       A += 0.5 * As[ch];
       B += 0.5 * Bs[ch];
     }
-    u.bd[0].push(static_cast<float>(A + (B - A) * bal));
+    u.bd[0].push(static_cast<float>(gl::dsp::holdFeedback(A + (B - A) * bal)));  // K-694: the loop is held at a level
     const double Pl = As[0] + (Bs[1] - As[0]) * std::max(0.0, 2 * um - 1), Qr = Bs[1] + (As[0] - Bs[1]) * std::max(0.0, 1 - 2 * um);
     const double yl = 0.5 * (Pl + Qr) - 0.5 * (Qr - Pl) * wid, yr = 0.5 * (Pl + Qr) + 0.5 * (Qr - Pl) * wid;
     const int w = u.bDryW;
@@ -241,7 +241,7 @@ void dimensionRun(FxUnit& u, float* L, float* R, int n, double size, double wet,
     for (int j = 0; j < 4; ++j) {
       if (u.dimD[j] < 0) u.dimD[j] = tgt[j];
       u.dimD[j] += (tgt[j] - u.dimD[j]) * k;
-      r[j] = u.dl[0].tap(static_cast<float>(std::clamp(u.dimD[j], 1.0, maxD)));
+      r[j] = u.dl[0].tap(static_cast<float>(gl::clampSafe(u.dimD[j], 1.0, maxD)));
     }
     u.dimPh += 0.4545 / sr;
     u.dimPh -= std::floor(u.dimPh);

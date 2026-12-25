@@ -1,11 +1,11 @@
 # Gridline - K-123 core B in the real app (hidden, isolated config and HOME, no sound device). ROW picks the row:
-#   takes   : a take rated (one undo step, saved, the same in every layout), soloed (the engine plays that take,
+#   takes   : a take rated (one undo step, saved, the same in Studio and Tracker), soloed (the engine plays that take,
 #             the comp stays), auditioned (plays from the take's start; stopping ends it and goes back).
 #   filter  : the MIDI input filter (pitch bend, pressure, program changes) is each person's: kept after a quit.
 #   recover : notes played while the transport played (not recording) go back where they were heard; notes
 #             played while stopped go in from the pattern's start; one undo step each.
-#   arm     : an armed channel takes what is played and records it (another channel selected); Clips keeps its
-#             own track arming, the other layouts arm channels.
+#   arm     : an armed channel takes what is played and records it (another channel selected); Studio and the
+#             Tracker arm channels.
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -DROW=<row> -P k123_core_b_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -67,15 +67,13 @@ if(ROW STREQUAL "takes")
   expect_match("solo off: the comp plays" "rectake frame 26: played track 3:[^\n]*" "played track 3: 2 \\| song: 2$")
   expect_match("audition: take 2 plays" "rectake frame 40: listen[^\n]*" "listen track 3 take 1 audition 1 playing 1")
   expect_match("stopping ends the audition" "rectake frame 50: listen[^\n]*" "listen track -1 take -1 audition 0 playing 0")
-  # Saved, and the same in every layout.
+  # Saved, and the same in Studio and Tracker.
   run_app("${OUT}/takes.gridline.json" "5 rectake list
-25 rectake list
-45 rectake list
 65 rectake list
 80 quit discard
-" --switch-layout logic@15 --switch-layout live@35 --switch-layout tracker@55)
-  foreach(f 5 25 45 65)
-    expect_match("the rating after a save and load, frame ${f} (Studio, Smooth, Clips, Tracker)" "rectake frame ${f}: track 3[^\n]*" "take 1 rating 2 comp 0")
+" --switch-layout tracker@55)
+  foreach(f 5 65)
+    expect_match("the rating after a save and load, frame ${f} (Studio, Tracker)" "rectake frame ${f}: track 3[^\n]*" "take 1 rating 2 comp 0")
   endforeach()
   file(READ "${OUT}/takes.gridline.json" saved)
   string(REGEX MATCHALL "\"takeRating\": 2" r "${saved}")
@@ -124,6 +122,7 @@ elseif(ROW STREQUAL "recover")
 96 recopt list
 98 undo
 100 recopt list
+110 waitfor never 4.5
 120 sdlkey c down
 130 sdlkey c up
 140 recover
@@ -131,7 +130,7 @@ elseif(ROW STREQUAL "recover")
 150 quit discard
 ")
   expect_match("notes played while not recording are kept" "recover frame 92:[^\n]*" "kept 2 playing 0")
-  expect_match("Recover puts them in, one undo step" "recover frame 94:[^\n]*" "placed 2 timed 1 [^\n]*undo \"recover played notes\"")
+  expect_match("Recover puts them in, one undo step" "recover frame 94:[^\n]*" "placed 2 timed 1 [^\n]*undo \"Capture 2 notes\"")
   string(REGEX MATCH "recnotes frame 8:[^\n]*" before "${out}")
   string(REGEX MATCH "recnotes frame 96:[^\n]*" after "${out}")
   string(REGEX MATCH "recnotes frame 100:[^\n]*" undone "${out}")
@@ -200,16 +199,12 @@ elseif(ROW STREQUAL "arm")
   endforeach()
   message(STATUS "ok - the armed channel recorded the note, the selected one did not")
   expect_match("disarmed: back to the selected channel" "midiarm frame 84:[^\n]*" "live 0 armed \\| lives 0$")
-  # Every layout: Smooth and the Tracker arm channels; Clips arms its own MIDI tracks.
+  # Studio and the Tracker arm channels.
   run_app("${DEMO}" "5 midiarm show
-25 midiarm show
-45 midiarm show
 65 midiarm show
 80 quit discard
-" --switch-layout logic@15 --switch-layout live@35 --switch-layout tracker@55)
+" --switch-layout tracker@55)
   expect_match("Studio arms channels" "midiarm frame 5:[^\n]*" "applies 1")
-  expect_match("Smooth arms channels (its R buttons)" "midiarm frame 25:[^\n]*" "applies 1")
-  expect_match("Clips keeps its own track arming" "midiarm frame 45:[^\n]*" "applies 0")
   expect_match("the Tracker arms channels" "midiarm frame 65:[^\n]*" "applies 1")
 else()
   message(FATAL_ERROR "ROW must be takes, filter, recover or arm")

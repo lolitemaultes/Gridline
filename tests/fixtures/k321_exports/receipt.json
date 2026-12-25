@@ -1,0 +1,152 @@
+{
+  "app": "0.8.0",
+  "date": "2026-12-18T15:30:00",
+  "files": [
+    {
+      "derived": false,
+      "name": "Neon Harbor-Paper Lanterns-Drums_separated--130.00bpm-Am-[Clearance Required].wav",
+      "sha256": "",
+      "song": "Neon Harbor-Paper Lanterns",
+      "ticked": true,
+      "uses": {
+        "entered": 0,
+        "measured": 1,
+        "notMeasured": 0
+      }
+    },
+    {
+      "derived": false,
+      "name": "Neon Harbor-Paper Lanterns-Master--130.00bpm-Am-[Clearance Required].wav",
+      "sha256": "",
+      "song": "Neon Harbor-Paper Lanterns",
+      "ticked": true,
+      "uses": {
+        "entered": 0,
+        "measured": 1,
+        "notMeasured": 0
+      }
+    },
+    {
+      "derived": false,
+      "name": "Velvet Static-Glass Orchard-Keys--96.00bpm-C-[Clearance Required].wav",
+      "sha256": "",
+      "song": "Velvet Static-Glass Orchard",
+      "ticked": true,
+      "uses": {
+        "entered": 1,
+        "measured": 0,
+        "notMeasured": 0
+      }
+    },
+    {
+      "derived": false,
+      "name": "Copper Lane-Night Ferry-Vocals--88.00bpm-Dm-[Clearance Required].wav",
+      "sha256": "",
+      "song": "Copper Lane-Night Ferry",
+      "ticked": true,
+      "uses": {
+        "entered": 0,
+        "measured": 1,
+        "notMeasured": 0
+      }
+    },
+    {
+      "derived": false,
+      "name": "Royalty free kick.wav",
+      "sha256": "",
+      "song": "Royalty free kick",
+      "ticked": false,
+      "uses": {
+        "entered": 0,
+        "measured": 1,
+        "notMeasured": 0
+      }
+    }
+  ],
+  "id": "88d6a4583a43421f",
+  "mode": "song",
+  "project": "Golden Project",
+  "receiptSnapshot": 1,
+  "songs": [
+    {
+      "artist": "Copper Lane",
+      "basis": "",
+      "category": "",
+      "fee": "",
+      "key": "Copper Lane-Night Ferry",
+      "over": false,
+      "playsMs": 12000,
+      "share": "5",
+      "tier": 15,
+      "timelines": [
+        {
+          "part": 0,
+          "ranges": [
+            [
+              20000,
+              26000
+            ]
+          ],
+          "usedMs": 6000
+        }
+      ],
+      "title": "Night Ferry",
+      "usedMs": 6000
+    },
+    {
+      "artist": "Neon Harbor",
+      "basis": "",
+      "category": "B",
+      "fee": "250 EUR",
+      "key": "Neon Harbor-Paper Lanterns",
+      "over": false,
+      "playsMs": 50000,
+      "share": "15",
+      "tier": 15,
+      "timelines": [
+        {
+          "part": 0,
+          "ranges": [
+            [
+              10000,
+              14500
+            ],
+            [
+              40000,
+              44000
+            ]
+          ],
+          "usedMs": 8500
+        }
+      ],
+      "title": "Paper Lanterns",
+      "usedMs": 8500
+    },
+    {
+      "artist": "Velvet Static",
+      "basis": "",
+      "category": "",
+      "fee": "",
+      "key": "Velvet Static-Glass Orchard",
+      "over": false,
+      "playsMs": 0,
+      "share": "",
+      "tier": 2,
+      "timelines": [
+        {
+          "part": 0,
+          "ranges": [
+            [
+              4000,
+              6000
+            ]
+          ],
+          "usedMs": 2000
+        }
+      ],
+      "title": "Glass Orchard",
+      "usedMs": 2000
+    }
+  ]
+}
+

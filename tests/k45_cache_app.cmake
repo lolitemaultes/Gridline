@@ -140,10 +140,11 @@ endif()
 message(STATUS "ok - the startup sweep takes what a crash left and keeps what is needed")
 
 # 4. The Settings control, with the real button (its place from one run, the click in the next; the
-# layout is the same).
+# layout is the same). The section stands below Sample library: the page scrolls down to it first, as a user does.
+set(toCache "4 move 640 500\n6 wheel -3\n")
 fakeCopy("Stale-5555555555555555")
 file(WRITE "${cache}/Stale-5555555555555555/big.bin" "0123456789")
-run(where "2 forget x\n40 cache state\n44 quit discard\n" --show files)
+run(where "2 forget x\n${toCache}40 cache state\n44 quit discard\n" --show files)
 if(NOT where_out MATCHES "cache button ([0-9]+) ([0-9]+)\n")
   message(FATAL_ERROR "FAIL: no button: ${where_out}")
 endif()
@@ -152,7 +153,7 @@ set(by "${CMAKE_MATCH_2}")
 if(bx EQUAL 0)
   message(FATAL_ERROR "FAIL: the Clear cache button did not draw: ${where_out}")
 endif()
-set(s "2 forget cache-cleared\n40 cache state\n42 move ${bx} ${by}\n46 down 0\n48 up 0\n52 shot \"${OUT}/ask.ppm\"\n56 key enter\n58 waitfor cache-cleared 30\n62 cache state\n70 shot \"${OUT}/done.ppm\"\n74 quit discard\n")
+set(s "2 forget cache-cleared\n${toCache}40 cache state\n42 move ${bx} ${by}\n46 down 0\n48 up 0\n52 shot \"${OUT}/ask.ppm\"\n56 key enter\n58 waitfor cache-cleared 30\n62 cache state\n70 shot \"${OUT}/done.ppm\"\n74 quit discard\n")
 run(clear "${s}" --show files)
 must(clear "cache bytes [1-9][0-9]* measured 1" "the section shows the size")
 must(clear "cache clear removed [1-9][0-9]* open 0 saved 1 recovery 1 busy 0 unknown 0" "the button asks, clears what is not needed and says what it kept and why")

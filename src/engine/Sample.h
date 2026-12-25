@@ -75,6 +75,9 @@ inline bool operator!=(const std::vector<float>& a, const SampleRight& b) { retu
 struct Sample {
   std::string path;
   double sampleRate = 44100.0;
+  // K-547, K-480 Q6: the channels of the file it was read from (0: not read from a file). mono() is how it is
+  // kept: a stereo file whose two sides are identical keeps one copy too, but it is a stereo file.
+  int fileChannels = 0;
   std::vector<float> left;  // equal length; mono files share the left channel (setMono)
   SampleRight right;
   size_t frames() const { return left.size(); }
@@ -87,29 +90,36 @@ struct Sample {
     right.alias_ = &left;
   }
   bool mono() const { return right.shared(); }
+  // What to call it: one channel only when its file had one (or, made in memory, it keeps one).
+  bool monoFile() const { return fileChannels > 0 ? fileChannels == 1 : mono(); }
+  // A stereo file whose two sides are identical (kept as one copy).
+  bool identicalSides() const { return fileChannels >= 2 && mono(); }
 
   Sample() = default;
-  Sample(const Sample& o) : path(o.path), sampleRate(o.sampleRate), left(o.left), right(o.right) { rebind(o); }
-  Sample(Sample&& o) noexcept : path(std::move(o.path)), sampleRate(o.sampleRate), left(std::move(o.left)), right(std::move(o.right)) {
+  Sample(const Sample& o) : path(o.path), sampleRate(o.sampleRate), fileChannels(o.fileChannels), left(o.left), right(o.right) { rebind(o); }
+  Sample(Sample&& o) noexcept : path(std::move(o.path)), sampleRate(o.sampleRate), fileChannels(o.fileChannels), left(std::move(o.left)), right(std::move(o.right)) {
     rebind(o);
   }
   Sample& operator=(const Sample& o) {
     if (this != &o) {
-      path = o.path, sampleRate = o.sampleRate, left = o.left, right = o.right;
+      path = o.path, sampleRate = o.sampleRate, fileChannels = o.fileChannels, left = o.left, right = o.right;
       rebind(o);
     }
     return *this;
   }
   Sample& operator=(Sample&& o) noexcept {
     if (this != &o) {
-      path = std::move(o.path), sampleRate = o.sampleRate, left = std::move(o.left), right = std::move(o.right);
+      path = std::move(o.path), sampleRate = o.sampleRate, fileChannels = o.fileChannels, left = std::move(o.left), right = std::move(o.right);
       rebind(o);
     }
     return *this;
   }
 
  private:
-  void rebind(const Sample& o) { right.alias_ = o.right.alias_ ? &left : nullptr; }
+  void rebind(const Sample& o) {
+    right.alias_ = o.right.alias_ ? &left : nullptr;
+    fileChannels = o.fileChannels;
+  }
 };
 
 using SamplePtr = std::shared_ptr<const Sample>;
@@ -117,6 +127,13 @@ using SamplePtr = std::shared_ptr<const Sample>;
 // Decodes a file by content (WAV, FLAC, Ogg Vorbis also inside WAV, WavPack), else by
 // extension (.mp3). nullptr on failure.
 SamplePtr loadSample(const std::string& path, std::string* err = nullptr);
+// K-480 Q6: how a file is read. foldSurround: a 6- or 8-channel file (5.1 / 7.1, engine/Spatial.h order) is folded to
+// stereo (ITU-R BS.775, spatial::foldDown) instead of keeping its front left and right. Only on an explicit user choice,
+// never on load by default (user decision 12-18). Other channel counts read the same either way.
+struct SampleLoadOptions {
+  bool foldSurround = false;
+};
+SamplePtr loadSample(const std::string& path, const SampleLoadOptions& how, std::string* err = nullptr);
 bool isAudioFile(const std::string& path);
 // K-161: the audio file name extensions Gridline opens (file dialogs, drops), lower case with the dot.
 const std::vector<std::string>& audioFileExtensions();
@@ -185,6 +202,29 @@ class SampleCache {
   // J-111: a file that failed to load (not there yet) has arrived: the next
   // get() / request() tries again, and generation() changes so the app rebuilds.
   void forget(const std::string& path);
+  // K-480 Q6: the files the open project plays folded to stereo (its SurroundSettings::foldFiles; the app sets it
+  // before each build of its program). It is what a thread outside a FoldScope reads (the editors, the preview).
+  // Returns true when the choice changed: the readings nothing plays any more then leave with trim().
+  bool setFolded(const std::vector<std::string>& paths);
+  bool folded(const std::string& path) const;  // (as this thread reads it)
+  // For caches of what was made from files: a file's name in them (its path, with a mark when this thread reads it
+  // folded), and what stands for the whole list in the key of a state that may name several files ("" without one).
+  std::string readingKey(const std::string& path) const;
+  std::string foldKey() const;
+  // While an instance lives on a thread, that thread reads files as the given list says: a song built or rendered
+  // reads its own choice, whichever project is open and whatever is switched there meanwhile. Both readings of a
+  // file may be cached at once. Nests (the innermost wins); the list is copied.
+  class FoldScope {
+   public:
+    explicit FoldScope(const std::vector<std::string>& foldFiles);
+    ~FoldScope();
+    FoldScope(const FoldScope&) = delete;
+    FoldScope& operator=(const FoldScope&) = delete;
+
+   private:
+    std::set<std::string> files_;
+    const std::set<std::string>* prev_;
+  };
   // A file that failed to load is not given up for good: every local file in the failed list whose
   // existence, size or modification time changed since it failed is forgotten (the next get() or
   // request() reads it, and generation() changes, so programs build again and editors redraw). The
@@ -192,6 +232,21 @@ class SampleCache {
   // on a web or network drive are not looked at (a mount that stops answering holds the caller).
   // Interface or loader thread only, never the audio thread: it reads file status. Returns how many.
   int recheckFailed(double minInterval = 0.5);
+
+  // K-321h: while an instance lives on a thread, get() and request() on that thread return the
+  // given samples for their paths instead of the cache's (a render's own view of some files: the
+  // Track Receipt's Heard pass plays silent twins). Other threads never see them; the cache is not
+  // touched. Nests (the innermost wins); the map must outlive the instance.
+  class Override {
+   public:
+    explicit Override(const std::map<std::string, SamplePtr>* samples);
+    ~Override();
+    Override(const Override&) = delete;
+    Override& operator=(const Override&) = delete;
+
+   private:
+    const std::map<std::string, SamplePtr>* prev_;
+  };
 
   // While an instance lives on a thread, get() on that thread behaves like
   // request() (program builds in the app: nothing waits for the disk).
@@ -211,8 +266,11 @@ class SampleCache {
   };
 
  private:
-  SamplePtr decodeLocked(std::unique_lock<std::mutex>& lk, const std::string& path);
-  void enqueueLocked(const std::string& path);
+  // The cache, the queue and the failed list hold one entry per reading of a file: its path, or the path with a mark
+  // when it is read folded (keyLocked: as this thread reads it).
+  std::string keyLocked(const std::string& path) const;
+  SamplePtr decodeLocked(std::unique_lock<std::mutex>& lk, const std::string& key);
+  void enqueueLocked(const std::string& key);
   void worker();
   mutable std::mutex mu_;
   std::condition_variable done_;  // a decode finished
@@ -229,6 +287,7 @@ class SampleCache {
   std::map<std::string, FailStamp> failed_;
   long long recheckedAtMs_ = -1;  // (steady clock, mu_)
   std::set<std::string> inflight_;  // being decoded right now
+  std::set<std::string> folded_;    // K-480 Q6: the open project's choice (setFolded)
   std::deque<std::string> queue_;   // waiting for a background decoder
   std::vector<std::thread> workers_;
   bool stop_ = false, paused_ = false;

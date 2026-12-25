@@ -1,0 +1,244 @@
+--- topic
+id: playlist
+kind: window
+title: Playlist
+summary: The song laid out in time: clips on tracks, from left to right.
+keywords: [playlist, arrangement, song, clips, tracks]
+tags: [playlist, arrangement]
+status: draft
+---
+Each clip plays a pattern, an audio file or an automation curve on its track. Drag a clip to move it, its edge to
+make it longer or shorter, and right-click it for its menu.
+
+A track header's menu has **Render to an audio clip**: the track's clips as one audio clip on a free track below it.
+
+--- topic
+id: playlist/toolbar/source
+kind: control
+title: Clip source
+summary: Current clip source: click to choose, right-click: rename & options
+tags: [playlist]
+status: draft
+---
+Shows what the Draw and Paint tools place: a pattern, an audio channel or an automation clip. Click to pick
+another. When it is a pattern, right-click opens that pattern's menu.
+
+
+
+--- topic
+id: playlist/toolbar/playlistToolDraw
+kind: control
+title: Draw tool
+summary: Places, moves and resizes clips.
+statusline: Draw ({key}): click places the current clip source, drag moves, drag an edge to resize / trim, Shift+drag copies, right-click deletes
+commands: [playlist.toolDraw]
+keywords: [draw, place, move, resize, trim, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolPaint
+kind: control
+title: Paint tool
+summary: Paints clips of the current source while you drag.
+statusline: Paint ({key}): paint clips while dragging: the current source, one after another
+commands: [playlist.toolPaint]
+keywords: [paint, clips, fill, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolDelete
+kind: control
+title: Delete tool
+summary: Deletes the clips you click or drag over.
+statusline: Delete ({key}): click or drag over clips to delete them
+commands: [playlist.toolDelete]
+keywords: [delete, erase, remove, clips, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolMute
+kind: control
+title: Mute tool
+summary: Mutes or unmutes the clips you click or drag over.
+statusline: Mute ({key}): click or drag over clips to mute / unmute them
+commands: [playlist.toolMute]
+keywords: [mute, unmute, clips, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolSlip
+kind: control
+title: Slip tool
+summary: Moves a clip's content inside the clip.
+statusline: Slip ({key}): drag inside a clip to move its content without moving the clip
+commands: [playlist.toolSlip]
+keywords: [slip, offset, content, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolWarp
+kind: control
+title: Warp tool
+summary: Stretches audio clips with warp markers.
+statusline: Warp ({key}): click an audio clip to add a warp marker, drag a marker to stretch the audio around it (Alt: off the grid, Shift: slide the audio under it), double-click or right-click removes it
+commands: [playlist.toolWarp]
+keywords: [warp, stretch, marker, audio, timing, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolSlice
+kind: control
+title: Slice tool
+summary: Cuts clips in two, or cuts a region out.
+statusline: Slice ({key}): click a clip to cut it, drag up / down to cut every clip the line crosses, drag sideways to cut out a region (Shift: all tracks, Ctrl+Alt: snap to transients)
+commands: [playlist.toolSlice]
+keywords: [slice, cut, split, transient, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolSelect
+kind: control
+title: Select tool
+summary: Selects clips with a box.
+statusline: Select ({key}): drag a box (Ctrl+drag selects with any tool, Shift adds)
+commands: [playlist.toolSelect]
+keywords: [select, box, selection, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolZoom
+kind: control
+title: Zoom tool
+summary: Zooms the view in and out.
+statusline: Zoom ({key}): drag a range to fill the view, click zooms in, right-click zooms out
+commands: [playlist.toolZoom]
+keywords: [zoom, view, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/playlistToolPlay
+kind: control
+title: Playback tool
+summary: Plays from the pointer while you hold it.
+statusline: Playback ({key}): hold to play from the pointer, drag to scrub
+commands: [playlist.toolPlay]
+keywords: [play, scrub, audition, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/snapicon
+kind: control
+title: Snap
+summary: Opens the snap menu; right-click turns snapping off or on.
+statusline: Snap: click for the grid menu, right-click turns snapping off / on (Alt while dragging bypasses it)
+keywords: [snap, grid, magnet]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/arrangement
+kind: control
+title: Arrangement
+summary: Switches between arrangements and manages them.
+statusline: Arrangement: switch, add, duplicate, rename or delete arrangements
+keywords: [arrangement, switch, duplicate, rename]
+tags: [playlist, arrangement]
+status: draft
+---
+
+--- topic
+id: playlist/toolbar/menubtn
+kind: control
+title: Playlist menu
+summary: Opens the playlist's menu.
+statusline: Playlist options: edit, select, snap, view, picker panel, tracks
+keywords: [menu, playlist, options]
+tags: [playlist, menus]
+status: draft
+---
+
+--- topic
+id: playlist/picker/newPattern
+kind: control
+title: New pattern
+summary: Adds a pattern after the last one and selects it.
+statusline: New pattern: adds one after the last and selects it
+keywords: [pattern, new, add, picker]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/picker/search
+kind: control
+title: Search the clip sources
+summary: Finds a pattern, an audio clip or an automation clip by its name.
+statusline: Shows the patterns, audio clips or automation whose name has these words · Enter: use the first one · Esc: clear
+keywords: [search, find, filter, name, picker, pattern, audio, automation]
+tags: [playlist]
+status: draft
+---
+Type part of a name. The words can be in any order, and capital letters and accents make no difference. An audio clip is also found by the name of its file.
+
+The text stays when you switch between patterns, audio clips and automation. When the list shown has no match, buttons under it lead to the lists that do.
+
+While you search, Select unused and Delete work only on the rows you see. A new pattern clears the search, so you see it.
+
+--- topic
+id: playlist/picker/clearSearch
+kind: control
+title: Clear search
+summary: Empties the search field, so every clip source shows again.
+statusline: Clear search
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/picker/matchesIn[#option:*]
+kind: control
+title: Found in other lists
+summary: Shows the list named on the button, where the search has found something.
+statusline: Shows what matches in this list
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/arrangement
+kind: control
+title: Arrangement area
+summary: Where the clips of the song sit on the tracks, over time.
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: playlist/picker/newPatternBand
+kind: control
+title: New pattern band
+summary: The band at the end of the pattern list: click it to add a pattern.
+tags: [playlist, patterns]
+status: draft
+---

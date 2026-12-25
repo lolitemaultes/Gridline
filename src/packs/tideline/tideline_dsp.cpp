@@ -10,6 +10,7 @@
 #include <cstdint>
 #include "../../engine/Dsp.h"
 #include "tideline.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::tideline {
 
@@ -215,7 +216,7 @@ class Tideline final : public Effect {
           } else {
             p = std::min(p, endAt);  // one shot: hold at the end marker
             pos_ = p;
-            target = curveAt(shape, custom_, p, duration);
+            target = curveAt(shape, custom_, p, duration, true);
           }
           elapsed_ += 1.0;
         } else {
@@ -319,7 +320,7 @@ class Tideline final : public Effect {
   uint32_t srcChannel_ = 0;
   // Adds a trigger at sample `at` (kept sorted and unique; extra ones in one block are dropped).
   void addHit(int at, int n, int& count) {
-    at = std::clamp(at, 0, std::max(0, n - 1));
+    at = gl::clampSafe(at, 0, std::max(0, n - 1));
     int k = count;
     while (k > 0 && hitAt_[static_cast<size_t>(k - 1)] > at) --k;
     if (k > 0 && hitAt_[static_cast<size_t>(k - 1)] == at) return;

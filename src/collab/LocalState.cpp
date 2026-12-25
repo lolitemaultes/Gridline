@@ -1,5 +1,6 @@
 // Gridline - J-111 collaboration: session-only state. See LocalState.h.
 #include "LocalState.h"
+#include "../core/TrackOrder.h"
 #include <cstring>
 #include <algorithm>
 #include <filesystem>
@@ -201,7 +202,11 @@ void maskSessionJson(Json& song) {
   }
   // K-86 part 2: collaboration chat travels under meta/chat:*, never via the song CRDT tree.
   song.object.erase("collabChat");
+  song.object.erase("videoRow");   // K-94: whether this person's Playlist shows the video's row
   song.object.erase("portLinks");  // K-357: this computer's JACK / PipeWire port graph
+  song.object.erase("recordSetups");  // K-358 R3: this computer's record setups (its arms and inputs)
+  if (auto v = song.object.find("video"); v != song.object.end())  // K-94: where the video is on this computer
+    eachIn(v->second, "sources", [](Json& s) { s.object.erase("path"); });
   maskPlugins(song, 0);
 }
 
@@ -229,13 +234,18 @@ void keepClipSession(Clip& in, const Clip& cur) { in.launched = cur.launched; }
 
 namespace {
 
-void keepTrackViews(std::vector<PlaylistTrack>& in, const std::vector<PlaylistTrack>& cur) {
-  for (size_t i = 0; i < in.size() && i < cur.size(); ++i) {
-    in[i].folded = cur[i].folded;
-    in[i].height = cur[i].height;
-    in[i].gridFolded = cur[i].gridFolded;  // K-314 B-05
-    in[i].takeLanes = cur[i].takeLanes;
-    in[i].laneShown = cur[i].laneShown;    // K-314 B-04
+// (K-94: by which track is which, not by number: a collaborator's insert moves the rest down.)
+void keepTrackViews(std::vector<PlaylistTrack>& in, const std::vector<Clip>& inClips, const std::vector<PlaylistTrack>& cur, const std::vector<Clip>& curClips) {
+  const std::vector<int> to = trackorder::trackMoves(trackorder::trackTrace(cur, curClips), trackorder::trackTrace(in, inClips));
+  for (size_t k = 0; k < cur.size(); ++k) {
+    const int i = trackorder::movedTrack(to, static_cast<int>(k));
+    if (i < 0 || static_cast<size_t>(i) >= in.size()) continue;
+    PlaylistTrack& t = in[static_cast<size_t>(i)];
+    t.folded = cur[k].folded;
+    t.height = cur[k].height;
+    t.gridFolded = cur[k].gridFolded;  // K-314 B-05
+    t.takeLanes = cur[k].takeLanes;
+    t.laneShown = cur[k].laneShown;    // K-314 B-04
   }
 }
 
@@ -291,14 +301,17 @@ void keepSessionState(Song& in, const Song& cur) {
     if (const MixerTrack* o = cur.mixerTrack(m.id)) keepMixerSession(m, *o);
   for (auto& c : in.playlist)
     if (const Clip* o = cur.clip(c.id)) keepClipSession(c, *o);
-  keepTrackViews(in.tracks, cur.tracks);
+  keepTrackViews(in.tracks, in.playlist, cur.tracks, cur.playlist);
   for (size_t k = 0; k < in.arrangements.size() && k < cur.arrangements.size(); ++k) {
-    keepTrackViews(in.arrangements[k].tracks, cur.arrangements[k].tracks);
+    keepTrackViews(in.arrangements[k].tracks, in.arrangements[k].playlist, cur.arrangements[k].tracks, cur.arrangements[k].playlist);
   }
   keepTracksShownHere(in, cur);
   in.smooth.library = cur.smooth.library;  // K-112D: this computer's Smooth window state, whatever layout the change came from
   // (D6, R12-03: in.smooth.controls, the Smart Control mappings, are the shared song's)
   in.portLinks = cur.portLinks;  // K-357: this computer's JACK / PipeWire port connections
+  in.recordSetups = cur.recordSetups;  // K-358 R3: this computer's record setups
+  in.videoRow = cur.videoRow;
+  video::keepPlaces(in.video, cur.video);  // K-94: where this computer has the video
 }
 
 uint64_t sessionStateHash(const Song& s) {
@@ -557,11 +570,13 @@ bool stopOwnPlaybackIfChanged(AudioEngine& e, const Song& s, const OwnPlaySig& b
 std::string sharedSongDigest(const Song& in) {
   Song s = in;
   s.nextId = 0;
+  s.flOrigin = FlOrigin();  // K-566: held by whoever imported it
   // project-relative file names: every folder refers to Audio/<sha256>.<ext>
   // (by path elements, so a Windows path with backslashes is matched too)
   forEachRef(s, [](std::string& p, bool) {
     const std::filesystem::path f = std::filesystem::u8path(p);
     if (f.has_parent_path() && f.parent_path().filename() == "Audio") p = "Audio/" + f.filename().u8string();
+    else p = "(missing)";  // K-566: its own computer knows its place, the others a name
   });
   Json j = songToJson(s);
   maskSessionJson(j);  // solo, arm, launch ... are each computer's own (J-111)

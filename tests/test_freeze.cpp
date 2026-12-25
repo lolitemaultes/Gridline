@@ -11,24 +11,32 @@
 //  * hibernate: unloaded, woken, the same sound once awake, left out of project-load preloading;
 //  * undo and redo of a freeze.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 #include "../src/core/Document.h"
+#include "../src/core/HeldFeatures.h"
 #include "../src/core/Json.h"
 #include "../src/core/PluginInfo.h"
 #include "../src/core/PluginParams.h"
 #include "../src/core/Project.h"
 #include "../src/core/ProjectInterop.h"
+#include "../src/core/SingVoice.h"
+#include "../src/core/SingWords.h"
 #include "../src/core/Song.h"
+#include "../src/core/WavWriter.h"
 #include "../src/engine/AudioEngine.h"
 #include "../src/engine/Freeze.h"
 #include "../src/engine/Program.h"
@@ -61,7 +69,7 @@ ObjectId addInsert(Song& s, const std::string& name) {
   MixerTrack m;
   m.id = s.allocateId();
   m.name = name;
-  m.sends = {{s.masterId(), 1.0f, false, false}};
+  m.sends.assign(1, Send{s.masterId(), 1.0f, false, false});
   s.mixer.push_back(m);
   return m.id;
 }
@@ -664,6 +672,308 @@ void heldNotes() {
   }
 }
 
+// K-674: a module note waits for its instrument to load while the song is built anew more than once. Its tracker cells
+// belong to the Program that sent it: that one stays until the note has started, and goes then.
+class CellsGen final : public Generator {
+ public:
+  std::vector<uint8_t> got;  // (a test: may allocate)
+  std::vector<std::pair<int, std::vector<uint8_t>>> all;
+  bool sang = false;
+  singing::SungNote word;
+  int notes = 0;
+  bool active() const override { return false; }
+
+ protected:
+  void onNoteOn(uint32_t, double, float) override { ++notes; }
+  void onNoteOnEx(uint32_t, double pitch, float, const NoteProps& p) override {
+    ++notes;
+    got.clear();
+    if (p.tracker) got.assign(p.tracker, p.tracker + p.trackerLen);
+    all.push_back({noteKey(pitch, p), got});
+    sang = p.sung != nullptr;
+    if (sang) word = *p.sung;
+  }
+  void onNoteOff(uint32_t) override {}
+  void onAllOff() override {}
+  void onKill() override {}
+  void configure(const PluginState&, const ChannelAux&, const ProcessContext&) override {}
+  void render(float*, float*, int) override {}
+};
+
+struct CellsSong {
+  Song s;
+  ObjectId lead = kNoId, pat = kNoId;
+  freeze::Unit unit() const { return channelUnit(lead); }
+  static std::vector<uint8_t> cells(int k) {
+    std::vector<uint8_t> v(400);
+    for (size_t i = 0; i < v.size(); ++i) v[i] = static_cast<uint8_t>(i * 7 + static_cast<size_t>(k) * 13 + 3);
+    return v;
+  }
+};
+CellsSong cellsSong(int notes, Tick step) {
+  Fixture f = fixture();
+  CellsSong c;
+  c.s = f.s, c.lead = f.lead, c.pat = f.pat;
+  for (auto& x : c.s.channels) x.muted = x.id != f.lead;
+  std::vector<Note> v;
+  for (int k = 0; k < notes; ++k) {
+    Note n;
+    n.start = k * step, n.length = 384, n.pitch = 40 + k % 40, n.velocity = 100, n.tracker = CellsSong::cells(k);
+    v.push_back(n);
+  }
+  c.s.pattern(f.pat)->notes[f.lead] = v;
+  freeze::setHibernate(c.s, c.unit(), true);
+  return c;
+}
+void startSong(AudioEngine& eng) {
+  eng.setLooping(false);
+  eng.setOffline(true);
+  eng.setFixedBlock(256);
+  eng.setMode(PlayMode::Song);
+  eng.play();
+}
+// A build with the instrument loaded, and that one is the test's own.
+std::shared_ptr<const Program> awakeWith(ProgramBuilder& b, const CellsSong& c, CellsGen*& gen) {
+  std::shared_ptr<const Program> p = buildAs(b, c.s, {}, {c.unit()});
+  auto own = std::make_unique<CellsGen>();
+  gen = own.get();
+  p->channels[static_cast<size_t>(p->channelIndex(c.lead))].rt->gen = std::move(own);
+  return p;
+}
+
+void heldCells() {
+  // Every way a waiting note ends gives its Program back.
+  enum End { Plays, Panic, Stops, TooOld, ChannelGone, Ends };
+  const char* const how[Ends] = {"it plays", "a panic", "playback stops", "it waited too long", "its channel is deleted"};
+  for (int end = 0; end < Ends; ++end) {
+    const std::string w = std::string("held cells (") + how[end] + "): ";
+    const CellsSong c = cellsSong(1, 0);
+    ProgramBuilder b;
+    b.setSampleRate(kSr);
+    AudioEngine eng(kSr);
+    std::shared_ptr<const Program> p = buildAs(b, c.s, {}, {});
+    const std::weak_ptr<const Program> sender = p;
+    eng.setProgram(std::move(p));
+    startSong(eng);
+    runBlocks(eng, 2);
+    expect(eng.heldNotesWaiting() == 1, (w + "the note waits").c_str());
+    for (int k = 0; k < 4; ++k) {  // edits while the instrument loads
+      eng.setProgram(buildAs(b, c.s, {}, {}));
+      runBlocks(eng, 4);
+      eng.collectGarbage();
+    }
+    expect(!sender.expired(), (w + "the Program the note points into stays").c_str());
+    if (end == Plays) {
+      CellsGen* gen = nullptr;
+      eng.setProgram(awakeWith(b, c, gen));
+      runBlocks(eng, 4);
+      expect(gen->notes == 1 && gen->got == CellsSong::cells(0), "held cells: the instrument gets the note with the cells it was sent with");
+    } else if (end == Panic) {
+      eng.panic();
+    } else if (end == Stops) {
+      eng.stop();
+      runBlocks(eng, 1);
+      CellsGen* gen = nullptr;
+      eng.setProgram(awakeWith(b, c, gen));
+      runBlocks(eng, 4);
+      expect(gen->notes == 0, "held cells: stopped before its instrument was there, the note does not start on its own");
+    } else if (end == TooOld) {
+      runBlocks(eng, 3 * kSr / 256);
+      eng.setProgram(buildAs(b, c.s, {}, {}));
+    } else {
+      Song gone = c.s;
+      gone.channels.erase(std::remove_if(gone.channels.begin(), gone.channels.end(), [&](const Channel& x) { return x.id == c.lead; }), gone.channels.end());
+      eng.setProgram(buildAs(b, gone, {}, {}));
+    }
+    runBlocks(eng, 4);
+    expect(eng.heldNotesWaiting() == 0 && eng.heldFromCount() == 0, (w + "nothing waits, its place is free").c_str());
+    eng.setProgram(buildAs(b, c.s, {}, {}));
+    runBlocks(eng, 4);
+    eng.collectGarbage();
+    expect(sender.expired(), (w + "the Program goes").c_str());
+  }
+  // More notes, each from a Program of its own, than can wait: the oldest go, with their Programs, and those that play all
+  // have their own cells.
+  {
+    const int many = 90;
+    CellsSong c = cellsSong(many, 1);
+    ProgramBuilder b;
+    b.setSampleRate(kSr);
+    AudioEngine eng(kSr);
+    eng.setProgram(buildAs(b, c.s, {}, {}));
+    const int block = static_cast<int>(60.0 / c.s.tempo * kSr / c.s.ppq) + 1;  // about one note
+    std::vector<std::weak_ptr<const Program>> sent;
+    eng.setLooping(false);
+    eng.setOffline(true);
+    eng.setMode(PlayMode::Song);
+    eng.play();
+    std::vector<float> L(static_cast<size_t>(block)), R(L);
+    int most = 0;
+    for (int k = 0; k < many; ++k) {
+      std::shared_ptr<const Program> p = buildAs(b, c.s, {}, {});
+      sent.push_back(p);
+      eng.setProgram(std::move(p));
+      eng.process(L.data(), R.data(), block);
+      most = std::max(most, eng.heldFromCount());
+    }
+    eng.collectGarbage();
+    int alive = 0;
+    for (const auto& x : sent) alive += !x.expired();
+    const int waiting = eng.heldNotesWaiting();
+    CellsGen* gen = nullptr;
+    eng.setProgram(awakeWith(b, c, gen));
+    eng.process(L.data(), R.data(), block);
+    int right = 0;
+    for (const auto& [pitch, cells] : gen->all)
+      for (int k = 0; k < many; ++k)
+        if (40 + k % 40 == pitch && cells == CellsSong::cells(k)) {
+          ++right;
+          break;
+        }
+    std::printf("# held cells: %d Programs sent notes, %d waited, at most %d places used, %d Programs kept, %d notes played, %d with their cells\n", many, waiting, most, alive,
+                gen->notes, right);
+    expect(waiting == 64 && most > 32 && most <= 65, "held cells, too many: 64 wait, no more places than notes and one");
+    expect(alive < many - 8 && gen->notes >= waiting && right == gen->notes, "held cells, too many: the oldest Programs went, every note that plays has its own cells");
+    eng.setProgram(buildAs(b, c.s, {}, {}));
+    runBlocks(eng, 4);
+    eng.panic();
+    runBlocks(eng, 4);
+    expect(eng.heldFromCount() == 0, "held cells, too many: and all places are free again");
+  }
+}
+
+// The same for the word a note sings (K-603): it belongs to the Program that sent the note, as the cells do.
+void heldWord() {
+  CellsSong c = cellsSong(1, 0);
+  c.s.channel(c.lead)->plugin = defaultPluginState(singing::kVoiceType);
+  freeze::setHibernate(c.s, c.unit(), true);
+  Note& n = c.s.pattern(c.pat)->notes[c.lead][0];
+  n.tracker.clear();
+  n.word.text = "stream";
+  const singing::SungNote want = singing::prepared(singing::pronounce({n.word}, c.s.ownWords)[0]);
+  expect(want.onsets == 3 && want.bodies > 0 && want.codas == 1, "held word: \"stream\" has three sounds before its vowel and one behind it");
+  ProgramBuilder b;
+  b.setSampleRate(kSr);
+  AudioEngine eng(kSr);
+  std::shared_ptr<const Program> p = buildAs(b, c.s, {}, {});
+  const std::weak_ptr<const Program> sender = p;
+  eng.setProgram(std::move(p));
+  startSong(eng);
+  runBlocks(eng, 2);
+  expect(eng.heldNotesWaiting() == 1, "held word: the note waits for the voice to load");
+  c.s.pattern(c.pat)->notes[c.lead][0].word.text = "ah";  // the word is changed meanwhile
+  for (int k = 0; k < 4; ++k) {
+    eng.setProgram(buildAs(b, c.s, {}, {}));
+    runBlocks(eng, 4);
+    eng.collectGarbage();
+  }
+  const bool kept = !sender.expired();
+  expect(kept, "held word: the Program the word belongs to stays");
+  if (!kept) return;  // (the note would read freed memory)
+  CellsGen* gen = nullptr;
+  eng.setProgram(awakeWith(b, c, gen));
+  runBlocks(eng, 4);
+  expect(gen->notes == 1 && gen->sang && gen->word.onset == want.onset && gen->word.body == want.body && gen->word.coda == want.coda && gen->word.onsets == want.onsets &&
+             gen->word.bodies == want.bodies && gen->word.codas == want.codas && gen->word.holds == want.holds,
+         "held word: the voice gets the note with the word it was sent with");
+  eng.setProgram(buildAs(b, c.s, {}, {}));
+  runBlocks(eng, 4);
+  eng.collectGarbage();
+  expect(sender.expired() && eng.heldFromCount() == 0, "held word: then the Program goes");
+}
+
+// Words on the notes of a hibernating channel that does not sing: once awake it sounds as if there were none, to the bit.
+void heldWordElsewhere() {
+  AudioBuffer tone(2, 24000);
+  for (int i = 0; i < 24000; ++i) {
+    const float x = 0.5f * static_cast<float>(std::sin(i * 0.05)) * static_cast<float>(24000 - i) / 24000.0f;
+    tone.at(0, static_cast<size_t>(i)) = x, tone.at(1, static_cast<size_t>(i)) = -0.5f * x;
+  }
+  const std::string wav = (fs::path(scratch) / "tone.wav").string();
+  expect(writeWav(wav, tone, kSr), "words elsewhere: a sample to play");
+  for (const char* type : {"gl.sampler", "gl.fm"}) {
+    std::vector<float> out[2];
+    int waited[2] = {0, 0};
+    for (int words = 0; words < 2; ++words) {
+      CellsSong c = cellsSong(6, 24);
+      PluginState& pl = c.s.channel(c.lead)->plugin;
+      pl = defaultPluginState(type);
+      if (std::string(type) == "gl.sampler") pl.data = wav;
+      freeze::setHibernate(c.s, c.unit(), true);
+      for (Note& n : c.s.pattern(c.pat)->notes[c.lead]) {
+        n.tracker.clear();
+        if (words) n.word.text = "stream";
+      }
+      ProgramBuilder b;
+      b.setSampleRate(kSr);
+      AudioEngine eng(kSr);
+      eng.setProgram(buildAs(b, c.s, {}, {}));
+      startSong(eng);
+      runBlocks(eng, 2);
+      waited[words] = eng.heldNotesWaiting();
+      eng.setProgram(buildAs(b, c.s, {}, {c.unit()}));
+      std::vector<float> L(256), R(256);
+      for (int k = 0; k < 400; ++k) {
+        eng.process(L.data(), R.data(), 256);
+        out[words].insert(out[words].end(), L.begin(), L.end());
+        out[words].insert(out[words].end(), R.begin(), R.end());
+      }
+    }
+    float peak = 0;
+    for (float x : out[0]) peak = std::max(peak, std::fabs(x));
+    expect(waited[0] == 1 && waited[1] == 1 && peak > 1e-3f, (std::string("words elsewhere (") + type + "): a note waits and the channel sounds once awake").c_str());
+    expect(std::memcmp(out[0].data(), out[1].data(), out[0].size() * sizeof(float)) == 0,
+           (std::string("words elsewhere (") + type + "): the same with words and without, to the bit").c_str());
+  }
+}
+
+// The same with the interface and the audio on their own threads (for the thread and address sanitizers).
+void heldCellsThreads() {
+  const CellsSong c = cellsSong(200, 6);
+  ProgramBuilder b;
+  b.setSampleRate(kSr);
+  AudioEngine eng(kSr);
+  eng.setProgram(buildAs(b, c.s, {}, {}));
+  startSong(eng);
+  std::atomic<bool> done{false};
+  std::atomic<int> blocks{0};
+  std::thread audio([&] {
+    std::vector<float> L(256), R(256);
+    while (!done.load()) {
+      eng.process(L.data(), R.data(), 256);
+      blocks.fetch_add(1);
+      std::this_thread::yield();
+    }
+  });
+  const auto wait = [&](int n) {
+    for (const int to = blocks.load() + n; blocks.load() < to;) std::this_thread::yield();
+  };
+  int wrong = 0, notes = 0;
+  for (int round = 0; round < 12; ++round) {
+    for (int k = 0; k < 5; ++k) {
+      eng.setProgram(buildAs(b, c.s, {}, {}));
+      wait(1 + k % 3);
+      eng.collectGarbage();
+    }
+    CellsGen* gen = nullptr;
+    std::shared_ptr<const Program> p = awakeWith(b, c, gen);
+    eng.setProgram(p);
+    wait(6);
+    eng.setProgram(buildAs(b, c.s, {}, {}));
+    wait(6);  // (nothing runs the test's instrument any more: `p` keeps it)
+    for (const auto& [pitch, cells] : gen->all) {
+      ++notes;
+      bool ok = false;
+      for (int k = 0; k < 200 && !ok; ++k) ok = 40 + k % 40 == pitch && cells == CellsSong::cells(k);
+      wrong += !ok;
+    }
+  }
+  done.store(true);
+  audio.join();
+  std::printf("# held cells, two threads: %d notes, %d with other cells, %llu waited\n", notes, wrong, static_cast<unsigned long long>(eng.heldNotesDelivered()));
+  expect(notes > 0 && eng.heldNotesDelivered() > 0 && wrong == 0, "held cells, two threads: every note has its own cells");
+}
+
 // K-144: slide notes. A frozen channel renders its slides as it plays them live, and a song note
 // waiting for a hibernating instrument that a slide moves meanwhile sounds at the slide's pitch.
 int crossingsOf(AudioEngine& eng, int blocks) {
@@ -739,6 +1049,7 @@ void undoRedo() {
 }  // namespace
 
 int main() {
+  held::offerVoiceForDevelopment();  // (heldWord; before anything reads the plugin catalogue)
   scratch = (fs::temp_directory_path() / "gridline_k87_freeze").string();
   fs::remove_all(scratch);
   fs::create_directories(scratch);
@@ -753,6 +1064,10 @@ int main() {
   hibernate();
   undoRedo();
   heldNotes();
+  heldCells();
+  heldWord();
+  heldWordElsewhere();
+  heldCellsThreads();
   slides();
   cpuDrop();
   collaboration();

@@ -6,6 +6,7 @@
 //     Colour & echo: the colour shelf and the echo tone; Colour, Echo.
 // Every curve comes from the engine's own laws (sfx_mod.h, sfx_vintage.h); nothing moves with the clock.
 // Grid: cards 12 px from the edges and 8 px apart; knob rows 26 px under a card's top, switch rows at +86.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -20,6 +21,7 @@
 #include "k401fx_ui.h"
 #include "sfx_flcurves.h"
 #include "spacefx.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx {
 
@@ -49,7 +51,7 @@ double freqAt(const PluginState& st, double tm, double tempo, int c) {
   }
   const double ra = pv(st, VpRateLo, 0.025f), rb = pv(st, VpRateHi, 150);
   const double rlo = std::max(1e-4, std::min(ra, rb)), rhi = std::max(1e-4, std::max(ra, rb));
-  double rate = std::clamp<double>(pv(st, VpRate, 0.35f), rlo, rhi);
+  double rate = gl::clampSafe<double>(pv(st, VpRate, 0.35f), rlo, rhi);
   const double spd = rhi > rlo * 1.000001 ? std::clamp(std::log(rate / rlo) / std::log(rhi / rlo), 0.0, 1.0) : 0.0;
   if (bv(st, VpSync)) rate = tempo / 60.0 / (std::max(1.0f, pv(st, VpSyncTicks, 192)) / 192.0);
   const double ph = tm * rate + ph0;
@@ -66,7 +68,7 @@ double lfoRate(const PluginState& st, double tempo) {
   double rate = pv(st, VpRate, 0.35f);
   if (ref) {
     const double ra = pv(st, VpRateLo, 0.025f), rb = pv(st, VpRateHi, 150);
-    rate = std::clamp(rate, std::max(1e-4, std::min(ra, rb)), std::max(1e-4, std::max(ra, rb)));
+    rate = gl::clampSafe(rate, std::max(1e-4, std::min(ra, rb)), std::max(1e-4, std::max(ra, rb)));
   }
   return rate;
 }
@@ -77,7 +79,7 @@ double responseDb(const PluginState& st, double f, double hz, dsp::Biquad& color
   const double sr = 48000;
   const int stages = ref ? 4 : kPhaserStages[std::clamp(iv(st, VpStages), 0, 4)];
   const double fb = pv(st, VpFeedback, 0.35f) * (bv(st, VpInvertFb) ? -1 : 1), mix = pv(st, VpMix, 0.5f);
-  const double tn = std::tan(kPiD * std::clamp(f, 10.0, sr * 0.45) / sr), ac = (tn - 1) / (tn + 1);
+  const double tn = std::tan(kPiD * gl::clampSafe(f, 10.0, sr * 0.45) / sr), ac = (tn - 1) / (tn + 1);
   const double w = 2 * kPiD * hz / sr;
   const std::complex<double> z1 = std::polar(1.0, -w);
   const std::complex<double> A = std::pow((ac + z1) / (1.0 + ac * z1), stages);
@@ -172,6 +174,7 @@ void editorPhaserK401(App& a, const PluginTarget& t, float width) {
   };
   ImGui::SetCursorScreenPos(g0);
   ImGui::InvisibleButton("##graph", ImVec2(g1.x - g0.x, g1.y - g0.y));
+  gsf::live::item("responseGraph");
   const bool graphHov = ImGui::IsItemHovered();
 
   if (page == 0) {
@@ -210,22 +213,22 @@ void editorPhaserK401(App& a, const PluginTarget& t, float width) {
     constexpr float sx = kPad, sw = 384;
     section(cv, sx, kCy, sw, kCh, "SWEEP", col);
     {
-      const float kx = sx + 8, kw = sw - 16;
-      const int n = ref ? 3 : 4;
-      int i = 0;
+      // Legacy: the Stages switch at the card's usual inset, the three knobs evenly in the room beside it
+      constexpr float stagesW = 120;
+      const float kx = ref ? sx + 8 : sx + 12 + stagesW + 8, kw = sx + sw - 8 - kx, cw = std::min(84.0f, kw / 3);
       if (!ref) {
         static const char* kSt[5] = {"4", "6", "8", "10", "12"};
-        segCell(a, t, cv, VpStages, cellX(kx, kw, i++, n), kCy + 26, 120, "Stages", kSt, 5);
+        segCell(a, t, cv, VpStages, sx + 12 + stagesW * 0.5f, kCy + 26, stagesW, "Stages", kSt, 5);
       }
       ImGui::BeginDisabled(manual);
-      knob(a, t, cv, VpFreqMin, cellX(kx, kw, i++, n), kCy + 26, "Min", col, 84, hz);
-      knob(a, t, cv, VpFreqMax, cellX(kx, kw, i++, n), kCy + 26, "Max", col, 84, hz);
+      knob(a, t, cv, VpFreqMin, cellX(kx, kw, 0, 3), kCy + 26, "Min", col, cw, hz);
+      knob(a, t, cv, VpFreqMax, cellX(kx, kw, 1, 3), kCy + 26, "Max", col, cw, hz);
       ImGui::EndDisabled();
-      if (manual) veil(cv, cellX(kx, kw, i - 2, n) - kw / n * 0.5f, kCy + 24, kw / n * 2, 60, "");
+      if (manual) veil(cv, kx, kCy + 24, kw / 3 * 2, 60, "");
       ImGui::BeginDisabled(!manual);
-      knob(a, t, cv, VpManualFreq, cellX(kx, kw, i, n), kCy + 26, "Manual", col, 84, hz);
+      knob(a, t, cv, VpManualFreq, cellX(kx, kw, 2, 3), kCy + 26, "Manual", col, cw, hz);
       ImGui::EndDisabled();
-      if (!manual) veil(cv, cellX(kx, kw, i, n) - kw / n * 0.5f, kCy + 24, kw / n, 60, "");
+      if (!manual) veil(cv, kx + kw / 3 * 2, kCy + 24, kw / 3, 60, "");
       const float pw = (sw - 24 - kGap) * 0.5f;
       dusk::togglePill(a, t, cv, VpManual, sx + 12, kCy + 86, pw, kRowH, "Manual position");
       if (ref) dusk::togglePill(a, t, cv, VpHq, sx + 12 + pw + kGap, kCy + 86, pw, kRowH, "High quality");
@@ -234,7 +237,7 @@ void editorPhaserK401(App& a, const PluginTarget& t, float width) {
     constexpr float fx = sx + sw + kGap, fw = 272;
     section(cv, fx, kCy, fw, kCh, "FEEDBACK", colTone);
     knobRow(a, t, cv, {{VpFeedback, "Amount", pct}, {VpInputHp, "Input HP", hz}, {VpFbHp, "Fb HP", hz}}, fx + 8, kCy + 26, fw - 16, colTone);
-    dusk::togglePill(a, t, cv, VpInvertFb, fx + 12, kCy + 86, fw - 24, kRowH, "Invert");
+    dusk::togglePill(a, t, cv, VpInvertFb, fx + 12, kCy + 86, fw - 24, kRowH, C_("flip", "Invert"));
     // ---- Output card
     constexpr float ox = fx + fw + kGap, ow = kW - kPad - ox;
     section(cv, ox, kCy, ow, kCh, "OUTPUT", colOut);
@@ -264,7 +267,7 @@ void editorPhaserK401(App& a, const PluginTarget& t, float width) {
       char b[16];
       std::snprintf(b, sizeof b, span < 2 ? "%.2f s" : "%.1f s", span * i / 4.0);
       const float x = g0.x + (g1.x - g0.x) * static_cast<float>(i) / 4.0f, tw = ui::TextSizeExact(b).x;
-      cv.dl->AddText(ImVec2(std::clamp(x - tw * 0.5f, g0.x, g1.x - tw), g1.y + cv.d(3.0f)), C.textDim, b);
+      cv.dl->AddText(ImVec2(gl::clampSafe(x - tw * 0.5f, g0.x, g1.x - tw), g1.y + cv.d(3.0f)), C.textDim, b);
     }
     ImGui::PopFont();
     for (int c = 1; c >= 0; --c) {
@@ -301,7 +304,7 @@ void editorPhaserK401(App& a, const PluginTarget& t, float width) {
       knob(a, t, cv, VpTension, cellX(kx, kw, 2, 5), kCy + 26, "Tension", colLfo, kw / 5, pct);
       knob(a, t, cv, VpPhaseLR, cellX(kx, kw, 3, 5), kCy + 26, "L/R phase", colLfo, kw / 5,
            [](double v) { char b[16]; std::snprintf(b, sizeof b, "%.0f\xC2\xB0", v * 360.0); return std::string(b); });
-      knob(a, t, cv, VpStartPhase, cellX(kx, kw, 4, 5), kCy + 26, "Start", colLfo, kw / 5,
+      knob(a, t, cv, VpStartPhase, cellX(kx, kw, 4, 5), kCy + 26, C_("start position", "Start"), colLfo, kw / 5,
            [](double v) { char b[16]; std::snprintf(b, sizeof b, "%.0f\xC2\xB0", v * 360.0); return std::string(b); });
       dusk::togglePill(a, t, cv, VpSync, kPad + 12, kCy + 86, 160, kRowH, "Tempo sync");
       ImGui::EndDisabled();
@@ -324,13 +327,13 @@ void editorPhaserK401(App& a, const PluginTarget& t, float width) {
     dbAxis(18);
     const double sr = 48000;
     dsp::Biquad color;
-    color.set(dsp::Biquad::LowShelf, sr, ref ? std::clamp<double>(pv(st, VpColorFreq, 200), 10, sr * 0.45) : pv(st, VpColorFreq, 200), ref ? 0.5 : 0.7,
+    color.set(dsp::Biquad::LowShelf, sr, ref ? gl::clampSafe<double>(pv(st, VpColorFreq, 200), 10, sr * 0.45) : pv(st, VpColorFreq, 200), ref ? 0.5 : 0.7,
               pv(st, VpColorGain));
     dsp::Biquad lp, hp;
     lp.set(dsp::Biquad::LowPass, sr, pv(st, VpDelayLp, 7000), 0.707, 0);
     hp.set(dsp::Biquad::HighPass, sr, pv(st, VpDelayHp, 100), 0.707, 0);
     auto onePole = [&](double hzv, double fc, bool high) {  // the reference model's first-order echo filters
-      const double k = std::tan(kPiD * std::clamp(fc, 0.01, sr * 0.49) / sr);
+      const double k = std::tan(kPiD * gl::clampSafe(fc, 0.01, sr * 0.49) / sr);
       const std::complex<double> z1 = std::polar(1.0, -2 * kPiD * hzv / sr);
       const double b0 = high ? 1.0 / (1.0 + k) : k / (1.0 + k), b1 = high ? -b0 : b0, a1 = (k - 1.0) / (k + 1.0);
       return std::abs((b0 + b1 * z1) / (1.0 + a1 * z1));
@@ -382,12 +385,12 @@ void editorPhaserK401(App& a, const PluginTarget& t, float width) {
     {
       const float kx = ex + 8, kw = ew - 16;
       const bool sync = bv(st, VpDelaySync);
-      if (!sync) knob(a, t, cv, VpDelayTime, cellX(kx, kw, 0, 6), kCy + 26, "Time", colEcho, kw / 6, [](double v) { return ms(v); });
+      if (!sync) knob(a, t, cv, VpDelayTime, cellX(kx, kw, 0, 6), kCy + 26, C_("duration", "Time"), colEcho, kw / 6, [](double v) { return ms(v); });
       else if (ref) {
         const auto spec = timeknob::forParam(kType, VpDelayTicks, tempo);
-        knob(a, t, cv, VpDelayTicks, cellX(kx, kw, 0, 6), kCy + 26, "Time", colEcho, kw / 6,
+        knob(a, t, cv, VpDelayTicks, cellX(kx, kw, 0, 6), kCy + 26, C_("duration", "Time"), colEcho, kw / 6,
              [spec, tempo](double v) { return spec ? timeknob::readout(*spec, v, tempo, true) : ticksText(v); });
-      } else comboCell(a, t, cv, VpDelaySyncTime, cellX(kx, kw, 0, 6), kCy + 26, 72, "Time");
+      } else comboCell(a, t, cv, VpDelaySyncTime, cellX(kx, kw, 0, 6), kCy + 26, 72, C_("duration", "Time"));
       knob(a, t, cv, VpDelayFb, cellX(kx, kw, 1, 6), kCy + 26, "Feedback", colEcho, kw / 6, pct);
       knob(a, t, cv, VpDelayMix, cellX(kx, kw, 2, 6), kCy + 26, "Mix", colEcho, kw / 6, pct);
       knob(a, t, cv, VpDelayStereo, cellX(kx, kw, 3, 6), kCy + 26, "Stereo", colEcho, kw / 6, pct);

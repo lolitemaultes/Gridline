@@ -127,7 +127,12 @@ int main() {
   for (const char* t : kTypes) {
     const PluginInfo* info = findPlugin(t);
     expect(info && info->kind == PluginKind::Effect, (std::string("catalogued effect: ") + t).c_str());
-    expect(info && info->presets.size() >= 2 && info->presets.size() <= 6, (std::string("2-6 factory presets: ") + t).c_str());
+    // K-481 batch 17: Cipher, Pitch Shifter, Plumb, Stereo Spread and the old Turntable FX have 16 factory presets each.
+    const std::string ty = t;
+    if (ty == "gl.vocoder" || ty == "gl.pitch" || ty == "gl.pitcher" || ty == "gl.scratcher" || ty == "gl.spread")
+      expect(info && info->presets.size() == 16, ("16 factory presets (K-481 batch 17): " + ty).c_str());
+    else
+      expect(info && info->presets.size() >= 2 && info->presets.size() <= 6, ("2-6 factory presets: " + ty).c_str());
     expect(info && info->editorWidth > 0, (std::string("editor width set: ") + t).c_str());
     auto fx = createEffect(t);
     expect(fx != nullptr, (std::string("creates: ") + t).c_str());

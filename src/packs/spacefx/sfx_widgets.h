@@ -9,6 +9,7 @@
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
 #include "../../core/Params.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::spacefx::ui2 {
 
@@ -157,8 +158,8 @@ inline void xyPad(App& a, const PluginTarget& t, int px, int py, ImVec2 size, co
   bool hot = ImGui::IsItemActive() || ImGui::IsItemHovered();
   dl->AddCircleFilled(ImVec2(cx, cy), hot ? 6.f : 5.f, ImGui::IsItemActive() ? P.accent : P.paper);
   smallText(a, dl, ImVec2(p.x + 7, p.y + 5), P.textFaint, title);
-  if (hot) a.setHint(std::string(title) + ": " + dx->name + " " + dx->format(val(cur, px)) + " · " + dy->name + " " + dy->format(val(cur, py)) +
-                     "   (drag \xC2\xB7 double-click reset, at default type \xC2\xB7 right-click menu)");
+  if (hot) a.setHint(keycaps::fill(i18n::N_("%s: %s %s · %s %s   (drag \xC2\xB7 double-click reset, at default type \xC2\xB7 right-click menu)"),
+                                  {std::string(title), dx->name, dx->format(val(cur, px)), dy->name, dy->format(val(cur, py))}));
   ImGui::PopID();
 }
 

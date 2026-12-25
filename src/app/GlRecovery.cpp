@@ -2,9 +2,18 @@
 #include "GlRecovery.h"
 #include <SDL_opengl.h>
 #include <atomic>
+#include <cstdio>
+#if defined(__APPLE__)
+#include <OpenGL/OpenGL.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 #include <cstdlib>
 #include <string>
 #include "../../third_party/imgui/imgui.h"
+#include "../core/Crash.h"
 #include "../core/GlslChoice.h"
 #include "../core/Log.h"
 
@@ -39,7 +48,109 @@ void drainErrors() {
 }
 #endif
 
+// K-511: the native context current on this thread, asked of the system (SDL only remembers the
+// context it made current itself). nullptr when none is, or when this system cannot be asked.
+struct Native {
+  bool asked = false;  // the system can be asked
+  void* main = nullptr;  // the main context's native handle (attach)
+#if defined(_WIN32)
+  using GetFn = HGLRC(WINAPI*)();
+  using SetFn = BOOL(WINAPI*)(HDC, HGLRC);
+  GetFn get = nullptr;
+  SetFn set = nullptr;
+#elif !defined(__APPLE__)
+  void* (*get)() = nullptr;            // glXGetCurrentContext or eglGetCurrentContext, the one in use
+  bool egl = false;
+  void* (*glxDisplay)() = nullptr;     // dev: to leave no context current behind SDL's back
+  int (*glxMake)(void*, unsigned long, void*) = nullptr;
+  void* (*eglDisplay)() = nullptr;
+  unsigned (*eglMake)(void*, void*, void*, void*) = nullptr;
+#endif
+};
+Native gNative;
+
+void* nativeCurrent() {
+#if defined(__APPLE__)
+  return reinterpret_cast<void*>(CGLGetCurrentContext());
+#elif defined(_WIN32)
+  return gNative.get ? reinterpret_cast<void*>(gNative.get()) : nullptr;
+#else
+  return gNative.get ? gNative.get() : nullptr;
+#endif
+}
+
+// Learns how to ask which context is current; the main one must be current now.
+void learnNative() {
+  gNative = Native{};
+#if defined(__APPLE__)
+  gNative.asked = true;
+#elif defined(_WIN32)
+  if (HMODULE m = GetModuleHandleW(L"opengl32.dll")) {
+    gNative.get = reinterpret_cast<Native::GetFn>(reinterpret_cast<void*>(GetProcAddress(m, "wglGetCurrentContext")));
+    gNative.set = reinterpret_cast<Native::SetFn>(reinterpret_cast<void*>(GetProcAddress(m, "wglMakeCurrent")));
+  }
+  gNative.asked = gNative.get != nullptr;
+#else
+  // Only libraries already loaded (SDL loaded the one it uses): the getter that answers with a
+  // context now is the one in use (the other has none current).
+  for (const char* lib : {"libGLX.so.0", "libGL.so.1", "libGL.so"}) {
+    if (void* h = dlopen(lib, RTLD_LAZY | RTLD_NOLOAD)) {
+      auto get = reinterpret_cast<void* (*)()>(dlsym(h, "glXGetCurrentContext"));
+      if (get && get()) {
+        gNative.get = get;
+        gNative.glxDisplay = reinterpret_cast<void* (*)()>(dlsym(h, "glXGetCurrentDisplay"));
+        gNative.glxMake = reinterpret_cast<int (*)(void*, unsigned long, void*)>(dlsym(h, "glXMakeCurrent"));
+        break;
+      }
+    }
+  }
+  if (!gNative.get) {
+    if (void* h = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_NOLOAD)) {
+      auto get = reinterpret_cast<void* (*)()>(dlsym(h, "eglGetCurrentContext"));
+      if (get && get()) {
+        gNative.get = get;
+        gNative.egl = true;
+        gNative.eglDisplay = reinterpret_cast<void* (*)()>(dlsym(h, "eglGetCurrentDisplay"));
+        gNative.eglMake = reinterpret_cast<unsigned (*)(void*, void*, void*, void*)>(dlsym(h, "eglMakeCurrent"));
+      }
+    }
+  }
+  gNative.asked = gNative.get != nullptr;
+#endif
+  gNative.main = gNative.asked ? nativeCurrent() : nullptr;
+  if (gNative.asked && !gNative.main) gNative.asked = false;  // (nothing current: cannot tell)
+}
+
 }  // namespace
+
+bool mainIsCurrent() { return !gNative.asked || nativeCurrent() == gNative.main; }
+
+bool ensureMainCurrent(SDL_Window* window, SDL_GLContext gl) {
+  if (!window || !gl || mainIsCurrent()) return false;
+  // SDL skips a MakeCurrent of the context it believes current: forget it first.
+  SDL_GL_MakeCurrent(window, nullptr);
+  SDL_GL_MakeCurrent(window, gl);
+  static bool told = false;
+  if (!told) {
+    told = true;
+    const char* text = "Another OpenGL context was left current (a plugin's interface): Gridline's own is current again";
+    logging::warning("graphics", text);
+    std::fprintf(stderr, "[graphics] %s\n", text);
+    crash::crumb("graphics", "another OpenGL context was current; ours made current again");
+  }
+  return true;
+}
+
+bool devLeaveContext() {
+#if defined(__APPLE__)
+  return CGLSetCurrentContext(nullptr) == kCGLNoError;
+#elif defined(_WIN32)
+  return gNative.set && gNative.set(nullptr, nullptr);
+#else
+  if (gNative.egl) return gNative.eglDisplay && gNative.eglMake && gNative.eglMake(gNative.eglDisplay(), nullptr, nullptr, nullptr);
+  return gNative.glxDisplay && gNative.glxMake && gNative.glxMake(gNative.glxDisplay(), 0, nullptr);
+#endif
+}
 
 SDL_GLContext createContext(SDL_Window* window) {
 #if !defined(__APPLE__)
@@ -87,6 +198,7 @@ SDL_GLContext createContext(SDL_Window* window) {
 
 void attach() {
   gResetStatus = nullptr;
+  learnNative();  // K-511
 #if !defined(__APPLE__)
   gGlsl = glslForVersionString(reinterpret_cast<const char*>(glGetString(GL_VERSION)));
   drainErrors();

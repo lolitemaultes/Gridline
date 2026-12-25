@@ -1,8 +1,11 @@
 // Gridline — J-27 menu parity operations (see MenuParity.h).
+#include "ClipLock.h"
 #include "MenuParity.h"
 #include "../engine/ClipOps.h"
+#include "I18n.h"
 #include "Meter.h"
 #include "ClipSources.h"
+#include "HeldFeatures.h"
 #include "ChordTools.h"
 #include <algorithm>
 #include <cmath>
@@ -15,6 +18,9 @@
 #include "../engine/ClipSource.h"
 #include "../engine/TimeStretch.h"
 #include "PluginParams.h"
+#include "TrackModes.h"
+#include "ClampSafe.h"
+#include "Timecode.h"
 
 namespace gl::ops {
 
@@ -104,6 +110,7 @@ int sendPatternClipsToTrack(Document& d, ObjectId pattern, int track) {
 
 int firstEmptyTrack(const Song& s) {
   std::vector<bool> used(s.tracks.size(), false);
+  for (size_t i = 0; i < used.size(); ++i) used[i] = s.tracks[i].locked;  // K-581
   for (const auto& c : s.playlist)
     if (c.track >= 0 && c.track < static_cast<int>(used.size())) used[static_cast<size_t>(c.track)] = true;
   for (size_t i = 0; i < used.size(); ++i)
@@ -113,7 +120,9 @@ int firstEmptyTrack(const Song& s) {
 
 // ------------------------------------------------------------ audio clips ----
 
-int pitchAudioClips(Document& d, const std::set<ObjectId>& clips, float cents) {
+int pitchAudioClips(Document& d, const std::set<ObjectId>& all, float cents) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return 0;  // K-581
   int n = 0;
   for (const auto& c : d.song().playlist) n += c.kind == ClipKind::Audio && clips.count(c.id);
   if (!n || cents == 0.0f) return 0;
@@ -124,7 +133,9 @@ int pitchAudioClips(Document& d, const std::set<ObjectId>& clips, float cents) {
   return n;
 }
 
-int reverseAudioClips(Document& d, const std::set<ObjectId>& clips) {
+int reverseAudioClips(Document& d, const std::set<ObjectId>& all) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return 0;  // K-581
   int n = 0;
   for (const auto& c : d.song().playlist) n += c.kind == ClipKind::Audio && clips.count(c.id);
   if (!n) return 0;
@@ -138,7 +149,7 @@ int reverseAudioClips(Document& d, const std::set<ObjectId>& clips) {
 ObjectId makeAudioClipUnique(Document& d, ObjectId clip) {
   const Song& s0 = d.song();
   const Clip* c = s0.clip(clip);
-  if (!c || c->kind != ClipKind::Audio) return kNoId;
+  if (!c || c->kind != ClipKind::Audio || !cliplock::pick(d, clip)) return kNoId;
   const int idx = s0.channelIndex(c->source);
   if (idx < 0) return kNoId;
   ObjectId nid = kNoId;
@@ -166,7 +177,7 @@ int setAudioClipTimeMode(Document& d, const std::set<ObjectId>& clips, int mode)
           ch && isSampler(*ch) && (ch->plugin.params[pp::SmpStretchMode] != choice || (lock && c.syncBpm <= 0)))
         chans.insert(ch->id);
   if (chans.empty()) return 0;
-  d.editSong(choice == 0 ? "switch audio clips to resample"
+  const EditResult made = d.editSong(choice == 0 ? "switch audio clips to resample"
                          : choice == static_cast<int>(stretch::Mode::RubberBand) ? "switch audio clips to Rubber Band"
                                                                                  : "switch audio clips' time mode",
              [&](Song& x) {
@@ -191,6 +202,7 @@ int setAudioClipTimeMode(Document& d, const std::set<ObjectId>& clips, int mode)
                  }
                }
              });
+  if (!made) return 0;  // K-581
   return static_cast<int>(chans.size());
 }
 
@@ -240,7 +252,9 @@ std::vector<AutoPoint> visiblePoints(const AutomationClip& ac, Tick offset, Tick
 }
 }  // namespace
 
-ObjectId mergeAutomationClips(Document& d, const std::set<ObjectId>& clips) {
+ObjectId mergeAutomationClips(Document& d, const std::set<ObjectId>& all) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return kNoId;  // K-581
   const Song& s = d.song();
   std::vector<const Clip*> list;
   for (const auto& c : s.playlist)
@@ -329,6 +343,8 @@ ObjectId laneToAutomationClip(Document& d, ObjectId pattern, ObjectId owner, uin
     if (c.kind == ClipKind::Pattern && c.pattern == pattern) places.push_back(c);
   int track = firstEmptyTrack(s);
   if (track < 0) track = static_cast<int>(s.tracks.size()) - 1;
+  if (cliplock::locked(s, track)) track = static_cast<int>(s.tracks.size());  // K-581: all in use, the last one locked: a new one
+  if (track >= kMaxPlaylistTracks) return kNoId;
   // J-173: the pattern's clip as it is (name, colour, range, curves); unnamed
   // lanes take the target's name, uncoloured ones the pattern's colour.
   AutomationClip ac = playlistClipFromPattern(s, *lane);
@@ -337,6 +353,7 @@ ObjectId laneToAutomationClip(Document& d, ObjectId pattern, ObjectId owner, uin
   ObjectId id = kNoId;
   d.editSong("turn events into automation clip", [&](Song& x) {
     ac.id = id = x.allocateId();
+    if (static_cast<int>(x.tracks.size()) <= track) x.tracks.resize(static_cast<size_t>(track) + 1);
     if (ac.loop <= 0 || ac.loop > patLen) ac.loop = patLen;  // the events repeat with the pattern
     x.automations.push_back(ac);
     if (places.empty()) {
@@ -593,16 +610,27 @@ int addJumpToNextBar(Document& d, Tick pos) {
 const std::vector<SmpteRate>& smpteRates() {
   static const std::vector<SmpteRate> r = {
       {"23.976 fps", 24000.0 / 1001.0, false}, {"24 fps", 24, false},           {"25 fps", 25, false},
-      {"29.97 fps (drop frame)", 30000.0 / 1001.0, true}, {"29.97 fps", 30000.0 / 1001.0, false},
+      {i18n::N_("29.97 fps (drop frame)"), 30000.0 / 1001.0, true}, {"29.97 fps", 30000.0 / 1001.0, false},
       {"30 fps", 30, false}, {"48 fps", 48, false}, {"50 fps", 50, false},
-      {"59.94 fps (drop frame)", 60000.0 / 1001.0, true}, {"59.94 fps", 60000.0 / 1001.0, false},
+      {i18n::N_("59.94 fps (drop frame)"), 60000.0 / 1001.0, true}, {"59.94 fps", 60000.0 / 1001.0, false},
       {"60 fps", 60, false}, {"72 fps", 72, false}, {"120 fps", 120, false}};
   return r;
 }
 
-std::string formatSongTime(const Song& s, double tick, TimeFormat f, bool steps, int smpteRate) {
+std::string rateName(const tc::Rate& r) {
+  for (size_t i = 0; i < tc::standardRates().size(); ++i) {
+    const tc::Rate& k = tc::standardRates()[i];
+    if (k.num * r.den == r.num * k.den && k.drop == r.drop) return smpteRates()[i].name;
+  }
+  char b[48];
+  std::snprintf(b, sizeof b, "%.5g fps", tc::fps(r));
+  return b;
+}
+
+std::string formatSongTime(const Song& s, double tick, TimeFormat f, bool steps, int smpteRate, Tick origin) {
   char buf[96];
   tick = std::max(0.0, tick);
+  const Tick org = origin > 0 && tick >= static_cast<double>(origin) ? origin : 0;  // K-489
   if (f == TimeFormat::BarBeatTick) {
     const Tick bar = std::max<Tick>(1, s.barTicks()), beat = std::max<Tick>(1, s.beatTicks());
     const Tick unit = steps ? std::max<Tick>(1, beat / 4) : beat;
@@ -611,38 +639,34 @@ std::string formatSongTime(const Song& s, double tick, TimeFormat f, bool steps,
     if (!mm.constant()) {
       const MeterSeg& g = mm.segAt(t);
       const Tick u = steps ? std::max<Tick>(1, s.ppq / 4) : g.beat, into = t - mm.barStartAt(t);
-      std::snprintf(buf, sizeof buf, "%03lld:%02lld:%03lld", static_cast<long long>(mm.barIndex(t) + 1), static_cast<long long>(into / u + 1),
+      const int64_t firstBar = org > 0 ? mm.barIndex(org) : 0;
+      std::snprintf(buf, sizeof buf, "%03lld:%02lld:%03lld", static_cast<long long>(mm.barIndex(t) - firstBar + 1), static_cast<long long>(into / u + 1),
                     static_cast<long long>(into % u));
       return buf;
     }
-    std::snprintf(buf, sizeof buf, "%03lld:%02lld:%03lld", static_cast<long long>(t / bar + 1),
-                  static_cast<long long>((t % bar) / unit + 1), static_cast<long long>(t % unit));
+    const Tick r = t - org;
+    std::snprintf(buf, sizeof buf, "%03lld:%02lld:%03lld", static_cast<long long>(r / bar + 1),
+                  static_cast<long long>((r % bar) / unit + 1), static_cast<long long>(r % unit));
     return buf;
   }
   TempoMap map;
   map.build(s);
-  const double sec = std::max(0.0, map.secondsAt(tick));
+  const double sec = std::max(0.0, map.secondsAt(tick) - (org > 0 ? map.secondsAt(static_cast<double>(org)) : 0.0));
   if (f == TimeFormat::MinSecCs) {
     const long long cs = static_cast<long long>(std::floor(sec * 100.0 + 1e-9));
     std::snprintf(buf, sizeof buf, "%lld:%02lld:%02lld", cs / 6000, (cs / 100) % 60, cs % 100);
     return buf;
   }
-  const auto& rates = smpteRates();
-  const SmpteRate& r = rates[static_cast<size_t>(std::clamp(smpteRate, 0, static_cast<int>(rates.size()) - 1))];
-  const int nominal = static_cast<int>(std::lround(r.fps));
-  long long frame = static_cast<long long>(std::floor(sec * r.fps + 1e-9));
-  if (r.drop) {
-    // Drop-frame labels: skip frame numbers 0 and 1 (2 and 3 at 59.94) at the
-    // start of every minute except every tenth minute.
-    const long long dropN = nominal >= 60 ? 4 : 2;
-    const long long perMin = nominal * 60 - dropN, per10 = perMin * 10 + dropN;
-    const long long d10 = frame / per10, m = frame % per10;
-    frame += dropN * 9 * d10 + (m > dropN ? dropN * ((m - dropN) / perMin) : 0);
+  // K-94: the label comes from core/Timecode (the same rate list, in the same order); the seconds-to-frame step
+  // stays here so the display is byte-identical to before (tests/test_k094_timecode.cpp TC-3).
+  if (s.timecode.set && held::video()) {  // K-94: the song's own timecode: its rate, from its start
+    const long long f0 = static_cast<long long>(std::floor(sec * tc::fps(s.timecode.rate) + 1e-6));
+    return tc::format(s.timecode.rate, f0 + s.timecode.startFrame);
   }
-  const long long ff = frame % nominal, totalSec = frame / nominal;
-  std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld%c%02lld", totalSec / 3600, (totalSec / 60) % 60, totalSec % 60,
-                r.drop ? ';' : ':', ff);
-  return buf;
+  const auto& rates = smpteRates();
+  const size_t i = static_cast<size_t>(gl::clampSafe(smpteRate, 0, static_cast<int>(rates.size()) - 1));
+  const long long frame = static_cast<long long>(std::floor(sec * rates[i].fps + 1e-9));
+  return tc::format(tc::standardRates()[i], frame);
 }
 
 // ------------------------------------------------------------ score log ----
@@ -705,12 +729,37 @@ std::vector<Note> scoreLogNotes(const ScoreLog& log, double now, double seconds,
   return out;
 }
 
-int dumpScoreLog(Document& d, ObjectId pattern, ObjectId channel, const ScoreLog& log, double now, double seconds, bool replace) {
+std::vector<Note> scoreLogNotes(const std::vector<PlayedNote>& played, double now, double seconds, double bpm, int ppq) {
+  std::vector<Note> out;
+  if (bpm <= 0 || ppq <= 0) return out;
+  const double from = now - seconds;
+  const double tps = bpm / 60.0 * ppq;  // ticks per second
+  std::vector<std::pair<double, Note>> raw;
+  for (const PlayedNote& p : played) {
+    if (p.on < from || p.on > now) continue;
+    Note n;
+    n.pitch = std::clamp(p.pitch, 0, 127);
+    n.velocity = std::clamp(p.velocity, 1, 127);
+    n.length = std::max<Tick>(1, static_cast<Tick>(std::lround((std::min(p.off, now) - p.on) * tps)));
+    raw.push_back({p.on, n});
+  }
+  if (raw.empty()) return out;
+  std::stable_sort(raw.begin(), raw.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  const double t0 = raw.front().first;
+  for (auto& [t, n] : raw) {
+    n.start = static_cast<Tick>(std::lround((t - t0) * tps));
+    out.push_back(n);
+  }
+  NoteSel sel(out.size(), false);
+  sortNotes(out, sel);
+  return out;
+}
+
+namespace {
+int dumpNotes(Document& d, ObjectId pattern, ObjectId channel, std::vector<Note> add, bool replace) {
   const Song& s = d.song();
   const Pattern* p = s.pattern(pattern);
-  if (!p || !s.channel(channel)) return 0;
-  auto add = scoreLogNotes(log, now, seconds, s.tempo, s.ppq);
-  if (add.empty()) return 0;
+  if (!p || !s.channel(channel) || add.empty()) return 0;
   std::vector<Note> notes;
   if (!replace)
     if (auto it = p->notes.find(channel); it != p->notes.end()) notes = it->second;
@@ -726,6 +775,19 @@ int dumpScoreLog(Document& d, ObjectId pattern, ObjectId channel, const ScoreLog
   d.setNotes(pattern, channel, notes, "score log dump");
   d.endGroup();
   return static_cast<int>(add.size());
+}
+}  // namespace
+
+int dumpScoreLog(Document& d, ObjectId pattern, ObjectId channel, const std::vector<PlayedNote>& played, double now, double seconds, bool replace) {
+  const Song& s = d.song();
+  if (!s.pattern(pattern) || !s.channel(channel)) return 0;
+  return dumpNotes(d, pattern, channel, scoreLogNotes(played, now, seconds, s.tempo, s.ppq), replace);
+}
+
+int dumpScoreLog(Document& d, ObjectId pattern, ObjectId channel, const ScoreLog& log, double now, double seconds, bool replace) {
+  const Song& s = d.song();
+  if (!s.pattern(pattern) || !s.channel(channel)) return 0;
+  return dumpNotes(d, pattern, channel, scoreLogNotes(log, now, seconds, s.tempo, s.ppq), replace);
 }
 
 MidiFileData notesToMidiFile(const std::vector<Note>& notes, int ppq, double bpm, const std::string& name) {
@@ -818,11 +880,15 @@ int deleteLayerChildren(Document& d, ObjectId layer) {
   for (ObjectId k : l->layer)
     if (k != layer && d.song().channel(k)) kids.push_back(k);
   d.beginGroup("delete layer children");
-  for (ObjectId k : kids) d.removeChannel(k);
-  if (const Channel* still = d.song().channel(layer); still && !still->layer.empty())
-    d.editChannel(layer, "delete layer children", [](Channel& c) { c.layer.clear(); });
+  std::set<ObjectId> kept;  // K-581: a channel whose audio clip is on a locked track stays, in the layer too
+  for (ObjectId k : kids)
+    if (!d.removeChannel(k)) kept.insert(k);
+  if (const Channel* still = d.song().channel(layer); still && still->layer.size() > kept.size())
+    d.editChannel(layer, "delete layer children", [&kept](Channel& c) {
+      c.layer.erase(std::remove_if(c.layer.begin(), c.layer.end(), [&kept](ObjectId k) { return !kept.count(k); }), c.layer.end());
+    });
   d.endGroup();
-  return static_cast<int>(kids.size());
+  return static_cast<int>(kids.size() - kept.size());
 }
 
 // ------------------------------------------------------------ live mode ----
@@ -874,6 +940,7 @@ Tick prepareLiveArea(Document& d) {
       }
     }
     x.live.areaEnd = base + shift;
+    if (base == 0) x.live.gridOnly = false;  // K-489: Studio's own live area, shown in its Playlist
   });
   return area;
 }
@@ -910,6 +977,8 @@ Tick prepareClipGrid(Document& d, Tick sceneTicks) {
       if (c.start >= from) c.start += shift;
     for (auto& m : x.markers)
       if (m.pos >= from) m.pos += shift;
+    trackmodes::shiftAfterArea(x, from, shift);  // K-489: the loop range, Project End and chord lane with the song
+    if (from == 0) x.live.gridOnly = true;      // K-489: a grid made from nothing is the clip grid's only
     for (const auto& [t, v] : perTrack)
       for (size_t i = 0; i < v.size(); ++i) {
         Clip k = v[i].sample;
@@ -932,12 +1001,8 @@ bool extendLiveArea(Document& d, Tick end) {
       if (c.start >= from) c.start += shift;
     for (auto& m : x.markers)
       if (m.pos >= from) m.pos += shift;
-    if (x.cycleEnd > x.cycleStart && x.cycleStart >= from) {  // grid2-1118: the loop brace with the arrangement
-      x.cycleStart += shift, x.cycleEnd += shift;
-    }
-    if (x.projectEnd > 0 && x.projectEnd >= from) {
-      x.projectEnd += shift;
-    }
+    trackmodes::shiftAfterArea(x, from, shift);  // grid2-1118, K-489: the loop brace, Project End, chord lane
+    if (from == 0) x.live.gridOnly = true;      // K-489: Clips' first grid row (a drop), Pads' empty grid
     x.live.areaEnd = end;
   });
   return true;

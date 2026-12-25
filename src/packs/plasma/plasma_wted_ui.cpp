@@ -15,6 +15,8 @@
 #include "plasma_dsp.h"
 #include "plasma_ui.h"
 #include "../../app/Widgets.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -62,6 +64,7 @@ void exportFrames(Ctx& c, const Frames& F, const std::string& name) {
   a.fileDialog.onOk = [&a, copy](const std::string& p) {
     AudioBuffer b(1, copy.size() * static_cast<size_t>(kFrameSize));
     for (size_t i = 0; i < copy.size(); ++i) std::copy(copy[i].begin(), copy[i].end(), b.plane(0) + i * static_cast<size_t>(kFrameSize));
+    // exempt: single-cycle wavetable frames (drawn or resynthesised; no sample time survives)
     a.notify(writeWav(p, b, 44100, 24) ? "Exported the wavetable" : "Could not write the file", false);
   };
 }
@@ -372,7 +375,7 @@ void wtEditor(Ctx& c) {
   }
   if (shownName.empty()) shownName = "Custom";
   const int nf = static_cast<int>(F.size());
-  u.wtFrame = std::clamp(u.wtFrame, 0, nf - 1);
+  u.wtFrame = gl::clampSafe(u.wtFrame, 0, nf - 1);
   auto& cur = F[static_cast<size_t>(u.wtFrame)];
   bool& pending = u.wtPending;  // edited in place: committed when the gesture ends
   const char* did = nullptr;    // a table operation (stored at the end of the frame)
@@ -384,34 +387,36 @@ void wtEditor(Ctx& c) {
   {
     char title[16], sub[96];
     std::snprintf(title, sizeof title, "Layer %d", o + 1);
-    std::snprintf(sub, sizeof sub, "%s, %d frame%s", shownName.c_str(), nf, nf == 1 ? "" : "s");
+    std::snprintf(sub, sizeof sub, "%s, %s", shownName.c_str(), i18n::plural(nf, "%d frame", "%d frames").c_str());
     u.back = VLayer;
     advHead(c, title, sub, col, -1);
-    const float w = M(194), x = kAdvIX1 - w, y = kAdvHeadY - M(14);
+    const float w = segWidth(c, M(194), {"Layer 1", "Layer 2", "Layer 3"}, false, T(12)), x = kAdvIX1 - w, y = kAdvHeadY - M(14);
     const int hit = segPick(c, "layers", x, y, w, M(28), {"Layer 1", "Layer 2", "Layer 3"}, o, false, T(12));
     if (hit >= 0 && hit != o) u.wtOsc = hit, u.wtFrame = 0;
-    textR(c, x - M(14), kAdvHeadY - T(11.5f) * 0.68f, "Esc or Back to return", P.textFaint, T(11.5f), false);
+    textLR(c, x - M(14), kAdvHeadY, "Esc or Back to return", P.textFaint, T(11.5f), false);
   }
   const float lx = kAdvIX0, lr = M(1012), lw = lr - lx, rx = M(1030), rw = kAdvIX1 - rx;
   const float ty = kAdvBodyY, th = M(28);
   // ================================================================ tool row: the view, the frame, the clipboard
   {
-    const int hit = segPick(c, "view", lx, ty, M(152), th, {"Edit frame", "3D view"}, u.wt3dEdit ? 1 : 0, false, T(12));
+    // K-545h: each half as wide as its label in the interface language needs (de "Frame bearbeiten"), at least 152 in all
+    const float segW = std::max(M(152), 2.f * std::ceil(std::max(textW(c, "Edit frame", T(12), false), textW(c, "3D view", T(12), false)) + M(24)));
+    const int hit = segPick(c, "view", lx, ty, segW, th, {"Edit frame", "3D view"}, u.wt3dEdit ? 1 : 0, false, T(12));
     if (hit >= 0) u.wt3dEdit = hit == 1;
-    float x = lx + M(152) + M(16);
-    text(c, x, ty + th * 0.5f - T(12) * 0.68f, "Frame", P.textFaint, T(12), false);
+    float x = lx + segW + M(16);
+    textL(c, x, ty + th * 0.5f, "Frame", P.textFaint, T(12), false);
     x += textW(c, "Frame", T(12), false) + M(10);
     {
       char b[24];
       std::snprintf(b, sizeof b, "%d", u.wtFrame + 1);
-      char of[16];
-      std::snprintf(of, sizeof of, "of %d", nf);
+      char of[48];
+      std::snprintf(of, sizeof of, i18n::tr("of %d"), nf);
       MonoText mono;
       const float fw = textW(c, b, T(12), false) + textW(c, of, T(11), false) + M(28);
       c.dl->AddRectFilled(c.p(x, ty), c.p(x + fw, ty + th), P.field, c.s(M(4)));
       c.dl->AddRect(c.p(x, ty), c.p(x + fw, ty + th), P.line, c.s(M(4)));
-      text(c, x + M(10), ty + th * 0.5f - T(12) * 0.68f, b, P.text, T(12), false);
-      text(c, x + M(18) + textW(c, b, T(12), false), ty + th * 0.5f - T(11) * 0.68f, of, P.label, T(11), false);
+      textL(c, x + M(10), ty + th * 0.5f, b, P.text, T(12), false);
+      textL(c, x + M(18) + textW(c, b, T(12), false), ty + th * 0.5f, of, P.label, T(11), false);
       ImGui::SetCursorScreenPos(c.p(x, ty));
       ImGui::InvisibleButton("##framedrag", c.F.sz(fw, th));
       if (ImGui::IsItemHovered()) c.a.setHint("Drag up or down to pick a frame (arrow keys too)"), ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
@@ -419,7 +424,7 @@ void wtEditor(Ctx& c) {
       if (ImGui::IsItemActive()) {
         acc -= ImGui::GetIO().MouseDelta.y / 6.f;
         const int st = static_cast<int>(acc);
-        if (st) u.wtFrame = std::clamp(u.wtFrame + st, 0, nf - 1), acc -= st;
+        if (st) u.wtFrame = gl::clampSafe(u.wtFrame + st, 0, nf - 1), acc -= st;
       } else {
         acc = 0;
       }
@@ -427,7 +432,7 @@ void wtEditor(Ctx& c) {
     }
     for (int i = 0; i < 2; ++i) {
       ImGui::PushID(i + 9400);
-      if (btnLook(c, "step", x, ty, M(30), th, "", false, false, T(12))) u.wtFrame = std::clamp(u.wtFrame + (i ? 1 : -1), 0, nf - 1);
+      if (btnLook(c, "step", x, ty, M(30), th, "", false, false, T(12))) u.wtFrame = gl::clampSafe(u.wtFrame + (i ? 1 : -1), 0, nf - 1);
       if (ImGui::IsItemHovered()) c.a.setHint(i ? "The next frame" : "The frame before");
       const ImVec2 m = c.p(x + M(15), ty + th * 0.5f);
       const float a = c.s(M(3)), sg = i ? -1.f : 1.f;
@@ -440,7 +445,9 @@ void wtEditor(Ctx& c) {
     float r = lr;
     {
       r -= th;
-      if (btnLook(c, "framemore", r, ty, th, th, "...", false, false, T(12))) ImGui::OpenPopup("##wtframes");
+      if (btnLook(c, "framemore", r, ty, th, th, "", false, false, T(12))) ImGui::OpenPopup("##wtframes");
+      sgA11y(i18n::N_("More: duplicate, remove or sort frames"));
+      moreDots(c, r + th * 0.5f - M(11), ty + th * 0.5f - M(11), P.text);
       if (ImGui::IsItemHovered()) c.a.setHint("Remove frames, put them in order, duplicate this one");
       if (ImGui::BeginPopup("##wtframes")) {
         next = F;
@@ -506,7 +513,7 @@ void wtEditor(Ctx& c) {
       tableDepthAt(c, o, x0, y0, w, h);
       ImGui::SetCursorScreenPos(c.p(x0, y0));
       ImGui::InvisibleButton("##depth", c.F.sz(w, h));
-      if (ImGui::IsItemActive()) u.wtFrame = std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - c.p(x0, 0).x) / c.s(w) * nf), 0, nf - 1);
+      if (ImGui::IsItemActive()) u.wtFrame = gl::clampSafe(static_cast<int>((ImGui::GetIO().MousePos.x - c.p(x0, 0).x) / c.s(w) * nf), 0, nf - 1);
       if (ImGui::IsItemHovered()) c.a.setHint("Drag across to pick a frame, then Edit frame to draw it");
     } else {
       for (int i = 1; i < gx; ++i) vline(c, x0 + w * i / gx, y0, y0 + h, theme::withAlpha(P.text, 0.05f));
@@ -636,7 +643,7 @@ void wtEditor(Ctx& c) {
     ImGui::SetCursorScreenPos(c.p(x0, my0));
     ImGui::InvisibleButton("##harm", c.F.sz(w, mh), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const ImVec2 m = ImGui::GetIO().MousePos;
-    const int hi = std::clamp(1 + static_cast<int>((m.x - c.p(x0, 0).x) / c.s(bw)), 1, nh);
+    const int hi = gl::clampSafe(1 + static_cast<int>((m.x - c.p(x0, 0).x) / c.s(bw)), 1, nh);
     if (ImGui::IsItemActive()) {
       const float hv = std::clamp((c.p(0, my0 + mh).y - m.y) / c.s(mh), 0.f, 1.f);
       if (u.wtPhases) {
@@ -673,15 +680,15 @@ void wtEditor(Ctx& c) {
     }
     ImGui::SetCursorScreenPos(c.p(x0, sy));
     ImGui::InvisibleButton("##strip", c.F.sz(w, sh));
-    if (ImGui::IsItemActive()) u.wtFrame = std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - c.p(x0, 0).x) / c.s(fw)), 0, nf - 1);
+    if (ImGui::IsItemActive()) u.wtFrame = gl::clampSafe(static_cast<int>((ImGui::GetIO().MousePos.x - c.p(x0, 0).x) / c.s(fw)), 0, nf - 1);
     if (ImGui::IsItemHovered()) c.a.setHint("Every frame: click or drag to pick one");
   }
   // ================================================================ right: table, draw, change frames, voice
   auto card = [&](float y, float h, const char* title, const char* note) {
     c.dl->AddRectFilled(c.p(rx, y), c.p(rx + rw, y + h), barBg(c), c.s(M(6)));
     c.dl->AddRect(c.p(rx, y), c.p(rx + rw, y + h), P.line, c.s(M(6)));
-    text(c, rx + M(14), y + M(22) - T(13) * 0.68f, title, P.text, T(13), true);
-    if (note && *note) textR(c, rx + rw - M(14), y + M(22) - T(11) * 0.68f, note, P.textFaint, T(11), false);
+    textL(c, rx + M(14), y + M(22), title, P.text, T(13), true);
+    if (note && *note) textLR(c, rx + rw - M(14), y + M(22), note, P.textFaint, T(11), false);
     return y + M(38);
   };
   const float ix = rx + M(14), iw = rw - M(28);
@@ -694,13 +701,13 @@ void wtEditor(Ctx& c) {
     ImGui::SetCursorScreenPos(c.p(ix, y));
     if (ImGui::InvisibleButton("##tblpick", c.F.sz(fw, M(30)))) ImGui::OpenPopup("##tblmenu");
     const bool hv = ImGui::IsItemHovered();
-    if (hv) c.a.setHint(shownName + ": click for every table");
+    if (hv) c.a.setHint(keycaps::fill(i18n::N_("%s: click for every table"), {shownName}));
     c.dl->AddRectFilled(c.p(ix, y), c.p(ix + fw, y + M(30)), P.field, c.s(M(4)));
     c.dl->AddRect(c.p(ix, y), c.p(ix + fw, y + M(30)), hv ? P.lineHi : P.line, c.s(M(4)));
     {
       std::string s = shownName;
-      while (s.size() > 3 && textW(c, s.c_str(), T(12), false) > fw - M(36)) s.pop_back();
-      text(c, ix + M(10), y + M(15) - T(12) * 0.68f, s.c_str(), P.text, T(12), false);
+      s = fitCut(c, s, fw - M(36), T(12), false, 3);  // (translated, whole characters)
+      textL(c, ix + M(10), y + M(15), s.c_str(), P.text, T(12), false);
       const ImVec2 m = c.p(ix + fw - M(14), y + M(15));
       const float a = c.s(M(3.5f));
       c.dl->AddLine(ImVec2(m.x - a, m.y - a * 0.5f), ImVec2(m.x, m.y + a * 0.5f), P.label, std::max(1.f, c.s(M(1.2f))));
@@ -799,14 +806,14 @@ void wtEditor(Ctx& c) {
       ImGui::PushID(b + 9200);
       const bool on = u.wtBrush == b;
       if (btnLook(c, "br", bx, by, bw, bh, "", false, on, T(10))) u.wtBrush = b;
-      if (ImGui::IsItemHovered()) c.a.setHint(std::string("Draw: ") + kBrushName[b] + (b >= BrFlat ? " (fills each grid cell the pointer passes)" : ""));
+      if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(b >= BrFlat ? i18n::N_("Draw: %s (fills each grid cell the pointer passes)") : i18n::N_("Draw: %s"), {trs(kBrushName[b])}));
       brushIcon(c, b, bx + bw * 0.2f, by + M(8), bw * 0.6f, bh - M(16), on ? col : P.label);
       ImGui::PopID();
     }
     y += (bh + M(6)) * 2;
     static const int snaps[4] = {0, 8, 16, 32};
     auto snapRow = [&](const char* label, const char* id, int& v, float yy) {
-      text(c, ix, yy + M(11) - T(11.5f) * 0.68f, label, P.label, T(11.5f), false);
+      textL(c, ix, yy + M(11), label, P.label, T(11.5f), false);
       int cur2 = 0;
       for (int i = 0; i < 4; ++i)
         if (snaps[i] == v) cur2 = i;
@@ -837,8 +844,8 @@ void wtEditor(Ctx& c) {
       const bool hv = ImGui::IsItemHovered();
       c.dl->AddRectFilled(c.p(ix, ry), c.p(ix + iw, ry + M(28)), hv ? P.panelHi : P.panel, c.s(M(4)));
       c.dl->AddRect(c.p(ix, ry), c.p(ix + iw, ry + M(28)), P.line, c.s(M(4)));
-      text(c, ix + M(12), ry + M(14) - T(12) * 0.68f, rows[i].name, P.text, T(12), false);
-      textR(c, ix + iw - M(12), ry + M(14) - T(10.5f) * 0.68f, i == 2 ? between : rows[i].note, P.textFaint, T(10.5f), false);
+      textL(c, ix + M(12), ry + M(14), rows[i].name, P.text, T(12), false);
+      textLR(c, ix + iw - M(12), ry + M(14), i == 2 ? between : rows[i].note, P.textFaint, T(10.5f), false);
       ImGui::PopID();
     }
     if (ImGui::BeginPopup("##wtsingle")) {
@@ -847,7 +854,7 @@ void wtEditor(Ctx& c) {
       if (ImGui::MenuItem(i18n::tr("Normalize"))) normalize(fr), did = "Normalize";
       if (ImGui::MenuItem(i18n::tr("Remove DC offset"))) removeDc(fr), did = "Remove DC";
       if (ImGui::MenuItem(i18n::tr("Reverse"))) std::reverse(fr.begin(), fr.end()), did = "Reverse";
-      if (ImGui::MenuItem(i18n::tr("Invert"))) {
+      if (ImGui::MenuItem(i18n::tr(C_("flip", "Invert")))) {
         for (float& v : fr) v = -v;
         did = "Invert";
       }
@@ -885,7 +892,7 @@ void wtEditor(Ctx& c) {
         for (auto& fr : next) removeDc(fr);
         did = "Remove DC";
       }
-      if (ImGui::MenuItem(i18n::tr("Invert"))) {
+      if (ImGui::MenuItem(i18n::tr(C_("flip", "Invert")))) {
         for (auto& fr : next)
           for (float& v : fr) v = -v;
         did = "Invert all";
@@ -902,7 +909,7 @@ void wtEditor(Ctx& c) {
       for (int sp = 0; sp < 2; ++sp)
         if (ImGui::BeginMenu(sp ? i18n::tr("Spectral") : i18n::tr("Crossfade"))) {
           for (int k : {8, 16, 32, 64, 128, 256})
-            if (ImGui::MenuItem((std::to_string(k) + " frames").c_str())) next = morphTable(F, k, sp == 1), did = "Morph";
+            if (ImGui::MenuItem(i18n::plural(k, "%d frame", "%d frames").c_str())) next = morphTable(F, k, sp == 1), did = "Morph";
           ImGui::EndMenu();
         }
       ImGui::EndPopup();
@@ -918,8 +925,8 @@ void wtEditor(Ctx& c) {
       const float a = c.s(M(2.6f));
       c.dl->AddTriangleFilled(ImVec2(m.x - a * 0.5f, m.y - a), ImVec2(m.x - a * 0.5f, m.y + a), ImVec2(m.x + a * 0.7f, m.y), P.label);
     }
-    text(c, ix + M(14), fy + M(15) - T(12) * 0.68f, "Formula and shifting tools", hv ? P.text : P.label, T(12), false);
-    textR(c, ix + iw, fy + M(15) - T(11) * 0.68f, "6 more", P.textFaint, T(11), false);
+    textL(c, ix + M(14), fy + M(15), "Formula and shifting tools", hv ? P.text : P.label, T(12), false);
+    textLR(c, ix + iw, fy + M(15), "6 more", P.textFaint, T(11), false);
     if (ImGui::BeginPopup("##wttools")) {
       ImGui::TextDisabled("%s", i18n::tr("Formula: x = -1..1 across the cycle, y = 0..1 across the table, in = the current sample"));
       char fb[256];
@@ -970,14 +977,14 @@ void wtEditor(Ctx& c) {
     cy += h + M(10);
   }
   {  // Voice: how the layer plays the table
-    const float h = kPlayY - M(18) - cy;
+    const float h = kPlayY - M(26) - cy;  // ends level with the frame strip
     float y = card(cy, h, "Voice", "how the layer plays the table");
     const int ks[4] = {oscP(o, O_Unison), oscP(o, O_UniDetune), oscP(o, O_UniWidth), oscP(o, O_Warp1)};
     const char* ls[4] = {"Unison", "Detune", "Spread", "Warp"};
     const float dx = iw / 4;
     for (int i = 0; i < 4; ++i) knob(c, ks[i], ix + dx * (i + 0.5f), y + M(14), M(15), ls[i], KnobValue | (i == 2 ? KnobBipolar : 0));
     y += M(64);
-    text(c, ix, y + M(14) - T(12) * 0.68f, "Warp style", P.label, T(12), false);
+    textL(c, ix, y + M(14), "Warp style", P.label, T(12), false);
     {
       reach(oscP(o, O_Warp1Mode));
       const std::string wm = ptext(c, oscP(o, O_Warp1Mode));
@@ -988,8 +995,8 @@ void wtEditor(Ctx& c) {
       c.dl->AddRectFilled(c.p(fx, y), c.p(fx + fw, y + M(28)), P.field, c.s(M(4)));
       c.dl->AddRect(c.p(fx, y), c.p(fx + fw, y + M(28)), hv ? P.lineHi : P.line, c.s(M(4)));
       std::string s = wm;
-      while (s.size() > 3 && textW(c, s.c_str(), T(12), false) > fw - M(30)) s.pop_back();
-      text(c, fx + M(10), y + M(14) - T(12) * 0.68f, s.c_str(), P.text, T(12), false);
+      s = fitCut(c, s, fw - M(30), T(12), false, 3);  // (translated, whole characters)
+      textL(c, fx + M(10), y + M(14), s.c_str(), P.text, T(12), false);
       if (ImGui::BeginPopup("##warpmenu")) {
         warpMenuItems(c, o, 0);
         ImGui::EndPopup();
@@ -1013,8 +1020,8 @@ void wtEditor(Ctx& c) {
                                    oscP(o, O_Warp2),     oscP(o, O_Warp2Var)};
     char note[16];
     std::snprintf(note, sizeof note, "%d more", static_cast<int>(more.size()));
-    text(c, ix + M(14), fy + M(11) - T(12) * 0.68f, "Phase, pitch and stack options", hv ? P.text : P.label, T(12), false);
-    textR(c, ix + iw, fy + M(11) - T(11) * 0.68f, note, P.textFaint, T(11), false);
+    textL(c, ix + M(14), fy + M(11), "Phase, pitch and stack options", hv ? P.text : P.label, T(12), false);
+    textLR(c, ix + iw, fy + M(11), note, P.textFaint, T(11), false);
     for (int k : more) reach(k);
     if (ImGui::BeginPopup("##voicemorepop")) {
       paramRows(c, more);
@@ -1024,7 +1031,7 @@ void wtEditor(Ctx& c) {
 
   // ================================================================ commit
   if (did && !next.empty()) {
-    u.wtFrame = std::clamp(u.wtFrame, 0, static_cast<int>(next.size()) - 1);
+    u.wtFrame = gl::clampSafe(u.wtFrame, 0, static_cast<int>(next.size()) - 1);
     storeFrames(c, o, std::move(next), did);
     pending = false;
     return;

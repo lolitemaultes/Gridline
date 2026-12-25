@@ -1,13 +1,11 @@
 # Notes
 
 Gridline's notes are rich text pages that live in the project: lyrics, to-do lists, mix notes, ideas
-for the next session. The **Notes** plugin is a notebook of up to 100 pages, and Smooth's **Notes**
-drawer holds the **Project** and **Track** notes. Both use the same editor: headings, lists,
-checklists, highlights and links, plus live chips that point at anything in the project and open it
-when clicked.
+for the next session. The **Notes** plugin is a notebook of up to 100 pages. Its editor has headings,
+lists, checklists, highlights and links, plus live chips that point at anything in the project and
+open it when clicked.
 
-Add the Notes plugin from the plugin picker (under Visual) to any mixer track; in Smooth, open the
-**Notes** drawer and pick **Project** or **Track** (the notes of the selected track).
+Add the Notes plugin from the plugin picker (under Visual) to any mixer track.
 
 ## Writing
 

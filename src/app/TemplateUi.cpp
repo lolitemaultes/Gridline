@@ -243,7 +243,7 @@ void newProjectWindow(App& a) {
   }
   ImGui::EndChild();
   ui::DialogFooter(ImGui::GetContentRegionAvail().x);
-  ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x);
+  ImGui::SetCursorPosX(ImGui::GetCursorStartPos().x);  // (K-677: the window's own margin, not the style's)
   if (ui::TextButton("Loop starter...", false, 0, "Build a ready-to-play loop from a style instead")) {
     j59::openLoopStarter(a);
     a.showNewProject = false;
@@ -306,11 +306,12 @@ void saveTemplateWindow(App& a) {
     ImGui::SameLine(110);
   };
   row("Name");
-  ImGui::SetNextItemWidth(340);
+  const float fw = ImGui::GetContentRegionAvail().x;  // (K-677: to the panel's inner edge)
+  ImGui::SetNextItemWidth(fw);
   ImGui::InputText("##tname", T.name, sizeof T.name);
   ui::FocusRing();
   row("Category");
-  ImGui::SetNextItemWidth(300);
+  ImGui::SetNextItemWidth(fw - 36 - 4);
   ImGui::InputText("##tcat", T.category, sizeof T.category);
   ui::FocusRing();
   ImGui::SameLine(0, 4);
@@ -323,7 +324,7 @@ void saveTemplateWindow(App& a) {
   }
   ui::Hint("Existing categories");
   row("Description");
-  ImGui::InputTextMultiline("##tdesc", T.desc, sizeof T.desc, ImVec2(340, 90));
+  ImGui::InputTextMultiline("##tdesc", T.desc, sizeof T.desc, ImVec2(fw, 90), ImGuiInputTextFlags_WordWrap);
   ui::FocusRing();
   ui::EndSection();
   {  // J-158: a long folder is shortened in the middle (it widened the dialog past the main window)

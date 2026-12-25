@@ -1,0 +1,440 @@
+--- topic
+id: plugin[gl.multiband]
+kind: window
+title: Multiband Compressor
+summary: A three-band compressor with its own threshold, ratio and timing per band.
+keywords: [compressor, multiband, dynamics, bands]
+tags: [plugins, effects]
+status: draft
+---
+Two band edges split the sound with 24 dB, linear-phase or Linkwitz-Riley filters, and the mid band can use edges of its own. Each band can be compressed, bypassed or muted, and an output limiter keeps the result just under 0 dBFS. A legacy strip keeps settings of the earlier model, which currently do not change the sound.
+
+--- topic
+id: plugin[gl.multiband]/params/lowBandEdge
+kind: pluginParam
+param: 0
+title: Low band edge
+summary: Where the low band ends and the mid band begins.
+keywords: [crossover, low, band, split]
+tags: [plugins, effects]
+status: draft
+---
+Drag the split handle on the spectrum.
+
+--- topic
+id: plugin[gl.multiband]/params/highBandEdge
+kind: pluginParam
+param: 1
+title: High band edge
+summary: Where the mid band ends and the high band begins.
+keywords: [crossover, high, band, split]
+tags: [plugins, effects]
+status: draft
+---
+Drag the split handle on the spectrum. Keep it above the low band edge.
+
+--- topic
+id: plugin[gl.multiband]/params/lowThreshold
+kind: pluginParam
+param: 2
+title: Low threshold
+summary: The level above which the low band is compressed.
+keywords: [threshold, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+Drag the band's curve sideways.
+
+--- topic
+id: plugin[gl.multiband]/params/lowRatio
+kind: pluginParam
+param: 3
+title: Low ratio
+summary: How strongly the low band is compressed; at its top it limits.
+keywords: [ratio, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/lowGain
+kind: pluginParam
+param: 4
+title: Low gain
+summary: Raises or lowers the low band after compression.
+keywords: [gain, makeup, band]
+tags: [plugins, effects]
+status: draft
+---
+Also applies while the band is bypassed.
+
+--- topic
+id: plugin[gl.multiband]/params/midThreshold
+kind: pluginParam
+param: 5
+title: Mid threshold
+summary: The level above which the mid band is compressed.
+keywords: [threshold, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+Drag the band's curve sideways.
+
+--- topic
+id: plugin[gl.multiband]/params/midRatio
+kind: pluginParam
+param: 6
+title: Mid ratio
+summary: How strongly the mid band is compressed; at its top it limits.
+keywords: [ratio, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/midGain
+kind: pluginParam
+param: 7
+title: Mid gain
+summary: Raises or lowers the mid band after compression.
+keywords: [gain, makeup, band]
+tags: [plugins, effects]
+status: draft
+---
+Also applies while the band is bypassed.
+
+--- topic
+id: plugin[gl.multiband]/params/highThreshold
+kind: pluginParam
+param: 8
+title: High threshold
+summary: The level above which the high band is compressed.
+keywords: [threshold, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+Drag the band's curve sideways.
+
+--- topic
+id: plugin[gl.multiband]/params/highRatio
+kind: pluginParam
+param: 9
+title: High ratio
+summary: How strongly the high band is compressed; at its top it limits.
+keywords: [ratio, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/highGain
+kind: pluginParam
+param: 10
+title: High gain
+summary: Raises or lowers the high band after compression.
+keywords: [gain, makeup, band]
+tags: [plugins, effects]
+status: draft
+---
+Also applies while the band is bypassed.
+
+--- topic
+id: plugin[gl.multiband]/params/attackLegacy
+kind: pluginParam
+param: 11
+title: Attack (legacy)
+summary: A setting of the earlier model, kept for older projects; it no longer changes the sound.
+keywords: [legacy]
+tags: [plugins, effects]
+status: draft
+---
+Each band now has its own attack, release and knee. The editor lists it in the legacy strip.
+
+--- topic
+id: plugin[gl.multiband]/params/releaseLegacy
+kind: pluginParam
+param: 12
+title: Release (legacy)
+summary: A setting of the earlier model, kept for older projects; it no longer changes the sound.
+keywords: [legacy]
+tags: [plugins, effects]
+status: draft
+---
+Each band now has its own attack, release and knee. The editor lists it in the legacy strip.
+
+--- topic
+id: plugin[gl.multiband]/params/lowSpeedLegacy
+kind: pluginParam
+param: 13
+title: Low speed (legacy)
+summary: A setting of the earlier model, kept for older projects; it no longer changes the sound.
+keywords: [legacy]
+tags: [plugins, effects]
+status: draft
+---
+Each band now has its own attack, release and knee. The editor lists it in the legacy strip.
+
+--- topic
+id: plugin[gl.multiband]/params/midSpeedLegacy
+kind: pluginParam
+param: 14
+title: Mid speed (legacy)
+summary: A setting of the earlier model, kept for older projects; it no longer changes the sound.
+keywords: [legacy]
+tags: [plugins, effects]
+status: draft
+---
+Each band now has its own attack, release and knee. The editor lists it in the legacy strip.
+
+--- topic
+id: plugin[gl.multiband]/params/highSpeedLegacy
+kind: pluginParam
+param: 15
+title: High speed (legacy)
+summary: A setting of the earlier model, kept for older projects; it no longer changes the sound.
+keywords: [legacy]
+tags: [plugins, effects]
+status: draft
+---
+Each band now has its own attack, release and knee. The editor lists it in the legacy strip.
+
+--- topic
+id: plugin[gl.multiband]/params/lowKneeLegacy
+kind: pluginParam
+param: 16
+title: Low knee (legacy)
+summary: A setting of the earlier model, kept for older projects; it no longer changes the sound.
+keywords: [legacy]
+tags: [plugins, effects]
+status: draft
+---
+Each band now has its own attack, release and knee. The editor lists it in the legacy strip.
+
+--- topic
+id: plugin[gl.multiband]/params/midKneeLegacy
+kind: pluginParam
+param: 17
+title: Mid knee (legacy)
+summary: A setting of the earlier model, kept for older projects; it no longer changes the sound.
+keywords: [legacy]
+tags: [plugins, effects]
+status: draft
+---
+Each band now has its own attack, release and knee. The editor lists it in the legacy strip.
+
+--- topic
+id: plugin[gl.multiband]/params/highKneeLegacy
+kind: pluginParam
+param: 18
+title: High knee (legacy)
+summary: A setting of the earlier model, kept for older projects; it no longer changes the sound.
+keywords: [legacy]
+tags: [plugins, effects]
+status: draft
+---
+Each band now has its own attack, release and knee. The editor lists it in the legacy strip.
+
+--- topic
+id: plugin[gl.multiband]/params/lowState
+kind: pluginParam
+param: 19
+title: Low state
+summary: Whether the low band is compressed, passed through (Bypass) or silenced (Mute).
+keywords: [state, bypass, mute, band]
+tags: [plugins, effects]
+status: draft
+---
+The S button solos a band by muting the other two; click it again to restore them.
+
+--- topic
+id: plugin[gl.multiband]/params/midState
+kind: pluginParam
+param: 20
+title: Mid state
+summary: Whether the mid band is compressed, passed through (Bypass) or silenced (Mute).
+keywords: [state, bypass, mute, band]
+tags: [plugins, effects]
+status: draft
+---
+The S button solos a band by muting the other two; click it again to restore them.
+
+--- topic
+id: plugin[gl.multiband]/params/highState
+kind: pluginParam
+param: 21
+title: High state
+summary: Whether the high band is compressed, passed through (Bypass) or silenced (Mute).
+keywords: [state, bypass, mute, band]
+tags: [plugins, effects]
+status: draft
+---
+The S button solos a band by muting the other two; click it again to restore them.
+
+--- topic
+id: plugin[gl.multiband]/params/outputLimiter
+kind: pluginParam
+param: 22
+title: Output limiter
+summary: A limiter at the end that keeps the output just under 0 dBFS.
+keywords: [limiter, output, ceiling]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/output
+kind: pluginParam
+param: 23
+title: Output
+summary: The output level after the bands are mixed, before the limiter.
+keywords: [output, level, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/lowAttack
+kind: pluginParam
+param: 24
+title: Low attack
+summary: How fast the low band's compression sets in, from 0.1 to 100 ms.
+keywords: [attack, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/lowRelease
+kind: pluginParam
+param: 27
+title: Low release
+summary: How fast the low band recovers, from 10 ms to 1 s.
+keywords: [release, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/lowKnee
+kind: pluginParam
+param: 30
+title: Low knee
+summary: How hard the low band's knee is: 100 % is a sharp corner, lower is softer.
+keywords: [knee, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/midAttack
+kind: pluginParam
+param: 25
+title: Mid attack
+summary: How fast the mid band's compression sets in, from 0.1 to 100 ms.
+keywords: [attack, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/midRelease
+kind: pluginParam
+param: 28
+title: Mid release
+summary: How fast the mid band recovers, from 10 ms to 1 s.
+keywords: [release, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/midKnee
+kind: pluginParam
+param: 31
+title: Mid knee
+summary: How hard the mid band's knee is: 100 % is a sharp corner, lower is softer.
+keywords: [knee, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/highAttack
+kind: pluginParam
+param: 26
+title: High attack
+summary: How fast the high band's compression sets in, from 0.1 to 100 ms.
+keywords: [attack, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/highRelease
+kind: pluginParam
+param: 29
+title: High release
+summary: How fast the high band recovers, from 10 ms to 1 s.
+keywords: [release, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/highKnee
+kind: pluginParam
+param: 32
+title: High knee
+summary: How hard the high band's knee is: 100 % is a sharp corner, lower is softer.
+keywords: [knee, band, compression]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multiband]/params/midBandLowEdge
+kind: pluginParam
+param: 33
+title: Mid band low edge
+summary: Where the mid band starts, when its edges are set apart from the others.
+keywords: [mid, edge, band]
+tags: [plugins, effects]
+status: draft
+---
+Editing it switches Mid band edges to independent.
+
+--- topic
+id: plugin[gl.multiband]/params/midBandHighEdge
+kind: pluginParam
+param: 34
+title: Mid band high edge
+summary: Where the mid band ends, when its edges are set apart from the others.
+keywords: [mid, edge, band]
+tags: [plugins, effects]
+status: draft
+---
+Editing it switches Mid band edges to independent.
+
+--- topic
+id: plugin[gl.multiband]/params/midBandEdges
+kind: pluginParam
+param: 35
+title: Mid band edges
+summary: Whether the mid band uses the two band edges (linked) or edges of its own (split).
+keywords: [mid, edges, linked, split]
+tags: [plugins, effects]
+status: draft
+---
+Linkwitz-Riley band filters always use the linked edges.
+
+--- topic
+id: plugin[gl.multiband]/params/bandFilters
+kind: pluginParam
+param: 36
+title: Band filters
+summary: How the bands are split: 24 dB filters, linear phase, or Linkwitz-Riley (flat sum).
+keywords: [crossover, filters, linear phase, linkwitz riley]
+tags: [plugins, effects]
+status: draft
+---
+Linear phase keeps the phase intact at the cost of latency; Linkwitz-Riley bands add up flat; the 24 dB filters keep each band tight.

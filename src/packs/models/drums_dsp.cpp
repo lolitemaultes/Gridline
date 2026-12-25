@@ -19,6 +19,7 @@
 #include "drums.h"
 #include "drums_ref.h"
 #include "drums_voice.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -29,6 +30,19 @@ using namespace gl::dsp;
 
 inline float pv(const PluginState& s, int i, float d = 0.f) {
   return i >= 0 && static_cast<size_t>(i) < s.params.size() ? s.params[static_cast<size_t>(i)] : d;
+}
+
+// K-481: a 5 Hz DC blocker on a kick's output (each hit's start phase left an offset on a pattern). It settles to
+// exact zero once the input and its state are silent, so a resting kick still renders exact silence (K-277).
+inline void dcOutBlock(DcBlock& dl, DcBlock& dr, float* L, float* R, int n) {
+  for (int i = 0; i < n; ++i) {
+    const double l = L[i], r = R[i];
+    if (l == 0.0 && r == 0.0 && std::fabs(dl.x1) < 1e-6 && std::fabs(dl.y1) < 1e-6 && std::fabs(dr.x1) < 1e-6 && std::fabs(dr.y1) < 1e-6) {
+      dl.reset(), dr.reset();
+      continue;
+    }
+    L[i] = static_cast<float>(dl.process(l)), R[i] = static_cast<float>(dr.process(r));
+  }
 }
 
 // K-165: a voice's choke fade (cut groups, mono, voice limit), and the note that started it.
@@ -403,8 +417,9 @@ class KickSculptGen final : public Generator {
   };
   void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
     sr_ = ctx.sampleRate;
+    dcL_.setFreq(sr_, 5.0), dcR_.setFreq(sr_, 5.0);  // K-481
     for (int k = 0; k < KsCount; ++k) p_[k] = pv(s, k);
-    const int idx = std::clamp(static_cast<int>(std::lround(p_[KsNoiseSample])), 0, kickNoiseCount() - 1);
+    const int idx = gl::clampSafe(static_cast<int>(std::lround(p_[KsNoiseSample])), 0, kickNoiseCount() - 1);
     noise_ = aux.sample(static_cast<size_t>(idx)).get();
   }
   void onNoteOn(uint32_t id, double pitch, float velocity) override {
@@ -470,6 +485,7 @@ class KickSculptGen final : public Generator {
   }
   void onKill() override {
     for (auto& v : voices_) v.on = false;
+    dcL_.reset(), dcR_.reset();
   }
   void render(float* L, float* R, int n) override {
     const float* p = p_;
@@ -529,9 +545,11 @@ class KickSculptGen final : public Generator {
         }
       }
     }
+    dcOutBlock(dcL_, dcR_, L, R, n);  // K-481
   }
 
  private:
+  DcBlock dcL_, dcR_;
   std::array<Voice, kVoices> voices_;
   float p_[KsCount] = {};
   const Sample* noise_ = nullptr;
@@ -573,6 +591,7 @@ class SweepKickGen final : public Generator {
     double key = 60, note = 60, keyMul = 1;  // K-144: struck key, gliding key, 2^((note − key)/12)
     PitchGlide glide;                        // K-144: reset by `*v = Voice{}`
     InsVoice ins;  // switched on in the envelope page; older states have none
+    DcBlock dc;    // K-481: the voice's own offset taken off ahead of its fade and envelope
   };
   struct RefVoice {
     bool on = false, held = false, ending = false;
@@ -583,13 +602,14 @@ class SweepKickGen final : public Generator {
     double key = 60, note = 60, keyMul = 1;  // K-144: struck key, gliding key, 2^((note − key)/12)
     PitchGlide glide;
     InsVoice ins;
+    DcBlock dc;  // K-481
   };
   void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
     const bool rateChanged = ctx.sampleRate != sr_ || !configured_;
     sr_ = ctx.sampleRate;
     bool changed = rateChanged;
     for (int k = 0; k < SkCount; ++k) {
-      const float x = pv(s, k);
+      const float x = pv(s, k, k == SkLevel ? 1.f : 0.f);  // K-481: an older state has no Level (100 %)
       changed = changed || x != p_[k];
       p_[k] = x;
     }
@@ -625,6 +645,7 @@ class SweepKickGen final : public Generator {
         v = &x;
       }
     v->on = true, v->held = true, v->ending = false, v->id = id, v->age = ++clock_, v->fade = -1;
+    v->dc.reset(), v->dc.setFreq(sr_, 5.0);  // K-481
     v->key = v->note = pitch, v->keyMul = 1, v->glide.stop();
     v->phase = static_cast<uint32_t>(std::lround(p_[SkClick])) << 24;
     const float lo = std::round(p_[SkMinFreq]) - 3600.0f;
@@ -652,6 +673,7 @@ class SweepKickGen final : public Generator {
       }
     *v = Voice{};
     v->on = true;
+    v->dc.setFreq(sr_, 5.0);  // K-481
     v->age = ++clock_;
     const double ref = 130.8128 * std::pow(2.0, (pitch - 60.0) / 12.0);
     v->f0 = ref * std::pow(2.0, p_[SkMaxFreq] / 1200.0);
@@ -722,7 +744,8 @@ class SweepKickGen final : public Generator {
         x *= v.amp;
         v.amp *= v.ampK;
         if (dist > 0) x = std::tanh(x * drive) * norm;
-        const float y = static_cast<float>(x) * 0.8f * v.vel;
+        x = v.dc.process(x);  // K-481: no DC (each hit's start phase left an offset)
+        const float y = static_cast<float>(x) * 0.8f * v.vel * p_[SkLevel];
         float yl = y, yr = y;
         if (v.ins.active()) {
           v.ins.process(yl, yr);
@@ -762,6 +785,7 @@ class SweepKickGen final : public Generator {
           dk = v.fade >= fadeLen ? 0.0f : 0.5f + 0.5f * std::cos(static_cast<float>(kTwoPi) * 0.5f * static_cast<float>(v.fade) / static_cast<float>(fadeLen));
           if (++v.fade >= fadeLen) v.on = false;
         }
+        x = static_cast<float>(v.dc.process(x)) * p_[SkLevel];  // K-481: no DC, then the output level
         float l = x, r = x;
         if (ins) {
           v.ins.processWith(l, r, dk);
@@ -771,10 +795,11 @@ class SweepKickGen final : public Generator {
         }
         L[i] += l;
         R[i] += r;
+        // K-535: the voice ends at the sample its level falls under the reference's end level (it ended at
+        // the end of that host block, so the render depended on the block size).
+        if (v.amp < 0.0002f) v.on = false;
         if (!v.on) break;
       }
-      // The reference ends a voice at the end of the block that falls under this level.
-      if (v.amp < 0.0002f) v.on = false;
     }
   }
 

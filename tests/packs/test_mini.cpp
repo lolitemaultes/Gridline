@@ -123,7 +123,11 @@ int main() {
         continue;
       }
       if (p->category != kCategory || p->kind != PluginKind::Effect || p->editorWidth != 440.f || p->name != e.name) shape = false;
-      if (p->presets.size() < 2 || p->presets.size() > 6) presets = false;
+      // K-481 batch 19: every Mini has 10 factory presets.
+      if (p->presets.size() != 10) {
+        presets = false;
+        std::printf("# %s has %zu presets\n", e.type, p->presets.size());
+      }
       for (const auto& pr : p->presets)
         for (const auto& [k, v] : pr.values)
           if (k < 0 || static_cast<size_t>(k) >= p->params.size() || p->params[static_cast<size_t>(k)].clamp(v) != v) {
@@ -137,7 +141,7 @@ int main() {
       if (p.category == kCategory) ++inCategory;
     expect(kEntryCount == 35 && listed, "all 35 Mini plugins are in the catalogue");
     expect(shape && inCategory == 35, "category Gridline Suite Mini, effects, one editor width, catalogue names");
-    expect(presets, "2 to 6 factory presets each, every value in range");
+    expect(presets, "10 factory presets each (K-481 batch 19), every value in range");
     expect(names, "Mini names are unique");
   }
 

@@ -96,6 +96,14 @@ bool removeKey(Harmony& h, ObjectId id);
 // False (nothing changed) when a word is not a chord; `bad` receives it.
 bool typeChords(Harmony& h, Song& idSource, Tick start, Tick each, const std::string& text, std::string* bad = nullptr);
 
+// ---- K-477 H2: notes against the chord ----
+// The role of `pitch` in the chord: "root", "3rd", "5th", "flat 5th", "7th", "9th", "sharp 11th", ...,
+// "bass" for a slash bass that is not a chord tone; "" when the pitch is not in the chord.
+std::string toneRole(const harmony::ChordSpell& c, int pitch);
+// The chord voiced from a clicked key: its lowest note is the chord's bass (the slash bass, else the
+// root) at or below `pitch`, then each tone above it once, ascending (MIDI range kept).
+std::vector<int> voiceFrom(const harmony::ChordSpell& c, int pitch);
+
 // Sorts, drops invalid items (no id, length <= 0, duplicate ids), clamps fields. Load and every edit.
 void normalize(Harmony& h);
 // Highest id used (for Song::nextId after a load).
@@ -129,7 +137,8 @@ chord::Chord chordOf(const harmony::ChordSpell& s);
 // True when the key is written with flats (F, Bb, Eb ... major; D, G, C ... minor).
 bool keyUsesFlats(int key, int scale);
 // Writes a progression into the lane from `start` (what was there is replaced). Returns the chords' ids.
-std::vector<ObjectId> placeProgression(Harmony& h, Song& idSource, const chord::ChordProgression& p, Tick start);
+// `notBefore`: what lies before it is cut off (a pattern whose clip starts inside it).
+std::vector<ObjectId> placeProgression(Harmony& h, Song& idSource, const chord::ChordProgression& p, Tick start, Tick notBefore = 0);
 // The lane's chords sounding in [from, to) as a progression in `key`/`scale` (lengths kept; a gap
 // becomes part of the chord before it).
 chord::ChordProgression progressionOf(const Harmony& h, Tick from, Tick to, int key, int scale);

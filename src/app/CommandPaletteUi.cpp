@@ -10,6 +10,7 @@
 #include <set>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/HeldFeatures.h"
 #include "../core/I18n.h"
 #include "../core/LayoutHomes.h"
 #include "../core/Keymap.h"
@@ -30,6 +31,10 @@
 #include "Widgets.h"
 #include "Windows.h"
 #include "imgui_hooks/ImGuiItemHook.h"
+#include "../core/GsfHelp.h"
+#include "GsfLive.h"
+#include "HelpWindow.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::cmdpalette {
 
@@ -42,7 +47,7 @@ using theme::pal;
 int gSkip = 0;  // SkipRows depth
 
 constexpr const char* kSep = " > ";
-constexpr int kCategories = 5;  // All, then one per Kind
+constexpr int kCategories = 6;  // All, then one per Kind (K-482 H6b: Help last)
 
 // --------------------------------------------------------------- unseen ----
 // Draws `f` into a window nobody sees: fully clipped (nothing reaches the screen), no
@@ -164,8 +169,8 @@ void lightRow(ImVec2 a, ImVec2 b) {
   const float k = static_cast<float>(std::clamp(left / 0.8, 0.0, 1.0));
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(a, b, theme::withAlpha(P.accent, 0.16f * k), theme::kRadiusLg);
-  dl->AddRect(a, b, theme::withAlpha(P.accent, 0.75f * k), theme::kRadiusLg, 0, 1.5f);
+  dl->AddRectFilled(a, b, theme::withAlpha(P.accent, 0.16f * k), theme::radiusLg());
+  dl->AddRect(a, b, theme::withAlpha(P.accent, 0.75f * k), theme::radiusLg(), 0, 1.5f);
   if (!gHi.scrolled) {
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     ImGui::SetScrollFromPosY(a.y - w->Pos.y, 0.35f);
@@ -210,7 +215,7 @@ void walkSettings(App& a, std::vector<SetRec>& out) {
 }
 
 // ------------------------------------------------------------- actions ----
-enum class Act { Menu, Key, Window, Picker, Channel, Effect, Setting, Plugin };
+enum class Act { Menu, Key, Window, Picker, Channel, Effect, Setting, Plugin, Help };
 struct Action {
   Act act = Act::Menu;
   int root = 0;  // Menu
@@ -224,7 +229,7 @@ struct Action {
   ObjectId obj = kNoId;  // Channel / Effect
   int slot = -1;
   int page = 0;  // Setting
-  std::string type;  // Plugin
+  std::string type;  // Plugin; Help: the topic id
 };
 
 struct WinDef {
@@ -237,8 +242,9 @@ const WinDef kWindows[] = {
     {"Playlist", "Playlist", &App::showPlaylist, "view.playlist"},
     {"Channel rack", "Channel rack", &App::showRack, "view.channelRack"},
     {"Piano roll", "Piano roll", &App::showPiano, "view.pianoRoll"},
+    {"Score", "Score", &App::showScore, "view.score"},  // K-560: while it is offered (listed)
     {"Mixer", "Mixer", &App::showMixer, "view.mixer"},
-    {"LFO board", "LFO board", &App::showLfoBoard, "view.lfoBoard"},  // K-247
+    {"LFO board", "Modulation", &App::showLfoBoard, "view.lfoBoard"},  // K-247; K-476 M4: shown as Modulation
     {"Browser", "Browser", &App::showBrowser, "view.browser"},
     {"Plugin picker", "Plugin picker", nullptr, "view.pluginPicker"},
     {"Master chain", "Master chain", &App::showMaster, nullptr},
@@ -255,21 +261,17 @@ const WinDef kWindows[] = {
     {"About Gridline", "About Gridline", &App::showAbout, nullptr},
 };
 constexpr int kWindowCount = static_cast<int>(sizeof kWindows / sizeof kWindows[0]);
+bool listed(const WinDef& w) { return w.flag != &App::showScore || held::score(); }
 // A window's row: its name, or for a view of a shared window (the mixer's Stage) the view's own name.
 const char* rowName(const WinDef& w) { return w.flag == &App::showStage ? w.menuEn : w.name; }
-// The row's shown name: the menu item's for a window whose stable name reads differently (the pads).
-// clips-audit (F3): in Clips the piano roll is its clip band's notes editor.
+// The row's shown name: the menu item's for a window whose stable name reads differently (the pads; K-476 M4:
+// the LFO board, shown as Modulation).
 const char* rowLabel(const WinDef& w) {
-  if (w.flag == &App::showPiano && layoutui::active() == layout::Preset::Live) return i18n::N_("Notes editor");
-  return w.flag == &App::showLivePads ? w.menuEn : rowName(w);
+  return w.flag == &App::showLivePads || w.flag == &App::showLfoBoard ? w.menuEn : rowName(w);
 }
 
 // Where a keymap command without a menu item lives.
 const char* commandHomeEn(const keys::Command& c) {
-  if (layoutui::active() == layout::Preset::Live) {  // clips-audit (F3): Clips' names for the editors
-    if (c.context == keys::Context::PianoRoll) return i18n::N_("Notes editor");
-    if (c.context == keys::Context::Playlist) return i18n::N_("Arrangement");
-  }
   if (c.context != keys::Context::Global) return keys::contextName(c.context);
   const std::string id = c.id;
   static const std::pair<const char*, const char*> kHomes[] = {
@@ -307,6 +309,7 @@ bool App::*contextFlag(keys::Context c) {
 
 // ------------------------------------------------------------- state ----
 struct State {
+  const App* owner = nullptr;  // K-615: the window it was opened in (a host can hold several Gridline windows)
   bool open = false, wantFocus = false, needBuild = false, built = false;
   int openFrame = -10;
   char query[192] = "";
@@ -332,7 +335,7 @@ struct State {
   keys::Context injectCtx = keys::Context::Global;
   int injectWait = 0;
   // Dev requests (handled inside a frame).
-  bool devDump = false, devState = false;
+  bool devDump = false, devState = false, devDrawn = false, devFit = false;  // devDrawn: print the drawn rows' texts; devFit: the command labels cut at this width
   std::string devRun;
   int devFrame = 0;
 };
@@ -344,15 +347,33 @@ void addRow(std::vector<Entry>& rows, std::vector<Action>& acts, Entry e, Action
   acts.push_back(std::move(act));
 }
 
-// N46-09: the Tracker's own screens and help are not Clips commands (the pattern editor would
-// dock in the clip band).
-// N47-13: nor Studio's song / pattern switch, its Back to the playlist, its playlist tools and the
-// window keys of the windows above.
-bool notClipsCommand(const char* id) {
-  return std::strcmp(id, "view.patternEditor") == 0 || std::strcmp(id, "help.trackerKeys") == 0 || std::strcmp(id, "transport.songMode") == 0 ||
-         std::strcmp(id, "view.backToPlaylist") == 0 || std::strcmp(id, "view.playlist") == 0 || std::strcmp(id, "view.channelRack") == 0 ||
-         (std::strncmp(id, "playlist.tool", 13) == 0 && std::strcmp(id, "playlist.toolDraw") != 0) ||
-         std::strncmp(id, "pattern.", 8) == 0;  // clips-audit (F3): Clips has clips, not patterns
+// K-563: commands only one layout answers: Studio's playlist, mixer and graph editor views have no counterpart
+// on the Tracker's pages, and the Tracker's header, tools and pattern zoom none in Studio.
+constexpr const char* kStudioOnly[] = {
+    "playlist.selectAll", "playlist.deselect", "playlist.cut", "playlist.copy", "playlist.paste", "playlist.delete",
+    "playlist.mute", "playlist.toolDraw", "playlist.toolPaint", "playlist.toolDelete", "playlist.toolMute",
+    "playlist.toolSlip", "playlist.toolSlice", "playlist.toolSelect", "playlist.toolZoom", "playlist.toolPlay",
+    "playlist.toolWarp", "playlist.loopMarkers", "playlist.meterChange", "playlist.stretchResize", "playlist.fades",
+    "playlist.zeroCross", "playlist.picker", "playlist.quickZoom1", "playlist.quickZoom2", "playlist.quickZoom3",
+    "playlist.zoomSelection", "playlist.zoomIn", "playlist.zoomOut", "playlist.zoomFit", "playlist.chopWindow",
+    "playlist.sliceGrid", "playlist.duplicateTime", "playlist.insertSpace", "playlist.deleteSpace",
+    "playlist.consolidateTime", "piano.chordStamp", "rack.graphEditor", "mixer.renderArmed", "mixer.renderSelected",
+    "mixer.waveforms", "mixer.inspector",
+};
+constexpr const char* kTrackerOnly[] = {
+    "view.headerBand", "view.transposeBox", "view.cleanUp", "view.advancedEdit", "view.midiBox", "view.sampleTools",
+    "view.zoomTracksIn", "view.zoomTracksOut", "view.zoomTracksFit", "view.files", "view.sampleEditor", "help.trackerKeys",
+    "transport.cycle",
+};
+const char* otherLayoutOnly(const std::string& id, bool tracker) {
+  if (tracker) {
+    for (const char* c : kStudioOnly)
+      if (id == c) return i18n::N_("Works in the Studio layout");
+  } else {
+    for (const char* c : kTrackerOnly)
+      if (id == c) return i18n::N_("Works in the Tracker layout");
+  }
+  return nullptr;
 }
 
 void build(App& a) {
@@ -371,7 +392,7 @@ void build(App& a) {
     // A window's own menu item: the window row.
     int win = -1;
     for (int k = 0; k < kWindowCount && win < 0; ++k)
-      if (r.labelEn == kWindows[k].menuEn || (r.cmd && kWindows[k].cmd && std::strcmp(r.cmd, kWindows[k].cmd) == 0)) win = k;
+      if (listed(kWindows[k]) && (r.labelEn == kWindows[k].menuEn || (r.cmd && kWindows[k].cmd && std::strcmp(r.cmd, kWindows[k].cmd) == 0))) win = k;
     if (win >= 0) {
       const WinDef& w = kWindows[win];
       const std::string id = std::string("win:") + rowName(w);
@@ -393,6 +414,7 @@ void build(App& a) {
         e.alias = r.labelShown;
         e.aliasEn = r.labelEn;
         e.hint = r.hint;
+        e.hintIsAbout = true;
         Action act;
         act.act = w.flag ? Act::Window : Act::Picker;
         act.window = w.name;
@@ -430,12 +452,13 @@ void build(App& a) {
     e.checked = r.selected;
     e.checkable = r.selected;
     e.hint = r.hint;
+    e.hintIsAbout = true;
     if (r.cmd) {
       e.commandId = r.cmd;
       usedCmds.insert(r.cmd);
       if (const keys::Command* c = keys::findCommand(r.cmd)) {
         e.alias = i18n::tr(c->label);
-        e.aliasEn = c->label;
+        e.aliasEn = std::string(c->label) + " " + keys::formerName(c->id);
       }
     }
     Action act;
@@ -458,15 +481,9 @@ void build(App& a) {
   }
 
   // 2. The windows no menu item opened.
-  // N47-13: Clips has no playlist, channel rack, pads or groove windows of Studio's (its grid and
-  // arrangement are the main view; the clip band shows the notes): the palette doesn't offer them.
-  const bool clips = layoutui::active() == layout::Preset::Live;
   for (int k = 0; k < kWindowCount; ++k) {
-    if (winRow[static_cast<size_t>(k)] >= 0) continue;
+    if (winRow[static_cast<size_t>(k)] >= 0 || !listed(kWindows[k])) continue;
     const WinDef& w = kWindows[k];
-    if (clips && (std::strcmp(w.name, "Playlist") == 0 || std::strcmp(w.name, "Channel rack") == 0 || std::strcmp(w.name, "Live pads") == 0 ||
-                  std::strcmp(w.name, "Groove editor") == 0))
-      continue;
     Entry e;
     e.id = std::string("win:") + rowName(w);
     e.kind = Kind::Window;
@@ -498,7 +515,7 @@ void build(App& a) {
     e.id = "win:chan:" + std::to_string(c.id);
     e.kind = Kind::Window;
     e.label = c.name;
-    const char* home = clips ? i18n::N_("Tracks") : i18n::N_("Channel rack");  // clips-audit (F3): no rack in Clips
+    const char* home = i18n::N_("Channel rack");
     e.path = std::string(i18n::tr(home)) + kSep + (p ? p->name : c.plugin.type);
     e.pathEn = std::string(home) + kSep + (p ? p->name : c.plugin.type);
     Action act;
@@ -507,7 +524,7 @@ void build(App& a) {
     addRow(rows, acts, std::move(e), std::move(act));
   }
   for (size_t t = 0; t < s.mixer.size(); ++t)
-    for (int k = 0; k < kEffectSlots; ++k) {
+    for (int k = 0; k < static_cast<int>(s.mixer[t].slots.size()); ++k) {
       const EffectSlot& slot = s.mixer[t].slots[static_cast<size_t>(k)];
       if (slot.plugin.empty()) continue;
       const PluginInfo* p = findPlugin(slot.plugin.type);
@@ -551,7 +568,6 @@ void build(App& a) {
   const bool autoOpen = automationEditorTarget(&autoClip, &autoPattern, &autoTarget);
   for (const keys::Command& c : keys::commands()) {
     if (usedCmds.count(c.id)) continue;
-    if (clips && notClipsCommand(c.id)) continue;
     if (settingsKeyShown(c.id)) {  // the Settings window's row has its key (above), and is the command's row
       if (rows[static_cast<size_t>(settingsRow)].commandId.empty()) rows[static_cast<size_t>(settingsRow)].commandId = c.id;
       continue;
@@ -561,13 +577,17 @@ void build(App& a) {
     e.kind = Kind::Command;
     e.label = i18n::tr(c.label);
     e.labelEn = c.label;
+    e.alias = e.aliasEn = keys::formerName(c.id);
     const char* home = commandHomeEn(c);
     e.path = i18n::tr(home);
     e.pathEn = home;
     if (const char* l = keys::label(c.id)) e.shortcut = l;
     e.commandId = c.id;
     const std::string id = c.id;
-    if (id == "playlist.uniqueCopy" || id == "playlist.cancelDrag" || id == "piano.cancelDrag") {
+    if (const char* where = otherLayoutOnly(id, layoutui::active() == layout::Preset::Tracker)) {
+      e.enabled = false;
+      e.hint = i18n::tr(where);
+    } else if (id == "playlist.uniqueCopy" || id == "playlist.cancelDrag" || id == "piano.cancelDrag") {
       e.enabled = false;
       e.hint = i18n::tr("Works while dragging");
     } else if (id == "rack.insertStep" || id == "rack.deleteStep") {
@@ -577,6 +597,11 @@ void build(App& a) {
       e.enabled = false;
       e.hint = i18n::tr("Open an automation clip first");
     }
+    // The playlist's on / off commands show their state here too (their names do not say it).
+    const std::pair<const char*, bool> switches[] = {
+        {"playlist.stretchResize", a.playlist.stretchResize}, {"playlist.fades", a.playlist.showFades}, {"playlist.zeroCross", a.playlist.zeroCross}};
+    for (const auto& [sw, on] : switches)
+      if (e.enabled && id == sw) e.checkable = true, e.checked = on;
     Action act;
     act.act = Act::Key;
     act.cmd = c.id;
@@ -600,6 +625,7 @@ void build(App& a) {
       e.alias = i18n::tr(r.sectionEn.c_str());
       e.aliasEn = r.sectionEn;
     }
+    if (const char* was = keys::formerName(e.id); *was) e.aliasEn += std::string(" ") + was;
     Action act;
     act.act = Act::Setting;
     act.page = r.page;
@@ -627,6 +653,59 @@ void build(App& a) {
     addRow(rows, acts, std::move(e), std::move(act));
   }
 
+  // 6. K-482 H6b: help topics (found by their title and keywords; Enter opens the Help window on it).
+  {
+    const gsf::help::TopicSet& ts = gsf::live::topics();
+    // K-563: topics that would read the same (a control of two engines has a topic for each): what tells them apart.
+    std::map<std::pair<std::string, std::string>, std::vector<const gsf::help::Topic*>> groups;
+    std::map<std::string, cmdpal::HelpRow> apart;
+    // Two names of one place may be one word in this language (Rate and Velocity are both "Velocidad"): those rows add the English name in brackets.
+    std::map<std::pair<std::string, std::string>, std::set<std::string>> names;
+    for (const std::string& id : ts.ids())
+      if (const gsf::help::Topic* t = ts.find(id); t && !t->title.empty() && id.compare(0, 4, "cmd:") != 0)
+        groups[{t->title, helpwindow::placeName(id)}].push_back(t), names[{i18n::trHelp(t->id, t->title), helpwindow::placeName(id)}].insert(t->title);
+    for (const auto& [key, topics] : groups) {
+      if (topics.size() < 2) continue;
+      std::vector<cmdpal::HelpTopic> group;
+      for (const gsf::help::Topic* t : topics) group.push_back({key.second, helpwindow::longPlaceName(t->id, kSep), t->summary, t->body});
+      const std::vector<cmdpal::HelpRow> r = cmdpal::tellApart(group);
+      for (size_t i = 0; i < topics.size(); ++i) apart[topics[i]->id] = r[i];
+    }
+    for (const std::string& id : ts.ids()) {
+      const gsf::help::Topic* t = ts.find(id);
+      if (!t || t->title.empty()) continue;
+      const auto how = apart.find(id);
+      if (how != apart.end() && !how->second.keep) continue;
+      Entry e;
+      e.id = "help:" + id;
+      e.kind = Kind::Help;
+      e.label = i18n::trHelp(t->id, t->title);
+      e.labelEn = t->title;
+      // K-563: a command's topic says which editor it belongs to, as the command's own row does ("Playlist > Command").
+      const keys::Command* c = id.compare(0, 4, "cmd:") == 0 ? keys::findCommand(id.substr(4)) : nullptr;
+      e.path = (c ? std::string(i18n::tr(commandHomeEn(*c))) + kSep : std::string()) + helpwindow::placeName(id);
+      if (how != apart.end()) {
+        if (how->second.useLong) e.path = helpwindow::longPlaceName(id, kSep);
+        if (const int n = how->second.sentence; n >= 0) {
+          // The sentence as the Help window shows it: the whole text is translated, so it has the same place there.
+          const std::vector<std::string> en = cmdpal::sentences(t->body), shown = cmdpal::sentences(i18n::trHelp(t->id, t->body));
+          e.note = (shown.size() == en.size() ? shown : en)[static_cast<size_t>(n)];
+        }
+      }
+      if (const auto n = names.find({e.label, helpwindow::placeName(id)}); n != names.end() && n->second.size() > 1) e.label += " (" + t->title + ")";
+      // found by its title and keywords (not the summary: initials across a sentence match too much)
+      for (const std::string& k : t->keywords) e.aliasEn += (e.aliasEn.empty() ? "" : " ") + k;
+      if (const char* was = keys::formerName(t->id); *was) e.aliasEn += std::string(" ") + was;
+      e.alias = e.aliasEn;
+      e.hint = i18n::trHelp(t->id, t->summary);
+      Action act;
+      act.act = Act::Help;
+      act.type = id;
+      at[e.id] = rows.size();
+      addRow(rows, acts, std::move(e), std::move(act));
+    }
+  }
+
   S.rows = std::move(rows);
   S.acts = std::move(acts);
   S.menuRecs = std::move(recs);
@@ -645,7 +724,8 @@ void showWindow(App& a, bool App::*flag, const char* name) {
   // K-297 (round 8): in the Tracker a window that is one of the centre's pages comes to the front as
   // its page strip shows it (the pages are tabs without a tab bar: focus alone left it behind).
   if (name && layoutui::active() == layout::Preset::Tracker && std::strcmp(layout::windowHome(name, layout::Preset::Tracker).region, "tracker.pages") == 0 &&
-      layout::windowHome(name, layout::Preset::Tracker).kind == layout::HomeKind::Dock) {
+      (layout::windowHome(name, layout::Preset::Tracker).kind == layout::HomeKind::Dock || flag == &App::showScore)) {
+    if (flag == &App::showStage) a.showStage = true;  // K-563: the Stage is the mixer page's other view (its commands did nothing on the Mix view)
     trackerview::showPage(a, name);
     return;
   }
@@ -658,7 +738,7 @@ void perform(App& a, const Action& act) {
     case Act::Menu: runMenu(a, act); break;
     case Act::Key: {
       if (act.ctx == keys::Context::Global) {
-        keys::inject(act.cmd.c_str(), ImGui::GetFrameCount() + 1);
+        keys::inject(act.cmd.c_str(), ImGui::GetFrameCount() + 1, true);
         break;
       }
       showWindow(a, contextFlag(act.ctx), contextWindow(act.ctx));
@@ -696,6 +776,7 @@ void perform(App& a, const Action& act) {
       gHi = Highlight{act.label, act.page, ImGui::GetTime() + 3.2, false};
       break;
     case Act::Plugin: browserui::pickerAdd(a, act.type); break;
+    case Act::Help: helpwindow::open(act.type); break;  // K-482 H6b
   }
 }
 
@@ -739,7 +820,7 @@ bool choose(App& a, int row) {
 void tickInject() {
   if (S.injectCmd.empty()) return;
   if (keys::focusContext() == S.injectCtx || --S.injectWait <= 0) {
-    keys::inject(S.injectCmd.c_str(), ImGui::GetFrameCount() + 1);
+    keys::inject(S.injectCmd.c_str(), ImGui::GetFrameCount() + 1, true);
     S.injectCmd.clear();
   }
 }
@@ -750,11 +831,29 @@ void rerank() {
   // K-256: the pinned commands lead the empty list (Ctrl+Enter pins and unpins the selected row).
   const std::vector<std::string> pins = toolbarui::paletteFirst(app());
   if (q == S.rankedQuery && S.cat == S.rankedCat && pins == S.rankedPins) return;
+  // K-482 H6b: help rows come up as you type (never in the empty All list), and only on a word or a word's start:
+  // the typo and letters-in-order matches that suit command names (score under 300) bring up topics that only share
+  // letters with the query.
+  auto helpFilter = [&](std::vector<cmdpal::Ranked>& v, bool all) {
+    v.erase(std::remove_if(v.begin(), v.end(),
+                           [&](const cmdpal::Ranked& r) {
+                             return S.rows[static_cast<size_t>(r.index)].kind == Kind::Help && ((all && q.empty()) || (!q.empty() && r.score < 300));
+                           }),
+            v.end());
+  };
   S.ranked = cmdpal::rank(S.rows, q, S.recent, S.cat == 0 ? -1 : S.cat - 1, pins);
+  helpFilter(S.ranked, S.cat == 0);
+  if (S.cat == 0 && !q.empty()) {  // in All, what runs leads: a help topic ranks below a command, window or setting matched as well
+    for (cmdpal::Ranked& r : S.ranked)
+      if (S.rows[static_cast<size_t>(r.index)].kind == Kind::Help) r.score -= 150;
+    std::stable_sort(S.ranked.begin(), S.ranked.end(), [](const cmdpal::Ranked& x, const cmdpal::Ranked& y) { return x.score > y.score; });
+  }
   S.rankedPins = pins;
   // Counts per category for the tabs.
   std::fill(S.counts, S.counts + kCategories, 0);
-  for (const auto& r : (S.cat == 0 ? S.ranked : cmdpal::rank(S.rows, q, S.recent, -1, pins))) {
+  std::vector<cmdpal::Ranked> every = S.cat == 0 ? S.ranked : cmdpal::rank(S.rows, q, S.recent, -1, pins);
+  if (S.cat != 0) helpFilter(every, true);
+  for (const auto& r : every) {
     ++S.counts[0];
     ++S.counts[1 + static_cast<int>(S.rows[static_cast<size_t>(r.index)].kind)];
   }
@@ -770,49 +869,13 @@ ui::Icon iconFor(const Entry& e, const Action& act) {
     case Kind::Window: return ui::Icon::WindowPopout;
     case Kind::Setting: return ui::Icon::Settings;
     case Kind::Plugin: return ui::Icon::Plug;
+    case Kind::Help: return ui::Icon::Help;
     default: return act.act == Act::Key ? ui::Icon::Keyboard : ui::Icon::ListBullets;
   }
 }
 
-// Keycaps of a shortcut, right-aligned at `right`; returns the left edge used.
-float drawKeycaps(ImDrawList* dl, App& a, const std::string& shortcut, float right, float cy, bool dim) {
-  if (shortcut.empty()) return right;
-  const auto& P = pal();
-  std::vector<std::string> parts;
-  const keys::Chord c = keys::parse(shortcut);
-  if (c.valid()) {
-    if (c.mods & keys::kCtrl) parts.push_back("Ctrl");
-    if (c.mods & keys::kCmd) parts.push_back("Cmd");
-    if (c.mods & keys::kAlt) parts.push_back("Alt");
-    if (c.mods & keys::kShift) parts.push_back("Shift");
-    parts.push_back(keys::keyName(c.key));
-  } else {
-    // GitHub #79: a shortcut named as the keys say ("Ctrl+Ö", "Ctrl+/ (no key)"): its modifiers, then the rest.
-    std::string rest = shortcut;
-    for (bool more = true; more;) {
-      more = false;
-      for (const char* m : {"Ctrl+", "Cmd+", "Alt+", "Shift+"})
-        if (rest.size() > std::strlen(m) && rest.compare(0, std::strlen(m), m) == 0) {
-          parts.emplace_back(m, std::strlen(m) - 1);
-          rest.erase(0, std::strlen(m));
-          more = true;
-        }
-    }
-    parts.push_back(rest);
-  }
-  const float fs = theme::kFontLabel, h = 18.0f, padX = 5.0f, gap = 3.0f;
-  float x = right;
-  for (size_t i = parts.size(); i-- > 0;) {
-    const ImVec2 ts = a.fontMono->CalcTextSizeA(fs, 1e9f, 0.0f, parts[i].c_str());
-    const float w = std::max(h, std::ceil(ts.x) + 2 * padX);
-    const ImVec2 p0(std::round(x - w), std::round(cy - h * 0.5f)), p1(std::round(x), std::round(cy + h * 0.5f));
-    dl->AddRectFilled(p0, p1, P.field, theme::kRadius);
-    dl->AddRect(p0, p1, P.line, theme::kRadius);
-    dl->AddText(a.fontMono, fs, ImVec2(std::round(p0.x + (w - ts.x) * 0.5f), std::round(cy - ts.y * 0.5f)), dim ? P.textFaint : P.textDim, parts[i].c_str());
-    x = p0.x - gap;
-  }
-  return x + gap;
-}
+// Keycaps of a shortcut (the shared widget, ui::Keycaps), right-aligned at `right`; returns the left edge used.
+float drawKeycaps(ImDrawList* dl, App&, const std::string& shortcut, float right, float cy, bool dim) { return ui::Keycaps(dl, shortcut, right, cy, dim); }
 
 // The label with its matched letters lit.
 void drawLabel(ImDrawList* dl, ImVec2 pos, float maxW, const std::string& text, const std::vector<int>& hits, ImU32 col, ImU32 hitCol) {
@@ -842,6 +905,57 @@ void drawLabel(ImDrawList* dl, ImVec2 pos, float maxW, const std::string& text, 
 }
 
 constexpr float kRowH = 32.0f, kHeadH = 26.0f, kPadX = 8.0f;
+
+float subWidth(const std::string& t) {
+  return t.empty() ? 0.0f : std::ceil(ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, FLT_MAX, 0, t.c_str()).x) + 1;
+}
+
+// What a row shows in `room` px: its label, then where it lives, then why it cannot run. The label comes first and is
+// whole wherever it fits. Several editors have commands of the same name, so a grey row keeps its place too; without
+// room for both the place goes, never the reason (K-563).
+struct RowText {
+  float labelW = 0;
+  bool labelCut = false;
+  std::string place, reason;  // reason: why it cannot run, or what tells a help topic from others of its name
+};
+RowText fitRow(const Entry& e, float room) {
+  RowText t;
+  const float gap = theme::kS3, textW = ImGui::CalcTextSize(e.label.c_str()).x;
+  float labelMax = room, reasonW = 0;  // reasonW: with the gap before it
+  if (!e.enabled) t.reason = e.hint;
+  else t.reason = e.note;
+  if (!t.reason.empty()) {
+    reasonW = gap + subWidth(t.reason);
+    // A menu item's text says what it does, often in a whole sentence: beside the whole name, or in the hint line
+    // only (hover). The keymap commands' reasons are short and always shown.
+    if (!e.enabled && e.hintIsAbout && textW + reasonW > room) t.reason.clear(), reasonW = 0;
+    labelMax = std::max(40.0f, room - reasonW);
+  }
+  t.labelW = std::min(textW, labelMax);
+  t.labelCut = textW > labelMax;
+  // The place: whole steps go from the left until it fits, or the place is left out: never cut.
+  // A command's help topic ("Playlist > Command") keeps its editor: that is what tells it from the others.
+  const bool editorFirst = e.id.compare(0, 9, "help:cmd:") == 0;
+  const float placeMax = room - t.labelW - gap - reasonW;
+  t.place = e.path;
+  while (!t.place.empty() && subWidth(t.place) > placeMax) {
+    const std::string next = editorFirst ? t.place.substr(0, t.place.rfind(kSep) == std::string::npos ? 0 : t.place.rfind(kSep)) : cmdpal::shorterPlace(t.place);
+    if (next.empty()) {
+      t.place.clear();
+      break;
+    }
+    t.place = next;
+  }
+  return t;
+}
+
+// The px between a row's label and its right end: the pin column, the keys and the on / off mark take theirs.
+float rowRight(const Entry& e, float right) {
+  right -= 10 + (cmdpal::pinnableRow(e) ? 22.0f : 0.0f);
+  if (!e.shortcut.empty()) right -= ui::KeycapsWidth(e.shortcut) + theme::kS2;
+  if (e.checked) right -= 16 + theme::kS1;
+  return right;
+}
 
 struct VItem {
   int ranked = -1;          // -1: a heading
@@ -955,7 +1069,7 @@ void drawPanel(App& a) {
     static std::string labelText[kCategories];
     static const char* labels[kCategories];
     const char* names[kCategories] = {i18n::N_("All"), cmdpal::kindName(Kind::Command), cmdpal::kindName(Kind::Window), cmdpal::kindName(Kind::Setting),
-                                      cmdpal::kindName(Kind::Plugin)};
+                                      cmdpal::kindName(Kind::Plugin), cmdpal::kindName(Kind::Help)};
     for (int i = 0; i < kCategories; ++i) {
       labelText[i] = names[i];
       labels[i] = labelText[i].c_str();
@@ -963,7 +1077,7 @@ void drawPanel(App& a) {
     // Matches in each category, right-aligned, when the categories leave room for it (long
     // translations: the categories share the whole width and the count goes).
     char buf[64];
-    std::snprintf(buf, sizeof buf, i18n::tr("%d found"), S.counts[S.cat]);
+    std::snprintf(buf, sizeof buf, "%s", i18n::plural(S.counts[S.cat], "%d found", "%d found").c_str());
     const ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0.0f, buf);
     float segW = 0.0f;
     for (int i = 0; i < kCategories; ++i) segW = std::max(segW, ImGui::CalcTextSize(i18n::tr(labels[i])).x + ImGui::GetStyle().FramePadding.x * 2);
@@ -1003,7 +1117,7 @@ void drawPanel(App& a) {
         (ImGui::IsKeyPressed(ImGuiKey_K, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false))))
       closeNow();
   }
-  if (n > 0) S.sel = std::clamp(S.sel, 0, n - 1);
+  if (n > 0) S.sel = gl::clampSafe(S.sel, 0, n - 1);
 
   // ---- rows ----
   const float listTop = wp.y + theme::kS4 + fieldH + theme::kS3 + tabsH + theme::kS2;
@@ -1081,21 +1195,42 @@ void drawPanel(App& a) {
         ui::drawIcon(rl, ui::Icon::Check, ImVec2(right - 8, cy), 12, e.enabled ? P.accent : P.textFaint);
         right -= 16 + theme::kS1;
       }
-      // Label, then where it lives (or why it cannot run).
       const float lx = r0.x + 36;
       const float room = std::max(40.0f, right - lx - theme::kS2);
-      const float fs = ImGui::GetFontSize();
-      const float labelW = std::min(ImGui::CalcTextSize(e.label.c_str()).x, room * (e.path.empty() ? 1.0f : 0.62f));
-      drawLabel(rl, ImVec2(lx, std::round(cy - fs * 0.5f) - 1), labelW + 1, e.label, rk.hits, main, e.enabled ? P.accent : P.textDim);
-      const std::string sub = !e.enabled && !e.hint.empty() ? e.hint : e.path;
-      if (!sub.empty()) {
-        const float sx = lx + labelW + theme::kS3;
-        const float subW = right - sx - theme::kS2;
-        if (subW > 24)
-          theme::textEllipsis(rl, ImGui::GetFont(), theme::kFontCaption, ImVec2(sx, std::round(cy - theme::kFontCaption * 0.5f) - 1), subW,
-                              e.enabled ? P.textFaint : theme::mix(P.textFaint, P.danger, 0.25f), sub.c_str());
+      const float fs = ImGui::GetFontSize(), subFs = theme::kFontCaption, gap = theme::kS3;
+      const RowText t = fitRow(e, room);
+      const std::string &place = t.place, &reason = t.reason;
+      const float labelW = t.labelW;
+      const ImU32 face = sel ? P.surface700 : hov ? P.surface800 : theme::popupBg(P);
+      const ImU32 hitInk = e.enabled ? theme::readableOn(P.accent, face) : theme::mix(P.textFaint, P.textDim, 0.35f);
+      if (S.devDrawn) std::printf("paletteink\t%s\t%s\t%d\t%.2f\t%.2f\t%.2f\n", sel ? "selected" : hov ? "hover" : "rest", e.id.c_str(), e.enabled ? 1 : 0, theme::contrastRatio(hitInk, face), theme::contrastRatio(P.textFaint, face), theme::contrastRatio(main, face));
+      drawLabel(rl, ImVec2(lx, std::round(cy - fs * 0.5f) - 1), labelW + 1, e.label, cmdpal::shownHits(e.label, rk.hits), main, hitInk);
+      if (S.devDrawn) std::printf("palettedrawn\t%s\t%d\t%s\t%s\t%s\n", e.id.c_str(), e.enabled ? 1 : 0, e.label.c_str(), place.c_str(), reason.c_str());
+      float sx = lx + labelW + gap;
+      const float subY = std::round(cy - subFs * 0.5f) - 1;
+      if (!place.empty()) {
+        theme::textEllipsis(rl, ImGui::GetFont(), subFs, ImVec2(sx, subY), lx + room - sx, P.textFaint, place.c_str());
+        sx += subWidth(place) + gap;
       }
-      if (hov && !e.hint.empty() && e.enabled) app().setHint(e.hint);
+      if (!reason.empty()) theme::textEllipsis(rl, ImGui::GetFont(), subFs, ImVec2(sx, subY), std::max(24.0f, lx + room - sx + 1), e.enabled ? P.textFaint : theme::mix(P.textFaint, P.danger, 0.25f), reason.c_str());
+      // The hint line: the whole place where the row shows a part of it, and what the row does.
+      if (hov) {
+        const std::string whole = t.place != e.path ? e.path : std::string();
+        if (!whole.empty() || !e.hint.empty()) app().setHint(whole + (whole.empty() || e.hint.empty() ? "" : ": ") + e.hint);
+      }
+    }
+    if (S.devFit) {  // every command, listed now or not
+      int seen = 0;
+      const float l = cp.x + kPadX, r = cp.x + W - kPadX;
+      for (const Entry& e : S.rows) {
+        const RowText t = fitRow(e, std::max(40.0f, rowRight(e, r) - (l + 36) - theme::kS2));
+        std::printf("palettefit\trow\t%s\t%s\t%s\t%s\t%s\n", e.id.c_str(), e.label.c_str(), e.path.c_str(), t.place.c_str(), t.reason.c_str());
+        if (e.kind != Kind::Command && e.kind != Kind::Setting) continue;
+        seen += e.kind == Kind::Command;
+        if (t.labelCut)
+          std::printf("palettefit\tcut\t%s\t%s\n", e.id.c_str(), e.label.c_str());
+      }
+      std::printf("palettefit\tcommands %d width %.0f\n", seen, W);
     }
     if (n == 0) {
       const char* t = i18n::tr("Nothing matches");
@@ -1152,6 +1287,7 @@ void drawPanel(App& a) {
       const char* what = e.kind == Kind::Window     ? i18n::tr("Opens the window")
                          : e.kind == Kind::Setting  ? i18n::tr("Opens Settings at it")
                          : e.kind == Kind::Plugin   ? i18n::tr("Adds it")
+                         : e.kind == Kind::Help     ? i18n::tr("Opens its help")
                          : e.enabled                ? i18n::tr("Runs it")
                                                     : i18n::tr("Not available now");
       const ImVec2 ws = ImGui::GetFont()->CalcTextSizeA(theme::kFontCaption, 1e9f, 0.0f, what);
@@ -1169,15 +1305,19 @@ void drawPanel(App& a) {
 
 void devDump(App& a, int frame) {
   std::printf("PALETTE BEGIN frame %d layout %s rows %zu\n", frame, layout::id(layoutui::menuStyle(a)), S.rows.size());
-  static const char* kinds[] = {"command", "window", "setting", "plugin"};
+  static const char* kinds[] = {"command", "window", "setting", "plugin", "help"};
+  static_assert(sizeof kinds / sizeof kinds[0] == static_cast<size_t>(Kind::Count), "a name per palette kind");
   for (const Entry& e : S.rows)
     std::printf("ROW\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", kinds[static_cast<int>(e.kind)], e.id.c_str(), e.commandId.empty() ? "-" : e.commandId.c_str(),
                 e.enabled ? 1 : 0, e.label.c_str(), e.labelEn.empty() ? e.label.c_str() : e.labelEn.c_str(), e.path.c_str(), e.shortcut.c_str());
   for (const MenuRec& r : S.menuRecs) std::printf("MENU\t%s\t%s\t%s\t%d\t%s\n", r.rowId.c_str(), join(r.en, " > ").c_str(), r.labelEn.c_str(), r.occ, r.label.c_str());
-  // (the commands the palette lists: Clips leaves out the ones that are not its own, N46-09 / N47-13)
-  const bool clips = layoutui::active() == layout::Preset::Live;
+  for (const Entry& e : S.rows)
+    if (!e.note.empty()) std::printf("NOTE\t%s\t%s\n", e.id.c_str(), e.note.c_str());
+  for (const Entry& e : S.rows)
+    if (e.checked) std::printf("CHECKED\t%s\n", e.id.c_str());
+  // (the commands the palette lists)
   for (const keys::Command& c : keys::commands())
-    if (!clips || !notClipsCommand(c.id)) std::printf("KEYCMD\t%s\n", c.id);
+    std::printf("KEYCMD\t%s\n", c.id);
   std::printf("PALETTE END\n");
   std::fflush(stdout);
 }
@@ -1234,7 +1374,8 @@ const struct NoteTakers {
 }  // namespace
 
 void open(App& a) {
-  if (S.open) return;
+  if (S.open && S.owner == &a) return;
+  S.owner = &a;
   S.open = true;
   S.wantFocus = true;
   S.needBuild = true;
@@ -1254,7 +1395,7 @@ void open(App& a) {
 void close() { closeNow(); }
 
 void toggle(App& a) {
-  if (S.open) closeNow();
+  if (S.open && S.owner == &a) closeNow();
   else open(a);
 }
 
@@ -1289,12 +1430,13 @@ bool runNow(App& a, const std::string& id, bool& queued, std::string& err) {
 std::vector<WindowState> windowList(App& a) {
   std::vector<WindowState> v;
   for (const WinDef& w : kWindows)
-    v.push_back({rowName(w), w.flag ? a.*(w.flag) : browserui::pluginPickerOpen()});
+    if (listed(w)) v.push_back({rowName(w), w.flag ? a.*(w.flag) : browserui::pluginPickerOpen()});
   return v;
 }
 
 bool setWindowOpen(App& a, const std::string& name, bool open, std::string& err) {
   for (const WinDef& w : kWindows) {
+    if (!listed(w)) continue;
     if (cmdpal::lower(name) != cmdpal::lower(rowName(w)) && cmdpal::lower(name) != cmdpal::lower(rowLabel(w))) continue;
     if (!w.flag) {
       if (browserui::pluginPickerOpen() != open) browserui::togglePluginPicker();
@@ -1305,7 +1447,8 @@ bool setWindowOpen(App& a, const std::string& name, bool open, std::string& err)
     return true;
   }
   std::string names;
-  for (const WinDef& w : kWindows) names += (names.empty() ? "" : ", ") + std::string(rowName(w));
+  for (const WinDef& w : kWindows)
+    if (listed(w)) names += (names.empty() ? "" : ", ") + std::string(rowName(w));
   err = "no window \"" + name + "\" (" + names + ")";
   return false;
 }
@@ -1320,6 +1463,7 @@ bool run(App& a, const std::string& id) {
   for (size_t i = 0; i < S.rows.size(); ++i)
     if (S.rows[i].id == id) {
       if (!S.rows[i].enabled) return false;
+      S.owner = &a;
       S.pending = true;
       S.pendingAct = S.acts[i];
       return true;
@@ -1328,6 +1472,7 @@ bool run(App& a, const std::string& id) {
 }
 
 void draw(App& a) {
+  if ((S.open || S.pending) && S.owner && S.owner != &a) return;  // K-615: another Gridline window's
   // Lit settings rows and walks need the widget notes; nothing else does.
   const bool lit = !gHi.label.empty() && ImGui::GetTime() < gHi.until;
   if (!lit && !gHi.label.empty()) gHi.label.clear();
@@ -1371,6 +1516,7 @@ void draw(App& a) {
   detail::noting = lit;
   imhook::setInfoHook(lit ? infoHook : nullptr);
   if (S.open) drawPanel(a);
+  S.devDrawn = S.devFit = false;
   if (S.devState) {
     rerank();
     devStateLine(a, S.devFrame);
@@ -1387,6 +1533,8 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame) {
   else if (c == "close") closeNow();
   else if (c == "dump") S.devDump = true;
   else if (c == "state") S.devState = true;
+  else if (c == "drawn") S.devDrawn = true;
+  else if (c == "fit") S.devFit = true;
   else if (c == "run" && args.size() > 1) {  // ids may hold spaces
     S.devRun.clear();
     for (size_t i = 1; i < args.size(); ++i) S.devRun += (i > 1 ? " " : "") + args[i];

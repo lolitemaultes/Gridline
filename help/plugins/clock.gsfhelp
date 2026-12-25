@@ -1,0 +1,34 @@
+--- topic
+id: plugin[gl.clock]
+kind: window
+title: Clock
+summary: A large readout of the song position, in bars, time or samples.
+keywords: [clock, time, position, transport]
+tags: [plugins, effects]
+status: draft
+---
+Display picks what is shown. Source counts from the song position or from when playback last started.
+
+--- topic
+id: plugin[gl.clock]/params/display
+kind: pluginParam
+param: 0
+title: Display
+summary: What the clock shows: bars and time, bars, time, or samples.
+keywords: [display, clock]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display.
+
+--- topic
+id: plugin[gl.clock]/params/source
+kind: pluginParam
+param: 1
+title: Source
+summary: Counts from the song position or from when playback last started.
+keywords: [source, position]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display.

@@ -13,6 +13,7 @@
 #include "../core/PluginParams.h"
 #include "ClipSource.h"
 #include "Dsp.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::a2m {
 
@@ -133,7 +134,7 @@ void buildWavePreview(const std::vector<float>& clean, std::vector<float>& outMi
     const float envPeak = std::max(std::fabs(cLo), std::fabs(cHi));
     outMin[static_cast<size_t>(b)] = cLo;
     outMax[static_cast<size_t>(b)] = cHi;
-    outRms[static_cast<size_t>(b)] = std::clamp(rms, 0.0f, envPeak);
+    outRms[static_cast<size_t>(b)] = gl::clampSafe(rms, 0.0f, envPeak);
   }
 }
 
@@ -247,7 +248,7 @@ int64_t refineOnsetSample(const std::vector<float>& x, int64_t approxSample, int
   const int64_t s0 = std::max<int64_t>(std::max<int64_t>(0, minSample), approxSample - lookBack);
   const int64_t s1 = std::min<int64_t>(n, approxSample + lookAhead);
   const int E = std::max(16, static_cast<int>(std::llround(sr * 0.0012)));
-  if (s1 - s0 < 2 * E) return std::clamp<int64_t>(approxSample, std::max<int64_t>(0, minSample), n - 1);
+  if (s1 - s0 < 2 * E) return gl::clampSafe<int64_t>(approxSample, std::max<int64_t>(0, minSample), n - 1);
 
   const size_t len = static_cast<size_t>(s1 - s0);
   std::vector<double> env(len, 0.0);
@@ -274,7 +275,7 @@ int64_t refineOnsetSample(const std::vector<float>& x, int64_t approxSample, int
       break;
     }
   }
-  return std::clamp<int64_t>(pos, std::max<int64_t>(0, minSample), n - 1);
+  return gl::clampSafe<int64_t>(pos, std::max<int64_t>(0, minSample), n - 1);
 }
 
 // ============================================================================
@@ -318,7 +319,7 @@ struct YinWorkspace {
     const double minHz = std::max(27.5, midiToFreq(std::clamp(minPitch - 1, 12, 115)));
     const double maxHz = std::min(sr * 0.42, midiToFreq(std::clamp(maxPitch + 1, 24, 127)));
     outTauMin = std::max(2, static_cast<int>(std::floor(sr / std::max(minHz + 1.0, maxHz))) - 1);
-    outTauMax = std::clamp(static_cast<int>(std::ceil(sr / minHz)) + 2, outTauMin + 4, 2048);
+    outTauMax = gl::clampSafe(static_cast<int>(std::ceil(sr / minHz)) + 2, outTauMin + 4, 2048);
     if (totalFrames > 0 && static_cast<int>(totalFrames / 2) - 2 < outTauMax) {
       outTauMax = std::max(outTauMin + 4, static_cast<int>(totalFrames / 2) - 2);
     }
@@ -448,7 +449,7 @@ std::vector<RawNote> analyzeMelody(const std::vector<float>& x, double sr, const
   }
 
   const int loPitch = std::clamp(std::min(opts.minPitch, opts.maxPitch), 12, 120);
-  const int hiPitch = std::clamp(std::max(opts.minPitch, opts.maxPitch), loPitch, 127);
+  const int hiPitch = gl::clampSafe(std::max(opts.minPitch, opts.maxPitch), loPitch, 127);
   YinWorkspace yin(sr, loPitch, hiPitch, n);
   const double yinThresh = 0.14 + 0.10 * sens;  // 0.14 .. 0.24
   const double confMin = 0.56 - 0.18 * sens;    // 0.56 .. 0.38
@@ -462,7 +463,7 @@ std::vector<RawNote> analyzeMelody(const std::vector<float>& x, double sr, const
     // Near a silence->sound onset, align YIN window forward so the note attack isn't blurred by leading silence.
     const bool nearRise = (k == 0) || (rms[k - 1] < rmsFloor * 0.9) || (k >= 2 && rms[k - 2] < rmsFloor * 0.9);
     int64_t s0 = nearRise ? center : (center - yin.M / 2);
-    if (static_cast<int64_t>(n) >= yin.W) s0 = std::clamp<int64_t>(s0, 0, static_cast<int64_t>(n) - yin.W);
+    if (static_cast<int64_t>(n) >= yin.W) s0 = gl::clampSafe<int64_t>(s0, 0, static_cast<int64_t>(n) - yin.W);
     else s0 = 0;
     double c = 0.0;
     const double hz = yin.estimate(x, s0, sr, yinThresh, c);
@@ -576,7 +577,7 @@ std::vector<RawNote> analyzeMelody(const std::vector<float>& x, double sr, const
     if (pitches.empty()) continue;
 
     const double medMidi = medianOf(pitches);
-    const int midi = std::clamp(static_cast<int>(std::lround(medMidi)), loPitch, hiPitch);
+    const int midi = gl::clampSafe(static_cast<int>(std::lround(medMidi)), loPitch, hiPitch);
 
     // Note RMS loudness over its audio span.
     double acc = 0.0;
@@ -706,7 +707,7 @@ std::vector<RawNote> analyzeChords(const std::vector<float>& x, double sr, const
   }
 
   const int loPitch = std::clamp(std::min(opts.minPitch, opts.maxPitch), 24, 115);
-  const int hiPitch = std::clamp(std::max(opts.minPitch, opts.maxPitch), loPitch, 120);
+  const int hiPitch = gl::clampSafe(std::max(opts.minPitch, opts.maxPitch), loPitch, 120);
   const int bins = nfft / 2;
   const Fft fft(nfft);
   const std::vector<double> win = makeHann(nfft);
@@ -729,7 +730,7 @@ std::vector<RawNote> analyzeChords(const std::vector<float>& x, double sr, const
     // Centre the FFT window inside the active audio without bleeding outside bounds.
     const int64_t center = static_cast<int64_t>(k) * hop;
     const int64_t c0 = (static_cast<int64_t>(n) >= nfft)
-                           ? std::clamp<int64_t>(center - nfft / 2, 0, static_cast<int64_t>(n) - nfft)
+                           ? gl::clampSafe<int64_t>(center - nfft / 2, 0, static_cast<int64_t>(n) - nfft)
                            : (center - nfft / 2);
     for (int i = 0; i < nfft; ++i) {
       const int64_t idx = c0 + i;
@@ -1082,7 +1083,7 @@ std::vector<Note> finalizeNotes(const std::vector<RawNote>& raw, const Options& 
   const Tick minTicks = minNoteLenTicks(opts.minNoteLen, ppq, bpm, tempoScale);
   const Tick gridTicks = quantizeGridTicks(opts.quantize, ppq);
   const int loPitch = std::clamp(std::min(opts.minPitch, opts.maxPitch), 0, 127);
-  const int hiPitch = std::clamp(std::max(opts.minPitch, opts.maxPitch), loPitch, 127);
+  const int hiPitch = gl::clampSafe(std::max(opts.minPitch, opts.maxPitch), loPitch, 127);
 
   double maxLevel = 0.0;
   for (const RawNote& r : raw) maxLevel = std::max(maxLevel, r.level);
@@ -1102,7 +1103,7 @@ std::vector<Note> finalizeNotes(const std::vector<RawNote>& raw, const Options& 
       if (pitch < loPitch || pitch > hiPitch) continue;
       if (opts.scaleIndex > 0) {
         pitch = tools::snapPitchToScale(pitch, ((opts.scaleRoot % 12) + 12) % 12, opts.scaleIndex);
-        pitch = std::clamp(pitch, loPitch, hiPitch);
+        pitch = gl::clampSafe(pitch, loPitch, hiPitch);
       }
     }
 
@@ -1237,7 +1238,7 @@ AudioInput extractFromSample(const Sample& sample, double startSec, double endSe
   size_t a = startSec > 0.0 ? static_cast<size_t>(std::llround(startSec * out.sampleRate)) : 0;
   size_t b = endSec > 0.0 ? static_cast<size_t>(std::llround(endSec * out.sampleRate)) : total;
   a = std::min(a, total);
-  b = std::clamp(b, a, total);
+  b = gl::clampSafe(b, a, total);
   if (b <= a) return out;
 
   out.mono.resize(b - a);

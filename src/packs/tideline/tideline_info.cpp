@@ -61,9 +61,9 @@ void appendInfos(std::vector<PluginInfo>& v) {
 
   // Factory presets (original).
   p.presets.push_back({"House Pump", {{BwShape, 0}}});
-  p.presets.push_back({"Gentle Breathing", {{BwShape, 6}, {BwAmount, 0.35f}}});
+  p.presets.push_back({"Gentle Breathing", {{BwShape, 6}, {BwAmount, 0.33f}}});
   p.presets.push_back({"Sub Clearance", {{BwShape, 8}, {BwBand, BandLows}, {BwBandFreq, 110}}});
-  p.presets.push_back({"Eighth Chug", {{BwShape, 1}, {BwRate, 1}, {BwAmount, 0.8f}}});
+  p.presets.push_back({"Eighth Chug", {{BwShape, 1}, {BwRate, 1}, {BwAmount, 0.68f}}});
   p.presets.push_back({"Half-Time Swell", {{BwShape, 5}, {BwRate, 3}}});
   p.presets.push_back({"Reverse Suck", {{BwShape, 12}, {BwAmount, 0.9f}}});
   p.presets.push_back({"Kick Follower", {{BwShape, 2}, {BwTrigger, TrigAudio}, {BwThreshold, -30}}});
@@ -71,6 +71,12 @@ void appendInfos(std::vector<PluginInfo>& v) {
   p.presets.push_back({"Wide Pads Only", {{BwShape, 4}, {BwStereo, StSide}, {BwAmount, 0.7f}}});
   p.presets.push_back({"Triplet Stutter", {{BwShape, 15}, {BwRate, 6}, {BwAmount, 0.6f}}});
   p.presets.push_back({"Hand Drawn", {{BwShape, kShapeCustom}}});
+  // K-481 batch 15 (2026-12-15): five more (target 16).
+  p.presets.push_back({"Snap Quarter", {{BwShape, 1}, {BwRate, 2}, {BwAmount, 0.45f}}});
+  p.presets.push_back({"Glide Bar", {{BwShape, 7}, {BwRate, 4}, {BwAmount, 0.35f}}});
+  p.presets.push_back({"Inhale Half", {{BwShape, 13}, {BwRate, 3}, {BwAmount, 0.5f}}});
+  p.presets.push_back({"Highs Chop", {{BwShape, 14}, {BwBand, BandHighs}, {BwRate, 0}, {BwAmount, 0.7f}}});
+  p.presets.push_back({"Trim Dotted", {{BwShape, 11}, {BwRate, 8}, {BwAmount, 0.3f}}});
   v.push_back(std::move(p));
 }
 

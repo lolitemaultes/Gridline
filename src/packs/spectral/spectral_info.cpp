@@ -99,11 +99,21 @@ PluginInfo vocoder() {
   p.legacyModelParam = VxModel;
   p.presets = {
       {"Talk box", {}},
-      {"Robot choir", V{{VxTone, 4.f}, {VcChord, 3.f}, {VxCarVoices, 3.f}, {VxBands, 32.f}, {VxUnison, 2.f}}},
-      {"Whisper", V{{VxTone, 8.f}, {VxBands, 64.f}, {VxReleaseMs, 80.f}, {VxNoise, 0.5f}}},
-      {"Bright formant", V{{VcFormant, 4.f}, {VxEnhance, 0.4f}, {VxBands, 64.f}}},
-      {"Retro 16 band", V{{VxBands, 16.f}, {VxOrder, 0.f}, {VxTone, 1.f}, {VcRoot, 45.f}, {VxAttackMs, 8.f}, {VxReleaseMs, 90.f}}},
+      {"Robot choir", V{{VxTone, 4.f}, {VcChord, 3.f}, {VxCarVoices, 2.f}, {VxBands, 32.f}, {VxUnison, 2.f}, {VcWetLevel, 1.5f}}},
+      {"Whisper", V{{VxTone, 8.f}, {VxBands, 64.f}, {VxReleaseMs, 80.f}, {VxNoise, 0.5f}, {VcWetLevel, 6.5f}}},
+      {"Bright formant", V{{VcFormant, 4.f}, {VxEnhance, 0.4f}, {VxBands, 64.f}, {VcWetLevel, -1.5f}}},
+      {"Retro 16 band", V{{VxBands, 16.f}, {VxOrder, 0.f}, {VxTone, 1.f}, {VcRoot, 45.f}, {VxAttackMs, 8.f}, {VxReleaseMs, 90.f}, {VcWetLevel, -7.5f}}},
       {"Wide pad", V{{VxTone, 5.f}, {VcChord, 7.f}, {VxUnison, 3.f}, {VxUnisonPan, 1.f}, {VxReleaseMs, 250.f}, {VxBands, 80.f}}},
+      {"Dark robot", V{{VxTone, 0.f}, {VcRoot, 36.f}, {VxBands, 24.f}, {VcWetLevel, 4.5f}}},
+      {"Organ talk", V{{VxTone, 6.f}, {VcChord, 3.f}, {VcWetLevel, -4.5f}}},
+      {"String talk", V{{VxTone, 5.f}, {VcChord, 4.f}, {VxReleaseMs, 200.f}}},
+      {"Buzz bands", V{{VxTone, 7.f}, {VxBands, 12.f}}},
+      {"Square lead", V{{VxTone, 1.f}, {VxBands, 40.f}, {VcWetLevel, -2.5f}}},
+      {"Thin pulse chord", V{{VxTone, 2.f}, {VcChord, 6.f}}},
+      {"Low formant", V{{VcFormant, -4.f}, {VxBands, 64.f}, {VcWetLevel, -4.5f}}},
+      {"Soft triangle", V{{VxTone, 3.f}, {VxReleaseMs, 150.f}}},
+      {"Fast bands", V{{VxAttackMs, 1.f}, {VxReleaseMs, 20.f}, {VxBands, 48.f}}},
+      {"Detuned stack", V{{VxTone, 0.f}, {VxCarVoices, 4.f}, {VxCarDetune, 25.f}}},
   };
   p.editorWidth = 980;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
@@ -144,8 +154,19 @@ PluginInfo pitch() {
       {"Octave up", V{{PsPitch, 12.f}}},
       {"Deep voice", V{{PsEngine, 1.f}, {PsPitch, -5.f}, {PsCorrection, 1.f}}},
       {"Doubler", V{{PsEngine, 0.f}, {PsMode, 0.f}, {PsDetune, 12.f}, {PsGrain, 30.f}}},
-      {"Rising spiral", V{{PsPitch, 7.f}, {PsDelayMode, 1.f}, {PsDelay, 250.f}, {PsFeedback, 0.6f}, {PsOutput, -3.f}}},
+      // K-535: on Music, whose Post-shift feedback runs through the shifter again (Hi-fi echoes never climb).
+      {"Rising spiral", V{{PsEngine, static_cast<float>(kPsMusic)}, {PsPitch, 7.f}, {PsDelayMode, 1.f}, {PsDelay, 250.f}, {PsFeedback, 0.6f}, {PsOutput, -3.f}}},
       {"Chipmunk", V{{PsEngine, 1.f}, {PsPitch, 7.f}, {PsFormant, 5.f}, {PsCorrection, 1.f}}},
+      {"Fifth up", V{{PsPitch, 7.f}}},
+      {"Octave down", V{{PsPitch, -12.f}, {PsOutput, 2.f}}},
+      {"Fourth down", V{{PsPitch, -5.f}}},
+      {"Wide doubler", V{{PsEngine, 0.f}, {PsMode, 0.f}, {PsDetune, 20.f}, {PsGrain, 40.f}}},
+      {"Octave blend", V{{PsPitch, 12.f}, {PsMix, 0.4f}, {PsOutput, 2.5f}}},
+      {"Sub octave blend", V{{PsPitch, -12.f}, {PsMix, 0.5f}, {PsOutput, 4.f}}},
+      {"Slight detune", V{{PsFine, 15.f}, {PsMix, 0.5f}, {PsOutput, 2.f}}},
+      {"Formant up", V{{PsEngine, 1.f}, {PsFormant, 4.f}, {PsCorrection, 1.f}}},
+      {"Formant down", V{{PsEngine, 1.f}, {PsFormant, -4.f}, {PsCorrection, 1.f}}},
+      {"Falling spiral", V{{PsPitch, -5.f}, {PsDelayMode, 1.f}, {PsDelay, 300.f}, {PsFeedback, 0.55f}, {PsOutput, -3.f}}},
   };
   p.editorWidth = 760;
   p.ownTitleBand = true;
@@ -209,10 +230,20 @@ PluginInfo pitcher() {
       {"Natural", {}},
       {"Hard tune", V{{PcSpeed, 1.f}, {PcCorrSpeed, 1.f}, {PcScale, 2.f}, {PcKey, 9.f}}},
       {"Gentle", V{{PcSpeed, 150.f}, {PcCorrSpeed, 0.3f}, {PcAmount, 0.7f}}},
-      {"Thirds & fifths", V{{PcVoice1Level, 0.7f}, {PcVoice2Level, 0.6f}, {PcSpeed, 20.f}, {PcCorrSpeed, 0.7f}}},
+      {"Thirds & fifths", V{{PcVoice1Level, 0.3f}, {PcVoice2Level, 0.25f}, {PcSpeed, 20.f}, {PcCorrSpeed, 0.7f}}},
       {"MIDI choir", V{{PcHarmonize, 1.f}, {PcHarmMix, 1.f}, {PcHarmPan1, -0.6f}, {PcHarmPan1 + 1, 0.6f},
                        {PcHarmPan1 + 2, -0.3f}, {PcHarmPan1 + 3, 0.3f}, {PcCorrSpeed, 0.9f}}},
-      {"Chipmunk choir", V{{PcFormant, 6.f}, {PcVoice1Level, 0.5f}, {PcVoice2Level, 0.5f}, {PcVoice3Level, 0.4f}}},
+      {"Chipmunk choir", V{{PcFormant, 6.f}, {PcVoice1Level, 0.2f}, {PcVoice2Level, 0.2f}, {PcVoice3Level, 0.15f}}},
+      {"D minor tune", V{{PcScale, 2.f}, {PcKey, 2.f}}},
+      {"Pentatonic", V{{PcScale, 6.f}}},
+      {"Blues key", V{{PcScale, 8.f}}},
+      {"Slow glide", V{{PcSpeed, 300.f}, {PcCorrSpeed, 0.2f}}},
+      {"Robot steps", V{{PcScale, 0.f}, {PcSpeed, 1.f}, {PcCorrSpeed, 1.f}}},
+      {"Octave double", V{{PcVoice3Level, 0.3f}}},
+      {"Low octave", V{{PcVoice1, -12.f}, {PcVoice1Level, 0.3f}, {PcVoice1Pan, 0.f}}},
+      {"Deep gender", V{{PcFormant, -5.f}}},
+      {"Wide harmony", V{{PcVoice1Level, 0.25f}, {PcVoice2Level, 0.25f}, {PcVoice1Pan, -0.9f}, {PcVoice2Pan, 0.9f}}},
+      {"Fifth stack", V{{PcVoice1, 7.f}, {PcVoice1Level, 0.3f}, {PcVoice2, -5.f}, {PcVoice2Level, 0.25f}}},
   };
   p.editorWidth = 940;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
@@ -243,6 +274,17 @@ PluginInfo scratcher() {
       {"Chirps", V{{ScPattern, 3.f}, {ScRate, 2.f}, {ScCurve, 1.f}}},
       {"Transformer", V{{ScPattern, 4.f}, {ScRate, 3.f}, {ScCurve, 2.f}}},
       {"Power down", V{{ScMotor, 0.f}, {ScStop, 1.5f}}},
+      {"Slow baby", V{{ScPattern, 1.f}, {ScRate, 1.f}}},
+      {"Fast baby", V{{ScPattern, 1.f}, {ScRate, 3.f}}},
+      {"Forward cuts", V{{ScPattern, 2.f}, {ScRate, 2.f}}},
+      {"Slow chirps", V{{ScPattern, 3.f}, {ScRate, 1.f}}},
+      {"Tear", V{{ScPattern, 5.f}, {ScRate, 2.f}}},
+      {"Slow tear", V{{ScPattern, 5.f}, {ScRate, 1.f}}},
+      {"Transform eighths", V{{ScPattern, 4.f}, {ScRate, 2.f}, {ScCurve, 1.f}}},
+      {"Quick stop", V{{ScMotor, 0.f}, {ScStop, 0.4f}}},
+      {"Long baby", V{{ScPattern, 1.f}, {ScRate, 2.f}, {ScRange, 1.5f}}},
+      {"Tight chirps", V{{ScPattern, 3.f}, {ScRate, 3.f}, {ScRange, 0.2f}}},
+      {"Sharp forwards", V{{ScPattern, 2.f}, {ScRate, 3.f}, {ScCurve, 1.f}}},
   };
   p.editorWidth = 840;
   p.ownTitleBand = true;  // the editor draws the title band (name and icon)
@@ -341,6 +383,16 @@ PluginInfo spreader() {
       {"Chorus spread", V{{SrMode, 2.f}, {SrSpread, 0.7f}}},
       {"Narrow", V{{SrSpread, 0.f}, {SrSeparation, -0.6f}}},
       {"Mono", V{{SrSpread, 0.f}, {SrSeparation, -1.f}}},
+      {"Subtle width", V{{SrSpread, 0.3f}, {SrVolume, -1.f}}},
+      {"Wide Haas", V{{SrMode, 1.f}, {SrSpread, 0.8f}}},
+      {"Short Haas", V{{SrMode, 1.f}, {SrSpread, 0.2f}}},
+      {"Lush chorus", V{{SrMode, 2.f}, {SrSpread, 1.f}}},
+      {"Mid/Side wide", V{{SrMode, 3.f}, {SrSpread, 0.8f}, {SrVolume, -1.f}}},
+      {"Mid/Side gentle", V{{SrMode, 3.f}, {SrSpread, 0.4f}}},
+      {"Bass-safe wide", V{{SrSpread, 0.9f}, {SrLowBypass, 1.f}, {SrLowFreq, 150.f}}},
+      {"Wide, leaning left", V{{SrSpread, 0.6f}, {SrPan, -0.4f}}},
+      {"Offset pair", V{{SrOffset, 8.f}}},
+      {"Master width", V{{SrSpread, 0.6f}, {SrLowBypass, 1.f}, {SrLowFreq, 200.f}}},
   };
   p.editorWidth = 740;
   p.ownTitleBand = true;

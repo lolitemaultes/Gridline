@@ -89,7 +89,7 @@ swing, a ramp can loosen or tighten the feel over a few bars inside one pattern 
 accents can come in for a section. Playback and exports place every note the same way, to the
 sample, and while the song plays the knobs follow their automation. A linked controller moves the
 project's own swing, which is heard at once and undone like any other change. A macro or an LFO
-of the [LFO board](lfo-board.md) can move the swing and the accents as well, while the song plays,
+of the [Modulation board](lfo-board.md) can move the swing and the accents as well, while the song plays,
 with their readouts following in every layout. Songs without swing
 automation play exactly as before.
 

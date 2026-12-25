@@ -79,11 +79,110 @@ class InsideScope {
  private:
   int slot_ = -1;
 };
+// K-473: which installed plugin a thread is calling right now. A crash or freeze report of that
+// thread says so in a "plugin: <type> (<name>) during <what>" line, so the next start knows which
+// plugin brought Gridline down. Any thread, the audio thread too: no allocation, no lock, a few
+// relaxed stores into a fixed table (a thread holds a slot only while it is inside a plugin call).
+// `type` nullptr: nothing is recorded (a plugin that runs in its own process cannot crash this one).
+enum class PluginCall : uint32_t {
+  None = 0,
+  Load,        // made: its library loaded, the instance created
+  Process,     // processing audio
+  SetState,    // taking its saved settings
+  GetState,    // giving its settings
+  EditorOpen,  // opening its interface
+  EditorIdle,  // its interface's idle and size calls
+  Frame,       // the interface thread's per-frame calls (edits, values)
+  Param,       // a parameter's text
+  Program,     // selecting a program
+  Preset,      // loading a preset
+  Close,       // being closed
+};
+// The word the report uses ("process", "editor-open", ...); PluginCall::None for an unknown word.
+const char* pluginCallWord(PluginCall c) noexcept;
+PluginCall pluginCallFromWord(const std::string& word);
+class PluginScope {
+ public:
+  PluginScope(const char* type, const char* name, PluginCall what, bool ara = false) noexcept;
+  ~PluginScope();
+  PluginScope(const PluginScope&) = delete;
+  PluginScope& operator=(const PluginScope&) = delete;
+
+ private:
+  int slot_ = -1;
+};
+// The calling thread's "plugin:" line as a report would write it ("" when it calls no plugin). Tests.
+std::string pluginNow();
+// A plugin library loaded in this process for `type`: every module inside `bundle` (a folder or the
+// file itself) is that plugin's from now on, and a report whose stack starts in one names it
+// ("plugin module: <type> (<module>)"). Normal code (UI thread).
+void notePluginBundle(const std::string& bundle, const std::string& type);
+// What a report says about plugins (normal code).
+struct PluginBlame {
+  std::string type, name;       // from the "plugin:" line ("" none)
+  PluginCall what = PluginCall::None;
+  bool ara = false;
+  std::vector<std::string> moduleTypes;  // from "plugin module:" lines: the types of the module the stack starts in
+  std::string module;                    // that module's file name
+};
+PluginBlame readPluginBlame(const std::string& reportText);
+// K-495: long work the end of a session may be explained by (an export rendering or writing its
+// file). Kept in the session's mapped block, so the report written after the process was killed from
+// outside or by the system for want of memory still says what Gridline was doing, and with how much
+// memory. Any thread but the audio thread: no allocation, no lock (a few stores and one getrusage).
+// `file`: a file name, never a folder (only the name part of what is given is kept). `audioSeconds`:
+// the length of the audio the work is about (0 unknown).
+enum class Stage : uint32_t { None = 0, ExportRender, ExportWrite };
+const char* stageWord(Stage s) noexcept;  // "export-render", "export-write", "" for None
+Stage stageFromWord(const std::string& word);
+void setStage(Stage s, const char* file = nullptr, double audioSeconds = 0) noexcept;
+Stage stageNow() noexcept;
+// Sets a stage for its lifetime, then puts back the one before.
+class StageScope {
+ public:
+  StageScope(Stage s, const char* file, double audioSeconds) noexcept;
+  StageScope(Stage s, const std::string& file, double audioSeconds) noexcept : StageScope(s, file.c_str(), audioSeconds) {}
+  ~StageScope();
+  StageScope(const StageScope&) = delete;
+  StageScope& operator=(const StageScope&) = delete;
+
+ private:
+  Stage previous_ = Stage::None;
+  char file_[96] = {};
+  double seconds_ = 0;
+};
+// K-495: what a report says about the end of its session ("ended" reports, and the others too).
+struct EndContext {
+  Stage stage = Stage::None;
+  std::string file;            // the stage's file name ("" none)
+  double audioSeconds = 0;     // its audio's length (0 unknown)
+  double stageForSeconds = 0;  // how long the stage had run when the session ended (0 unknown)
+  double peakMb = 0;           // the most memory the session had (resident), 0 unknown
+  double totalMb = 0;          // the computer's physical memory, 0 unknown
+  double availableMb = -1;     // memory still free for new use at the last look before the end, -1 unknown
+  std::string kernel;          // what the kernel log said: "out of memory", "nothing", "not readable", "" not checked
+  // The computer had little memory left, the session took most of it, or the kernel says so.
+  bool likelyOutOfMemory() const;
+};
+EndContext readEndContext(const std::string& reportText);
+// Tests: the file the kernel log is read from in place of /dev/kmsg ("" the real one).
+void setKernelLogForTest(const std::string& path);
 // The caller is the thread that runs the interface (the one that installed the crash handlers);
 // false before install. Cheap.
 bool onUiThread() noexcept;
 // The text a freeze report gives for the scopes alive now ("" when none). Tests.
 std::string insideNow();
+// #37 (K-482): the interface element in play, by its GSF path (mixer/strips/strip[#mixer:4]/pan), for every report
+// (crash, freeze, recoverable failure): "ui window:", "ui held:", "ui last pressed: … (N s ago)" and "ui drawing:"
+// lines. The UI thread records (other threads pass through); a path equal to the one kept is a compare, a new one a
+// short copy into fixed memory the crash handler can read. nullptr or "" clears the role. Paths name elements by
+// their keys (track ids, slots), never a folder.
+enum class UiRole { Window, Held, LastPressed, Drawing };
+void setUiPath(UiRole role, const char* path) noexcept;
+// The "ui …:" lines a report gives now ("" when no role is set). Tests.
+std::string uiNow();
+// The path a role holds now ("" when none): the error log names the element (App::notify).
+std::string uiPath(UiRole role);
 // K-132: how many BusyScopes have started in this process, and whether one is alive now (tests).
 uint64_t busyScopesStarted() noexcept;
 bool busyNow() noexcept;
@@ -106,7 +205,8 @@ bool takeRecoverable(Recoverable& out);
 // K-47: the graphics driver went and Gridline could not get it back. Nothing is wrong with the memory,
 // so a report and a fresh recovery copy are written here and now, and the app ends: the pop-up process
 // shows the report with the copy, in a process of its own. UI thread. (Not installed: it just ends.)
-[[noreturn]] void endAfterGraphicsLoss(const char* why);
+// `note`: what failed (default: no new context could be made; K-511: or the display kept being lost).
+[[noreturn]] void endAfterGraphicsLoss(const char* why, const char* note = nullptr);
 
 // ---- recovery copies ----
 // A fresher copy saved from the crash path, in a forked child: `save(path)` runs on a copy of the
@@ -128,18 +228,47 @@ struct PendingReport {
   std::string originalProject;   // where that project lived ("" never saved)
   int64_t recoverySaved = 0;     // unix time of that copy (0 none)
   bool recoveryRescued = false;  // saved at the moment of the crash
+  // K-472 V3 (plan issue 3): the session had a shared project open (meta "collab=1"): its op log keeps every
+  // flushed edit, so reopening it is the recovery; the copy (if any) is only a local fallback.
+  bool collab = false;
   int64_t crashTime = 0;
+  int64_t incidentTime = 0;  // when it happened: the report's own time line, else crashTime (unix time)
+  // K-472 V7: a recording in progress spilled its takes here (core/RecordSpill.h); "" none.
+  std::string recordingDir;
+  int recordingTakes = 0;
 };
+// The id is the crash's signature: the same id is the same bug. Separate incidents of one bug are told
+// apart by when they happened, shown with the id: "GL-0FEC20EE · 12-08 07:00" (local time).
+// "YYYY-MM-DDTHH:MM:SSZ" (a report's time line) as unix time; 0 when it is not one.
+int64_t parseUtc(const std::string& text);
+// "MM-DD HH:MM" of a unix time in local time; "" for 0.
+std::string incidentLabel(int64_t unixTime);
+// The id with its incident's label, or the id alone when the time is unknown.
+std::string shownId(const std::string& id, int64_t unixTime);
 std::string reportsDir(const std::string& configDir);
 // Sessions that died without ending (no process left) get what they lack, a report included.
 // Returns the reports not yet seen, oldest first.
 std::vector<PendingReport> collectPending(const std::string& configDir);
 PendingReport readReport(const std::string& configDir, const std::string& path);
 void markSeen(const std::string& path);
-// Deletes the copy of a session (it was recovered, or the user does not want it).
+// Deletes the copy of a session (it was recovered, or the user does not want it). A recording it spilled stays
+// (pendingSpills below).
 void discardRecovery(const std::string& configDir, const std::string& sessionId);
-// Trims old reports and copies (kept 30 days, newest 30 reports).
+// Trims old reports (the newest 30, 30 days) and recovery copies. K-597: a session whose report was not answered (seen)
+// keeps its copy, view, live copy, recording and report whatever their age; an answered one's go 30 days after the
+// answer; files without any report 30 days after their last write. A running session's are never touched.
 void sweep(const std::string& configDir);
+// K-472 V7 follow-up: recordings that spilled in a session that did not end them (a crash, a failed commit) and are
+// still on the disk, oldest first: offered by Recover recording (Record menu, File > Versions) until recovered and
+// saved, discarded, or 30 days old (sweep). Never `ownSession`'s, nor one of another Gridline still running.
+struct PendingSpill {
+  std::string sessionId;
+  std::string pointer;  // <config>/recovery/<session>.recording
+  std::string dir;      // the spill folder
+  int takes = 0;
+  int64_t time = 0;     // when its recording started (unix time, from the session id; 0 unknown)
+};
+std::vector<PendingSpill> pendingSpills(const std::string& configDir, const std::string& ownSession = sessionId());
 
 // ---- parts with their own tests ----
 // Removes folders and the user name from free text. No allocation, always terminates `out`.
@@ -217,6 +346,9 @@ int64_t ownPid();
 void forceForTest(const std::string& kind);
 bool audioCrashRequested() noexcept;
 [[noreturn]] void crashNowForTest();
+// K-495: the process is killed outright (SIGKILL, as the system does for want of memory) the moment
+// this stage begins (GRIDLINE_CRASH_TEST_FORCE=kill-at:<stage word>, a --hidden run).
+void killAtStageForTest(Stage s) noexcept;
 // The calling thread stops answering the signal the watchdog's look at a stack uses (POSIX; a no-op
 // on Windows): a thread stuck where signals cannot reach it, for the probe's tests.
 void ignoreStackLookForTest();

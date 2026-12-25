@@ -3,11 +3,15 @@
 // the chain's effects. The chain itself is core/Mastering (Gridline effects
 // in master slots), so everything here is undoable and saved with the song.
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include "OnOffPair.h"
+#include "KnobKinds.h"
 #include "PluginIcons.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/I18n.h"
 #include "../core/Mastering.h"
 #include "../core/PluginInfo.h"
 #include "../packs/utility/utility_rt.h"
@@ -15,10 +19,11 @@
 #include "HostedBodies.h"
 #include "HostedUi.h"
 #include "LayoutShellUi.h"
-#include "LiveLook.h"
+#include "A11yTree.h"
 #include "PluginUI.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -40,6 +45,15 @@ std::string lufsText(float v) {
   return b;
 }
 
+// K-656: the window's measures. Side by side the two upper cards need kSideBySideW; with less room Loudness stands
+// below Macros. The floating window stops at kMinWindowW (the five knobs at their usual distance); a docked one can
+// be narrower: the knobs move closer, then onto a second row.
+constexpr float kKnobCell = 86, kKnobCellMin = 58, kKnobR = 20, kCardPad = 10, kCardHead = 23, kReadoutW = 124;
+constexpr float kCardTop = 28, kCardEnd = 2 + 6;  // a card's content starts and ends there (pui::beginPanel, endPanel)
+constexpr float kMacrosW = kKnobCell * 5 + 2 * kCardPad, kLoudnessW = 2 * kReadoutW + theme::kS2 + 2 * kCardPad;
+constexpr float kSideBySideW = kMacrosW + theme::kS2 + kLoudnessW, kMinWindowW = kMacrosW + 2 * theme::kS2;
+constexpr float kReadoutH = 15 + 28 + 4;  // the caption, the field and the room below it
+
 // LCD readout with a caption above (FL-style dark field, lit digits).
 void readout(App& a, const char* caption, const std::string& value, const char* unit, float w, bool lit) {
   const auto& P = pal();
@@ -48,7 +62,52 @@ void readout(App& a, const char* caption, const std::string& value, const char* 
   dl->AddText(a.fontRegular, theme::kFontLabel, p, P.textDim, caption);
   const ImVec2 f0(p.x, p.y + 15), f1(p.x + w, p.y + 15 + 28);
   ui::Lcd(dl, f0, ImVec2(w, 28), (value + " " + unit).c_str(), false, lit);
-  ImGui::Dummy(ImVec2(w, 15 + 28 + 4));
+  ImGui::Dummy(ImVec2(w, kReadoutH));
+}
+
+// K-656: where everything stands in a body `bodyW` wide (the scroll bar's room already taken off). One plan for the
+// drawing and for the question whether the body has to scroll, so the arrangement follows from the window's size alone.
+constexpr float kSlotH = 24, kSwitch = 28, kIcon = 28, kEye = 22;
+struct Plan {
+  float room = 1;            // the cards' full width
+  bool wide = false;         // Macros and Loudness side by side
+  float macrosW = 1, macrosH = 1, cell = 1, block = 1, blocks = 1, loudH = 1, chainH = 1, slotW = 1;
+  int cols = 5, per = 5;     // knobs and effects on a row
+  bool readoutsBeside = true, buttonsBeside = true;
+  float height = 1;
+};
+Plan planFor(App& a, const Song& s, int first, float bodyW) {
+  Plan p;
+  const ImGuiStyle& st = ImGui::GetStyle();
+  const float gapY = st.ItemSpacing.y, lineH = ImGui::GetTextLineHeight(), rowH = ImGui::GetFrameHeight();
+  p.room = std::max(1.0f, bodyW - 2 * theme::kS2);
+  p.wide = p.room >= kSideBySideW;
+  p.macrosW = p.wide ? kMacrosW : p.room;
+  const float inner = std::max(1.0f, p.macrosW - 2 * kCardPad);
+  p.cols = gl::clampSafe(static_cast<int>(inner / kKnobCellMin), 1, 5);
+  p.cell = std::floor(p.cols == 5 ? std::min(kKnobCell, inner / 5) : inner / static_cast<float>(p.cols));
+  const int rows = (5 + p.cols - 1) / p.cols;
+  p.block = 2 * kKnobR + 2 * (gapY + lineH);
+  p.blocks = static_cast<float>(rows) * p.block + static_cast<float>(rows - 1) * theme::kS3;
+  const float loudIn = (p.wide ? p.room - kMacrosW - theme::kS2 : p.room) - 2 * kCardPad;
+  p.readoutsBeside = loudIn >= 2 * kReadoutW + theme::kS2;
+  p.buttonsBeside = loudIn >= ImGui::CalcTextSize(i18n::tr("Match target")).x + ImGui::CalcTextSize(i18n::tr("Reset meter")).x + 4 * st.FramePadding.x + theme::kS2;
+  p.loudH = kCardTop + kReadoutH + gapY + (p.readoutsBeside ? 0 : kReadoutH + gapY) + rowH + gapY + rowH + gapY + (p.buttonsBeside ? 0 : rowH + gapY) + kCardEnd;
+  p.macrosH = p.wide ? std::max(p.loudH, kCardHead + p.blocks + 2 * theme::kS2) : kCardHead + p.blocks + 2 * theme::kS3;
+  if (p.wide) p.loudH = p.macrosH;
+  // As many effects on a row as show their names whole: all five, or three, two or one.
+  float need = 96;
+  for (int k = 0; k < mastering::kChainSlots; ++k)
+    if (const PluginInfo* info = findPlugin(s.mixer[0].slots[static_cast<size_t>(first + k)].plugin.type))
+      need = std::max(need, kSwitch + kIcon + std::ceil(a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, info->name.c_str()).x) + 4 + kEye);
+  const float chainIn = p.room - 2 * kCardPad;
+  auto slotW = [&](int n) { return std::floor((chainIn - theme::kS2 * static_cast<float>(n - 1)) / static_cast<float>(n)); };
+  p.per = slotW(5) >= need ? 5 : slotW(3) >= need ? 3 : slotW(2) >= need ? 2 : 1;
+  p.slotW = slotW(p.per);
+  const int slotRows = (mastering::kChainSlots + p.per - 1) / p.per;
+  p.chainH = kCardTop + static_cast<float>(slotRows) * kSlotH + static_cast<float>(slotRows - 1) * theme::kS2 + gapY + kCardEnd;
+  p.height = p.macrosH + gapY + (p.wide ? 0 : p.loudH + gapY) + p.chainH;
+  return p;
 }
 
 }  // namespace
@@ -68,13 +127,18 @@ void drawMasterChainBody(App& a, const BodyFrame&) {
   {
     static int preset = 1;
     const auto& ps = mastering::presets();
-    preset = std::clamp(preset, 0, static_cast<int>(ps.size()) - 1);
+    preset = gl::clampSafe(preset, 0, static_cast<int>(ps.size()) - 1);
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(theme::vec(P.textDim), "Preset");
     ImGui::SameLine();
-    if (ui::BeginCombo("##mpreset", ps[static_cast<size_t>(preset)].name, 170)) {
+    const char* act = has ? "Remove" : "Add to master";
+    const float actW = ImGui::CalcTextSize(i18n::tr(act)).x + 2 * ImGui::GetStyle().FramePadding.x;
+    const float comboW = std::clamp(ImGui::GetContentRegionAvail().x - theme::kS3 - actW, 60.0f, 170.0f);  // K-656: a narrow dock keeps the button whole
+    const bool open = ui::BeginCombo("##mpreset", i18n::tr(ps[static_cast<size_t>(preset)].name), comboW);
+    if (!open && a11ytree::collecting()) a11ytree::node(a11y::Role::ComboBox, i18n::tr("Preset"), i18n::tr(ps[static_cast<size_t>(preset)].name));  // K-475
+    if (open) {
       for (int i = 0; i < static_cast<int>(ps.size()); ++i)
-        if (ImGui::Selectable(ps[static_cast<size_t>(i)].name, i == preset)) {
+        if (ImGui::Selectable(i18n::tr(ps[static_cast<size_t>(i)].name), i == preset)) {
           preset = i;
           std::string why;
           if (has) mastering::setMacros(a.doc, ps[static_cast<size_t>(i)].macros);
@@ -94,11 +158,19 @@ void drawMasterChainBody(App& a, const BodyFrame&) {
   }
   ui::EndToolbar();
 
+  // K-656: what is taller than the window scrolls down under the toolbar; nothing scrolls sideways.
+  const ImVec2 bodyRoom = ImGui::GetContentRegionAvail();
+  Plan plan;
+  if (has) plan = planFor(a, s, first, bodyRoom.x);
+  const bool scrolls = has && plan.height > bodyRoom.y;
+  if (scrolls) plan = planFor(a, s, first, bodyRoom.x - ImGui::GetStyle().ScrollbarSize);
+  ImGui::BeginChild("##masterbody", ImVec2(0, 0), ImGuiChildFlags_None, scrolls ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_NoScrollbar);
   if (!has) {
     const ImVec2 p0 = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
     ui::EmptyState(ImGui::GetWindowDrawList(), p0, ImVec2(p0.x + av.x, p0.y + std::max(av.y, 90.0f)), "No master chain",
                    "Choose a preset or \"Add to master\": five of Gridline's effects on the master, driven by the knobs here");
     ImGui::Dummy(av);
+    ImGui::EndChild();
     return;
   }
 
@@ -120,18 +192,25 @@ void drawMasterChainBody(App& a, const BodyFrame&) {
                {&kWidth, &m.width, false, "Width of the sides (bass below 120 Hz stays mono)"},
                {&kDrive, &m.drive, false, "Drive into the limiter: louder, until it squashes"},
                {&kCeil, &m.ceiling, false, "Highest peak the limiter lets through"}};
-  const float cell = 86, kr = 20;
-  pui::beginPanel("MACROS##mmacros", cell * 5 + 20, 0);
+  // The cards keep the windows' margin from both edges (the toolbar's own padding). The knob, its value and its name
+  // are one block; the blocks stand in the middle of the room under the card's head.
+  const float edge = theme::kS2, kr = kKnobR, cell = plan.cell;
+  const int cols = plan.cols;
+  ImGui::Indent(edge);
+  pui::beginPanel("MACROS##mmacros", plan.macrosW, plan.macrosH);
+  const float left = std::floor((plan.macrosW - cell * static_cast<float>(cols)) * 0.5f);
+  const float top = std::round(kCardHead + (plan.macrosH - kCardHead - plan.blocks) * 0.5f);
   bool changed = false, released = false;
   static int gesture = 0;
   for (int i = 0; i < 5; ++i) {
     ImGui::PushID(i);
-    if (i) ImGui::SameLine(0, 0);
+    ImGui::SetCursorPos(ImVec2(left + cell * static_cast<float>(i % cols), top + (plan.block + theme::kS3) * static_cast<float>(i / cols)));
     ImGui::BeginGroup();
     const float x0 = ImGui::GetCursorPosX();
     ImGui::SetCursorPosX(x0 + (cell - 2 * kr) * 0.5f);
     double v = *knobs[i].v;
     bool rel = false;
+    ui::SetNextKnobKind(ui::KnobKind::Flat);  // K-634
     if (ui::Knob("##k", &v, *knobs[i].d, kr, nullptr, knobs[i].bipolar, &rel)) {
       *knobs[i].v = static_cast<float>(v);
       changed = true;
@@ -161,17 +240,17 @@ void drawMasterChainBody(App& a, const BodyFrame&) {
   pui::endPanel();
 
   // ---- loudness ----
-  ImGui::SameLine(0, theme::kS2);
+  if (plan.wide) ImGui::SameLine(0, theme::kS2);
   packs::utility::LevelState* lv = meterLevels(a, s, first);
   const float shortTerm = lv ? lv->shortTerm.load() : packs::utility::kNoLoudness;
   const float integrated = lv ? lv->integrated.load() : packs::utility::kNoLoudness;
   double target = a.settings.getNumber("master.targetLufs");
-  pui::beginPanel("LOUDNESS##mloud", std::max(200.0f, ImGui::GetContentRegionAvail().x), 0);
+  pui::beginPanel("LOUDNESS##mloud", plan.wide ? plan.room - kMacrosW - theme::kS2 : plan.room, plan.loudH);
   {
-    const float w = 124;
+    const float w = kReadoutW;
     ImGui::BeginGroup();
     readout(a, "Short-term", lufsText(shortTerm), "LUFS", w, shortTerm > -70);
-    ImGui::SameLine(0, theme::kS2);
+    if (plan.readoutsBeside) ImGui::SameLine(0, theme::kS2);
     readout(a, "Integrated", lufsText(integrated), "LUFS", w, integrated > -70);
     ImGui::EndGroup();
     ImGui::AlignTextToFramePadding();
@@ -180,6 +259,7 @@ void drawMasterChainBody(App& a, const BodyFrame&) {
     ImGui::SetNextItemWidth(92);
     float t = static_cast<float>(target);
     if (ImGui::DragFloat("##target", &t, 0.1f, -30.0f, -5.0f, "%.1f LUFS")) a.settings.set("master.targetLufs", static_cast<double>(t)), target = t;
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, i18n::tr("Target"));  // K-475
     ui::Hint("Loudness the mix should reach (streaming platforms play around -14 LUFS)");
     const float ref = integrated > -70 ? integrated : shortTerm;
     if (ref > -70) {
@@ -193,71 +273,66 @@ void drawMasterChainBody(App& a, const BodyFrame&) {
       mastering::setMacros(a.doc, k);
       if (lv) lv->resetRequest.store(true);
     }
-    ImGui::SameLine(0, theme::kS2);
+    if (plan.buttonsBeside) ImGui::SameLine(0, theme::kS2);
     if (ui::TextButton("Reset meter", false, 0, "Start the integrated measurement again") && lv) lv->resetRequest.store(true);
   }
   pui::endPanel();
 
   // ---- the chain ----
   const MixerTrack& master = s.mixer[0];
-  pui::beginPanel("CHAIN##mchain", ImGui::GetContentRegionAvail().x, 0, "master slots");
+  pui::beginPanel("CHAIN##mchain", plan.room, plan.chainH, "master slots");
+  const ImVec2 chainAt = ImGui::GetCursorScreenPos();
   for (int k = 0; k < mastering::kChainSlots; ++k) {
     const int slot = first + k;
     const EffectSlot& es = master.slots[static_cast<size_t>(slot)];
     const PluginInfo* info = findPlugin(es.plugin.type);
     ImGui::PushID(slot);
-    if (k) ImGui::SameLine(0, theme::kS2);
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float w = std::max(96.0f, (ImGui::GetContentRegionAvail().x - theme::kS2 * static_cast<float>(4 - k)) / static_cast<float>(5 - k));
+    const float w = plan.slotW;
+    const ImVec2 p(chainAt.x + (w + theme::kS2) * static_cast<float>(k % plan.per), chainAt.y + (kSlotH + theme::kS2) * static_cast<float>(k / plan.per));
+    ImGui::SetCursorScreenPos(p);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const bool hov = ImGui::IsMouseHoveringRect(p, ImVec2(p.x + w, p.y + 24));
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 24), hov ? P.surface700 : P.field, theme::kRadiusSm);
-    ui::Led(dl, ImVec2(p.x + 10, p.y + 12), 4.0f, es.enabled);
+    // K-542 option A (user 12-17): a square power switch the bar's height, on its edges, 4 px before it
+    if (ui::powerSwitch(dl, "en", p, ImVec2(p.x + 24, p.y + 24), info && es.enabled, ui::onOffName(info ? info->name.c_str() : nullptr), "master::slot"))
+      a.doc.setParam(slotEnableParam(master.id, slot), es.enabled ? 0.0 : 1.0, false);
+    ui::Hint(es.enabled ? "Bypass this effect" : "Enable this effect");
+    const ImVec2 bp(p.x + 28, p.y);
+    const float bwid = w - 28;
+    const bool hov = ImGui::IsMouseHoveringRect(bp, ImVec2(bp.x + bwid, bp.y + 24));
+    dl->AddRectFilled(bp, ImVec2(bp.x + bwid, bp.y + 24), hov ? P.surface700 : P.field, theme::radiusSm());
     const float eyeW = info ? 22.0f : 0.0f;  // Q-6: show / hide toggle at the right end
     // K-450: the effect's own icon before its name.
-    float tx = p.x + 20;
-    if (info && ui::drawPluginIcon(dl, info->type, ImVec2(p.x + 27, p.y + 12), 14, ui::PluginIconSurface::MixerSlot, es.enabled ? 1.0f : 0.4f))
-      tx = p.x + 42;
+    float tx = bp.x + 6;
+    if (info && ui::drawPluginIcon(dl, info->type, ImVec2(bp.x + 13, bp.y + 12), 14, ui::PluginIconSurface::MixerSlot, es.enabled ? 1.0f : 0.4f))
+      tx = bp.x + 28;
     else if (info)
       ui::notePluginIconFallback(info->type, ui::PluginIconSurface::MixerSlot);
-    theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(tx, p.y + 5), w - (tx - p.x) - 4 - eyeW, es.enabled ? P.text : P.textFaint,
+    theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(tx, bp.y + 5), bwid - (tx - bp.x) - 4 - eyeW, es.enabled ? P.text : P.textFaint,
                         info ? info->name.c_str() : es.plugin.type.c_str());
-    ImGui::InvisibleButton("##slot", ImVec2(w - eyeW, 24));
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-      if (ImGui::GetIO().MousePos.x < p.x + 18) a.doc.setParam(slotEnableParam(master.id, slot), es.enabled ? 0.0 : 1.0, false);
-      else togglePluginWindow(a, PluginTarget{master.id, slot});
-    }
-    ui::Hint("Click: open the effect \xC2\xB7 click the lamp: bypass / enable");
+    ImGui::SetCursorScreenPos(bp);
+    ImGui::InvisibleButton("##slot", ImVec2(bwid - eyeW, 24));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, info ? info->name : es.plugin.type, info && es.enabled ? "" : i18n::tr("bypassed"));  // K-475: as the Mixer's rows
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) togglePluginWindow(a, PluginTarget{master.id, slot});
+    ui::Hint("Click: open the effect");
     if (info) {
       ImGui::SetCursorScreenPos(ImVec2(p.x + w - eyeW, p.y + 1));
       if (ui::EyeToggle("##eye", pluginWindowShown(a, PluginTarget{master.id, slot}), 22)) togglePluginWindow(a, PluginTarget{master.id, slot});
     }
     ImGui::PopID();
   }
+  ImGui::SetCursorScreenPos(ImVec2(chainAt.x, chainAt.y));
   pui::endPanel();
+  ImGui::Unindent(edge);
+  ImGui::Dummy(ImVec2(0, 0));  // the last card's distance from the bottom when the window scrolls
+  ImGui::EndChild();
 }
 
 void drawMasterPanel(App& a) {
-  static bool wasShown = false;
-  const bool opening = a.showMaster && !wasShown;
-  wasShown = a.showMaster;
   if (!a.showMaster) return;
   if (hostbody::claimed(hostbody::Body::MasterChain)) return;  // K-112: a layout part draws it in its own frame
-  // Checkpoint 49 (K-297 note): Clips has no region for the chain, so it floats. Opened while it is a
-  // stub (160 x 96 at the corner) or new, it gets its first size, centred over the work area.
-  if (opening && livelook::active(a)) {
-    const ImGuiWindow* w = ImGui::FindWindowByName(ui::windowTitle("Master chain").c_str());
-    if (!w || (!w->DockIsActive && (w->Size.x < 400.0f || w->Size.y < 160.0f))) {
-      const ImGuiViewport* vp = ImGui::GetMainViewport();
-      const ImVec2 sz(std::min(820.0f, vp->WorkSize.x - 40.0f), std::min(300.0f, vp->WorkSize.y - 40.0f));
-      ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
-      ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + std::round((vp->WorkSize.x - sz.x) * 0.5f), vp->WorkPos.y + std::round((vp->WorkSize.y - sz.y) * 0.5f)),
-                              ImGuiCond_Always);
-    }
-  }
-  // gap-1118: in a region shell it goes to its home region (the Clips device band) as it opens, and the
-  // placement above does not take it out of it (it floated on its first open there).
+  // gap-1118: in a region shell it goes to its home region as it opens.
   layoutui::dockFlags(ui::windowTitle("Master chain").c_str(), 0);
+  if (const ImGuiWindow* w = ImGui::FindWindowByName(ui::windowTitle("Master chain").c_str()); !w || !w->DockIsActive)
+    ImGui::SetNextWindowSizeConstraints(ImVec2(kMinWindowW, ImGui::GetStyle().WindowMinSize.y), ImVec2(FLT_MAX, FLT_MAX));
   if (!ui::BeginDockWindow("Master chain", &a.showMaster, ImVec2(820, 300))) {
     ui::EndDockWindow();
     return;

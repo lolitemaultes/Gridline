@@ -1,0 +1,146 @@
+--- topic
+id: type:knob.unipolar
+kind: type
+title: Knob
+summary: Drag up or down to turn it; double-click returns it to its default.
+keywords: [knob, drag, default, fine]
+tags: [controls]
+status: draft
+---
+Drag up to raise it and down to lower it; hold **Shift** for fine steps. The mouse wheel turns it too. Double-click
+returns it to its default; double-click it at its default to type a value.
+
+Right-click for its menu: reset, type a value, and for most knobs automation, controller links and modulation. The
+status line shows the value while you point at it or drag.
+
+--- topic
+id: type:knob.bipolar
+kind: type
+title: Knob with a centre
+summary: Drag up or down to turn it either way; double-click returns it to its default.
+keywords: [knob, centre, drag, fine]
+tags: [controls]
+status: draft
+---
+It works like any knob; its value is shown from the centre, the neutral position, so you can see which way it is
+turned. Drag up or down, with **Shift** for fine steps, or use the mouse wheel. Double-click returns it to its
+default; at its default, double-click to type a value.
+
+--- topic
+id: type:knob.stepped
+kind: type
+title: Stepped knob
+summary: Drag up or down to step through its values.
+keywords: [knob, step, choice]
+tags: [controls]
+status: draft
+---
+It moves in fixed steps, or through a list of choices; the mouse wheel moves one step at a time. Double-click
+returns it to its default; at its default, double-click to type a value. Right-click for its menu.
+
+--- topic
+id: type:fader.volume
+kind: type
+title: Volume fader
+summary: Drag the handle to set the level; double-click returns it to its default.
+keywords: [fader, volume, level, gain]
+tags: [controls, mixing]
+status: draft
+---
+Drag the handle; the whole travel covers the whole range, and **Shift** gives fine steps. The mouse wheel moves it
+in small steps. A tick marks the default. Double-click returns it to its default; at its default, double-click to
+type a value. Right-click for its menu.
+
+A whole drag is one undo step.
+
+--- topic
+id: type:button.push
+kind: type
+title: Button
+summary: Click to do what it says.
+keywords: [button, click]
+tags: [controls]
+status: draft
+---
+A button acts when you let go of the mouse; a few act at once when pressed. Point at it to read what it does in the
+status line.
+
+--- topic
+id: type:button.toggle
+kind: type
+title: Switch
+summary: Click to turn it on or off.
+keywords: [switch, toggle, on, off]
+tags: [controls]
+status: draft
+---
+A switch shows its state: lit when on. Each click changes it.
+
+--- topic
+id: type:button.icon
+kind: type
+title: Icon button
+summary: Click the icon to do what it shows; point at it to read its name.
+keywords: [icon, button]
+tags: [controls]
+status: draft
+---
+Its name and, where it has one, its key show in the status line and in a tooltip after a moment.
+
+--- topic
+id: type:choice.segmented
+kind: type
+title: Choice buttons
+summary: Click one of the buttons to choose it.
+keywords: [choice, segments, option]
+tags: [controls]
+status: draft
+---
+One button of the row is chosen at a time. A label too long for its button is shortened; point at it to read it
+in full.
+
+--- topic
+id: type:choice.dropdown
+kind: type
+title: List box
+summary: Click to open the list, then click an item to choose it.
+keywords: [list, dropdown, choose]
+tags: [controls]
+status: draft
+---
+The box shows what is chosen now. The list closes when you choose an item or click elsewhere.
+
+--- topic
+id: type:field.number
+kind: type
+title: Number field
+summary: Drag sideways to change the number, or double-click to type one.
+keywords: [number, value, field, type]
+tags: [controls]
+status: draft
+---
+Drag left or right; hold **Alt** for slower steps or **Shift** for faster ones. Double-click, or Ctrl-click, turns
+it into a text box: type the number and press Enter.
+
+--- topic
+id: type:meter.peak
+kind: type
+title: Level meter
+summary: Shows how loud the sound is right now.
+keywords: [meter, level, peak, clip]
+tags: [controls, mixing]
+status: draft
+---
+Most meters run from -60 to +6 dB and change colour near the top. A thin line holds the highest level for a
+moment; it turns red above 0 dB, where the sound clips.
+
+--- topic
+id: type:lamp.led
+kind: type
+title: Lamp
+summary: A small light that shows a state, such as a signal or a switch being on.
+keywords: [lamp, led, light]
+tags: [controls]
+status: draft
+---
+A lamp only shows; where it can be clicked, its own help says what the click does.

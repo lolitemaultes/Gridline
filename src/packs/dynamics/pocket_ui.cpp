@@ -12,6 +12,7 @@
 #include "../models/b21_ui.h"
 #include "hb2_parts.h"
 #include "dynamics.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::dynamics {
 
@@ -58,7 +59,7 @@ void modulePicker(App& a, const PluginTarget& t, const Canvas& cv, const PluginS
   const bool hov = ImGui::IsItemHovered();
   pui::devItemHere(pid);
   if (auto d = describeParam(a.doc.song(), pid)) pui::paramMenuItem(a, pid, *d);
-  if (hov) a.setHint(std::string(i18n::tr("Module")) + ": " + pocketModuleName(type) + "   (click to pick: loads its defaults \xC2\xB7 right-click for menu)");
+  if (hov) a.setHint(keycaps::fill(i18n::N_("Module: %s   (click to pick: loads its defaults \xC2\xB7 right-click for menu)"), {pocketModuleName(type)}));
   const auto& C = cv.c;
   const float r = cv.d(4.0f);
   cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(C.fieldBg, C.raisedTop, 0.25f) : C.fieldBg, r);
@@ -118,7 +119,7 @@ void editorPocket(App& a, const PluginTarget& t, float width) {
     // the module row: picker, On, Out, Dry / wet, Wet balance
     const float ry = type == 0 ? y + 7.0f : y + 38.0f;
     float x = type == 0 ? kM + kIn + kCell : kM + kIn;
-    modulePicker(a, t, cv, s, slot, x, ry, 2 * kCell - 4, lg::kCtl);
+    modulePicker(a, t, cv, s, slot, x, ry, 2 * kCell - 8, lg::kCtl);  // K-544 (batch 4): 8 px before the On pair
     x += 2 * kCell;
     if (type != 0) {
       lg::toggle(a, t, cv, pkParam(slot, PkP0), x, ry, kCell - 4, lg::kCtl, "On", slotCol[slot]);

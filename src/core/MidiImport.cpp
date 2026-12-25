@@ -1,5 +1,6 @@
 // Gridline — MIDI file import. See MidiImport.h.
 #include "MidiImport.h"
+#include "ClipLock.h"
 #include "Meter.h"
 #include <algorithm>
 #include <cmath>
@@ -16,12 +17,14 @@ constexpr Rgb kTrackColors[] = {0x5A8FD8, 0xD8775A, 0x6EB55E, 0xC9A23F, 0x9A6CD0
 
 int firstFreeTrack(const Song& s) {
   for (int t = 0; t < kMaxPlaylistTracks; ++t) {
-    bool used = false;
+    bool used = cliplock::locked(s, t);  // K-581
     for (const auto& c : s.playlist) used = used || c.track == t;
     if (!used) return t;
   }
   return 0;
 }
+
+constexpr int kSentControllers[] = {1, 11};
 
 std::string pluginOr(const std::string& type, const std::string& fallback) { return findPlugin(type) ? type : fallback; }
 
@@ -93,6 +96,29 @@ MidiImportResult& splitByMeter(Song& song, const Pattern& whole, Tick end, std::
   starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
   if (starts.empty() || starts.front() != 0) starts.insert(starts.begin(), 0);
   const MeterMap map(song);
+  const Tick org = std::max<Tick>(0, song.live.areaEnd);  // K-489: the song starts after the live area (a clip grid's storage)
+  {  // a pattern holds kMaxPatternBars at most: a longer section goes on in the next one (cut only where something is)
+    std::vector<Tick> cuts;
+    for (size_t i = 0; i < starts.size(); ++i) {
+      const MeterSeg& g = map.segAt(starts[i] + org);
+      Pattern m;
+      if (g.num != song.timeSigNum || g.den != song.timeSigDen) m.meterNum = g.num, m.meterDen = g.den;
+      const Tick most = std::max<Tick>(1, song.patternBarTicks(m)) * kMaxPatternBars;
+      const Tick from = starts[i], to = i + 1 < starts.size() ? starts[i + 1] : std::max(end, from + 1);
+      cuts.push_back(from);
+      if (to - from <= most) continue;
+      auto at = [&](Tick t) {
+        if (t >= from + most && t < to) cuts.push_back(from + (t - from) / most * most);
+      };
+      for (const auto& [ch, ns] : whole.notes)
+        for (const Note& n : ns) at(n.start);
+      for (const auto& lane : whole.automation)
+        for (const auto& pt : lane.points) at(pt.pos);
+    }
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    starts = std::move(cuts);
+  }
   const int track = firstFreeTrack(song);
   if (static_cast<int>(song.tracks.size()) <= track) song.tracks.resize(static_cast<size_t>(track) + 1);
   for (size_t i = 0; i < starts.size(); ++i) {
@@ -130,7 +156,7 @@ MidiImportResult& splitByMeter(Song& song, const Pattern& whole, Tick end, std::
       if (!pts.empty()) setPatternLane(q, lane.owner, lane.index, std::move(pts)), any = true;
     }
     if (!any) continue;
-    const MeterSeg& g = map.segAt(a);
+    const MeterSeg& g = map.segAt(a + org);
     if (g.num != song.timeSigNum || g.den != song.timeSigDen) q.meterNum = g.num, q.meterDen = g.den;
     const Tick bar = std::max<Tick>(1, song.patternBarTicks(q));
     const Tick len = std::max(b - a, qEnd);
@@ -143,7 +169,7 @@ MidiImportResult& splitByMeter(Song& song, const Pattern& whole, Tick end, std::
     c.id = song.allocateId();
     c.pattern = q.id;
     c.track = track;
-    c.start = a;
+    c.start = a + org;
     if (i + 1 < starts.size()) c.length = b - a;
     song.playlist.push_back(c);
   }
@@ -157,6 +183,8 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
   if (midi.format == 0 || midi.tracks.size() == 1) splitTracksByChannel(midi);
   const int ppq = song.ppq;
   auto T = [&](int64_t t) { return midiToSongTicks(t, midi.division, ppq); };
+  // K-489: the file's start is the song's start: after the live area (the clip grid's storage) when there is one.
+  const Tick org = std::max<Tick>(0, song.live.areaEnd);
   // ---- tempo / meter ----
   if (o.tempo) {
     auto desc = describeParam(song, songParam(SongParam::Tempo));
@@ -185,7 +213,7 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
       c.kind = ClipKind::Automation;
       c.source = a.id;
       c.track = firstFreeTrack(song);
-      c.start = 0;
+      c.start = org;
       c.length = a.points.back().pos + song.barTicks();
       song.playlist.push_back(c);
     }
@@ -204,18 +232,18 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
       if (p.meterNum == num && p.meterDen == den) p.meterNum = p.meterDen = 0;
     for (size_t k = 1; k < midi.timeSigs.size(); ++k) {
       Marker m;
-      m.pos = T(midi.timeSigs[k].tick);
+      m.pos = T(midi.timeSigs[k].tick) + org;
       m.timeSigNum = std::clamp(midi.timeSigs[k].num, 1, 32);
       m.timeSigDen = std::clamp(midi.timeSigs[k].den, 1, 32);
       song.markers.push_back(m);
-      meterStarts.push_back(m.pos);
+      meterStarts.push_back(m.pos - org);
       ++res.meterChanges;
     }
   }
   if (o.markers)
     for (const auto& mk : midi.markers) {
       Marker m;
-      m.pos = T(mk.tick);
+      m.pos = T(mk.tick) + org;
       m.name = mk.text;
       song.markers.push_back(m);
     }
@@ -249,15 +277,22 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
       notes.push_back(x);
       maxEnd = std::max(maxEnd, x.start + x.length);
     }
-    // Controllers with a Gridline target: CC 7 → volume, CC 10 → pan.
+    // Controllers with a Gridline target: CC 7 → volume, CC 10 → pan; CC 1 and CC 11 → the
+    // channel's controllers: those of the MIDI channel the track plays on (an MPE track's are on its first one; the
+    // others carry its notes' expression).
     std::map<uint32_t, std::vector<std::pair<Tick, double>>> lanes;
+    std::map<int, float> sent;  // the controllers' values where nothing moves them: their first ones
     for (const auto& c : tr.ctls) {
       if (!o.midiChannels.empty() && !o.midiChannels.count(c.channel)) continue;
       if (o.controllers && c.controller == 7)
         lanes[static_cast<uint32_t>(ChannelParam::Volume)].push_back({T(c.tick), c.value / 127.0});
       else if (o.controllers && c.controller == 10)
         lanes[static_cast<uint32_t>(ChannelParam::Pan)].push_back({T(c.tick), std::clamp((c.value - 64) / 64.0, -1.0, 1.0)});
-      else if (c.controller != kMidiPitchBend && c.controller != 101 && c.controller != 100 && c.controller != 6 && c.controller != 38 &&
+      else if (o.sendControllers && !notes.empty() && c.channel == (bends.mpe ? 0 : mch) &&
+               std::count(std::begin(kSentControllers), std::end(kSentControllers), c.controller)) {
+        sent.emplace(c.controller, static_cast<float>(c.value));
+        lanes[channelCcParam(kNoId, c.controller).index].push_back({T(c.tick), static_cast<double>(c.value)});
+      } else if (c.controller != kMidiPitchBend && c.controller != 101 && c.controller != 100 && c.controller != 6 && c.controller != 38 &&
                !(bends.mpe && c.channel != 0 && (c.controller == kMidiChannelPressure || c.controller == 74)))  // K-25: pitch bend (and its RPN 0 range) went into the notes' bend lines; K-99: MPE expression into their lanes
         ++res.skippedControllers;
     }
@@ -297,6 +332,8 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
       for (const auto& pr : progs) changes = changes || pr.second != progs.front().second;
       if (changes) lanes[channelPluginParam(ch.id, pp).index] = std::move(progs);
     }
+    for (const auto& [controller, value] : sent)  // (one that begins at 0 rests where it usually does: the keys are not silent)
+      ensureChannelCc(ch, controller, value > 0 ? value : -1.0f);
     song.channels.push_back(ch);
     res.channels.push_back(ch.id);
     ++n;
@@ -326,10 +363,11 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
     return res;
   }
   const Tick bar = std::max<Tick>(1, song.patternBarTicks(pat));  // K-193: the pattern's own bar
-  pat.bars = static_cast<int>(std::max<Tick>(1, (maxEnd + bar - 1) / bar));
+  const Tick bars = (maxEnd + bar - 1) / bar;
+  pat.bars = static_cast<int>(std::clamp<Tick>(bars, 1, kMaxPatternBars));
   pat.stepsPerBar = 16;
-  if (o.splitAtMeterChanges && o.placeInPlaylist && !meterStarts.empty())
-    return splitByMeter(song, pat, maxEnd, meterStarts, res);
+  if (o.placeInPlaylist && ((o.splitAtMeterChanges && !meterStarts.empty()) || bars > kMaxPatternBars))
+    return splitByMeter(song, pat, maxEnd, o.splitAtMeterChanges ? meterStarts : std::vector<Tick>{}, res);
   song.patterns.push_back(pat);
   res.pattern = pat.id;
   if (o.placeInPlaylist) {
@@ -337,7 +375,7 @@ MidiImportResult importMidiIntoSong(Song& song, const MidiFileData& midiIn, cons
     c.id = song.allocateId();
     c.pattern = pat.id;
     c.track = firstFreeTrack(song);
-    c.start = 0;
+    c.start = org;
     if (static_cast<int>(song.tracks.size()) <= c.track) song.tracks.resize(static_cast<size_t>(c.track) + 1);
     song.playlist.push_back(c);
   }
@@ -348,6 +386,7 @@ int insertMidiNotes(Song& song, ObjectId pattern, ObjectId channel, Tick at, con
   Pattern* p = song.pattern(pattern);
   if (!p || !song.channel(channel)) return 0;
   std::vector<Note>& dst = p->notes[channel];
+  const Tick bar = std::max<Tick>(1, song.patternBarTicks(*p));  // K-193: the pattern's own bar
   int added = 0;
   Tick maxEnd = 0;
   for (size_t ti = 0; ti < midi.tracks.size(); ++ti) {
@@ -367,8 +406,7 @@ int insertMidiNotes(Song& song, ObjectId pattern, ObjectId channel, Tick at, con
   }
   std::stable_sort(dst.begin(), dst.end(), [](const Note& a, const Note& b) { return a.start != b.start ? a.start < b.start : a.pitch < b.pitch; });
   if (dst.empty()) p->notes.erase(channel);
-  const Tick bar = std::max<Tick>(1, song.patternBarTicks(*p));  // K-193: the pattern's own bar
-  p->bars = std::max(p->bars, static_cast<int>((maxEnd + bar - 1) / bar));
+  p->bars = std::max(p->bars, static_cast<int>(std::min<Tick>((maxEnd + bar - 1) / bar, kMaxPatternBars)));
   return added;
 }
 

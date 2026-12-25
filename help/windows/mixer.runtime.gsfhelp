@@ -1,0 +1,184 @@
+--- topic
+id: mixer/inspector/effects/slot[#slot:*]/editor
+kind: control
+title: Plugin window
+summary: Shows or hides the effect's own window.
+hint: runtime (state: Show the plugin's window/Hide the plugin's window)
+keywords: [plugin, window, editor, effect]
+tags: [mixer, effects]
+status: draft
+---
+Click to show or hide the effect's window.
+
+--- topic
+id: mixer/inspector/effects/slot[#slot:*]/effect
+kind: control
+title: Effect slot
+summary: Holds one of the track's effects; an empty slot takes a new one.
+hint: runtime (state of the slot: empty or holding an effect)
+keywords: [effect, slot, insert, replace]
+tags: [mixer, effects]
+status: draft
+---
+On an empty slot, click to choose an effect, or drop one from the browser. On a full slot, click to replace the effect, double-click to open it, and right-click for its options. Scroll over it to move the effect up or down the chain, or drag it to reorder it or onto another track; hold Ctrl while dragging to copy it.
+
+--- topic
+id: mixer/inspector/effects/slot[#slot:*]/enable
+kind: control
+title: Effect switch
+summary: Turns the effect in this slot on or off.
+hint: runtime (built from the slot's state)
+keywords: [effect, bypass, on, off]
+tags: [mixer, effects]
+status: draft
+---
+Click to turn the effect on or off. Right-click to automate the switch or link it to a controller.
+
+--- topic
+id: mixer/inspector/effects/slot[#slot:*]/mix
+kind: control
+type: knob.unipolar
+title: Effect mix
+summary: The mix amount of the effect in this slot.
+hint: runtime (built from value)
+keywords: [mix, effect, amount]
+tags: [mixer, effects]
+status: draft
+---
+How much of the effect is heard against the dry sound. Drag up or down to change it; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu: type a value, automate it or link it to a controller.
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/pan
+kind: control
+type: knob.bipolar
+title: Pan
+summary: Places the track's sound between left and right.
+hint: runtime (built from value)
+keywords: [pan, balance, left, right]
+tags: [mixer, stereo]
+status: draft
+---
+Where the track sits between left and right. Drag up or down to change it; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu: type a value, automate it or link it to a controller. In a linked group the other tracks move with it.
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/volume
+kind: control
+type: fader.volume
+title: Volume
+summary: Sets how loud the track is.
+hint: runtime (built from value)
+keywords: [volume, level, fader, gain]
+tags: [mixer, mixing]
+status: draft
+---
+The track's level, up to 125%. The readout under it shows dB, with 0 dB at 80%. Drag the fader; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu. In a linked group the other tracks move with it.
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/separation
+kind: control
+type: knob.bipolar
+title: Width
+summary: Narrows the track towards mono or widens it.
+hint: runtime (built from value)
+keywords: [stereo, width, separation, mono]
+tags: [mixer, stereo]
+status: draft
+---
+Narrows or widens the track's stereo image: fully left is mono, fully right is extra wide, and the middle leaves it as it is. Drag up or down to change it; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu: type a value, automate it or link it to a controller.
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/mute
+kind: control
+title: Mute
+summary: Silences the track, or brings it back.
+hint: runtime (state: Turn off/Turn on)
+keywords: [mute, silence]
+tags: [mixer]
+status: draft
+---
+Click to mute or unmute the track. The light is green when the track is on and glows with its sound. In a linked group the other tracks follow.
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/route
+kind: control
+title: Send arrow
+summary: Sends the selected track to this one, or removes that send.
+hint: runtime (built from the track names)
+keywords: [send, route, sidechain, arrow]
+tags: [mixer, routing]
+status: draft
+---
+It appears on the other tracks while one track is selected. Click it to send the selected track here, or click again to remove the send. Right-click to send only here, use it as a sidechain, or send before the fader. If the send is not possible, the hint says why.
+
+--- topic
+id: mixer/inspector/input/monitor[#option:*]
+kind: control
+title: Input monitoring
+summary: Chooses when you hear the input through the track.
+hint: runtime (one text per option)
+keywords: [monitor, input, hear]
+tags: [mixer, recording]
+status: draft
+---
+Auto plays the input while the track is armed, and whenever playback is stopped. On always plays the input; Off never plays it, but it is still recorded.
+
+--- topic
+id: mixer/inspector/strip/latencyMenu
+kind: control
+title: Track latency menu
+summary: Resets the track's latency or sets it in milliseconds, samples or beats.
+hint: runtime (built at run time)
+keywords: [latency, delay, compensation]
+tags: [mixer, latency]
+status: draft
+---
+Click to reset the track's manual latency, set it in ms, samples or beats, or reset it on every track. It acts on the selected track only.
+
+--- topic
+id: mixer/toolbar/view[#option:*]
+kind: control
+title: Mixer view
+summary: Switches between the mixer's strips and the stage.
+hint: runtime (one text per option)
+keywords: [view, stage, strips]
+tags: [mixer]
+status: draft
+---
+Mix shows the mixer's strips; Stage places the tracks on a stage, left and right, near and far. The choice is your own, not saved with the project.
+
+--- topic
+id: mixer/inspector/input/level
+kind: control
+title: Input meter
+summary: Shows the level of the track's input.
+hint: runtime (no hint in code)
+keywords: [input, meter, level]
+tags: [mixer, recording]
+status: draft
+---
+Shows the input level after the trim and before the track's effects. It turns red at full level, and with no input source it stays empty.
+
+--- topic
+id: mixer/inspector/sends/row[#mixer:*]/level
+kind: control
+title: Send level
+summary: Sets how much of the track this send carries, from 0 to 1.25.
+hint: runtime (no hint in code)
+keywords: [send, level, amount]
+tags: [mixer, routing]
+status: draft
+---
+How much of the track is sent, from 0 to 1.25; 1.00 is the full level. Drag to change it. At 0 the send stays in place.
+
+--- topic
+id: mixer/inspector/sends/routeChannelsHere
+kind: control
+title: Route channels here
+summary: Routes the selected channels to this track.
+hint: runtime (no hint in code)
+keywords: [route, channels, mixer track]
+tags: [mixer, routing, channels]
+status: draft
+---
+Click to send every selected channel in the channel rack to this track. It shows while channels are selected.
+

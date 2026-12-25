@@ -252,6 +252,7 @@ class WinView final : public View {
     if (inst_ && inst_->editorView() == this) setHostedWindowsVisible(*inst_, on);
   }
   int frames() const override { return frames_; }
+  bool ownsGl(const GlBinding& g) const { return ctx_ && g.b == ctx_; }
   Frame* frame() override { return glReady_ ? own_.get() : nullptr; }
   HWND hwnd() const { return wnd_; }
   void tick() override { render(); }
@@ -475,6 +476,7 @@ class WinHostWindow final : public HostWindow {
   double backingScale() const override { return top_ ? static_cast<double>(GetDpiForWindow(top_)) / 96.0 : 1.0; }
   void tick() override { bar_.render(); }
   int barFrames() const override { return bar_.frames(); }
+  bool ownsGl(const GlBinding& g) const override { return bar_.ownsGl(g); }
   bool ownedByEditor() const override { return top_ && GetWindow(top_, GW_OWNER) == owner_; }
   bool visible() const override { return top_ && IsWindowVisible(top_); }
   bool pluginViewSize(int& w, int& h) const override {

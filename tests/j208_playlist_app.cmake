@@ -140,6 +140,11 @@ run(plus_many 30 "10 move ${px} ${py}\n14 down 0\n15 up 0\n20 plgeom\n")
 plus(20)
 math(EXPR want "${nm} + 1")
 check("... and a click there adds a pattern (${nm} -> ${npat})" npat EQUAL want)
+# K-535: the pinned "+" owns the pointer: the row under it does not take its status line (nor its highlight,
+# menu or double-click).
+run(plus_hover 30 "10 move ${px} ${py}\n16 hint\n")
+string(REGEX MATCH "hint frame 16: [^\n]*" hl "${out}")
+check("... the status line over the pinned \"+\" is its own (${hl})" hl MATCHES "New pattern")
 file(WRITE "${OUT}/fixture.gridline.json" "${demo}")
 
 # ---- 3. interface scale 150 % and 200 %

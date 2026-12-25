@@ -1,5 +1,6 @@
 // Gridline — K-102: the melody generator's phrase card (see MelodyUi.h).
 #include "MelodyUi.h"
+#include "HarmonyUi.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -39,15 +40,15 @@ std::string noteName(int p) {
 }
 
 // The stretch: the pattern's length where it sits in the song; the lane's chords over it (pattern time).
-melody::Context contextFor(const Song& s, const Pattern& p) {
+// at: harmonyui::patternOrigin; keyAt: patternAt (K-477 H0)
+melody::Context contextFor(const Song& s, const Pattern& p, Tick at, Tick keyAt) {
   melody::Context cx;
-  const Tick at = ops::patternSongPosition(s, p.id);
   cx.start = 0;
   cx.end = std::max<Tick>(s.patternBarTicks(p), s.patternLength(p));
   cx.ppq = s.ppq;
   cx.beat = std::max<Tick>(1, s.patternBeatTicks(p));
   cx.bar = std::max<Tick>(cx.beat, s.patternBarTicks(p));
-  const ops::KeyAt k = ops::keyAt(s, at);
+  const ops::KeyAt k = ops::keyAt(s, keyAt);
   cx.keyRoot = k.found() ? k.root : 0;
   cx.keyScale = k.found() ? std::max(1, k.scale) : 1;
   for (const harmony::Span& sp : harmony::resolvedChords(s.harmony)) {
@@ -70,7 +71,7 @@ void remake(App& a) {
   const Pattern* p = s.pattern(C.pat);
   if (!p) return;
   if (!C.idea.empty() && C.madeFor == C.set && C.madeRev == a.doc.revision()) return;
-  C.cx = contextFor(s, *p);
+  C.cx = contextFor(s, *p, harmonyui::patternOrigin(a, p->id), harmonyui::patternAt(a, p->id));
   C.idea = melody::generate(C.cx, C.set);
   C.madeFor = C.set;
   C.madeRev = a.doc.revision();
@@ -153,7 +154,7 @@ void strip(App& a, float h) {
     if (x1 - x0 < 4) continue;
     dl->AddRectFilled(ImVec2(x0, p0.y + 3), ImVec2(x1, p0.y + chordH), P.surface700, 2.0f);
     // the chord's symbol: the lane's chord at that place
-    const Tick at = ops::patternSongPosition(a.doc.song(), C.pat) + c.start;
+    const Tick at = harmonyui::patternOrigin(a, C.pat) + c.start;
     if (const HarmonyChord* hc = harmony::chordAt(a.doc.song().harmony, at)) {
       const std::string sym = hc->symbol();
       ImGui::PushClipRect(ImVec2(x0, p0.y), ImVec2(x1, p0.y + chordH + 1), true);

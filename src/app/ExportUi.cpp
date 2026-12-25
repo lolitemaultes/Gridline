@@ -5,17 +5,21 @@
 // quality and the miscellaneous switches (split mixer tracks, master / insert
 // effects, tempo info, markers). Rendering runs on a worker thread with a
 // progress window that can cancel; the summary lists the files written.
+#include "ButtonFace.h"
+#include "GsfLive.h"
+#include "../core/ClipLock.h"
+#include "../core/HeldFeatures.h"
 #include "../core/I18n.h"
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
 #include "Keys.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
+#include "../engine/ProvenanceRender.h"
 #include "../engine/LiveRender.h"
 #include "../core/TrackReceipt.h"
 #include "../core/Meter.h"
 #include "ExportUi.h"
 #include "ProgressUi.h"
-#include "LogicPlugins.h"
 #include "../core/Crash.h"
 #include "../core/ProjectArchive.h"
 #include "../core/RemoteFs.h"
@@ -28,6 +32,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <filesystem>
 #include <memory>
@@ -56,6 +61,7 @@
 #include "../engine/Sample.h"
 #include "../packs/PacksUi.h"
 #include "FreezeUi.h"
+#include "A11yTree.h"
 #include "App.h"
 #include "BrowserUi.h"
 #include "CollabUi.h"
@@ -70,6 +76,7 @@
 #include "../host/HostedPlugins.h"
 #include "../packs/samplers/patchplayer.h"
 #include "../core/Harmony.h"
+#include "../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -107,8 +114,33 @@ struct Dialog {
   bool areaMode = false;
   char areaPattern[160] = "%P - %M";
   std::map<Tick, bool> areaOn;
+  int surroundOut = 0;     // K-480 S7, a surround song only: 0 its speakers (6 / 8 channels), 1 headphones, 2 the stereo fold-down
 };
 Dialog dlg;
+
+constexpr int kRates[] = {22050, 32000, 44100, 48000, 88200, 96000, 192000};
+
+// The head Headphones is rendered through: as chosen in Settings, where its file is here and it serves the render's rate.
+enum class Head { Calculated, Measured, NoFile, TooFast };
+Head exportHead(App& a) {
+  if (dlg.surroundOut != 1 || a.settings.getString("audio.headphoneHead") != "measured") return Head::Calculated;
+  if (!spatial::measuredHeadThere()) return Head::NoFile;
+  return static_cast<double>(kRates[dlg.rateIdx]) * dlg.s.render.oversample > spatial::MeasuredHead::kMaxRate ? Head::TooFast : Head::Measured;
+}
+
+// K-480 S7: the render's planes and Listen on for the dialog's Surround choice (files only; a render
+// into the project, or a song with surround off, is the stereo render as before).
+void surroundRender(App& a, Dest dest, RenderJob& r) {
+  const Song& song = a.doc.song();
+  r.channels = 2;
+  r.listen = spatial::ListenOn::Speakers;
+  if (!song.surround.on() || dest != Dest::Files) return;
+  if (dlg.surroundOut == 0)
+    r.channels = song.surround.layout == SurroundLayout::S71 ? 8 : 6;
+  else
+    r.listen = dlg.surroundOut == 1 ? spatial::ListenOn::Headphones : spatial::ListenOn::StereoFold;
+  r.measuredHead = exportHead(a) == Head::Measured;  // (else the calculated one; the dialog says why)
+}
 
 // The dialog's ticks: an area not touched yet is ticked when something plays in it.
 bool areaTicked(const MarkerArea& m) {
@@ -119,7 +151,6 @@ bool areaTicked(const MarkerArea& m) {
 std::vector<std::string> devAreaRows;
 int devAreaFrame = -1;
 
-constexpr int kRates[] = {22050, 32000, 44100, 48000, 88200, 96000, 192000};
 constexpr int kBitrates[] = {128, 192, 256, 320};
 
 // Worker + progress.
@@ -213,9 +244,9 @@ void centerNext(ImVec2 size, ImVec2 minSize = ImVec2(0, 0)) { ui::PlaceNextDialo
 
 bool combo(const char* id, int* idx, const char* const* items, int n, float w) {
   bool changed = false;
-  if (ui::BeginCombo(id, items[std::clamp(*idx, 0, n - 1)], w)) {
+  if (ui::BeginCombo(id, i18n::tr(items[gl::clampSafe(*idx, 0, n - 1)]), w)) {  // K-547: N_() values, translated at draw
     for (int k = 0; k < n; ++k)
-      if (ImGui::Selectable(items[k], k == *idx)) {
+      if (ImGui::Selectable(i18n::tr(items[k]), k == *idx)) {
         *idx = k;
         changed = true;
       }
@@ -230,8 +261,6 @@ std::string homeDir() {
 }
 
 std::string projectFolder(const App& a) {
-  // R06-13: the Tracks layout bounces into the project's Bounces folder, as the reference does
-  if (logicplug::active(a) && !a.projectPath.empty()) return (fs::path(a.projectPath).parent_path() / "Bounces").string();
   return a.projectPath.empty() ? homeDir() : fs::path(a.projectPath).parent_path().string();
 }
 
@@ -251,7 +280,7 @@ std::string projectName(const App& a) {
 
 int firstFreeTrack(const Song& s) {
   for (int t = 0; t < kMaxPlaylistTracks; ++t) {
-    bool used = false;
+    bool used = cliplock::locked(s, t);  // K-581
     for (const auto& c : s.playlist) used = used || c.track == t;
     if (!used) return t;
   }
@@ -280,7 +309,7 @@ bool applyScope(const App& a, RenderJob& r, std::string* why) {
   r.scope = RenderScope::Song;
   // N48-10: Clips exports its arrangement, never the clip grid's slots (N55-08: a Session export is first
   // made an arrangement of the clips it plays: startJob).
-  r.arrangementOnly = livelook::active(a);
+  r.arrangementOnly = livelook::gridHidden(a);  // K-489: wherever the clip grid is hidden
   if (allArr && dlg.scope == 0 && !gSessionExport) {
     bool any = false;
     for (int i = 0; i < nArr; ++i) any = any || (arrangementLengthTicks(baseSong, i) > 0);
@@ -302,20 +331,20 @@ bool applyScope(const App& a, RenderJob& r, std::string* why) {
       r.scope = RenderScope::Range;
       r.start = a.playlist.selStart;
       r.end = a.playlist.selEnd;
-      if (r.end <= r.start) return why && (*why = livelook::active(a) ? "no time selection in the Arrangement" : "no time selection in the playlist", false);
+      if (r.end <= r.start) return why && (*why = "no time selection in the playlist", false);
       break;
     case 3: {
       r.scope = RenderScope::Range;
       const auto& m = s.markers;
-      if (m.size() < 2) return why && (*why = livelook::active(a) ? "needs two markers" : "needs two playlist markers", false);
-      const int A = std::clamp(dlg.markerA, 0, static_cast<int>(m.size()) - 1), B = std::clamp(dlg.markerB, 0, static_cast<int>(m.size()) - 1);
+      if (m.size() < 2) return why && (*why = "needs two playlist markers", false);
+      const int A = gl::clampSafe(dlg.markerA, 0, static_cast<int>(m.size()) - 1), B = gl::clampSafe(dlg.markerB, 0, static_cast<int>(m.size()) - 1);
       r.start = m[static_cast<size_t>(A)].pos;
       r.end = m[static_cast<size_t>(B)].pos;
       if (r.end <= r.start) return why && (*why = "the end marker is not after the start marker", false);
       break;
     }
     default:
-      if (s.lengthTicks() <= 0) return why && (*why = logicplug::active(a) ? "the project is empty" : livelook::active(a) ? "the Arrangement is empty" : "the playlist is empty", false);  // R06-13
+      if (s.lengthTicks() <= 0) return why && (*why = "the playlist is empty", false);  // R06-13
       break;
   }
   return true;
@@ -384,6 +413,15 @@ const EncoderLook& encoderLook(const App& a, ExportFormat f) {
   return l;
 }
 
+std::string gVideoLine;  // K-94, dev dump: how that line was last drawn: "whole" or "cut", "alone" with the video's name in the hint only
+
+// K-94: whether the video's own sound can go into what the window renders: files with a whole mix of the song. (A part
+// never has it; an audio clip of it would play twice.)
+bool videoSoundFits(const ExportSettings& s) {
+  const bool parts = s.splitMixer || s.splitPlaylist || s.splitPlaylistGroups;
+  return dlg.dest == static_cast<int>(Dest::Files) && (dlg.areaMode || dlg.scope != 1) && (!parts || s.stemsIncludeMaster);
+}
+
 // ---------------------------------------------------------------- worker
 
 void startJob(App& a) {
@@ -403,32 +441,6 @@ void startJob(App& a) {
       return;
     }
   } else if (!applyScope(a, s.render, &why)) {
-    if (why == kEmptyArrangement && livelook::active(a)) {
-      // N54-06: Clips exports its Arrangement; an empty one says so and offers the Session's clips or a
-      // recording of them into the Arrangement first.
-      // N55-08: the clips playing now, else the selected scene's; never every scene back to back.
-      std::string label;
-      const std::vector<ObjectId> ids = livelook::sessionExportClips(a, label);
-      std::vector<Toast::Action> acts;
-      if (!ids.empty()) {
-        acts.push_back({"Export " + label, [&a, ids, label] {
-                          gSessionExport = true;
-                          gSessionClips = ids;
-                          gSessionLabel = label;
-                          startJob(a);
-                          gSessionExport = false;
-                          gSessionClips.clear();
-                          gSessionLabel.clear();
-                        }});
-      }
-      acts.push_back({"Record it first", [&a] {
-                        if (!a.recordArmed) {
-                          livelook::toggleArrangementRecord(a);
-                        }
-                      }});
-      a.notifyAction("Nothing in the Arrangement to export", std::move(acts), 20.0);
-      return;
-    }
     a.notify("Nothing to render: " + why, true);
     return;
   }
@@ -472,11 +484,13 @@ void startJob(App& a) {
   s.m4aBitrate = kBitrates[dlg.m4aRate];
   s.opusBitrate = kBitrates[dlg.opusRate];
   s.render.sampleRate = kRates[dlg.rateIdx];
+  surroundRender(a, dest, s.render);  // K-480 S7
+  s.render.videoSound = held::video() && a.doc.song().video.inExports && a.doc.song().video.exportable() && videoSoundFits(s) && !gSessionExport;  // K-94
+  if (s.render.channels > 2) s.channels = ChannelMode::Stereo;  // the bed's own channels (the mono choices are off)
   s.partPattern = dlg.pattern;
   {  // K-344: the subfolders when more than one kind of split is on, in this layout's words
-    const bool tw = logicplug::active(a) || livelook::active(a);
-    s.mixerFolder = i18n::tr(logicplug::active(a) ? i18n::N_("Channel strips") : i18n::N_("Mixer tracks"));
-    s.playlistFolder = tw ? i18n::tr("Tracks") : i18n::tr("Playlist tracks");
+    s.mixerFolder = i18n::tr("Mixer tracks");
+    s.playlistFolder = i18n::tr("Playlist tracks");
     s.groupsFolder = i18n::tr("Track groups");
   }
   s.projectTitle = projectName(a);
@@ -588,12 +602,17 @@ void finishJob(App& a) {
       ObjectId ch = a.addInstrument("gl.sampler", file);
       if (ch) a.doc.editChannel(ch, "rename", [&](Channel& c) { c.name = chName; });
       packs::openAudioEditor(a, file, ch);
-      a.notify(logicplug::active(a) ? "Rendered into the audio editor" : "Rendered into Loupe");  // R06-13
+      a.notify("Rendered into Loupe");  // R06-13
       a.uiSound(uisound::Event::Export);
     } else {
       const Tick at = job.start;
       const bool replace = job.replacePattern && patternScope;
-      a.doc.editSong(replace ? "render and replace" : "render to audio clip", [&](Song& x) {
+      // K-581: the pattern's clips on locked tracks stay, and the notice names the first such track.
+      auto replaced = [&](const Song& x, const Clip& k) { return k.kind == ClipKind::Pattern && k.pattern == pattern && !cliplock::locked(x, k); };
+      const auto held = std::find_if(s.playlist.begin(), s.playlist.end(), [&](const Clip& k) { return k.kind == ClipKind::Pattern && k.pattern == pattern && cliplock::locked(s, k); });
+      const int heldTrack = replace && held != s.playlist.end() ? held->track : -1;
+      const bool any = std::any_of(s.playlist.begin(), s.playlist.end(), [&](const Clip& k) { return replaced(s, k); });
+      const EditResult made = a.doc.editSong(replace ? "render and replace" : "render to audio clip", [&](Song& x) {
         Channel c;
         c.id = x.allocateId();
         c.name = chName;
@@ -616,9 +635,8 @@ void finishJob(App& a) {
         if (replace) {
           std::vector<Clip> old;
           for (const auto& k : x.playlist)
-            if (k.kind == ClipKind::Pattern && k.pattern == pattern) old.push_back(k);
-          x.playlist.erase(std::remove_if(x.playlist.begin(), x.playlist.end(),
-                                          [&](const Clip& k) { return k.kind == ClipKind::Pattern && k.pattern == pattern; }),
+            if (replaced(x, k)) old.push_back(k);
+          x.playlist.erase(std::remove_if(x.playlist.begin(), x.playlist.end(), [&](const Clip& k) { return replaced(x, k); }),
                            x.playlist.end());
           for (const auto& k : old) place(k.track, k.start, x.clipLength(k) > 0 ? std::min(x.clipLength(k), audioClipNaturalLength(x, k)) : 0);
           if (old.empty()) place(firstFreeTrack(x), 0, 0);
@@ -629,7 +647,8 @@ void finishJob(App& a) {
           if (k.kind == ClipKind::Audio && k.source == c.id && k.length == 0) k.length = audioClipNaturalLength(x, k);
       });
       a.showPlaylist = true;
-      a.notify(replace ? "Pattern clips replaced by the rendered audio" : "Rendered as an audio clip");
+      if (made) a.notify(replace && (any || heldTrack < 0) ? "Pattern clips replaced by the rendered audio" : "Rendered as an audio clip");
+      if (heldTrack >= 0) a.doc.refuseLocked(heldTrack);
       if (o.errors.empty()) a.uiSound(uisound::Event::Export);
     }
     for (const auto& e : o.errors) a.notify(e, true);
@@ -639,8 +658,10 @@ void finishJob(App& a) {
   if (!o.errors.empty())
     a.notify(o.errors[0], true);
   else {
-    a.notify("Exported " + std::to_string(o.files.size()) + " file(s)" +
-             (job.areas > 0 ? " from " + std::to_string(job.areas) + " marker area(s)" : std::string()));
+    a.notify(job.areas > 0 ? i18n::pluralf(static_cast<long>(o.files.size()), "Exported %d file from %s", "Exported %d files from %s",
+                                           static_cast<int>(o.files.size()),
+                                           i18n::plural(static_cast<long>(job.areas), "%d marker area", "%d marker areas").c_str())
+                           : i18n::plural(static_cast<long>(o.files.size()), "Exported %d file", "Exported %d files"));
     a.uiSound(uisound::Event::Export);
   }
 }
@@ -685,13 +706,31 @@ constexpr float kRowX = 104.0f;    // where a row's control starts (its label to
 constexpr float kCardH = 44.0f;
 
 void rowLabel(const char* label) { formLabel(label, kRowX); }
+// Where a panel's rows start, as FormLabelFit counts its column: from the window's (or group's) left edge.
+float rowLeft() {
+  const auto& dc = ImGui::GetCurrentWindow()->DC;
+  return ImGui::GetCursorPosX() - dc.GroupOffset.x - dc.ColumnsOffset.x;
+}
+// The width of a row's field that starts at `x` and ends at the panel's inner edge (asked at a row's start).
+float fieldWidth(float x = kRowX) { return ImGui::GetContentRegionAvail().x - (x - rowLeft()); }
+// Goes on beside the last item when `w` more fit inside the panel; false: the next item starts a line of its own.
+bool beside(float w, float gap) {
+  const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  if (ImGui::GetItemRectMax().x + gap + w > right) return false;
+  ImGui::SameLine(0, gap);
+  return true;
+}
+float checkWidth(const char* label) {
+  const float t = ImGui::CalcTextSize(label, nullptr, true).x;
+  return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + t;
+}
 
 // Words that follow the layout.
-const char* songWord(const App& a) { return livelook::active(a) ? i18n::N_("Arrangement") : i18n::N_("Whole song"); }
-const char* patternWord(const App& a) {
-  return livelook::active(a) ? i18n::N_("Current clip") : logicplug::active(a) ? i18n::N_("Current region") : i18n::N_("Current pattern");
+const char* songWord(const App&) { return i18n::N_("Whole song"); }
+const char* patternWord(const App&) {
+  return i18n::N_("Current pattern");
 }
-const char* selectionWord(const App& a) { return logicplug::active(a) ? i18n::N_("Cycle area") : i18n::N_("Time selection"); }
+const char* selectionWord(const App&) { return i18n::N_("Time selection"); }
 
 // The card's glyph: 0 song (a waveform), 1 selection (brackets round a block), 2 marker areas
 // (three flags), 3 pattern (a step grid).
@@ -738,18 +777,48 @@ bool scopeCard(App& a, const char* id, int glyph, const char* title, const std::
   const auto& P = pal();
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, kCardH));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Radio, i18n::tr(title), sub), a11ytree::states(on ? a11y::state::Selected : 0);  // K-637
   const bool hov = ImGui::IsItemHovered();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 q(p.x + w, p.y + kCardH);
-  const ImU32 face = on ? theme::mix(P.field, P.hot, P.dark ? 0.14f : 0.10f)
+  // K-628: the chosen card has the lit buttons' face and no lit border (in high contrast it has their ring)
+  const theme::FaceLook lit = theme::segmentLook(P, true, hov, false);
+  const ImU32 face = on ? lit.face
                         : P.dark ? theme::mix(P.surface900, P.field, hov ? 0.20f : 0.38f) : theme::mix(P.surface900, P.surface800, hov ? 0.85f : 0.55f);
-  dl->AddRectFilled(p, q, face, theme::kRadiusLg);
-  dl->AddRect(p, q, on ? theme::withAlpha(P.hot, 0.65f) : P.dark ? theme::withAlpha(P.ink, 0.45f) : P.line, theme::kRadiusLg);
-  cardGlyph(dl, glyph, ImVec2(p.x + 22, p.y + kCardH * 0.5f), on ? P.hot : P.textFaint);
+  if (on) ui::face::segmentFace(dl, p, q, lit, theme::radiusLg());
+  else dl->AddRectFilled(p, q, face, theme::radiusLg());
+  if (!on) dl->AddRect(p, q, P.high ? P.lineStrong : P.dark ? theme::withAlpha(P.ink, 0.45f) : P.line, theme::radiusLg());
+  cardGlyph(dl, glyph, ImVec2(p.x + 22, p.y + kCardH * 0.5f), on ? theme::readableOn(P.hot, face, 3.0f) : P.textFaint);
   const float tx = p.x + 42;
   dl->AddText(a.fontBold, theme::kFontBody, ImVec2(tx, p.y + 5), P.text, i18n::tr(title));
-  dl->AddText(ImGui::GetFont(), theme::kFontCaption, ImVec2(tx, p.y + 24), on ? P.textDim : P.textFaint, sub.c_str());
+  dl->AddText(ImGui::GetFont(), theme::kFontCaption, ImVec2(tx, p.y + 24), on ? theme::readableOn(P.textDim, face, 4.5f) : P.textFaint, sub.c_str());
   return clicked;
+}
+
+// Where the letters of a wrapped text begin (its first line) and end (its last), from the text's top, in the current font.
+struct LineInk {
+  float top = 0, bottom = 0, height = 0;
+};
+LineInk lineInk(const std::string& text, float wrap) {
+  LineInk r;
+  ImFont* font = ImGui::GetFont();
+  const float size = ImGui::GetFontSize();
+  const char *at = text.c_str(), *end = at + text.size();
+  while (at < end) {
+    const char* stop = std::max(font->CalcWordWrapPosition(size, at, end, wrap), at + 1);
+    float top = size, bottom = 0;
+    for (const char* c = at; c < stop;) {
+      unsigned int ch = 0;
+      c += ImTextCharFromUtf8(&ch, c, end);
+      const ImFontGlyph* g = ImGui::GetFontBaked()->FindGlyph(static_cast<ImWchar>(ch));
+      if (g && g->Visible) top = std::min(top, g->Y0), bottom = std::max(bottom, g->Y1);
+    }
+    if (r.height == 0) r.top = top;
+    r.bottom = r.height + bottom;
+    r.height += size;
+    for (at = stop; at < end && (*at == ' ' || *at == '\n');) ++at;
+  }
+  return r;
 }
 
 // Bottoms of the three columns line up: each column's last section takes the room the tallest
@@ -798,12 +867,12 @@ bool namePieces(App& a, const char* id, char* buf, size_t cap, const char* token
       ++lines;
     }
     placed.push_back({ImVec2(x, y), ImVec2(x + tw, y + chipH), i, t, np.token != 0});
-    x += tw + (np.token ? 4.0f : 0.0f);
+    x += tw + 4.0f;  // (after a text too: a dash stands in the middle between its neighbours)
   }
   const float h = fh + static_cast<float>(lines - 1) * (lineH - 4);
   const ImVec2 p1(p0.x + w, p0.y + h);
-  dl->AddRectFilled(p0, p1, ImGui::GetColorU32(ImGuiCol_FrameBg), theme::kRadius);
-  dl->AddRect(p0, p1, ImGui::GetColorU32(ImGuiCol_Border), theme::kRadius);
+  dl->AddRectFilled(p0, p1, ImGui::GetColorU32(ImGuiCol_FrameBg), theme::radius());
+  dl->AddRect(p0, p1, ImGui::GetColorU32(ImGuiCol_Border), theme::radius());
   int editText = -1, removeAt = -1;
   for (const Placed& pl : placed) {
     ImGui::SetCursorScreenPos(pl.a);
@@ -846,15 +915,15 @@ bool namePieces(App& a, const char* id, char* buf, size_t cap, const char* token
     bool present = false;
     for (const NamePiece& np : pieces) present = present || np.token == *o;
     if (present) continue;
-    if (!first) ImGui::SameLine(0, theme::kS1 + 2);
-    first = false;
     const std::string l = std::string("+ ") + i18n::tr(tokenLabel(*o));
+    if (!first) beside(ui::TextButtonWidth(l.c_str()), theme::kS1 + 2);
+    first = false;
     if (ui::TextButton(l.c_str(), false, 0, nullptr)) {
       std::snprintf(buf, cap, "%s", appendToken(buf, *o, tokens).c_str());
       changed = true;
     }
   }
-  if (!first) ImGui::SameLine(0, theme::kS1 + 2);
+  if (!first) beside(ui::TextButtonWidth(i18n::tr("More...")), theme::kS1 + 2);
   if (ui::TextButton(i18n::tr("More..."), false, 0, nullptr)) ImGui::OpenPopup("##more");
   if (ImGui::BeginPopup("##more")) {
     for (const char* t = tokens; *t; ++t) {
@@ -889,6 +958,7 @@ bool namePieces(App& a, const char* id, char* buf, size_t cap, const char* token
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(280);
     const bool enter = ImGui::InputText("##t", textBuf, sizeof textBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+    a11ytree::node(a11y::Role::TextField, editing == -3 ? i18n::tr("File name") : i18n::tr("Text in the name"), textBuf);  // K-475
     if (enter || ui::TextButton(i18n::tr("Done"), false, 80)) {
       if (editing == -3) {
         std::snprintf(buf, cap, "%s", textBuf);
@@ -929,8 +999,8 @@ void folderRow(App& a, float w) {
     if (ImGui::InvisibleButton("##folderfield", ImVec2(fw, fh))) editing = true;
     const bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + fw, p.y + fh), ImGui::GetColorU32(hov ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), theme::kRadius);
-    dl->AddRect(p, ImVec2(p.x + fw, p.y + fh), ImGui::GetColorU32(ImGuiCol_Border), theme::kRadius);
+    dl->AddRectFilled(p, ImVec2(p.x + fw, p.y + fh), ImGui::GetColorU32(hov ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), theme::radius());
+    dl->AddRect(p, ImVec2(p.x + fw, p.y + fh), ImGui::GetColorU32(ImGuiCol_Border), theme::radius());
     const float room = fw - 2 * ImGui::GetStyle().FramePadding.x;
     const std::string shown = exportchoice::shortFolder(dlg.folder, homeDir(), [room](const std::string& t) { return ImGui::CalcTextSize(t.c_str()).x <= room; });
     const ImVec2 ts = ImGui::CalcTextSize(shown.c_str());
@@ -958,9 +1028,7 @@ void drawAreaList(App& a) {
   devAreaFrame = ImGui::GetFrameCount();
   const float w = ImGui::GetContentRegionAvail().x;
   if (areas.empty()) {
-    const char* say = livelook::active(a) ? i18n::N_("Add markers to the Arrangement: each marker starts an area that runs to the next one.")
-                                          : logicplug::active(a) ? i18n::N_("Add markers: each marker starts an area that runs to the next one.")
-                                                                 : i18n::N_("Add playlist markers: each marker starts an area that runs to the next one.");
+    const char* say = i18n::N_("Add playlist markers: each marker starts an area that runs to the next one.");
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
     ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr(say));
     ImGui::PopTextWrapPos();
@@ -968,10 +1036,10 @@ void drawAreaList(App& a) {
   }
   const MeterMap mm(song);
   const float rowH = ImGui::GetFrameHeight();
-  const float startW = std::max(48.0f, ImGui::CalcTextSize(i18n::tr("Start")).x + theme::kS2);
+  const float startW = std::max(48.0f, ImGui::CalcTextSize(i18n::tr(C_("start position", "Start"))).x + theme::kS2);
   const float lenW = std::max(60.0f, ImGui::CalcTextSize(i18n::tr("Length")).x + theme::kS2);
   constexpr int kRowsShown = 8;  // a long set list scrolls
-  ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH;
+  ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH;
   ImVec2 size(w, 0);
   if (static_cast<int>(areas.size()) > kRowsShown) {
     flags |= ImGuiTableFlags_ScrollY;
@@ -980,7 +1048,7 @@ void drawAreaList(App& a) {
   ImGui::PushStyleColor(ImGuiCol_TableRowBg, theme::vec(theme::withAlpha(P.field, 0.0f)));
   ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, theme::vec(theme::withAlpha(P.field, P.dark ? 0.55f : 0.45f)));
   ImGui::PushStyleColor(ImGuiCol_TableBorderLight, theme::vec(theme::withAlpha(P.line, 0.6f)));
-  if (ImGui::BeginTable("##areas", 4, flags, size)) {
+  if (ui::BeginRowTable("##areas", 4, flags, size)) {
     ImGui::TableSetupColumn("##on", ImGuiTableColumnFlags_WidthFixed, ui::toggleFields() ? std::max(rowH, GImGuiGridlineToggleW) : rowH);
     ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("##start", ImGuiTableColumnFlags_WidthFixed, startW);
@@ -997,7 +1065,7 @@ void drawAreaList(App& a) {
     ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Name"));
     ImGui::TableSetColumnIndex(2);
     ImGui::AlignTextToFramePadding();
-    rightText(i18n::tr("Start"), P.textDim);
+    rightText(i18n::tr(C_("start position", "Start")), P.textDim);
     ImGui::TableSetColumnIndex(3);
     ImGui::AlignTextToFramePadding();
     rightText(i18n::tr("Length"), P.textDim);
@@ -1018,12 +1086,12 @@ void drawAreaList(App& a) {
       const std::string at = barBeat(mm, m.start), len = minSec(areaSeconds(song, m));
       ImGui::TableSetColumnIndex(2);
       ImGui::AlignTextToFramePadding();
-      ImGui::PushFont(livelook::numFont(a), theme::kFontNumber + 1);
+      ImGui::PushFont(theme::numFont(a), theme::kFontNumber + 1);
       rightText(at.c_str(), on ? P.text : P.textDim);
       ImGui::PopFont();
       ImGui::TableSetColumnIndex(3);
       ImGui::AlignTextToFramePadding();
-      ImGui::PushFont(livelook::numFont(a), theme::kFontNumber + 1);
+      ImGui::PushFont(theme::numFont(a), theme::kFontNumber + 1);
       rightText(len.c_str(), on ? P.text : P.textDim);
       ImGui::PopFont();
       ImGui::PopID();
@@ -1058,7 +1126,7 @@ void drawScopeDetails(App& a) {
   const Song& song = a.doc.song();
   const auto info = [&](const char* label, const std::string& value, const char* note) {
     rowLabel(label);
-    ImGui::PushFont(livelook::numFont(a), theme::kFontNumber + 1);
+    ImGui::PushFont(theme::numFont(a), theme::kFontNumber + 1);
     ImGui::TextUnformatted(value.c_str());
     ImGui::PopFont();
     if (note && *note) {
@@ -1081,7 +1149,7 @@ void drawScopeDetails(App& a) {
     const std::string curLbl = std::string(i18n::tr("Current")) + " (" + arrangementName(song, curArr) + ")";
     const std::string allLbl = std::string(i18n::tr("All arrangements")) + " (" + std::to_string(nArr) + ")";
     const std::string pv = dlg.arrangement == -1 ? curLbl : dlg.arrangement == -2 ? allLbl : arrangementName(song, dlg.arrangement);
-    const float cw = ImGui::GetContentRegionAvail().x - kRowX;
+    const float cw = fieldWidth();
     rowLabel("Arrangement");
     if (ui::BeginCombo("##exportarr", pv.c_str(), cw)) {
       if (ImGui::Selectable(curLbl.c_str(), dlg.arrangement == -1)) dlg.arrangement = -1;
@@ -1111,7 +1179,8 @@ void drawScopeDetails(App& a) {
     int kind = dlg.scope == 3 ? 1 : 0;
     const char* kinds[] = {i18n::N_("Selection"), i18n::N_("Between markers")};
     rowLabel("Range");
-    const char* tk[] = {logicplug::active(a) ? i18n::tr("Cycle area") : i18n::tr(kinds[0]), i18n::tr(kinds[1])};
+    const char* tk[] = {i18n::tr(kinds[0]), i18n::tr(kinds[1])};
+    ui::FitNextSegmented();
     if (ui::Segmented("rangekind", tk, 2, &kind)) dlg.scope = kind == 1 ? 3 : 2;
     if (dlg.scope == 3) {
       std::vector<std::string> names;
@@ -1121,9 +1190,9 @@ void drawScopeDetails(App& a) {
       for (const auto& n : names) items.push_back(n.c_str());
       if (items.size() < 2) {
         rowLabel("");
-        ImGui::TextColored(theme::vec(P.textFaint), "%s", livelook::active(a) || logicplug::active(a) ? i18n::tr("Add two markers first") : i18n::tr("Add two playlist markers first"));
+        ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Add two playlist markers first"));
       } else {
-        const float cw = ImGui::GetContentRegionAvail().x - kRowX;
+        const float cw = fieldWidth();
         rowLabel("From marker");
         combo("##ma", &dlg.markerA, items.data(), static_cast<int>(items.size()), cw);
         rowLabel("To marker");
@@ -1133,12 +1202,12 @@ void drawScopeDetails(App& a) {
   }
   if (dlg.scope == 1) {
     const Pattern* p = song.pattern(a.curPattern);
-    rowLabel(livelook::active(a) ? "Clip" : logicplug::active(a) ? "Region" : "Pattern");
+    rowLabel("Pattern");
     ImGui::TextUnformatted(p ? p->name.c_str() : i18n::tr("(none)"));
   }
   if (ticks && dlg.scope != 1) {
-    info("From", barBeat(smm, A), dlg.scope == 0 ? i18n::N_("the start of the song") : nullptr);
-    info("To", barBeat(smm, B), dlg.scope == 0 ? i18n::N_("the end of the last clip") : nullptr);
+    info(C_("range", "From"), barBeat(smm, A), dlg.scope == 0 ? i18n::N_("the start of the song") : nullptr);
+    info(C_("range", "To"), barBeat(smm, B), dlg.scope == 0 ? i18n::N_("the end of the last clip") : nullptr);
   }
   const double sec = scopeSeconds(a);
   info("Length", minSec(sec), nullptr);
@@ -1149,9 +1218,6 @@ void drawScopeDetails(App& a) {
     if (!say.empty()) say[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(say[0])));
     ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr(say.c_str()));
     ImGui::PopTextWrapPos();
-  } else if (livelook::active(a) && dlg.scope == 0 && song.live.areaEnd > 0 && !gSessionExport) {
-    rowLabel("");
-    ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("The Arrangement only, not the Session's clips"));
   }
 }
 
@@ -1221,7 +1287,7 @@ std::string summaryLine(App& a, int* filesOut = nullptr) {
   }
   std::string out;
   if (dest != Dest::Files) {
-    out = dest == Dest::AudioClip ? (logicplug::active(a) ? i18n::tr("One audio region") : i18n::tr("One audio clip")) : i18n::tr("Opens in the audio editor");
+    out = dest == Dest::AudioClip ? i18n::tr("One audio clip") : i18n::tr("Opens in the audio editor");
     out += " \xC2\xB7 " + minSec(sec) + " \xC2\xB7 " + i18n::tr("32-bit float WAV");
     if (filesOut) *filesOut = 1;
     return out;
@@ -1242,13 +1308,10 @@ std::string summaryLine(App& a, int* filesOut = nullptr) {
   if (s.midi) fmts.push_back("MIDI");
   const bool split = s.splitMixer || s.splitPlaylist || s.splitPlaylistGroups;
   const int files = targets * (nf + (s.midi ? 1 : 0));
-  char b[160];
   if (split) {
-    std::snprintf(b, sizeof b, dlg.areaMode ? i18n::tr("%d areas, each with its parts") : i18n::tr("A file per part"), targets);
-    out = b;
+    out = dlg.areaMode ? i18n::plural(targets, "%d area, each with its parts", "%d areas, each with its parts") : std::string(i18n::tr("A file per part"));
   } else {
-    std::snprintf(b, sizeof b, files == 1 ? i18n::tr("%d file") : i18n::tr("%d files"), files);
-    out = b;
+    out = i18n::plural(files, "%d file", "%d files");
   }
   if (filesOut) *filesOut = split ? -1 : files;
   out += " \xC2\xB7 " + minSec(sec) + (dlg.areaMode ? std::string(" ") + i18n::tr("in all") : std::string());
@@ -1293,7 +1356,7 @@ std::string exampleName(App& a, std::string* more) {
     if (more) {
       char b[96];
       if (split) std::snprintf(b, sizeof b, "%s", i18n::tr("a folder per area, its mix and its parts"));
-      else if (names.size() > 1) std::snprintf(b, sizeof b, i18n::tr("and %d more, one per area"), static_cast<int>(names.size() - 1));
+      else if (names.size() > 1) std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(names.size() - 1), "and %d more, one per area", "and %d more, one per area").c_str());
       else b[0] = 0;
       *more = b;
     }
@@ -1324,6 +1387,9 @@ void drawRenderDialog(App& a) {
   if (dlg.areaMode) dlg.dest = static_cast<int>(Dest::Files);  // areas go to files only
   bool vis = ImGui::Begin(i18n::tr("Export audio###render"), &dlg.open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
   ui::KeepWindowInViewport();
+  // Enter is asked for last (Render, below). A field being typed in, or a box or list open over the window, uses it first and
+  // is gone by then: that Enter keeps what was typed or chosen and starts nothing.
+  const bool enterUsed = ImGui::IsAnyItemActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
   {
     const ImVec2 sz = ImGui::GetWindowSize();
     const bool same = sz.x == lastSize.x && sz.y == lastSize.y && bodySize.x == lastBody.x && bodySize.y == lastBody.y;
@@ -1341,16 +1407,19 @@ void drawRenderDialog(App& a) {
   const bool files = dlg.dest == static_cast<int>(Dest::Files);
   ui::SetFormColumn(0.0f, false);  // K-452: Studio's form in every layout (Smooth's right-aligned label column is gone)
   ui::SetSectionBoldCaptions(true);
+  const float capH = ui::DialogArea().y - ImGui::GetCursorPosY() - theme::kS4 - ui::DialogFooterHeight();  // (BeginDialogBody's limit)
   ui::BeginDialogBody("##renderbody");
   bodySize = ImGui::GetWindowSize();
   // Three columns when the screen has room; two (format and quality under split and files) when it
   // is medium; one when narrow. Only the height scrolls, so the footer's buttons always show.
-  const float room = std::min(ui::DialogArea().x, ui::DialogFitSize().x) - 2 * theme::kS4 - ImGui::GetStyle().ScrollbarSize;
+  const float room = std::min(ui::DialogArea().x, ui::DialogFitSize().x) - 2 * theme::kS4 - ImGui::GetStyle().ScrollbarSize - theme::kS2;  // (8 px free before the scroll bar)
   const int nc = room >= 3 * kColW + 2 * theme::kS4 ? 3 : room >= 2 * kColW + theme::kS4 ? 2 : 1;
   const float colW = nc == 1 ? std::clamp(std::floor(room), kColW - 60, kColW + 160) : kColW;
   const float fullW = nc * colW + static_cast<float>(nc - 1) * theme::kS4;
   if (nc != colFit.cols) colFit = ColumnFit{}, colFit.cols = nc;
   const float bodyX = ImGui::GetCursorScreenPos().x;  // the footer's line starts here too
+  const bool scrolls = ImGui::GetScrollMaxY() > 0 && bodySize.y >= capH - 1;  // (lower, the body is only growing with its content)
+  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 1);  // the cards' outline stays inside the scrolling area
 
   // ---- What to export
   {
@@ -1374,7 +1443,7 @@ void drawRenderDialog(App& a) {
     {
       RenderJob r;
       r.scope = RenderScope::Song;
-      r.arrangementOnly = livelook::active(a);
+      r.arrangementOnly = livelook::gridHidden(a);  // K-489: wherever the clip grid is hidden
       Tick A = 0, B = 0;
       if (song.lengthTicks() > 0 && renderScopeTicks(song, r, A, B))
         songSub = barBeat(mm, A) + " " + i18n::tr("to") + " " + barBeat(mm, B) + " \xC2\xB7 " + minSec(scopeSecondsOf(a, r));
@@ -1382,11 +1451,11 @@ void drawRenderDialog(App& a) {
         songSub = i18n::tr("Nothing to play yet");
       const PlaylistState& pst = a.playlist;
       selSub = pst.selEnd > pst.selStart ? barBeat(mm, pst.selStart) + " " + i18n::tr("to") + " " + barBeat(mm, pst.selEnd)
-                                         : (logicplug::active(a) ? i18n::tr("Turn Cycle on first") : i18n::tr("None selected yet"));
+                                         : i18n::tr("None selected yet");
       if (dlg.scope == 3) selSub = i18n::tr("Between two markers");
       const std::vector<MarkerArea> areas = markerAreas(song);
       char b[64];
-      std::snprintf(b, sizeof b, areas.size() == 1 ? i18n::tr("%d area") : i18n::tr("%d areas"), static_cast<int>(areas.size()));
+      std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(areas.size()), "%d area", "%d areas").c_str());
       double total = 0;
       for (const MarkerArea& m : areas) total += areaSeconds(song, m);
       areaSub = areas.empty() ? std::string(i18n::tr("No markers yet")) : std::string(b) + " \xC2\xB7 " + minSec(total);
@@ -1400,7 +1469,9 @@ void drawRenderDialog(App& a) {
       if (k % perRow) ImGui::SameLine(0, theme::kS2);
       else if (k) ImGui::SetCursorScreenPos(ImVec2(cardX, ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y + theme::kS2));
       ImGui::PushID(k);
-      if (scopeCard(a, "##card", k, titles[k], subs[k], cur == k, cw)) {
+      const bool cardHit = scopeCard(a, "##card", k, titles[k], subs[k], cur == k, cw);
+      gsf::live::item(("scope[#option:" + std::to_string(k) + "]").c_str());  // K-482 H1: what is exported
+      if (cardHit) {
         dlg.areaMode = k == 2;
         if (k == 0) dlg.scope = 0;
         if (k == 1) dlg.scope = dlg.scope == 3 ? 3 : 2;
@@ -1430,8 +1501,9 @@ void drawRenderDialog(App& a) {
   {
     // Marker areas go to files only: the row stays (dimmed, Files lit) so the column keeps its shape.
     rowLabel("Render to");
-    const char* dests[] = {i18n::tr("Files"), logicplug::active(a) ? i18n::tr("Audio region") : i18n::tr("Audio clip"), logicplug::active(a) ? i18n::tr("Audio editor") : "Loupe"};
+    const char* dests[] = {i18n::tr("Files"), i18n::tr("Audio clip"), "Loupe"};
     ImGui::BeginDisabled(dlg.areaMode);
+    ui::FitNextSegmented();
     ui::Segmented("dest", dests, 3, &dlg.dest);
     ImGui::EndDisabled();
     if (dlg.areaMode && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", i18n::tr("Marker areas are written as files"));
@@ -1439,6 +1511,28 @@ void drawRenderDialog(App& a) {
       rowLabel("");
       ImGui::Checkbox(i18n::tr("Replace the pattern's clips"), &dlg.replacePattern);
     }
+  }
+  if (held::video() && song.video.exportable()) {  // K-94: off at first, kept in the song
+    const bool fits = videoSoundFits(s);
+    bool on = song.video.inExports && fits;
+    ImGui::BeginDisabled(!fits);
+    if (ImGui::Checkbox(i18n::tr("Include the video's sound"), &on)) {
+      a.doc.editSong(on ? "video sound in exports" : "video sound left out of exports", [on](Song& x) { x.video.inExports = on; });
+    }
+    const std::string& name = song.video.shown()->name;
+    if (!fits && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("%s", i18n::tr("Only in files of the whole song, a selection or marker areas, mixed together"));
+    else ui::Tooltip(name.c_str());
+    ImGui::SameLine(0, theme::kS4);
+    gVideoLine = ImGui::GetContentRegionAvail().x < 0 ? "cut" : "whole";
+    if (const float w = ImGui::CalcTextSize(name.c_str()).x; w <= ImGui::GetContentRegionAvail().x) {  // (a long name shows in the tooltip only)
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - w);
+      ImGui::TextColored(theme::vec(P.textFaint), "%s", name.c_str());
+    } else {
+      gVideoLine += " alone";
+      ImGui::NewLine();
+    }
+    ImGui::EndDisabled();
   }
   if (!song.mixer.empty() && song.mixer[0].muted) {
     ImGui::PushTextWrapPos(0.0f);
@@ -1454,12 +1548,12 @@ void drawRenderDialog(App& a) {
   // ---- middle: split, files and names
   if (nc > 1) ImGui::SameLine(0, theme::kS4);
   ImGui::BeginGroup();
-  const bool tracksWords = logicplug::active(a) || livelook::active(a);
   ui::BeginSection("Split", colW);
   {
     ImGui::BeginDisabled(!files);
     int sep = s.splitMixer || s.splitPlaylist || s.splitPlaylistGroups ? 1 : 0;
     const char* modes[] = {i18n::tr("One file, the full mix"), i18n::tr("Separate files")};
+    ui::FitNextSegmented();
     if (ui::Segmented("splitmode", modes, 2, &sep)) {
       if (sep == 0) {
         dlg.lastSplit[0] = s.splitMixer, dlg.lastSplit[1] = s.splitPlaylist, dlg.lastSplit[2] = s.splitPlaylistGroups;
@@ -1470,7 +1564,7 @@ void drawRenderDialog(App& a) {
       }
     }
     ImGui::BeginDisabled(sep == 0);
-    ui::ToggleRow(logicplug::active(a) ? i18n::tr("A file per channel strip (stems)") : i18n::tr("A file per mixer track (stems)"), &s.splitMixer);
+    ui::ToggleRow(i18n::tr("A file per mixer track (stems)"), &s.splitMixer);
     if (s.splitMixer && sep) {
       ImGui::Indent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
       ui::ToggleRow(i18n::tr("Through master effects"), &s.stemsMasterFx);
@@ -1478,8 +1572,8 @@ void drawRenderDialog(App& a) {
       ui::ToggleRow(i18n::tr("Plus the full mix"), &s.stemsIncludeMaster);
       ImGui::Unindent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
     }
-    ui::ToggleRow(tracksWords ? i18n::tr("A file per track") : i18n::tr("A file per playlist track"), &s.splitPlaylist);
-    ui::ToggleRow(tracksWords ? i18n::tr("A file per track group") : i18n::tr("A file per playlist track group"), &s.splitPlaylistGroups);
+    ui::ToggleRow(i18n::tr("A file per playlist track"), &s.splitPlaylist);
+    ui::ToggleRow(i18n::tr("A file per playlist track group"), &s.splitPlaylistGroups);
     ImGui::EndDisabled();
     if (sep && !s.splitMixer && !s.splitPlaylist && !s.splitPlaylistGroups) s.splitMixer = true;  // Separate files needs one kind
     ImGui::EndDisabled();
@@ -1491,7 +1585,7 @@ void drawRenderDialog(App& a) {
   ui::BeginSection("Files and names", colW);
   if (!dlg.folder[0]) std::snprintf(dlg.folder, sizeof dlg.folder, "%s", projectFolder(a).c_str());
   if (files) {
-    const float fw = ImGui::GetContentRegionAvail().x - kRowX;
+    const float fw = fieldWidth();
     rowLabel("Folder");
     ImGui::BeginGroup();
     folderRow(a, fw);
@@ -1514,20 +1608,27 @@ void drawRenderDialog(App& a) {
       ImGui::BeginGroup();
       const ImVec2 p = ImGui::GetCursorScreenPos();
       ImDrawList* dl = ImGui::GetWindowDrawList();
-      dl->ChannelsSplit(2);
-      dl->ChannelsSetCurrent(1);
-      ImGui::SetCursorScreenPos(ImVec2(p.x + theme::kS2, p.y + 5));
-      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + fw - 2 * theme::kS2);
       ImGui::PushFont(a.fontMono, theme::kFontNumber + 1);
+      // The letters stand in the middle of the box, as far from its top as from its bottom.
+      const float wrap = std::max(fw - 2 * theme::kS2, 160.0f) /* (the first frame has no width yet) */, second = ImGui::GetStyle().ItemSpacing.y;
+      const LineInk one = lineInk(ex, wrap), two = lineInk(more, wrap);
+      const float y2 = one.height + second;  // where the second text starts, from the first
+      const float inkH = (more.empty() ? one.bottom : y2 + two.bottom) - one.top;
+      const float textH = more.empty() ? one.height : y2 + two.height;
+      const float t = std::round((textH + 10 - inkH) * 0.5f - one.top);  // (text stands on whole units: the box's bottom follows it)
+      const float y1 = p.y + 2 * (t + one.top) + inkH;
+      const float y = p.y + t - ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset;
+      dl->AddRectFilled(p, ImVec2(p.x + fw, y1), ImGui::GetColorU32(ImGuiCol_FrameBg), theme::radius());
+      ImGui::SetCursorScreenPos(ImVec2(p.x + theme::kS2, y));
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
       ImGui::TextUnformatted(ex.c_str());
-      if (!more.empty()) ImGui::TextColored(theme::vec(P.textDim), "%s", more.c_str());
-      ImGui::PopFont();
+      if (!more.empty()) {
+        ImGui::SetCursorScreenPos(ImVec2(p.x + theme::kS2, ImGui::GetCursorScreenPos().y));  // (as the first line)
+        ImGui::TextColored(theme::vec(P.textDim), "%s", more.c_str());
+      }
       ImGui::PopTextWrapPos();
-      const float y1 = ImGui::GetItemRectMax().y + 5;
-      dl->ChannelsSetCurrent(0);
-      dl->AddRectFilled(p, ImVec2(p.x + fw, y1), ImGui::GetColorU32(ImGuiCol_FrameBg), theme::kRadius);
-      dl->ChannelsMerge();
-      ImGui::SetCursorScreenPos(ImVec2(p.x, y1));
+      ImGui::PopFont();
+      ImGui::SetCursorScreenPos(ImVec2(p.x, std::ceil(y1)));
       ImGui::Dummy(ImVec2(fw, 0));
       ImGui::EndGroup();
     }
@@ -1553,8 +1654,11 @@ void drawRenderDialog(App& a) {
     const char* hints[] = {i18n::N_("Uncompressed"), i18n::N_("Lossless, smaller than WAV"), i18n::N_("Compressed (needs an encoder program)"),
                            i18n::N_("Compressed (needs an encoder program)"), i18n::N_("Compressed, .m4a (needs an encoder program)"),
                            i18n::N_("Compressed (needs an encoder program)")};
+    float words = 0;
+    for (const char* n : names) words += ui::TextButtonWidth(n);
+    const float gap = gl::clampSafe(std::floor((ImGui::GetContentRegionAvail().x - words) / 5), 2.0f, theme::kS1 + 2);  // (closer where the font is wider)
     for (int k = 0; k < 6; ++k) {
-      if (k) ImGui::SameLine(0, theme::kS1 + 2);
+      if (k) ImGui::SameLine(0, gap);
       ImGui::PushID(k);
       if (ui::TextButton(names[k], dlg.fmt[k], 0, i18n::tr(hints[k]))) dlg.fmt[k] = !dlg.fmt[k];
       ImGui::PopID();
@@ -1589,14 +1693,38 @@ void drawRenderDialog(App& a) {
     ImGui::BeginDisabled(!dlg.fmt[0]);
     ImGui::Checkbox(i18n::tr("Tempo"), &s.tempoInfo);
     ui::Tooltip(i18n::tr("The tempo and beats, so samplers and other programs play it in time"));
-    ImGui::SameLine(0, theme::kS4);
+    if (!beside(checkWidth(i18n::tr("Markers")), theme::kS4)) rowLabel("");
     ImGui::Checkbox(i18n::tr("Markers"), &s.markers);
-    ui::Tooltip(tracksWords ? i18n::tr("The markers as cue points") : i18n::tr("The playlist markers as cue points"));
+    ui::Tooltip(i18n::tr("The playlist markers as cue points"));
     ImGui::EndDisabled();
+    const Song& song = a.doc.song();
+    if (song.surround.on()) {  // K-480 S7: what a surround song's files carry
+      rowLabel("Surround");
+      const bool s71 = song.surround.layout == SurroundLayout::S71;
+      const char* sos[] = {s71 ? i18n::N_("7.1 speakers (8 channels)") : i18n::N_("5.1 speakers (6 channels)"), i18n::N_("Headphones (two ears)"),
+                           i18n::N_("Stereo fold-down")};
+      combo("##surround", &dlg.surroundOut, sos, 3, ImGui::GetContentRegionAvail().x);
+      const float fieldText = ImGui::GetItemRectMin().x + ImGui::GetStyle().FramePadding.x;  // where the field's own text starts
+      ui::Tooltip(dlg.surroundOut == 0 ? i18n::tr("WAV and FLAC files carry every speaker's channel; MP3, Ogg, AAC and Opus files get the stereo fold-down")
+                  : dlg.surroundOut == 1 ? i18n::tr("The Master's surround through the headphone renderer, as Listen on Headphones plays it")
+                                         : i18n::tr("Every speaker folded into left and right, as a stereo system plays it"));
+      if (const Head head = exportHead(a); head == Head::NoFile || head == Head::TooFast) {
+        ImGui::SetCursorScreenPos(ImVec2(fieldText, ImGui::GetCursorScreenPos().y));
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(theme::vec(theme::pal().textDim), "%s",
+                           head == Head::NoFile ? i18n::tr("The measured head's file is missing here, so the calculated one plays. Your choice is kept.")
+                                                : i18n::tr("The measured head works up to 384 kHz. With this sample rate and oversampling, the calculated one is used."));
+        ImGui::PopTextWrapPos();
+      }
+    }
     rowLabel("Channels");
     int cm = static_cast<int>(s.channels);
     const char* cms[] = {i18n::N_("Stereo"), i18n::N_("Mono (both sides mixed)"), i18n::N_("Mono (left only)"), i18n::N_("Mono (right only)")};
+    const bool bed = song.surround.on() && dlg.surroundOut == 0;
+    ImGui::BeginDisabled(bed);
+    if (bed) cm = 0;
     if (combo("##chmode", &cm, cms, 4, ImGui::GetContentRegionAvail().x)) s.channels = static_cast<ChannelMode>(cm);
+    ImGui::EndDisabled();
     rowLabel("");
     ImGui::Checkbox(i18n::tr("Also a MIDI file of the notes"), &s.midi);
     ImGui::EndDisabled();
@@ -1604,37 +1732,45 @@ void drawRenderDialog(App& a) {
   ui::EndSection();
   ui::BeginSection("Quality and processing", colW);
   {
-    const float cw = ImGui::GetContentRegionAvail().x - kRowX;
-    rowLabel("Sample rate");
+    // The labels' column, as wide as its longest word needs (a translated "Oversample" is longer than kRowX leaves).
+    const char* labels[] = {C_("narrow label", "Sample rate"), i18n::N_("Dither"), i18n::N_("Resampling"), i18n::N_("Oversample")};
+    float x = kRowX;
+    for (const char* l : labels) x = std::max(x, rowLeft() + std::ceil(ImGui::CalcTextSize(i18n::tr(l)).x) + theme::kS3);
+    const float cw = fieldWidth(x);
+    formLabel(labels[0], x);
     const char* rates[] = {"22.05 kHz", "32 kHz", "44.1 kHz", "48 kHz", "88.2 kHz", "96 kHz", "192 kHz"};
     combo("##rate", &dlg.rateIdx, rates, 7, cw);
-    rowLabel("Dither");
+    formLabel(labels[1], x);
     int d = static_cast<int>(s.dither);
     const char* ds[] = {i18n::N_("Off"), i18n::N_("Triangular"), i18n::N_("Noise-shaped")};
     if (combo("##dither", &d, ds, 3, cw)) s.dither = static_cast<DitherMode>(d);
     ui::Tooltip(i18n::tr("Applied when writing 16-bit and 24-bit files"));
-    rowLabel("Resampling");
+    formLabel(labels[2], x);
     int q = static_cast<int>(s.render.interp);
     const char* qs[] = {i18n::N_("Linear, as played"), i18n::N_("Hermite (4-point)"), "Sinc 16-point", "Sinc 32-point", "Sinc 64-point", "Sinc 128-point", "Sinc 256-point", "Sinc 512-point"};
     if (combo("##interp", &q, qs, 8, cw)) s.render.interp = static_cast<RenderInterp>(q);
     ui::Tooltip(i18n::tr("How sampler channels play their samples at other pitches"));
-    rowLabel("Oversample");
+    formLabel(labels[3], x);
     int os = s.render.oversample >= 4 ? 2 : s.render.oversample >= 2 ? 1 : 0;
     const char* oss[] = {i18n::tr("Off"), "2x", "4x"};
+    ui::FitNextSegmented();
     if (ui::Segmented("os", oss, 3, &os)) s.render.oversample = os == 2 ? 4 : os == 1 ? 2 : 1;
     ui::Tooltip(i18n::tr("Renders at a multiple of the sample rate and filters down (less aliasing from synths and distortion)"));
     ImGui::Dummy(ImVec2(0, 2));
     const float half = std::floor(ImGui::GetContentRegionAvail().x * 0.5f);
     if (ui::toggleFields()) {
       ui::ToggleRow(i18n::tr("Master effects"), &s.render.masterEffects);
-      ui::ToggleRow(logicplug::active(a) ? i18n::tr("Channel strip effects") : livelook::active(a) ? i18n::tr("Track effects") : i18n::tr("Mixer track effects"),
+      ui::ToggleRow(i18n::tr("Mixer track effects"),
                     &s.render.insertEffects);
     } else {
       const float x0 = ImGui::GetCursorPosX();
       ImGui::Checkbox(i18n::tr("Master effects"), &s.render.masterEffects);
-      ImGui::SameLine(0, 0);
-      ImGui::SetCursorPosX(x0 + half);
-      ImGui::Checkbox(logicplug::active(a) ? i18n::tr("Channel strip effects") : livelook::active(a) ? i18n::tr("Track effects") : i18n::tr("Mixer track effects"),
+      const float second = checkWidth(i18n::tr("Mixer track effects")), first = ImGui::GetItemRectSize().x;
+      if (first + theme::kS2 + second <= half * 2) {  // the second in the middle, or as far left as it needs; else under the first
+        ImGui::SameLine(0, 0);
+        ImGui::SetCursorPosX(x0 + std::max(first + theme::kS2, std::min(half, std::floor(half * 2 - second))));
+      }
+      ImGui::Checkbox(i18n::tr("Mixer track effects"),
                       &s.render.insertEffects);
     }
     bool noPoly = !s.render.polyphonyLimits;
@@ -1646,11 +1782,13 @@ void drawRenderDialog(App& a) {
       else ImGui::SetCursorPosX(ImGui::GetCursorPosX());
       int kind = s.normalizeLoudness ? 1 : 0;
       const char* kinds[] = {i18n::tr("Peak"), i18n::tr("Loudness")};
+      ui::FitNextSegmented();
       if (ui::Segmented("nkind", kinds, 2, &kind)) {
         s.normalizeLoudness = kind == 1;
         if (s.normalizeLoudness && s.normalizeDb > -0.1) s.normalizeDb = -1.0;  // leave headroom for the peak ceiling
       }
-      ImGui::SameLine(0, theme::kS2);
+      // the target beside it, or on its own line under the words where there is no room
+      if (!beside(s.normalizeLoudness ? 84 + theme::kS2 + 84 : 80, theme::kS2)) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::min(ImGui::GetFrameHeight(), std::floor(ImGui::GetFontSize() * 1.15f)) + ImGui::GetStyle().ItemInnerSpacing.x);  // (as the lines under the endings)
       if (s.normalizeLoudness) {
         ImGui::SetNextItemWidth(84);
         float lufs = static_cast<float>(s.normalizeLufs);
@@ -1670,7 +1808,7 @@ void drawRenderDialog(App& a) {
   ImGui::EndGroup();
   colH[nc == 2 ? 1 : 2] = ImGui::GetItemRectSize().y;
   (void)colTop;
-  ImGui::Dummy(ImVec2(0, theme::kS1));  // room for the sections' bottom edges
+  ImGui::Dummy(ImVec2(fullW + (scrolls ? theme::kS2 : 1.0f), theme::kS1));  // room for the sections' bottom edges, the cards' right outline and before the scroll bar
   if (nc > 1) {  // the columns' bottoms line up from the next frame on
     float tallest = 0;
     for (int c = 0; c < nc; ++c) colFit.natural[c] = colH[c] - colFit.pad[c], tallest = std::max(tallest, colFit.natural[c]);
@@ -1695,7 +1833,7 @@ void drawRenderDialog(App& a) {
   }
   if (ui::TextButton(i18n::tr("Cancel"), false, 96)) dlg.open = false;
   ImGui::SameLine(0, theme::kS2);
-  if (ui::PrimaryButton(i18n::tr("Render"), 96) || (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Enter) && !ImGui::IsAnyItemActive()))
+  if (ui::PrimaryButton(i18n::tr("Render"), 96) || (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Enter) && !enterUsed && !ImGui::IsAnyItemActive()))
     startJob(a);
   ImGui::End();
 }
@@ -1757,7 +1895,7 @@ void drawProgress(App& a) {
   centerNext(ImVec2(480, 0));
   bool open = true;
   const bool summary = !job.running && job.showSummary && !fk;
-  bool vis = ImGui::Begin(summary ? "Render finished###renderprog" : "Rendering###renderprog", summary ? &open : nullptr,
+  bool vis = ImGui::Begin(summary ? i18n::tr("Render finished###renderprog") : i18n::tr("Rendering###renderprog"), summary ? &open : nullptr,
                           ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
   ui::KeepWindowInViewport();
   progui::note("render");
@@ -1779,7 +1917,8 @@ void drawProgress(App& a) {
         o = job.outcome;
       }
       ui::BeginSection("OUTPUT SUMMARY", 440);
-      ImGui::Text(i18n::tr("%zu file(s) in %.1f s"), o.files.size(), job.seconds);
+      ImGui::TextUnformatted(i18n::pluralf(static_cast<long>(o.files.size()), "%d file in %.1f s", "%d files in %.1f s", static_cast<int>(o.files.size()),
+                                           static_cast<double>(job.seconds)).c_str());
       if (o.frames > 0)
         ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%.2f s of audio, peak %.1f dBFS%s"), static_cast<double>(o.frames) / job.settings.render.sampleRate,
                            o.peak > 1e-9f ? 20.0 * std::log10(o.peak) : -180.0, o.peak > 1.0f && !job.settings.normalize ? "  (clips: try Normalize)" : "");
@@ -1860,12 +1999,19 @@ void drawMidiImport(App& a) {
     ImGui::TextColored(theme::vec(P.textDim), i18n::tr("Format %d · %d PPQ · %.2f BPM%s · %d/%d"), m.format, m.division, m.tempo,
                        m.tempos.size() > 1 ? " (tempo changes)" : "", m.timeSigNum, m.timeSigDen);
     ui::BeginDialogBody("##midibody");  // J-54: scrolls on a short screen, the footer stays visible
-    ui::BeginSection("TRACKS", 430);
-    ImGui::BeginChild("##trk", ImVec2(410, std::min(200.0f, 24.0f * static_cast<float>(m.tracks.size()) + 6)));
+    constexpr float kPanelW = 418.0f;
+    const ImVec2 top = ImGui::GetCursorPos();
+    ImGui::Dummy(ImVec2(kPanelW, 0));  // the panels are as wide as the room they find: this makes it
+    ImGui::SetCursorPos(top);
+    ui::BeginSection("TRACKS", kPanelW);
+    // whole rows: the list ends between two of them, at its start as at its end
+    const float rowH = ImGui::GetFrameHeight(), rowGap = ImGui::GetStyle().ItemSpacing.y;
+    const float listH = static_cast<float>(std::clamp<size_t>(m.tracks.size(), 1, 6)) * (rowH + rowGap) - rowGap;
+    ImGui::BeginChild("##trk", ImVec2(kPanelW - 2 * theme::kS2, listH));  // (its scroll bar 8 px inside the outline)
     for (size_t k = 0; k < m.tracks.size(); ++k) {
       const auto& t = m.tracks[k];
       std::string label = t.name.empty() ? (t.program >= 0 ? std::string(gmProgramName(t.program)) : "Track " + std::to_string(k + 1)) : t.name;
-      label += "  (" + std::to_string(t.notes.size()) + " notes";
+      label += "  (" + i18n::plural(static_cast<long>(t.notes.size()), "%d note", "%d notes");
       if (t.channel >= 0) label += ", ch " + std::to_string(t.channel + 1);
       label += ")##t" + std::to_string(k);
       bool on = midiDlg.tracks[k];
@@ -1873,17 +2019,18 @@ void drawMidiImport(App& a) {
     }
     ImGui::EndChild();
     ui::EndSection();
-    ui::BeginSection("MIDI CHANNELS", 430);
+    ui::BeginSection("MIDI CHANNELS", kPanelW);
+    const float chX = ImGui::GetCursorPosX(), chW = std::floor((kPanelW - 2 * theme::kS2) / 8);  // two rows of eight, in columns
     for (int c = 0; c < 16; ++c) {
       ImGui::PushID(c);
+      if (c % 8) ImGui::SameLine(), ImGui::SetCursorPosX(chX + static_cast<float>(c % 8) * chW);
       char l[8];
       std::snprintf(l, sizeof l, "%d", c + 1);
       ImGui::Checkbox(l, &midiDlg.channels[c]);
       ImGui::PopID();
-      if (c % 8 != 7) ImGui::SameLine(0, 6);
     }
     ui::EndSection();
-    ui::BeginSection("INSTRUMENTS", 430);  // K-333
+    ui::BeginSection("INSTRUMENTS", kPanelW);  // K-333
     if (ImGui::RadioButton(i18n::tr("Gridline's synths and drum kit"), !midiDlg.patchPlayer)) midiDlg.patchPlayer = false;
     if (ImGui::RadioButton(i18n::tr("A Patch Player and this file:"), midiDlg.patchPlayer)) midiDlg.patchPlayer = true;
     ImGui::SameLine();
@@ -1903,11 +2050,13 @@ void drawMidiImport(App& a) {
     }
     ui::Hint("Each track gets its own Patch Player on its program; MIDI channel 10 plays the file's drum kits. A program the file lacks plays the nearest one.");
     ui::EndSection();
-    ui::BeginSection("OPTIONS", 430);
+    ui::BeginSection("OPTIONS", kPanelW);
     ui::ToggleRow(i18n::tr("Tempo (and tempo changes as automation)"), &midiDlg.o.tempo);
     ui::ToggleRow(i18n::tr("Time signature and meter changes"), &midiDlg.o.timeSignature);
     ui::ToggleRow(i18n::tr("Markers"), &midiDlg.o.markers);
     ui::ToggleRow(i18n::tr("Volume / pan controllers as pattern automation"), &midiDlg.o.controllers);
+    ui::ToggleRow(i18n::tr("Modulation and expression (CC 1, CC 11) as pattern automation"), &midiDlg.o.sendControllers);
+    ui::Hint("Each channel sends them to its instrument, for sample libraries that take their dynamics from them");
     ui::ToggleRow(i18n::tr("Name channels after GM programs"), &midiDlg.o.programNames);
     ui::ToggleRow(i18n::tr("Place the pattern in the playlist"), &midiDlg.o.placeInPlaylist);
     {  // K-179: one pattern per meter section, each in that section's meter
@@ -1948,17 +2097,21 @@ void drawMidiImport(App& a) {
       const std::string name = fs::path(midiDlg.path).stem().string();
       const MidiFileData& data = midiDlg.data;  // already split by channel (the indexes shown)
       const uint64_t serial0 = a.doc.history().stateSerial();
-      a.doc.editSong("import MIDI", [&](Song& s) { r = importMidiIntoSong(s, data, name, o); });
-      if (!r.error.empty()) {
+      const EditResult made = a.doc.editSong("import MIDI", [&](Song& s) { r = importMidiIntoSong(s, data, name, o); });
+      if (!made) {
+        // K-581: refused; the notice names the locked track
+      } else if (!r.error.empty()) {
         if (a.doc.history().stateSerial() != serial0 && a.doc.undo()) a.doc.discardStepsFrom(a.doc.history().position());  // K-141: only our own step
         a.notify("MIDI import: " + r.error, true);
       } else {
         a.selectPattern(r.pattern);
         if (!r.channels.empty()) a.selectChannel(r.channels[0]);
         a.syncEngine();
-        std::string msg = "Imported " + std::to_string(r.channels.size()) + " channel(s), " + std::to_string(r.notes) + " notes";
-        if (r.tempoChanges) msg += ", " + std::to_string(r.tempoChanges) + " tempo changes";
-        if (r.skippedControllers) msg += " (" + std::to_string(r.skippedControllers) + " controller events without a target)";
+        std::string msg = i18n::plural(static_cast<long>(r.channels.size()), "Imported %d channel", "Imported %d channels") + ", " +
+                          i18n::plural(r.notes, "%d note", "%d notes");
+        if (r.tempoChanges) msg += ", " + i18n::plural(r.tempoChanges, "%d tempo change", "%d tempo changes");
+        if (r.skippedControllers)
+          msg += " (" + i18n::plural(r.skippedControllers, "%d controller event without a target", "%d controller events without a target") + ")";
         a.notify(msg);
         a.uiSound(uisound::Event::Import);
       }
@@ -1998,7 +2151,9 @@ void drawMissing(App& a) {
                " missing file(s) (" + std::to_string(missing.found.indexed) + " files searched)" +
                (missing.found.shallow ? ". On a web or network drive only that folder is searched, not its sub-folders." : ""));
     }
-    ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%zu file(s) this project refers to cannot be found."), missing.files.size());
+    ImGui::TextColored(theme::vec(P.textDim), "%s",
+                       i18n::plural(static_cast<long>(missing.files.size()), "%d file this project refers to cannot be found.",
+                                    "%d files this project refers to cannot be found.").c_str());
     ImGui::BeginChild("##list", ImVec2(0, -ui::DialogFooterHeight()), ImGuiChildFlags_Borders);
     for (size_t k = 0; k < missing.files.size(); ++k) {
       const std::string& f = missing.files[k];
@@ -2030,13 +2185,15 @@ void drawMissing(App& a) {
     }
     if (missing.files.empty()) ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Nothing is missing."));
     ImGui::EndChild();
-    ui::DialogFooter(150 + 120 + theme::kS2);
+    // One width for both states of the first button, wide enough for a translated name.
+    const float searchW = std::max({150.0f, std::ceil(ui::TextButtonWidth("Search folder...")), std::ceil(ui::TextButtonWidth("Stop searching"))});
+    ui::DialogFooter(searchW + 120 + theme::kS2);
     if (missing.search) {
-      if (ui::TextButton("Stop searching", false, 150, "Stops the search in the folder")) {
+      if (ui::TextButton("Stop searching", false, searchW, "Stops the search in the folder")) {
         missing.search->cancel.store(true);
         missing.search.reset();
       }
-    } else if (ui::TextButton("Search folder...", false, 150, "Looks for the files by name in a folder and its sub-folders")) {
+    } else if (ui::TextButton("Search folder...", false, searchW, "Looks for the files by name in a folder and its sub-folders")) {
       fileDialog(a, "Search for missing samples in", false, {"/"}, "", [](const std::string& d) {
         auto job = std::make_shared<Missing::Search>();
         job->folder = d;
@@ -2059,7 +2216,7 @@ void drawMissing(App& a) {
       a.syncEngine();
       missing.found = {};
       missing.nextCheck = 0;
-      a.notify("Relinked " + std::to_string(n) + " reference(s)");
+      a.notify(i18n::plural(static_cast<long>(n), "Relinked %d reference", "Relinked %d references"));
     }
     ImGui::EndDisabled();
   }
@@ -2078,7 +2235,7 @@ bool hasExt(const std::string& p, std::initializer_list<const char*> exts) {
 
 // What a WAV export makes. `writeTo` is a temporary name: the file takes its real name when it is
 // whole, so a failure or a Cancel leaves what was there. `origin` is its Track Receipt sidecar, if any.
-using SampleMaker = std::function<bool(const std::string& writeTo, std::string& err, const ExportControl& control, std::unique_ptr<receipt::Origin>& origin)>;
+using SampleMaker = std::function<bool(const std::string& writeTo, std::string& err, const ExportControl& control, std::unique_ptr<receipt::OriginV2>& origin)>;
 
 void writeSampleJob(App& a, const std::string& title, const Song& uses, const std::string& pathIn, const SampleMaker& make) {
   std::string path = pathIn;
@@ -2086,7 +2243,7 @@ void writeSampleJob(App& a, const std::string& title, const Song& uses, const st
   startFileJob(a, title.c_str(), uses, [make, path](const ExportControl& control) -> FileJobDone {
       const std::string tmp = path + ".part.wav";
       std::string err;
-      std::unique_ptr<receipt::Origin> origin;
+      std::unique_ptr<receipt::OriginV2> origin;
       bool ok = false, cancelled = false;
       try {  // (out of memory on a long clip, a file system error)
         ok = make(tmp, err, control, origin);
@@ -2098,7 +2255,7 @@ void writeSampleJob(App& a, const std::string& title, const Song& uses, const st
         err = e.what();
       }
       if (ok && !cancelled) {
-        if (origin) receipt::writeOrigin(path, *origin);
+        if (origin) prov::write(path, *origin);  // K-321 c (none for a render that reads no file; a stale one goes)
       } else {
         std::error_code ec;
         fs::remove(fs::u8path(tmp), ec);
@@ -2205,9 +2362,6 @@ void openRender(App& a, Preset p) {
   if (p == Preset::PatternReplace) dlg.dest = static_cast<int>(Dest::AudioClip);
   if (p == Preset::AudioClip || p == Preset::PatternReplace || p == Preset::PatternFile) dlg.scope = 1;
   if (p == Preset::Audio || p == Preset::Stems || p == Preset::PlaylistTracks || p == Preset::TrackGroups) dlg.scope = dlg.scope == 1 ? 0 : dlg.scope;
-  // R05-11: the reference's Bounce starts and ends at the cycle area while Cycle is on; else the song.
-  if (logicplug::active(a) && p != Preset::AudioClip && p != Preset::PatternReplace && p != Preset::PatternFile)
-    dlg.scope = a.playlist.selEnd > a.playlist.selStart ? 2 : (dlg.scope == 2 ? 0 : dlg.scope);
   dlg.replacePattern = p == Preset::PatternReplace;
   dlg.areaMode = p == Preset::MarkerAreas;
   if (dlg.areaMode) {  // each opening starts with the areas that hold something ticked
@@ -2227,6 +2381,12 @@ void startRenderTo(App& a, const std::string& folder) {
   initDialog(a);
   std::snprintf(dlg.folder, sizeof dlg.folder, "%s", folder.c_str());
   startJob(a);
+}
+
+void devReplacePattern(App& a, const std::string& folder) {
+  openRender(a, Preset::PatternReplace);
+  dlg.open = false;
+  startRenderTo(a, folder);
 }
 
 void devStart(App& a, const DevRender& r) {
@@ -2313,6 +2473,8 @@ void devExportDialog(App& a, const std::vector<std::string>& args, int frame) {
     s.splitMixer = arg == "mixer";
     s.splitPlaylist = arg == "playlist";
     s.splitPlaylistGroups = arg == "groups";
+  } else if (what == "normalize") {  // off | peak | loudness
+    s.normalize = arg != "off", s.normalizeLoudness = arg == "loudness";
   } else if (what == "dest") {
     dlg.dest = arg == "clip" ? static_cast<int>(Dest::AudioClip) : arg == "editor" ? static_cast<int>(Dest::AudioEditor) : static_cast<int>(Dest::Files);
   } else if (what == "format" && args.size() > 2) {
@@ -2320,6 +2482,14 @@ void devExportDialog(App& a, const std::vector<std::string>& args, int frame) {
     if (k >= 0 && k < 6) dlg.fmt[k] = args[2] == "on";
   } else if (what == "folder") {
     std::snprintf(dlg.folder, sizeof dlg.folder, "%s", arg.c_str());
+  } else if (what == "video") {  // K-94: exportdlg video on | off
+    a.doc.editSong("video sound in exports", [&](Song& x) { x.video.inExports = arg == "on"; });
+  } else if (what == "rate" && args.size() > 2) {  // rate <Hz> <oversampling>
+    for (int k = 0; k < static_cast<int>(std::size(kRates)); ++k)
+      if (kRates[k] == std::atoi(arg.c_str())) dlg.rateIdx = k;
+    s.render.oversample = std::atoi(args[2].c_str());
+  } else if (what == "surround") {  // K-480 S7: speakers | headphones | fold
+    dlg.surroundOut = arg == "headphones" ? 1 : arg == "fold" ? 2 : 0;
   } else {
     const auto pieces = [](const char* pattern, const char* tokens) {
       std::string out;
@@ -2338,6 +2508,13 @@ void devExportDialog(App& a, const std::vector<std::string>& args, int frame) {
     std::printf("  file name %s = %s\n  area names %s = %s\n  part names %s = %s\n", dlg.filePattern, pieces(dlg.filePattern, exportchoice::kFileTokens).c_str(),
                 dlg.areaPattern, pieces(dlg.areaPattern, exportchoice::kAreaTokens).c_str(), dlg.pattern, pieces(dlg.pattern, exportchoice::kPartTokens).c_str());
     std::printf("  example %s | %s\n  summary %s\n  drawn summary %s\n", ex.c_str(), more.c_str(), summaryLine(a).c_str(), devSummary.c_str());
+    RenderJob sj;
+    surroundRender(a, static_cast<Dest>(dlg.dest), sj);
+    std::printf("  surround %s choice %d channels %d listen %s\n  headphones head %s\n  measured heads made %d\n", a.doc.song().surround.on() ? "on" : "off", dlg.surroundOut, sj.channels,
+                spatial::listenOnName(sj.listen), sj.measuredHead ? "measured" : "calculated", spatial::measuredHeadsMade());
+    if (const SongVideo& v = a.doc.song().video; !v.empty())
+      std::printf("  video sound %s %s\n", !held::video() || !v.exportable() ? "hidden" : videoSoundFits(s) ? "shown" : "dimmed", v.inExports ? "on" : "off");
+    if (!gVideoLine.empty()) std::printf("  video line %s\n", gVideoLine.c_str());
     std::printf("  folder %s shown(40) %s\n", dlg.folder,
                 exportchoice::shortFolder(dlg.folder, homeDir(), [](const std::string& t) { return t.size() <= 40; }).c_str());
     std::fflush(stdout);
@@ -2365,6 +2542,8 @@ void draw(App& a) {
   drawMidiImport(a);
   drawMissing(a);
 }
+
+void drawMissingSamples(App& a) { drawMissing(a); }
 
 void importMidiFile(App& a, const std::string& path) {
   MidiFileData m;
@@ -2408,7 +2587,7 @@ void importMidiAtCursor(App& a, const std::string& path) {
   int n = 0;
   a.doc.editSong("import MIDI into piano roll", [&](Song& x) { n = insertMidiNotes(x, pat, ch, at, m); });
   a.syncEngine();
-  a.notify("Inserted " + std::to_string(n) + " notes at bar " + std::to_string(at / bar + 1));
+  a.notify(i18n::pluralf(n, "Inserted %d note at bar %lld", "Inserted %d notes at bar %lld", n, static_cast<long long>(at / bar + 1)));
 }
 
 void exportMidiDialog(App& a, int scope) {
@@ -2439,7 +2618,8 @@ void exportMidiDialog(App& a, int scope) {
     if (m.tracks.empty() || (scope == 3 && s2.harmony.chords.empty()))
       a.notify(scope == 3 ? "Nothing to export: the song has no chords" : "Nothing to export: no notes", true);
     else if (writeMidiFile(p2, m, &err)) {
-      a.notify("Exported MIDI " + fs::path(p2).filename().string() + " (" + std::to_string(m.tracks.size()) + " tracks)");
+      a.notify(i18n::pluralf(static_cast<long>(m.tracks.size()), "Exported MIDI %s (%d track)", "Exported MIDI %s (%d tracks)",
+                             fs::path(p2).filename().string().c_str(), static_cast<int>(m.tracks.size())));
       a.uiSound(uisound::Event::Export);
     } else
       a.notify("MIDI export failed: " + err, true);
@@ -2495,7 +2675,7 @@ void startDataFiles(App& a, const std::string& dir) {
       } else if (!r.error.empty()) {
         app.notify("Export failed: " + r.error, true);
       } else {
-        app.notify("Project + " + std::to_string(r.copied + r.reused) + " file(s) in " + folder);
+        app.notify(i18n::pluralf(r.copied + r.reused, "Project + %d file in %s", "Project + %d files in %s", r.copied + r.reused, folder.c_str()));
         notifyPackReport(app, "Project data files", r);
         if (r.missing.empty() && r.unpacked.empty()) app.uiSound(uisound::Event::Export);
       }
@@ -2516,8 +2696,9 @@ void startBones(App& a, const std::string& dir) {
       } else if (!r.files.error.empty()) {
         app.notify("Export failed: " + r.files.error, true);
       } else {
-        app.notify("Bones: " + std::to_string(r.files.copied + r.files.reused) + " samples, " + std::to_string(r.midiFiles) + " MIDI files, " +
-                   std::to_string(r.presets) + " presets, " + std::to_string(r.chains) + " effect chains");
+        app.notify(std::string(i18n::tr("Bones: ")) + i18n::plural(r.files.copied + r.files.reused, "%d sample", "%d samples") + ", " +
+                   i18n::plural(r.midiFiles, "%d MIDI file", "%d MIDI files") + ", " + i18n::plural(r.presets, "%d preset", "%d presets") + ", " +
+                   i18n::plural(r.chains, "%d effect chain", "%d effect chains"));
         notifyPackReport(app, "Project bones", r.files);
         if (r.files.missing.empty() && r.files.unpacked.empty()) app.uiSound(uisound::Event::Export);
       }
@@ -2551,6 +2732,7 @@ bool writeFlpZip(App& a, const std::string& path, std::function<void(bool)> done
 bool writeGridlineZip(App& a, const std::string& path, std::function<void(const std::string&)> done) {
   captureHostedStates(a);
   Song song = freezeui::zipSong(a, a.doc.song());  // K-87: "Leave out frozen audio"
+  song.unknownParts.clear();  // the file does not name what it does not hold
   return startFileJob(a, i18n::N_("Saving the zipped project"), song, [song, path, done = std::move(done)](const ExportControl& control) -> FileJobDone {
     CollectReport r = exportZippedProject(song, path, projectStemOf(path), &control);
     return [r = std::move(r), path, done](App& app) {
@@ -2605,19 +2787,34 @@ void showReport(App& a, const std::string& title, const dawproject::Report& r) {
 }
 }  // namespace
 
+bool writeDawProject(App& a, const std::string& path) {
+  captureHostedStates(a);
+  // K-561: a background job like the zipped project's (it read and packed all the audio on the window's thread).
+  const Song song = a.doc.song();
+  return startFileJob(a, i18n::N_("Exporting the DAWproject"), song, [song, path](const ExportControl& control) -> FileJobDone {
+    dawproject::Report rep;
+    std::string err;
+    const bool ok = dawproject::exportFile(song, path, &rep, &err, &control);
+    return [ok, rep = std::move(rep), err, path](App& app) {
+      const std::string name = fs::path(path).filename().string();
+      if (!ok && err.empty()) {
+        app.notify("Exporting the DAWproject was cancelled. The file on disk is as it was.");
+      } else if (!ok) {
+        app.notify("Could not export " + name + ": " + err, true);
+      } else {
+        app.notify("Exported " + name, false, path);
+        app.uiSound(uisound::Event::Export);
+        showReport(app, i18n::tr("DAWproject exported"), rep);
+      }
+    };
+  });
+}
+
 void exportDawProjectDialog(App& a) {
   fileDialog(a, "Export DAWproject", true, {".dawproject"}, safeFileName(projectName(a)) + ".dawproject", [&a](const std::string& p) {
     std::string path = p;
     if (!dawproject::isDawProject(path)) path += ".dawproject";
-    dawproject::Report rep;
-    std::string err;
-    if (!dawproject::exportFile(a.doc.song(), path, &rep, &err)) {
-      a.notify("Could not export " + fs::path(path).filename().string() + ": " + err, true);
-      return;
-    }
-    a.notify("Exported " + fs::path(path).filename().string(), false, path);
-    a.uiSound(uisound::Event::Export);
-    showReport(a, i18n::tr("DAWproject exported"), rep);
+    writeDawProject(a, path);
   });
 }
 
@@ -2657,7 +2854,7 @@ void importAudioAsClip(App& a, const std::string& path) {
     return;
   }
   const Tick at = static_cast<Tick>(std::max(0.0, a.engine.mode() == PlayMode::Song ? a.engine.position() : 0.0));
-  a.doc.editSong("import audio clip", [&](Song& x) {
+  if (!a.doc.editSong("import audio clip", [&](Song& x) {
     Channel c;
     c.id = x.allocateId();
     c.name = fs::path(path).stem().string();
@@ -2675,7 +2872,7 @@ void importAudioAsClip(App& a, const std::string& path) {
     if (static_cast<int>(x.tracks.size()) <= k.track) x.tracks.resize(static_cast<size_t>(k.track) + 1);
     x.playlist.push_back(k);
     x.playlist.back().length = audioClipNaturalLength(x, x.playlist.back());
-  });
+  })) return;
   a.showPlaylist = true;
   a.syncEngine();
   a.notify("Added " + fs::path(path).filename().string() + " as an audio clip");
@@ -2701,7 +2898,7 @@ bool openAny(App& a, const std::string& path) {
 namespace {
 
 SampleMaker channelSampleMaker(const std::string& src) {
-  return [src](const std::string& writeTo, std::string& err, const ExportControl& control, std::unique_ptr<receipt::Origin>& origin) {
+  return [src](const std::string& writeTo, std::string& err, const ExportControl& control, std::unique_ptr<receipt::OriginV2>& origin) {
     if (control.progress) control.progress(0.1, i18n::N_("Reading the sample"));
     SamplePtr s = loadSample(src, &err);
     if (!s) return false;
@@ -2713,23 +2910,23 @@ SampleMaker channelSampleMaker(const std::string& src) {
     o.bits = 24;
     o.cancel = control.cancel;
     if (control.progress) control.progress(0.6, i18n::N_("Writing the file"));
-    if (!writeAudioFile(writeTo, b, static_cast<int>(std::lround(s->sampleRate)), o, &err)) return false;
-    origin = std::make_unique<receipt::Origin>();  // J-219: a copy, second for second (Track Receipt)
-    origin->source = src;
-    origin->kind = "copy";
+    if (!writeAudioFile(writeTo, b, static_cast<int>(std::lround(s->sampleRate)), o, &err)) return false;  // origin: map
+    // J-219 / K-321 c: a copy, second for second (Track Receipt): an exact map of the whole file.
+    origin = std::make_unique<receipt::OriginV2>(prov::linear(src, 0.0, s->seconds(), s->seconds(), false, "copy", nullptr, s->seconds()));
     return true;
   };
 }
 
 SampleMaker clipMaker(const Song& songIn, ObjectId clip, int rate) {
-  return [song = songIn, clip, rate](const std::string& writeTo, std::string& err, const ExportControl& control, std::unique_ptr<receipt::Origin>& origin) {
+  return [song = songIn, clip, rate](const std::string& writeTo, std::string& err, const ExportControl& control, std::unique_ptr<receipt::OriginV2>& origin) {
     // K-250: the clip as it sounds (clip gain, pitch, stretch, fades) through its channels, master
     // neutral: the one clip render (engine/ClipRender.h) every clip render shares.
     if (!song.clip(clip)) return false;
     if (control.progress) control.progress(0, i18n::N_("Rendering the clip"));
     std::function<void(double)> prog;
     if (control.progress) prog = [&control](double p) { control.progress(0.9 * p, i18n::N_("Rendering the clip")); };
-    RenderResult r = renderClipAlone(song, clip, rate, prog, control.cancel);
+    auto og = std::make_unique<receipt::OriginV2>();  // K-321 c: the clip's exact trail (Track Receipt)
+    RenderResult r = renderClipAloneTraced(song, clip, rate, *og, prog, control.cancel);
     if (r.cancelled || control.cancelled()) return false;
     if (!r.error.empty()) {
       err = r.error;
@@ -2739,9 +2936,8 @@ SampleMaker clipMaker(const Song& songIn, ObjectId clip, int rate) {
     o.bits = 24;
     o.cancel = control.cancel;
     if (control.progress) control.progress(0.92, i18n::N_("Writing the file"));
-    if (!writeAudioFile(writeTo, r.audio, rate, o, &err)) return false;
-    auto og = std::make_unique<receipt::Origin>();  // J-219: the clip's part of its file (Track Receipt)
-    if (clipRenderOrigin(song, clip, static_cast<int64_t>(r.audio.frames), rate, *og)) origin = std::move(og);
+    if (!writeAudioFile(writeTo, r.audio, rate, o, &err)) return false;  // origin: prov
+    origin = std::move(og);
     return true;
   };
 }
@@ -2828,6 +3024,8 @@ void devFileJob(App& a, const std::vector<std::string>& args) {
     startBones(a, to);
   } else if (what == "zip") {
     a.saveProject(to);
+  } else if (what == "daw") {
+    writeDawProject(a, to);
   } else if (what == "clip") {  // the first audio clip
     captureHostedStates(a);
     const Song& s = a.doc.song();

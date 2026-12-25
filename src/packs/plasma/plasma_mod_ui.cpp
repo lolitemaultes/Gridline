@@ -7,14 +7,15 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include "../../app/PlotLine.h"
 #include "../../core/I18n.h"
+#include "../../core/KeyCaps.h"
+#include "plasma_graph.h"
 #include "plasma_ui.h"
 
 namespace gl::packs::plasma::ui {
 
 namespace {
-
-double envSec(const Ctx& c, int e, int p) { return envTime(val(c, envP(e, p))) * val(c, G_EnvScale); }
 
 void envGraph(Ctx& c, int e, float gx, float gy, float gw, float gh) {
   ImGui::PushID(e + 1200);
@@ -23,34 +24,46 @@ void envGraph(Ctx& c, int e, float gx, float gy, float gw, float gh) {
   const int sub = win <= 1 ? 10 : win <= 4 ? 4 : win <= 16 ? 1 : 0;
   for (int s = 1; s < static_cast<int>(win) + 1 && sub; ++s) {
     const float x = gx + gw * static_cast<float>(s / win);
-    if (x < gx + gw) {
-      vline(c, x, gy, gy + gh, c.P.gridStrong);
-      char b[12];
-      std::snprintf(b, sizeof b, "%ds", s);
-      textR(c, x - 3, gy + gh - 15, b, c.P.textDim, 9.5f, false);
-    }
+    if (x < gx + gw) vline(c, x, gy, gy + gh, c.P.gridStrong);
   }
-  const double A = envSec(c, e, E_Attack), H = envSec(c, e, E_Hold), D = envSec(c, e, E_Decay), R = envSec(c, e, E_Release);
-  const double S = levelGain(val(c, envP(e, E_Sustain))), L0 = val(c, envP(e, E_Start)), L1 = val(c, envP(e, E_End));
-  const double cA = (val(c, envP(e, E_CurveA)) - 50) / 50, cD = (val(c, envP(e, E_CurveD)) - 50) / 50, cR = (val(c, envP(e, E_CurveR)) - 50) / 50;
+  // K-538: the line and the playing dot come from one description (graph::envLineFor): the engine's stage
+  // times (tempo sync included) and its stage law
+  const graph::EnvLine line = graph::envLineFor(c.st.params, e, c.a.doc.song().tempo);
+  const double A = line.A, H = line.H, D = line.D, R = line.R, S = line.S, L0 = line.L0, L1 = line.L1;
+  const double kA = graph::envK(line, line.cA), kD = graph::envK(line, line.cD), kR = graph::envK(line, line.cR);
   // J-202: the curve keeps 6 units clear of the frame so its handles are whole
   constexpr float kIn = 6;
   auto X = [&](double sec) { return gx + kIn + (gw - 2 * kIn) * static_cast<float>(std::min(sec / win, 1.0)); };
   auto Y = [&](double lv) { return gy + gh - kIn - static_cast<float>(lv) * (gh - 2 * kIn); };
   std::vector<ImVec2> pts;
-  auto seg = [&](double t0, double t1, double v0, double v1, double cv) {
+  auto seg = [&](double t0, double t1, double v0, double v1, double k) {
     const int n = 40;
     for (int i = 0; i <= n; ++i) {
       const double f = static_cast<double>(i) / n;
-      pts.push_back(c.p(X(t0 + (t1 - t0) * f), Y(v0 + (v1 - v0) * bendCurve(f, cv))));
+      pts.push_back(c.p(X(t0 + (t1 - t0) * f), Y(v0 + (v1 - v0) * graph::stageShape(f, k))));
     }
   };
-  seg(0, A, L0, 1, cA);
+  seg(0, A, L0, 1, kA);
   seg(A, A + H, 1, 1, 0);
-  seg(A + H, A + H + D, 1, S, cD);
-  seg(A + H + D, A + H + D + R, S, L1, cR);
+  seg(A + H, A + H + D, 1, S, kD);
+  seg(A + H + D, A + H + D + R, S, L1, kR);
   c.dl->PushClipRect(c.p(gx, gy), c.p(gx + gw, gy + gh), true);
   skin::curveArea(c.dl, pts.data(), static_cast<int>(pts.size()), c.p(0, gy + gh).y, c.P.fam[FamEnv], std::max(1.6f, c.s(2.0f)), 0.14f);
+  // the seconds over the shape, left of their line, or right of it where the release's fall would run
+  // through the name ("1s" sat on the line of an envelope that ends at one second)
+  {
+    // on the curve's floor: the names stand above the lowest level the shape reaches (kIn up), clear of it
+    const float endX = X(A + H + D + R), ly = gy + gh - kIn - 2 - textH(c, 9.5f) * 0.9f;
+    for (int s = 1; s < static_cast<int>(win) + 1 && sub; ++s) {
+      const float x = gx + gw * static_cast<float>(s / win);
+      if (x >= gx + gw) continue;
+      char b[12];
+      std::snprintf(b, sizeof b, "%ds", s);
+      const float tw = textW(c, b, 9.5f, false);
+      if (endX > x - 3 - tw - 4 && endX < x + 2) text(c, x + 3, ly, b, c.P.textDim, 9.5f, false);
+      else textR(c, x - 3, ly, b, c.P.textDim, 9.5f, false);
+    }
+  }
   // the control under the pointer marks its part of the shape (a dial or a field below)
   int part = -1;
   {
@@ -62,21 +75,9 @@ void envGraph(Ctx& c, int e, float gx, float gy, float gw, float gh) {
   }
   if (part >= 0 && part < 4) {
     const size_t i0 = static_cast<size_t>(part) * 41;
-    if (i0 + 41 <= pts.size()) c.dl->AddPolyline(pts.data() + i0, 41, c.P.hot, 0, std::max(2.4f, c.s(3.0f)));
+    if (i0 + 41 <= pts.size()) gl::ui::plotLine(c.dl, pts.data() + i0, 41, c.P.hot, std::max(2.4f, c.s(3.0f)));
   } else if (part == 4) {
     hline(c, gx + kIn, gx + gw - kIn, Y(S), theme::withAlpha(c.P.hot, 0.8f));
-  }
-  // live level / stage
-  if (c.hasLive && c.live.voices > 0 && c.live.envStage[e] > 0) {
-    double tx = 0;
-    switch (c.live.envStage[e]) {
-      case 1: tx = c.live.envTime[e]; break;
-      case 2: tx = A + c.live.envTime[e]; break;
-      case 3: tx = A + H + c.live.envTime[e]; break;
-      case 4: tx = A + H + D; break;
-      default: tx = A + H + D + c.live.envTime[e]; break;
-    }
-    c.dl->AddCircleFilled(c.p(X(tx), Y(c.live.env[e])), c.s(3.5f), c.P.hot);
   }
   // handles: attack, hold, decay / sustain, release; curve handles at segment middles
   struct H_ {
@@ -87,9 +88,9 @@ void envGraph(Ctx& c, int e, float gx, float gy, float gw, float gh) {
                    {X(A + H), Y(1), 1},
                    {X(A + H + D), Y(S), 2},
                    {X(A + H + D + R), Y(L1), 3},
-                   {X(A * 0.5), Y(L0 + (1 - L0) * bendCurve(0.5, cA)), 4},
-                   {X(A + H + D * 0.5), Y(1 + (S - 1) * bendCurve(0.5, cD)), 5},
-                   {X(A + H + D + R * 0.5), Y(S + (L1 - S) * bendCurve(0.5, cR)), 6}};
+                   {X(A * 0.5), Y(L0 + (1 - L0) * graph::stageShape(0.5, kA)), 4},
+                   {X(A + H + D * 0.5), Y(1 + (S - 1) * graph::stageShape(0.5, kD)), 5},
+                   {X(A + H + D + R * 0.5), Y(S + (L1 - S) * graph::stageShape(0.5, kR)), 6}};
   ImGui::SetCursorScreenPos(c.p(gx, gy));
   ImGui::InvisibleButton("##eg", c.F.sz(gw, gh));
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
@@ -111,15 +112,16 @@ void envGraph(Ctx& c, int e, float gx, float gy, float gw, float gh) {
   if (act && drag >= 0) {
     const double sec = std::max(0.0, static_cast<double>((m.x - c.p(gx + kIn, 0).x) / c.s(gw - 2 * kIn)) * win);
     const double lv = std::clamp(static_cast<double>((c.p(0, gy + gh - kIn).y - m.y) / c.s(gh - 2 * kIn)), 0.0, 1.0);
-    const double scale = std::max(1e-6, val(c, G_EnvScale));
+    // K-538: the knob that gives the time dragged to under the line's own law (tempo sync included)
+    auto knob = [&](double s) { return graph::envStageKnob(s, line.bpm, line.steep, line.beat, std::max(1e-6, line.scale)); };
     switch (drag) {
-      case 0: setv(c, envP(e, E_Attack), envTimeInv(sec / scale), true); break;
-      case 1: setv(c, envP(e, E_Hold), envTimeInv(std::max(0.0, sec - A) / scale), true); break;
+      case 0: setv(c, envP(e, E_Attack), knob(sec), true); break;
+      case 1: setv(c, envP(e, E_Hold), knob(std::max(0.0, sec - A)), true); break;
       case 2:
-        setv(c, envP(e, E_Decay), envTimeInv(std::max(0.0, sec - A - H) / scale), true);
+        setv(c, envP(e, E_Decay), knob(std::max(0.0, sec - A - H)), true);
         setv(c, envP(e, E_Sustain), std::sqrt(lv), true);
         break;
-      case 3: setv(c, envP(e, E_Release), envTimeInv(std::max(0.0, sec - A - H - D) / scale), true); break;
+      case 3: setv(c, envP(e, E_Release), knob(std::max(0.0, sec - A - H - D)), true); break;
       default: {
         const int k = envP(e, drag == 4 ? E_CurveA : drag == 5 ? E_CurveD : E_CurveR);
         const float dir = drag == 4 ? 1.f : -1.f;  // rising segment bends up with an upward drag
@@ -135,6 +137,13 @@ void envGraph(Ctx& c, int e, float gx, float gy, float gw, float gh) {
     const bool lit = h.kind == hot || h.kind == drag;
     if (h.kind < 4) c.dl->AddCircleFilled(c.p(h.x, h.y), c.s(lit ? 5.5f : 4.2f), lit ? c.P.hot : c.P.text);
     else c.dl->AddCircle(c.p(h.x, h.y), c.s(lit ? 4.4f : 3.4f), lit ? c.P.hot : theme::withAlpha(c.P.text, 0.8f), 12, std::max(1.f, c.s(1.2f)));
+  }
+  // the playing note's dot, over the handles: in the sustain it rests on the sustain handle (K-538)
+  if (c.hasLive && c.live.voices > 0 && c.live.envStage[e] > 0) {
+    const graph::EnvDot dot = graph::envLineDot(line, c.live.envStage[e], c.live.envTime[e], c.live.envProgress[e], c.live.env[e]);
+    const ImVec2 q = c.p(X(dot.t), Y(dot.level));
+    c.dl->AddCircleFilled(q, c.s(4.6f), c.P.well);  // a dark ring: it reads over a white handle
+    c.dl->AddCircleFilled(q, c.s(3.5f), c.P.hot);
   }
   if (hov) c.a.setHint("Drag the points (times, sustain) and the rings (curves) \xC2\xB7 double-click a ring: straight");
   // right column (J-202): one stack of square buttons: zoom in, zoom out, fit, options
@@ -313,10 +322,11 @@ void lfoGraph(Ctx& c, int l, float gx, float gy, float gw, float gh) {
   } else {
     // shape editor (point tool) or cell painting (step / ramp tools)
     Curve view = lfoShapeOf(c, l);
+    const bool bankLaw = val(c, tailP(T_LfoLaw)) >= 0.5;  // K-538: drawn with the bend the engine plays
     if (tool == 0) {
       Curve edit = view;
       int loop = ld.loop;
-      if (curveEditor(c, "lfoshape", edit, gx, gy, gw, gh, gxN, gyN, c.u.lfoSel, true, c.P.fam[FamLfo], &loop)) {
+      if (curveEditor(c, "lfoshape", edit, gx, gy, gw, gh, gxN, gyN, c.u.lfoSel, true, c.P.fam[FamLfo], &loop, bankLaw)) {
         Curve& cv = lfoShapeForEdit(c, l);
         cv = edit;
         ld.loop = loop;
@@ -330,7 +340,7 @@ void lfoGraph(Ctx& c, int l, float gx, float gy, float gw, float gh) {
       dp.hot = c.u.lfoSel;
       pui::devPointsSet("plasma.lfo", dp);
     } else {
-      drawCurve(c, view, gx, gy, gw, gh, c.P.fam[FamLfo], true);
+      drawCurve(c, view, gx, gy, gw, gh, c.P.fam[FamLfo], true, false, bankLaw);
       ImGui::SetCursorScreenPos(c.p(gx, gy));
       ImGui::InvisibleButton("##paint", c.F.sz(gw, gh));
       if (ImGui::IsItemActive()) {
@@ -344,11 +354,12 @@ void lfoGraph(Ctx& c, int l, float gx, float gy, float gw, float gh) {
       }
       if (ImGui::IsItemHovered()) c.a.setHint("Paint grid cells (the grid X / Y steppers set the cell size)");
     }
-    // live phase
+    // live position: where the engine reads the shape (K-538: after phase offset, swing and direction,
+    // not the raw phase), on the line as drawn
     if (c.hasLive && (c.live.voices > 0 || vali(c, lfoP(l, L_Mode)) == LfoFree)) {
-      const float ph = std::clamp(c.live.lfoPhase[l], 0.f, 1.f);
+      const float ph = std::clamp(c.live.lfoRead[l], 0.f, 1.f);
       vline(c, gx + gw * ph, gy, gy + gh, theme::withAlpha(c.P.hot, 0.6f));
-      c.dl->AddCircleFilled(c.p(gx + gw * ph, gy + gh - static_cast<float>(curveAt(view, ph)) * gh), c.s(3.2f), c.P.hot);
+      c.dl->AddCircleFilled(c.p(gx + gw * ph, gy + gh - static_cast<float>(std::clamp(lfoCurveAt(view, ph, bankLaw), 0.0, 1.0)) * gh), c.s(3.2f), c.P.hot);
     }
     if (ld.loop >= 0 && vali(c, lfoP(l, L_Mode)) == LfoEnvelope && ld.loop < static_cast<int>(view.size()))
       textR(c, gx + gw - 4, gy + 4, "sustain loop", c.P.warn, 9.5f, true);
@@ -370,7 +381,7 @@ void envEditor(Ctx& c, int e, float x, float y, float w, float h, bool compact) 
   const char* ls[5] = {"Attack", "Hold", "Decay", "Sustain", "Release"};
   const float dx = compact ? (w - 120) / 5 : 128, r = compact ? 24 : 28;
   for (int i = 0; i < 5; ++i) knob(c, envP(e, ks[i]), x + dx * (i + 0.5f), vy, r, ls[i], KnobValue);
-  segments(c, envP(e, E_Bpm), x + w - (compact ? 110 : 160), vy - 13, compact ? 110 : 160, 26, {"Time", "Beats"});
+  segments(c, envP(e, E_Bpm), x + w - (compact ? 110 : 160), vy - 13, compact ? 110 : 160, 26, {C_("seconds or beats", "Time"), "Beats"});
   fieldGrid(c, x, vy + r + 50, w, compact ? 2 : 4, 34,
             {{envP(e, E_CurveA), "Attack curve"}, {envP(e, E_CurveD), "Decay curve"}, {envP(e, E_CurveR), "Release curve"},
              {envP(e, E_Start), "Start level"},   {envP(e, E_End), "End level"},     {envP(e, E_Steal), "When stolen"},
@@ -384,9 +395,9 @@ void envEditor(Ctx& c, int e, float x, float y, float w, float h, bool compact) 
 float advCard(Ctx& c, float x, float y, float w, float h, const char* title, const char* note) {
   c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), barBg(c), c.s(M(6)));
   c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), theme::mix(c.P.line, c.P.lineHi, 0.35f), c.s(M(6)));
-  textHeavy(c, x + M(16), y + M(21) - T(13) * 0.68f, title, c.P.text, T(13));
+  textHeavyL(c, x + M(16), y + M(21), title, c.P.text, T(13));
   if (note && *note && textW(c, note, T(11), false) < w - M(32) - textW(c, title, T(13), true) - M(10))
-    textR(c, x + w - M(16), y + M(21) - T(11) * 0.68f, note, c.P.textFaint, T(11), false);
+    textLR(c, x + w - M(16), y + M(21), note, c.P.textFaint, T(11), false);
   return y + M(40);
 }
 
@@ -405,9 +416,9 @@ void advRow(Ctx& c, const char* id, float x, float y, float w, bool& open, const
   const float d = c.s(M(2.6f));
   if (open) c.dl->AddTriangleFilled(ImVec2(m.x - d, m.y - d * 0.5f), ImVec2(m.x + d, m.y - d * 0.5f), ImVec2(m.x, m.y + d * 0.7f), P.label);
   else c.dl->AddTriangleFilled(ImVec2(m.x - d * 0.5f, m.y - d), ImVec2(m.x - d * 0.5f, m.y + d), ImVec2(m.x + d * 0.7f, m.y), P.label);
-  text(c, x + M(26), y + h * 0.5f - T(12) * 0.68f, "Advanced", P.text, T(12), false);
-  text(c, x + M(26) + textW(c, "Advanced", T(12), false) + M(22), y + h * 0.5f - T(11) * 0.68f, what, P.textFaint, T(11), false);
-  textR(c, x + w - M(16), y + h * 0.5f - T(11) * 0.68f, more, P.textFaint, T(11), false);
+  textL(c, x + M(26), y + h * 0.5f, "Advanced", P.text, T(12), false);
+  textL(c, x + M(26) + textW(c, "Advanced", T(12), false) + M(22), y + h * 0.5f, what, P.textFaint, T(11), false);
+  textLR(c, x + w - M(16), y + h * 0.5f, more, P.textFaint, T(11), false);
 }
 
 // The links a source drives as rows: the target, its amount as a centred bar, the value. A click
@@ -427,18 +438,17 @@ int movesRows(Ctx& c, int src, float x, float y, float w, float h, ImU32 col) {
     const int dest = vali(c, modP(s, M_Dest)) - 1;
     const std::string nm = paramLongName(dest);
     const float bw = M(110), vw = M(46), bx = x + w - vw - M(10) - bw;
-    std::string shown = nm;
-    while (shown.size() > 3 && textW(c, shown.c_str(), T(11.5f), false) > bx - x - M(8)) shown.pop_back();
+    const std::string shown = ellipsize(c, nm.c_str(), bx - x - M(8), T(11.5f));
     ImGui::SetCursorScreenPos(c.p(x, ry));
     if (ImGui::InvisibleButton("##mv", c.F.sz(bx - x - M(4), rh))) c.u.linkSel = s, c.u.view = VLinks;
-    if (ImGui::IsItemHovered()) c.a.setHint(nm + ": open this link on the Links tab");
-    text(c, x, cy - T(11.5f) * 0.68f, shown.c_str(), ImGui::IsItemHovered() ? c.P.text : c.P.label, T(11.5f), false);
+    if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: open this link on the Links tab"), {trs(nm)}));
+    textL(c, x, cy, shown.c_str(), ImGui::IsItemHovered() ? c.P.text : c.P.label, T(11.5f), false);
     {  // the amount: a centred bar you can drag
       ImGui::SetCursorScreenPos(c.p(bx, cy - M(8)));
       ImGui::InvisibleButton("##amt", c.F.sz(bw, M(16)));
       if (ImGui::IsItemActive() && ImGui::GetIO().MouseDelta.x != 0)
         setv(c, modP(s, M_Amount), std::clamp(val(c, modP(s, M_Amount)) + ImGui::GetIO().MouseDelta.x / c.s(bw) * 2.0, -1.0, 1.0));
-      if (ImGui::IsItemHovered()) c.a.setHint("Drag: how far it moves " + nm);
+      if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("Drag: how far it moves %s"), {trs(nm)}));
       const float a = std::clamp(valf(c, modP(s, M_Amount)), -1.f, 1.f), mid = bx + bw * 0.5f;
       c.dl->AddRectFilled(c.p(bx, cy - M(2.5f)), c.p(bx + bw, cy + M(2.5f)), c.P.field, c.s(M(2)));
       c.dl->AddRectFilled(c.p(std::min(mid, mid + a * bw * 0.5f), cy - M(2.5f)), c.p(std::max(mid, mid + a * bw * 0.5f), cy + M(2.5f)), col, c.s(M(2)));
@@ -447,15 +457,13 @@ int movesRows(Ctx& c, int src, float x, float y, float w, float h, ImU32 col) {
       char b[16];
       std::snprintf(b, sizeof b, "%+d%%", static_cast<int>(std::lround(valf(c, modP(s, M_Amount)) * 100)));
       MonoText mono;
-      textR(c, x + w, cy - T(10.5f) * 0.68f, b, c.P.text, T(10.5f), false);
+      textLR(c, x + w, cy, b, c.P.text, T(10.5f), false);
     }
     ImGui::PopID();
   }
   if (n == 0) {
-    const char* m = "Drag the dot by the name onto any control to link it";
-    std::string shown = m;
-    while (shown.size() > 3 && textW(c, shown.c_str(), T(11.5f), false) > w) shown.pop_back();
-    text(c, x, y + M(4), shown.c_str(), c.P.textFaint, T(11.5f), false);
+    // the hint wraps (it was cut a letter at a time: "...to link i")
+    textWrap(c, x, y + M(4), w, "Drag the dot by the name onto any control to link it", c.P.textFaint, T(11.5f));
   }
   return n;
 }
@@ -484,14 +492,18 @@ void lfoView(Ctx& c) {
       ImGui::SetCursorScreenPos(c.p(x, y));
       if (ImGui::InvisibleButton("##pick", c.F.sz(cw, ch))) u.lfoTab = i, u.lfoSel = -1;
       const bool hv = ImGui::IsItemHovered(), on = i == l;
-      if (hv) c.a.setHint("LFO " + std::to_string(i + 1));
-      c.dl->AddRectFilled(c.p(x, y), c.p(x + cw, y + ch), on ? theme::withAlpha(fam, 0.14f) : (hv ? P.panelHi : P.field), c.s(M(4)));
-      c.dl->AddRect(c.p(x, y), c.p(x + cw, y + ch), on ? fam : P.line, c.s(M(4)));
+      if (hv) c.a.setHint(keycaps::fill(i18n::N_("LFO %s"), {std::to_string(i + 1)}));
+      if (on) {
+        onFace(c, c.p(x, y), c.p(x + cw, y + ch), c.s(M(4)), fam, P.field, "plasma::pick");
+      } else {
+        c.dl->AddRectFilled(c.p(x, y), c.p(x + cw, y + ch), hv ? P.panelHi : P.field, c.s(M(4)));
+        c.dl->AddRect(c.p(x, y), c.p(x + cw, y + ch), P.line, c.s(M(4)));
+      }
       drawCurve(c, lfoShapePublic(c, i), x + M(8), y + M(4), cw - M(16), M(14), on ? fam : P.textFaint, false);
       char b[16];
       std::snprintf(b, sizeof b, "%d", i + 1);
       MonoText mono;
-      textMid(c, x, x + cw, y + ch - M(8), b, on ? P.text : P.textFaint, T(9.5f), false);
+      textMid(c, x, x + cw, y + ch - M(8), b, on ? onFaceInk(c, fam, P.field) : P.textFaint, T(9.5f), false);
       ImGui::PopID();
     }
   }
@@ -503,27 +515,45 @@ void lfoView(Ctx& c) {
       int shape;
     };
     static const Sh shapes[] = {{"Smooth", 2}, {"Triangle", 1}, {"Ramp up", 3}, {"Ramp down", 4}, {"Square", 5}, {"Steps", 11}, {"Random", 22}};
+    // The shapes come from the left, Edit, Grid and Points | Steps from the right. Where a language's words are too long for
+    // both, the shapes' inner margins and gaps give the room evenly (`cut`: their part taken away, 0 = as designed), after them the Grid field.
+    const auto wordW = [&](const char* s) { return textW(c, s, T(11.5f), false); };
+    float words = 0.f, air = M(24);  // (measured from left to right)
+    for (const auto& s : shapes) words += wordW(s.name) + M(22), air += M(10 + 8 + 12 + 6);
+    words += wordW("More shapes");
+    const float toolW = wordW("Points") + wordW("Steps") + M(48);
+    float gridW = M(120), cells = M(18), cut = 0.f;
+    {
+      MonoText mono;
+      for (const char* s : {"1/4", "1/8", "1/16"}) cells += textW(c, s, T(10.5f), false);
+    }
+    {
+      const float rightW = toolW + M(10) + gridW + M(8) + wordW("Grid") + M(14) + wordW("Edit") + M(24);
+      const float room = kAdvIX1 - tx0 - rightW - M(10) - words;
+      cut = std::clamp(1.f - room / air, 0.f, 0.5f);
+      if (const float miss = air * (1.f - cut) - room; miss > 0.01f) gridW = std::min(gridW, std::max(cells, gridW - miss));
+    }
     const int sh = vali(c, lfoP(l, L_Shape));
     reach(lfoP(l, L_Shape));
     float x = tx0;
     for (const auto& s : shapes) {
       ImGui::PushID(s.shape + 1500);
-      const float w = textW(c, s.name, T(11.5f), false) + M(10 + 22 + 8 + 12);
+      const float w = wordW(s.name) + M(10 + 22 + 8 + 12) - M(10 + 8 + 12) * cut;
       const bool on = ld.pts.empty() && sh == s.shape;
       if (btnLook(c, "shape", x, ty, w, th, "", false, on, T(11.5f))) {
         ld.pts.clear(), ld.loop = -1, ld.name.clear();
         commitParams(c, "LFO shape", {{lfoP(l, L_Shape), s.shape}});
       }
-      if (ImGui::IsItemHovered()) c.a.setHint(std::string(s.name) + ": start from this shape");
-      drawCurve(c, lfoFactoryShape(s.shape), x + M(10), ty + M(8), M(22), th - M(16), on ? fam : P.textFaint, false);
-      text(c, x + M(10 + 22 + 8), ty + th * 0.5f - T(11.5f) * 0.68f, s.name, on ? P.accentText : P.label, T(11.5f), false);
-      x += w + M(6);
+      if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: start from this shape"), {trs(s.name)}));
+      drawCurve(c, lfoFactoryShape(s.shape), x + M(10) - M(10) * cut, ty + M(8), M(22), th - M(16), on ? fam : P.textFaint, false);
+      textL(c, x + M(10 + 22 + 8) - M(10 + 8) * cut, ty + th * 0.5f, s.name, on ? onFaceInk(c, P.hot, underFace(c)) : P.label, T(11.5f), false);
+      x += w + M(6) - M(6) * cut;
       ImGui::PopID();
     }
     {  // every other shape, with pictures
       const auto& sn = lfoShapeNames();
-      const float w = textW(c, "More shapes", T(11.5f), false) + M(24);
-      if (btnLook(c, "moreshapes", x, ty, w, th, "More shapes", true, false, T(11.5f))) ImGui::OpenPopup("##lfoshapes");
+      const float w = wordW("More shapes") + M(24) - M(24) * cut;
+      if (btnLook(c, "moreshapes", x, ty, w, th, "More shapes", false, false, T(11.5f))) ImGui::OpenPopup("##lfoshapes");
       if (ImGui::IsItemHovered()) c.a.setHint("Every LFO shape, as pictures");
       if (ImGui::BeginPopup("##lfoshapes")) {
         const float tw = c.s(118), tth = c.s(58);
@@ -558,7 +588,7 @@ void lfoView(Ctx& c) {
     float rx = kAdvIX1;
     {
       const int tool = u.lfoTool == 1 ? 1 : 0;
-      const float w = textW(c, "Points", T(11.5f), false) + textW(c, "Steps", T(11.5f), false) + M(48);
+      const float w = toolW;
       rx -= w;
       const int hit = segPick(c, "tool", rx, ty, w, th, {"Points", "Steps"}, tool, false, T(11.5f));
       if (hit >= 0) u.lfoTool = hit;
@@ -568,7 +598,7 @@ void lfoView(Ctx& c) {
     {
       const int gx = vali(c, lfoP(l, L_GridX));
       const int cur = gx == 4 ? 0 : gx == 8 ? 1 : gx == 16 ? 2 : -1;
-      const float w = M(120);
+      const float w = gridW;
       rx -= w;
       MonoText mono;
       const int hit = segPick(c, "grid", rx, ty + M(3), w, th - M(6), {"1/4", "1/8", "1/16"}, cur, true, T(10.5f));
@@ -578,15 +608,15 @@ void lfoView(Ctx& c) {
       reach(lfoP(l, L_GridX));
     }
     {
-      const float w = textW(c, "Grid", T(11.5f), false);
+      const float w = wordW("Grid");
       rx -= w;
-      text(c, rx, ty + th * 0.5f - T(11.5f) * 0.68f, "Grid", P.textFaint, T(11.5f), false);
+      textL(c, rx, ty + th * 0.5f, "Grid", P.textFaint, T(11.5f), false);
       rx -= M(14);
     }
     {
-      const float w = textW(c, "Edit", T(11.5f), false) + M(24);
+      const float w = wordW("Edit") + M(24);
       rx -= w;
-      if (btnLook(c, "edit", rx, ty, w, th, "Edit", true, false, T(11.5f))) ImGui::OpenPopup("##lfoedit");
+      if (btnLook(c, "edit", rx, ty, w, th, "Edit", false, false, T(11.5f))) ImGui::OpenPopup("##lfoedit");
       if (ImGui::IsItemHovered()) c.a.setHint("Copy, paste, flip, reverse or clear the shape; paint ramps");
       if (ImGui::BeginPopup("##lfoedit")) {
         static Curve clip;
@@ -667,17 +697,22 @@ void lfoView(Ctx& c) {
       static const char* const divs[5] = {"1/1", "1/2", "1/4", "1/8", "1/16"};
       const int n = lfoRateDivisionCount();
       const int curD = static_cast<int>(std::lround(val(c, lfoP(l, L_Rate)) * (n - 1)));
-      const float bw = std::min(M(36), (x + cw - M(16) - sx - M(4) * 4) / 5);
+      // K-542 (user 12-18): the quick rate picks are one joined track, as every one-of-n row
+      std::vector<const char*> names;
+      std::vector<int> idxs;
+      int curK = -1;
       for (int d = 0; d < 5; ++d) {
         int idx = -1;
         for (int i = 0; i < n; ++i)
           if (std::string(lfoRateDivisionName(i)) == divs[d]) idx = i;
         if (idx < 0) continue;
-        ImGui::PushID(d + 1600);
-        MonoText mono;
-        if (btnLook(c, "div", sx + d * (bw + M(4)), y + M(38), bw, M(26), divs[d], false, curD == idx, T(10.5f)))
-          setv(c, lfoP(l, L_Rate), static_cast<double>(idx) / (n - 1));
-        ImGui::PopID();
+        if (curD == idx) curK = static_cast<int>(names.size());
+        names.push_back(divs[d]), idxs.push_back(idx);
+      }
+      const float tw = std::min(M(36) * 5 + M(4) * 4, x + cw - M(16) - sx);
+      if (!names.empty()) {
+        const int hitD = segPick(c, "div", sx, y + M(38), tw * static_cast<float>(names.size()) / 5.f, M(26), names, curK, true, T(10.5f));
+        if (hitD >= 0) setv(c, lfoP(l, L_Rate), static_cast<double>(idxs[static_cast<size_t>(hitD)]) / (n - 1));
       }
     }
   }
@@ -708,7 +743,7 @@ void lfoView(Ctx& c) {
     int links = 0;
     for (int s = 0; s < kModSlots; ++s) links += vali(c, modP(s, M_Source)) == SrcLfo1 + l && vali(c, modP(s, M_Dest)) > 0;
     char note[24];
-    std::snprintf(note, sizeof note, links == 1 ? "%d link" : "%d links", links);
+    std::snprintf(note, sizeof note, "%s", i18n::plural(links, "%d link", "%d links").c_str());
     const float y = advCard(c, x, cardsY, cw, cardsH, "Moves", note);
     movesRows(c, SrcLfo1 + l, x + M(16), y - M(8), cw - M(32), cardsY + cardsH - M(10) - (y - M(8)), fam);
   }
@@ -763,14 +798,18 @@ void envView(Ctx& c) {
       ImGui::SetCursorScreenPos(c.p(x, y));
       if (ImGui::InvisibleButton("##pick", c.F.sz(cw, ch))) u.envTab = i;
       const bool hv = ImGui::IsItemHovered(), on = i == e;
-      if (hv) c.a.setHint(i == 0 ? "Envelope 1: the amp" : "Envelope " + std::to_string(i + 1));
-      c.dl->AddRectFilled(c.p(x, y), c.p(x + cw, y + ch), on ? theme::withAlpha(fam, 0.14f) : (hv ? P.panelHi : P.field), c.s(M(4)));
-      c.dl->AddRect(c.p(x, y), c.p(x + cw, y + ch), on ? fam : P.line, c.s(M(4)));
+      if (hv) c.a.setHint(i == 0 ? std::string(i18n::tr("Envelope 1: the amp")) : keycaps::fill(i18n::N_("Envelope %s"), {std::to_string(i + 1)}));
+      if (on) {
+        onFace(c, c.p(x, y), c.p(x + cw, y + ch), c.s(M(4)), fam, P.field, "plasma::pick");
+      } else {
+        c.dl->AddRectFilled(c.p(x, y), c.p(x + cw, y + ch), hv ? P.panelHi : P.field, c.s(M(4)));
+        c.dl->AddRect(c.p(x, y), c.p(x + cw, y + ch), P.line, c.s(M(4)));
+      }
       envMini(c, i, x + M(8), y + M(4), cw - M(16), M(14));
       char b[16];
       std::snprintf(b, sizeof b, "%d", i + 1);
       MonoText mono;
-      textMid(c, x, x + cw, y + ch - M(8), b, on ? P.text : P.textFaint, T(9.5f), false);
+      textMid(c, x, x + cw, y + ch - M(8), b, on ? onFaceInk(c, fam, P.field) : P.textFaint, T(9.5f), false);
       ImGui::PopID();
     }
   }
@@ -792,14 +831,14 @@ void envView(Ctx& c) {
           put(E_Sustain, std::sqrt(q.s)), put(E_Release, envTimeInv(q.r)), put(E_Bpm, 0);
         });
       }
-      if (ImGui::IsItemHovered()) c.a.setHint(std::string(s.name) + ": start from this shape");
+      if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: start from this shape"), {trs(s.name)}));
       drawCurve(c, envShapeCurve(s), x + M(10), ty + M(8), M(22), th - M(16), on ? fam : P.textFaint, false);
-      text(c, x + M(10 + 22 + 8), ty + th * 0.5f - T(11.5f) * 0.68f, s.name, on ? P.accentText : P.label, T(11.5f), false);
+      textL(c, x + M(10 + 22 + 8), ty + th * 0.5f, s.name, on ? onFaceInk(c, P.hot, underFace(c)) : P.label, T(11.5f), false);
       x += w + M(6);
       ImGui::PopID();
     }
-    const float w = textW(c, "Time", T(11.5f), false) + textW(c, "Beats", T(11.5f), false) + M(48);
-    const int hit = segPick(c, "bpm", kAdvIX1 - w, ty, w, th, {"Time", "Beats"}, beats ? 1 : 0, false, T(11.5f));
+    const float w = textW(c, C_("seconds or beats", "Time"), T(11.5f), false) + textW(c, "Beats", T(11.5f), false) + M(48);
+    const int hit = segPick(c, "bpm", kAdvIX1 - w, ty, w, th, {C_("seconds or beats", "Time"), "Beats"}, beats ? 1 : 0, false, T(11.5f));
     if (hit >= 0) setv(c, envP(e, E_Bpm), hit);
     if (ImGui::IsMouseHoveringRect(c.p(kAdvIX1 - w, ty), c.p(kAdvIX1, ty + th))) c.a.setHint("Time: the stages in seconds. Beats: in beats of the song tempo");
     reach(envP(e, E_Bpm));
@@ -838,13 +877,10 @@ void envView(Ctx& c) {
   {
     const float x = tx0 + (cw + M(12)) * 3;
     char note[24];
-    std::snprintf(note, sizeof note, links == 1 ? "%d link" : "%d links", links);
+    std::snprintf(note, sizeof note, "%s", i18n::plural(links, "%d link", "%d links").c_str());
     const float y = advCard(c, x, cardsY, cw, cardsH, "Moves", note);
     if (e == 0 && links == 0) {
-      const char* m = "Every note's level; drag its dot onto a control to move more";
-      std::string shown = m;
-      while (shown.size() > 3 && textW(c, shown.c_str(), T(11.5f), false) > cw - M(32)) shown.pop_back();
-      text(c, x + M(16), y - M(4), shown.c_str(), P.textFaint, T(11.5f), false);
+      textWrap(c, x + M(16), y - M(4), cw - M(32), "Every note's level; drag its dot onto a control to move more", P.textFaint, T(11.5f));
     } else {
       movesRows(c, SrcEnv1 + e, x + M(16), y - M(8), cw - M(32), cardsY + cardsH - M(10) - (y - M(8)), fam);
     }
@@ -856,14 +892,15 @@ void envView(Ctx& c) {
 // ================================================================== key and touch
 void keysView(Ctx& c) {
   stageHead(c, "Key and touch");
+  const float wheelsW = kStageW > 1100 ? 252.0f : 192.0f;  // (the narrow page in the Patch view keeps the narrow card)
   ImGui::PushID("keys");
   {  // response curves
     const float x = 9, w = 396;
     const float y = card(c, x, kStageY + 10, w, 384, "Response");
     for (int st = 0; st < 2; ++st) {
-      const float gx = x + 14 + st * 192, gw = 180, gy = y + 22, gh = 180;
-      sourceGrip(c, st == 0 ? SrcVelo : SrcNote, gx + 6, y + 6, 5.0f);
-      text(c, gx + 16, y, st == 0 ? "Velocity" : "Key", c.P.text, 12.0f, true);
+      const float gx = x + 12 + st * 192, gw = 180, gy = y + 22, gh = 180;
+      sourceGrip(c, st == 0 ? SrcVelo : SrcNote, gx + 6, y + 8, 5.0f);
+      textL(c, gx + 16, y + 8, st == 0 ? "Velocity" : C_("keyboard key", "Key"), c.P.text, 12.0f, true);
       display(c, gx, gy, gw, gh, 4, 4);
       Curve& cv = st == 0 ? c.m.velo : c.m.note;
       Curve edit = cv.empty() ? linearCurve() : cv;
@@ -873,8 +910,8 @@ void keysView(Ctx& c) {
         commit(c, st == 0 ? "Edit velocity curve" : "Edit key curve", 1400 + st);
       }
     }
-    text(c, x + 14, y + 210, "Drag points, double-click to add or remove.", c.P.textDim, 11.0f, false);
-    fieldGrid(c, x + 14, y + 232, w - 28, 2, 34, {{G_MpeOn, "Per-note expression"}, {G_MpeYBipolar, "Slide Y centred"}, {G_MpeBend, "Per-note bend"}}, 26);
+    text(c, x + 12, y + 210, "Drag points, double-click to add or remove.", c.P.textDim, 11.0f, false);
+    fieldGrid(c, x + 12, y + 232, w - 24, 2, 34, {{G_MpeOn, "Per-note expression"}, {G_MpeYBipolar, "Slide Y centred"}, {G_MpeBend, "Per-note bend"}}, 26);
     // the four expression routings (sound data)
     float ry = y + 302;
     auto flag = [&](const char* id, bool& f, const char* label) {
@@ -895,11 +932,15 @@ void keysView(Ctx& c) {
     flag("m2", c.m.mpeXYZtoMacros, "Slide X, Y and press Z move macros 1 to 3");
   }
   {  // wheels
-    const float x = 409, w = 192;
+    const float x = 409, w = wheelsW;
     const float y = card(c, x, kStageY + 10, w, 384, "Wheels");
-    wheel(c, G_PitchWheel, x + 40, y + 10, 26, 200, true);
-    wheel(c, G_ModWheel, x + 128, y + 10, 26, 200, false);
+    wheel(c, G_PitchWheel, x + w * 0.5f - 56, y + 10, 26, 200, true);
+    wheel(c, G_ModWheel, x + w * 0.5f + 32, y + 10, 26, 200, false);
     // (each wheel names itself under its slot, and shows its value while it moves)
+    const char* const n3 = "Slide Y, press Z: macros 1, 2";
+    const char* const n4 = "Slide Y moves the mod wheel";
+    float lpx = 11.0f;  // the notes' size, one for both: a step smaller before one would run past the fields' edge
+    while (lpx > 8.0f && std::max(textW(c, n3, lpx, false), textW(c, n4, lpx, false)) > w - 28 - (w > 200 ? 12 : 6)) lpx -= 0.25f;
     fieldGrid(c, x + 12, y + 238, w - 24, 1, 32, {{G_BendUp, "Bend up"}, {G_BendDown, "Bend down"}}, 26);
     float ry = y + 304;
     auto flag = [&](const char* id, bool& f, const char* label) {
@@ -912,42 +953,46 @@ void keysView(Ctx& c) {
       const ImVec2 dc = c.p(x + 18, ry + 8);
       if (f) c.dl->AddCircleFilled(dc, c.s(3.5f), c.P.good, 12);
       else c.dl->AddCircle(dc, c.s(3.5f), c.P.boxEdge, 12, std::max(1.0f, c.s(1.0f)));
-      float lpx = 10.5f;  // a step smaller before it would run past the card
-      while (lpx > 8.0f && textW(c, label, lpx, false) > w - 28 - 6) lpx -= 0.25f;
       labelBeside(c, x + 28, ry, 16, label, f ? c.P.text : c.P.label, lpx, false);
       ImGui::PopID();
       ry += 20;
     };
-    flag("m3", c.m.mpeYZtoMacros, "Slide Y, press Z: macros 1, 2");
-    flag("m4", c.m.mpeYtoModWheel, "Slide Y moves the mod wheel");
+    flag("m3", c.m.mpeYZtoMacros, n3);
+    flag("m4", c.m.mpeYtoModWheel, n4);
   }
   {  // voice variation: random amounts and the per-voice sequence
-    const float x = 605, w = 386;
+    const float x = 409 + wheelsW + 4, w = kStageW - 9 - x;  // to the page's right edge, as the other pages
     const float y = card(c, x, kStageY + 10, w, 384, "Voices and variation");
     fieldGrid(c, x + 12, y, w - 24, 2, 32,
               {{G_Priority, "Steals"}, {G_SameNote, "One per key"}, {G_RndPan, "Random pan"}, {G_RndDetune, "Random detune"}, {G_RndCutoff, "Random cutoff"},
                {G_RndEnv, "Random times"}},
               26);
     float sy = y + 102;
-    text(c, x + 12, sy + 5, "Sequence", c.P.text, 12.0f, true);
-    text(c, x + 92, sy + 6, "Steps", c.P.label, 11.0f, false);
-    stepper(c, G_VcSteps, x + 130, sy, 46, 26);
-    const char* on[5] = {"Root", "1", "2", "3", "Tex"};
+    const float onB = w > 400 ? 40.0f : 31.0f;  // the part buttons' width
+    // the row's words and controls on one line, the room between them shared evenly
+    const float seqW = textW(c, "Sequence", 12.0f, true), stepsW = textW(c, "Steps", 11.0f, false), onW = textW(c, "On", 11.0f, false);
+    const float seqGap = std::min(24.0f, (w - 24 - seqW - stepsW - 6 - 46 - onW - 6 - (5 * onB + 12)) * 0.5f);
+    float hx = x + 12;
+    textL(c, hx, sy + 13, "Sequence", c.P.text, 12.0f, true);
+    textL(c, hx += seqW + seqGap, sy + 13, "Steps", c.P.label, 11.0f, false);
+    stepper(c, G_VcSteps, hx += stepsW + 6, sy, 46, 26);
+    const char* on[5] = {C_("plasma part", "Root"), "1", "2", "3", "Tex"};
     const int ok[5] = {G_VcS, G_VcA, G_VcB, G_VcC, G_VcN};
-    text(c, x + 182, sy + 6, "On", c.P.label, 11.0f, false);
+    textL(c, hx += 46 + seqGap, sy + 13, "On", c.P.label, 11.0f, false);
+    hx += onW + 6;
     for (int i = 0; i < 5; ++i) {
       ImGui::PushID(i + 5000);
-      toggleBtn(c, ok[i], x + 204 + i * 34.f, sy, 31, 26, on[i], 10.5f);
+      toggleBtn(c, ok[i], hx + i * (onB + 3), sy, onB, 26, on[i], 10.5f);
       if (ImGui::IsItemHovered()) c.a.setHint(i == 0 ? "The sequence varies the root" : i == 4 ? "The sequence varies the texture" : "The sequence varies this layer");
       ImGui::PopID();
     }
     sy += 36;
     static int seqRow = 0;
     const char* rows[6] = {"Pan", "Detune", "Cutoff", "Times", "Voice mod 1", "Voice mod 2"};
-    const float gx = x + 112, gw = w - 124, rh = 32, gh = rh * 6 - 4;
+    const float gx = x + 120, gw = w - 132, rh = 32, gh = rh * 6 - 4;
     for (int r = 0; r < 6; ++r) {
       ImGui::PushID(r + 5100);
-      if (button(c, "row", x + 12, sy + r * rh, 94, rh - 6, rows[r], seqRow == r, 10.5f)) seqRow = r;
+      if (button(c, "row", x + 12, sy + r * rh, 102, rh - 6, rows[r], seqRow == r, 10.5f)) seqRow = r;
       ImGui::PopID();
     }
     display(c, gx, sy, gw, gh, 8, 2);
@@ -985,12 +1030,12 @@ void keysView(Ctx& c) {
   }
   {  // restarts
     const float y0 = kStageY + 404;
-    const float y = card(c, 9, y0, 982, kStageB - 12 - y0, "Restarts (link a source here to restart a part when it rises)");
-    static const char* const rn[kRetrigs] = {"Note",  "Layer 1", "Layer 2", "Layer 3", "Root",  "Texture", "Envelope 2", "Envelope 3", "Envelope 4", "LFO 1",
+    const float y = card(c, 9, y0, kStageW - 18, kStageB - 12 - y0, "Restarts (link a source here to restart a part when it rises)");
+    static const char* const rn[kRetrigs] = {"Note",  "Layer 1", "Layer 2", "Layer 3", C_("plasma part", "Root"),  "Texture", "Envelope 2", "Envelope 3", "Envelope 4", "LFO 1",
                                              "LFO 2", "LFO 3",   "LFO 4",   "LFO 5",   "LFO 6", "LFO 7",   "LFO 8",      "LFO 9",      "LFO 10"};
     std::vector<FieldItem> items;
     for (int r = 0; r < kRetrigs; ++r) items.push_back({retrigP(r), rn[r]});
-    fieldGrid(c, 20, y, 960, 5, 32, items, 26);
+    fieldGrid(c, 21, y, kStageW - 42, 5, 32, items, 26);
   }
   ImGui::PopID();
 }
@@ -1039,7 +1084,7 @@ float volumeColumn(Ctx& c, float x, float y, float w) {
     y += 140;
     y = fieldGrid(c, x, y, w, 1, 32,
                   {{envP(0, E_Attack), "Attack"}, {envP(0, E_Decay), "Decay"}, {envP(0, E_Sustain), "Sustain"}, {envP(0, E_Release), "Release"}}, 26);
-    segments(c, envP(0, E_Bpm), x, y, w, 24, {"Time", "Beats"});
+    segments(c, envP(0, E_Bpm), x, y, w, 24, {C_("seconds or beats", "Time"), "Beats"});
     y += 32;
     if (det)
       y = fieldGrid(c, x, y, w, 1, 32,
@@ -1067,14 +1112,16 @@ float volumeColumn(Ctx& c, float x, float y, float w) {
 
 
 Curve lfoShapePublic(const Ctx& c, int l) { return lfoShapeOf(c, l); }
-void lfoMini(Ctx& c, int l, float x, float y, float w, float h) { drawCurve(c, lfoShapeOf(c, l), x, y, w, h, c.P.fam[FamLfo], false); }
+void lfoMini(Ctx& c, int l, float x, float y, float w, float h) {
+  drawCurve(c, lfoShapeOf(c, l), x, y, w, h, c.P.fam[FamLfo], false, false, val(c, tailP(T_LfoLaw)) >= 0.5);
+}
 void envMini(Ctx& c, int e, float x, float y, float w, float h) {
   const float a0 = valf(c, envP(e, E_Attack)), d0 = valf(c, envP(e, E_Decay)), s0 = valf(c, envP(e, E_Sustain)), r0 = valf(c, envP(e, E_Release));
   const float tot = std::max(0.05f, a0 + d0 + r0 + 0.3f);
   const float xa = x + w * a0 / tot, xd = xa + w * d0 / tot, xs = xd + w * 0.3f / tot, xr = x + w;
   const float yb = y + h, yt = y, ys = yb - (yb - yt) * s0;
   const ImVec2 pts[5] = {c.p(x, yb), c.p(xa, yt), c.p(xd, ys), c.p(xs, ys), c.p(xr, yb)};
-  c.dl->AddPolyline(pts, 5, c.P.fam[FamEnv], 0, std::max(1.2f, c.s(1.4f)));
+  gl::ui::plotLine(c.dl, pts, 5, c.P.fam[FamEnv], std::max(1.2f, c.s(1.4f)));
 }
 
 
@@ -1092,7 +1139,7 @@ float ampColumn(Ctx& c, float x, float y, float w) {
   for (int i = 0; i < 4; ++i) knob(c, envP(0, ks[i]), x + dx * (i + 0.5f), y + 20, 16, ls[i], KnobValue);
   y += kDialRowH;
   if (det) {
-    segments(c, envP(0, E_Bpm), x, y, w, 24, {"Time", "Beats"});
+    segments(c, envP(0, E_Bpm), x, y, w, 24, {C_("seconds or beats", "Time"), "Beats"});
     y += 32;
     y = fieldGrid(c, x, y, w, 1, 32,
                   {{G_Amp, "Depth"}, {envP(0, E_Hold), "Hold"}, {envP(0, E_CurveA), "Attack curve"}, {envP(0, E_CurveD), "Decay curve"},
@@ -1123,7 +1170,7 @@ float lfoBlockBody(Ctx& c, int l, float x, float y, float w) {
   ImGui::InvisibleButton("##open", c.F.sz(w, gh));
   markPicture();
   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) c.u.lfoTab = l, openView(c.u, VLfo);
-  if (ImGui::IsItemHovered()) c.a.setHint("LFO " + std::to_string(l + 1) + ": double-click to draw its shape in the LFO editor");
+  if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("LFO %s: double-click to draw its shape in the LFO editor"), {std::to_string(l + 1)}));
   y += gh + 8;
   // the dials at the left, how it runs at the right (one row: no spare height)
   const bool wide = w > 380;
@@ -1167,7 +1214,7 @@ float envBlockBody(Ctx& c, int e, float x, float y, float w) {
   ImGui::InvisibleButton("##open", c.F.sz(w, gh));
   markPicture();
   if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) c.u.envTab = e, openView(c.u, VEnv);
-  if (ImGui::IsItemHovered()) c.a.setHint("Envelope " + std::to_string(e + 1) + ": double-click to shape it in the envelope editor");
+  if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("Envelope %s: double-click to shape it in the envelope editor"), {std::to_string(e + 1)}));
   y += gh + 8;
   const float dx = w / 4;
   const int ks[4] = {E_Attack, E_Decay, E_Sustain, E_Release};
@@ -1192,7 +1239,7 @@ void voicesView(Ctx& c) {
   stageHead(c, "Voices");
   const float gap = 12, cw = (kStageW - 24 - gap * 2) / 3, y0 = kStageY + 10, ch = 262;
   {
-    const float y = card(c, 12, y0, cw, ch, "Notes");
+    const float y = card(c, 12, y0, cw, ch, C_("musical notes", "Notes"));
     fieldGrid(c, 24, y, cw - 24, 1, 34, {{G_Poly, "Notes at once"}, {G_Priority, "Steals"}, {G_SameNote, "One per key"}, {G_Mono, "One voice"}}, 28);
   }
   {

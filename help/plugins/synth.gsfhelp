@@ -1,0 +1,388 @@
+--- topic
+id: plugin[gl.synth]
+kind: window
+title: Tercet
+summary: A synth of three oscillators and noise into a filter, with envelopes and glide.
+keywords: [synth, oscillators, subtractive, filter]
+tags: [plugins, instruments]
+status: draft
+---
+Each oscillator has its own wave, level, tuning, pan and stereo detune, and an oscillator can use a custom wave from the channel's sample. Oscillators 2 and 3 can shape oscillator 1 instead of being heard.
+
+--- topic
+id: plugin[gl.synth]/params/osc{n}Shape
+kind: pluginParam
+param: 0
+title: Osc {n} shape
+summary: The wave of oscillator {n}, or a custom wave from the channel's sample.
+keywords: [oscillator, wave, shape]
+tags: [plugins, instruments]
+status: draft
+---
+Custom wave always plays with the Classic model.
+
+--- topic
+id: plugin[gl.synth]/params/osc{n}Level
+kind: pluginParam
+param: 1
+title: Osc {n} level
+summary: How loud oscillator {n} is.
+keywords: [oscillator, level]
+tags: [plugins, instruments]
+status: draft
+---
+In the Reference model the oscillators cross-fade: turning up oscillator 2 or 3 turns down the ones before it.
+
+--- topic
+id: plugin[gl.synth]/params/osc{n}Coarse
+kind: pluginParam
+param: 4
+title: Osc {n} coarse
+summary: Tunes oscillator {n} by up to 24 semitones.
+keywords: [oscillator, coarse, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.synth]/params/osc{n}Fine
+kind: pluginParam
+param: 5
+title: Osc {n} fine
+summary: Tunes oscillator {n} by up to 100 cents.
+keywords: [oscillator, fine, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.synth]/params/noise
+kind: pluginParam
+param: 10
+title: Noise
+summary: Adds white noise before the filter.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/attack
+kind: pluginParam
+param: 11
+title: Attack
+summary: How long the volume takes to rise after a note starts.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/decay
+kind: pluginParam
+param: 12
+title: Decay
+summary: How long the volume takes to fall to the sustain level.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/sustain
+kind: pluginParam
+param: 13
+title: Sustain
+summary: The level held while a key is down.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/release
+kind: pluginParam
+param: 14
+title: Release
+summary: How long the sound fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+The channel's volume envelope takes over when it is on. The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/cutoff
+kind: pluginParam
+param: 15
+title: Cutoff
+summary: Where the filter starts to cut.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/resonance
+kind: pluginParam
+param: 16
+title: Resonance
+summary: How sharply the filter rings at the cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/filterEnv
+kind: pluginParam
+param: 17
+title: Filter env
+summary: How far the filter envelope moves the cutoff, up to 6 octaves up or down.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/filterDecay
+kind: pluginParam
+param: 18
+title: Filter decay
+summary: How long the filter envelope takes to fall back.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/glide
+kind: pluginParam
+param: 19
+title: Glide
+summary: How long the pitch slides from the last note to the new one.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+At the lowest setting it is off. The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/voices
+kind: pluginParam
+param: 20
+title: Voices
+summary: How many notes can play at once; 1 plays one note at a time.
+keywords: [voices, polyphony, mono]
+tags: [plugins, instruments]
+status: draft
+---
+With 1, overlapping notes slide without restarting the envelope. The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/volume
+kind: pluginParam
+param: 21
+title: Volume
+summary: The synth's output level.
+keywords: [volume, level, output]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.synth]/params/osc{n}Pan
+kind: pluginParam
+param: 24
+title: Osc {n} pan
+summary: Where oscillator {n} sits between left and right.
+keywords: [oscillator, pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.synth]/params/osc{n}Invert
+kind: pluginParam
+param: 27
+title: Osc {n} invert
+summary: Turns oscillator {n} upside down.
+keywords: [oscillator, invert, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.synth]/params/osc{n}StereoPhase
+kind: pluginParam
+param: 30
+title: Osc {n} stereo phase
+summary: Starts oscillator {n} on the right side later in its cycle than on the left.
+keywords: [stereo, phase, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.synth]/params/osc{n}StereoDetune
+kind: pluginParam
+param: 33
+title: Osc {n} stereo detune
+summary: Detunes oscillator {n} between left and right.
+keywords: [stereo, detune, width]
+tags: [plugins, instruments]
+status: draft
+---
+The Classic model spreads it half each way; the Reference model puts it all on the right.
+
+--- topic
+id: plugin[gl.synth]/params/phaseRandomness
+kind: pluginParam
+param: 36
+title: Phase randomness
+summary: Starts each note's oscillators at random points in their cycle.
+keywords: [phase, random, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+It also makes the sound stereo. The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/osc3Mode
+kind: pluginParam
+param: 37
+title: Osc 3 mode
+summary: Lets oscillator 3 shape oscillators 1 and 2 instead of being heard.
+keywords: [oscillator, am, ring, fm, pm]
+tags: [plugins, instruments]
+status: draft
+---
+AM, ring, FM and PM each use oscillator 3 to modulate the others; Normal mixes it in. The Reference model only uses AM.
+
+--- topic
+id: plugin[gl.synth]/params/osc2ToOsc1
+kind: pluginParam
+param: 38
+title: Osc 2 to osc 1
+summary: Lets oscillator 2 shape oscillator 1 instead of being heard.
+keywords: [oscillator, ring, fm, pm, sync]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/filterType
+kind: pluginParam
+param: 39
+title: Filter type
+summary: The filter type: low-pass (12 or 24 dB), band-pass, high-pass or notch.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/velocityToCutoff
+kind: pluginParam
+param: 40
+title: Velocity to cutoff
+summary: How far velocity opens or closes the cutoff.
+keywords: [velocity, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/keyTracking
+kind: pluginParam
+param: 41
+title: Key tracking
+summary: How far the cutoff follows the notes you play, around middle C.
+keywords: [key tracking, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/lfoTarget
+kind: pluginParam
+param: 42
+title: LFO target
+summary: What the LFO moves: pitch, cutoff, volume or pan, or off.
+keywords: [lfo, target]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/lfoShape
+kind: pluginParam
+param: 43
+title: LFO shape
+summary: The LFO's wave: sine, triangle, square, saw or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+Each note starts the LFO from the beginning. The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/lfoRate
+kind: pluginParam
+param: 44
+title: LFO rate
+summary: How fast the LFO runs, in Hz.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/lfoAmount
+kind: pluginParam
+param: 45
+title: LFO amount
+summary: How strongly the LFO moves its target.
+keywords: [lfo, amount, depth]
+tags: [plugins, instruments]
+status: draft
+---
+On pitch the depth grows slowly at first, up to 12 semitones. The Reference model ignores it.
+
+--- topic
+id: plugin[gl.synth]/params/highQualityOscillators
+kind: pluginParam
+param: 46
+title: High quality oscillators
+summary: Plays cleaner, alias-free waves.
+keywords: [quality, aliasing]
+tags: [plugins, instruments]
+status: draft
+---
+Off gives a rawer, brighter sound.
+
+--- topic
+id: plugin[gl.synth]/params/oscillatorModel
+kind: pluginParam
+param: 47
+title: Oscillator model
+summary: Classic is the full synth; Reference is a bare oscillator core.
+keywords: [model, engine, reference]
+tags: [plugins, instruments]
+status: draft
+---
+Reference has no filter, envelope or LFO of its own: use the channel's envelopes. A custom wave always plays with Classic.

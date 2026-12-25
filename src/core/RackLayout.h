@@ -30,9 +30,11 @@
 
 namespace gl::racklayout {
 
-inline constexpr float kXLeft = 2, kXPan = 23, kXVol = 45, kXMix = 69, kNameX = 99;  // left section (row-relative)
+// GitHub #91: the pan and volume knobs are the app's smallest knob (22 px across; they were 18). The gaps
+// between the left controls closed up (2 / 2 / 3 / 4 px) so the name and the steps keep their place.
+inline constexpr float kXLeft = 2, kXPan = 22, kXVol = 46, kXMix = 71, kNameX = 99;  // left section (row-relative)
 inline constexpr float kPhonesW = 18;          // K-186: the headphones (mute / solo) button at kXLeft
-inline constexpr float kKnobW = 18;            // pan / volume knob cell (radius 9)
+inline constexpr float kKnobW = 22;            // pan / volume knob cell (radius 11, ui::kKnobMinRadius)
 inline constexpr float kMixW = 24;             // mixer track box
 inline constexpr float kNameMax = 150, kNameMin = 64, kNameSqueeze = 48, kNameFloor = 36;
 inline constexpr float kNameRead = 78;      // K-295: the most a name's own need holds the button open (longer names: tooltip)
@@ -51,7 +53,18 @@ struct Input {
   float nameNeed = 0;        // K-295: name button width the widest channel name needs (0: unknown)
   int group = 4;             // K-236: steps per group (one beat of the pattern's meter, stepGroup)
   float laneW = 0;           // K-255: the lane column (each row's grid chip) between the light and the steps (0: none)
+  // GitHub #93 item 5: the rack's size (sizeScale: the left section, the knobs and the steps grow with the
+  // rows; under 1 counts as 1) and the name column's width the user dragged (0: automatic).
+  float scale = 1.0f;
+  float nameUser = 0;
 };
+// GitHub #93 item 5: rack sizes 0..2 (rows 26 / 32 / 40 px at the plain 26 px row), per person ("ui.rack.size").
+inline constexpr int kSizes = 3;
+float sizeScale(int size);
+float rowHeight(int size, float baseRowH);  // a layout's own row (26 px, Smooth 30) at a rack size, whole pixels
+// The name column's width from a drag ("ui.rack.nameW"): whole pixels, kNameUserMin..kNameUserMax.
+inline constexpr float kNameUserMin = 64, kNameUserMax = 320;
+float clampNameW(float w);
 inline constexpr float kLaneW = 34;  // K-255: the lane column when shown
 
 // K-236: steps in one beat of a pattern's meter, the rack's step group (its gap and its colour
@@ -73,6 +86,10 @@ struct Layout {
   float laneX = 0;          // K-255: the lane column's left edge (laneW wide; 0 wide when not shown)
   float laneW = 0;
   float rowW = 0;           // whole row (left section + lamp + view)
+  // GitHub #93 item 5: the left section at the rack's size (row-relative; kXLeft.. at size 0).
+  float scale = 1.0f;
+  float xLeft = kXLeft, xPan = kXPan, xVol = kXVol, xMix = kXMix, nameX = kNameX;
+  float phonesW = kPhonesW, knobW = kKnobW, mixW = kMixW, selLampW = kSelLampW;
 
   // Left edge of step k inside the step content (scroll 0).
   float stepPos(int k) const;

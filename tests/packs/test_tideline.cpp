@@ -148,7 +148,7 @@ int main() {
                kw.find("kickstart") != std::string::npos,
            "search keywords: sidechain, pump, ducking, kickstart");
   }
-  expect(info->presets.size() >= 6 && info->presets.size() <= 12, "6-12 factory presets");
+  expect(info->presets.size() == 16, "16 factory presets (K-481 batch 15)");
   expect(info->sideInParam == bw::BwScIn && info->midiInput, "sidechain route param + MIDI input declared");
 
   // ---------------------------------------------------------------- curve model

@@ -13,6 +13,8 @@ MAX_BYTES=$((2 * 1024 * 1024))
 # Paths (relative to this tree) allowed to exceed MAX_BYTES. Keep it short.
 ALLOW_LARGE=(
   "tests/param_audit_baseline.tsv"
+  "assets/help/help.json"  # the built help and its texts for translators: 7,000 topics
+  "assets/i18n/help.pot"
 )
 # Placeholder user names that tests and docs may use in example paths.
 PLACEHOLDER_USERS='me|somebody|someone|Someone|Someone Else|u|user|username|name|<name>|you|example|runner|Shared|Public'

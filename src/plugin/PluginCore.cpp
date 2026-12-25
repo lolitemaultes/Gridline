@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
+#include "../app/GsfLive.h"
 #include "../app/App.h"
 #include "../app/HostedUi.h"
 #include "../core/I18n.h"
@@ -17,6 +19,11 @@
 #include "../host/Dylib.h"
 #include "../host/HostedPlugins.h"
 #include "../core/Platform.h"
+#include "../core/ClampSafe.h"
+#include "../engine/Sample.h"
+#ifdef GRIDLINE_SINGLE
+#include "SingleAssets.h"
+#endif
 
 namespace fs = std::filesystem;
 
@@ -50,6 +57,10 @@ Song effectSong(const App& a) {
 }  // namespace
 
 std::string findPluginAssets() {
+#ifdef GRIDLINE_SINGLE  // K-484: a single-plugin file carries its assets inside it (SingleAssets.h)
+  if (const char* env = std::getenv("GRIDLINE_ASSETS"); env && *env) return env;
+  return embeddedAssetsDir();
+#endif
   std::vector<fs::path> cands;
   if (const char* env = std::getenv("GRIDLINE_ASSETS")) cands.emplace_back(env);
   if (const std::string self = host::dl::pathOf(reinterpret_cast<const void*>(&findPluginAssets)); !self.empty()) {
@@ -73,6 +84,16 @@ std::string findPluginAssets() {
 }
 
 const std::vector<const gl::suite::Member*>& bundleMembers(const char* suiteId) {
+#ifdef GRIDLINE_SINGLE
+  // K-484: a single-plugin file holds its own plugin and nothing else (no member list).
+  (void)suiteId;
+  static const std::vector<const gl::suite::Member*> list = [] {
+    std::vector<const gl::suite::Member*> v;
+    if (const gl::suite::Member* m = gl::suite::findMember(singleType()); m && m->suite == singleSuite()) v.push_back(m);
+    return v;
+  }();
+  return list;
+#else
   static const std::vector<const gl::suite::Member*> list = [suiteId] {
     std::string text;
     if (const std::string self = host::dl::pathOf(reinterpret_cast<const void*>(&findPluginAssets)); !self.empty()) {
@@ -92,6 +113,7 @@ const std::vector<const gl::suite::Member*>& bundleMembers(const char* suiteId) 
     return gl::suite::listedMembers(suiteId ? suiteId : "", text);
   }();
   return list;
+#endif
 }
 
 namespace {
@@ -124,14 +146,23 @@ void Instance::init() {
   a.uiSoundsDisabled = true;
   a.assetsDir = findPluginAssets();
   a.applySettingsHooks();  // language from the assets folder
+#ifndef GRIDLINE_SINGLE  // (a single-plugin file carries no help texts)
+  static bool help = false;
+  if (!help && !a.assetsDir.empty()) {  // K-621: the F1 card, the Help window and the status line read it, on first use
+    help = true;
+    gsf::live::setHelpFile((fs::u8path(a.assetsDir) / "help" / "help.json").u8string());
+  }
+#endif
   // Installed plugins the application scanned (its plugin cache and
   // per-plugin options) load inside the Gridline plugin too.
   // (A Gridline Suite plugin is one built-in: no installed plugins.)
+#ifndef GRIDLINE_SINGLE  // K-484: a single-plugin file hosts no other plugins
   static bool hosting = false;
   if (!hosting && !info_) {
     hosting = true;
     host::initHosting(a.configDir());
   }
+#endif
   if (info_) {
     setupSingle();
   } else if (variant_ == Variant::Effect) {
@@ -146,7 +177,9 @@ void Instance::init() {
 
 Instance::~Instance() {
   makeCurrent();
+#ifndef GRIDLINE_SINGLE  // K-484: a single-plugin file hosts no other plugins
   closeAllHostedEditors(*app_);
+#endif
   app_.reset();
   auto& v = instances();
   v.erase(std::remove(v.begin(), v.end(), this), v.end());
@@ -172,7 +205,28 @@ bool Instance::activate(double sampleRate, int maxFrames) {
 
 void Instance::deactivate() { active_ = false; }
 
-void Instance::setOffline(bool on) { app_->engine.setOffline(on); }
+// K-689: a render plays what is there, from its first block: nothing may still be loading then.
+void Instance::setOffline(bool on) {
+  App& a = *app_;
+  a.engine.setOffline(on);
+  if (on == a.waitForSounds) return;
+  a.waitForSounds = on;
+  if (!on) return;
+  a.forceRebuild();
+  if (active_) idle();  // (else activate() builds)
+}
+
+// K-689 (main thread): the sounds still loading are in the program when this returns, or `seconds` have passed.
+void Instance::awaitSounds(double seconds) {
+  const double until = nowSeconds() + seconds;
+  do {
+    while (sampleCache().pending() > 0) {
+      if (nowSeconds() >= until) return;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    idle();  // (also for one that finished just before; a build may ask for more of them)
+  } while (sampleCache().pending() > 0);
+}
 
 void Instance::applyMidiRouting() {
   App& a = *app_;
@@ -197,7 +251,9 @@ void Instance::idle() {
   makeCurrent();
   App& a = *app_;
   a.tick(nowSeconds());
+#ifndef GRIDLINE_SINGLE
   pumpHostedPlugins(a);
+#endif
   if (info_) syncParams();  // J-131: host values <-> the project, before the program rebuild
   a.syncEngine();
   applyMidiRouting();
@@ -280,6 +336,10 @@ std::string Instance::macroText(int k, double normalized) const {
 
 std::string Instance::saveState() {
   makeCurrent();
+#ifdef GRIDLINE_SINGLE  // K-484: a single-plugin file has its plugin's state only (never the workstation's project)
+  return saveSingle();
+}
+#else
   if (info_) return saveSingle();
   App& a = *app_;
   captureHostedStates(a);  // hosted plugins' own states into the song
@@ -312,9 +372,14 @@ std::string Instance::saveState() {
   j.object["settings"] = std::move(set);
   return jsonStringify(j, 0);
 }
+#endif
 
 bool Instance::loadState(const std::string& data, std::string* err) {
   makeCurrent();
+#ifdef GRIDLINE_SINGLE
+  return loadSingle(data, err);
+}
+#else
   if (info_) return loadSingle(data, err);
   App& a = *app_;
   Json j;
@@ -368,6 +433,7 @@ bool Instance::loadState(const std::string& data, std::string* err) {
   idle();
   return true;
 }
+#endif
 
 // ---------------------------------------------------------------- audio thread
 
@@ -427,6 +493,9 @@ void Instance::process(const ProcessArgs& a) {
   }
   AudioEngine& eng = app_->engine;
   int pos = 0, e = 0;
+  auto endNotes = [&](const Event& ev) {
+    eng.endMidiNotes(ev.midi[2] > 15 ? -1 : ev.midi[2], ev.midi[1] > 127 ? -1 : ev.midi[1], ev.kind == Event::Choke);
+  };
   bool first = true;
   while (pos < a.frames) {
     // Events due now take effect before the frames after them.
@@ -434,6 +503,8 @@ void Instance::process(const ProcessArgs& a) {
       const Event& ev = a.events[e++];
       if (ev.kind == Event::Midi)
         eng.midiEvent(ev.midi[0], ev.midi[1], ev.midi[2]);
+      else if (ev.kind != Event::Macro)
+        endNotes(ev);
       else if (info_)
         setParamValue(ev.macro, ev.value);  // J-131: the plugin's own parameters
       else if (ev.macro >= 0 && ev.macro < kMacros) {
@@ -443,7 +514,7 @@ void Instance::process(const ProcessArgs& a) {
       }
     }
     int end = a.frames;
-    if (e < a.eventCount) end = std::clamp(a.events[e].offset, std::min(pos + 1, a.frames), a.frames);
+    if (e < a.eventCount) end = gl::clampSafe(a.events[e].offset, std::min(pos + 1, a.frames), a.frames);
     runSlice(a, pos, end - pos, first);
     first = false;
     pos = end;
@@ -452,6 +523,7 @@ void Instance::process(const ProcessArgs& a) {
   for (; e < a.eventCount; ++e) {
     const Event& ev = a.events[e];
     if (ev.kind == Event::Midi) eng.midiEvent(ev.midi[0], ev.midi[1], ev.midi[2]);
+    else if (ev.kind != Event::Macro) endNotes(ev);
   }
 }
 

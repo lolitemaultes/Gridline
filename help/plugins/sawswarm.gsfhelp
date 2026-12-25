@@ -1,0 +1,896 @@
+--- topic
+id: plugin[gl.sawswarm]
+kind: window
+title: Saw Swarm
+summary: A synth that stacks detuned saws, with hard sync and a sub oscillator.
+keywords: [saw, unison, supersaw, synth]
+tags: [plugins, instruments]
+status: draft
+---
+Each note stacks 1, 2, 4 or 8 saws with detune and stereo spread, and an octaver can add a copy an octave lower. It has a mono mode with glide.
+
+--- topic
+id: plugin[gl.sawswarm]/params/level
+kind: pluginParam
+param: 0
+title: Level
+summary: The output level, -24 to +24 dB.
+keywords: [level, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/pan
+kind: pluginParam
+param: 1
+title: Pan
+summary: Places the synth left or right.
+keywords: [pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/attack
+kind: pluginParam
+param: 2
+title: Attack
+summary: How long each note takes to fade in.
+keywords: [amp, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/decay
+kind: pluginParam
+param: 3
+title: Decay
+summary: How long each note takes to fall to its sustain level.
+keywords: [amp, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/sustain
+kind: pluginParam
+param: 4
+title: Sustain
+summary: The level a held note settles at.
+keywords: [amp, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/release
+kind: pluginParam
+param: 5
+title: Release
+summary: How long a note fades after the key is let go.
+keywords: [amp, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/transpose
+kind: pluginParam
+param: 6
+title: Transpose
+summary: Shifts the synth by up to 24 semitones.
+keywords: [transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/fine
+kind: pluginParam
+param: 7
+title: Fine
+summary: Fine-tunes the synth by up to 100 cents.
+keywords: [fine, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/mono
+kind: pluginParam
+param: 8
+title: Mono
+summary: Plays one note at a time; letting go glides back to a key still held.
+keywords: [mono, legato]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/glide
+kind: pluginParam
+param: 11
+title: Glide
+summary: How long a mono note glides from the last, up to 2 seconds.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts in mono.
+
+--- topic
+id: plugin[gl.sawswarm]/params/glideStaticTime
+kind: pluginParam
+param: 9
+title: Glide constant time
+summary: Makes every glide take the same time, however far it goes.
+keywords: [glide, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/glideHeldNotes
+kind: pluginParam
+param: 10
+title: Glide held notes
+summary: Glides only between overlapping notes.
+keywords: [glide, legato]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/octaver
+kind: pluginParam
+param: 12
+title: Octaver
+summary: Adds a quieter copy of each note an octave below.
+keywords: [octaver, octave]
+tags: [plugins, instruments]
+status: draft
+---
+The extra voice counts towards polyphony.
+
+--- topic
+id: plugin[gl.sawswarm]/params/unison
+kind: pluginParam
+param: 14
+title: Unison
+summary: How many saws each note stacks: 1, 2, 4 or 8.
+keywords: [unison, saws]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/unisonDetune
+kind: pluginParam
+param: 15
+title: Unison detune
+summary: How far the stacked saws are detuned, up to 60 cents.
+keywords: [unison, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/unisonSpread
+kind: pluginParam
+param: 16
+title: Unison spread
+summary: How far the stacked saws spread left and right.
+keywords: [unison, spread, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/unisonRestart
+kind: pluginParam
+param: 13
+title: Unison restart
+summary: Starts all the stacked saws at the same point each note.
+keywords: [unison, phase, restart]
+tags: [plugins, instruments]
+status: draft
+---
+Off, they start at random points.
+
+--- topic
+id: plugin[gl.sawswarm]/params/sync
+kind: pluginParam
+param: 25
+title: Sync
+summary: Hard-syncs the saw stack to the note's pitch.
+keywords: [sync, hard sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/syncFrequency
+kind: pluginParam
+param: 24
+title: Sync frequency
+summary: How high the synced saws play, up to 16 times the note.
+keywords: [sync, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts with sync on.
+
+--- topic
+id: plugin[gl.sawswarm]/params/subLevel
+kind: pluginParam
+param: 19
+title: Sub level
+summary: How loud the sub oscillator is.
+keywords: [sub, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/subOctave
+kind: pluginParam
+param: 18
+title: Sub octave
+summary: The sub's pitch, from two octaves down to two up in half octaves.
+keywords: [sub, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/subDetune
+kind: pluginParam
+param: 20
+title: Sub detune
+summary: Tunes the sub up by up to 50 cents.
+keywords: [sub, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/subPhase
+kind: pluginParam
+param: 17
+title: Sub phase
+summary: Offsets the sub from the main saw; with square on, its pulse width.
+keywords: [sub, phase, pulse width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/subRestart
+kind: pluginParam
+param: 21
+title: Sub restart
+summary: Restarts the sub at every note.
+keywords: [sub, restart]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/subInvert
+kind: pluginParam
+param: 22
+title: Sub invert
+summary: Turns the sub upside down.
+keywords: [sub, invert]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing with square on.
+
+--- topic
+id: plugin[gl.sawswarm]/params/subSquare
+kind: pluginParam
+param: 23
+title: Sub square
+summary: Turns the sub into a pulse wave.
+keywords: [sub, square, pulse]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/noise
+kind: pluginParam
+param: 26
+title: Noise
+summary: Adds white noise before the filter.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/cutoff
+kind: pluginParam
+param: 27
+title: Cutoff
+summary: Where the filter works, 16 Hz to 20 kHz.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/resonance
+kind: pluginParam
+param: 28
+title: Resonance
+summary: How much the filter rings at its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/keyTracking
+kind: pluginParam
+param: 29
+title: Key tracking
+summary: Makes the cutoff rise with higher notes.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/velocityTracking
+kind: pluginParam
+param: 30
+title: Velocity tracking
+summary: Lowers the cutoff for softer notes.
+keywords: [velocity, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/filterMode
+kind: pluginParam
+param: 31
+title: Filter mode
+summary: The filter: 24 dB low-pass, 12 dB low-pass, band-pass or high-pass.
+keywords: [filter, mode]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/filterAttack
+kind: pluginParam
+param: 32
+title: Filter attack
+summary: How long the filter envelope takes to rise.
+keywords: [filter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/filterDecay
+kind: pluginParam
+param: 33
+title: Filter decay
+summary: How long the filter envelope takes to fall to its sustain.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/filterSustain
+kind: pluginParam
+param: 34
+title: Filter sustain
+summary: The level the filter envelope holds while the key is down.
+keywords: [filter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/filterRelease
+kind: pluginParam
+param: 35
+title: Filter release
+summary: How long the filter envelope takes to fall after the key is let go.
+keywords: [filter, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/filterEnvAmount
+kind: pluginParam
+param: 36
+title: Filter envelope amount
+summary: How far the filter envelope moves its target.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/filterEnvTarget
+kind: pluginParam
+param: 37
+title: Filter envelope target
+summary: What the filter envelope moves: cutoff, sync frequency, sub phase or pitch.
+keywords: [envelope, target]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoShape
+kind: pluginParam
+param: 38
+title: LFO shape
+summary: The LFO's wave: triangle, saw, square or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoSpeed
+kind: pluginParam
+param: 39
+title: LFO speed
+summary: How fast the LFO runs, up to 10 Hz, or its length when synced.
+keywords: [lfo, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoTempoSync
+kind: pluginParam
+param: 40
+title: LFO tempo sync
+summary: Times the LFO to the tempo.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoAttack
+kind: pluginParam
+param: 41
+title: LFO attack
+summary: How long the LFO takes to fade in after a note starts.
+keywords: [lfo, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoRelease
+kind: pluginParam
+param: 42
+title: LFO release
+summary: How long the LFO takes to fade after the key is let go.
+keywords: [lfo, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoRetrigger
+kind: pluginParam
+param: 43
+title: LFO retrigger
+summary: Restarts the LFO for each note; off, one LFO runs for all notes.
+keywords: [lfo, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoInvert
+kind: pluginParam
+param: 44
+title: LFO invert
+summary: Turns the LFO upside down.
+keywords: [lfo, invert]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoAmount
+kind: pluginParam
+param: 45
+title: LFO amount
+summary: How far the LFO moves its target.
+keywords: [lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/lfoTarget
+kind: pluginParam
+param: 46
+title: LFO target
+summary: What the LFO moves: cutoff, sync, sub phase, pitch, noise, level or pan.
+keywords: [lfo, target]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/chorus
+kind: pluginParam
+param: 47
+title: Chorus
+summary: Turns the chorus on.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/phaser
+kind: pluginParam
+param: 51
+title: Phaser
+summary: Turns the phaser on.
+keywords: [phaser]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/delay
+kind: pluginParam
+param: 57
+title: Delay
+summary: Turns the stereo delay on.
+keywords: [delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/reverb
+kind: pluginParam
+param: 65
+title: Reverb
+summary: Turns the reverb on.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/chorusDepth
+kind: pluginParam
+param: 48
+title: Chorus depth
+summary: How far the chorus sways.
+keywords: [chorusdepth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/chorusRate
+kind: pluginParam
+param: 49
+title: Chorus rate
+summary: How fast the chorus sways.
+keywords: [chorusrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/chorusMix
+kind: pluginParam
+param: 50
+title: Chorus mix
+summary: How much chorus is heard.
+keywords: [chorusmix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/phaserCentre
+kind: pluginParam
+param: 52
+title: Phaser centre
+summary: Where the phaser sweeps around, 100 Hz to 6 kHz.
+keywords: [phasercentre]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/phaserRate
+kind: pluginParam
+param: 53
+title: Phaser rate
+summary: How fast the phaser sweeps.
+keywords: [phaserrate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/phaserDepth
+kind: pluginParam
+param: 54
+title: Phaser depth
+summary: How far the phaser sweeps.
+keywords: [phaserdepth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/phaserFeedback
+kind: pluginParam
+param: 55
+title: Phaser feedback
+summary: How strongly the phaser rings.
+keywords: [phaserfeedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/phaserMix
+kind: pluginParam
+param: 56
+title: Phaser mix
+summary: How much phaser is heard.
+keywords: [phasermix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/delayLeft
+kind: pluginParam
+param: 58
+title: Delay left
+summary: The left delay time, 1 to 8 sixteenth notes.
+keywords: [delayleft]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/delayRight
+kind: pluginParam
+param: 59
+title: Delay right
+summary: The right delay time, 1 to 8 sixteenth notes.
+keywords: [delayright]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/delayFeedback
+kind: pluginParam
+param: 60
+title: Delay feedback
+summary: How many times the delay repeats.
+keywords: [delayfeedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/delayDepth
+kind: pluginParam
+param: 61
+title: Delay depth
+summary: How much the delay time wavers.
+keywords: [delaydepth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/delayLowCut
+kind: pluginParam
+param: 62
+title: Delay low cut
+summary: Removes lows from the repeats.
+keywords: [delaylowcut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/delayHighCut
+kind: pluginParam
+param: 63
+title: Delay high cut
+summary: Removes highs from the repeats.
+keywords: [delayhighcut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/delayMix
+kind: pluginParam
+param: 64
+title: Delay mix
+summary: How loud the delay is.
+keywords: [delaymix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/reverbDecay
+kind: pluginParam
+param: 66
+title: Reverb decay
+summary: How long the reverb rings.
+keywords: [reverbdecay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/reverbHighCut
+kind: pluginParam
+param: 67
+title: Reverb high cut
+summary: Removes highs from the reverb.
+keywords: [reverbhighcut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/reverbDamp
+kind: pluginParam
+param: 68
+title: Reverb damping
+summary: How fast the reverb's highs die away.
+keywords: [reverbdamp]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/reverbMix
+kind: pluginParam
+param: 69
+title: Reverb mix
+summary: How loud the reverb is.
+keywords: [reverbmix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/arpeggiator
+kind: pluginParam
+param: 70
+title: Arpeggiator
+summary: Plays the held notes one after another.
+keywords: [arpeggiator]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/arpMode
+kind: pluginParam
+param: 71
+title: Arpeggiator mode
+summary: Up, down, up and down, or random.
+keywords: [arpeggiator, mode]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/arpRange
+kind: pluginParam
+param: 72
+title: Arpeggiator range
+summary: Repeats the arpeggio over 1 to 4 octaves.
+keywords: [arpeggiator, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/arpStep
+kind: pluginParam
+param: 74
+title: Arpeggiator step
+summary: How long each arpeggio step lasts, from a 32nd note to three quarters.
+keywords: [arpeggiator, step]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/polyphony
+kind: pluginParam
+param: 75
+title: Polyphony
+summary: How many notes can play at once, 4 to 24.
+keywords: [polyphony, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/bendRange
+kind: pluginParam
+param: 76
+title: Bend range
+summary: How far the pitch wheel bends, up to 12 semitones, or off.
+keywords: [pitch bend, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/modWheel
+kind: pluginParam
+param: 73
+title: Mod wheel
+summary: The lowest value the mod wheel source gives the matrix.
+keywords: [mod wheel, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/mod{n}Source
+kind: pluginParam
+param: 90
+title: Mod {n} source
+summary: What matrix slot {n} follows: velocity, aftertouch, the pitch wheel or a controller.
+keywords: [matrix, source]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.sawswarm]/params/mod{n}Target
+kind: pluginParam
+param: 84
+title: Mod {n} target
+summary: The setting matrix slot {n} moves.
+keywords: [matrix, target]
+tags: [plugins, instruments]
+status: draft
+---
+With velocity as the source, only the sub, sync, cutoff, tracking and resonance settings can be moved.
+
+--- topic
+id: plugin[gl.sawswarm]/params/mod{n}Amount
+kind: pluginParam
+param: 78
+title: Mod {n} amount
+summary: How far matrix slot {n} moves its target, up or down.
+keywords: [matrix, amount]
+tags: [plugins, instruments]
+status: draft
+---

@@ -19,10 +19,11 @@ namespace gl::gamepadui {
 
 // After SDL_Init: starts the controller subsystem and notes whether this is a Game mode session.
 // (init and handleEvent live in GamepadSdl.cpp, the program only: plugin builds have no SDL.)
-void init(App& a);
-// Every SDL event: controllers added and removed, buttons and the left stick. True when used.
+// `hidden`: a hidden run never opens Steam's keyboard for real (it prints the address instead).
+void init(App& a, bool hidden);
+// Every SDL event: controllers added and removed, buttons and the sticks. True when used.
 bool handleEvent(App& a, const SDL_Event& e);
-// From the SDL side: a button pressed or let go, the left stick (axis 0 = x, 1 = y, -32768..32767),
+// From the SDL side: a button pressed or let go, the sticks (axis 0 = left x, 1 = left y, 2 = right x, 3 = right y, -32768..32767),
 // how many controllers are connected, and the URL opener for Steam's on-screen keyboard.
 void pressButton(App& a, gamepad::Button b, bool down);
 void stickAxis(App& a, int axis, int value);
@@ -33,6 +34,8 @@ void initRules(App& a);
 // Per frame, with the dialogs: the command run by the last button, the pad, the one-time note.
 void draw(App& a);
 bool padOpen();
+// Something here runs on its own (K-556: the right stick held, the keyboard about to close): frames at the full rate.
+bool busy();
 // A Game mode session (Steam Deck Game mode, gamescope).
 bool gameMode();
 // The controller is listened to (input.gamepad, Game mode, a button pressed).
@@ -44,7 +47,7 @@ void bindingsTable(App& a, float height);
 bool dockPlugins(App& a);
 // Before Begin() of a plugin window that docks (dockPlugins): docks it with the main view as it appears.
 void nextPluginWindowDocked(App& a);
-// Dev input: gamepad button|down|up <sdl name> [l1] | gamepad stick up|down | gamepad chan (the selected
+// Dev input: gamepad button|down|up <sdl name> [l1] | gamepad stick up|down | gamepad right <x> <y> (the right stick held there) | gamepad chan (the selected
 // channel's plugin window) | gamepad settings general|keys | gamepad state (one line to stdout).
 void devCommand(App& a, const std::vector<std::string>& args, int frame);
 

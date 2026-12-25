@@ -1,6 +1,7 @@
 // Gridline — "utility" pack: the Notes editor (c080). A notebook of up to 100 pages that lives in
 // the project. Each page is note text (core/NoteText.h), edited in place by the rich page editor
 // (app/NoteEdit.h): headings, lists, checkboxes, highlights, links and references.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -8,6 +9,7 @@
 #include <map>
 #include <sstream>
 
+#include "../../app/A11yTree.h"  // K-475 A8g
 #include "../../app/NoteEdit.h"
 #include "../../app/NoteRefs.h"
 #include "../../core/TrackModes.h"
@@ -19,6 +21,7 @@
 #include "utility.h"
 #include "utility_widgets.h"
 #include "../dynamics/hb2_parts.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::utility {
 
@@ -62,10 +65,12 @@ constexpr float kBarY = kPageY + kPageH + 10, kBarH = 26;
 constexpr float kH = kBarY + kBarH + kPad;
 
 // A flat button on the editor grid (theme roles).
-bool barButton(const char* id, ImVec2 p0, ImVec2 p1, const char* label, bool on, ImFont* font, float size) {
+bool barButton(const char* id, ImVec2 p0, ImVec2 p1, const char* label, bool on, ImFont* font, float size, const char* spoken = nullptr) {
   const auto& P = theme::pal();
   ImGui::SetCursorScreenPos(p0);
   const bool click = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  a11ytree::node(a11y::Role::Button, spoken ? spoken : label);  // `spoken`: what an arrow does
+  a11ytree::states(on ? a11y::state::Pressed : 0);
   const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ui::IconFace(dl, p0, p1, hov, held, on);
@@ -117,6 +122,7 @@ int drawTodos(App& a, NotesUi& ui, std::vector<std::string>& pages, const std::v
   int jump = -1;
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##todos", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("To-dos"), i18n::plural(static_cast<int>(rows.size()), "%d task", "%d tasks"));
   const bool hovered = ImGui::IsItemHovered();
   if (hovered) ui.todoScroll -= ImGui::GetIO().MouseWheel * rowH * 3.0f;
   // content height
@@ -128,7 +134,7 @@ int drawTodos(App& a, NotesUi& ui, std::vector<std::string>& pages, const std::v
     total += rowH;
     ++shown;
   }
-  ui.todoScroll = std::clamp(ui.todoScroll, 0.0f, std::max(0.0f, total - (p1.y - p0.y)));
+  ui.todoScroll = gl::clampSafe(ui.todoScroll, 0.0f, std::max(0.0f, total - (p1.y - p0.y)));
   dl->PushClipRect(p0, p1, true);
   if (shown == 0) {
     const char* msg = rows.empty() ? i18n::tr("No tasks yet. Start a line with [ ] on any page.") : i18n::tr("Every task is done.");
@@ -228,7 +234,7 @@ void editorNotes(App& a, const PluginTarget& t, float width) {
   if (ui.jumpLine >= 0 && !ui.todos) {
     const int n = static_cast<int>(ui.ed.doc.lines.size());
     if (n > 0) {
-      const int l = std::clamp(ui.jumpLine, 0, n - 1);
+      const int l = gl::clampSafe(ui.jumpLine, 0, n - 1);
       ui.ed.caret = ui.ed.anchor = nt::Pos{l, static_cast<int>(ui.ed.doc.lines[static_cast<size_t>(l)].cells.size())};
       noteedit::focus(ui.ed);
     }
@@ -260,7 +266,7 @@ void editorNotes(App& a, const PluginTarget& t, float width) {
   if (ui.todos) {
     // header row in the toolbar's place: the view's name and count, Show done, Back to the page
     char head[96];
-    std::snprintf(head, sizeof head, "%s  \xC2\xB7  %d %s", i18n::tr("To-dos"), openTasks, openTasks == 1 ? i18n::tr("open task") : i18n::tr("open tasks"));
+    std::snprintf(head, sizeof head, "%s  \xC2\xB7  %s", i18n::tr("To-dos"), i18n::plural(openTasks, "%d open task", "%d open tasks").c_str());
     const float hfs = F.u(13.0f);
     const ImVec2 hts = a.fontBold->CalcTextSizeA(hfs, FLT_MAX, 0, head);
     dl->AddText(a.fontBold, hfs, ImVec2(F.p(kPad + 4, 0).x, std::round(F.p(0, kToolY + kToolH * 0.5f).y - hts.y * 0.5f)), P.text, head);
@@ -308,7 +314,7 @@ void editorNotes(App& a, const PluginTarget& t, float width) {
 
   // ---- page bar: previous, page number, next, the 100-page strip ----
   const float fs = F.u(12.0f);
-  if (barButton("##prev", F.p(kPad, kBarY), F.p(kPad + 26, kBarY + kBarH), "<", false, a.fontBold, fs)) setPage(page - 1);
+  const bool prevHit = barButton("##prev", F.p(kPad, kBarY), F.p(kPad + 26, kBarY + kBarH), "<", false, a.fontBold, fs, i18n::tr("Previous page")); gsf::live::item("previousPage"); if (prevHit) setPage(page - 1);
   if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Previous page"));
   {
     const ImVec2 q0 = F.p(kPad + 30, kBarY), q1 = F.p(kPad + 118, kBarY + kBarH);
@@ -318,13 +324,15 @@ void editorNotes(App& a, const PluginTarget& t, float width) {
     const ImVec2 ts = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, buf);
     dl->AddText(a.fontRegular, fs, ImVec2(std::round((q0.x + q1.x - ts.x) * 0.5f), std::round((q0.y + q1.y - ts.y) * 0.5f)), P.text, buf);
   }
-  if (barButton("##next", F.p(kPad + 122, kBarY), F.p(kPad + 148, kBarY + kBarH), ">", false, a.fontBold, fs)) setPage(page + 1);
+  const bool nextHit = barButton("##next", F.p(kPad + 122, kBarY), F.p(kPad + 148, kBarY + kBarH), ">", false, a.fontBold, fs, i18n::tr("Next page")); gsf::live::item("nextPage"); if (nextHit) setPage(page + 1);
   if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Next page"));
   {
     const ImVec2 q = F.p(kPad + 156, kBarY), q1 = F.p(kW - kPad - 104, kBarY + kBarH);
     dl->AddRectFilled(q, q1, P.field, F.u(3));
     ImGui::SetCursorScreenPos(q);
     ImGui::InvisibleButton("##strip", ImVec2(q1.x - q.x, q1.y - q.y));
+    gsf::live::item("pageStrip");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Pages"), std::to_string(page + 1) + " / " + std::to_string(kNotePages));
     const float cw = (q1.x - q.x - F.u(8)) / kNotePages;
     for (int k = 0; k < kNotePages; ++k) {
       const float x = q.x + F.u(4) + k * cw;

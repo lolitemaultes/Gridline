@@ -14,6 +14,7 @@
 #include "hb2_row.h"
 #include "k401fx_ui.h"
 #include "spacefx.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx {
 
@@ -134,7 +135,7 @@ void editorSwirlK401(App& a, const PluginTarget& t, float width) {
       char b[16];
       std::snprintf(b, sizeof b, span < 4 ? "%.2f s" : "%.1f s", span * i / 4.0);
       const float tw = ui::TextSizeExact(b).x;
-      cv.dl->AddText(ImVec2(std::clamp(x - tw * 0.5f, g0.x, g1.x - tw), g1.y + cv.d(4.0f)), C.textDim, b);
+      cv.dl->AddText(ImVec2(gl::clampSafe(x - tw * 0.5f, g0.x, g1.x - tw), g1.y + cv.d(4.0f)), C.textDim, b);
     }
     ImGui::PopFont();
     constexpr int kSteps = 320;

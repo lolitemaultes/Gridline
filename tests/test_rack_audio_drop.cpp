@@ -12,6 +12,7 @@
 #include "Hermetic.h"
 #include "core/BrowserIndex.h"
 #include "core/ExternalDrop.h"
+#include "core/HeldFeatures.h"
 #include "core/PluginInfo.h"
 #include "core/PluginParams.h"
 #include "core/Project.h"
@@ -83,7 +84,11 @@ void testDropTable() {
   for (const char* t : {"gl.synth", "gl.scribe", "gl.kick", "vst3:Some Synth"})
     expect(browse::dropAction(audio, DropTarget::Rack, t, false) == DropAction::NewSamplerChannel,
            std::string("a row of ") + t + ": kept, a new sampler channel below it");
-  expect(!xdrop::rowTakesSample("gl.scribe") && xdrop::sampleSlot("gl.scribe") == xdrop::SampleSlot::None, "the pitch editor is no sample slot");
+  // Scribe is public in 0.8.0: its row takes the whole file (rack_audio_drop_app drops onto it); held, it is no sample slot.
+  if (held::scribe())
+    expect(xdrop::rowTakesSample("gl.scribe") && xdrop::sampleSlot("gl.scribe") == xdrop::SampleSlot::Whole, "the pitch editor takes the whole file");
+  else
+    expect(!xdrop::rowTakesSample("gl.scribe") && xdrop::sampleSlot("gl.scribe") == xdrop::SampleSlot::None, "the pitch editor (held) is no sample slot");
 
   // Several files at once on a kept row: one new channel each, in order; the hint says the row stays.
   std::vector<xdrop::Item> items(3);
@@ -263,6 +268,64 @@ void testSoundsLikeClip() {
          "the trims are saved with the project");
 }
 
+// K-563: the clip's gain, pan and fades come along.
+void testLevels() {
+  const std::string wav = writeWav("levels");
+  ObjectId clip = kNoId, ch = kNoId;
+  Song s = songWithClip(wav, clip, ch);
+  Clip& c = *s.clip(clip);
+  cliptosampler::Window w;
+  auto made = [&] {
+    expect(cliptosampler::clipWindowOf(s, c, w), "levels: the clip's window");
+    Channel n;
+    n.plugin = cliptosampler::samplerFor(c, *s.channel(ch), w);
+    const Channel& from = *s.channel(ch);
+    cliptosampler::applyLevels(n, from.gain, from.pan, s, c, w);
+    return n;
+  };
+  const Channel plain = made();
+  expect(near(plain.gain, Channel{}.gain, 1e-6) && near(plain.pan, 0.0, 1e-6) && par(plain.plugin, pp::SmpFadeIn) == 0 && par(plain.plugin, pp::SmpFadeOut) == 0,
+         "levels: a plain clip changes nothing");
+  TempoMap map;
+  map.build(s);
+  const double secs = map.secondsAt(static_cast<double>(c.start + s.clipLength(c))) - map.secondsAt(static_cast<double>(c.start));
+  c.gain = 0.5f, c.pan = -0.25f, c.fadeIn = secs * 0.1, c.fadeOut = secs * 0.2;
+  const Channel n = made();
+  expect(near(n.gain, 0.5 * Channel{}.gain, 1e-6), "levels: the clip's gain on a new channel's volume");
+  expect(near(n.pan, -0.25, 1e-6), "levels: the clip's pan is the channel's pan");
+  expect(near(par(n.plugin, pp::SmpFadeIn), 0.1, 1e-4), "levels: the fade in, as a part of what plays");
+  expect(near(par(n.plugin, pp::SmpFadeOut), 0.2, 1e-4), "levels: the fade out, as a part of what plays");
+  s.channel(ch)->gain = 0.3f, s.channel(ch)->pan = 0.5f;  // the clip plays through its channel's volume and pan
+  const Channel through = made();
+  expect(near(through.gain, 0.5 * 0.3, 1e-6), "levels: times the volume of the channel it played through");
+  expect(near(through.pan, 0.25, 1e-6), "levels: and that channel's pan added");
+  s.channel(ch)->gain = Channel{}.gain, s.channel(ch)->pan = 0.0f;
+  c.gain = 40.0f, c.fadeIn = secs * 3;
+  const Channel top = made();
+  expect(top.gain > Channel{}.gain && top.gain <= 2.0f && near(par(top.plugin, pp::SmpFadeIn), 0.5, 1e-6), "levels: kept inside the channel's and the sampler's ranges");
+  c.gain = 1, c.pan = 0, c.fadeIn = c.fadeOut = 0;
+  s.channel(ch)->plugin.params[pp::SmpFadeIn] = 0.3f;
+  expect(near(par(made().plugin, pp::SmpFadeIn), 0.3, 1e-6), "levels: without its own fades the source sampler's stay");
+}
+
+// K-563: the new channel plays through the mixer track of the channel its clip came from.
+void testOutput() {
+  Song s = makeEmptySong();
+  MixerTrack bus;
+  bus.id = s.allocateId();
+  s.mixer.push_back(bus);
+  auto out = [&](ObjectId source) {
+    Channel n;
+    n.mixerTrack = s.masterId();
+    cliptosampler::applyOutput(n, s, source);
+    return n.mixerTrack;
+  };
+  expect(out(bus.id) == bus.id, "output: the source channel's mixer track");
+  expect(out(s.masterId()) == s.masterId(), "output: a source on the Master stays there");
+  expect(out(kNoId) == s.masterId(), "output: a source without a mixer track gives the Master");
+  expect(out(999999) == s.masterId(), "output: so does a track the song does not have");
+}
+
 }  // namespace
 
 int main() {
@@ -271,5 +334,7 @@ int main() {
   testWindowMath();
   testClipToSampler();
   testSoundsLikeClip();
+  testLevels();
+  testOutput();
   return finish();
 }

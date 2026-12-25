@@ -3,10 +3,20 @@
 #include <algorithm>
 #include <cmath>
 #include "Sample.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::tap {
 
-struct Slot {
+// K-321: a slot's ranges live in one pool per pass, handed out in growing chunks as slots need them
+// (most slots hold one or two ranges): a pass for thousands of clips doesn't clear or touch 2 KB a
+// slot, and the ranges in use sit close together. Chunks are whole cache lines (8 ranges are 3
+// lines), so two threads never write one line.
+struct RawRange {
+  double a, b;
+  bool cue;
+};
+
+struct alignas(64) Slot {  // K-321: slots of different threads never share a cache line
   std::atomic<uint64_t> key{0};  // (file + 1) << 32 | owner; 0 = free
   int file = -1;
   ObjectId owner = kNoId;
@@ -16,7 +26,8 @@ struct Slot {
   // over several; the block barriers order them. Read after the pass ended.
   int64_t plays = 0;
   double tick0 = 1e300, tick1 = -1e300;
-  Range ranges[Pass::kMaxRanges];
+  RawRange* ranges = nullptr;  // `cap` of PassData::rangePool (at most Pass::kMaxRanges)
+  int cap = 0;
   int count = 0;
   bool overflow = false;
   // K-321
@@ -30,9 +41,12 @@ struct Slot {
   int nRecent = 0;
 };
 
-struct SegEntry {
-  Segment g;
-  int slot = -1;
+// (Plain: the log is left unwritten until an entry is claimed, which writes it whole. One cache line
+// each: entries of different threads sit side by side and are extended every block.)
+struct alignas(64) SegEntry {
+  double outA, outB, srcA, srcB;
+  int slot;
+  Segment get() const { return Segment{outA, outB, srcA, srcB}; }
 };
 
 struct PassData {
@@ -43,8 +57,26 @@ struct PassData {
   std::vector<std::unique_ptr<std::atomic<uint64_t>[]>> bits;
   std::vector<size_t> words;
   std::unique_ptr<Slot[]> slots;
+  std::unique_ptr<RawRange[]> rangePool;  // K-321: the slots' ranges (unwritten until claimed)
+  RawRange* rangeBase = nullptr;          // its first range on a cache line
+  size_t rangeCap = 0;
+  std::atomic<size_t> rangeN{0};
+  int maxPairs = Pass::kMaxPairs;  // K-321 c: Options::maxPairs (a power of two)
+  uint64_t pairMask = static_cast<uint64_t>(Pass::kMaxPairs) - 1;
   std::atomic<bool> full{false};
-  std::atomic<uint64_t> marks{0};       // K-319: reads marked (the receipt render's tail follows it)
+  // K-319: reads marked (the receipt render's tail follows it). K-321: one counter per cache line,
+  // picked by thread, so the threads that render for one pass don't contend for one line.
+  static constexpr int kMarkShards = 16;
+  struct alignas(64) MarkShard {
+    std::atomic<uint64_t> n{0};
+  };
+  MarkShard markShards[kMarkShards];
+  uint64_t marks() const {  // (each shard only grows, so the sum never goes back)
+    uint64_t n = 0;
+    for (const MarkShard& m : markShards) n += m.n.load(std::memory_order_relaxed);
+    return n;
+  }
+  uint64_t serial = 0;  // K-321: SlotCache::pass (unique per pass)
   std::atomic<bool> readsOnly{false};  // K-319
   // K-321: the segment log (Pass::Options::segments): entries claimed with fetch_add; an entry
   // belongs to its slot's thread, which extends it in place.
@@ -63,6 +95,14 @@ thread_local double t_tick = 0;
 thread_local int64_t t_outFrame = 0;  // K-321: the engine frame the block starts at (OwnerScope)
 thread_local double t_rate = 0;       // K-321: the engine's rate (0: no output clock)
 thread_local int t_sub = 0;           // K-321: blockOffset
+std::atomic<uint64_t> g_serial{0};    // K-321: PassData::serial
+std::atomic<int> g_shards{0};
+
+// K-321: this thread's mark counter (PassData::markShards).
+int markShard() {
+  thread_local const int k = g_shards.fetch_add(1, std::memory_order_relaxed) % PassData::kMarkShards;
+  return k;
+}
 
 uint64_t hashOf(const std::string& s) {
   uint64_t h = 1469598103934665603ull;
@@ -85,8 +125,8 @@ Slot* claim(PassData& d, int file, ObjectId owner) {
   const uint64_t key = (static_cast<uint64_t>(file) + 1) << 32 | owner;
   uint64_t h = key * 0x9E3779B97F4A7C15ull;
   h ^= h >> 29;
-  for (int n = 0; n < Pass::kMaxPairs; ++n) {
-    Slot& s = d.slots[static_cast<size_t>((h + static_cast<uint64_t>(n)) % Pass::kMaxPairs)];
+  for (int n = 0; n < d.maxPairs; ++n) {
+    Slot& s = d.slots[static_cast<size_t>((h + static_cast<uint64_t>(n)) & d.pairMask)];
     uint64_t k = s.key.load(std::memory_order_acquire);
     if (k == key) return &s;
     if (k == 0) {
@@ -102,7 +142,20 @@ Slot* claim(PassData& d, int file, ObjectId owner) {
   return nullptr;
 }
 
-void addRange(Slot& s, double a, double b, bool cue) {
+// K-321: gives `s` room for more ranges (a chunk twice the size, up to Pass::kMaxRanges). False when
+// it holds Pass::kMaxRanges already (or the pool ran out, which its size rules out).
+bool growRanges(PassData& d, Slot& s) {
+  if (s.cap >= Pass::kMaxRanges) return false;
+  const int cap = s.cap > 0 ? std::min(s.cap * 2, Pass::kMaxRanges) : 8;  // (multiples of 8: whole lines)
+  const size_t at = d.rangeN.fetch_add(static_cast<size_t>(cap), std::memory_order_relaxed);
+  if (at + static_cast<size_t>(cap) > d.rangeCap) return false;
+  RawRange* to = d.rangeBase + at;
+  for (int k = 0; k < s.count; ++k) to[k] = s.ranges[k];
+  s.ranges = to, s.cap = cap;
+  return true;
+}
+
+void addRange(PassData& d, Slot& s, double a, double b, bool cue) {
   // Seconds: ranges this close become one (K-321: a cue block that touches another read is no
   // longer only a cue block).
   constexpr double kJoin = 0.002;
@@ -126,7 +179,11 @@ void addRange(Slot& s, double a, double b, bool cue) {
     }
     return;
   }
-  if (s.count == Pass::kMaxRanges) {  // full: merge the two neighbours closest together
+  if (s.count == s.cap && !growRanges(d, s)) {  // full: merge the two neighbours closest together
+    if (s.count < 2) {  // (no room at all: only if the pool ran out)
+      s.overflow = true;
+      return;
+    }
     int best = 0;
     double gap = 1e300;
     for (int k = 0; k + 1 < s.count; ++k)
@@ -136,11 +193,11 @@ void addRange(Slot& s, double a, double b, bool cue) {
     for (int k = best + 1; k + 1 < s.count; ++k) s.ranges[k] = s.ranges[k + 1];
     --s.count;
     s.overflow = true;
-    addRange(s, a, b, cue);  // (room for it now)
+    addRange(d, s, a, b, cue);  // (room for it now)
     return;
   }
   for (int k = s.count; k > i; --k) s.ranges[k] = s.ranges[k - 1];
-  s.ranges[i] = Range{a, b, cue};
+  s.ranges[i] = RawRange{a, b, cue};
   ++s.count;
 }
 
@@ -159,8 +216,8 @@ bool continues(const Segment& p, const Segment& q) {
 void logSegment(PassData& d, Slot& s, const Segment& q) {
   if (!d.segOn || !(q.outB > q.outA)) return;
   for (int k = 0; k < s.nRecent; ++k) {
-    Segment& p = d.segs[static_cast<size_t>(s.recent[k])].g;
-    if (continues(p, q)) {
+    SegEntry& p = d.segs[static_cast<size_t>(s.recent[k])];
+    if (continues(p.get(), q)) {
       p.outB = q.outB, p.srcB = q.srcB;
       const int idx = s.recent[k];
       for (int m = k; m > 0; --m) s.recent[m] = s.recent[m - 1];
@@ -173,8 +230,7 @@ void logSegment(PassData& d, Slot& s, const Segment& q) {
     d.segFull.store(true, std::memory_order_relaxed);
     return;
   }
-  d.segs[idx].g = q;
-  d.segs[idx].slot = static_cast<int>(&s - d.slots.get());
+  d.segs[idx] = SegEntry{q.outA, q.outB, q.srcA, q.srcB, static_cast<int>(&s - d.slots.get())};
   if (s.nRecent < Slot::kRecent) ++s.nRecent;
   for (int m = s.nRecent - 1; m > 0; --m) s.recent[m] = s.recent[m - 1];
   s.recent[0] = static_cast<int>(idx);
@@ -186,11 +242,11 @@ void markRange(Slot* slot, double a, double b, bool cue) {
   const WatchFile& w = d->files[static_cast<size_t>(slot->file)];
   const double len = w.seconds > 0 ? w.seconds : 1e9;
   if (!(a == a) || !(b == b)) return;  // NaN
-  a = std::clamp(a, 0.0, len), b = std::clamp(b, 0.0, len);
+  a = gl::clampSafe(a, 0.0, len), b = gl::clampSafe(b, 0.0, len);
   if (b < a) std::swap(a, b);
   if (b - a <= 0) return;
-  d->marks.fetch_add(1, std::memory_order_relaxed);
-  addRange(*slot, a, b, cue);
+  d->markShards[markShard()].n.fetch_add(1, std::memory_order_relaxed);
+  addRange(*d, *slot, a, b, cue);
   slot->tick0 = std::min(slot->tick0, t_tick);
   slot->tick1 = std::max(slot->tick1, t_tick);
   const size_t nw = d->words[static_cast<size_t>(slot->file)];
@@ -219,6 +275,16 @@ Slot* slotFor(const Sample* s) {
   const int f = fileOf(*d, s->path);
   if (f < 0) return nullptr;
   return claim(*d, f, t_owner);
+}
+
+Slot* slotFor(const Sample* s, SlotCache& cache) {
+  PassData* d = t_pass;
+  if (!d || !s) return nullptr;
+  if (cache.pass == d->serial && cache.owner == t_owner && cache.sample == s) return cache.slot;
+  Slot* slot = slotFor(s);
+  if (slot || !d->full.load(std::memory_order_relaxed))  // (a full pass may find room later: ask again)
+    cache = SlotCache{d->serial, t_owner, s, slot};
+  return slot;
 }
 
 void play(Slot* slot) {
@@ -267,7 +333,7 @@ void pitch(const Sample* s, double semis, double timeRatio) {
 
 uint64_t marks() {
   const PassData* d = t_pass;
-  return d ? d->marks.load(std::memory_order_relaxed) : 0;
+  return d ? d->marks() : 0;
 }
 
 bool readsOnly() {
@@ -357,7 +423,7 @@ Pass::Pass(std::vector<WatchFile> files, const Options& o) : d_(std::make_unique
   if (o.segments && o.segmentCapacity > 0) {
     d.segOn = true;
     d.segCap = o.segmentCapacity;
-    d.segs = std::make_unique<SegEntry[]>(d.segCap);
+    d.segs.reset(new SegEntry[d.segCap]);  // (default-initialised: not written)
   }
   d.files = std::move(files);
   size_t cap = 4;
@@ -381,12 +447,23 @@ Pass::Pass(std::vector<WatchFile> files, const Options& o) : d_(std::make_unique
     d.bits[f] = std::make_unique<std::atomic<uint64_t>[]>(d.words[f]);
     for (size_t w = 0; w < d.words[f]; ++w) d.bits[f][w].store(0, std::memory_order_relaxed);
   }
-  d.slots = std::make_unique<Slot[]>(kMaxPairs);
+  d.maxPairs = 1;  // rounded up to a power of two: the probe masks instead of dividing
+  while (d.maxPairs < o.maxPairs && d.maxPairs < (1 << 30)) d.maxPairs <<= 1;
+  d.pairMask = static_cast<uint64_t>(d.maxPairs) - 1;
+  d.slots = std::make_unique<Slot[]>(static_cast<size_t>(d.maxPairs));
+  // A slot's chunks (8, 16, 32, 64, 96) add up to 216 ranges at most: the pool never runs out.
+  // (Default-initialised: memory nobody claims is never written.)
+  static_assert(sizeof(RawRange) == 24 && Pass::kMaxRanges % 8 == 0, "chunks of 8 ranges are whole cache lines");
+  d.rangeCap = static_cast<size_t>(d.maxPairs) * 216;
+  d.rangePool.reset(new RawRange[d.rangeCap + 8]);
+  d.rangeBase = d.rangePool.get();
+  while (reinterpret_cast<uintptr_t>(d.rangeBase) % 64 != 0 && d.rangeBase < d.rangePool.get() + 8) ++d.rangeBase;
+  d.serial = g_serial.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
 Pass::~Pass() = default;
 
-uint64_t Pass::marks() const { return d_->marks.load(std::memory_order_relaxed); }
+uint64_t Pass::marks() const { return d_->marks(); }
 
 Bind::Bind(const Pass* pass) : on_(pass != nullptr) {
   if (!on_) {
@@ -436,12 +513,12 @@ std::vector<Use> Pass::uses() const {
   // K-321: each slot's segments in the order they were logged (one thread per slot: output order).
   std::vector<std::vector<Segment>> segsOf;
   if (d_->segOn) {
-    segsOf.resize(kMaxPairs);
+    segsOf.resize(static_cast<size_t>(d_->maxPairs));
     const size_t n = std::min(d_->segN.load(std::memory_order_relaxed), d_->segCap);
     for (size_t i = 0; i < n; ++i)
-      if (d_->segs[i].slot >= 0) segsOf[static_cast<size_t>(d_->segs[i].slot)].push_back(d_->segs[i].g);
+      if (d_->segs[i].slot >= 0) segsOf[static_cast<size_t>(d_->segs[i].slot)].push_back(d_->segs[i].get());
   }
-  for (int k = 0; k < kMaxPairs; ++k) {
+  for (int k = 0; k < d_->maxPairs; ++k) {
     const Slot& s = d_->slots[static_cast<size_t>(k)];
     if (s.key.load(std::memory_order_acquire) == 0) continue;
     if (s.count == 0 && s.plays == 0) continue;
@@ -450,7 +527,8 @@ std::vector<Use> Pass::uses() const {
     u.owner = s.owner;
     u.plays = s.plays;
     u.tick0 = s.tick0, u.tick1 = s.tick1;
-    u.ranges.assign(s.ranges, s.ranges + s.count);
+    u.ranges.clear();
+    for (int r = 0; r < s.count; ++r) u.ranges.push_back(Range{s.ranges[r].a, s.ranges[r].b, s.ranges[r].cue});
     u.overflow = s.overflow;
     if (s.overflow) {  // K-321: merged neighbours: only what the exact bitmap says was read
       const std::vector<Range> exact = fileRanges(s.file);

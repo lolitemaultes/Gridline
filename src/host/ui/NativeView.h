@@ -41,7 +41,7 @@ void destroyDockedContainer(const Window& w, void* container);
 // In-process offscreen compositing for --screenshot: renders visible docked child views into a
 // top-down RGB framebuffer using pure AppKit view caching (zero screen-recording APIs). No-op elsewhere.
 void compositeDockedViews(const Window& w, unsigned char* topDownRgb, int fbW, int fbH, int winW, int winH);
-// The window system can cut holes in a docked interface (macOS, Windows); elsewhere an interface
+// The window system can cut holes in a docked interface (macOS, Windows, X11 with its shape extension); else an interface
 // with anything of Gridline's in front of it hides while that is there (layout::dockedShow).
 bool dockedHolesCut();
 // A mouse button went down on the docked interface since the last call (macOS: its plugin window
@@ -89,6 +89,12 @@ bool xServerAnswers();
 // plugin has not reset the handler to nullptr / _XDefaultError without overwriting custom non-fatal
 // handlers. No-op on macOS and Windows.
 void installX11SafetyHandlers();
+// K-516: Windows: a plugin may switch the interface thread to another DPI awareness while it opens or
+// closes its window and leave it so; pointer positions read then (the global pointer, a warp) come back
+// scaled on a scaled display, the pointer and what it points at no longer match. The first call keeps
+// the thread's awareness; later calls put it back when it changed and return true then. Call from
+// the interface thread. False elsewhere.
+bool keepThreadDpiAwareness();
 // K-153: when Gridline's own windows are Wayland windows (SDL's Wayland driver), a plugin's X11
 // interface cannot embed in them; it opens in a window of its own on XWayland instead: a top-level
 // X11 window, on an X connection of Gridline's (X11 systems; nullptr elsewhere or with no X server).
@@ -154,6 +160,9 @@ enum class KeyFocus {
   PluginText,  // a text field of the interface: every key stays with it
 };
 KeyFocus keyFocus(void* container);
+// K-552, macOS: the key window's keyboard is not Gridline's: a plugin's interface in it has it, or the window is not
+// one of Gridline's (a pop-up a plugin opened, a system panel). False elsewhere.
+bool keyboardElsewhere();
 // The window lost / regained the keyboard: the interface's view that had it
 // gets it back (SDL hands key windows' first responder to its own text input
 // view, which would take the keyboard away from the plugin).

@@ -1,0 +1,20 @@
+--- topic
+id: settings/studio/zoneKeys
+kind: setting
+title: Zone keys
+summary: In Studio, hold Tab and press a digit to jump to a window.
+keywords: [zones, keys, windows]
+tags: [settings]
+status: draft
+---
+Off when the shortcut set uses Tab on its own.
+
+--- topic
+id: settings/studio/zones
+kind: setting
+title: Zones
+summary: What each zone key opens, such as the playlist, piano roll or mixer.
+keywords: [zones, windows]
+tags: [settings]
+status: draft
+---

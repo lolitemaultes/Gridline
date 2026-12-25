@@ -65,9 +65,9 @@ RELEASE_FILES = [
     "macos-universal.dmg",
     "windows-x64-setup.exe", "windows-arm64-setup.exe",
     "windows-x64.zip", "windows-arm64.zip",
-    "Suite-macos-all.zip", "Suite-windows-all.zip", "Suite-linux-all.zip", "Suite-windows-setup.exe",
-    "Suite-Mini-macos-all.zip", "Suite-Mini-windows-all.zip", "Suite-Mini-linux-all.zip", "Suite-Mini-windows-setup.exe",
-]
+    "Suite-macos-universal.pkg", "Suite-windows-setup.exe",
+    "Suite-Mini-macos-universal.pkg", "Suite-Mini-windows-setup.exe",
+]  # + the suites' all-plugins zips the channels use (suite_zip_keys, after SUITES)
 
 # The plugin suites on their own: templates written once per suite (see the module text).
 SUITE_TEMPLATES = [
@@ -81,6 +81,17 @@ SUITE_TEMPLATES = [
     ("suite/aur-PKGBUILD.in", "aur/{pkg}-bin/PKGBUILD"),
     ("suite/aur-SRCINFO.in", "aur/{pkg}-bin/.SRCINFO"),
 ]
+
+
+def _suite_release_files():
+    out = []
+    for sid in ("gridline", "mini"):
+        for family, labels in ZIP_LABELS.items():
+            for label in labels:
+                for k in suite_zip_keys(sid, family, label):
+                    if k not in out:
+                        out.append(k)
+    return out
 
 
 def suite_product_code(suite_id):
@@ -97,6 +108,59 @@ SUITES = [
      "SUITE_KEY": "Suite-Mini", "SUITE_WINGET": "GridlineSuiteMini", "SUITE_DESC": "Gridline's compact effects as VST3, CLAP and Audio Unit plugins",
      "SUITE_LONG": "Gridline Suite Mini is 35 compact effects from the Gridline music workstation as plugins for other music programs, without the app."},
 ]
+
+
+# K-484: the all-plugins zips come from tools/release/package-plugins.py, which decides how each
+# suite's zips are split (ZIPS: one zip per format and processor, or one per family). The channels
+# that take zips (Scoop: Windows per processor; AUR: Linux per processor) follow it.
+ZIP_LABELS = {"windows": ("x64", "arm64"), "linux": ("x86_64", "aarch64")}
+SCOOP_ARCH = {"x64": "64bit", "arm64": "arm64"}
+
+
+def _package_plugins():
+    import importlib.util
+    path = os.path.join(ROOT, "tools", "release", "package-plugins.py")
+    spec = importlib.util.spec_from_file_location("package_plugins", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def suite_zip_keys(suite_id, family, label):
+    """The checksum keys of the zips that hold every plugin of a suite, in VST3 and CLAP, for one
+    processor of `family` (one zip per format, or the family's single zip)."""
+    pp = _package_plugins()
+    if pp.ZIPS[suite_id] == "family":
+        names = [pp.all_name(suite_id, "0", family)]
+    else:
+        names = [pp.format_name(suite_id, "0", family, label, f) for f in ("vst3", "clap")]
+    return [release_key("0", n) for n in names]
+
+
+def _url(key):
+    return "https://github.com/lolitemaultes/Gridline/releases/download/v@VERSION@/" + release_name("@VERSION@", key)
+
+
+def suite_channel_values(suite):
+    """The parts of the Scoop and AUR manifests that list the zips (see suite_zip_keys)."""
+    sid, sname = suite["SUITE_ID"], suite["SUITE_NAME"]
+    arch, auto = {}, {}
+    for label in ZIP_LABELS["windows"]:
+        keys = suite_zip_keys(sid, "windows", label)
+        arch[SCOOP_ARCH[label]] = {"url": [_url(k) for k in keys], "hash": ["@SHA256:%s@" % k for k in keys],
+                                   "extract_dir": [sname] * len(keys)}
+        auto[SCOOP_ARCH[label]] = {"url": [_url(k).replace("@VERSION@", "$version") for k in keys]}
+    pkgb, srci = [], []
+    for label in ZIP_LABELS["linux"]:
+        keys = suite_zip_keys(sid, "linux", label)
+        urls = [_url(k).replace("v@VERSION@/", "v${_ver}/").replace("@VERSION@", "${_ver}") for k in keys]
+        pkgb.append("source_%s=(%s)" % (label, " ".join('"%s"' % u for u in urls)))
+        pkgb.append("sha256sums_%s=(%s)" % (label, " ".join("'@SHA256:%s@'" % k for k in keys)))
+        srci += ["\tsource_%s = %s" % (label, _url(k)) for k in keys]
+        srci += ["\tsha256sums_%s = @SHA256:%s@" % (label, k) for k in keys]
+    ind = lambda d: json.dumps(d, indent=4).replace("\n", "\n    ")
+    return {"SCOOP_ARCH": ind(arch), "SCOOP_AUTO_ARCH": ind(auto).replace("\n", "\n    "),
+            "AUR_SOURCES": "\n".join(pkgb), "AUR_SRCINFO_SOURCES": "\n".join(srci)}
 
 
 def release_name(version, key):
@@ -137,6 +201,9 @@ COPIES = [
     ("snap/snapcraft.yaml", "snap/snapcraft.yaml"),
 ]
 PLACEHOLDER = re.compile(r"@[A-Z0-9_]+(?::[A-Za-z0-9._-]+)?@")
+
+
+RELEASE_FILES += _suite_release_files()
 
 
 def project_version(cmakelists):
@@ -282,7 +349,7 @@ def render(out, forms, sums, sizes, date, commit, maintainer, timestamp):
             f.write(text)
         written.append(path)
     for suite in SUITES:
-        sv = dict(suite, SUITE_PRODUCT_CODE=suite_product_code(suite["SUITE_ID"]))
+        sv = dict(suite, SUITE_PRODUCT_CODE=suite_product_code(suite["SUITE_ID"]), **suite_channel_values(suite))
         for src, dst in SUITE_TEMPLATES:
             text = open(os.path.join(HERE, src), encoding="utf-8").read()
             for k, val in sv.items():

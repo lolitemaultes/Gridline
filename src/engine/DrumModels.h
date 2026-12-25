@@ -112,7 +112,10 @@ inline SnareParts snareStep(SnareState& v, const SnareParams& k, double dt, doub
   r.ab = snareBodyEnv(k.body, v.t);
   r.an = snareWireEnv(k.ndec, v.t);
   double bodyS = (std::sin(dsp::kTwoPi * v.phase) * (1 - k.tone * 0.5) + std::sin(dsp::kTwoPi * v.phase2) * k.tone * 0.6) * r.ab;
-  if (k.harm > 0) bodyS = bodyS * (1 - k.harm) + k.harm * (std::fabs(bodyS) * 2 - r.ab * 0.6);
+  // K-481: the rectified body's mean is subtracted (2|s| of a sine of amplitude A averages 4A/pi; the second
+  // mode adds a little, taken at its own 4/pi share), so the harmonics add no DC.
+  if (k.harm > 0)
+    bodyS = bodyS * (1 - k.harm) + k.harm * (std::fabs(bodyS) * 2 - r.ab * (4.0 / dsp::kPi) * std::hypot(1 - k.tone * 0.5, k.tone * 0.6));
   if (k.harm < 0) bodyS = bodyS * (1 + k.harm) - k.harm * std::tanh(bodyS * 4);
   double band = 0, high = 0;
   v.hp.process(nz, &band, &high);

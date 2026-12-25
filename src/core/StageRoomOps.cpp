@@ -16,6 +16,7 @@
 #include "Presets.h"
 #include "Project.h"
 #include "StageRooms.h"
+#include "ClampSafe.h"
 
 namespace gl::roomops {
 
@@ -76,7 +77,7 @@ std::string roomName(const Song& s, int i) {
   const StageSettings& st = roomAt(s, i);
   if (!st.name.empty()) return st.name;
   char b[32];
-  std::snprintf(b, sizeof b, i18n::tr("Room %d"), std::clamp(i, 0, roomCount(s) - 1) + 1);
+  std::snprintf(b, sizeof b, i18n::tr("Room %d"), gl::clampSafe(i, 0, roomCount(s) - 1) + 1);
   return b;
 }
 
@@ -354,7 +355,7 @@ bool templateFromJsonText(const std::string& text, RoomTemplate& out, std::strin
   };
   auto clampNum = [&j](const char* k, double d, double lo, double hi) {
     const double v = j.num(k, d);
-    return std::isfinite(v) ? std::clamp(v, lo, hi) : d;
+    return std::isfinite(v) ? gl::clampSafe(v, lo, hi) : d;
   };
   RoomTemplate t;
   t.name = j.text("name");
@@ -471,7 +472,7 @@ void copySettings(StageSettings& st, const RoomTemplate& t) {
 }  // namespace
 
 int addRoom(Document& d, int copyFrom, const RoomTemplate* tmpl, const std::string& name, Rgb color) {
-  const int src = std::clamp(copyFrom, 0, roomCount(d.song()) - 1);
+  const int src = gl::clampSafe(copyFrom, 0, roomCount(d.song()) - 1);
   const RoomTemplate t = tmpl ? *tmpl : templateOf(d.song(), src, "");
   d.endGesture();
   d.beginGroup("new room");

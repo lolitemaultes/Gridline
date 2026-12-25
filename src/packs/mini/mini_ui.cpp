@@ -6,8 +6,8 @@
 //   one knob row on a six-column lattice (68.7 px; Vault's seven knobs use seven columns), 34 px knobs;
 //   one option row under it: a choice gets one segment per lattice column (or a two-column drop-down when its
 //   values do not fit), a switch one column (two when its label needs them); captions above the choices.
-// Knobs, segments, switches and graph strokes use the family colour (amber dynamics, lime tone, coral drive,
-// rose pitch, cyan motion, violet time, slate utility). Controls the engine ignores in the current state are
+// Knobs, segments, switches and graph strokes use the family colour (the big plugins', theme::familyAccent:
+// drive is Tone, pitch Voice, motion and time Space, utility Structure). Controls the engine ignores in the current state are
 // dimmed but stay editable (Echo's Time and Rewind's Length while synced; Sieve's Gain or Slope by type).
 // Every control is a parameter control of the shared kit: drag, wheel, double-click reset, right-click menu,
 // one undo step per gesture, edits through Document::setParam (collaborators see them).
@@ -23,11 +23,14 @@
 #include "../../app/PluginEditorsCommon.h"
 #include "../../app/PluginUI.h"
 #include "../../app/Theme.h"
+#include "../../app/ThemeFamily.h"
 #include "../../core/I18n.h"
 #include "../../engine/Dsp.h"
 #include "../PacksUi.h"
 #include "mini.h"
 #include "mini_curves.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::mini {
 
@@ -53,27 +56,14 @@ constexpr float kOptCap = 14.0f;             // caption line above the option co
 constexpr float kOptH = 24.0f;               // option control height
 constexpr float kBottom = 14.0f;
 
-// ---- suite identity ------------------------------------------------------------
-// Accent of each family (0xRRGGBB): colour marks the family, never the plugin.
-uint32_t familyRole(Family f) {
-  switch (f) {
-    case Family::Dynamics: return 0xF2A541;  // amber
-    case Family::Tone: return 0x8BC34A;      // lime
-    case Family::Drive: return 0xFF6B6B;     // coral
-    case Family::Pitch: return 0xF06292;     // rose
-    case Family::Motion: return 0x4DD0E1;    // cyan
-    case Family::Time: return 0x9575CD;      // violet
-    default: return 0x90A4AE;                // slate (utility)
-  }
-}
-
+// ---- values and texts ----------------------------------------------------------------
 float val(const PluginState& s, int k) { return ed::val(s, k); }
 int ival(const PluginState& s, int k) { return ed::ival(s, k); }
 std::string fmtP(const PluginInfo& info, int k, double v) { return info.params[static_cast<size_t>(k)].format(v); }
 std::string fmtV(const PluginInfo& info, const PluginState& s, int k) { return fmtP(info, k, val(s, k)); }
 std::string choiceOf(const PluginInfo& info, const PluginState& s, int k) {
   const auto& c = info.params[static_cast<size_t>(k)].choices;
-  return c.empty() ? std::string() : c[static_cast<size_t>(std::clamp(ival(s, k), 0, static_cast<int>(c.size()) - 1))];
+  return c.empty() ? std::string() : c[static_cast<size_t>(gl::clampSafe(ival(s, k), 0, static_cast<int>(c.size()) - 1))];
 }
 std::string printf1(const char* f, double v) {
   char b[64];
@@ -129,7 +119,7 @@ void responseCurve(App& a, const PluginTarget& t, const Well& w, double range, I
   ImVec2 pts[K];
   for (int k = 0; k < K; ++k) {
     const float x = w.p0.x + w.w() * k / (K - 1.f);
-    const double db = std::clamp(magDb(pui::xToFreq(x, w.p0.x, w.w())), -range, range);
+    const double db = gl::clampSafe(magDb(pui::xToFreq(x, w.p0.x, w.w())), -range, range);
     pts[k] = ImVec2(x, w.p0.y + w.h() * 0.5f - static_cast<float>(db / range) * w.h() * 0.5f);
   }
   curve(w, pts, K, col, w.p1.y);
@@ -181,7 +171,7 @@ void dynamics(App& a, const PluginTarget& t, const Well& w, ImU32 col, double lo
   const auto box = squareBox(w, meterW + w.d(8.f));
   const ImVec2 c0 = box.first, c1 = box.second;
   auto X = [&](double db) { return c0.x + static_cast<float>((db - lo) / -lo) * (c1.x - c0.x); };
-  auto Y = [&](double db) { return c1.y - static_cast<float>((std::clamp(db, lo, 0.0) - lo) / -lo) * (c1.y - c0.y); };
+  auto Y = [&](double db) { return c1.y - static_cast<float>((gl::clampSafe(db, lo, 0.0) - lo) / -lo) * (c1.y - c0.y); };
   for (double db = lo; db <= 0.01; db += 12) {
     w.dl->AddLine(ImVec2(X(db), c0.y), ImVec2(X(db), c1.y), P.gridStep);
     w.dl->AddLine(ImVec2(c0.x, Y(db)), ImVec2(c1.x, Y(db)), P.gridStep);
@@ -197,7 +187,7 @@ void dynamics(App& a, const PluginTarget& t, const Well& w, ImU32 col, double lo
   if (in > lo) w.dl->AddCircleFilled(ImVec2(X(std::min<double>(in, 0)), Y(outDb(std::min<double>(in, 0)))), w.d(4.f), P.dark ? P.paper : P.text);
   // Meter.
   const ImVec2 m0(w.p1.x - meterW, w.p0.y), m1(w.p1.x, w.p1.y);
-  w.dl->AddRectFilled(m0, m1, P.field, w.d(2));
+  w.dl->AddRectFilled(m0, m1, P.dark ? P.field : theme::mix(P.well, P.textFaint, 0.25f), w.d(2));  // K-518: a recessed well in Light, not a white slab
   w.dl->AddRect(m0, m1, P.line, w.d(2));
   const float ih = m1.y - m0.y - w.d(2);
   if (reduction) {
@@ -227,20 +217,20 @@ void taps(const Well& w, ImU32 col, const std::vector<std::array<double, 3>>& v)
 }
 
 // Big value read-out (utility and pitch plugins), with an optional line under it.
-void readout(App& a, const PluginState& s, const PluginInfo& info, const Well& w, int param, ImU32 col, const char* sub = nullptr) {
+void readout(App& a, const PluginState& s, const PluginInfo& info, const Well& w, int param, const char* sub = nullptr) {
   const auto& P = theme::pal();
   const std::string v = fmtV(info, s, param);
   ImFont* f = a.fontLarge ? a.fontLarge : ImGui::GetFont();
   const float size = w.d(28.f);
   const ImVec2 ts = f->CalcTextSizeA(size, FLT_MAX, 0, v.c_str());
-  w.dl->AddText(f, size, ImVec2(std::round((w.p0.x + w.p1.x - ts.x) * 0.5f), std::round(w.p0.y + (w.h() - ts.y) * 0.5f - (sub ? w.d(8) : 0))), col,
+  w.dl->AddText(f, size, ImVec2(std::round((w.p0.x + w.p1.x - ts.x) * 0.5f), std::round(w.p0.y + (w.h() - ts.y) * 0.5f - (sub ? w.d(8) : 0))), P.text,  // K-598: a value is text, not a mark
                 v.c_str());
   if (sub) monoAt(w, ImVec2(std::round((w.p0.x + w.p1.x - monoW(w, sub)) * 0.5f), w.p1.y - w.d(16)), P.textFaint, sub);
 }
 
 // Ladder response (linear model of the Rungs DSP).
 double rungsDb(const PluginState& s, double f, double sr) {
-  const double fc = std::clamp(static_cast<double>(val(s, rungs::Cutoff)), 20.0, sr * 0.45);
+  const double fc = gl::clampSafe(static_cast<double>(val(s, rungs::Cutoff)), 20.0, sr * 0.45);
   const double k = 3.9 * std::clamp(static_cast<double>(val(s, rungs::Resonance)), 0.0, 1.0);
   const double g = std::tan(kPi * fc / sr);
   const cplx z1 = std::polar(1.0, -2.0 * kPi * f / sr);
@@ -319,10 +309,22 @@ void captionOf(App& a, const std::string& ty, const PluginState& s, const Plugin
     rd = ed::bval(s, echo::Sync) ? choiceOf(info, s, echo::Steps) + " \xc2\xb7 " + ms : ms;
   } else if (ty == "gl.minivolley") {
     cap = N_("Taps");
-    const double tl = val(s, volley::Time), tr = tl * val(s, volley::Ratio);
+    // K-535: the times the lines really hold (a tap past the line is cut there)
+    const double sr = a.engine.sampleRate(), set = val(s, volley::Time);
+    const double tl = volleyHeldMs(set, sr), tr = volleyHeldMs(set * val(s, volley::Ratio), sr);
     rd = "L " + printf1("%.0f ms", tl) + " \xc2\xb7 R " + printf1("%.0f ms", tr);
   } else if (ty == "gl.minivault") cap = N_("Decay"), rd = fmtV(info, s, vault::Decay);
-  else if (ty == "gl.minirewind") cap = N_("Segments"), rd = ed::bval(s, rewind::Sync) ? choiceOf(info, s, rewind::Steps) : fmtV(info, s, rewind::Length);
+  else if (ty == "gl.minirewind") {
+    // K-535: a segment longer than the line holds is cut: the read-out shows the time it plays
+    cap = N_("Segments");
+    const double sr = a.engine.sampleRate();
+    const bool sync = ed::bval(s, rewind::Sync);
+    const double tempo = a.doc.song().tempo > 1 ? a.doc.song().tempo : 120.0;
+    const double ms = sync ? kRewindBeats[std::clamp(ed::ival(s, rewind::Steps), 0, 4)] * 60000.0 / std::max(10.0, tempo) : val(s, rewind::Length);
+    const double held = rewindHeldMs(ms, sr);
+    if (held < ms) rd = (sync ? choiceOf(info, s, rewind::Steps) + " \xc2\xb7 " : std::string()) + printf1("%.0f ms", held);
+    else rd = sync ? choiceOf(info, s, rewind::Steps) : fmtV(info, s, rewind::Length);
+  }
   else if (ty == "gl.minihalt")
     cap = N_("Speed"), rd = i18n::tr("stop") + string(" ") + fmtV(info, s, halt::StopTime) + " \xc2\xb7 " + i18n::tr("start") + " " + fmtV(info, s, halt::StartTime);
   else if (ty == "gl.minipulse")
@@ -333,7 +335,7 @@ void drawDisplay(App& a, const PluginTarget& t, const PluginState& s, const Plug
   const auto& P = theme::pal();
   const double sr = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : 48000.0;
   if (ty == "gl.minitrim") {
-    readout(a, s, info, w, trim::Gain, col,
+    readout(a, s, info, w, trim::Gain,
             ed::bval(s, trim::FlipL) || ed::bval(s, trim::FlipR)
                 ? (ed::bval(s, trim::FlipL) && ed::bval(s, trim::FlipR) ? i18n::tr("both sides flipped")
                                                                         : ed::bval(s, trim::FlipL) ? i18n::tr("left side flipped") : i18n::tr("right side flipped"))
@@ -351,7 +353,7 @@ void drawDisplay(App& a, const PluginTarget& t, const PluginState& s, const Plug
     monoAt(w, ImVec2(w.p0.x + w.d(2), w.p1.y - w.d(13)), P.textFaint, "L");
     monoAt(w, ImVec2(w.p1.x - w.d(9), w.p1.y - w.d(13)), P.textFaint, "R");
   } else if (ty == "gl.miniskew") {
-    readout(a, s, info, w, skew::Delay, col, ival(s, skew::Side) == 1 ? i18n::tr("right side late") : i18n::tr("left side late"));
+    readout(a, s, info, w, skew::Delay, ival(s, skew::Side) == 1 ? i18n::tr("right side late") : i18n::tr("left side late"));
   } else if (ty == "gl.miniweave") {
     // 2 x 2 matrix: rows are outputs, columns inputs; cell fill = gain, red = negative. Each cell is a pad for
     // its gain (drag up / down, scroll, double-click: reset).
@@ -368,11 +370,13 @@ void drawDisplay(App& a, const PluginTarget& t, const PluginState& s, const Plug
       monoAt(w, ImVec2(std::round(x0 - w.d(8) - monoW(w, l)), std::round(y0 + r * ch + ch * 0.5f - w.d(6))), P.textFaint, l);
       for (int c = 0; c < 2; ++c) {
         const int k = idx[r][c];
-        const ImVec2 a0(x0 + c * cw + w.d(3), y0 + r * ch + w.d(3)), a1(x0 + (c + 1) * cw - w.d(3), y0 + (r + 1) * ch - w.d(3));
+        // K-544 (batch 6): the four cells 8 px apart (6 before)
+        const ImVec2 a0(x0 + c * cw + w.d(4), y0 + r * ch + w.d(4)), a1(x0 + (c + 1) * cw - w.d(4), y0 + (r + 1) * ch - w.d(4));
         static const char* cellIds[4] = {"L to L cell", "R to L cell", "L to R cell", "R to R cell"};  // atitem names
         ImGui::PushID(k);
         dusk::graphPad(a, t, cellIds[k & 3], a0, a1, -1, k, k, false,
                        [&info, &s, k] { return info.params[static_cast<size_t>(k)].name + ": " + fmtV(info, s, k); }, nullptr, true);
+        pui::nameParamChild(t.pid(k), "graph");  // K-482 H1: the cell is a second control of its gain: params/leftToLeft/graph
         const bool hov = ImGui::IsItemHovered() || ImGui::IsItemActive();
         ImGui::PopID();
         const float v = val(s, k);
@@ -425,8 +429,11 @@ void drawDisplay(App& a, const PluginTarget& t, const PluginState& s, const Plug
     static const Mark marks[5] = {{"oo", 0.1f, 0.1f}, {"ee", 0.1f, 0.95f}, {"ah", 0.9f, 0.4f}, {"eh", 0.5f, 0.75f}, {"oh", 0.45f, 0.2f}};
     for (const Mark& m : marks) {
       const float mx = w.p0.x + m.x * w.w(), my = w.p1.y - m.y * w.h();
-      const ImVec2 at(std::min(mx, w.p1.x - w.d(14)), std::clamp(my - w.d(6), w.p0.y, w.p1.y - w.d(12)));
+      const ImVec2 at(std::min(mx, w.p1.x - w.d(14)), gl::clampSafe(my - w.d(6), w.p0.y, w.p1.y - w.d(12)));
       if (std::fabs(at.x + w.d(6) - x) < w.d(18) && std::fabs(at.y + w.d(6) - y) < w.d(16)) continue;  // never under the dot
+      // the grid stops at the words ("eh" and "oh" stood on its lines)
+      const float tw = monoW(w, m.text, 10.f), th = std::max(7.5f, 10.f * w.s) * 1.05f;
+      w.dl->AddRectFilled(ImVec2(at.x - w.d(2), at.y), ImVec2(at.x + tw + w.d(2), at.y + th), dusk::colors().wellBg, w.d(2.f));
       monoAt(w, at, P.textFaint, m.text, 10.f);
     }
     w.dl->AddCircleFilled(ImVec2(x, y), w.d(9.f), theme::withAlpha(col, 0.3f));
@@ -534,10 +541,10 @@ void drawDisplay(App& a, const PluginTarget& t, const PluginState& s, const Plug
     if (ty == "gl.miniclang" && ival(s, clang::Source) == 1) w.dl->AddPolyline(pts, 129, theme::withAlpha(col, 0.35f), 0, w.d(1.6f));
     else dusk::glowPoly(w.dl, pts, 129, col, w.d(2.0f), P.dark);
   } else if (ty == "gl.minislide") {
-    readout(a, s, info, w, slide::Shift, col, i18n::tr("same Hz on every partial"));
+    readout(a, s, info, w, slide::Shift, i18n::tr("same Hz on every partial"));
   } else if (ty == "gl.miniinterval") {
     const std::string fine = i18n::tr("fine") + std::string(" ") + fmtV(info, s, interval::Fine);
-    readout(a, s, info, w, interval::Pitch, col, fine.c_str());
+    readout(a, s, info, w, interval::Pitch, fine.c_str());
   } else if (ty == "gl.minidouble" || ty == "gl.minicrowd" || ty == "gl.minijet") {
     // Voices as delay traces over two LFO cycles, one lane each.
     pui::drawGrid(w.dl, w.p0, w.p1, 8, 2, false);
@@ -577,7 +584,9 @@ void drawDisplay(App& a, const PluginTarget& t, const PluginState& s, const Plug
     for (int k = 1; k < 24 && lvl > 0.01; ++k, lvl *= fb) v.push_back({k * ms / view, lvl, pp ? static_cast<double>(k % 2 == 0) : 0.0});
     taps(w, col, v);
   } else if (ty == "gl.minivolley") {
-    const double tl = val(s, volley::Time), tr = tl * val(s, volley::Ratio), fb = val(s, volley::Feedback), cr = val(s, volley::Cross);
+    const double sr = a.engine.sampleRate(), set = val(s, volley::Time);  // K-535: the taps where they really land
+    const double tl = volleyHeldMs(set, sr), tr = volleyHeldMs(set * val(s, volley::Ratio), sr), fb = val(s, volley::Feedback),
+                 cr = val(s, volley::Cross);
     const double view = std::max(1000.0, std::max(tl, tr) * 5.5);
     std::vector<std::array<double, 3>> v;
     for (int k = 1; k < 12; ++k) {
@@ -610,8 +619,9 @@ void drawDisplay(App& a, const PluginTarget& t, const PluginState& s, const Plug
       w.dl->AddLine(ImVec2(x0, mid - w.d(6)), ImVec2(x0 + segW - w.d(4), w.p0.y + w.d(2)), P.textFaint, w.d(1.5f));
       if (k > 0) w.dl->AddLine(ImVec2(x0, mid + w.d(6)), ImVec2(x0 + segW - w.d(4), w.p1.y - w.d(2)), col, w.d(2.f));
     }
-    monoAt(w, ImVec2(w.p1.x - monoW(w, i18n::tr("in")), w.p0.y), P.textFaint, i18n::tr("in"));
-    monoAt(w, ImVec2(w.p1.x - monoW(w, i18n::tr("out")), w.p1.y - w.d(12)), P.textFaint, i18n::tr("out"));
+    // K-539: the words at the left (each segment's ramp ends at the right corners, through them)
+    monoAt(w, ImVec2(w.p0.x + w.d(3), w.p0.y), P.textFaint, i18n::tr("in"));
+    monoAt(w, ImVec2(w.p0.x + w.d(3), w.p1.y - w.d(12)), P.textFaint, i18n::tr("out"));
   } else if (ty == "gl.minihalt") {
     pui::drawGrid(w.dl, w.p0, w.p1, 8, 2, false);
     const double cv = val(s, halt::Curve), ts = val(s, halt::StopTime), tu = val(s, halt::StartTime);
@@ -650,11 +660,11 @@ void drawDisplay(App& a, const PluginTarget& t, const PluginState& s, const Plug
         dusk::vgradRect(w.dl, b0, b1, col, theme::mix(col, P.surface900, P.dark ? 0.18f : 0.10f), r);
         w.dl->AddRectFilled(ImVec2(b0.x + w.d(2), b0.y + w.d(1)), ImVec2(b1.x - w.d(2), b0.y + w.d(2.5f)), theme::withAlpha(P.paper, P.dark ? 0.35f : 0.6f), 1.f);
       } else {
-        w.dl->AddRectFilled(b0, b1, alt ? P.stepOffAlt : P.stepOff, r);
+        w.dl->AddRectFilled(b0, b1, alt ? theme::mix(P.stepOff, P.text, 0.12f) : P.stepOff, r);  // K-598: beats differ in shade, not hue
       }
       if (hov) {
         w.dl->AddRect(b0, b1, P.text, r);
-        app().setHint(info.params[static_cast<size_t>(pulse::Step0 + k)].name + ": " + (on ? "on" : "off") + "   (" + i18n::tr("click to switch") + ")");
+        app().setHint(keycaps::fill(on ? N_("%s: on   (click to switch)") : N_("%s: off   (click to switch)"), {info.params[static_cast<size_t>(pulse::Step0 + k)].name}));
       }
     }
   }
@@ -762,9 +772,10 @@ std::vector<Cell> optionCells(const std::string& ty, const PluginInfo& info, con
   for (int k : lay.options) {
     const ParamDesc& d = info.params[static_cast<size_t>(k)];
     if (d.kind == ParamKind::Toggle) {
+      // K-542 / K-544 (batch 6): the name beside the full [Off | On] pair, in a cell 8 px from its neighbours
       const char* l = shortLabel(ty, k);
-      const float need = 22.0f + uiTextW(app().fontBold, lg::kFBody, l ? i18n::tr(l) : d.name.c_str()) + 8.0f;
-      out.push_back({k, Cell::Toggle, need <= colW - 6.0f ? 1 : 2});
+      const float need = uiTextW(nullptr, lg::kFBody, i18n::tr(l ? l : d.name.c_str())) + 8.0f + 2.0f * (uiTextW(nullptr, lg::kFBody, i18n::tr("Off")) + 18.0f) + 6.0f;
+      out.push_back({k, Cell::Toggle, need <= colW - 8.0f ? 1 : 2});
     } else {
       bool fits = d.choices.size() <= 6;
       for (const auto& c : d.choices) fits = fits && uiTextW(app().fontBold, lg::kFCap, i18n::tr(c.c_str())) <= colW - 6.0f - 10.0f;
@@ -784,6 +795,61 @@ std::vector<Cell> optionCells(const std::string& ty, const PluginInfo& info, con
     big->kind = Cell::Drop, big->span = 2;
   }
   return out;
+}
+
+// The option row: a choice as wide as its columns, a switch as wide as its name and pair, so the name stands at its own
+// pair and not at the control before it. The row is centred under the knobs.
+constexpr float kNameInset = 2.0f;   // the switch's name starts this far in its box (dusk::onOffDraw)
+constexpr float kNameGap = 8.0f;     // from the name (bold, as drawn when on) to its pair
+constexpr float kSwitchGap = 20.0f;  // from a switch, its name included, to the control beside it
+constexpr float kOptGap = 8.0f;      // between two choices (K-544)
+// The name of a switch as drawn, and its pair, for the layout trace.
+void switchGeo(const Canvas& cv, const char* name, bool lit, float x, float y, float w, float pairW) {
+  if (!lg::tracing()) return;
+  const float nameW = dusk::textWAt(lit ? app().fontBold : nullptr, cv.font(lg::kFBody), i18n::tr(name)) / cv.d(1.0f);
+  lg::geo("swname", name, x + kNameInset, y, nameW, kOptH);
+  lg::geo("swpair", name, x + w - pairW, y, pairW, kOptH);
+}
+
+struct OptionRow {
+  std::vector<float> x, w;  // per cell, design px
+  float pairW = 0.0f;       // one pair width for the row
+};
+OptionRow optionRow(const Canvas& cv, const std::string& ty, const PluginInfo& info, const std::vector<Cell>& cells, float pitch) {
+  OptionRow r;
+  if (cells.empty()) return r;
+  const auto place = [&](float pairW) {  // returns the row's visible width
+    r.x.clear(), r.w.clear(), r.pairW = pairW;
+    float at = 0.0f;
+    for (size_t i = 0; i < cells.size(); ++i) {
+      const Cell& c = cells[i];
+      const bool sw = c.kind == Cell::Toggle;
+      if (i > 0) at += sw || cells[i - 1].kind == Cell::Toggle ? kSwitchGap : kOptGap;
+      float w = pitch * static_cast<float>(c.span) - 8.0f;
+      if (sw) {
+        const char* l = shortLabel(ty, c.param);
+        const char* name = l ? l : info.params[static_cast<size_t>(c.param)].name.c_str();
+        w = dusk::onOffNameW(cv, name, lg::kFBody) - 8.0f + kNameGap + pairW;  // (onOffNameW: the name with 8 of margin)
+      }
+      r.x.push_back(at), r.w.push_back(w);
+      at += w;
+    }
+    return at;
+  };
+  float total = place(dusk::onOffPairW(cv, lg::kFBody));
+  if (total > kCW) total = place(dusk::onOffCompactW(cv, lg::kFBody));
+  if (total > kCW) {  // a drop-down gives way last: its value is shortened, the names never
+    for (size_t i = 0; i < cells.size() && total > kCW; ++i) {
+      if (cells[i].kind != Cell::Drop) continue;
+      const float take = std::min(total - kCW, r.w[i] - 72.0f);
+      r.w[i] -= take, total -= take;
+      for (size_t j = i + 1; j < cells.size(); ++j) r.x[j] -= take;
+    }
+  }
+  for (float& x : r.x) x += kM + (kCW - total) * 0.5f;
+  for (size_t i = 0; i < cells.size(); ++i)
+    if (cells[i].kind == Cell::Toggle) r.x[i] -= kNameInset, r.w[i] += kNameInset;  // the box begins before the name
+  return r;
 }
 
 void drawMini(App& a, const PluginTarget& t, const PluginInfo& info, const Entry& e, const Layout& lay, float width) {
@@ -814,7 +880,7 @@ void drawMini(App& a, const PluginTarget& t, const PluginInfo& info, const Entry
   cv.s = width / kW;
   cv.c = dusk::colors();
   lg::traceCanvas(cv);
-  const ImU32 fam = theme::litRole(familyRole(e.family));
+  const ImU32 fam = theme::familyAccent(std::string(e.type));
 
   // ---- display well: caption, read-out, the family rule, the picture
   {
@@ -845,10 +911,10 @@ void drawMini(App& a, const PluginTarget& t, const PluginInfo& info, const Entry
   const int ncol = nk > 6 ? 7 : 6;
   const float pitch = kCW / static_cast<float>(ncol);
   const std::vector<Cell> cells = optionCells(ty, info, lay, kCW / 6.0f);
-  int nc = 0;
-  for (const Cell& c : cells) nc += c.span;
-  const int n = std::max(nk, nc);
-  const float bx = kM + static_cast<float>(ncol - n) * pitch * 0.5f;
+  // K-518 (user approved 2026-12-11): each row centred on its own count (the knob row sat left on the option row's width when it
+  // had fewer cells: Clang, Bands, Burn); the lattice pitch stays one for both
+  const float bx = kM + static_cast<float>(ncol - nk) * pitch * 0.5f;
+  const OptionRow row = optionRow(cv, ty, info, cells, pitch);
   for (int j = 0; j < nk; ++j) {
     const int k = lay.knobs[static_cast<size_t>(j)];
     const bool dim = idle(ty, s, k);
@@ -857,30 +923,36 @@ void drawMini(App& a, const PluginTarget& t, const PluginInfo& info, const Entry
              info.params[static_cast<size_t>(k)].name.c_str());
     if (dim) idleCover(cv, cx - pitch * 0.5f, kKnobY, pitch, kKnobCellH);
   }
-  float x = bx;
-  for (const Cell& c : cells) {
+  for (size_t i = 0; i < cells.size(); ++i) {
+    const Cell& c = cells[i];
+    const float x = row.x[i];
     const ParamDesc& d = info.params[static_cast<size_t>(c.param)];
     const bool dim = idle(ty, s, c.param);
-    const float w = pitch * static_cast<float>(c.span) - 6.0f, cy = kOptY + kOptCap;
+    const float w = row.w[i], cy = kOptY + kOptCap;
     if (c.kind != Cell::Toggle) {
       const std::string capU = lg::upper(d.name.c_str());
-      lg::text(cv, app().fontMonoBold, 9.5f, x + 4, kOptY, cv.c.textFaint, capU.c_str());
+      lg::text(cv, app().fontMonoBold, 9.5f, x + 1, kOptY, cv.c.textFaint, capU.c_str());
     }
     if (c.kind == Cell::Segments) {
+      // K-542 (batch 6): one of n is one track (the choices were separate lit buttons 6 px apart)
       const int nseg = static_cast<int>(d.choices.size());
-      const int cur = lg::choiceOf(a, t, c.param, nseg, false);
-      ImGui::PushID(c.param + 104729);
-      for (int i = 0; i < nseg; ++i)
-        lg::segment(a, t, cv, c.param, i, nseg, cur, x + pitch * static_cast<float>(i) + 3.0f, cy, pitch - 6.0f, kOptH, d.choices[static_cast<size_t>(i)].c_str(),
-                    false, dim ? cv.c.textFaint : fam, d.name.c_str(), lg::kFCap);
-      ImGui::PopID();
+      std::vector<const char*> labels;
+      for (const auto& ch : d.choices) labels.push_back(ch.c_str());
+      lg::seg(a, t, cv, c.param, x, cy, w, kOptH, labels.data(), nseg, false, dim ? cv.c.textFaint : fam, false, d.name.c_str(), lg::kFCap);
     } else if (c.kind == Cell::Drop) {
-      lg::combo(a, t, cv, c.param, x + 3.0f, cy, w, kOptH, "");
+      lg::combo(a, t, cv, c.param, x, cy, w, kOptH, "", &theme::textTop);
     } else {
-      lg::toggle(a, t, cv, c.param, x + 3.0f, cy, w, kOptH, shortLabel(ty, c.param), fam, false, d.name.c_str());
+      const char* sl = shortLabel(ty, c.param);  // the parameter's own name when there is no short one (it drew the pair unnamed)
+      dusk::OnOffOpts o;
+      o.accent = fam, o.fontPt = lg::kFBody, o.pairW = row.pairW;
+      ImGui::PushID(c.param + 15485863);  // (the ID lg::toggle gives it)
+      dusk::onOff(a, t, cv, c.param, x, cy, w, kOptH, sl ? sl : d.name.c_str(), o);
+      ImGui::PopID();
+      lg::geo("btn", d.name.c_str(), x, cy, w, kOptH);
+      switchGeo(cv, sl ? sl : d.name.c_str(), ed::bval(s, c.param), x, cy, w, row.pairW);
     }
-    if (dim) idleCover(cv, x + 3.0f, cy, w, kOptH);
-    x += pitch * static_cast<float>(c.span);
+    if (c.kind != Cell::Toggle) lg::geo("option", d.name.c_str(), x, cy, w, kOptH);
+    if (dim) idleCover(cv, x, cy, w, kOptH);
   }
   dusk::end(cv);
   ImGui::PopID();

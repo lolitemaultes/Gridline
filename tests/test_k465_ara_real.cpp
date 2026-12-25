@@ -303,7 +303,7 @@ void hostLevel(const Real& r, const SamplePtr& voice, const std::vector<scribe_s
   m.documentName = "K-465";
   m.context.name = "Song";
   m.context.tempo = {{0, 0}, {0.5, 1}};
-  m.context.bars = {{3, 4, 0}};
+  m.context.bars.assign(1, decltype(m.context.bars)::value_type{3, 4, 0});
   ara::KeySignature k;
   k.root = -1;  // F
   for (int i : {0, 2, 4, 5, 7, 9, 11}) k.intervals[static_cast<size_t>(i)] = true;

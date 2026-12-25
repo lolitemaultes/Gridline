@@ -1,13 +1,16 @@
+#include "../core/A11y.h"  // K-475 A9
+#include "ClipLockUi.h"
 #include "MidiUi.h"
+#include <set>
 #include "../core/ThreadName.h"
 #include "DisplayConfirm.h"
 #include "../core/Platform.h"
 #include "../core/DawProject.h"
 #include "HostedUi.h"
-#include "LogicPlugins.h"
 #include "McpUi.h"
 #include "OscUi.h"
 #include "App.h"
+#include "PreviewPlayer.h"
 #include "FlkeyUi.h"
 #include "Surfaces.h"
 #include "AutomationEditor.h"
@@ -15,10 +18,9 @@
 #include "RecordRowsUi.h"
 #include "../core/ChromeOs.h"
 #include "LayoutPresets.h"
-#include "LiveLook.h"
+#include "DeviceChainUi.h"
 #include "WorkspacesUi.h"
 #include "../core/SelectionFollow.h"
-#include "../core/TrackModes.h"
 #include "../core/LayoutShell.h"
 #include "../core/Crash.h"
 #include "../core/RemoteFs.h"
@@ -26,6 +28,7 @@
 #include "FreezeUi.h"
 #include "CacheUi.h"
 #include "CollabUi.h"
+#include "SystemMenu.h"
 #include "../collab/Controller.h"
 #include "../core/NoteTools.h"
 #include "../core/flp/Flp.h"
@@ -52,13 +55,18 @@
 #include "../core/Recents.h"
 #include "LauncherUi.h"
 #include "../core/I18n.h"
+#include "../host/SafeMode.h"
 #include "../core/Keymap.h"
 #include "../core/Log.h"
 #include "ScriptUi.h"
+#include "ShuttleKerfUi.h"
 #include "../core/Project.h"
 #include "../core/XmCompat.h"
 #include "../core/ProjectInterop.h"
+#include "../core/ProjectFiles.h"
+#include "../core/ProjectNeeds.h"
 #include "../core/WavWriter.h"
+#include "../engine/ProvenanceRender.h"
 #include "../engine/KerfGrid.h"
 #include "../engine/Render.h"
 #include "../engine/TrackReceiptPass.h"
@@ -67,6 +75,8 @@
 #include "ToastText.h"
 #include "../host/HostedPlugins.h"
 #include "UndoUi.h"
+#include "RecordSpillUi.h"
+#include "VersionsUi.h"
 
 namespace gl {
 
@@ -83,6 +93,7 @@ App* setCurrentApp(App* a) {
 
 App::App() {
   gApp = this;
+  markInterfaceThread();  // K-471 P2: serializations made here are counted (tests)
   std::string err;
   {
     std::error_code ec;
@@ -92,6 +103,9 @@ App::App() {
   // settings its sound server runs at; saved settings still win.
   chromeos::applyDefaults(settings, chromeos::current());
   settings.load(Settings::defaultPath(), &err);
+  // K-479: the played log, sized for the keep set when Gridline started (allocated once, here)
+  playedLog = std::make_unique<PlayedLog>(played::capacityFor(played::keepMinutesOf(settings)));
+  played::applySettings(*playedLog, settings);
   loadTypingLayout(settings);  // K-113
   typingKeyboard = typingKeyboardAtStart(settings);  // on, off, or as it was left
   loadRecordOptions(settings, recOptions, countInBars, recPunch);  // K-226: as they were left
@@ -99,39 +113,15 @@ App::App() {
   recAudio = settings.getBool("record.audio");
   recAudioEditor = settings.getBool("record.audioEditor");
   if (const std::string sys = chromeos::describe(chromeos::current()); !sys.empty()) logging::info("app", "Running in the " + sys);
-  // K-112b: the Tracks layout now starts with its library and right pane closed. Someone who has
-  // used the layout had them open by the old default without that being stored: keep them open
-  // (unless they had closed them), once.
-  if (!settings.getBool("layout.logic.panesKept")) {
-    if (settings.getNumber("ui.layoutVersion.logic.shell") > 0 || settings.getNumber("ui.layoutVersion.logic") > 0) {
-      const layout::Shell& sh = layout::shell(layout::Preset::Logic);
-      layout::State st = layout::fromJson(layout::Preset::Logic, settings.getString(layout::stateKey(layout::Preset::Logic)));
-      for (const char* r : {"logic.library", "logic.right"})
-        if (!st.hidden.count(r)) layout::setVisible(sh, st, r, true);
-      st.hidden.erase("logic.library");
-      st.hidden.erase("logic.right");
-      settings.set(layout::stateKey(layout::Preset::Logic), layout::toJson(st));
-    }
-    settings.set("layout.logic.panesKept", true);
-  }
-  // K-112B (checkpoint 40): the Tracks layout now starts with its editors pane closed (the tracks get
-  // the full height, as a new project in its reference opens). As above, someone who already used
-  // the layout keeps the pane open unless they had closed it, once.
-  if (!settings.getBool("layout.logic.lowerKept")) {
-    if (settings.getNumber("ui.layoutVersion.logic.shell") > 0 || settings.getNumber("ui.layoutVersion.logic") > 0) {
-      const layout::Shell& sh = layout::shell(layout::Preset::Logic);
-      layout::State st = layout::fromJson(layout::Preset::Logic, settings.getString(layout::stateKey(layout::Preset::Logic)));
-      if (!st.hidden.count("logic.lower")) layout::setVisible(sh, st, "logic.lower", true);
-      st.hidden.erase("logic.lower");
-      settings.set(layout::stateKey(layout::Preset::Logic), layout::toJson(st));
-    }
-    settings.set("layout.logic.lowerKept", true);
-  }
   {  // K-24: the playlist's vertical zoom as it was left
     const double h = settings.getNumber("ui.playlistTrackHeight");
     if (std::isfinite(h)) playlist.trackHeight = static_cast<float>(std::clamp(h, 24.0, 120.0));
     // K-112b: a height saved before the flag existed was the person's own if it is not the old default.
     if (std::isfinite(h) && std::fabs(h - 46.0) > 1e-3) settings.set("ui.playlistTrackHeightSet", true);
+  }
+  {  // K-24: and its time zoom (each song clamps it to its own range as it draws)
+    const double z = settings.getNumber("ui.playlistZoom");
+    if (std::isfinite(z) && z > 0) playlist.pxPerTick = static_cast<float>(std::clamp(z, 1e-4, 64.0));
   }
   BackupPolicy pol;
   pol.frequency = static_cast<BackupFrequency>(static_cast<int>(settings.getNumber("backup.frequency")));
@@ -143,6 +133,7 @@ App::App() {
                                                        static_cast<double>(UndoStack::kMaxLevels))));
   doc.setMaxUndoBytes(UndoStack::kDefaultMaxBytes);  // K-141
   undoui::install(*this);
+  cliplockui::install(*this);
   applySettingsHooks();
   // Recent files (J-141: with the times they were last opened, for the launcher).
   {
@@ -153,7 +144,9 @@ App::App() {
 }
 
 App::~App() {
+  if (autosaveJob_.valid()) autosaveJob_.wait();  // K-471 P2: an autosave being written lands whole
   bindAutomationArm(nullptr);
+#ifndef GRIDLINE_PLUGIN_SHELL  // K-484: a single-plugin file runs none of the workstation's services
   launcherui::shutdown();        // J-141: the sketch worker
   cacheui::shutdown(*this);      // K-45: the project's unpacked copy can go
   collabui::closeSession(*this);  // J-111: the log is synced, collaborators are told
@@ -162,18 +155,29 @@ App::~App() {
   surfaceui::shutdown(*this);    // pad controllers (Launchpad Pro [MK3]) back to standalone
   mcpui::shutdown();             // SC-07: stop the assistant server, remove its endpoint file
   oscui::shutdown();             // OSC server, notes it holds
+#endif
   presetImport.cancel = true;
   gl::threads::safeJoin(presetImport.worker);
+#ifndef GRIDLINE_PLUGIN_SHELL
   flpexport::shutdown();         // J-80: a running FL export is cancelled and waited for
   // J-77: a size / theme / language / audio change still waiting for Keep is not saved.
   dispconf::confirm().abandon();
+#endif
   settings.set("keys.typingOn", typingKeyboard);  // for "as it was left" at the next start
-  // K-226; checkpoint 56: Clips' Punch is its own (clips.punch), so leaving from Clips keeps record.punch as it was.
-  saveRecordOptions(settings, recOptions, countInBars, livelook::active(*this) ? settings.getBool("record.punch") : recPunch);
+  // K-226
+  saveRecordOptions(settings, recOptions, countInBars, recPunch);
   settings.set("record.audio", recAudio);
   settings.set("record.audioEditor", recAudioEditor);
   settings.save(Settings::defaultPath());
   if (gApp == this) gApp = nullptr;
+}
+
+void collab::ControllerDeleter::operator()(collab::Controller* c) const {
+#ifdef GRIDLINE_PLUGIN_SHELL
+  (void)c;  // K-484: never made in a plugin shell (its teardown is not linked)
+#else
+  delete c;
+#endif
 }
 
 std::string App::configDir() const { return fs::path(Settings::defaultPath()).parent_path().string(); }
@@ -320,6 +324,12 @@ void App::syncEngine() {
   // reports a new latency.
   const bool pdc = settings.getBool("audio.pdc");
   engine.setMonitorInputOnly(settings.getBool("record.monitor.inputOnly"));  // K-123 (relaxed stores)
+  const spatial::ListenOn hear = spatial::listenOnFromName(settings.getString("audio.listenOn"));  // K-480
+  engine.setListenOn(hear);
+  // The measured head, read and made ready here when a surround project is first heard through it (about 0.1 s).
+  // Without its file the calculated one plays, and the setting says so (Dialogs.cpp).
+  spatial::setMeasuredHeadFile(assetsDir + "/hrir/sadie2_ku100_h0_48k.bin");
+  engine.setMeasuredHead(doc.song().surround.on() && hear == spatial::ListenOn::Headphones && settings.getString("audio.headphoneHead") == "measured" ? spatial::measuredHeadFor(engine.sampleRate()) : nullptr);
   engine.setLowLatencyMonitoring(settings.getBool("record.monitor.lowLatency"));
   // Stale hosted instances (restart requests) are polled ten times a second:
   // the check visits every plugin instance (J-25).
@@ -362,9 +372,21 @@ void App::syncEngine() {
     builtRevision_ = doc.revision();
     return;
   }
+  // K-471 P2: only parameter values changed (a knob, a fader, a typed value): written into the playing
+  // program, no build (ProgramBuilder::patchParams refuses the ones that need a build).
+  if (!engineChanged && !settled) {
+    static std::vector<ParamId> ids;
+    static std::vector<ProgramBuilder::ParamWrite> writes;
+    if (doc.paramsOnlySince(builtRevision_, &ids) && builder.patchParams(doc.song(), ids, writes) &&
+        engine.patchProgram(builder.lastProgram().get(), writes)) {
+      builtRevision_ = doc.revision();
+      return;
+    }
+  }
   builder.setSampleRate(engine.sampleRate());
   builder.setPdc(pdc);
-  builder.setAsyncSamples(true);
+  builder.setAsyncSamples(!waitForSounds);
+  builder.setVideoSound(true, true);  // K-94
   builder.setDeferRenders(editing);
   builder.setOriginEpoch(doc.projectEpoch() + 1);  // grid2-1118: the transport moves with the Clips Arrangement
   builtSampleGen_ = sampleGen;
@@ -379,11 +401,14 @@ void App::syncEngine() {
   if (!s.channel(settingsChannel)) settingsChannel = kNoId;
   if (fxEditor.first != kNoId) {
     const MixerTrack* t = s.mixerTrack(fxEditor.first);
-    if (!t || fxEditor.second < 0 || fxEditor.second >= kEffectSlots || t->slots[static_cast<size_t>(fxEditor.second)].plugin.empty())
+    if (!t || fxEditor.second < 0 || fxEditor.second >= static_cast<int>(t->slots.size()) || t->slots[static_cast<size_t>(fxEditor.second)].plugin.empty())
       fxEditor = {kNoId, -1};
   }
   for (auto it = playlist.selected.begin(); it != playlist.selected.end();)
     it = s.clip(*it) ? std::next(it) : playlist.selected.erase(it);
+  if (engine.programPatchesPending()) builder.ignorePreviousStatesOnce();  // K-471 P2: never read values being stored
+  // K-480 Q6: what the editors and previews read; a changed choice leaves a reading nothing plays, freed like an old project's samples
+  if (sampleCache().setFolded(s.surround.foldFiles)) trimSamplesAt_ = now + 1.0;
   engine.setProgram(builder.build(playedSong(s)));  // K-87: frozen and hibernating units
   engine.setPattern(curPattern);
 }
@@ -399,11 +424,55 @@ Song App::playedSong(const Song& s) {
 }
 
 void App::tick(double t) {
+#ifndef GRIDLINE_PLUGIN_SHELL  // K-484: a single-plugin file runs none of the workstation's services
   pollPresetImport();
+#endif
   now = t;
+  if ((settings.damaged() || settings.newer()) && !settingsDamageTold_) {  // K-532 (f), K-533: once, calmly; the file stays until it is up
+    settingsDamageTold_ = true;
+    const std::string kept = settings.damagedCopy();
+    std::string where = fs::path(kept).parent_path().string();
+    if (const char* home = std::getenv("HOME"); home && *home && where.rfind(home, 0) == 0) where = "~" + where.substr(std::strlen(home));
+    std::vector<Toast::Action> acts{{"OK", [] {}}};
+    // (K-533: the newer copy's name starts a line of its own, so the card's wrap does not split it at its dots.)
+    const std::string why = settings.newer()
+                                ? "Your settings file is from a newer version of Gridline, so this version started with default settings. "
+                                : "Your settings file could not be read, so Gridline started with default settings. ";
+    notifyAction(why + (kept.empty() ? std::string("The file was left as it is, and settings you change now are not saved.")
+                                     : (settings.newer() ? "The file was kept as\n" : "The old file was kept as ") +
+                                           fs::path(kept).filename().string() + " in " + where + "."),
+                 std::move(acts), 1e9);
+    if (!toasts.empty()) {
+      toasts.back().details = kept.empty() ? Settings::defaultPath() : kept;  // a click copies the path
+      toasts.back().closable = false;  // OK is the one way to close it
+      toasts.back().warning = true;
+    }
+    settings.damageNoticeShown();
+  }
+#ifndef GRIDLINE_PLUGIN_SHELL
+  if (!k534Told_ && settings.getBool("ui.notice.k534")) {  // K-534: a saved Clips/Smooth choice opened in Studio: once
+    k534Told_ = true;
+    settings.set("ui.notice.k534", false);
+    settings.save(Settings::defaultPath());
+    const std::string url = "https://github.com/lolitemaultes/Gridline/blob/main/docs/clips-and-smooth.md";
+    std::vector<Toast::Action> acts{{"OK", [] {}}, {i18n::N_("Read more"), [url] {
+                                       if (sysmenu::hiddenRun()) {  // tests and captures never open another program
+                                         std::printf("open url: %s\n", url.c_str());
+                                         std::fflush(stdout);
+                                       } else {
+                                         collabui::openUrl(url);
+                                       }
+                                     }}};
+    notifyAction(layout::retiredNote(), std::move(acts), 1e9);
+    if (!toasts.empty()) {
+      toasts.back().closable = false;  // OK or Read more closes it
+      toasts.back().lead = true;       // "Clips and Smooth are being rebuilt." as the card's lead
+    }
+  }
   pollProjectLoad();  // J-167: a slice of the project load, the swap once it is ready
   cacheui::tick(*this);  // K-45: what a crash left in the unpacked cache
   freezeui::tick(*this);  // K-87: freeze renders, out-of-date freezes, hibernating plugins waking and sleeping
+  shuttlekerfui::tick(*this);  // K-504: Shuttles following a Kerf channel keep up with it
   {  // J-48: recording start / stop and a user-started plugin scan finishing
     const bool rec = recordArmed && engine.playing() && !engine.countingIn() && engine.mode() != PlayMode::Live;
     if (rec != wasRecording_) uiSound(rec ? uisound::Event::RecordStart : uisound::Event::RecordStop);
@@ -435,36 +504,38 @@ void App::tick(double t) {
     uiSounds.collect();
   }
   pollPreview();
+  preview::tick(*this);
+#endif
   // Marker actions (J-11) run in the audio engine at the exact sample (J-85).
   engine.collectGarbage();
   toasts.erase(std::remove_if(toasts.begin(), toasts.end(), [&](const Toast& x) { return x.until < now; }), toasts.end());
+#ifndef GRIDLINE_PLUGIN_SHELL
+  finishAutosave(false);  // K-471 P2: an autosave the worker has written
   int64_t wall = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
   if (wall - lastBackupCheck_ >= 5 && !embedded) {  // PH-09: the host saves an embedded project
     lastBackupCheck_ = wall;
-    if (doc.modified() && backups->due(wall)) {
-      std::string err;
-      // K-472 V0: the card shows once until a backup succeeds again (the retries back off).
-      if (backups->write(doc.song(), projectPath, wall, &err).empty() && !err.empty() && backups->failures() == 1)
-        notify("Backup failed: " + err, true);
-    }
-    // Autosave (J-24): saved projects are written back to their file.
+    // K-472 V2: timed backups became versions (VersionsUi.h, per frame); the Backup folder is only read.
+    // Autosave (J-24): saved projects are written back to their file (off for new installs; on only for
+    // someone who switched it on). Each one also keeps a version of what it wrote.
     // Only Gridline files: an FL Studio project is re-exported on an explicit Save only.
     // K-42: never to a web or network drive (only an explicit Save writes there; the timed backups
     // above stay on this computer).
     if (settings.getBool("backup.autosave") && !projectPath.empty() && isGridlineText(projectFormat) && doc.modified() &&
         !remotefs::isRemote(projectPath)) {
       if (lastAutosave_ == 0) lastAutosave_ = wall;
-      const int64_t every = static_cast<int64_t>(std::clamp(settings.getNumber("backup.autosaveMinutes"), 1.0, 120.0) * 60.0);
-      if (wall - lastAutosave_ >= every) {
+      int64_t every = static_cast<int64_t>(std::clamp(settings.getNumber("backup.autosaveMinutes"), 1.0, 120.0) * 60.0);
+      if (const char* t = std::getenv("GRIDLINE_AUTOSAVE_TEST_SECONDS")) every = std::max<int64_t>(1, std::atoll(t));  // K-471 P2 (tests)
+      if (wall - lastAutosave_ >= every && !autosaveJob_.valid()) {
         lastAutosave_ = wall;
         autosaving_ = true;
-        if (saveProject(projectPath)) logging::info("app", "autosaved " + fs::path(projectPath).filename().string());
+        saveProject(projectPath);  // K-471 P2: written on a worker; finishAutosave logs "autosaved"
         autosaving_ = false;
       }
     } else {
       lastAutosave_ = wall;
     }
   }
+#endif
 }
 
 void App::noteMissingHostedTypes() {
@@ -497,7 +568,7 @@ void App::resolveNewlyScannedPlugins() {
   };
   for (const auto& ch : s.channels) inspect(ch.plugin, PluginTarget{ch.id, -1});
   for (const auto& m : s.mixer)
-    for (int k = 0; k < kEffectSlots; ++k)
+    for (int k = 0; k < static_cast<int>(m.slots.size()); ++k)
       if (!m.slots[static_cast<size_t>(k)].plugin.empty()) inspect(m.slots[static_cast<size_t>(k)].plugin, PluginTarget{m.id, k});
 
   int restoredStandIns = 0;
@@ -509,7 +580,8 @@ void App::resolveNewlyScannedPlugins() {
     Song s2;
     if (!rep.empty() && songFromJson(j, s2)) {
       restoredStandIns = static_cast<int>(rep.size());
-      backupBeforeRiskyEdit();  // K-472 V0: the whole song is replaced
+      backupBeforeRiskyEdit("loading newly scanned plugins");  // K-472: the whole song is replaced
+      const Document::PastLocks whole(doc);  // K-581
       doc.editSong("load newly scanned plugins", [&](Song& dst) { dst = std::move(s2); });
     }
   }
@@ -565,6 +637,11 @@ void App::notifyAction(const std::string& english, std::vector<Toast::Action> ac
   toasts.back().until = now + seconds;
 }
 
+void App::warn(const std::string& english) {
+  notify(english);
+  if (!toasts.empty()) toasts.back().warning = true;
+}
+
 bool App::runToastAction(size_t index) {
   for (auto it = toasts.rbegin(); it != toasts.rend(); ++it) {
     if (it->actions.empty()) {
@@ -594,11 +671,16 @@ void App::notify(const std::string& english, bool error, const std::string& deta
   t.english = english;
   t.details = details;
   t.serial = ++serial;
+  a11y::announcer().push(t.text, now, error);  // K-475 A9: every notification is said (an error at once)
   toasts.push_back(std::move(t));
   if (error) uiSound(uisound::Event::Error);  // every failure is reported through here
   const std::string logged = details.empty() || english.find(details) != std::string::npos ? english : english + " [" + details + "]";
-  if (error)
-    logging::error("app", logged);
+  if (error) {  // #37: the error log names the element in play (held, else last pressed, else the window), by GSF path
+    std::string at = crash::uiPath(crash::UiRole::Held);
+    if (at.empty()) at = crash::uiPath(crash::UiRole::LastPressed);
+    if (at.empty()) at = crash::uiPath(crash::UiRole::Window);
+    logging::error("app", at.empty() ? logged : logged + " [ui: " + at + "]");
+  }
   else
     logging::info("app", logged);
 }
@@ -611,13 +693,8 @@ std::string App::windowTitle() const {
 }
 
 void App::newProject() {
-  // K-112c (round 45): a new set in Clips opens on the clip grid, as the reference's new set does.
-  if (layoutui::active() == layout::Preset::Live) {
-    livelook::showView(*this, true);
-    livelook::setDrawMode(*this, false);  // and in select mode (B switches to drawing)
-  }
-  livelook::setOpenedNew();  // N47-17: its first track selected (Clips only)
   // A default template chosen in Settings > General replaces the starter kit.
+#ifndef GRIDLINE_PLUGIN_SHELL  // K-484: (a single-plugin file starts its plugin's own project)
   if (std::string key = settings.getString("general.defaultTemplate"); !key.empty()) {
     if (const TemplateInfo* t = findTemplate(key)) {
       Song s;
@@ -630,6 +707,7 @@ void App::newProject() {
       notify("Could not open the default template: " + err, true);
     }
   }
+#endif
   startProject(starterSong());
 }
 
@@ -639,15 +717,12 @@ Song App::starterSong() const {
   Song s = makeEmptySong();
   applyProjectDefaults(s);
   s.panLaw = PanLaw::Stage;  // new projects place each channel on the Stage (older ones keep the Balance law)
-  // K-112c (round 45): a new set in Clips is the reference's: its tracks and returns, no instruments
-  // (no starter kit), 120 BPM unless Settings has a default tempo other than its own 140.
-  if (layoutui::active() == layout::Preset::Live) {
-    if (!(settings.getNumber("project.defaultTempo") > 0) || settings.getNumber("project.defaultTempo") == 140.0) s.tempo = 120.0;
-    trackmodes::makeClipsStarterTracks(s);
-    return s;
-  }
+#ifdef GRIDLINE_PLUGIN_SHELL  // K-484: a single-plugin file replaces it with its plugin's project at once
+  return s;
+#else
   trackerFirstPattern(s);
   return addStarterKit(std::move(s));  // starter kit and master limiter (core/Templates.h)
+#endif
 }
 
 // K-106 cp21: a new song made in the Tracker starts with the classic 64-row pattern (4 bars of 16
@@ -671,7 +746,11 @@ void App::applyProjectDefaults(Song& s) const {
 }
 
 void App::startProject(Song s) {
+  if (stopsAssistant()) return;
+  s.info.uid.clear();  // K-472: a new project (a template, a backup opened as new) has versions of its own
+#ifndef GRIDLINE_PLUGIN_SHELL
   collabui::closeSession(*this);  // J-111
+#endif
   engine.stopToStart();
   engine.panic(false);  // (the project is replaced: no fade over the new one)
   doc.reset(std::move(s));  // the new project is the "saved" baseline, with no history
@@ -687,6 +766,7 @@ void App::startProject(Song s) {
   selMixer = song.masterId();
   piano.selPattern = kNoId;
   playlist.selected.clear();
+  playlist.pickerFind[0] = 0;  // K-645
   engine.setMode(song.playlist.empty() ? PlayMode::Pattern : PlayMode::Song);
   rackReveal.quietSwitch(engine.mode());  // J-77: a new project does not count as choosing PAT
   jack.restoreProjectLinks = true;        // K-357: apply auto-connect or template links when JACK is running
@@ -742,7 +822,11 @@ void App::applyStartup(bool plainLaunch) {
     in.lastExists = !recentFiles.empty() && (remotefs::isRemote(recentFiles.front()) || fs::exists(recentFiles.front(), ec));
   }
   in.defaultTemplate = !settings.getString("general.defaultTemplate").empty();
-  const launcher::StartupPlan plan = launcher::planStartup(in);
+  launcher::StartupPlan plan = launcher::planStartup(in);
+  if (host::safemode::on() && plan.action == launcher::StartAction::Last) {  // K-473: safe mode opens no project by itself
+    plan.action = launcher::StartAction::None;
+    plan.showLauncher = true;
+  }
   if (plan.markDemoShown) {
     settings.set("general.demoShown", true);
     settings.save(Settings::defaultPath());
@@ -758,6 +842,14 @@ void App::applyStartup(bool plainLaunch) {
 }
 
 bool App::openProject(const std::string& pathIn) {
+#ifdef GRIDLINE_PLUGIN_SHELL  // K-484: a single-plugin file opens no project (a drop on it loads into the plugin)
+  (void)pathIn;
+  return false;
+#endif
+  if (assistantFrames > 0) {  // K-483
+    const OpenKind k = openKindOf(pathIn);
+    if (k != OpenKind::Midi && k != OpenKind::Audio && stopsAssistant()) return false;
+  }
   // J-141: whatever opened (a project, or a file imported into the project), the
   // launcher gives way to it (J-167: a project once its load has finished).
   const bool ok = openProjectFile(pathIn);
@@ -840,9 +932,19 @@ void App::pollPresetImport() {
   }
 }
 
+void App::finishAutosave(bool wait) {
+  if (!autosaveJob_.valid()) return;
+  if (!wait && autosaveJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  const std::string err = autosaveJob_.get();
+  auto done = std::move(autosaveDone_);
+  autosaveDone_ = nullptr;
+  if (done) done(err);
+}
+
 bool App::saveProject(const std::string& path) { return saveProjectAs(path, saveFormatOf(path)); }
 
 bool App::saveProjectAs(const std::string& path, SaveFormat format, std::function<void()> then) {
+  finishAutosave(true);  // K-471 P2: never two writers of one file; an autosave being written finishes first
   crash::crumb("project save", isGridlineText(format) ? "gridline" : isGridlineZip(format) ? "zip" : "fl");
   crash::BusyScope busy("saving");
   captureHostedStates(*this);  // third-party plugin state into the song
@@ -854,9 +956,6 @@ bool App::saveProjectAs(const std::string& path, SaveFormat format, std::functio
   // K-47: the background saves write the song as it is now. By the time one is done the person may
   // have edited on (those edits stay unsaved) or opened another project (nothing of this applies to it).
   const uint64_t epoch = doc.projectEpoch(), serial = doc.saveSerial();
-  // N48-07 (checkpoint 49): the view is noted when the save starts (the view it was saved in), not only
-  // once the background write is done: a quit or an open in between lost it.
-  if (!collabui::active(*this)) livelook::projectSaved(*this, p);
   {  // K-297 (round 9): the plugin windows open now go in the project (view state: no undo step)
     std::vector<Song::OpenPluginWindow> wins;
     for (const auto& [owner, slot] : openPluginWindowList(*this)) wins.push_back({owner, slot});
@@ -867,20 +966,35 @@ bool App::saveProjectAs(const std::string& path, SaveFormat format, std::functio
     if (doc.song().portLinks != links) doc.patchSong([&links](Song& s) { s.portLinks = links; });
   }
   workspacesui::refreshProjectCopy(*this);  // K-237: the opt-in copy of the workspaces, as they are now
-  auto saved = [this, p, format, epoch, serial]() {
+  if (!collabui::active(*this)) {  // K-472 V2: the project's id goes into its file (its versions follow it)
+    const std::string uid = versionsui::projectUid(*this);
+    if (!uid.empty() && doc.song().info.uid != uid) doc.patchSong([&uid](Song& s) { s.info.uid = uid; });
+  }
+  // 0.8.0: a song in format 11 does not open in an older Gridline (said once per project, never for an autosave).
+  auto sayFormat = [this, p, format, autosave = autosaving_, eleven = needsFormat11(doc.song())]() {
+    static std::set<std::string> noted;
+    if (eleven && !autosave && (isGridlineText(format) || isGridlineZip(format)) && noted.insert(p).second)
+      notify("Gridline 0.7.9 and older cannot open this project: it uses something new in 0.8.0");
+  };
+  auto saved = [this, p, format, epoch, serial, sayFormat]() {
     if (doc.projectEpoch() != epoch) return;
     if (collabui::active(*this)) {  // J-111: a copy; the project stays the collaborative one
       notify("Saved a copy: " + fs::path(p).filename().string());
+      sayFormat();
       return;
     }
+    // What this version does not know is not in the saved file. Only now: a save that fails leaves the open project as it
+    // was, and Save asks for a new name again.
+    if (!doc.song().unknownParts.empty()) doc.patchSong([](Song& s) { s.unknownParts.clear(); });
+    versionsui::saved(*this, autosaving_, autosavedAs_);  // K-472 V2: a copy of what was saved
+    recspillui::projectSaved(*this);  // K-472 V7 follow-up: recovered takes saved: their recording spill goes
     projectPath = p;
     projectFormat = format;
     openedFrom.clear();
     doc.markSavedAt(serial);
     addRecent(p);
     rememberSketch(p);  // J-141: the launcher's tile shows what was saved
-    livelook::projectSaved(*this, p);  // N45-10: the view it was saved in
-    livelook::rowHeightsSaved(*this, p);  // checkpoint 56 (N55-06): the Set's row heights follow its file
+    sayFormat();
   };
   // What was waiting for this save (closing, opening another project) only goes on if nothing
   // unsaved would be lost by it.
@@ -899,6 +1013,8 @@ bool App::saveProjectAs(const std::string& path, SaveFormat format, std::functio
         // copies, so clearing the cache never leaves a saved project silent. The open song keeps
         // pointing at the cache (no edit is made to it); the next save reuses the copies.
         Song out = doc.song();
+        const bool names = !out.unknownParts.empty();  // the file does not name what it does not hold
+        out.unknownParts.clear();
         std::string copyErr;
         const fs::path pp = fs::u8path(p);
         std::string stem = pp.filename().u8string();
@@ -936,7 +1052,35 @@ bool App::saveProjectAs(const std::string& path, SaveFormat format, std::functio
           adopted += adoptProjectFolders(out, folders, pp.parent_path().u8string(), &moveErr);
           if (!moveErr.empty()) notify("Some edited audio stays where it was: " + moveErr, true);
         }
-        if (!gl::saveProject(p, adopted > 0 ? out : doc.song(), &err)) {
+        if (!collabui::active(*this)) versionsui::beforeSave(*this, p);  // K-472 V2: an older format's file is kept first
+        if (autosaving_ && !collabui::active(*this)) {
+          // K-471 P2: an autosave makes its text and writes it on a worker, from a copy of the song as it is
+          // now; tick finishes it (finishAutosave): the project is marked saved as of now, its version is
+          // of this copy, and edits made meanwhile stay unsaved.
+          auto copy = std::make_shared<const Song>(adopted > 0 || names ? std::move(out) : doc.song());
+          const versionsui::SavedState state = versionsui::savedState(*this, copy);
+          archive::pinUnpacked(doc.song());  // K-42: the samples it points at stay in the cache
+          autosaveJob_ = std::async(std::launch::async, [p, copy]() {
+            std::string e;
+            return gl::saveProject(p, *copy, &e) ? std::string() : (e.empty() ? std::string("unknown error") : e);
+          });
+          autosaveDone_ = [this, p, saved, state, epoch](const std::string& e) {
+            if (!e.empty()) {
+              notify("Could not save the project: " + e, true, p);
+              return;
+            }
+            if (doc.projectEpoch() != epoch) return;  // another project was opened meanwhile
+            autosaving_ = true;
+            autosavedAs_ = &state;
+            saved();
+            autosavedAs_ = nullptr;
+            notify("Saved " + fs::path(p).filename().string(), false, p);
+            autosaving_ = false;
+            logging::info("app", "autosaved " + fs::path(p).filename().string());
+          };
+          return true;
+        }
+        if (!gl::saveProject(p, adopted > 0 || names ? out : doc.song(), &err)) {
           notify("Could not save the project: " + err, true, p);
           return false;
         }
@@ -1019,6 +1163,8 @@ void App::saveAs(std::function<void()> then) {
   fileDialog.typeIndex = static_cast<int>(fmt);
   fileDialog.exts = fileDialog.types[static_cast<size_t>(fmt)].exts;
   fileDialog.name = withSaveExtension(ref.empty() ? doc.song().info.title : fs::path(ref).filename().string(), fmt);
+  if (!doc.song().unknownParts.empty() && !ref.empty())  // the file as it is keeps what this version does not know
+    fileDialog.name = withSaveExtension(projectStemOf(ref) + " copy", fmt);
   fileDialog.nameForType = [](const std::string& n, int t) { return withSaveExtension(n, static_cast<SaveFormat>(t)); };
   fileDialog.onOk = [this, then](const std::string& p) {
     const auto f = static_cast<SaveFormat>(std::clamp(fileDialog.typeIndex, 0, static_cast<int>(SaveFormat::Count) - 1));
@@ -1040,6 +1186,7 @@ void App::openDialog() {
 }
 
 void App::guardUnsaved(std::function<void()> action) {
+  if (stopsAssistant()) return;
   if (!doc.modified()) {
     action();
     return;
@@ -1051,11 +1198,13 @@ void App::guardUnsaved(std::function<void()> action) {
 
 void App::exportAudio(const std::string& path, int bits, int sampleRate, bool patternOnly, bool normalize) {
   captureHostedStates(*this);  // offline instances load the plugins' current state
+  const prov::Recorder rec(doc.song());  // K-321 c: the file's exact trail (Track Receipt)
   RenderOptions o;
   o.sampleRate = sampleRate;
   o.tail = doc.song().barTicks();
   o.patternMode = patternOnly;
   o.pattern = curPattern;
+  o.tapPass = rec.pass();
   AudioBuffer buf = renderSong(doc.song(), o);
   if (buf.frames == 0) {
     notify("Nothing to export: the " + std::string(patternOnly ? "pattern" : "playlist") + " is empty", true);
@@ -1074,11 +1223,11 @@ void App::exportAudio(const std::string& path, int bits, int sampleRate, bool pa
   for (size_t c = 0; c < buf.channels; ++c) std::copy(buf.plane(c), buf.plane(c) + out.frames, out.plane(c));
   std::string p = path;
   if (fs::path(p).extension().empty()) p += ".wav";
-  if (!writeWav(p, out, sampleRate, bits)) {
+  if (!writeWav(p, out, sampleRate, bits)) {  // origin: prov
     notify("Export failed: cannot write " + p, true);
     return;
   }
-  receipt::writeRenderOrigin(doc.song(), p);  // J-219 (Track Receipt)
+  prov::write(p, rec.origin(static_cast<double>(out.frames) / sampleRate));  // J-219 / K-321 c (Track Receipt)
   char msg[256];
   std::snprintf(msg, sizeof msg, "Exported %s (%.1f s)%s", fs::path(p).filename().string().c_str(),
                 static_cast<double>(out.frames) / sampleRate, !normalize && peak > 1.0f ? " — clipped, try Normalize" : "");
@@ -1116,7 +1265,11 @@ void App::showNewInstrument(ObjectId channel) {
   const Channel* c = doc.song().channel(channel);
   if (!c) return;
   selectChannel(channel);
-  if (autoOpens(c->plugin.type, c->plugin.data)) openChannelWindow(channel);
+  if (autoOpens(c->plugin.type, c->plugin.data) && !devchainui::showChannel(*this, channel)) openChannelWindow(channel);
+}
+
+void App::showChannel(ObjectId channel) {
+  if (!devchainui::showChannel(*this, channel)) togglePluginWindow(*this, PluginTarget{channel, -1});
 }
 
 void App::openChannelWindow(ObjectId channel) {
@@ -1144,7 +1297,7 @@ void App::selectChannel(ObjectId id, bool additive) {
 }
 
 void App::followSelection() {
-  static selfollow::State st;
+  selfollow::State& st = selFollow_;
   if (!settings.getBool("rack.selectionFollows")) {
     st.channel = selChannel, st.mixer = selMixer;
     return;
@@ -1161,43 +1314,66 @@ void App::openPianoRoll(ObjectId channel) {
   focusWindow = "Piano roll";
 }
 
-void App::previewSample(const std::string& path) {
-  if (remotefs::isRemote(path)) {  // K-42: read on a background decoder, and heard when it has arrived
-    previewWhenReady(path);
+void App::previewSample(const std::string& path, const char* from, ObjectId channel) {
+  if (*from) {  // K-612: a list's preview: the player's (the editors play their own takes)
+    preview::play(*this, channel != kNoId ? preview::channelSource(channel) : preview::fileSource(path), from);
     return;
   }
+  if (remotefs::isRemote(path)) {  // K-42: read on a background decoder, and heard when it has arrived
+    previewWhenReady(path, from, channel);
+    return;
+  }
+  engine.askPreview();
   SamplePtr s = sampleCache().get(path);
   if (!s) {
     notify("Cannot decode " + fs::path(path).filename().string(), true);
     return;
   }
-  engine.preview(s);
+  engine.preview(s, false, -1, PreviewInfo{from, path, channel});
 }
 
-void App::previewWhenReady(const std::string& path) {
-  pendingPreview_ = path;
+void App::previewWhenReady(const std::string& path, const char* from, ObjectId channel) {
+  pendingPreview_ = PreviewInfo{from, path, channel};
+  pendingAsk_ = engine.askPreview();
   pollPreview();
 }
 
 void App::pollPreview() {
-  if (pendingPreview_.empty()) return;
-  SampleCache& cache = sampleCache();
-  if (SamplePtr s = cache.request(pendingPreview_)) {
-    engine.preview(s);
-  } else if (cache.isPending(pendingPreview_)) {
+  if (pendingPreview_.path.empty()) return;
+  if (!engine.previewAsked(pendingAsk_)) {  // K-612: something newer was started, or Stop pressed
+    pendingPreview_ = {};
     return;
-  } else if (SamplePtr again = cache.request(pendingPreview_)) {  // (finished between the two calls)
-    engine.preview(again);
-  } else if (!cache.isPending(pendingPreview_)) {
-    notify("Cannot decode " + fs::path(pendingPreview_).filename().string(), true);
+  }
+  const std::string& path = pendingPreview_.path;
+  SampleCache& cache = sampleCache();
+  if (SamplePtr s = cache.request(path)) {
+    engine.preview(s, false, -1, pendingPreview_);
+  } else if (cache.isPending(path)) {
+    return;
+  } else if (SamplePtr again = cache.request(path)) {  // (finished between the two calls)
+    engine.preview(again, false, -1, pendingPreview_);
+  } else if (!cache.isPending(path)) {
+    notify("Cannot decode " + fs::path(path).filename().string(), true);
   } else {
     return;
   }
-  pendingPreview_.clear();
+  pendingPreview_ = {};
+}
+
+bool App::previewsFrom(const char* from, const std::string& path) const {
+  const PreviewInfo& now = engine.previewInfo();
+  const preview::Now p = preview::now(const_cast<App&>(*this));
+  if (p.loading && p.from == from && p.source.path == path) return true;
+  return (now.from == from && now.path == path) || (pendingPreview_.from == from && pendingPreview_.path == path && engine.previewAsked(pendingAsk_));
+}
+
+void App::stopPreviewFrom(const char* from) {
+  if (pendingPreview_.from == from) pendingPreview_ = {};
+  if (preview::now(*this).from == from || engine.previewInfo().from == from) preview::stop(*this);
 }
 
 void App::stopPreview() {
-  pendingPreview_.clear();
+  pendingPreview_ = {};
   engine.preview(nullptr);
 }
 
@@ -1253,37 +1429,11 @@ void App::saveNewVersion() {
   saveProjectAs(next.string(), projectFormat);
 }
 
-void App::backupBeforeRiskyEdit() {
-  // K-472 V0: the "before risky edits" backup levels. Only unsaved work needs one, and at most one
-  // every 30 seconds.
-  if (embedded || !backups || !backups->policy().backupBeforeRiskyEdit() || !doc.modified()) return;
-  const int64_t wall = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-  if (lastRiskyBackup_ != 0 && wall - lastRiskyBackup_ < 30) return;
-  lastRiskyBackup_ = wall;
-  std::string err;
-  if (backups->write(doc.song(), projectPath, wall, &err).empty() && !err.empty() && backups->failures() == 1)
-    notify("Backup failed: " + err, true);
+void App::backupBeforeRiskyEdit(const std::string& what) {
+  versionsui::beforeRisky(*this, "before " + what);  // K-472 V2: a version, not a backup
 }
 
-bool App::revertToLastBackup() {
-  crash::crumb("revert to backup");
-  auto list = backups->list(projectPath);
-  if (list.empty()) {
-    notify("No backup of this project yet", true);
-    return false;
-  }
-  Song s;
-  std::string err;
-  if (!loadProject(list.back(), s, &err)) {
-    notify("Could not read the backup: " + err, true);
-    return false;
-  }
-  backupBeforeRiskyEdit();
-  engine.stopToStart();
-  doc.editSong("revert to last backup", [&s](Song& x) { x = s; });
-  notify("Reverted to " + fs::path(list.back()).filename().string());
-  return true;
-}
+bool App::revertToLastVersion() { return versionsui::revertToLast(*this); }
 
 void App::newFromTemplate(const std::string& which) {
   if (which == "starter") {
@@ -1299,14 +1449,6 @@ void App::newFromTemplate(const std::string& which) {
     s = makeTrackerDemo();  // K-106 cp15: the Tracker's demo module
   } else if (which == "demo") {
     s = makeDemoTrack();  // J-135: the "Gridline" demo song
-    // K-112c (round 45): opened in Clips, the demo starts with its clips in the grid (as the reference's
-    // demo sets do): Prepare the live area, made part of the opened song (its saved starting point, so
-    // collaborators get the same; Studio's demo is not changed).
-    if (layoutui::active() == layout::Preset::Live) {
-      Document d(s);
-      ops::prepareClipGrid(d, std::max<Tick>(1, d.song().barTicks()) * livelook::kSceneBars);  // C44-07: one clip to a slot
-      s = d.song();
-    }
   } else {
     std::string err;
     if (!loadTemplate(which, s, &err)) {
@@ -1316,7 +1458,6 @@ void App::newFromTemplate(const std::string& which) {
     if (s.info.author.empty()) s.info.author = settings.getString("project.defaultAuthor");
   }
   startProject(std::move(s));
-  if (livelook::active(*this)) livelook::setDrawMode(*this, false);  // N45-12: Clips opens a set with the pointer
 }
 
 std::vector<std::string> App::templateFiles() const {
@@ -1355,9 +1496,11 @@ int App::exportStems(const std::string& dir, int bits, int sampleRate) {
     if (!fed) continue;
     Song solo = song;
     for (auto& m : solo.mixer) m.solo = m.id == id;
+    const prov::Recorder rec(solo);  // K-321 c: each stem's own trail
     RenderOptions o;
     o.sampleRate = sampleRate;
     o.tail = song.barTicks();
+    o.tapPass = rec.pass();
     AudioBuffer buf = renderSong(solo, o);
     if (buf.frames == 0 || buf.peak() < 1e-6f) continue;
     char num[32];
@@ -1365,22 +1508,18 @@ int App::exportStems(const std::string& dir, int bits, int sampleRate) {
     std::string name = song.info.title + " - " + num + " " + mixerTrackName(song, i) + ".wav";
     for (char& c : name)
       if (c == '/' || c == '\\' || c == ':') c = '-';
-    if (writeWav((fs::path(dir) / name).string(), buf, sampleRate, bits)) ++files;
+    const std::string file = (fs::path(dir) / name).string();
+    if (writeWav(file, buf, sampleRate, bits)) {  // origin: prov
+      prov::write(file, rec.origin(static_cast<double>(buf.frames) / sampleRate));
+      ++files;
+    }
   }
-  notify(files ? "Exported " + std::to_string(files) + " stem(s) to " + dir : std::string("Nothing to export: no insert track makes sound"),
+  notify(files ? i18n::plural(files, "Exported %d stem to %s", "Exported %d stems to %s", dir) : std::string("Nothing to export: no insert track makes sound"),
          files == 0);
   return files;
 }
 
 void App::closeAllWindows() {
-  // R02-06: in the Tracks layout the tracks area is the main window and the panes are part of it;
-  // closing all windows closes the floating ones only (dialogs, tool windows, plugin windows).
-  if (layoutui::active() == layout::Preset::Logic) {
-    showSettings = showInfo = showHistory = showHistoryTimeline = showAbout = showExport = showShortcuts = showPluginManager = showPerformance = showGroove = showLfoDetail = false;
-    showMaster = false;
-    closePluginWindows();
-    return;
-  }
   showBrowser = showRack = showPiano = showPlaylist = showMixer = false;
   showSettings = showInfo = showHistory = showHistoryTimeline = showAbout = showExport = showShortcuts = showPluginManager = showPerformance = showGroove = showLfoDetail = false;
   closePluginWindows();
@@ -1388,7 +1527,6 @@ void App::closeAllWindows() {
 
 void App::closePluginWindows() {
   closeAllHostedEditors(*this);
-  logicplug::closeMoreFx();  // K-297: Smooth's earlier effect windows too
   settingsChannel = kNoId;
   fxEditor = {kNoId, -1};
 }

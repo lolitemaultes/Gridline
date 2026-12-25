@@ -46,9 +46,24 @@ void contextMenu(App& a, Tick at);  // the lane's right-click menu at a tick (th
 // The piano roll's followers: the pitch classes of the chord sounding at a song tick (false: none), and
 // a pitch moved to the nearest of them (unchanged where no chord sounds; ties go down).
 bool chordTonesAt(const Song& s, Tick songTick, bool tones[12]);
-void pianoItems(App& a);
-int readFromSelection(App& a);  // the selected clips' chords into the lane (one undo step); the chords written  // the piano roll's menu: Show chord tones, Snap to chord tones, Melody...
+// K-477 H6: the chord that starts within the beat after the playhead (song mode, playing, View > Chord lane >
+// Show next chord on); id kNoId: none. progress: 0 at the start of that beat, 1 at the change.
+struct NextChord {
+  ObjectId id = kNoId;
+  Tick start = 0;
+  float progress = 0;
+};
+NextChord nextChord(App& a);
+int readFromSelection(App& a);  // the selected clips' chords into the lane (one undo step); the chords written
 int snapToChordTone(const Song& s, Tick songTick, int pitch);
+// K-477 H0 (A9): where an editor of `pattern` reads the song's chords and key: the clip it was opened from,
+// else the placement under the playhead, else the earliest placement (ops::patternSongPosition).
+Tick patternAt(App& a, ObjectId pattern);
+// K-574: where that pattern would begin: its tick t is heard at patternOrigin + t (before patternAt when the clip is
+// trimmed on its left side).
+Tick patternOrigin(App& a, ObjectId pattern);
+// The piano roll's View menu harmony group: Show chord tones, Snap to chord tones, Melody...
+void pianoItems(App& a);
 void viewItems(App& a);             // View: the chord lane shown / folded
 void keyMarkerItems(App& a, Tick at);  // Time markers: the key track (replaces "Add key marker" once it exists)
 void exportItems(App& a);           // File > Export: the chord track as MIDI
@@ -97,9 +112,12 @@ std::vector<harmony::ChordSpell> alternatives(const Song& s, ObjectId id, size_t
 std::string devReport(App& a);
 // The centre of the drawn pill of chord `index` (song order) last frame; false when not drawn.
 bool pillCentre(int index, ImVec2& out, ImVec2* size = nullptr);
+bool plusCentre(ImVec2& out);                 // K-477 H6 (dev): the "+" after the last chord (shown on hover)
+bool suggestRowCentre(int i, ImVec2& out);    // K-477 H6 (dev): suggestion i (1-based) while the list is open
 bool popRootCentre(int pc, ImVec2& out);
 // (dev) the Tracker's chord column as drawn this frame, and the keys its order list shows; the centre
 // of a pattern row in the column
+void devTrackerNext(int row);  // K-477 H6: the Tracker row outlined as the next chord (-1: none)
 void devTrackerColumn(float x0, float x1, float body0, float rowH, int firstRow, int chords, int cut = 0, const std::string& head = {});
 void devOrderKey(const std::string& key);
 bool trackerChordPoint(int row, ImVec2& out);  // (dev) the popover's root button for that pitch class

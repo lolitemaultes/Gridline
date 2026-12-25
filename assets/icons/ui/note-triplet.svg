@@ -1,0 +1,6 @@
+<!-- Gridline original (GPL-3.0), drawn on the Lucide 24-unit grid and stroke rules: a triplet: the figure 3 in its bracket -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.75 15.5V10h2.4" />
+  <path d="M18.85 10h2.4v5.5" />
+  <path d="M9.5 5.5h5L11.8 10a3.3 3.3 0 1 1-2.8 5" />
+</svg>

@@ -1,0 +1,87 @@
+--- topic
+id: plugin[gl.split]
+kind: window
+title: Key Zones
+summary: Splits incoming notes into four key and velocity zones, each with its own transpose.
+keywords: [split, zones, keyboard, notes]
+tags: [plugins, effects]
+status: draft
+---
+A note effect. Each zone has its own key range, velocity range and transpose. A note goes to every zone it fits or only to the first one.
+
+--- topic
+id: plugin[gl.split]/params/zone{n}On
+kind: pluginParam
+param: 0
+title: Zone {n} on
+summary: Turns zone {n} on.
+keywords: [zone, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.split]/params/zone{n}LowKey
+kind: pluginParam
+param: 1
+title: Zone {n} low key
+summary: The lowest key zone {n} catches.
+keywords: [zone, key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.split]/params/zone{n}HighKey
+kind: pluginParam
+param: 2
+title: Zone {n} high key
+summary: The highest key zone {n} catches.
+keywords: [zone, key, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.split]/params/zone{n}Transpose
+kind: pluginParam
+param: 3
+title: Zone {n} transpose
+summary: Shifts the notes zone {n} catches, up to 48 semitones.
+keywords: [zone, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.split]/params/zone{n}MinVelocity
+kind: pluginParam
+param: 4
+title: Zone {n} min velocity
+summary: The softest notes zone {n} catches.
+keywords: [zone, velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.split]/params/zone{n}MaxVelocity
+kind: pluginParam
+param: 5
+title: Zone {n} max velocity
+summary: The hardest notes zone {n} catches.
+keywords: [zone, velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.split]/params/overlap
+kind: pluginParam
+param: 24
+title: Overlap
+summary: Sends a note to every zone that catches it, or only to the first.
+keywords: [overlap, zones]
+tags: [plugins, instruments]
+status: draft
+---

@@ -325,6 +325,12 @@ BOOL (*origPeriodic)(id, SEL) = nullptr;
 
 NSDragOperation glDraggingEntered(id self, SEL sel, id<NSDraggingInfo> info) {
   if (self != native::gWindow) return origEntered ? origEntered(self, sel, info) : NSDragOperationNone;
+#if defined(GRIDLINE_MAC_DRAG_OUT)
+  if (ownDrag()) {  // K-559: it goes on in Gridline by itself
+    native::gHaveItems = false;
+    return NSDragOperationNone;
+  }
+#endif
   setCancelled(false);
   NSPasteboard* pb = [info draggingPasteboard];
   if (native::logTypes()) std::fprintf(stderr, "[drop] drag entered, source mask 0x%lx\n%s", static_cast<unsigned long>([info draggingSourceOperationMask]),
@@ -342,6 +348,9 @@ NSDragOperation glDraggingEntered(id self, SEL sel, id<NSDraggingInfo> info) {
 
 NSDragOperation glDraggingUpdated(id self, SEL sel, id<NSDraggingInfo> info) {
   if (self != native::gWindow) return origUpdated ? origUpdated(self, sel, info) : NSDragOperationNone;
+#if defined(GRIDLINE_MAC_DRAG_OUT)
+  if (ownDrag()) return NSDragOperationNone;
+#endif
   Event e;
   e.type = EventType::Move;
   native::locate(info, e.x, e.y);
@@ -356,6 +365,9 @@ void glDraggingExited(id self, SEL sel, id<NSDraggingInfo> info) {
     if (origExited) origExited(self, sel, info);
     return;
   }
+#if defined(GRIDLINE_MAC_DRAG_OUT)
+  if (ownDrag()) return;
+#endif
   Event e;
   e.type = EventType::Leave;
   post(e);

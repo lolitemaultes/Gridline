@@ -43,7 +43,7 @@ int main() {
   // ---- defaults look exactly as before
   const theme::Palette d = theme::makePalette(true, theme::Tweaks{}), l = theme::makePalette(false, theme::Tweaks{});
   expect(rgbOf(d.surface950) == 0x262C30 && rgbOf(d.surface900) == 0x353D42 && rgbOf(d.chrome) == 0x262C30 && rgbOf(d.text) == 0xD5DBDF &&
-             rgbOf(d.textDim) == 0xA2ABB0 && rgbOf(d.field) == 0x23282B && rgbOf(d.well) == 0x30373B && rgbOf(d.gridBar) == 0x1D2225,
+             rgbOf(d.textDim) == 0xB9C0C3 && rgbOf(d.field) == 0x23282B && rgbOf(d.well) == 0x30373B && rgbOf(d.gridBar) == 0x1D2225,
          "default dark palette unchanged");
   expect(rgbOf(l.surface950) == 0xC9D1D6 && rgbOf(l.surface900) == 0xE0E5E8 && rgbOf(l.chrome) == 0xC9D1D6 && rgbOf(l.text) == 0x1B2226 &&
              rgbOf(l.field) == 0xFAFBFC && rgbOf(l.well) == 0xD8DEE2 && l.dark == false,

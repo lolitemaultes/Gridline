@@ -1,10 +1,28 @@
+#include "A11yGraphUi.h"  // K-475
+#include "A11yKeys.h"  // K-475
+#include "A11yTree.h"  // K-475 A8
+#include "ButtonFace.h"
+#include "ColourKeep.h"  // K-598
+#include "OnOffPair.h"
+#include "ToggleLog.h"
 #include <cstdlib>
+#include "HelpCard.h"
 #include "BraidUi.h"
+#include "GsfLive.h"
+#include "GsfControls.h"
+#include "../core/GsfTypes.h"
+#include "core/GsfRegistry.h"
 #include "Look.h"
 #include "../core/I18n.h"
 #include "HostedUi.h"
 #include "MidiUi.h"
 #include "PluginUI.h"
+#include "HeaderPartsTable.h"
+#include "NextDefault.h"
+#include "../packs/Packs.h"  // K-484: stand-ins through the registry
+#include "GraphPoint.h"
+#include "GraphDev.h"
+#include "../core/ClampSafe.h"
 #include "../core/ParamText.h"
 #include "../core/PluginBrand.h"
 #include "../core/PluginStandIn.h"
@@ -20,6 +38,7 @@
 #include <map>
 #include <sstream>
 #include <utility>
+#include <vector>
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/Json.h"
 #include "../core/KnobMagnet.h"
@@ -36,14 +55,16 @@
 #include "LayoutAudit.h"
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
-#include "LogicPlugins.h"
 #include "LayoutStyleUi.h"
+#include "PlotLine.h"
 #include "PluginSkin.h"
 #include "Theme.h"
 #include "TypeInMenu.h"
 #include "UrlImportUi.h"
 #include "Widgets.h"
 #include "icons/Wordmark.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -52,31 +73,76 @@ namespace fs = std::filesystem;
 
 bool drawCustomEditor(App& a, const PluginTarget& t, float width);  // PluginEditors.cpp
 
+namespace {
+// K-688: a Junction's devices as last read from its data, one copy of the data for all of them.
+struct JunctionRead {
+  struct Node {
+    bool ok = false;
+    PluginState st;
+  };
+  std::string data;
+  bool fresh = false;
+  std::map<uint32_t, Node> nodes;  // (a device stays at its address while the Junction is read again)
+  // The open song's Junction at the last look (state(Document)): the same revision and place hold the same data.
+  const Document* doc = nullptr;
+  uint64_t rev = 0;
+  const char* at = nullptr;
+  size_t size = 0;
+  const PluginState* node(uint32_t id) const {
+    const auto it = nodes.find(id);
+    return it != nodes.end() && it->second.ok ? &it->second.st : nullptr;
+  }
+};
+// The Junction the device is in: nullptr once another plugin is in its place (one that takes over its data included).
+const PluginState* junctionOfDevice(const PluginTarget& t, const Song& s) {
+  const PluginState* host = PluginTarget{t.owner, t.slot}.state(s);
+  return host && (host->type == "gl.patcher" || host->type == "gl.patcherfx") ? host : nullptr;
+}
+JunctionRead& junctionRead(const PluginTarget& t) {
+  static std::map<uint64_t, JunctionRead> cache;
+  return cache[PluginTarget{t.owner, t.slot}.key()];
+}
+void readJunction(JunctionRead& j, const PluginState& host) {
+  j.data = host.data, j.fresh = true, j.doc = nullptr;
+  for (auto& [id, n] : j.nodes) n.ok = false;
+  packs::modulation::JGraph g = packs::modulation::junctionOf(host);
+  for (packs::modulation::JNode& n : g.nodes) {
+    JunctionRead::Node& to = j.nodes[n.id];
+    to.st = std::move(n.plugin), to.ok = true;
+  }
+  ++junctionReads().parsed;
+}
+}  // namespace
+
+JunctionReads& junctionReads() {
+  static JunctionReads r;
+  return r;
+}
+
+const PluginState* PluginTarget::state(const Document& d) const {
+  if (!node || noteFx >= 0) return state(d.song());
+  const PluginState* host = junctionOfDevice(*this, d.song());
+  if (!host) return nullptr;
+  JunctionRead& j = junctionRead(*this);
+  if (j.doc != &d || j.rev != d.revision() || j.at != host->data.data() || j.size != host->data.size()) {
+    state(d.song());
+    j.doc = &d, j.rev = d.revision(), j.at = host->data.data(), j.size = host->data.size();
+  }
+  return j.node(node);
+}
+
 const PluginState* PluginTarget::state(const Song& s) const {
   if (noteFx >= 0) {  // round 22: a note processor of a channel
     const Channel* c = s.channel(owner);
     return c && static_cast<size_t>(noteFx) < c->noteFx.size() ? &c->noteFx[static_cast<size_t>(noteFx)] : nullptr;
   }
   if (node) {  // K-7: a module in a Junction (read from the Junction's data while that changes)
-    const PluginState* host = PluginTarget{owner, slot}.state(s);
+    const PluginState* host = junctionOfDevice(*this, s);
     if (!host) return nullptr;
-    struct Cached {
-      std::string data;
-      bool ok = false;
-      PluginState st;
-    };
-    static std::map<uint64_t, Cached> cache;
-    Cached& c = cache[key()];
-    if (c.data != host->data || !c.ok) {
-      c.data = host->data;
-      c.ok = false;
-      const packs::modulation::JGraph g = packs::modulation::junctionOf(*host);
-      if (const packs::modulation::JNode* n = g.node(node)) {
-        c.st = n->plugin;
-        c.ok = true;
-      }
-    }
-    return c.ok ? &c.st : nullptr;
+    JunctionRead& j = junctionRead(*this);
+    if (!j.fresh || j.data != host->data) readJunction(j, *host);
+    ++junctionReads().compared;
+    return j.node(node);
   }
   if (isChannel()) {
     const Channel* c = s.channel(owner);
@@ -90,6 +156,11 @@ const PluginState* PluginTarget::state(const Song& s) const {
 
 const PluginInfo* PluginTarget::info(const Song& s) const {
   const PluginState* st = state(s);
+  return st ? findPlugin(st->type) : nullptr;
+}
+
+const PluginInfo* PluginTarget::info(const Document& d) const {
+  const PluginState* st = state(d);
   return st ? findPlugin(st->type) : nullptr;
 }
 
@@ -111,7 +182,7 @@ const ScopeTap* PluginTarget::inputTap(App& a) const {
 void setPluginState(App& a, const PluginTarget& t, const PluginState& st0, const std::string& label, uint64_t mergeKey) {
   if (t.node) {  // K-7: into the Junction's data
     const PluginTarget host{t.owner, t.slot};
-    const PluginState* cur = host.state(a.doc.song());
+    const PluginState* cur = host.state(a.doc);
     if (!cur) return;
     PluginState ns = *cur;
     if (packs::modulation::junctionSetNodeState(ns, t.node, st0)) setPluginState(a, host, ns, label, mergeKey);
@@ -122,30 +193,34 @@ void setPluginState(App& a, const PluginTarget& t, const PluginState& st0, const
     return;
   }
   PluginState st = st0;
-  if (const PluginState* cur = t.state(a.doc.song()); cur && st.original.empty() && !cur->original.empty() && cur->type == st.type)
+  if (const PluginState* cur = t.state(a.doc); cur && st.original.empty() && !cur->original.empty() && cur->type == st.type)
     st.original = cur->original;  // a stand-in stays one (PluginStandIn.h)
   if (t.isChannel())
     a.doc.editChannel(t.owner, label, [&](Channel& c) { c.plugin = st; }, mergeKey);
   else
-    a.doc.editMixerTrack(t.owner, label, [&](MixerTrack& m) { m.slots[static_cast<size_t>(t.slot)].plugin = st; }, mergeKey);
+    a.doc.editMixerTrack(t.owner, label, [&](MixerTrack& m) {
+      if (t.slot >= 0 && static_cast<size_t>(t.slot) < m.slots.size()) m.slots[static_cast<size_t>(t.slot)].plugin = st;  // K-525: lists shorten
+    }, mergeKey);
 }
 
 void keepStandIn(App& a, const PluginTarget& t) {
-  const PluginState* cur = t.state(a.doc.song());
+  const PluginState* cur = t.state(a.doc);
   if (!cur || cur->original.empty()) return;
   const std::string label = std::string("Replace with ") + (findPlugin(cur->type) ? findPlugin(cur->type)->name : cur->type);
   if (t.isChannel())
     a.doc.editChannel(t.owner, label, [&](Channel& c) { c.plugin.original.clear(); });
   else
-    a.doc.editMixerTrack(t.owner, label, [&](MixerTrack& m) { m.slots[static_cast<size_t>(t.slot)].plugin.original.clear(); });
+    a.doc.editMixerTrack(t.owner, label, [&](MixerTrack& m) {
+      if (t.slot >= 0 && static_cast<size_t>(t.slot) < m.slots.size()) m.slots[static_cast<size_t>(t.slot)].plugin.original.clear();
+    });
 }
 
 void drawStandInNote(App& a, const PluginTarget& t, float width) {
-  const PluginState* cur = t.state(a.doc.song());
+  const PluginState* cur = t.state(a.doc);
   if (!cur || cur->original.empty()) return;
   const auto& P = pal();
   const PluginState st = *cur;
-  const std::string what = standin::describe(st);
+  const std::string what = packs::standInDescribe(st);  // K-484: through the registry
   const PluginInfo* info = findPlugin(st.type);
   const std::string keep = std::string(i18n::tr("Replace with")) + " " + (info ? info->name : st.type);
   ImGui::PushID("standin");
@@ -155,7 +230,7 @@ void drawStandInNote(App& a, const PluginTarget& t, float width) {
   ImGui::PopStyleColor();
   if (ImGui::IsItemHovered()) {
     standin::Original o;
-    standin::fromText(st.original, o);
+    packs::standInOriginal(st.original, o);
     std::string tip = i18n::tr("The plugin and its own settings are kept unchanged: the project opens with it again once it is installed.");
     // Plasma's note names no other product: older saves can hold the source's own wording
     const bool neutral = st.type == "gl.plasma";
@@ -282,20 +357,20 @@ HeaderState& headerFor(const PluginTarget& t, const std::string& type, const Plu
 
 namespace pui {
 void compareStore(App& a, const PluginTarget& t) {
-  if (const PluginState* st = t.state(a.doc.song())) headerFor(t, st->type).spare = *st;
+  if (const PluginState* st = t.state(a.doc)) headerFor(t, st->type).spare = livePluginState(a, t);  // (K-562)
 }
 void compareFlip(App& a, const PluginTarget& t) {
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   if (!st) return;
   HeaderState& h = headerFor(t, st->type);
   if (h.spare.type != st->type) h.spare = *st;
-  PluginState cur = *st;
+  PluginState cur = livePluginState(a, t);
   setPluginState(a, t, h.spare, "compare A/B");
   h.spare = cur;
   h.onB = !h.onB;
 }
 void compareSetSpare(App& a, const PluginTarget& t, const PluginState& other) {
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   if (!st) return;
   HeaderState& h = headerFor(t, st->type);
   h.spare = other;
@@ -324,6 +399,7 @@ void pluginReplaced(const PluginTarget& t) {
   }
 }
 void devPickPreset(const PluginTarget& t, int index) { headers[t.key()].devPick = index; }
+bool devSavePreset(App& a, const PluginTarget& t, const std::string& name) { return saveUserPreset(a, livePluginState(a, t), name); }
 DevHeaderMix& devHeaderMix() {
   static DevHeaderMix m;
   return m;
@@ -384,14 +460,15 @@ namespace pui {
 HeaderPartsReg::HeaderPartsReg(const char* type, HeaderPartsFn fn) { partsRegistry()[type] = fn; }
 
 const HeaderParts* headerParts(App& a, const PluginTarget& t) {
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   if (!st) return nullptr;
   const auto it = partsRegistry().find(st->type);
-  if (it == partsRegistry().end() || !it->second) return nullptr;
+  const HeaderPartsFn fn = it != partsRegistry().end() ? it->second : packs::builtinHeaderParts(st->type);
+  if (!fn) return nullptr;
   PartsCache& c = gPartsCache[t.key()];
   if (c.frame != ImGui::GetFrameCount()) {
     c.frame = ImGui::GetFrameCount();
-    c.parts = it->second(a, t);
+    c.parts = fn(a, t);
     c.has = true;
   }
   return c.has ? &c.parts : nullptr;
@@ -419,9 +496,9 @@ bool pageTabs(App& a, const char* id, const std::string& type, const std::vector
     if (total(pad, gap) > maxW) pad = 6.0f, gap = 2.0f;
     if (total(pad, gap) > maxW && !labels.empty()) {
       const int n = static_cast<int>(labels.size());
-      idx = std::clamp(idx, 0, n - 1);
+      idx = gl::clampSafe(idx, 0, n - 1);
       ImGui::SetNextItemWidth(std::min(maxW, 180.0f));
-      if (ImGui::BeginCombo("##pagelist", i18n::tr(labels[static_cast<size_t>(idx)]))) {
+      if (ui::FitBeginCombo("##pagelist", i18n::tr(labels[static_cast<size_t>(idx)]))) {
         for (int i = 0; i < n; ++i) {
           std::string item = i18n::tr(labels[static_cast<size_t>(i)]);
           if (dot && dot(i)) item += "  \xe2\x80\xa2";
@@ -436,22 +513,31 @@ bool pageTabs(App& a, const char* id, const std::string& type, const std::vector
   }
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 at = ImGui::GetCursorScreenPos();
-  for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+  const int nTabs = static_cast<int>(labels.size());
+  // K-633: one track, the tabs touching in it, the chosen one the tinted face (no bar), as the editors' own page tabs.
+  // The row stays as wide as it was with gaps: each joint is shared by its two tabs.
+  auto lead = [&](int i) { return i == 0 ? 0.0f : gap * 0.5f; };
+  auto tail = [&](int i) { return i + 1 == nTabs ? 0.0f : gap * 0.5f; };
+  float trackW = 0;
+  for (int i = 0; i < nTabs; ++i) trackW += std::ceil(ui::TextSizeExact(i18n::tr(labels[static_cast<size_t>(i)])).x + pad * 2) + lead(i) + tail(i);
+  if (nTabs > 0) ui::face::track(dl, at, ImVec2(at.x + trackW, at.y + h), 4.0f);
+  for (int i = 0; i < nTabs; ++i) {
     const char* lbl = i18n::tr(labels[static_cast<size_t>(i)]);
-    const float tw = ui::TextSizeExact(lbl).x, bw = std::ceil(tw + pad * 2);
+    const float tw = ui::TextSizeExact(lbl).x, bw = std::ceil(tw + pad * 2) + lead(i) + tail(i);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(at);
     if (ImGui::InvisibleButton(lbl, ImVec2(bw, h)) && idx != i) idx = i, changed = true;
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Tab, ""), a11ytree::states(idx == i ? a11y::state::Selected : 0);  // K-475 A8b
+    gsf::live::autoItem(id, {}, "#option:" + std::to_string(i));  // K-482 H1: the header's page tabs page[#option:k] ("Op 1", "Effects + EQ" are no interface texts)
     const bool hov = ImGui::IsItemHovered(), on = idx == i;
     if (hov && static_cast<size_t>(i) < hints.size() && hints[static_cast<size_t>(i)]) ui::Hint(hints[static_cast<size_t>(i)]);
-    if (on) dl->AddRectFilled(at, ImVec2(at.x + bw, at.y + h), theme::withAlpha(P.paper, P.dark ? 0.05f : 0.45f), theme::kRadius);
-    else if (hov) dl->AddRectFilled(at, ImVec2(at.x + bw, at.y + h), theme::withAlpha(P.paper, P.dark ? 0.03f : 0.25f), theme::kRadius);
+    const ImVec2 f0(at.x + (i == 0 ? 2.0f : 1.0f), at.y + 2.0f), f1(at.x + bw - (i + 1 == nTabs ? 2.0f : 1.0f), at.y + h - 2.0f);
+    const theme::FaceLook look = ui::face::segment(dl, f0, f1, 3.0f, on, hov, ImGui::IsItemActive(), false, family, "pui::pageTabs");
     const float ty = theme::textTop(ImGui::GetFont(), fpt, at.y, h);
-    dl->AddText(ImVec2(std::round(at.x + pad), ty), on ? P.text : (hov ? P.text : P.textDim), lbl);
-    if (on) dl->AddRectFilled(ImVec2(at.x + pad * 0.5f, at.y + h - 2), ImVec2(at.x + bw - pad * 0.5f, at.y + h), family, 1.0f);
+    dl->AddText(ImVec2(std::round(at.x + (bw - tw) * 0.5f), ty), look.text, lbl);
     if (dot && dot(i)) dl->AddCircleFilled(ImVec2(at.x + bw - 6, at.y + 7), 2.5f, family, 10);
     ImGui::PopID();
-    at.x += bw + gap;
+    at.x += bw;
   }
   ImGui::PopFont();
   ImGui::PopID();
@@ -470,7 +556,7 @@ float choiceSwitchWidth(const PluginInfo& info, int param, const char* caption) 
 }
 
 void choiceSwitch(App& a, const PluginTarget& t, int param, const char* caption, const char* hint) {
-  const PluginInfo* info = t.info(a.doc.song());
+  const PluginInfo* info = t.info(a.doc);
   if (!info || param < 0 || param >= static_cast<int>(info->params.size())) return;
   const ParamDesc& d = info->params[static_cast<size_t>(param)];
   const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -483,7 +569,7 @@ void choiceSwitch(App& a, const PluginTarget& t, int param, const char* caption,
   std::vector<const char*> labels;
   for (const auto& c : d.choices) labels.push_back(c.c_str());
   const double v = paramValue(a, t, param);
-  int idx = std::clamp(static_cast<int>(std::lround(v)), 0, std::max(0, static_cast<int>(labels.size()) - 1));
+  int idx = gl::clampSafe(static_cast<int>(std::lround(v)), 0, std::max(0, static_cast<int>(labels.size()) - 1));
   ImGui::PushID(param);
   if (labels.size() > 3) {  // a list: one box (as the preset box), centred on the row like it
     float seg = 0;
@@ -496,7 +582,8 @@ void choiceSwitch(App& a, const PluginTarget& t, int param, const char* caption,
     }
   } else {
     ImGui::SetCursorScreenPos(ImVec2(x, at.y));
-    if (ui::Segmented("##hsw", labels.data(), static_cast<int>(labels.size()), &idx, 0, kCtl)) setParamValue(a, t, param, idx);
+    nameNextSegmented(t.pid(param));  // GSF: …/params/x[#option:k], not hsw[#option:k]
+    if (ui::SetNextSegmentedJoined(), ui::Segmented("##hsw", labels.data(), static_cast<int>(labels.size()), &idx, 0, kCtl)) setParamValue(a, t, param, idx);
   }
   ImGui::PopID();
   const ImVec2 r0(x, at.y), r1 = ImGui::GetItemRectMax();
@@ -519,6 +606,13 @@ const HeaderLayout* headerLayout(const PluginTarget& t) {
   return it == gLayouts.end() ? nullptr : &it->second;
 }
 
+const HeaderLayout* latestHeader() {
+  const HeaderLayout* best = nullptr;
+  for (const auto& [key, L] : gLayouts)
+    if (!best || L.frame > best->frame) best = &L;
+  return best;
+}
+
 void devPrintHeaderLayouts(int frame) {
   for (const auto& [key, L] : gLayouts) {
     if (L.frame < frame - 1) continue;
@@ -535,6 +629,11 @@ void devPrintHeaderLayouts(int frame) {
 bool headerDrawn(const PluginTarget& t) {
   const auto it = gLayouts.find(t.key());
   return it != gLayouts.end() && it->second.frame == ImGui::GetFrameCount();
+}
+
+bool headerShowsSwitches(const PluginTarget& t) {
+  const auto it = gLayouts.find(t.key());
+  return it == gLayouts.end() || it->second.frame != ImGui::GetFrameCount() || it->second.switchesShown;
 }
 
 bool hostShowsName() { return gBodyDepth > 0; }
@@ -558,10 +657,7 @@ float pluginHeaderWidth(App& a, const PluginInfo& info) {
   return std::ceil(kCtl + 8 + mark + kSep + 22 + 2 + kBoxMin + 2 + 22 + 2 + 22 + kSep + kCompareW);
 }
 
-bool pluginHeaderTwoRows(App& a) {
-  return layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic) &&
-         !a.settings.getBool("ui.logicPluginHeaderCompact");
-}
+bool pluginHeaderTwoRows(App&) { return false; }
 
 // The header's preset list: the factory presets (`factory` of them), then the preset library.
 static std::vector<std::string> headerPresetNames(App& a, const PluginInfo& info, size_t& factory) {
@@ -593,8 +689,9 @@ static bool applyHeaderPreset(App& a, const PluginTarget& t, HeaderState& h, int
     ns = presetStateKeepingData(*info, static_cast<size_t>(idx), st->data);  // factory presets keep the loaded sample
   } else {
     if (!loadPreset(lib[static_cast<size_t>(idx) - factoryCount].file, info->type, ns)) return false;
-    if (ns.data.empty()) ns.data = st->data;  // presets without their own data keep the current one
+    ns.data = loadedPresetData(*info, ns.data, st->data);  // presets without their own data keep the current one
   }
+  keepViewState(*info, *st, ns);  // K-535 A10: the editor's view stays as it is
   setPluginState(a, t, ns, "load preset");
   h.presetIndex = idx;
   h.presetName = static_cast<size_t>(idx) < factoryCount ? names[static_cast<size_t>(idx)] : lib[static_cast<size_t>(idx) - factoryCount].name;
@@ -639,8 +736,11 @@ void drawPluginHeader(App& a, const PluginTarget& t, bool rule) {
 static void drawPlaceholderHeader(App& a, const PluginTarget& t, const PluginState& st, const PluginHeaderOptions& o) {
   const auto& P = pal();
   std::string name, fmt;
+#ifndef GRIDLINE_PLUGIN_SHELL  // K-484: a single-plugin file hosts no other plugins
   if (isHostedType(st.type)) hostedHeaderName(st, name, fmt);
-  else name = st.type;
+  else
+#endif
+    name = st.type;
   ImGui::PushID(static_cast<int>(t.key()));
   const float rowTop = ImGui::GetCursorScreenPos().y, x0 = ImGui::GetCursorScreenPos().x;
   const float right = x0 + std::max(120.0f, o.width > 0 ? o.width : ImGui::GetContentRegionAvail().x);
@@ -661,6 +761,8 @@ static void drawPlaceholderHeader(App& a, const PluginTarget& t, const PluginSta
                        theme::rgb(theme::role::kMenu, 0.85f)))
       ImGui::OpenPopup("##hdrmenupop");
     rec("menu");
+    // the menu drops from under its button (it opened at the pointer, over the header and its wordmark)
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 2), ImGuiCond_Appearing);
     if (ImGui::BeginPopup("##hdrmenupop")) {
       o.menu();
       if (o.pageCount > 0 && o.page) {
@@ -687,6 +789,7 @@ static void drawPlaceholderHeader(App& a, const PluginTarget& t, const PluginSta
   ImGui::InvisibleButton((name + "##wordmark").c_str(), ImVec2(std::min(room, std::ceil(nw + (fmt.empty() ? 0.0f : 40.0f))), kMarkH));
   ui::Hint(name);
   rec("wordmark");
+  gsf::live::item("header/name");  // K-482 H1: the plugin's name in its window header
   dl->PushClipRect(p, ImVec2(p.x + room, p.y + kMarkH), true);
   ImGui::PushFont(a.fontBold, 15.0f);
   dl->AddText(ImVec2(p.x, theme::textTop(ImGui::GetFont(), 15.0f, p.y, kMarkH)), P.text, name.c_str());
@@ -700,8 +803,8 @@ static void drawPlaceholderHeader(App& a, const PluginTarget& t, const PluginSta
   headerNamed(t);
   if (o.pageCount > 0 && o.page) {
     ImGui::SetCursorScreenPos(ImVec2(right - pagesW, cy - kCtl * 0.5f));
-    int pg = std::clamp(*o.page, 0, o.pageCount - 1);
-    if (ui::Segmented("##winpages", o.pages, o.pageCount, &pg, seg, kCtl, o.pageHints)) *o.page = pg;
+    int pg = gl::clampSafe(*o.page, 0, o.pageCount - 1);
+    if (ui::SetNextSegmentedJoined(), ui::Segmented("##winpages", o.pages, o.pageCount, &pg, seg, kCtl, o.pageHints)) *o.page = pg;
     rec("pages");
   }
   ImGui::PopID();
@@ -740,12 +843,8 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
 
   const bool ownPresets = parts && parts->presetGroup;  // Plasma: its own sound picker in the preset slot
   int drewMark = 0, drewPicker = 0;  // K-164: what this header drew, for GL_HEADER_REPORT
-  // K-112b: the Smooth layout's header has two rows: this row, then compare, copy and paste, undo, view
-  // and link (a per-user setting folds the second row away).
-  const bool twoRows = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-  const bool row2 = twoRows && !a.settings.getBool("ui.logicPluginHeaderCompact");
   const MixerTrack* fxOwner = t.isChannel() || t.noteFx >= 0 ? nullptr : s.mixerTrack(t.owner);
-  const bool fxItems = o.effectItems && fxOwner && t.node == 0;
+  const bool fxItems = o.effectItems && fxOwner && t.node == 0 && t.slot >= 0 && static_cast<size_t>(t.slot) < fxOwner->slots.size();
   const bool hosted = isHostedType(info->type);
 
   // ---- widths (logical px) ----
@@ -757,7 +856,9 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
   const bool hasMark = !hosted && pui::wordmarkSize(info->type, kMarkH).x > 0;
   float markFull = hasMark ? pui::wordmarkSize(info->type, kMarkH).x : 0.0f, markIcon = hasMark ? kMarkH : 0.0f;
   std::string hostedName, fmt;
+#ifndef GRIDLINE_PLUGIN_SHELL
   if (hosted) hostedHeaderName(*st, hostedName, fmt);
+#endif
   const std::string& shownName = hosted ? hostedName : info->name;
   float nameW = 0;
   if (!hasMark) {  // a hosted plugin: its name as plain text, then its format
@@ -775,7 +876,16 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
   }
   const float swW = parts && parts->switches ? std::ceil(parts->switchesW) : 0.0f;
   const bool hasPages = parts && !parts->pages.empty() && o.stripTabs;
-  const float onW = std::ceil(std::max(ui::TextButtonWidth("On"), ui::TextButtonWidth("Bypassed")));
+  // K-543 (user 12-17): the editor's page tabs are on the row too (one segmented control, 22 px), or one page list
+  // when they do not fit; there is no strip under the header.
+  float tabsFull = 0;
+  if (hasPages) {
+    float seg = 0;  // (ui::Segmented: every segment the widest label's width)
+    for (const char* l : parts->pages) seg = std::max(seg, ImGui::CalcTextSize(i18n::tr(l)).x + ImGui::GetStyle().FramePadding.x * 2);
+    tabsFull = std::ceil(seg * static_cast<float>(parts->pages.size()) + 4);
+  }
+  const float tabsList = hasPages ? std::min(tabsFull, 150.0f) : 0.0f;
+  const float onW = std::ceil(ImGui::CalcTextSize("Bypassed").x + ImGui::GetStyle().FramePadding.x * 2);  // (a width only: the word is not drawn)
   float pageSeg = 0;
   if (o.pageCount > 0) {
     const float pad = ImGui::GetStyle().FramePadding.x;
@@ -783,41 +893,54 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
   }
   const float pagesW = o.pageCount > 0 ? pageSeg * static_cast<float>(o.pageCount) + 4 : 0.0f;
   float winW = pagesW + (o.windowItems ? o.windowItemsW + (pagesW > 0 ? 6 : 0) : 0.0f);
-  if (fxItems) winW += (winW > 0 ? 6 : 0) + (twoRows ? kCtl : onW) + 6 + kMixW;
-  const float foldBtnW = twoRows ? 6 + kCtl : 0.0f;  // Smooth: the second row's fold button after save
-  auto presetGroupW = [&](float bx) { return ownPresets ? parts->presetW : 22 + 2 + bx + 2 + 22 + 2 + 22 + foldBtnW; };
+  if (fxItems) winW += (winW > 0 ? 6 : 0) + onW + 6 + kMixW;
+  auto presetGroupW = [&](float bx) { return ownPresets ? parts->presetW : 22 + 2 + bx + 2 + 22 + 2 + 22; };
+  bool tabsRow = true;  // false: the page list in place of the tabs
   auto need = [&](float bx, bool swOn, bool abOn, bool full) {
     float w = (menuW > 0 ? menuW + 8 : 0) + (full ? markFull : markIcon) + kSep + presetGroupW(bx);
     if (abOn) w += kSep + kCompareW;
+    if (hasPages) w += kSep + (tabsRow ? tabsFull : tabsList);
     w += 12 + 1;  // the least flexible space (+1: controls that round up by a pixel never reach the edge)
     if (swOn && swW > 0) w += swW;
     if (winW > 0) w += (swOn && swW > 0 ? kSep : 0) + winW;
     return w;
   };
   // ---- the fold steps (B2), one at a time until the row fits ----
-  const bool abPossible = !twoRows;  // (Smooth: compare is on its second row)
   float box = kBoxMax;
-  bool swRow = true, abRow = abPossible, fullMark = true;
+  bool swRow = true, abRow = true, fullMark = true;
   int fold = 0;
   bool widened = false;  // (the row needs more than the window gives: it asks for 2 px of room more)
   auto boxFor = [&](bool swOn, bool abOn, bool full) { return std::clamp(std::floor(kBoxMax - (need(kBoxMax, swOn, abOn, full) - avail)), kBoxMin, kBoxMax); };
+  // K-543: one row always. The fold order: the preset box narrows (1), A / B / copy go into the menu (3), the wordmark
+  // shows its icon (4), the page tabs become one page list (5), and last the plugin's switches go into the menu (2);
+  // nothing ever wraps onto a second line. (The numbers keep their old meaning for the tests.)
   if (need(kBoxMax, true, abRow, true) > avail) {
     fold = 1;
     box = boxFor(true, abRow, true);
-    if (need(box, true, abRow, true) > avail && swW > 0) fold = 2, swRow = false, box = boxFor(false, abRow, true);
-    if (need(box, swRow, abRow, true) > avail && abRow) fold = 3, abRow = false, box = boxFor(swRow, false, true);
-    if (need(box, swRow, abRow, true) > avail) fold = 4, fullMark = false, box = boxFor(swRow, abRow, false);
+    if (need(box, true, abRow, true) > avail && abRow) fold = 3, abRow = false, box = boxFor(true, false, true);
+    if (need(box, true, abRow, true) > avail) fold = 4, fullMark = false, box = boxFor(true, abRow, false);
+    if (need(box, true, abRow, fullMark) > avail && hasPages && tabsRow) fold = 5, tabsRow = false, box = boxFor(true, abRow, fullMark);
+    if (need(box, true, abRow, fullMark) > avail && swW > 0) {
+      // the switches leave the row (into the editor's body, or the menu): the row folds again without them, from the
+      // start, so A / B, the wordmark and the tabs come back where there is room for them now
+      swRow = false, abRow = true, fullMark = true, tabsRow = true, fold = 2;
+      box = boxFor(false, true, true);
+      if (need(box, false, abRow, true) > avail) abRow = false, box = boxFor(false, false, true);
+      if (need(box, false, abRow, true) > avail) fullMark = false, box = boxFor(false, abRow, false);
+      if (need(box, false, abRow, fullMark) > avail && hasPages) tabsRow = false, box = boxFor(false, abRow, fullMark);
+    }
     // The menu, the preset group and the window items never fold: a window narrower than they need is
     // widened to them (the row takes that width; the window holds its rows' width from the next frame).
     if (const float least = std::ceil(need(box, swRow, abRow, false)); least > avail) avail = least, right = std::floor(x0 + avail), widened = true;
   }
-  const bool strip = hasPages || (swW > 0 && !swRow);
+  const bool strip = false;  // K-543: never a second row
 
   pui::HeaderLayout& L = gLayouts[t.key()];
   L = pui::HeaderLayout{};
   L.type = info->type;
   L.fold = fold;
   L.strip = strip;
+  L.switchesShown = swRow || swW <= 0;
   L.frame = ImGui::GetFrameCount();
   L.rowY0 = rowTop;
   L.rowY1 = rowTop + kRowH;
@@ -841,12 +964,14 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
     if (ui::IconButton("##hdrmenu", ui::Icon::Menu, open, kCtl, o.menuHint, theme::rgb(theme::role::kMenu), theme::rgb(theme::role::kMenu, 0.85f)))
       ImGui::OpenPopup("##hdrmenupop");
     rec("menu");
+    // the menu drops from under its button (it opened at the pointer, over the header and its wordmark)
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 2), ImGuiCond_Appearing);
     if (ImGui::BeginPopup("##hdrmenupop")) {
       o.menu();
-      if (!abRow && abPossible) {  // B2 fold step 3: compare lives here
+      if (!abRow) {  // B2 fold step 3: compare lives here
         ImGui::Separator();
         if (ImGui::MenuItem(h.onB ? i18n::tr("Compare: switch to A") : i18n::tr("Compare: switch to B"))) pui::compareFlip(a, t);
-        if (ImGui::MenuItem(i18n::tr("Compare: copy to the other side"))) h.spare = *st;
+        if (ImGui::MenuItem(i18n::tr("Compare: copy to the other side"))) h.spare = livePluginState(a, t);
       }
       if (o.pageCount > 0 && o.page) {  // the window's page switch, from the menu too
         ImGui::Separator();
@@ -854,6 +979,14 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
           if (ImGui::MenuItem(i18n::tr(o.pages[i]), nullptr, *o.page == i)) *o.page = i;
       }
       if (parts && parts->menuItems) parts->menuItems(a, t);
+      if (swW > 0 && !swRow && !parts->bodyFallback) {  // K-543, last fold step: the plugin's own switches, here rather than on a second row
+        ImGui::Separator();
+        ImGui::PushID("##hdrswmenu");
+        ImGui::BeginGroup();
+        parts->switches(a, t);
+        ImGui::EndGroup();
+        ImGui::PopID();
+      }
       ImGui::EndPopup();
     }
     x += menuW + 8;
@@ -872,6 +1005,7 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
       ui::Hint(tag.empty() ? name : name + "  \xC2\xB7  " + tag);  // the one-line description, on hover
     }
     rec("wordmark");
+    gsf::live::item("header/name");  // K-482 H1
     if (hasMark) {
       if (!fullMark) dl->PushClipRect(p, ImVec2(p.x + markIcon, p.y + kMarkH), true);
       pui::wordmarkAt(dl, info->type, p, kMarkH);
@@ -919,8 +1053,12 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
         search[0] = 0;
         ImGui::SetKeyboardFocusHere();
       }
-      ImGui::SetNextItemWidth(-1);
-      ImGui::InputTextWithHint("##psearch", i18n::tr("Search presets"), search, sizeof search);
+      // As wide as the list, and the list at least as wide as the hint needs with the field's margin on both sides (a
+      // narrow header's box cut it); ImGui opens a list that would pass the window's edge to the left.
+      const char* hint = i18n::tr("Search presets");
+      const float hintW = std::ceil(ImGui::CalcTextSize(hint).x + ImGui::GetStyle().FramePadding.x * 2), room = ImGui::GetContentRegionAvail().x - 1;
+      ImGui::SetNextItemWidth(std::max(hintW, room));
+      ImGui::InputTextWithHint("##psearch", hint, search, sizeof search);
       std::string q = search;
       for (char& ch : q) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
       auto selectable = [&](int i, const std::string& text) {
@@ -972,7 +1110,7 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
       }
       ImGui::EndCombo();
     }
-    ui::Hint("Presets: factory sounds, your saved presets and imported libraries (type to search)");
+    ui::Hint("Factory sounds, your saved presets and imported libraries (type to search)");
     rec("preset");
     x += box + 2;
     place(x, kCtl);
@@ -982,17 +1120,9 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
     x += kCtl + 2;
     place(x, kCtl);
     if (ui::IconButton("save", ui::Icon::Save, false, kCtl, "Save as a user preset")) ImGui::OpenPopup("##savepreset");
+    ui::hangFromItem("##savepreset");  // (it opened at the pointer, over the A | B row)
     rec("save");
     x += kCtl;
-    if (twoRows) {  // Smooth: folds its second row away (a per-user setting)
-      x += 6;
-      place(x, kCtl);
-      if (ui::IconButton("hdrfold", row2 ? ui::Icon::Up : ui::Icon::Down, false, kCtl,
-                         row2 ? "Hide the second header row (compare, copy, undo, view, link)" : "Show the second header row"))
-        a.settings.set("ui.logicPluginHeaderCompact", row2);
-      rec("fold");
-      x += kCtl;
-    }
   }
   if (ImGui::BeginPopup("##savepreset")) {
     static char buf[96];
@@ -1005,7 +1135,7 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
       std::string n = buf;
       for (char& c : n)
         if (c == '/' || c == '\\' || c == ':') c = '-';
-      if (saveUserPreset(a, *st, n)) {
+      if (saveUserPreset(a, livePluginState(a, t), n)) {
         h.presetName = n;
         a.notify("Saved preset " + n);
       } else {
@@ -1026,28 +1156,71 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
   if (abRow) {
     separator(x);
     x += kSep;
-    place(x, frameH);
-    if (ui::TextButton("A", !h.onB, 26, "Compare: state A") && h.onB) {
-      PluginState cur = *st;
-      setPluginState(a, t, h.spare, "compare A/B");
-      h.spare = cur;
-      h.onB = false;
+    // K-542 (user 12-22): the two states are one joined switch: a dark track, the state in use softly tinted
+    const ImVec2 t0(std::round(x), std::round(cy - kCtl * 0.5f)), t1(t0.x + 54, t0.y + kCtl);
+    ui::face::track(dl, t0, t1, 4.0f);
+    for (int i = 0; i < 2; ++i) {
+      const char* const nm = i ? "B" : "A";
+      const bool on = h.onB == (i == 1);
+      ImVec2 c0, c1, f0, f1;
+      ui::face::segmentRect(t0, t1, 2, i, 0.0f, &c0, &c1);
+      ui::face::segmentRect(t0, t1, 2, i, 2.0f, &f0, &f1, 2.0f);
+      ImGui::SetCursorScreenPos(c0);
+      const bool hit = ImGui::InvisibleButton(nm, ImVec2(c1.x - c0.x, c1.y - c0.y));
+      gsf::live::autoItem(nm);
+      gsf::live::typeLast(gsf::types::kButtonPush);
+      if (on) a11ytree::states(a11y::state::Pressed);
+      const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive(), focus = ImGui::IsItemFocused() && GImGui->NavCursorVisible;
+      const char* const hint = i ? "Compare: state B" : "Compare: state A";
+      ui::Hint(hint);
+      ui::Tooltip(hint);
+      rec(nm);
+      const theme::FaceLook l = ui::face::segment(dl, f0, f1, 3.0f, on, hov, held, false, 0, "header compare");
+      const ImVec2 ts = ImGui::CalcTextSize(nm);
+      if (layoutui::styled()) theme::centreText(dl, ImGui::GetFont(), ImGui::GetFontSize(), f0, f1, l.text, nm);
+      else dl->AddText(ImVec2(std::round((f0.x + f1.x - ts.x) * 0.5f), std::round((f0.y + f1.y - ts.y) * 0.5f)), l.text, nm);  // on the row's baseline, as ui::Segmented
+      if (focus) ui::face::focusRing(dl, f0, f1, 3.0f);
+      if (hit && !on) {
+        PluginState cur = livePluginState(a, t);
+        setPluginState(a, t, h.spare, "compare A/B");
+        h.spare = cur;
+        h.onB = i == 1;
+        break;  // (st is the other state now)
+      }
     }
-    rec("A");
-    x += 28;
-    place(x, frameH);
-    if (ui::TextButton("B", h.onB, 26, "Compare: state B") && !h.onB) {
-      PluginState cur = *st;
-      setPluginState(a, t, h.spare, "compare A/B");
-      h.spare = cur;
-      h.onB = true;
-    }
-    rec("B");
-    x += 28;
+    x += 56;
     place(x, kCtl);
-    if (ui::IconButton("copyab", ui::Icon::Clone, false, kCtl, "Copy the current state to the other compare slot")) h.spare = *st;
+    if (ui::IconButton("copyab", ui::Icon::Clone, false, kCtl, "Copy the current state to the other compare slot")) h.spare = livePluginState(a, t);
     rec("copy");
     x += kCtl;
+  }
+  if (hasPages) {  // K-543: the page tabs on the row (one segmented control), or the page list
+    separator(x);
+    x += kSep;
+    int& pg = pui::editorPage(t);
+    const int n = static_cast<int>(parts->pages.size());
+    pg = gl::clampSafe(pg, 0, n - 1);
+    if (tabsRow) {
+      place(x, kCtl);
+      std::vector<const char*> tl;
+      for (const char* l : parts->pages) tl.push_back(i18n::tr(l));
+      int cur = pg;
+      if (ui::SetNextSegmentedJoined(), ui::Segmented("##hdrpages", tl.data(), n, &cur, 0.0f, kCtl, parts->pageHints.empty() ? nullptr : parts->pageHints.data()) && cur != pg) pg = cur;
+      x += tabsFull;
+    } else {
+      place(x, frameH);
+      ImGui::SetNextItemWidth(tabsList);
+      if (ui::FitBeginCombo("##hdrpagelist", i18n::tr(parts->pages[static_cast<size_t>(pg)]))) {
+        for (int i = 0; i < n; ++i) {
+          std::string item = i18n::tr(parts->pages[static_cast<size_t>(i)]);
+          if (parts->pageDot && parts->pageDot(a, t, i)) item += "  \xe2\x80\xa2";
+          if (ImGui::Selectable((item + "##" + std::to_string(i)).c_str(), pg == i)) pg = i;
+        }
+        ImGui::EndCombo();
+      }
+      x += tabsList;
+    }
+    rec("tabs");
   }
 
   // ---- right end: the window items, then the plugin's own switches before them ----
@@ -1056,8 +1229,8 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
     float wx = right - winW;
     if (o.pageCount > 0 && o.page) {
       place(wx, kCtl);
-      int pg = std::clamp(*o.page, 0, o.pageCount - 1);
-      if (ui::Segmented("##winpages", o.pages, o.pageCount, &pg, pageSeg, kCtl, o.pageHints)) *o.page = pg;
+      int pg = gl::clampSafe(*o.page, 0, o.pageCount - 1);
+      if (ui::SetNextSegmentedJoined(), ui::Segmented("##winpages", o.pages, o.pageCount, &pg, pageSeg, kCtl, o.pageHints)) *o.page = pg;
       rec("pages");
       wx += pagesW + 6;
     }
@@ -1076,12 +1249,22 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
         a.doc.editMixerTrack(t.owner, en ? "bypass effect" : "enable effect",
                              [k](MixerTrack& mt) { mt.slots[static_cast<size_t>(k)].enabled = !mt.slots[static_cast<size_t>(k)].enabled; });
       };
-      if (twoRows) {  // Smooth: its power switch
-        place(wx, kCtl);
-        if (ui::IconButton("power", ui::Icon::Power, en, kCtl, en ? "On (click: bypass this effect)" : "Bypassed (click: turn on)")) toggle();
-      } else {
-        place(wx, frameH);
-        if (ui::TextButton(en ? "On" : "Bypassed", en, onW, "Bypass this effect")) toggle();
+      {  // K-542 (user 12-22): the shared [Off | On] pair in the old button's width
+        const ImVec2 q0(std::round(wx), std::round(cy - kCtl * 0.5f)), q1(std::round(wx + onW), q0.y + kCtl);
+        ui::OnOffStyle os;
+        os.accent = P.led;
+        os.fontPx = ImGui::GetFontSize();
+        ImGui::PushID("hdron");
+        ImGui::BeginGroup();
+        const int pick = ui::onOffPair(dl, q0, q1, en, ui::onOffName("Effect"), os, [&](int i) {
+          gsf::live::autoItem(i ? "On" : "Off");
+          gsf::live::typeLast(gsf::types::kButtonToggle);
+          ui::Hint("Turns this effect on or off (off bypasses it)");
+          ui::Tooltip("Turns this effect on or off (off bypasses it)");
+        }, "header on/off");
+        ImGui::EndGroup();
+        ImGui::PopID();
+        if (pick >= 0 && (pick == 1) != en) toggle();
       }
       rec("on");
       // K-216: the mix knob on the row's centre line, flush with the window's right edge, never above the
@@ -1109,30 +1292,13 @@ void drawPluginHeader(App& a, const PluginTarget& t, const PluginHeaderOptions& 
   browserui::pluginWindowDropTarget(a, t);  // presets / samples from the browser (J-16)
   float y = rowTop + kRowH;
 
-  // ---- Smooth's second row: compare with the saved project, copy and paste, undo, view, link ----
-  if (row2) {
-    ImGui::SetCursorScreenPos(ImVec2(x0, y + std::round((kRowH - kCtl) * 0.5f)));
-    logicplug::compareButton(a, t);
-    ImGui::SameLine(0, 6);
-    logicplug::copyPasteButtons(a, t);
-    ImGui::SameLine(0, 12);
-    if (ui::IconButton("undo", ui::Icon::Undo, false, kCtl, "Undo")) a.doc.undo();
-    ImGui::SameLine(0, 2);
-    if (ui::IconButton("redo", ui::Icon::Redo, false, kCtl, "Redo")) a.doc.redo();
-    ImGui::SameLine(0, 12);
-    logicplug::viewButton(a, t);
-    ImGui::SameLine(0, 6);
-    logicplug::linkButton(a);
-    y += kRowH;
-  }
-
   // ---- the strip: page tabs left, the switches that did not fit the row right ----
   if (strip) {
     const float sy = y;
     if (hasPages) {
       ImGui::SetCursorScreenPos(ImVec2(x0, std::round(sy + (kStripH - 26.0f) * 0.5f)));
       int& pg = pui::editorPage(t);
-      pg = std::clamp(pg, 0, static_cast<int>(parts->pages.size()) - 1);
+      pg = gl::clampSafe(pg, 0, static_cast<int>(parts->pages.size()) - 1);
       std::function<bool(int)> dot;
       if (parts->pageDot) dot = [&](int k) { return parts->pageDot(a, t, k); };
       const float tabsMax = avail - (swW > 0 && !swRow ? swW + kSep : 0.0f);  // (left of the strip's switches)
@@ -1186,6 +1352,7 @@ std::string checkHeaderLayout(const HeaderLayout& L, float left, float right) {
     if (n == "wordmark") return 1;
     if (n == "prev" || n == "preset" || n == "next" || n == "save" || n == "presets" || n == "fold") return 2;
     if (n == "A" || n == "B" || n == "copy") return 3;
+    if (n == "tabs") return 3;  // K-543: the page tabs on the row, after the compare group
     if (n == "switches") return 4;
     return 5;  // the window items: pages, window, on, mix
   };
@@ -1223,6 +1390,11 @@ std::string checkHeaderLayout(const HeaderLayout& L, float left, float right) {
 
 namespace pui {
 
+namespace {
+// K-475 A8c: the open sections (UI thread): each one's title and child window, named at endSection
+std::vector<std::pair<std::string, ImGuiID>> gSections;
+}
+
 void beginSection(const char* title, float width, float height) {
   const auto& P = pal();
   ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface800));
@@ -1233,6 +1405,7 @@ void beginSection(const char* title, float width, float height) {
   ImGui::BeginChild(title, ImVec2(width, height),
                     ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders | (height <= 0 ? ImGuiChildFlags_AutoResizeY : 0),
                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+  gSections.emplace_back(title, ImGui::GetCurrentWindow()->ID);
   audit::frame(ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x, ImGui::GetWindowPos().y + ImGui::GetWindowSize().y), "section");
   if (const skin::Skin* k = skin::active()) {  // plugin skin: section well + caption pill
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1257,6 +1430,14 @@ void endSection() {
   ImGui::EndChild();
   ImGui::PopStyleVar(3);
   ImGui::PopStyleColor(2);
+  // K-475 A8c: the section's child window registers itself as an item (ImGui's test-engine hook in Begin), which the
+  // tree read as an unnamed control: it is a group, named by its title (without an ##id).
+  if (gSections.empty()) return;
+  auto [title, win] = std::move(gSections.back());
+  gSections.pop_back();
+  if (!a11ytree::collecting()) return;
+  if (const size_t h = title.find("##"); h != std::string::npos) title.resize(h);
+  a11ytree::nodeFor(win, a11y::Role::Group, title);
 }
 
 bool knobImpl(App& a, const PluginTarget& t, int param, const char* label, float radius, float cell, bool text);
@@ -1272,11 +1453,24 @@ void choiceButtons(App& a, const PluginTarget& t, int param, float width) {
   if (!d) return;
   int cur = static_cast<int>(getParam(s, pid).value_or(0) + 0.5);
   ImGui::PushID(param);
-  float w = width > 0 ? (width - (d->choices.size() - 1) * 2.0f) / static_cast<float>(d->choices.size()) : 0;
-  for (size_t i = 0; i < d->choices.size(); ++i) {
-    if (i) ImGui::SameLine(0, 2);
-    if (ui::TextButton(d->choices[i].c_str(), static_cast<int>(i) == cur, w)) a.doc.setParam(pid, static_cast<double>(i), false);
+  const size_t n = d->choices.size();
+  float w = width > 0 ? (width - (n - 1) * 2.0f) / static_cast<float>(n) : 0;
+  if (look::styled() || layoutui::styled() || n == 0) {  // a control style draws its own faces (no underline there either)
+    for (size_t i = 0; i < n; ++i) {
+      if (i) ImGui::SameLine(0, 2);
+      if (ui::TextButton(d->choices[i].c_str(), static_cast<int>(i) == cur, w)) a.doc.setParam(pid, static_cast<double>(i), false);
+    }
+    ImGui::PopID();
+    return;
   }
+  // K-542: one track holding the choices (the same footprint as the row of buttons it replaces: the same widths and
+  // 2 px gaps), drawn by GSF's param-bound choice (G1), its segments named by their labels as before.
+  gsf::ChoiceSpec cs;
+  cs.segW = w;
+  cs.byLabel = true;
+  cs.who = "pui::choiceButtons";
+  const gsf::Binding b = gsf::Binding::param(pid);
+  gsf::choice("##choices", b, gsf::Rect::cursor(gsf::choiceSize(b, cs)), cs);
   ImGui::PopID();
 }
 
@@ -1291,6 +1485,11 @@ void toggleButton(App& a, const PluginTarget& t, int param, const char* label) {
   ImGui::PopID();
 }
 
+namespace {
+bool onCard = false;  // (CardLook)
+}
+CardLook::CardLook() : was(onCard) { onCard = true; }
+CardLook::~CardLook() { onCard = was; }
 void adsrGraph(App& a, const PluginTarget& t, int att, int dec, int sus, int rel, ImVec2 size) {
   const Song& s = a.doc.song();
   const auto& P = pal();
@@ -1301,19 +1500,29 @@ void adsrGraph(App& a, const PluginTarget& t, int att, int dec, int sus, int rel
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("##adsr", size);
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), P.surface950, 6);
+  if (onCard) {
+    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), P.dark ? P.field : P.surface950, theme::radiusSm());
+    const ImU32 gr = theme::withAlpha(P.textFaint, 0.18f);
+    for (int i = 1; i < 4; ++i) {
+      const float gx = std::round(p.x + size.x * static_cast<float>(i) / 4) + 0.5f, gy = std::round(p.y + size.y * static_cast<float>(i) / 4) + 0.5f;
+      dl->AddLine(ImVec2(gx, p.y + 1), ImVec2(gx, p.y + size.y - 1), gr);
+      dl->AddLine(ImVec2(p.x + 1, gy), ImVec2(p.x + size.x - 1, gy), gr);
+    }
+  } else dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), P.surface950, 6);
   const float pad = 8, seg = (size.x - pad * 2) / 4.0f, top = p.y + pad, bot = p.y + size.y - pad;
   float xA = p.x + pad + static_cast<float>(dA->toNormalized(vA)) * seg;
   float xD = xA + static_cast<float>(dD->toNormalized(vD)) * seg;
-  float yS = bot - static_cast<float>(vS) * (bot - top);
+  // K-538: the sustain level on its own normalised travel, as the other three (raw 0..1 drew a hosted plugin's
+  // 0..100 or dB sustain off the graph, and the drag wrote raw 0..1 into it)
+  float yS = bot - static_cast<float>(dS->toNormalized(vS)) * (bot - top);
   float xS = xD + seg * 0.8f;
   float xR = xS + static_cast<float>(dR->toNormalized(vR)) * seg;
   ImVec2 pts[5] = {ImVec2(p.x + pad, bot), ImVec2(xA, top), ImVec2(xD, yS), ImVec2(xS, yS), ImVec2(xR, bot)};
   for (int i = 0; i < 4; ++i) {
     ImVec2 q[4] = {pts[i], pts[i + 1], ImVec2(pts[i + 1].x, bot), ImVec2(pts[i].x, bot)};
-    dl->AddConvexPolyFilled(q, 4, theme::withAlpha(P.text, 0.08f));
+    dl->AddConvexPolyFilled(q, 4, onCard ? theme::withAlpha(P.hot, 0.16f) : theme::withAlpha(P.text, 0.08f));
   }
-  dl->AddPolyline(pts, 5, P.text, 0, 2.0f);
+  ui::plotLine(dl, pts, 5, onCard ? P.hot : P.text, onCard ? 1.5f : 2.0f);
   // Handles: 0 attack, 1 decay/sustain, 2 release.
   ImVec2 handles[3] = {pts[1], pts[2], pts[4]};
   static int dragging = -1;
@@ -1328,7 +1537,7 @@ void adsrGraph(App& a, const PluginTarget& t, int att, int dec, int sus, int rel
     dragId = me;
   }
   for (int i = 0; i < 3; ++i)
-    dl->AddCircleFilled(handles[i], (i == hover || (dragging == i && dragId == me)) ? 6.0f : 4.5f, i == hover ? P.paper : P.text);
+    dl->AddCircleFilled(handles[i], (i == hover || (dragging == i && dragId == me)) ? 6.0f : onCard ? 3.0f : 4.5f, i == hover ? P.paper : P.text);
   if (ImGui::IsItemActive() && dragId == me && dragging >= 0) {
     uint64_t key = 0x4144535200000000ull ^ t.key() ^ static_cast<uint64_t>(att);
     PluginState st = *t.state(s);
@@ -1336,7 +1545,7 @@ void adsrGraph(App& a, const PluginTarget& t, int att, int dec, int sus, int rel
     if (dragging == 0) setN(att, *dA, (io.MousePos.x - (p.x + pad)) / seg);
     if (dragging == 1) {
       setN(dec, *dD, (io.MousePos.x - xA) / seg);
-      st.params[static_cast<size_t>(sus)] = static_cast<float>(std::clamp((bot - io.MousePos.y) / (bot - top), 0.0f, 1.0f));
+      setN(sus, *dS, (bot - io.MousePos.y) / (bot - top));
     }
     if (dragging == 2) setN(rel, *dR, (io.MousePos.x - xS) / seg);
     setPluginState(a, t, st, "edit envelope", key);
@@ -1350,6 +1559,29 @@ void adsrGraph(App& a, const PluginTarget& t, int att, int dec, int sus, int rel
     std::snprintf(buf, sizeof buf, "A %s · D %s · S %s · R %s   (drag the points)", dA->format(vA).c_str(), dD->format(vD).c_str(),
                   dS->format(vS).c_str(), dR->format(vR).c_str());
     a.setHint(buf);
+  }
+  if (a11ygraph::on()) {  // K-475: attack, decay / sustain and release from the keyboard
+    a11ygraph::Graph g;
+    g.name = i18n::tr("Envelope");
+    a11y::GraphPoint pa, pd, pr;
+    pa.x = dA->toNormalized(vA), pa.y = 1, pa.moveY = false;
+    pd.x = dD->toNormalized(vD), pd.y = dS->toNormalized(vS);
+    pr.x = dR->toNormalized(vR), pr.moveY = false;
+    g.pts = {pa, pd, pr};
+    g.shape.ordered = false;
+    g.shape.minPoints = g.shape.maxPoints = 3;
+    auto say = [](const ParamDesc& d, double v) { return std::string(i18n::tr(d.name.c_str())) + " " + d.format(v); };
+    g.called = [](int) { return std::string(); };
+    g.words = [&](int i, const a11y::GraphPoint&) { return i == 0 ? say(*dA, vA) : i == 1 ? say(*dD, vD) + ", " + say(*dS, vS) : say(*dR, vR); };
+    g.at = [&](int i, const a11y::GraphPoint&) { return handles[i]; };
+    a11ygraph::run(a, me, p, ImVec2(p.x + size.x, p.y + size.y), g, [&](const a11ygraph::Edit& e) {
+      PluginState st = *t.state(s);
+      auto setN = [&](int k, const ParamDesc& d, double n) { st.params[static_cast<size_t>(k)] = static_cast<float>(d.fromNormalized(std::clamp(n, 0.0, 1.0))); };
+      if (e.sel == 0) setN(att, *dA, e.pts[0].x);
+      if (e.sel == 1) setN(dec, *dD, e.pts[1].x), setN(sus, *dS, e.pts[1].y);
+      if (e.sel == 2) setN(rel, *dR, e.pts[2].x);
+      setPluginState(a, t, st, "edit envelope", 0x4144535200000000ull ^ t.key() ^ static_cast<uint64_t>(att));
+    });
   }
   ImGui::PopID();
 }
@@ -1484,6 +1716,10 @@ void paramMenu(App& a, ParamId pid, const ParamDesc& d, bool* wantType) {
   double cur = getParam(a.doc.song(), pid).value_or(d.def);
   ui::ParamResetMenuItem(pid, d, cur);
   if (ImGui::MenuItem(i18n::tr("Type a value..."))) *wantType = true;
+  if (a.singlePlugin) {  // a plugin of its own in a host: the host automates and links it (App::singlePlugin)
+    helpcard::menuRow(d.name.c_str());
+    return;
+  }
   ImGui::Separator();
   automationMenuItems(a, pid);  // J-5: create / edit automation, edit events, record
   ImGui::Separator();
@@ -1491,6 +1727,7 @@ void paramMenu(App& a, ParamId pid, const ParamDesc& d, bool* wantType) {
   // GitHub #60: internal controllers, as on every other knob (0.7.8: the Modulate submenu, every source)
   if (packs::modulation::drawLinkMenu(a, pid)) ImGui::Separator();
   remoteLinkMenuItems(a, pid);  // MIDI remote control (MidiUi.cpp)
+  helpcard::menuRow(d.name.c_str());  // K-482 H5: last, "Help: <name>   F1"
 }
 
 // J-98: a slider's drawn track: the drag maps the pointer along it (see dragParamTrack).
@@ -1545,6 +1782,26 @@ void normaliseMagnets(const ParamDesc& d) {
   magnetsRaw().clear();
 }
 
+// K-678: the id level of one control's menu and type-in field: the parameter's (pui::ParamIds), and for a
+// second control of the same parameter in the frame (a knob and its slider) one more.
+struct MenuLevel {
+  explicit MenuLevel(ParamId pid) : ids(pid) {
+    static std::map<ImGuiID, int> used;
+    static int frame = -1;
+    if (frame != ImGui::GetFrameCount()) frame = ImGui::GetFrameCount(), used.clear();
+    const int before = used[ImGui::GetID("##pmenu")]++;
+    again = before > 0;
+    if (again) ImGui::PushID(before);
+  }
+  ~MenuLevel() {
+    if (again) ImGui::PopID();
+  }
+  MenuLevel(const MenuLevel&) = delete;
+  MenuLevel& operator=(const MenuLevel&) = delete;
+  pui::ParamIds ids;
+  bool again = false;
+};
+
 bool dragParam(App& a, ParamId pid, const ParamDesc& d, double& val, float pixels, bool horizontal, const Track* track = nullptr) {
   audit::lastItem("param");
   audit::bindControl(pid);  // J-92 binding audit
@@ -1552,11 +1809,14 @@ bool dragParam(App& a, ParamId pid, const ParamDesc& d, double& val, float pixel
   ImGuiIO& io = ImGui::GetIO();
   bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const ImGuiID item = ImGui::GetItemID();
+  a11ykeys::noteKnob(item);  // K-475: turned by the keys and by a screen reader (below)
+  describeParamItem(pid);
+  if (a11ytree::collecting()) a11ytree::adjustable();
   lfoui::controlOverlay(a, pid, r0, r1, act);  // K-247: LFO swing, drop, Alt-drag
   // GitHub #60 / K-446: automation and internal controllers move it (and its readout); held, it
   // shows the moving value until the pointer moves it (the drag starts where it was drawn), then
   // the user's value.
-  if (double live = 0; ui::LiveParamValue(item, pid, live)) val = std::clamp(live, std::min(d.min, d.max), std::max(d.min, d.max));
+  if (double live = 0; ui::LiveParamValue(item, pid, live)) val = gl::clampSafe(live, std::min(d.min, d.max), std::max(d.min, d.max));
   {
     putDevItem(pid.packed(), r0, r1);
     char key[32];
@@ -1577,6 +1837,8 @@ bool dragParam(App& a, ParamId pid, const ParamDesc& d, double& val, float pixel
   };
   double n = posOf(val);
   const ImGuiID id = item;
+  a11ykeys::noteKnob(item);  // K-536: control focus gives it the arrow keys, as a ui::Knob
+  if (a11ytree::collecting()) a11ytree::adjustable();  // (and a screen reader's steps: both below)
   static std::map<ImGuiID, double> accum;  // choice params step through accumulated motion
   // Track sliders: the pointer position and the normalized value at the grab (re-anchored when Shift changes).
   struct Anchor {
@@ -1658,13 +1920,36 @@ bool dragParam(App& a, ParamId pid, const ParamDesc& d, double& val, float pixel
       changed = true;
     }
   }
+  const MenuLevel level(pid);  // K-678: until the type-in field below
+  {  // K-475: by keys while control focus is on it, and a screen reader's step or value (ui::Knob's rules): one undo step
+    const size_t stops = d.kind == ParamKind::Toggle ? 1 : d.kind == ParamKind::Choice && d.choices.size() > 1 ? d.choices.size() - 1 : static_cast<size_t>(std::max(0, d.steps));
+    const double fine = stops ? 1.0 / static_cast<double>(stops) : semiSnap && d.max > d.min ? 1.0 / (d.max - d.min) : 0.01;
+    double nn = n, v = val;
+    bool commit = false;
+    if (a11ykeys::stepKeys(item, n, fine, posOf(d.def), &nn, &commit)) v = valOf(nn, false);
+    if (a11ykeys::controlFocus() && GImGui->NavId == item && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) ImGui::OpenPopup("##type");
+    using R = a11ykeys::Remote;
+    const a11ykeys::RemoteRequest rq = a11ykeys::takeRemote(item);
+    if (rq.kind == R::SetValue) v = d.clamp(rq.value), commit = true;
+    if (rq.kind == R::Increment || rq.kind == R::Decrement)
+      v = valOf(a11y::stepValue(n, rq.kind == R::Increment ? a11y::StepKey::Up : a11y::StepKey::Down, fine, false, posOf(d.def)), false), commit = true;
+    if (v != val && rq.kind != R::SetValue && (semiSnap || d.kind == ParamKind::Choice || d.kind == ParamKind::Toggle)) v = d.clamp(std::round(v));
+    if (v != val) {
+      val = v;
+      a.doc.setParam(pid, val, true);
+      changed = true;
+      accum[id] = posOf(val);
+      ui::NoteHeldEdit(id);
+    }
+    if (commit) a.doc.endGesture();
+  }
   if (ui::ParamDoubleClickReset(pid, d, val, pressed)) {  // J-136: or opens "##type" at the default
     changed = true;
     accum[id] = posOf(val);  // a drag that follows starts from the default
     anchor = {along, accum[id], io.KeyShift};
   }
   bool wantType = false;
-  if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pmenu");
+  if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pmenu"), helpcard::noteMenuOwner(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());  // K-482 H5
   if (ImGui::BeginPopup("##pmenu")) {
     paramMenu(a, pid, d, &wantType);
     ImGui::EndPopup();
@@ -1673,7 +1958,7 @@ bool dragParam(App& a, ParamId pid, const ParamDesc& d, double& val, float pixel
   ui::ParamTypePopup(pid, d);
   if (hov || act) {
     const std::string shown = tk ? timeknob::readout(*tk, val, a.doc.song().tempo, false) : d.format(val);  // K-230
-    a.setHint(d.name + ": " + shown + "   (" + ui::ParamControlHint() + ")");
+    a.setHint(std::string(i18n::trParam(d.name)) + ": " + shown + "   (" + ui::ParamControlHint() + ")");
     if (act || ImGui::GetCurrentContext()->HoveredIdTimer > 0.5f) {
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7, 4));
       ImGui::BeginTooltip();
@@ -1716,6 +2001,11 @@ void nextMagnets(const std::vector<double>& values) {
   magnetsNext().clear();
 }
 
+namespace {
+NextDefault gNextDefault;
+}
+void nextDefault(ParamId pid, double value) { gNextDefault.set(pid, value); }
+
 const std::vector<double>& pendingMagnets(const ParamDesc& d) {
   normaliseMagnets(d);
   return magnetsNext();
@@ -1743,6 +2033,7 @@ double KnobTravel::pos(const ParamDesc& d, double v) const {
 }
 
 void magnetTicks(ImDrawList* dl, ImVec2 c, float r, float a0, float a1, const std::vector<double>& at, ImU32 col, double current) {
+  audit::knobTicks(c, r);  // K-536: the look lint reads which dials have ticks
   for (double m : at) {
     const float an = a0 + static_cast<float>(std::clamp(m, 0.0, 1.0)) * (a1 - a0);
     const ImVec2 u(std::cos(an), std::sin(an));
@@ -1766,11 +2057,26 @@ void magnetTicksTrack(ImDrawList* dl, ImVec2 lo, ImVec2 hi, float half, const st
 }
 
 bool dragParamItem(App& a, ParamId pid, const ParamDesc& d, double& val, float pixels, bool horizontal) {
+  nameParamItem(pid);  // K-482 H1: the item it drags is the parameter's control (packs draw their own)
+  if (const std::optional<double> def = gNextDefault.take(pid)) {
+    ParamDesc own = d;
+    own.def = own.clamp(*def);
+    return dragParam(a, pid, own, val, pixels, horizontal);
+  }
   return dragParam(a, pid, d, val, pixels, horizontal);
 }
+ParamIds::ParamIds(ParamId pid) {
+  ImGui::PushID("##param");
+  ImGui::PushID(static_cast<int>(pid.owner));
+  ImGui::PushID(static_cast<int>(pid.index));
+}
+ParamIds::~ParamIds() {
+  for (int i = 0; i < 3; ++i) ImGui::PopID();
+}
 void paramMenuItem(App& a, ParamId pid, const ParamDesc& d) {
+  const MenuLevel level(pid);  // K-678
   bool wantType = false;
-  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pmenu");
+  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pmenu"), helpcard::noteMenuOwner(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());  // K-482 H5
   if (ImGui::BeginPopup("##pmenu")) {
     paramMenu(a, pid, d, &wantType);
     ImGui::EndPopup();
@@ -1782,6 +2088,7 @@ void paramMenuItem(App& a, ParamId pid) {
   if (auto d = describeParam(a.doc.song(), pid)) paramMenuItem(a, pid, *d);
 }
 bool dragParamTrack(App& a, ParamId pid, const ParamDesc& d, double& val, float trackStart, float trackLen, bool horizontal) {
+  nameParamItem(pid);  // K-482 H1
   const Track tr{trackStart, trackLen};
   audit::nextKind(align::kSlider);  // J-128
   const bool changed = dragParam(a, pid, d, val, trackLen, horizontal, &tr);
@@ -1810,6 +2117,7 @@ void devPointsSet(const std::string& name, const DevPoints& p) {
     const ImVec2 a0 = edzoomui::toScreenHere(ImVec2(p.x0, p.y0)), a1 = edzoomui::toScreenHere(ImVec2(p.x1, p.y1));
     d.x0 = a0.x, d.y0 = a0.y, d.x1 = a1.x, d.y1 = a1.y;
   }
+  for (ImVec2& q : d.at) q = edzoomui::toScreenHere(q);  // K-538
   d.frame = ImGui::GetFrameCount();
 }
 bool devPoints(const std::string& name, DevPoints& out) {
@@ -1818,8 +2126,158 @@ bool devPoints(const std::string& name, DevPoints& out) {
   out = it->second;
   return true;
 }
+std::map<std::string, DevDot>& devDotMap() {
+  static std::map<std::string, DevDot> m;
+  return m;
+}
+void devDotSet(const std::string& name, ImVec2 dot, const ImVec2* line, int n, bool run) {
+  DevDot& d = devDotMap()[name];
+  const float ly = graphpt::polylineYAt(line, n, dot.x, dot.y);
+  const ImVec2 s = edzoomui::toScreenHere(dot), l = edzoomui::toScreenHere(ImVec2(dot.x, ly));
+  d.x = s.x, d.y = s.y, d.lineY = l.y, d.run = run;
+  static std::vector<ImVec2> scr;  // the line where it shows on screen
+  scr.resize(static_cast<size_t>(std::max(0, n)));
+  for (int i = 0; i < n; ++i) scr[static_cast<size_t>(i)] = edzoomui::toScreenHere(line[i]);
+  d.dist = n > 0 ? graphpt::polylineDist(scr.data(), n, s.x, s.y) : std::fabs(s.y - l.y);
+  d.frame = ImGui::GetFrameCount();
+}
+static std::map<std::string, float>& devDotWantMap() {
+  static std::map<std::string, float> m;
+  return m;
+}
+void devDotWant(const std::string& name, float x) { devDotWantMap()[name] = edzoomui::toScreenHere(ImVec2(x, 0)).x; }
+bool devDotWanted(const std::string& name, float& x) {
+  auto it = devDotWantMap().find(name);
+  if (it == devDotWantMap().end()) return false;
+  x = it->second;
+  return true;
+}
+static std::map<std::string, std::pair<double, double>>& devViewMap() {
+  static std::map<std::string, std::pair<double, double>> m;
+  return m;
+}
+void devViewRequest(const std::string& name, double a, double b) { devViewMap()[name] = {a, b}; }
+bool devViewTake(const std::string& name, double& a, double& b) {
+  auto it = devViewMap().find(name);
+  if (it == devViewMap().end()) return false;
+  a = it->second.first, b = it->second.second;
+  devViewMap().erase(it);
+  return true;
+}
+bool devDot(const std::string& name, DevDot& out) {
+  auto it = devDotMap().find(name);
+  if (it == devDotMap().end()) return false;
+  out = it->second;
+  return true;
+}
+// K-482 H1: a plugin control's path segment from the parameter it edits: "params/filter1Freq" (the static
+// registry's path for that plugin type and index, so the control, its automation lane and its help topic
+// share one name); "" when the parameter is not a plugin's.
+// The plugin a parameter belongs to (a channel's instrument or a mixer slot's effect) and its index there.
+static std::string pluginOfParam(ParamId pid, int& k) {
+  const Song& s = app().doc.song();
+  std::string type;
+  k = -1;
+  if (const Channel* c = s.channel(pid.owner)) {
+    if (pid.index >= kChannelPluginBase && pid.index < kNoteFxBase) type = c->plugin.type, k = static_cast<int>(pid.index - kChannelPluginBase);
+  } else if (const MixerTrack* t = s.mixerTrack(pid.owner)) {
+    if (pid.index >= kSlotBase) {
+      const uint32_t rel = pid.index - kSlotBase, slot = rel / kSlotStride, kk = rel % kSlotStride;
+      if (kk < kSlotEnable && slot < t->slots.size()) type = t->slots[slot].plugin.type, k = static_cast<int>(kk);
+    }
+  }
+  return k < 0 ? std::string() : type;
+}
+std::string pluginTypeOfParam(ParamId pid) {
+  int k = -1;
+  return pluginOfParam(pid, k);
+}
+static std::string pluginParamSegment(ParamId pid) {
+  int k = -1;
+  const std::string type = pluginOfParam(pid, k);
+  if (type.empty() || k < 0) return "";
+  const std::string path = gsf::paramPath(type, k);  // plugin[gl.x]/params/<name>
+  const size_t at = path.find("]/");
+  return at == std::string::npos ? "" : path.substr(at + 2);
+}
+
+// K-475 A8: the accessibility tree's description of the control just drawn, from the parameter it edits (what the
+// editor's own widget did not say): a knob or slider with its value and range, a switch pressed or not, a choice's
+// option (`option` >= 0: selected when it is the value) or the choice as a whole.
+static void a11yParamItem(ParamId pid, int option) {
+  if (!a11ytree::collecting()) return;
+  const Song& s = app().doc.song();
+  const auto d = describeParam(s, pid);
+  const auto v = getParam(s, pid);
+  if (!d || !v) return;
+  const std::string name = i18n::trParam(d->name);
+  using R = a11y::Role;
+  if (option >= 0) {
+    const std::string opt = option < static_cast<int>(d->choices.size()) ? std::string(i18n::tr(d->choices[static_cast<size_t>(option)].c_str()))
+                                                                          : d->format(option);
+    a11ytree::fallback(R::Radio, opt, name, std::lround(*v) == option ? a11y::state::Selected : 0, false, 0, 0);
+  } else if (d->kind == ParamKind::Toggle) {
+    a11ytree::fallback(R::Toggle, name, "", *v >= 0.5 ? a11y::state::Pressed : 0, false, 0, 0);
+  } else if (d->kind == ParamKind::Choice) {
+    a11ytree::fallback(R::ComboBox, name, d->format(*v), 0, false, 0, 0);
+  } else {
+    a11ytree::fallback(R::Slider, name, d->format(*v), 0, true, d->min, d->max, *v);
+  }
+}
+
+void describeParamItem(ParamId pid, int option) { a11yParamItem(pid, option); }
 void devItemHere(ParamId pid) { devItemHere(pid, ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); }
-void devItemHere(ParamId pid, ImVec2 r0, ImVec2 r1) { putDevItem(pid.packed(), r0, r1); }
+// K-576 (draw-log): a switch's or choice's control (a choice by its first segment).
+static void noteSwitch(ParamId pid, ImVec2 p0, ImVec2 p1) {
+  if (!togglelog::wantsSwitches()) return;
+  const auto d = describeParam(app().doc.song(), pid);
+  if (d && (d->kind == ParamKind::Toggle || d->kind == ParamKind::Choice)) togglelog::noteSwitch(pid.packed(), d->name.c_str(), p0, p1);
+}
+void nameParamItem(ParamId pid) {
+  noteSwitch(pid, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+  a11yParamItem(pid, -1);  // K-475 A8
+  if (const std::string seg = pluginParamSegment(pid); !seg.empty()) gsf::live::item(seg.c_str(), pid);
+}
+void nameParamItem(ParamId pid, int option) {
+  if (option == 0) noteSwitch(pid, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+  a11yParamItem(pid, option);  // K-475 A8
+  if (const std::string seg = pluginParamSegment(pid); !seg.empty()) {
+    // A segment holds one key: a parameter already keyed by its index (name clash) takes the
+    // option as a child segment instead.
+    const std::string key = "[#option:" + std::to_string(option) + "]";
+    gsf::live::item((seg.back() == ']' ? seg + "/option" + key : seg + key).c_str(), pid);
+  }
+}
+void nameParamOption(ParamId pid, int option, const char* label, const char* group, bool selected, bool devItem) {
+  if (a11ytree::collecting()) a11ytree::fallback(a11y::Role::Radio, label, group, selected ? a11y::state::Selected : 0, false, 0, 0);
+  const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+  if (option == 0) noteSwitch(pid, r0, r1);
+  if (devItem) {
+    putDevItem(pid.packed(), r0, r1);
+    lfoui::controlOverlay(app(), pid, r0, r1, ImGui::IsItemActive());  // K-476 M1: the drop target and ring
+  }
+  if (const std::string seg = pluginParamSegment(pid); !seg.empty()) {
+    if (option == 0) {
+      gsf::live::item(seg.c_str(), pid);
+    } else {
+      const std::string key = "[#option:" + std::to_string(option) + "]";
+      gsf::live::item((seg.back() == ']' ? seg + "/option" + key : seg + key).c_str(), pid);
+    }
+  }
+}
+void nameParamChild(ParamId pid, const char* child) { if (const std::string seg = pluginParamSegment(pid); !seg.empty()) gsf::live::item((seg + "/" + child).c_str(), pid); }  void nameNextSegmented(ParamId pid) { const ImVec2 at = ImGui::GetCursorScreenPos(); noteSwitch(pid, at, ImVec2(at.x + 24.0f, at.y + ImGui::GetFrameHeight())); ui::SetNextSegmentedNames(pluginParamSegment(pid), pid); }  // GSF
+void devItemHere(ParamId pid, ImVec2 r0, ImVec2 r1) {
+  putDevItem(pid.packed(), r0, r1);
+  // the control just drawn (its rectangle is the last item's): named by its parameter
+  const ImGuiLastItemData& last = ImGui::GetCurrentContext()->LastItemData;
+  if (last.ID && last.Rect.Min.x == r0.x && last.Rect.Min.y == r0.y && last.Rect.Max.x == r1.x && last.Rect.Max.y == r1.y) {
+    a11yParamItem(pid, -1);  // K-475 A8
+    if (const std::string seg = pluginParamSegment(pid); !seg.empty()) gsf::live::item(seg.c_str(), pid);
+    // K-476 M1: the editors' own controls (skins, switches, choices) take a dragged source and show the
+    // ring like every knob (drawn once per item: a control that already has its overlay is skipped).
+    lfoui::controlOverlay(app(), pid, r0, r1, ImGui::IsItemActive());
+  }
+}
 
 void paramContextMenu(App& a, ParamId pid, ImVec2 r0, ImVec2 r1) {
   const auto d = describeParam(a.doc.song(), pid);
@@ -1831,7 +2289,7 @@ void paramContextMenu(App& a, ParamId pid, ImVec2 r0, ImVec2 r1) {
   ImGui::PushID(static_cast<int>(pid.index));
   // (by its rectangle: a segmented row is several items, and the window's own hover keeps a popup
   // or a drag elsewhere from opening it)
-  if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(r0, r1)) ImGui::OpenPopup("##pmenu");
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(r0, r1)) ImGui::OpenPopup("##pmenu"), helpcard::noteMenuOwner(r0, r1);  // K-482 H5
   bool wantType = false;
   if (ImGui::BeginPopup("##pmenu")) {
     paramMenu(a, pid, *d, &wantType);
@@ -1858,11 +2316,11 @@ bool devReveal(const DevItem& it, ImVec2 screen) {
     const ImRect clip = w->InnerClipRect;
     bool scrolled = false;
     if (w->ScrollMax.y > 0 && (at.y < clip.Min.y || at.y > clip.Max.y)) {
-      ImGui::SetScrollY(w, std::clamp(w->Scroll.y + at.y - (clip.Min.y + clip.Max.y) * 0.5f, 0.0f, w->ScrollMax.y));
+      ImGui::SetScrollY(w, gl::clampSafe(w->Scroll.y + at.y - (clip.Min.y + clip.Max.y) * 0.5f, 0.0f, w->ScrollMax.y));
       scrolled = true;
     }
     if (w->ScrollMax.x > 0 && (at.x < clip.Min.x || at.x > clip.Max.x)) {
-      ImGui::SetScrollX(w, std::clamp(w->Scroll.x + at.x - (clip.Min.x + clip.Max.x) * 0.5f, 0.0f, w->ScrollMax.x));
+      ImGui::SetScrollX(w, gl::clampSafe(w->Scroll.x + at.x - (clip.Min.x + clip.Max.x) * 0.5f, 0.0f, w->ScrollMax.x));
       scrolled = true;
     }
     if (scrolled) return true;
@@ -1886,14 +2344,14 @@ double shownValue(App& /*a*/, ParamId pid, double stored) {
 float knobCellWidth(int style) { return kKnobCell[std::clamp(style, 0, 2)]; }
 float knobCellHeight(int style) { return kKnobRadius[std::clamp(style, 0, 2)] * 2 + 32; }
 
-bool knobImpl(App& a, const PluginTarget& t, int param, const char* label, float radius, float cell, bool text) {
+namespace {
+bool knobOf(App& a, ParamId pid, const char* label, float radius, float cell, bool text) {
+  radius = ui::KnobRadius(radius);  // GitHub #91: the app's smallest knob
   const Song& s = a.doc.song();
-  ParamId pid = t.pid(param);
   auto d = describeParam(s, pid);
   auto v = getParam(s, pid);
   if (!d || !v) return false;
   double val = *v;
-  ImGui::PushID(param);
   ImGui::BeginGroup();
   ImVec2 p = ImGui::GetCursorScreenPos();
   if (cell <= 0) cell = radius * 2 + 8;
@@ -1909,23 +2367,35 @@ bool knobImpl(App& a, const PluginTarget& t, int param, const char* label, float
            a.midiLearning && a.midiLearnTarget == pid);
   if (text) {
     std::string vs = d->format(val);
-    ImGui::PushFont(a.fontMono, 10.5f);
+    ImGui::PushFont(a.fontMono, onCard ? theme::kFontLabel : 10.5f);
     ImVec2 ts = ui::TextSizeExact(vs.c_str());
     float y = p.y + radius * 2 + 3;
-    dl->AddText(ImVec2(p.x + (cell - ts.x) * 0.5f, y), act ? (pal().dark ? pal().paper : pal().ink) : pal().text, vs.c_str());
+    dl->AddText(ImVec2(p.x + (cell - ts.x) * 0.5f, y + (onCard ? 16.0f : 0.0f)), act ? (pal().dark ? pal().paper : pal().ink) : pal().text, vs.c_str());
     ImGui::PopFont();
     const char* lbl = label ? label : d->name.c_str();
     ImGui::PushFont(nullptr, 12.0f);
     ts = ui::TextSizeExact(lbl);
     float lx = p.x + std::max(0.0f, (cell - ts.x) * 0.5f);
     dl->PushClipRect(ImVec2(p.x - 2, y), ImVec2(p.x + cell + 2, y + 40), true);
-    dl->AddText(ImVec2(lx, y + 14), pal().textDim, lbl);
+    dl->AddText(ImVec2(lx, y + (onCard ? -1.0f : 14.0f)), pal().textDim, lbl);
     dl->PopClipRect();
     ImGui::PopFont();
   }
   ImGui::SetCursorScreenPos(p);
   ImGui::Dummy(ImVec2(cell, radius * 2 + (text ? 32.0f : 0.0f)));
   ImGui::EndGroup();
+  return changed;
+}
+}  // namespace
+bool knobImpl(App& a, const PluginTarget& t, int param, const char* label, float radius, float cell, bool text) {
+  ImGui::PushID(param);
+  const bool changed = knobOf(a, t.pid(param), label, radius, cell, text);
+  ImGui::PopID();
+  return changed;
+}
+bool knobPid(App& a, ParamId pid, const char* label, float radius, float cell) {
+  ImGui::PushID("pid");
+  const bool changed = knobOf(a, pid, label, radius, cell, true);
   ImGui::PopID();
   return changed;
 }
@@ -1942,8 +2412,6 @@ bool knobAt(App& a, const PluginTarget& t, int param, ImVec2 pos, const char* la
   ImGui::SetCursorScreenPos(keep);
   return r;
 }
-
-bool dial(App& a, const PluginTarget& t, int param, float radius) { return knobImpl(a, t, param, nullptr, radius, radius * 2, false); }
 
 void beginPanel(const char* title, float width, float height, const char* cap) {
   const auto& P = pal();
@@ -2096,26 +2564,37 @@ bool led(App& a, const PluginTarget& t, int param, const char* label) {
   if (!d) return false;
   bool on = getParam(s, pid).value_or(0) >= 0.5;
   const char* lbl = label ? label : d->name.c_str();
+  // K-542 (user 2026-12-17): no LED-dot switch: the name, then an [Off | On] pair in one track (the chosen side tinted)
   ImGui::PushID(param);
-  ImVec2 p = ImGui::GetCursorScreenPos();
-  ImVec2 ts = ui::TextSizeExact(lbl);
-  ImVec2 sz(ts.x + 26, 22);
-  bool pressed = ImGui::InvisibleButton("##led", sz);
-  bool hov = ImGui::IsItemHovered();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const ImVec2 ts = ui::TextSizeExact(lbl);
+  const float h = 22, segW = std::max(ui::TextSizeExact(i18n::tr("Off")).x, ui::TextSizeExact(i18n::tr("On")).x) + 18;
+  const float nameW = ts.x + 10, pairW = segW * 2 + 6;
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 c(p.x + 10, p.y + sz.y * 0.5f);
-  if (look::styled()) {  // J-129 control style
-    if (hov) look::hookFace(dl, p, ImVec2(p.x + sz.x, p.y + sz.y), 4, look::Hover, 0, false);
-    look::led(dl, c, 4.5f, on, 0, P.accent);
-  } else {
-    if (hov) dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), P.surface700, 4);
-    if (on) dl->AddCircleFilled(c, 7.0f, theme::withAlpha(P.accent, 0.25f), 16);
-    dl->AddCircleFilled(c, 4.5f, on ? P.accent : P.surface950, 16);
-    dl->AddCircle(c, 4.5f, on ? theme::mix(P.accent, P.paper, 0.3f) : P.lineStrong, 16, 1.0f);
+  bool pressed = ImGui::InvisibleButton("##name", ImVec2(nameW, h));
+  pui::nameParamItem(pid);
+  bool hov = ImGui::IsItemHovered();
+  dl->AddText(ImVec2(p.x, p.y + (h - ts.y) * 0.5f), hov || on ? P.text : P.textDim, lbl);
+  const ImVec2 ta(p.x + nameW, p.y), tb(p.x + nameW + pairW, p.y + h);
+  ui::face::track(dl, ta, tb, 5);
+  for (int i = 0; i < 2; ++i) {
+    ImVec2 c0, c1, f0, f1;
+    ui::face::segmentRect(ta, tb, 2, i, 0, &c0, &c1);
+    ui::face::segmentRect(ta, tb, 2, i, 2, &f0, &f1, 2);
+    ImGui::SetCursorScreenPos(c0);
+    ImGui::PushID(i);
+    if (ImGui::InvisibleButton("##side", ImVec2(c1.x - c0.x, c1.y - c0.y)) && (i == 1) != on) pressed = true;
+    pui::nameParamItem(pid, i);
+    const bool sh = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+    hov = hov || sh;
+    const theme::FaceLook l = ui::face::segment(dl, f0, f1, 4, (i == 1) == on, sh, held, false, i == 1 ? P.accent : P.textDim, "pui::led");
+    theme::centreText(dl, ImGui::GetFont(), ImGui::GetFontSize(), f0, f1, l.text, i18n::tr(i == 1 ? "On" : "Off"));
+    ImGui::PopID();
   }
-  dl->AddText(ImVec2(p.x + 20, p.y + (sz.y - ts.y) * 0.5f), on ? P.text : P.textDim, lbl);
+  ImGui::SetCursorScreenPos(p);
+  ImGui::Dummy(ImVec2(nameW + pairW, h));
   if (pressed) a.doc.setParam(pid, on ? 0 : 1, false);
-  if (hov) a.setHint(d->name + ": " + (on ? "on" : "off") + "   (click to switch)");
+  if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click Off or On)") : i18n::N_("%s: off   (click Off or On)"), {i18n::trParam(d->name)}));
   ImGui::PopID();
   return pressed;
 }
@@ -2143,36 +2622,39 @@ bool segmented(App& a, const PluginTarget& t, int param, float width, const char
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const bool styled = look::styled();  // J-129 control style
   if (styled) look::hookInset(dl, p0, ImVec2(p0.x + cw * cols, p0.y + h * rows), 5, P.surface950);
-  else dl->AddRectFilled(p0, ImVec2(p0.x + cw * cols, p0.y + h * rows), P.surface950, 5);
+  else ui::face::track(dl, p0, ImVec2(p0.x + cw * cols, p0.y + h * rows), 5);  // K-542: the one track
   for (int i = 0; i < n; ++i) {
     int r = i / cols, c = i % cols;
     ImVec2 q(p0.x + c * cw, p0.y + r * h);
     ImGui::SetCursorScreenPos(q);
     ImGui::PushID(i);
-    if (ImGui::InvisibleButton("##seg", ImVec2(cw, h)) && i != cur) {
+    const bool pressed = ImGui::InvisibleButton("##seg", ImVec2(cw, h));
+    a11yParamItem(pid, i);  // K-475
+    if (pressed && i != cur) {
       a.doc.setParam(pid, static_cast<double>(i), false);
       changed = true;
     }
     bool hov = ImGui::IsItemHovered();
     bool on = i == cur;
     const skin::Skin* sk = skin::active();
+    ImU32 textCol = 0;
     if (styled) {
       if (on || hov)
         look::hookFace(dl, ImVec2(q.x + 2, q.y + 2), ImVec2(q.x + cw - 2, q.y + h - 2), 4, (on ? look::On : 0) | (hov ? look::Hover : 0), sk ? sk->select : P.hot, false);
-    } else if (on)
-      dl->AddRectFilled(ImVec2(q.x + 2, q.y + 2), ImVec2(q.x + cw - 2, q.y + h - 2), sk ? theme::withAlpha(sk->select, 0.32f) : P.text, sk ? 2.0f : 4.0f);
-    else if (hov)
-      dl->AddRectFilled(ImVec2(q.x + 2, q.y + 2), ImVec2(q.x + cw - 2, q.y + h - 2), P.surface700, 4);
-    if (on && sk) dl->AddRectFilled(ImVec2(q.x + 4, q.y + h * 0.5f - 2), ImVec2(q.x + 7, q.y + h * 0.5f + 2), sk->select, 1);
+      textCol = on ? P.hot : hov ? P.text : P.textDim;
+      togglelog::note("pui::segmented", on, false, false, true);
+    } else {
+      // K-542: the chosen segment is the soft tint of the accent (a plugin skin's select colour), its label in the accent
+      const theme::FaceLook l = ui::face::segment(dl, ImVec2(q.x + 2, q.y + 2), ImVec2(q.x + cw - 2, q.y + h - 2), 4, on, hov, false, false,
+                                                  sk ? sk->select : 0, "pui::segmented");
+      textCol = l.text;
+    }
     const char* lbl = labels ? labels[i] : d->choices[static_cast<size_t>(i)].c_str();
     ImVec2 ts = ui::TextSizeExact(lbl);
     dl->PushClipRect(q, ImVec2(q.x + cw, q.y + h), true);
-    ImU32 onText = sk ? (P.dark ? skin::lighten(sk->select, 0.4f) : (sk->selectText ? sk->selectText : theme::mix(sk->select, P.ink, 0.30f)))
-                      : styled ? P.hot
-                               : (P.dark ? P.ink : P.paper);
-    dl->AddText(ImVec2(q.x + std::max(3.0f, (cw - ts.x) * 0.5f), q.y + (h - ts.y) * 0.5f), on ? onText : hov ? P.text : P.textDim, lbl);
+    dl->AddText(ImVec2(q.x + std::max(3.0f, (cw - ts.x) * 0.5f), q.y + (h - ts.y) * 0.5f), textCol, lbl);
     dl->PopClipRect();
-    if (hov) a.setHint(d->name + ": " + d->choices[static_cast<size_t>(i)]);
+    if (hov) a.setHint(std::string(i18n::trParam(d->name)) + ": " + i18n::tr(d->choices[static_cast<size_t>(i)].c_str()));
     ImGui::PopID();
   }
   ImGui::SetCursorScreenPos(p0);
@@ -2194,7 +2676,7 @@ bool combo(App& a, const PluginTarget& t, int param, float width, const char* la
     ImGui::TextColored(theme::vec(pal().textDim), "%s", label);
     ImGui::SameLine(0, 6);
   }
-  if (ui::BeginCombo("##c", d->choices[static_cast<size_t>(std::clamp(cur, 0, static_cast<int>(d->choices.size()) - 1))].c_str(), width)) {
+  if (ui::BeginCombo("##c", d->choices[static_cast<size_t>(gl::clampSafe(cur, 0, static_cast<int>(d->choices.size()) - 1))].c_str(), width)) {
     for (size_t i = 0; i < d->choices.size(); ++i)
       if (ImGui::Selectable(d->choices[i].c_str(), static_cast<int>(i) == cur)) {
         a.doc.setParam(pid, static_cast<double>(i), false);
@@ -2202,7 +2684,7 @@ bool combo(App& a, const PluginTarget& t, int param, float width, const char* la
       }
     ImGui::EndCombo();
   }
-  if (ImGui::IsItemHovered()) a.setHint(d->name + ": " + d->format(cur));
+  if (ImGui::IsItemHovered()) a.setHint(std::string(i18n::trParam(d->name)) + ": " + d->format(cur));
   ImGui::PopID();
   return changed;
 }
@@ -2225,6 +2707,7 @@ bool stepper(App& a, const PluginTarget& t, int param, float width, const char* 
   ImVec2 p = ImGui::GetCursorScreenPos();
   const float h = 22;
   ImGui::InvisibleButton("##st", ImVec2(width, h));
+  a11yParamItem(pid, -1);  // K-475
   bool hov = ImGui::IsItemHovered();
   ImGuiIO& io = ImGui::GetIO();
   double step = d->kind == ParamKind::Choice || d->max - d->min >= 4 ? 1.0 : (d->max - d->min) / 20.0;
@@ -2245,7 +2728,7 @@ bool stepper(App& a, const PluginTarget& t, int param, float width, const char* 
   ImVec2 ts = ui::TextSizeExact(vs.c_str());
   dl->AddText(ImVec2(p.x + (width - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), P.text, vs.c_str());
   ImGui::PopFont();
-  if (hov) a.setHint(d->name + ": " + vs + "   (click left/right or wheel)");
+  if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click left/right or wheel)"), {i18n::trParam(d->name), vs}));
   ImGui::PopID();
   return changed;
 }
@@ -2274,6 +2757,7 @@ void drawGrid(ImDrawList* dl, ImVec2 p0, ImVec2 p1, int cols, int rows, bool cen
 }
 
 void levelMeter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float db, bool reduction, float rangeDb) {
+  colourlog::keep(p0, p1, "meter");
   if (look::styled()) {  // J-129 control style
     look::Meter m;
     m.reduction = reduction, m.l = reduction ? std::clamp(-db / rangeDb, 0.0f, 1.0f) : look::dbNorm(db, rangeDb);
@@ -2311,6 +2795,7 @@ bool knobInline(App& a, const PluginTarget& t, int param, const char* label, flo
   ImGui::PushID(param + 50000);
   ImGui::BeginGroup();
   ImVec2 p = ImGui::GetCursorScreenPos();
+  radius = ui::KnobRadius(radius);  // GitHub #91 (the text starts after the drawn knob)
   bool ch = knobImpl(a, t, param, nullptr, radius, radius * 2, false);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float tx = p.x + radius * 2 + 8;
@@ -2403,7 +2888,7 @@ static void drawPluginBodyIn(App& a, const PluginTarget& t, float width);
 void drawPluginBody(App& a, const PluginTarget& t, float width) {
   const layoutui::BaseStyleScope own;  // K-112: every editor keeps its own look in every layout
   edzoomui::markBody(width);  // K-147: the fit report measures the editor from here ...
-  const PluginInfo* info = t.info(a.doc.song());
+  const PluginInfo* info = t.info(a.doc);
   if (info && urlimportui::pluginLoadsAudio(info->type) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
     urlimportui::noteFocusedPlugin(t);
   const bool native = info && !isHostedType(info->type);  // K-311: Gridline's own editors
@@ -2426,14 +2911,17 @@ void drawPluginBody(App& a, const PluginTarget& t, float width) {
 }
 
 static void drawPluginBodyIn(App& a, const PluginTarget& t, float width) {
-  const PluginState* st = t.state(a.doc.song());
-  const PluginInfo* info = t.info(a.doc.song());
+  const PluginState* st = t.state(a.doc);
+  const PluginInfo* info = t.info(a.doc);
   if (!info) {
     // Q-14: missing or unscanned hosted plugins render their placeholder card instead of nothing.
+#ifndef GRIDLINE_PLUGIN_SHELL  // K-484: a single-plugin file hosts no other plugins
     if (st && isHostedType(st->type)) {
       skin::resetFrames();  // Q-7: panels of this editor only
       drawHostedEditor(a, t, width);
-    } else if (st && !st->type.empty()) {
+    } else
+#endif
+    if (st && !st->type.empty()) {
       // A built-in plugin this version does not offer (a newer or a development build saved it): a
       // placeholder, its saved settings kept untouched so a version that has it opens it again.
       ImGui::TextColored(theme::vec(pal().textDim), "%s", st->type.c_str());
@@ -2444,6 +2932,7 @@ static void drawPluginBodyIn(App& a, const PluginTarget& t, float width) {
     return;
   }
   skin::resetFrames();  // Q-7: panels of this editor only
+#ifndef GRIDLINE_PLUGIN_SHELL
   if (isHostedType(info->type)) {  // third-party plugin: editor button + parameter list
     if (hostedui::showsInterfaceInside(a, t)) {  // 0.7.8: its own interface, inside Gridline
       collabui::pluginStrip(a, t, width);  // k078-collabplug: who lacks it, who is in it
@@ -2453,6 +2942,7 @@ static void drawPluginBodyIn(App& a, const PluginTarget& t, float width) {
     drawHostedEditor(a, t, width);
     return;
   }
+#endif
   if (drawCustomEditor(a, t, width)) return;
   // Generic: choices first, then a knob grid inside one section.
   pui::beginSection("PARAMETERS", width);
@@ -2460,6 +2950,7 @@ static void drawPluginBodyIn(App& a, const PluginTarget& t, float width) {
   float used = 0;
   for (size_t k = 0; k < info->params.size(); ++k) {
     const ParamDesc& d = info->params[k];
+    if (!d.listed()) continue;  // K-535: no control (A10: nor the editor's own view)
     if (d.kind == ParamKind::Choice) {
       ImGui::TextDisabled("%s", d.name.c_str());
       pui::choiceButtons(a, t, static_cast<int>(k));
@@ -2467,7 +2958,7 @@ static void drawPluginBodyIn(App& a, const PluginTarget& t, float width) {
   }
   for (size_t k = 0; k < info->params.size(); ++k) {
     const ParamDesc& d = info->params[k];
-    if (d.kind == ParamKind::Choice) continue;
+    if (d.kind == ParamKind::Choice || !d.listed()) continue;  // K-535: hidden slots are no controls (A10: nor views)
     if (used > 0 && used + 70 > width - 20) {
       used = 0;
     } else if (used > 0) {

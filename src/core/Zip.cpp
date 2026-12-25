@@ -285,6 +285,14 @@ bool ZipWriter::close(std::string* err) {
   le32(end, cap32(cdStart));
   le16(end, 0);
   raw(end.data(), end.size());
+  // K-561: on the disk before it takes the target's place, as projects are (writeFileSynced): after a power cut the
+  // target is the old archive or the whole new one.
+  errno = 0;
+  const bool synced = std::fflush(f_) == 0 && platform::syncOpenFile(f_);
+  if (ok_ && !synced) {
+    errno_ = errno;
+    ok_ = false;
+  }
   errno = 0;
   const bool closed = std::fclose(f_) == 0;
   if (ok_ && !closed) errno_ = errno;
@@ -298,6 +306,8 @@ bool ZipWriter::close(std::string* err) {
     std::remove(tmp_.c_str());
     return fail(err, fileWriteError(path_, e));
   }
+  const std::string dir = std::filesystem::u8path(path_).parent_path().u8string();
+  platform::syncFolder(dir.empty() ? std::string(".") : dir);  // (the rename too)
   return true;
 }
 
@@ -647,21 +657,34 @@ constexpr uint64_t kMaxDirectory = 256u * 1024u * 1024u;  // a central directory
 
 }  // namespace
 
-bool readZipDirectory(remotefs::ByteSource& src, std::vector<ZipEntry>& out, std::string* err) {
+bool readZipDirectory(remotefs::ByteSource& src, std::vector<ZipEntry>& out, std::string* err) { return readZipDirectory(src, out, err, false); }
+
+bool readZipDirectory(remotefs::ByteSource& src, std::vector<ZipEntry>& out, std::string* err, bool tailFirst) {
   out.clear();
   const uint64_t size = static_cast<uint64_t>(std::max<int64_t>(src.size(), 0));
   if (size < 22) return fail(err, "not a ZIP file");
-  // The end record sits in the last 64 KB.
-  const size_t tailN = static_cast<size_t>(std::min<uint64_t>(size, 22 + 65535));
-  const uint64_t tailAt = size - tailN;
-  std::vector<uint8_t> tail(tailN);
-  if (!readExact(src, tailAt, tail.data(), tailN, err)) return false;
+  // The end record sits in the last 64 KB. `tailFirst` (K-484, a zip read over the network): without
+  // an archive comment it is the last 22 bytes, read first so that this costs no more than that.
+  std::vector<uint8_t> tail;
+  uint64_t tailAt = size;
   size_t eocd = std::string::npos;
-  for (size_t p = tailN - 22 + 1; p-- > 0;)
-    if (rd32(&tail[p]) == 0x06054b50) {
-      eocd = p;
-      break;
-    }
+  if (tailFirst) {
+    tail.assign(22, 0);
+    tailAt = size - 22;
+    if (!readExact(src, tailAt, tail.data(), tail.size(), err)) return false;
+    if (rd32(tail.data()) == 0x06054b50 && rd16(&tail[20]) == 0) eocd = 0;
+  }
+  if (eocd == std::string::npos) {
+    const size_t tailN = static_cast<size_t>(std::min<uint64_t>(size, 22 + 65535));
+    tailAt = size - tailN;
+    tail.assign(tailN, 0);
+    if (!readExact(src, tailAt, tail.data(), tailN, err)) return false;
+    for (size_t p = tailN - 22 + 1; p-- > 0;)
+      if (rd32(&tail[p]) == 0x06054b50) {
+        eocd = p;
+        break;
+      }
+  }
   if (eocd == std::string::npos) return fail(err, "not a ZIP file (no directory)");
   uint64_t count = rd16(&tail[eocd + 10]), cdSize = rd32(&tail[eocd + 12]), cdAt = rd32(&tail[eocd + 16]);
   if (count == 0xFFFF || cdSize == 0xFFFFFFFFu || cdAt == 0xFFFFFFFFu) {  // ZIP64: the real figures are in the records before it
@@ -685,6 +708,8 @@ bool readZipDirectory(remotefs::ByteSource& src, std::vector<ZipEntry>& out, std
     const uint16_t flags = rd16(&cd[p + 8]);
     e.encrypted = (flags & 1) != 0;
     e.method = rd16(&cd[p + 10]);
+    e.madeBy = cd[p + 5];
+    e.attr = rd32(&cd[p + 38]);
     e.crc = rd32(&cd[p + 16]);
     e.packed = rd32(&cd[p + 20]);
     e.size = rd32(&cd[p + 24]);

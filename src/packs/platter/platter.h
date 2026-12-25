@@ -822,6 +822,7 @@ struct PassWritten {
   std::vector<ObjectId> autos;  // playlist clips: their automation clips
   ObjectId pattern = kNoId;     // J-179: the pass pattern (song mode)
   int firstTrack = -1;
+  int lockedFrom = -1;  // K-581: the locked track the pass was for
   ObjectId group = kNoId;
   int lanes = 0;
 };

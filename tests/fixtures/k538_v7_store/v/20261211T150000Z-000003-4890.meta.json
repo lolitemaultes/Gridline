@@ -1,0 +1,18 @@
+{
+  "app": "0.7.9",
+  "format": "gridline-version",
+  "id": "20261211T150000Z-000003-4890",
+  "label": "",
+  "pinned": true,
+  "platform": "linux",
+  "reason": "manual",
+  "revision": 0,
+  "schema": 0,
+  "seq": 3,
+  "sha256": "de719429317e9790d1e44e37b59bdfcfb360a13f5d468ac88e3819a0dbd99c27",
+  "size": 102725,
+  "time": 1797001200,
+  "title": "V7 store",
+  "undoPos": -1
+}
+

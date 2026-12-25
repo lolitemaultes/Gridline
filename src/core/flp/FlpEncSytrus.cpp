@@ -28,6 +28,7 @@
 #include "../../packs/synths/matrixfm.h"
 #include "../../packs/synths/matrixfm_data.h"
 #include "../../packs/synths/mfmref.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::enc {
 
@@ -525,7 +526,7 @@ Patch defaultPatch() {
 
 // ------------------------------------------------------------ Gridline values → patch
 
-double clampd(double v, double lo, double hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : lo; }
+double clampd(double v, double lo, double hi) { return std::isfinite(v) ? gl::clampSafe(v, lo, hi) : lo; }
 int32_t rnd(double v) { return static_cast<int32_t>(std::lround(std::clamp(v, -2147483648.0, 2147483647.0))); }
 
 // Sets `raw` so that law(raw) == want (inverse guess, then neighbours); a raw
@@ -977,7 +978,7 @@ Offsets offsets(const Bytes& raw, int ver) {
 int version(const Bytes& b) { return versionOf(b.size() >= 4 ? getU32(b, 0) : 0); }
 
 // The decoder's clamp (FlpGenSytrus.cpp): non-finite values go to the low end.
-double cl(double v, double lo, double hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : lo; }
+double cl(double v, double lo, double hi) { return std::isfinite(v) ? gl::clampSafe(v, lo, hi) : lo; }
 using Law = std::function<double(double, const Bytes&)>;
 // Stored / scale, clamped (most of the decoder's laws).
 Law scaled(double scale, double lo, double hi) {

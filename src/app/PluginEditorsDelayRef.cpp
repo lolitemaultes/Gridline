@@ -21,7 +21,9 @@
 #include "../engine/GraphModels.h"
 #include "../packs/synths/synths_dusk_ui.h"
 #include "DuskGridUi.h"
+#include "HeaderPartsTable.h"
 #include "PluginEditorsCommon.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -39,8 +41,8 @@ struct Division {
   int ticks;
 };
 const Division kDivisions[] = {{"1/64", 12},        {"1/32", 24},       {"1/16", 48},        {"1/8", 96},        {"1/4", 192},
-                               {"1/2", 384},        {"1/16 dotted", 72}, {"1/8 dotted", 144}, {"1/4 dotted", 288}, {"1/2 dotted", 576},
-                               {"1/16 triplet", 32}, {"1/8 triplet", 64}, {"1/4 triplet", 128}, {"1/2 triplet", 256}, {"1 bar", 768}};
+                               {"1/2", 384},        {i18n::N_("1/16 dotted"), 72}, {i18n::N_("1/8 dotted"), 144}, {i18n::N_("1/4 dotted"), 288}, {i18n::N_("1/2 dotted"), 576},
+                               {i18n::N_("1/16 triplet"), 32}, {i18n::N_("1/8 triplet"), 64}, {i18n::N_("1/4 triplet"), 128}, {i18n::N_("1/2 triplet"), 256}, {i18n::N_("1 bar"), 768}};
 
 // ---- the parameter each control edits on this state's engine ----
 struct Bind {
@@ -65,13 +67,13 @@ struct Bind {
 Bind bind(const PluginState& st) {
   Bind b;
   b.engine = tracer::engineOf(val(st, DlyModel, 1));
-  static const char* types3[4] = {"Fake st.", "Stereo", "Ping-pong", "Off"};
-  static const char* types0[5] = {"Normal", "Ping-pong", "Invert", "Mono", "Off"};
-  static const char* types2[3] = {"Normal", "Swap", "Ping-pong"};
-  static const char* filt[4] = {"LP", "HP", "BP", "Off"};
-  static const char* filt0[5] = {"Soft", "LP", "HP", "BP", "Off"};
-  static const char* dist3[3] = {"Off", "Limit", "Sat"};
-  static const char* dist2[2] = {"Limit", "Sat"};
+  static const char* types3[4] = {i18n::N_("Fake st."), i18n::N_("Stereo"), i18n::N_("Ping-pong"), i18n::N_("Off")};
+  static const char* types0[5] = {i18n::N_("Normal"), i18n::N_("Ping-pong"), C_("flip", "Invert"), i18n::N_("Mono"), i18n::N_("Off")};
+  static const char* types2[3] = {i18n::N_("Normal"), i18n::N_("Swap"), i18n::N_("Ping-pong")};
+  static const char* filt[4] = {"LP", "HP", "BP", i18n::N_("Off")};
+  static const char* filt0[5] = {i18n::N_("Soft"), "LP", "HP", "BP", i18n::N_("Off")};
+  static const char* dist3[3] = {i18n::N_("Off"), i18n::N_("Limit"), i18n::N_("Sat")};
+  static const char* dist2[2] = {i18n::N_("Limit"), i18n::N_("Sat")};
   if (b.engine == 3) {
     b.raw = true;
     auto R = [](int k) { return DlyD3Raw0 + k; };
@@ -233,8 +235,10 @@ void echoView(App& a, const Canvas& cv, float x, float y, float w, float h, cons
   cv.dl->AddText(ImVec2(p0.x + cv.d(9.0f), axisY + lane * 0.5f - cv.d(7.0f)), colR, "R");
   if (b.isSync) {
     const char* unit = i18n::tr("beats");
-    const ImVec2 ts = ImGui::CalcTextSize(unit);
-    cv.dl->AddText(ImVec2(p1.x - cv.d(8.0f) - ts.x, p0.y + cv.d(5.0f)), cv.c.textFaint, unit);
+    const ImVec2 ts = ImGui::CalcTextSize(unit), at(p1.x - cv.d(8.0f) - ts.x, p0.y + cv.d(5.0f));
+    // K-539: on the well's ground (a beat line or an echo's stem ran through the word)
+    cv.dl->AddRectFilled(ImVec2(at.x - cv.d(3.0f), at.y - cv.d(1.0f)), ImVec2(at.x + ts.x + cv.d(3.0f), at.y + ts.y + cv.d(1.0f)), theme::withAlpha(cv.c.wellBg, 0.94f), cv.d(2.0f));
+    cv.dl->AddText(at, cv.c.textFaint, unit);
   }
   ImGui::PopFont();
   cv.dl->PopClipRect();
@@ -258,7 +262,7 @@ void distCurve(const Canvas& cv, float x, float y, float w, float h, const Plugi
     const double T = dsp::dbToGain(dly::distThreshDb(thrN)), makeup = dly::distMakeup(thrN);
     const double hard = val(st, DlyDistHardness), sym = val(st, DlyDistSymmetry);
     f = [=](double x) {
-      if (type == 1) return std::clamp(x, -T * makeup, T * makeup);
+      if (type == 1) return gl::clampSafe(x, -T * makeup, T * makeup);
       if (type == 2) {
         double top = T * (x >= 0 ? 1 + sym : 1 - sym), ax = std::fabs(x), lin = hard * top, kk = std::max(1e-11, (1 - hard) * top);
         double yy = ax <= lin ? ax : (ax < lin + 2 * kk ? ax - (ax - lin) * (ax - lin) / (4 * kk) : lin + kk);
@@ -293,26 +297,31 @@ void timeField(App& a, const PluginTarget& t, const Canvas& cv, const PluginStat
   if (ImGui::BeginPopup("##trdivs")) {
     const int cur = ival(st, DlyTicks, 192);
     for (const Division& d : kDivisions)
-      if (ImGui::MenuItem(d.name, nullptr, d.ticks == cur)) a.doc.setParam(t.pid(DlyTicks), d.ticks, false);
+      if (ImGui::MenuItem(i18n::tr(d.name), nullptr, d.ticks == cur)) a.doc.setParam(t.pid(DlyTicks), d.ticks, false);
     ImGui::EndPopup();
   }
 }
 
-// The feedback filter's mode as two rows of equal buttons (lines up with Tempo sync / Keep pitch).
+// The feedback filter's mode: one joined switch of two rows, as tall as Tempo sync and Keep pitch beside each other's
+// rows (K-536: it was four separate raised buttons).
 void filterRows(App& a, const PluginTarget& t, const Canvas& cv, const Bind& b, float x, float y, float w, ImU32 tint) {
   const int n = b.filterN, perRow = (n + 1) / 2;
-  const float bw = (w - 4.0f * (perRow - 1)) / perRow;
+  constexpr float kBlockH = 2 * lg::kCtl + 6;
+  dusk::segTrack(cv, cv.p(x, y), cv.p(x + w, y + kBlockH));
   const int cur = lg::choiceOf(a, t, b.filter, n, b.raw);
   ImGui::PushID("##trfilter");
   if (b.dFilter) ImGui::BeginDisabled();
   for (int row = 0; row < 2; ++row) {
     const int i0 = row * perRow, cnt = std::min(perRow, n - i0);
+    const float cw = w / static_cast<float>(cnt), ry = y + static_cast<float>(row) * kBlockH * 0.5f;
+    const ImVec2 rowBox[2] = {cv.p(x, ry), cv.p(x + w, ry + kBlockH * 0.5f)};
     for (int i = 0; i < cnt; ++i)
-      lg::segment(a, t, cv, b.filter, i0 + i, n, cur, x + (bw + 4) * i, y + row * (lg::kCtl + 6), bw, lg::kCtl, b.filterLabels[i0 + i], b.raw, tint, "filter");
+      lg::segment(a, t, cv, b.filter, i0 + i, n, cur, x + cw * static_cast<float>(i), ry, cw, kBlockH * 0.5f, b.filterLabels[i0 + i], b.raw, tint, "filter",
+                  lg::kFBody, rowBox, nullptr, i, cnt);
   }
   if (b.dFilter) ImGui::EndDisabled();
   ImGui::PopID();
-  if (b.dFilter) lg::dimCover(cv, x, y, w, 2 * lg::kCtl + 6);
+  if (b.dFilter) lg::dimCover(cv, x, y, w, kBlockH);
 }
 
 struct Tints {
@@ -359,13 +368,15 @@ float layout(App& a, const PluginTarget& t, const Canvas& cv, const PluginState&
   // TIME
   {
     const float x = M;
-    lg::card(cv, "time", x, y1, sideW, h1, "Time", k.time, b.isSync ? i18n::tr("synced") : i18n::tr("free"));
+    lg::card(cv, "time", x, y1, sideW, h1, C_("duration", "Time"), k.time, b.isSync ? i18n::tr("synced") : i18n::tr("free"));
     lg::knob(a, t, cv, b.timeP, x + P + 55, ky, 90, "Delay time", 110, k.time, [](double) { return std::string(); });
     timeField(a, t, cv, st, b, x + P, fieldY, 110, k.time);
     const float rx = x + P + 120, rw = sideW - 2 * P - 120;
+    dusk::OnOffBlock column(rx, rw, {"Tempo sync", "Keep pitch"});  // K-545: one pair width down the column
+    column.even();  // also where only one of the names needs the compact pair (Spanish)
     lg::toggle(a, t, cv, b.sync, rx, ky, rw, C, "Tempo sync", k.time, b.dSync);
     lg::toggle(a, t, cv, b.keep, rx, ky + C + 6, rw, C, "Keep pitch", k.time, b.dSync);
-    lg::knob(a, t, cv, b.smooth, rx + rw * 0.25f, rowY2, 40, "Smooth", rw * 0.5f, k.time, {}, b.dSmooth);
+    lg::knob(a, t, cv, b.smooth, rx + rw * 0.25f, rowY2, 40, C_("smoothing", "Smooth"), rw * 0.5f, k.time, {}, b.dSmooth);
     lg::knob(a, t, cv, b.timeR, rx + rw * 0.75f, rowY2, 40, "R/L offset", rw * 0.5f, k.time);
   }
   // FEEDBACK
@@ -384,7 +395,7 @@ float layout(App& a, const PluginTarget& t, const Canvas& cv, const PluginState&
   {
     const float x = M + sideW + G, w = cv.w - 2 * (M + sideW + G);
     const std::string note = tracer::echoNote(e, timeText(st, b));
-    lg::card(cv, "echoes", x, y1, w, h1, "Echoes", k.loop, note.c_str());
+    lg::card(cv, "echoes", x, y1, w, h1, C_("card title", "Echoes"), k.loop, note.c_str());
     echoView(a, cv, x + P, ky, w - 2 * P, fieldY - 10 - ky, b, e, k.echoL, k.echoR);
     const float sw = 236;
     lg::seg(a, t, cv, b.type, x + P, fieldY, sw, C, b.typeLabels, b.typeN, b.raw, k.loop, false, "stereo");
@@ -399,7 +410,7 @@ float layout(App& a, const PluginTarget& t, const Canvas& cv, const PluginState&
     const float wDist = cv.w - 2 * M - wMod - wDif - wLo - 3 * G;
     lg::card(cv, "mod", x, y2, wMod, h2, "Modulation", k.character);
     lg::knob(a, t, cv, b.modRate, x + P + cell * 0.5f, ky2, 44, "Rate", cell, k.character, {}, b.dMod);
-    lg::knob(a, t, cv, b.modTime, x + P + cell * 1.5f, ky2, 44, "Time", cell, k.character, {}, b.dMod);
+    lg::knob(a, t, cv, b.modTime, x + P + cell * 1.5f, ky2, 44, C_("duration", "Time"), cell, k.character, {}, b.dMod);
     lg::knob(a, t, cv, b.modCut, x + P + cell * 2.5f, ky2, 44, "Cutoff", cell, k.character, {}, b.dMod, "Mod cutoff");
     x += wMod + G;
     lg::card(cv, "diff", x, y2, wDif, h2, "Diffusion", k.character);
@@ -454,9 +465,13 @@ pui::HeaderParts delayHeader(App& a, const PluginTarget& t) {
   };
   return p;
 }
-const pui::HeaderPartsReg kDelayHeader("gl.delay", delayHeader);
+constexpr pui::HeaderPartsEntry kHeaderParts[] = {
+    {"gl.delay", delayHeader},
+};
 
 }  // namespace
+
+pui::HeaderPartsFn delayHeaderParts(const std::string& type) { return pui::findParts(kHeaderParts, type); }
 
 void editorDelayRef(App& a, const PluginTarget& t, float width) {
   const PluginState* sp = t.state(a.doc.song());

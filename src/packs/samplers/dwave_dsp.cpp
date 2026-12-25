@@ -9,10 +9,12 @@
 #include <memory>
 #include "../../engine/Dsp.h"
 #include "../Packs.h"
+#include "../rest_render.h"
 #include "../synths/hex_fx.h"
 #include "dwave.h"
 #include "samplers.h"
 #include "../../engine/SampleTap.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::samplers {
 
@@ -49,7 +51,7 @@ struct Biquad {
   void clear() { z1[0] = z1[1] = z2[0] = z2[1] = 0; }
   // RBJ cookbook: 1 LP, 2 HP, 3 band pass (constant skirt), 4 notch, 5 all-pass.
   void set(int type, double hz, double Q, double sr) {
-    const double w = kTwoPi * std::clamp(hz, 1.0, 0.49 * sr) / sr, sn = std::sin(w), cs = std::cos(w), al = sn / (2.0 * Q);
+    const double w = kTwoPi * gl::clampSafe(hz, 1.0, 0.49 * sr) / sr, sn = std::sin(w), cs = std::cos(w), al = sn / (2.0 * Q);
     double B0 = 1, B1 = 0, B2 = 0;
     const double A0 = 1 + al, A1 = -2 * cs, A2 = 1 - al;
     switch (type) {
@@ -139,7 +141,11 @@ class WaveProgramGen final : public Generator {
     for (int i = 0; i < DwCount; ++i) t_[i] = i < static_cast<int>(st.params.size()) ? st.params[static_cast<size_t>(i)] : 0.f;
     if (sr != sr_ || dl_[0].empty()) {
       sr_ = sr;
-      dl_[0].assign(65536, 0.f), dl_[1].assign(65536, 0.f);
+      // K-535: the delay line holds one beat at Gridline's slowest tempo (10 BPM = 6 s), a power of two.
+      dlLen_ = 65536;
+      while (static_cast<double>(dlLen_) < 6.0 * sr_ + 8.0) dlLen_ *= 2;
+      dl_[0].assign(dlLen_, 0.f), dl_[1].assign(dlLen_, 0.f);
+      dw_ = 0;
       ch_[0].assign(16384, 0.f), ch_[1].assign(16384, 0.f);
       rev_.configure(sr_);
       dTime_ = -1, cD_[0] = cD_[1] = -1;
@@ -511,7 +517,7 @@ class WaveProgramGen final : public Generator {
             if (z.f[f].type == 0) return in;
             double o = v.f[f][1].run(v.f[f][0].run(in, c), c);
             const double sh = c01(v.dest[9 + 3 * f]);
-            if (sh > 0) o = std::clamp(o, -(1.0 - sh), 1.0 - sh);
+            if (sh > 0) o = gl::clampSafe(o, -(1.0 - sh), 1.0 - sh);
             return o;
           };
           y[c] = z.parallel ? run(0, x[c]) + run(1, x[c]) : run(1, run(0, x[c]));
@@ -610,13 +616,14 @@ class WaveProgramGen final : public Generator {
       if (dTime_ < 0) dTime_ = T;
       for (int i = 0; i < n; ++i) {
         dTime_ += (T - dTime_) * 16.0 / sr_;
-        const double d = std::clamp(dTime_, 1.0, 65530.0);
+        const double d = gl::clampSafe(dTime_, 1.0, static_cast<double>(dlLen_ - 6));
         const int di = static_cast<int>(d);
         const double fr = d - di, a = (1 - fr) / (1 + fr);
         double out[2];
         for (int c = 0; c < 2; ++c) {
           const auto& b = dl_[c];
-          const double x0 = b[static_cast<size_t>((dw_ - di) & 65535)], x1 = b[static_cast<size_t>((dw_ - di - 1) & 65535)];
+          const int mask = static_cast<int>(dlLen_) - 1;
+          const double x0 = b[static_cast<size_t>((dw_ - di) & mask)], x1 = b[static_cast<size_t>((dw_ - di - 1) & mask)];
           out[c] = a * x0 + x1 - a * dAp_[c];
           dAp_[c] = out[c];
         }
@@ -629,7 +636,7 @@ class WaveProgramGen final : public Generator {
           dl_[c][static_cast<size_t>(dw_)] = static_cast<float>(y);
           mBus_[c][i] += static_cast<float>(out[c]);
         }
-        dw_ = (dw_ + 1) & 65535;
+        dw_ = (dw_ + 1) & (static_cast<int>(dlLen_) - 1);
       }
     }
     if (p.choOn) {
@@ -671,6 +678,10 @@ class WaveProgramGen final : public Generator {
     else if (tail_ > 0) tail_ = std::max(0, tail_ - n);
   }
 
+  // K-142 / K-481: at rest its idle render runs on unheard (packs/rest_render.h), so the chorus and program LFO
+  // phases, the control grid and the effect heads are where they would have been when the next note comes (a
+  // chorus-only program rests 1 s after its last voice; it froze them).
+  void rested(int n) override { packs::restRender(n, [this](float* l, float* r, int m) { render(l, r, m); }); }
   void render(float* L, float* R, int n) override {
     for (auto& v : v_)
       if (v.on) exprVoice(v.vx, v.id);  // K-193
@@ -710,6 +721,7 @@ class WaveProgramGen final : public Generator {
   int tail_ = 0;
   float mBus_[2][256] = {}, dBus_[2][256] = {}, cBus_[2][256] = {}, rBus_[2][256] = {};
   std::vector<float> dl_[2], ch_[2];
+  std::size_t dlLen_ = 65536;  // delay line length (power of two)
   int dw_ = 0, cw_ = 0;
   double dTime_ = -1, dAp_[2] = {0, 0}, cD_[2] = {-1, -1}, cFb_ = 0, cPh_ = 0;
   Biquad dHp_[2], dLp_[2];

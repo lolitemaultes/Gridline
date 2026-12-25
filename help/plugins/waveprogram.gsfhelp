@@ -1,0 +1,273 @@
+--- topic
+id: plugin[gl.waveprogram]
+kind: window
+title: Folio
+summary: A sample-program player with zones, a modulation matrix, filters and effects.
+keywords: [sampler, program, zones, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+The program has two LFOs, glide, delay, reverb, chorus and two drive stages. Mod values pass changes to the zones.
+
+--- topic
+id: plugin[gl.waveprogram]/params/masterVolume
+kind: pluginParam
+param: 0
+title: Master volume
+summary: The overall level of the program.
+keywords: [master, volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Master.
+
+--- topic
+id: plugin[gl.waveprogram]/params/glide
+kind: pluginParam
+param: 1
+title: Glide
+summary: How long the pitch slides from the last note to the new one; 0 is off.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+Up to 10 seconds. With the program's auto glide on, it only slides while another key is held.
+
+--- topic
+id: plugin[gl.waveprogram]/params/lfo1Rate
+kind: pluginParam
+param: 2
+title: LFO 1 rate
+summary: How fast program LFO 1 runs, up to 20 Hz or in 16ths when synced.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+The program sets whether it follows the tempo.
+
+--- topic
+id: plugin[gl.waveprogram]/params/lfo1Phase
+kind: pluginParam
+param: 3
+title: LFO 1 phase
+summary: Where program LFO 1 restarts on each note; at the top it runs free.
+keywords: [lfo, phase, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/lfo1Attack
+kind: pluginParam
+param: 4
+title: LFO 1 attack
+summary: How long program LFO 1 takes to fade in after a note.
+keywords: [lfo, fade in, attack]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Fade in. Every new note fades it in again, also for notes already playing.
+
+--- topic
+id: plugin[gl.waveprogram]/params/lfo2Rate
+kind: pluginParam
+param: 5
+title: LFO 2 rate
+summary: How fast program LFO 2 runs, up to 20 Hz or in 16ths when synced.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+The program sets whether it follows the tempo.
+
+--- topic
+id: plugin[gl.waveprogram]/params/lfo2Phase
+kind: pluginParam
+param: 6
+title: LFO 2 phase
+summary: Where program LFO 2 restarts on each note; at the top it runs free.
+keywords: [lfo, phase, retrigger]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/lfo2Attack
+kind: pluginParam
+param: 7
+title: LFO 2 attack
+summary: How long program LFO 2 takes to fade in after a note.
+keywords: [lfo, fade in, attack]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Fade in. Every new note fades it in again, also for notes already playing.
+
+--- topic
+id: plugin[gl.waveprogram]/params/delayTime
+kind: pluginParam
+param: 8
+title: Delay time
+summary: The echo time, up to one beat.
+keywords: [delay, time, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+The read-out shows it in ms at the song tempo.
+
+--- topic
+id: plugin[gl.waveprogram]/params/delayFeedback
+kind: pluginParam
+param: 9
+title: Delay feedback
+summary: How many echoes repeat.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/delayLowCut
+kind: pluginParam
+param: 10
+title: Delay low cut
+summary: Cuts the echoes' lows below this frequency.
+keywords: [delay, low cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/delayHighCut
+kind: pluginParam
+param: 11
+title: Delay high cut
+summary: Cuts the echoes' highs above this frequency.
+keywords: [delay, high cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/reverbRoom
+kind: pluginParam
+param: 12
+title: Reverb room
+summary: How big the reverb's room is.
+keywords: [reverb, room, size]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/reverbDamping
+kind: pluginParam
+param: 13
+title: Reverb damping
+summary: How fast the reverb's highs die away.
+keywords: [reverb, damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/reverbDiffusion
+kind: pluginParam
+param: 14
+title: Reverb diffusion
+summary: How dense and smooth the reverb is.
+keywords: [reverb, diffusion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/reverbDecay
+kind: pluginParam
+param: 15
+title: Reverb decay
+summary: How long the reverb rings, up to 20 seconds.
+keywords: [reverb, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/chorusDelay
+kind: pluginParam
+param: 16
+title: Chorus delay
+summary: The chorus's delay, up to about 48 ms.
+keywords: [chorus, delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/chorusDepth
+kind: pluginParam
+param: 17
+title: Chorus depth
+summary: How far the chorus sweeps.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/chorusRate
+kind: pluginParam
+param: 18
+title: Chorus rate
+summary: How fast the chorus sweeps, up to 20 Hz.
+keywords: [chorus, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/chorusFeedback
+kind: pluginParam
+param: 19
+title: Chorus feedback
+summary: Feeds the chorus back into itself for a stronger sound.
+keywords: [chorus, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.waveprogram]/params/modValue{n}
+kind: pluginParam
+param: 24
+title: Mod value {n}
+summary: A value the program's zones can use to change their sound.
+keywords: [macro, mod, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+It only acts where a zone's mod matrix uses it.
+
+--- topic
+id: plugin[gl.waveprogram]/params/driveA
+kind: pluginParam
+param: 28
+title: Drive A
+summary: How hard the output is driven into soft distortion.
+keywords: [drive, saturation]
+tags: [plugins, instruments]
+status: draft
+---
+The program decides whether it is used. Even at 0 it rounds off loud peaks when on.
+
+--- topic
+id: plugin[gl.waveprogram]/params/driveB
+kind: pluginParam
+param: 29
+title: Drive B
+summary: How hard the output is folded for a harsh, buzzy distortion.
+keywords: [drive, fold]
+tags: [plugins, instruments]
+status: draft
+---
+The program decides whether it is used. Even at 0 it shapes loud peaks when on.

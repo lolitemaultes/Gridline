@@ -1,0 +1,246 @@
+--- topic
+id: plugin[gl.fmduo]/params/attack
+kind: pluginParam
+param: 0
+title: Attack
+summary: How long the sound takes to rise, up to a second.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/decay
+kind: pluginParam
+param: 1
+title: Decay
+summary: How long the sound fades while a key is held; at the top it holds.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/release
+kind: pluginParam
+param: 2
+title: Release
+summary: How long the sound fades after a key is let go, up to a second.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod1Coarse
+kind: pluginParam
+param: 3
+title: Mod 1 coarse
+summary: The whole-number part of modulator 1's frequency ratio, 0 to 40.
+keywords: [ratio, coarse, fm]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 with fine at 0 the modulator has no effect.
+
+--- topic
+id: plugin[gl.fmduo]/params/mod1Fine
+kind: pluginParam
+param: 4
+title: Mod 1 fine
+summary: Adds a fraction to modulator 1's ratio: a little at first, then ¼, ⅓, ½, ⅔ or ¾.
+keywords: [ratio, fine, fm]
+tags: [plugins, instruments]
+status: draft
+---
+The upper half jumps between fixed fractions.
+
+--- topic
+id: plugin[gl.fmduo]/params/mod1Init
+kind: pluginParam
+param: 5
+title: Mod 1 init
+summary: How strongly modulator 1 colours the sound at the start of a note.
+keywords: [index, init, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod1Time
+kind: pluginParam
+param: 6
+title: Mod 1 time
+summary: How long modulator 1 takes to move from its start level to its sustain level.
+keywords: [time, glide, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod1Sustain
+kind: pluginParam
+param: 7
+title: Mod 1 sustain
+summary: How strongly modulator 1 colours the sound while a key is held.
+keywords: [sustain, index]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod1Release
+kind: pluginParam
+param: 8
+title: Mod 1 release
+summary: How long modulator 1 takes to fade after a key is let go.
+keywords: [release, index]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod1Velocity
+kind: pluginParam
+param: 9
+title: Mod 1 velocity
+summary: How much velocity changes modulator 1's strength.
+keywords: [velocity, index]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod2Coarse
+kind: pluginParam
+param: 14
+title: Mod 2 coarse
+summary: The whole-number part of modulator 2's frequency ratio, 0 to 40.
+keywords: [ratio, coarse, fm]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 with fine at 0 the modulator has no effect.
+
+--- topic
+id: plugin[gl.fmduo]/params/mod2Fine
+kind: pluginParam
+param: 15
+title: Mod 2 fine
+summary: Adds a fraction to modulator 2's ratio: a little at first, then ¼, ⅓, ½, ⅔ or ¾.
+keywords: [ratio, fine, fm]
+tags: [plugins, instruments]
+status: draft
+---
+The upper half jumps between fixed fractions.
+
+--- topic
+id: plugin[gl.fmduo]/params/mod2Init
+kind: pluginParam
+param: 16
+title: Mod 2 init
+summary: How strongly modulator 2 colours the sound at the start of a note.
+keywords: [index, init, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod2Time
+kind: pluginParam
+param: 17
+title: Mod 2 time
+summary: How long modulator 2 takes to move from its start level to its sustain level.
+keywords: [time, glide, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod2Sustain
+kind: pluginParam
+param: 18
+title: Mod 2 sustain
+summary: How strongly modulator 2 colours the sound while a key is held.
+keywords: [sustain, index]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod2Release
+kind: pluginParam
+param: 19
+title: Mod 2 release
+summary: How long modulator 2 takes to fade after a key is let go.
+keywords: [release, index]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/mod2Velocity
+kind: pluginParam
+param: 20
+title: Mod 2 velocity
+summary: How much velocity changes modulator 2's strength.
+keywords: [velocity, index]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/vibrato
+kind: pluginParam
+param: 10
+title: Vibrato
+summary: How far the LFO bends the pitch, up to 50 cents.
+keywords: [vibrato, lfo, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/waveform
+kind: pluginParam
+param: 11
+title: Waveform
+summary: Bends the carrier from a pure sine towards a brighter wave.
+keywords: [waveform, shape]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Wave.
+
+--- topic
+id: plugin[gl.fmduo]/params/modThru
+kind: pluginParam
+param: 12
+title: Mod thru
+summary: Mixes the modulators' own sound into the output.
+keywords: [modulator, thru, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/lfoRate
+kind: pluginParam
+param: 13
+title: LFO rate
+summary: How fast the vibrato runs, up to 25 Hz.
+keywords: [lfo, rate, vibrato]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.fmduo]/params/octave
+kind: pluginParam
+param: 21
+title: Octave
+summary: Shifts the synth by up to three octaves.
+keywords: [octave, transpose]
+tags: [plugins, instruments]
+status: draft
+---

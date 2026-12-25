@@ -1,0 +1,402 @@
+--- topic
+id: plugin[gl.eq]
+kind: window
+title: Parametric EQ
+summary: An EQ of seven bands, each a cut, shelf, peak, band pass or notch.
+keywords: [eq, parametric, filter, bands]
+tags: [plugins, effects]
+status: draft
+---
+Each band has frequency, gain, width and order, and can be turned off without losing its settings. A spectrum and a heat map can show behind the curve, and linear phase removes phase shift at the cost of latency. Listen plays only what one band picks out.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}Type
+kind: pluginParam
+param: 0
+title: Band {n} type
+summary: What band {n} does: a cut, band pass, notch, shelf or peak, or Off.
+keywords: [band, type, filter, shelf, peak, cut]
+tags: [plugins, effects]
+status: draft
+---
+Low cut removes what is below the frequency and High cut what is above; shelves raise or lower everything past it; a
+peak raises or lowers around it. By default band 1 is a low shelf, band 7 a high shelf and the others peaks.
+Changing the type sets the width to that type's usual value.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}Freq
+kind: pluginParam
+param: 1
+title: Band {n} frequency
+summary: The frequency band {n} acts on, from 20 Hz to 20 kHz.
+keywords: [frequency, band, hz]
+tags: [plugins, effects]
+status: draft
+---
+Drag the band's numbered token sideways on the graph, or use its Freq knob; the band menu can snap it to a note.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}Gain
+kind: pluginParam
+param: 2
+title: Band {n} gain
+summary: How much band {n} raises or lowers, from −18 to +18 dB (shelves and peaks only).
+keywords: [gain, boost, cut, band]
+tags: [plugins, effects]
+status: draft
+---
+Drag the band's token up or down, or use its fader. Cuts, band pass and notch have no gain, so the fader is dimmed for them.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}QLegacy
+kind: pluginParam
+param: 3
+title: Band {n} Q (legacy)
+summary: The band's Q in the legacy band model; current bands use Width.
+keywords: [q, legacy, width]
+tags: [plugins, effects]
+status: draft
+---
+Kept so EQs saved before the current band model load as they were (they are converted to width and order). Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}SlopeLegacy
+kind: pluginParam
+param: 4
+title: Band {n} slope (legacy)
+summary: The cut slope in the legacy band model; current bands use Order.
+keywords: [slope, legacy, order]
+tags: [plugins, effects]
+status: draft
+---
+Kept so older EQs load as they were. Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/mainLevel
+kind: pluginParam
+param: 35
+title: Main level
+summary: The output level after all bands, from −18 to +18 dB.
+keywords: [output, level, gain, volume]
+tags: [plugins, effects]
+status: draft
+---
+Drag the empty graph up or down, scroll on it, or use the Out fader.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}OrderLegacy
+kind: pluginParam
+param: 36
+title: Band {n} order (legacy)
+summary: The number of sections in the legacy band model; current bands use Order.
+keywords: [order, legacy]
+tags: [plugins, effects]
+status: draft
+---
+Kept so older EQs load as they were. Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}Enabled
+kind: pluginParam
+param: 37
+title: Band {n} on
+summary: Turns band {n} on or off without losing its settings.
+keywords: [enable, bypass, mute, band]
+tags: [plugins, effects]
+status: draft
+---
+The band's S/M button: a click plays this band only (again: all bands); a click with Ctrl held turns just this band off or on.
+
+--- topic
+id: plugin[gl.eq]/params/listen
+kind: pluginParam
+param: 50
+title: Listen
+summary: Plays only what one band picks out, to find what you are changing.
+keywords: [listen, solo, band, audition]
+tags: [plugins, effects]
+status: draft
+---
+While a band is chosen, the other bands, the output level and linear phase are skipped. The band menu's Solo item and Shift-dragging a token (see Band solo on Shift) set it too.
+
+--- topic
+id: plugin[gl.eq]/params/histogram
+kind: pluginParam
+param: 51
+title: Spectrum
+summary: Shows the spectrum behind the curve, with or without held peaks.
+keywords: [spectrum, analyser, histogram, display]
+tags: [plugins, effects]
+status: draft
+---
+Display only; it does not change the sound.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}Width
+kind: pluginParam
+param: 52
+title: Band {n} width
+summary: How wide band {n} is (peaks, band pass, notch) or how sharp its corner is (cuts, shelves).
+keywords: [width, q, bandwidth, slope]
+tags: [plugins, effects]
+status: draft
+---
+For peaks, band pass and notch it sets the bandwidth (about 0.1 to 5 octaves); for cuts the resonance at the corner; for shelves how steep the shelf is. Middle-drag the token sideways or scroll over it.
+
+--- topic
+id: plugin[gl.eq]/params/band{n}Order
+kind: pluginParam
+param: 53
+title: Band {n} order
+summary: How steep band {n} is: each step adds 12 dB per octave to a cut.
+keywords: [order, slope, steep, gentle]
+tags: [plugins, effects]
+status: draft
+---
+Normal is one filter section. Steep sharpens the corner, Gentle keeps it soft. For peaks, more sections make the shape narrower (Steep) or smoother (Gentle).
+
+--- topic
+id: plugin[gl.eq]/params/quality
+kind: pluginParam
+param: 66
+title: Quality
+summary: High keeps the curve exact near the top of the frequency range.
+keywords: [quality, high, accuracy]
+tags: [plugins, effects]
+status: draft
+---
+Standard filters bunch up close to the highest frequencies; High designs the bands so the curve keeps its shape there.
+
+--- topic
+id: plugin[gl.eq]/params/bandTokens
+kind: pluginParam
+param: 67
+title: Band tokens
+summary: Shows or hides the numbered band handles on the graph.
+keywords: [tokens, handles, display]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.eq]/params/bandSoloOnShift
+kind: pluginParam
+param: 68
+title: Band solo on Shift
+summary: Which filter you hear while Shift-dragging a band, or Off.
+keywords: [solo, shift, listen, band]
+tags: [plugins, effects]
+status: draft
+---
+Adaptive picks a fitting filter for the band's type; Band pass uses one octave; Inherit width uses the band's own width.
+
+--- topic
+id: plugin[gl.eq]/params/monitor
+kind: pluginParam
+param: 69
+title: Monitor
+summary: Whether the spectrum shows the input or the output, or nothing.
+keywords: [monitor, spectrum, input, output]
+tags: [plugins, effects]
+status: draft
+---
+Display only.
+
+--- topic
+id: plugin[gl.eq]/params/histogramRange
+kind: pluginParam
+param: 70
+title: Spectrum range
+summary: How deep the spectrum display reaches: −60, −90 or −120 dB, or matched to the loudest.
+keywords: [range, spectrum, display]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.eq]/params/pivotSlope
+kind: pluginParam
+param: 71
+title: Pivot slope
+summary: Tilts the spectrum display around 1 kHz, by up to 6 dB per octave.
+keywords: [tilt, slope, spectrum, display]
+tags: [plugins, effects]
+status: draft
+---
+Display only.
+
+--- topic
+id: plugin[gl.eq]/params/timeSmoothing
+kind: pluginParam
+param: 72
+title: Time smoothing
+summary: How fast the spectrum display moves, from fastest to slowest.
+keywords: [smoothing, spectrum, display]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.eq]/params/heatMap
+kind: pluginParam
+param: 73
+title: Heat map
+summary: Shows the spectrum over time as a heat map at the top, bottom or full height.
+keywords: [heat map, spectrogram, display]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.eq]/params/bandModel
+kind: pluginParam
+param: 74
+title: Band model
+summary: Which filter design the bands use; set by projects and imports, not in the editor.
+keywords: [model, design, legacy, classic]
+tags: [plugins, effects]
+status: draft
+---
+Reference is the current design. Legacy is the design of older EQs; Classic is one simple filter per band, for imported projects.
+
+--- topic
+id: plugin[gl.eq]/params/linearPhase
+kind: pluginParam
+param: 75
+title: Linear phase
+summary: Turns on linear phase: no phase shift, at the cost of latency.
+keywords: [linear phase, latency, phase]
+tags: [plugins, effects]
+status: draft
+---
+Higher settings use longer filters (512 to 16,384 taps) and add more latency. Off while Listen is on.
+
+--- topic
+id: plugin[gl.eq]/params/showPhase
+kind: pluginParam
+param: 76
+title: Show phase
+summary: Draws the phase curve as a dashed line on the graph.
+keywords: [phase, display, curve]
+tags: [plugins, effects]
+status: draft
+---
+Only when linear phase is off.
+
+--- topic
+id: plugin[gl.eq]/params/histogramAverage
+kind: pluginParam
+param: 77
+title: Spectrum average
+summary: Shows a long-term average spectrum instead of the moving one.
+keywords: [average, spectrum, display]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.eq]/params/outputClassic
+kind: pluginParam
+param: 78
+title: Output (classic)
+summary: The output level with the classic band model, from silent to 12 times.
+keywords: [output, level, classic]
+tags: [plugins, effects]
+status: draft
+---
+Replaces Main level for imported EQs that use the classic band model; the Out fader then shows it.
+
+--- topic
+id: plugin[gl.eq]/params/band1Below20Hz
+kind: pluginParam
+param: 79
+title: Band 1 below 20 Hz
+summary: A frequency under 20 Hz for band 1, used by imported EQs only.
+keywords: [frequency, low, import]
+tags: [plugins, effects]
+status: draft
+---
+Read only with the classic band model, when the band's frequency is at 20 Hz. Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/band2Below20Hz
+kind: pluginParam
+param: 80
+title: Band 2 below 20 Hz
+summary: A frequency under 20 Hz for band 2, used by imported EQs only.
+keywords: [frequency, low, import]
+tags: [plugins, effects]
+status: draft
+---
+Read only with the classic band model, when the band's frequency is at 20 Hz. Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/band3Below20Hz
+kind: pluginParam
+param: 81
+title: Band 3 below 20 Hz
+summary: A frequency under 20 Hz for band 3, used by imported EQs only.
+keywords: [frequency, low, import]
+tags: [plugins, effects]
+status: draft
+---
+Read only with the classic band model, when the band's frequency is at 20 Hz. Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/band4Below20Hz
+kind: pluginParam
+param: 82
+title: Band 4 below 20 Hz
+summary: A frequency under 20 Hz for band 4, used by imported EQs only.
+keywords: [frequency, low, import]
+tags: [plugins, effects]
+status: draft
+---
+Read only with the classic band model, when the band's frequency is at 20 Hz. Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/band5Below20Hz
+kind: pluginParam
+param: 83
+title: Band 5 below 20 Hz
+summary: A frequency under 20 Hz for band 5, used by imported EQs only.
+keywords: [frequency, low, import]
+tags: [plugins, effects]
+status: draft
+---
+Read only with the classic band model, when the band's frequency is at 20 Hz. Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/band6Below20Hz
+kind: pluginParam
+param: 84
+title: Band 6 below 20 Hz
+summary: A frequency under 20 Hz for band 6, used by imported EQs only.
+keywords: [frequency, low, import]
+tags: [plugins, effects]
+status: draft
+---
+Read only with the classic band model, when the band's frequency is at 20 Hz. Not shown in the editor.
+
+--- topic
+id: plugin[gl.eq]/params/band7Below20Hz
+kind: pluginParam
+param: 85
+title: Band 7 below 20 Hz
+summary: A frequency under 20 Hz for band 7, used by imported EQs only.
+keywords: [frequency, low, import]
+tags: [plugins, effects]
+status: draft
+---
+Read only with the classic band model, when the band's frequency is at 20 Hz. Not shown in the editor.
+--- topic
+id: plugin[gl.eq]/params/band{n}Below{m}Hz
+kind: pluginParam
+param: 79
+title: Band {n} below {m} Hz
+summary: Lets band {n} go below 20 Hz, down to 10 Hz, in the Classic band model.
+keywords: [band, low, frequency]
+tags: [plugins, effects]
+status: draft
+---
+It only acts with the band set at its 20 Hz floor. It has no control in the editor; imported projects use it.

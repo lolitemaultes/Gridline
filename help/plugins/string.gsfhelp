@@ -1,0 +1,463 @@
+--- topic
+id: plugin[gl.string]
+kind: window
+title: String Model
+summary: A modelled string that can be plucked, picked, hammered, bowed or blown, with a body.
+keywords: [string, model, physical, bowed]
+tags: [plugins, instruments]
+status: draft
+---
+A second string can play in unison or at another interval. The sound passes through an instrument body, cuts and an envelope, and a strum mode plays each note as a chord.
+
+--- topic
+id: plugin[gl.string]/params/exciter
+kind: pluginParam
+param: 0
+title: Exciter
+summary: How the string is played: plucked, picked, hammered, bowed or blown.
+keywords: [exciter, pluck, bow]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/position
+kind: pluginParam
+param: 1
+title: Position
+summary: Where along the string it is struck; near the end is thinner.
+keywords: [position, strike]
+tags: [plugins, instruments]
+status: draft
+---
+Bow and Breath ignore it.
+
+--- topic
+id: plugin[gl.string]/params/hardness
+kind: pluginParam
+param: 2
+title: Hardness
+summary: How hard and bright the strike is.
+keywords: [hardness, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+Bow ignores it.
+
+--- topic
+id: plugin[gl.string]/params/noise
+kind: pluginParam
+param: 3
+title: Noise
+summary: Adds noise to the strike.
+keywords: [noise]
+tags: [plugins, instruments]
+status: draft
+---
+Breath ignores it.
+
+--- topic
+id: plugin[gl.string]/params/force
+kind: pluginParam
+param: 4
+title: Force
+summary: How hard the string is bowed or blown.
+keywords: [force, bow, breath]
+tags: [plugins, instruments]
+status: draft
+---
+Only Bow and Breath use it.
+
+--- topic
+id: plugin[gl.string]/params/decay
+kind: pluginParam
+param: 5
+title: Decay
+summary: How long the string rings, from 0.1 to 30 seconds.
+keywords: [decay, ring, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/damping
+kind: pluginParam
+param: 6
+title: Damping
+summary: How fast the high tones die away; low strings dampen more.
+keywords: [damping, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/stiffness
+kind: pluginParam
+param: 7
+title: Stiffness
+summary: Makes the string stiffer, so its upper tones go slightly out of tune, like piano wire.
+keywords: [stiffness, inharmonic]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/pickup
+kind: pluginParam
+param: 8
+title: Pickup
+summary: Where along the string the sound is picked up.
+keywords: [pickup, position]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/saturation
+kind: pluginParam
+param: 9
+title: Saturation
+summary: Adds warmth and grit inside the string.
+keywords: [saturation, drive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/string2
+kind: pluginParam
+param: 10
+title: String 2
+summary: Adds a second string, in unison or at another interval.
+keywords: [string, unison, octave, fifth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/level2
+kind: pluginParam
+param: 11
+title: Level 2
+summary: How loud the second string is.
+keywords: [level, string]
+tags: [plugins, instruments]
+status: draft
+---
+It needs string 2 on.
+
+--- topic
+id: plugin[gl.string]/params/detune
+kind: pluginParam
+param: 12
+title: Detune
+summary: Detunes the second string by up to 50 cents.
+keywords: [detune, chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/body
+kind: pluginParam
+param: 13
+title: Body
+summary: The instrument body the string sounds through.
+keywords: [body, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+None turns the body off.
+
+--- topic
+id: plugin[gl.string]/params/bodyMix
+kind: pluginParam
+param: 14
+title: Body mix
+summary: How much of the body is heard.
+keywords: [body, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/size
+kind: pluginParam
+param: 15
+title: Size
+summary: How big the body is; bigger is lower.
+keywords: [size, body]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/loCut
+kind: pluginParam
+param: 16
+title: Lo cut
+summary: Cuts the lows below this frequency.
+keywords: [low cut, high-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/hiCut
+kind: pluginParam
+param: 17
+title: Hi cut
+summary: Cuts the highs above this frequency.
+keywords: [high cut, low-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/hiCutEnv
+kind: pluginParam
+param: 18
+title: Hi cut env
+summary: How far each note opens or closes the hi cut at its start, up to 4 octaves.
+keywords: [high cut, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none.
+
+--- topic
+id: plugin[gl.string]/params/envDecay
+kind: pluginParam
+param: 19
+title: Env decay
+summary: How fast the hi cut envelope falls back.
+keywords: [envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/attack
+kind: pluginParam
+param: 20
+title: Attack
+summary: How long the sound takes to rise after a note starts.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/sustain
+kind: pluginParam
+param: 21
+title: Sustain
+summary: The level held while a key is down.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+It falls to this level in about a second. With Bow and Breath it sets how hard the string is played.
+
+--- topic
+id: plugin[gl.string]/params/release
+kind: pluginParam
+param: 22
+title: Release
+summary: How long the sound fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+For plucked, picked and hammered strings it also shortens the ring after release.
+
+--- topic
+id: plugin[gl.string]/params/strum
+kind: pluginParam
+param: 23
+title: Strum
+summary: Plays each note as a strummed chord.
+keywords: [strum, chord]
+tags: [plugins, instruments]
+status: draft
+---
+Off plays single notes.
+
+--- topic
+id: plugin[gl.string]/params/strumTime
+kind: pluginParam
+param: 24
+title: Strum time
+summary: The gap between strummed strings.
+keywords: [strum, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/direction
+kind: pluginParam
+param: 25
+title: Direction
+summary: Strums down, up, or alternating.
+keywords: [strum, direction]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/drive
+kind: pluginParam
+param: 26
+title: Drive
+summary: Drives the sound into distortion.
+keywords: [drive, distortion]
+tags: [plugins, instruments]
+status: draft
+---
+It also makes the sound much louder.
+
+--- topic
+id: plugin[gl.string]/params/tone
+kind: pluginParam
+param: 27
+title: Tone
+summary: Brightens or darkens the sound by up to 12 dB.
+keywords: [tone, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+The middle leaves it as it is.
+
+--- topic
+id: plugin[gl.string]/params/cabinet
+kind: pluginParam
+param: 28
+title: Cabinet
+summary: Plays the sound through a speaker cabinet.
+keywords: [cabinet, amp, speaker]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/vibrato
+kind: pluginParam
+param: 29
+title: Vibrato
+summary: How far the vibrato bends the pitch, up to half a semitone.
+keywords: [vibrato, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/vibRate
+kind: pluginParam
+param: 30
+title: Vib rate
+summary: How fast the vibrato runs.
+keywords: [vibrato, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/spread
+kind: pluginParam
+param: 31
+title: Spread
+summary: Spreads low notes left and high notes right.
+keywords: [spread, pan, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/voices
+kind: pluginParam
+param: 32
+title: Voices
+summary: How many notes can play at once.
+keywords: [voices, polyphony]
+tags: [plugins, instruments]
+status: draft
+---
+A strummed chord uses one voice per string.
+
+--- topic
+id: plugin[gl.string]/params/volume
+kind: pluginParam
+param: 33
+title: Volume
+summary: The level before the effects.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/chorus
+kind: pluginParam
+param: 34
+title: Chorus
+summary: How much chorus is added.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/delay
+kind: pluginParam
+param: 35
+title: Delay
+summary: How loud the ping-pong delay is.
+keywords: [delay, echo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/delayTime
+kind: pluginParam
+param: 36
+title: Delay time
+summary: The time between echoes.
+keywords: [delay, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/feedback
+kind: pluginParam
+param: 37
+title: Feedback
+summary: How many echoes repeat.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/reverb
+kind: pluginParam
+param: 38
+title: Reverb
+summary: How much reverb is added.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.string]/params/room
+kind: pluginParam
+param: 39
+title: Room
+summary: How big the reverb's room is.
+keywords: [reverb, room, size]
+tags: [plugins, instruments]
+status: draft
+---

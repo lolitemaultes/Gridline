@@ -1,0 +1,78 @@
+--- topic
+id: cmd:file.new
+kind: command
+title: New project
+summary: Starts an empty project; the open one asks to be saved first if it changed.
+keywords: [new, project, empty]
+tags: [files]
+status: draft
+---
+
+--- topic
+id: cmd:file.open
+kind: command
+title: Open project
+summary: Opens a project file from disk.
+keywords: [open, project, load]
+tags: [files]
+status: draft
+---
+
+--- topic
+id: cmd:file.save
+kind: command
+title: Save
+summary: Writes the project to its file, or asks for a name the first time.
+keywords: [save, project, file]
+tags: [files]
+related: [cmd:file.open]
+status: draft
+---
+
+--- topic
+id: cmd:help.context
+kind: command
+title: Help for this
+summary: Opens the help card of the element under the pointer.
+keywords: [help, card, what, explain]
+tags: [view]
+related: [cmd:help.shortcuts]
+status: draft
+---
+Point at any button, knob or field and press {cmd:help.context}. Press it again, press Esc or move the pointer
+away to close the card.
+
+--- topic
+id: cmd:help.shortcuts
+kind: command
+title: Keyboard shortcuts
+summary: Lists every command with its keys, to read or change them.
+keywords: [keys, shortcuts, bindings]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:help.whatsThis
+kind: command
+title: What's this?
+summary: Click any element to open its help card instead of using it.
+keywords: [help, what, explain, card]
+tags: [view]
+related: [cmd:help.context]
+status: draft
+---
+A strip at the top shows while it is on. Esc closes an open card, and Esc again leaves it.
+
+--- topic
+id: cmd:help.window
+kind: command
+title: Help
+summary: Opens the Help window to search every topic or browse them by window.
+keywords: [help, search, topics, manual]
+tags: [view]
+related: [cmd:help.context, cmd:help.whatsThis]
+status: draft
+---
+Type a word, a tag such as #mixer, a command such as >save, or a place such as mixer/. A card's More help opens
+this window at the card's topic.

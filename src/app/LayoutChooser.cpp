@@ -11,11 +11,13 @@
 #include "../core/I18n.h"
 #include "../core/Settings.h"
 #include "../core/Workspace.h"
+#include "A11yTree.h"  // K-475
 #include "App.h"
 #include "LayoutPresets.h"
 #include "SmoothScrollUi.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::layoutui {
 
@@ -27,7 +29,7 @@ namespace {
 // ------------------------------------------------------------------ geometry of a layout
 // The window the miniature stands for (logical px), and its bars.
 constexpr float kVW = 1440, kVH = 900, kStatusH = 26;
-float topBarH(Preset p) { return p == Preset::Logic ? 70.0f : p == Preset::Tracker ? 26.0f : 48.0f; }
+float topBarH(Preset p) { return p == Preset::Tracker ? 26.0f : 48.0f; }
 
 enum class Pane { Browser, Playlist, Mixer, Rack, Piano, History, Header, Pattern };
 struct Region {
@@ -40,22 +42,6 @@ struct Region {
 int regions(Preset p, Region* out) {
   const float w = kVW, h = kVH - topBarH(p) - kStatusH;
   switch (p) {
-    case Preset::Live: {
-      const layout::LiveLayout L = layout::liveLayout(w, h);
-      out[0] = {L.browser, Pane::Browser};
-      out[1] = {L.main, Pane::Playlist};
-      out[2] = {L.mixer, Pane::Mixer};
-      out[3] = {L.bottom, Pane::Piano};
-      return 4;
-    }
-    case Preset::Logic: {
-      const layout::LogicLayout L = layout::logicLayout(w, h);
-      out[0] = {L.browser, Pane::Browser};
-      out[1] = {L.main, Pane::Playlist};
-      out[2] = {L.bottom, Pane::Mixer};
-      out[3] = {L.right, Pane::History};
-      return 4;
-    }
     case Preset::Tracker: {  // the header band of boxes over the pattern in rows (the region shell's split)
       const float hh = std::round(h * 0.3f);
       out[0] = {{0, 0, w, hh}, Pane::Header};
@@ -105,9 +91,8 @@ struct Mini {
   void topBar(const Box& b, Preset p) const {
     fill(dl, b, P.chrome);
     dl->AddLine(v(b.x0, b.y1 - 0.5f), v(b.x1, b.y1 - 0.5f), P.line);
-    const float h = b.h();
     const ImU32 dim = theme::withAlpha(P.textDim, 0.55f);
-    Box ctl = b;
+    const Box ctl = b;
     if (p == Preset::Tracker) {  // a menu row only (the header band below holds the song boxes)
       float x = b.x0 + px(14);
       const float widths[] = {26, 26, 28, 44, 30, 46, 34, 28};
@@ -121,28 +106,14 @@ struct Mini {
       fill(dl, {meter.x0, meter.y0, meter.x0 + meter.w() * 0.62f, meter.y1}, theme::withAlpha(P.meterLow, 0.85f), 1);
       return;
     }
-    if (p == Preset::Logic) {  // two rows: menus, then the controls
-      const float mh = std::round(h * 26.0f / 70.0f);
-      const Box menu{b.x0, b.y0, b.x1, b.y0 + mh};
-      float x = menu.x0 + px(52);
-      const float widths[] = {26, 22, 30, 36, 28, 24, 30};
-      for (float w : widths) {
-        textBar(x, (menu.y0 + menu.y1) * 0.5f, px(w), std::max(1.0f, py(6)), dim);
-        x += px(w + 18);
-      }
-      dl->AddLine(v(menu.x0 + px(8), menu.y1 - 0.5f), v(menu.x1 - px(8), menu.y1 - 0.5f), theme::withAlpha(P.line, 0.6f));
-      ctl = {b.x0, menu.y1, b.x1, b.y1};
-    }
     const float ch = ctl.h(), cy = (ctl.y0 + ctl.y1) * 0.5f;
     // The mark at the left.
     const float ms = std::round(std::clamp(ch * 0.5f, 3.0f, 22.0f));
-    if (p != Preset::Logic) {
-      if (ms >= 8) theme::drawMark(dl, v(std::round(ctl.x0 + px(14)), std::round(cy - ms * 0.5f)), ms, P.logo, P.chrome);
-      else fill(dl, {ctl.x0 + px(14), cy - ms * 0.5f, ctl.x0 + px(14) + ms, cy + ms * 0.5f}, theme::withAlpha(P.logo, 0.8f), 1);
-    }
+    if (ms >= 8) theme::drawMark(dl, v(std::round(ctl.x0 + px(14)), std::round(cy - ms * 0.5f)), ms, P.logo, P.chrome);
+    else fill(dl, {ctl.x0 + px(14), cy - ms * 0.5f, ctl.x0 + px(14) + ms, cy + ms * 0.5f}, theme::withAlpha(P.logo, 0.8f), 1);
     // Transport, LCD and tempo in the middle (left of centre on the studio bar, as the real one).
     const float bw = std::max(2.0f, std::round(ch * 0.42f));
-    float x = std::round(p == Preset::Logic ? ctl.x0 + ctl.w() * 0.36f : ctl.x0 + ctl.w() * 0.27f);
+    float x = std::round(ctl.x0 + ctl.w() * 0.27f);
     const ImU32 btn = theme::mix(P.surface800, P.surface700, 0.5f);
     for (int i = 0; i < 3; ++i) {
       const Box k{x, std::round(cy - bw * 0.5f), x + bw, std::round(cy - bw * 0.5f) + bw};
@@ -157,7 +128,7 @@ struct Mini {
       x += bw + std::max(1.0f, px(6));
     }
     x += px(10);
-    const float lw = std::round(p == Preset::Logic ? ctl.w() * 0.16f : ctl.w() * 0.12f);
+    const float lw = std::round(ctl.w() * 0.12f);
     const Box lcd{x, std::round(cy - bw * 0.55f), x + lw, std::round(cy - bw * 0.55f) + std::round(bw * 1.1f)};
     fill(dl, lcd, P.field, std::max(1.0f, bw * 0.15f));
     textBar(lcd.x0 + lcd.w() * 0.12f, cy, lcd.w() * 0.5f, std::max(1.0f, bw * 0.3f), theme::withAlpha(theme::lit(P.hot), 0.85f));
@@ -225,7 +196,7 @@ struct Mini {
       q.x0 = list.x1 + std::max(1.0f, px(4));
     }
     const float ruler = std::max(2.0f, std::round(py(40)));
-    const float hw = std::round(std::clamp(q.w() * 0.15f, 6.0f, px(96)));
+    const float hw = std::round(gl::clampSafe(q.w() * 0.15f, 6.0f, px(96)));
     const Box head{q.x0, q.y0 + ruler, q.x0 + hw, q.y1};
     const Box well{q.x0 + hw, q.y0 + ruler, q.x1, q.y1};
     fill(dl, {q.x0, q.y0, q.x1, q.y0 + ruler}, theme::mix(P.surface900, P.surface800, 0.6f));
@@ -372,7 +343,7 @@ struct Mini {
   }
 
   void piano(const Box& q) const {
-    const float kw = std::round(std::clamp(q.w() * 0.06f, 5.0f, px(70)));
+    const float kw = std::round(gl::clampSafe(q.w() * 0.06f, 5.0f, px(70)));
     const Box keys{q.x0, q.y0, q.x0 + kw, q.y1};
     const Box well{q.x0 + kw, q.y0, q.x1, q.y1};
     fill(dl, keys, P.keyWhite);
@@ -606,10 +577,6 @@ void noteDrawn(int i, ImVec2 p0, ImVec2 p1) {
 }
 
 constexpr float kCardPad = 8, kNameGap = 12, kNameH = 18, kLineH = 16, kCardBottom = 14;
-constexpr float kBadgeH = 16;  // the Beta tag beside a card's name
-void noteBeta(int i) {
-  if (i >= 0 && i < layout::kPresetCount && gDrawn.frame == ImGui::GetFrameCount()) gDrawn.beta[i] = true;
-}
 ImFont* gBlurbFont = nullptr;  // hunt-1119: the descriptions' font (set by cards), to size their room
 
 }  // namespace
@@ -707,36 +674,30 @@ bool card(App& a, int index, ImVec2 pos, const CardGrid& g, bool focused, bool k
   ImGui::PushID(index);
   ImGui::SetCursorScreenPos(pos);
   const bool clicked = ImGui::InvisibleButton("##layoutcard", ImVec2(g.cardW, g.cardH));
+  if (a11ytree::collecting()) {  // K-475: the card is drawn by hand: its name, its line, the one in use
+    a11ytree::node(a11y::Role::Button, i18n::tr(layout::displayName(p)), i18n::tr(layout::blurb(p)));
+    if (active() == p) a11ytree::states(a11y::state::Selected);
+  }
   const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
   const float t = ease(ImGui::GetItemID(), hov || (focused && keyNav));
   ImGui::PopID();
   noteDrawn(index, pos, p1);
   const bool on = active() == p;
-  const float r = theme::kRadiusLg + 2;
+  const float r = theme::radiusLg() + 2;
   dl->AddRectFilled(pos, p1, theme::mix(L.card, L.cardHover, t), r);
   // The miniature, on its own inset well.
   const ImVec2 t0(pos.x + kCardPad, pos.y + kCardPad), t1(p1.x - kCardPad, pos.y + kCardPad + g.thumbH);
-  dl->AddRectFilled(ImVec2(t0.x - 1, t0.y - 1), ImVec2(t1.x + 1, t1.y + 1), L.thumb, theme::kRadius + 1);
+  dl->AddRectFilled(ImVec2(t0.x - 1, t0.y - 1), ImVec2(t1.x + 1, t1.y + 1), L.thumb, theme::radius() + 1);
   dl->PushClipRect(t0, t1, true);
   drawPreview(dl, t0, t1, p);
   dl->PopClipRect();
-  dl->AddRect(ImVec2(t0.x - 0.5f, t0.y - 0.5f), ImVec2(t1.x + 0.5f, t1.y + 0.5f), theme::withAlpha(L.line, 0.9f), theme::kRadius + 1);
+  dl->AddRect(ImVec2(t0.x - 1, t0.y - 1), ImVec2(t1.x + 1, t1.y + 1), theme::withAlpha(L.line, 0.9f), theme::radius() + 1);
   if (!on && t > 0) dl->AddRectFilled(t0, t1, theme::withAlpha(P.paper, (P.dark ? 0.035f : 0.0f) * t));
-  // Name, one line; Clips and Smooth carry the Beta tag after it (still being finished, ready to try).
+  // Name, one line.
   const float cx = pos.x + kCardPad + 4, cw = g.cardW - 2 * (kCardPad + 4);
   const float ny = std::round(t1.y + kNameGap);
   const char* name = i18n::tr(layout::displayName(p));
-  float tagW = 0;
-  if (layout::isBeta(p)) {
-    const float nameW = a.fontBold->CalcTextSizeA(theme::kFontBody, FLT_MAX, 0, name).x;
-    const float bw = ui::BetaBadgeWidth(kBadgeH);
-    if (nameW + 8 + bw <= cw) {
-      tagW = bw + 8;
-      ui::BetaBadge(dl, ImVec2(std::round(cx + nameW + 8), std::round(ny + (kNameH - kBadgeH) * 0.5f) - 1), kBadgeH);
-      noteBeta(index);
-    }
-  }
-  theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(cx, ny), cw - tagW, P.text, name);
+  theme::textEllipsis(dl, a.fontBold, theme::kFontBody, ImVec2(cx, ny), cw, P.text, name);
   const char* line = i18n::tr(layout::blurb(p));
   const float ly = ny + kNameH + 4;
   dl->PushClipRect(ImVec2(cx, ly), ImVec2(cx + cw, ly + g.blurbH), true);
@@ -755,23 +716,31 @@ bool card(App& a, int index, ImVec2 pos, const CardGrid& g, bool focused, bool k
   }
   if (focused && keyNav) dl->AddRect(ImVec2(pos.x - 3, pos.y - 3), ImVec2(p1.x + 3, p1.y + 3), theme::withAlpha(P.accent, 0.7f), r + 3, 0, 2.0f);
   if (held) dl->AddRectFilled(pos, p1, theme::withAlpha(P.ink, P.dark ? 0.10f : 0.04f), r);
-  if (hov && !layout::isBeta(p)) ui::Hint(line);
-  else if (hov) ui::Hint(std::string(line) + ". " + i18n::tr(layout::betaTag()) + ": " + i18n::tr(layout::betaHint()));
+  if (hov) ui::Hint(line);
   return clicked;
+}
+
+int offered(Preset* out) {
+  int n = 0;
+  for (int i = 0; i < layout::kPresetCount; ++i) out[n++] = static_cast<Preset>(i);
+  return n;
 }
 
 int cards(App& a, float width, float maxCardW, int focus, bool keyNav) {
   gBlurbFont = a.fontRegular;
-  const CardGrid g = cardGrid(width, layout::kPresetCount, maxCardW, 150.0f);
+  Preset shown[layout::kPresetCount];
+  const int n = offered(shown);
+  const CardGrid g = cardGrid(width, n, maxCardW, 150.0f);
   const ImVec2 o = ImGui::GetCursorScreenPos();
   int picked = -1;
-  for (int i = 0; i < layout::kPresetCount; ++i) {
-    const int row = i / g.cols, col = i % g.cols;
+  for (int k = 0; k < n; ++k) {
+    const int i = static_cast<int>(shown[k]);
+    const int row = k / g.cols, col = k % g.cols;
     const ImVec2 p(o.x + static_cast<float>(col) * (g.cardW + g.gap), o.y + static_cast<float>(row) * (g.cardH + g.gap));
     if (card(a, i, p, g, focus == i, keyNav)) picked = i;
   }
   ImGui::SetCursorScreenPos(o);
-  ImGui::Dummy(ImVec2(g.width(layout::kPresetCount), g.height(layout::kPresetCount)));
+  ImGui::Dummy(ImVec2(g.width(n), g.height(n)));
   if (picked >= 0) choose(a, static_cast<Preset>(picked), layout::linkedFromSettings(a.settings));
   return picked;
 }
@@ -797,6 +766,11 @@ bool optionSwitch(App& a, const char* id, const char* label, const char* hint, b
   const float w = std::min(width, sw + 12 + textW + 4);
   ImGui::PushID(id);
   const bool clicked = ImGui::InvisibleButton("##switch", ImVec2(w, rowH));
+  if (a11ytree::collecting()) {  // K-475
+    a11ytree::node(a11y::Role::Checkbox, lt);
+    if (*on) a11ytree::states(a11y::state::Checked);
+    a11ytree::hint(hint);
+  }
   const bool hov = ImGui::IsItemHovered();
   const float t = ease(ImGui::GetID("##anim"), *on);
   const float h = ease(ImGui::GetID("##hov"), hov);
@@ -841,6 +815,7 @@ std::string devCards(const App& a) {
   std::string out;
   char b[224];
   for (int i = 0; i < d.n; ++i) {
+    if (d.p1[i].x <= d.p0[i].x) continue;  // (a card not drawn: K-534 D1b, Clips and Smooth are not offered)
     std::snprintf(b, sizeof b, "layoutcard %d %s x=%.0f y=%.0f w=%.0f h=%.0f in=%s beta=%d\n", i, layout::id(static_cast<Preset>(i)), static_cast<double>(d.p0[i].x),
                   static_cast<double>(d.p0[i].y), static_cast<double>(d.p1[i].x - d.p0[i].x), static_cast<double>(d.p1[i].y - d.p0[i].y), d.where.c_str(),
                   d.beta[i] ? 1 : 0);

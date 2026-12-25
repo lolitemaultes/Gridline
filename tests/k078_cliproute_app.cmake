@@ -1,8 +1,7 @@
 # Gridline - 0.7.8: the Audio clip window's mixer track box sits in its header, as a plugin window's
 # header has it. Runs the app hidden (isolated config, fixed frame time, 1440x900) on a copy of the test
-# song with a sampler channel "Take" playing an audio clip (clip 70), and checks in each layout where the
-# window's form shows (Studio's window, the Clips band's head card, Smooth's audio editor, the Tracker's
-# Advanced Sample editor page):
+# song with a sampler channel "Take" playing an audio clip (clip 70), and checks in Studio and Tracker where
+# the window's form shows (Studio's window, the Tracker's Advanced Sample editor page):
 #   1. the box is there, above the waveform (in the header, not in a card under it);
 #   2. a click opens the mixer's tracks; picking track 2 routes Take there in one undo step (the box
 #      reads it), and undo puts it back on the master;
@@ -59,8 +58,7 @@ function(routeOf frame track undo)
   set(${undo} "${u}" PARENT_SCOPE)
 endfunction()
 
-foreach(layout studio live logic tracker)
-  # (Clips: the band shows the clip's first card; Edit audio brings its start, the head card, into view)
+foreach(layout studio tracker)
   run(${layout} ${layout} "6 clipeditor dbl 70
 12 clipeditor chip 10
 16 clipeditor geom
@@ -82,8 +80,7 @@ foreach(layout studio live logic tracker)
 64 shot \"${OUT}/${layout}.ppm\"
 70 quit discard
 ")
-  # 1. in the header: above the waveform (Clips: the head card, Smooth: the audio editor's local
-  # inspector head, both left of the waveform)
+  # 1. in the header: above the waveform
   string(REGEX MATCH "sdlat frame 18: ceroute at ([0-9]+),([0-9]+)" _ "${out}")
   set(bx "${CMAKE_MATCH_1}")
   set(by "${CMAKE_MATCH_2}")
@@ -91,11 +88,7 @@ foreach(layout studio live logic tracker)
   set(wx "${CMAKE_MATCH_1}")
   set(wy "${CMAKE_MATCH_2}")
   check("${layout}: the mixer track box is drawn (${bx},${by})" "x${by}" MATCHES "^x[0-9]+$")
-  if(layout STREQUAL "studio" OR layout STREQUAL "tracker")
-    check("${layout}: the box sits above the waveform, in the header (${by} < ${wy})" by LESS wy)
-  else()
-    check("${layout}: the box sits in the head, left of the waveform (${bx} < ${wx})" bx LESS wx)
-  endif()
+  check("${layout}: the box sits above the waveform, in the header (${by} < ${wy})" by LESS wy)
   # 2. pick track 2, one undo step; undo
   routeOf(19 t0 u0)
   routeOf(38 t1 u1)

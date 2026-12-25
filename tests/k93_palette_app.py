@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 # Gridline - K-93: the command palette in the real app (hidden, isolated config and HOME, SDL's
-# dummy audio driver), once per layout (Studio, Live, Logic) and once in the pseudo language:
+# dummy audio driver), in Studio and once in the pseudo language:
 #   1. its rows: every menu item of the layout's menu bar becomes exactly one row (no item twice,
 #      none lost), row ids are unique, every keymap command is behind exactly one row, and there
 #      are windows, settings and plugins;
-#   2. the shortcut opens it (Ctrl+K; Ctrl+Shift+P in the Logic layout, whose Ctrl/Cmd+K is the
-#      typing keyboard), Esc closes it;
+#   2. the shortcut opens it (Ctrl+K), Esc closes it;
 #   3. typing and Enter run a menu command (the metronome turns on), a keymap command without a
 #      menu item (forward one bar), a setting (Settings opens on its page, the row lit) and a
 #      plugin (a new channel), and Tab cycles the categories;
@@ -112,7 +111,7 @@ def check_rows(name, rows, menus, keycmds):
     check(not twice, f"{name}: every keymap command is behind one row only" + ("" if not twice else f" ({twice[:5]})"))
     check(not missing and len(keycmds) > 150, f"{name}: every keymap command has a row ({len(keycmds)})" + ("" if not missing else f" (missing {missing[:5]})"))
     kinds = {r["kind"] for r in rows}
-    check(kinds == {"command", "window", "setting", "plugin"}, f"{name}: commands, windows, settings and plugins are listed ({sorted(kinds)})")
+    check(kinds == {"command", "window", "setting", "plugin", "help"}, f"{name}: commands, windows, settings, plugins and help topics are listed ({sorted(kinds)})")
     check(sum(1 for r in rows if r["kind"] == "setting") > 60, f"{name}: the settings pages give their rows")
     # Where each lives, and shortcuts.
     save = byid.get("cmd:file.save")
@@ -143,9 +142,8 @@ def script_for(layout):
     at("toasts clear", 1)
     at("palette dump")
     at("metro")
-    # Logic: Ctrl+Shift+P; on macOS that set tells Cmd from Ctrl, so Cmd+Shift+P ("super").
-    cmd = "super" if (layout == "logic" and sys.platform == "darwin") else "ctrl"
-    opener = (f"mod {cmd} 1", "mod shift 1", "key p") if layout == "logic" else ("mod ctrl 1", "key k")
+    cmd = "ctrl"
+    opener = ("mod ctrl 1", "key k")
     marks = {}
 
     def open_palette():
@@ -204,7 +202,7 @@ def script_for(layout):
     return "\n".join(lines) + "\n", marks
 
 
-for layout in ("studio", "live", "logic"):
+for layout in ("studio",):
     script, marks = script_for(layout)
     out, settings = run(layout, script, ["--layout", layout])
     rows, menus, keycmds = dump(out)
@@ -235,10 +233,6 @@ for layout in ("studio", "live", "logic"):
           f"{layout}: the recent list is saved in the user's settings ({rec!r})")
     with open(os.path.join(OUT, layout, "song.gridline.json")) as f:
         check("paletteRecent" not in f.read(), f"{layout}: nothing reaches the project")
-    if layout == "logic":
-        nav = [m for m in menus if m["label"] == "Forward one bar"]
-        check(bool(nav) and byid.get(nav[0]["row"], {}).get("id") == "cmd:transport.forwardBar",
-              "logic: its menu item and the keymap command are one row")
 
 # Translated (pseudo language): rows are found by their English names.
 script = "5 toasts clear\n7 palette dump\n9 palette open\n12 text metronome\n15 palette state\n17 quit discard\n"

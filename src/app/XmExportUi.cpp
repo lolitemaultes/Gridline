@@ -120,16 +120,16 @@ void drawCompatWindow(App& a) {
   const ImVec2 b0 = ImGui::GetCursorScreenPos();
   const float availW = ImGui::GetContentRegionAvail().x;
   const float bannerH = ImGui::GetTextLineHeight() + theme::kS3 * 2;
-  dl->AddRectFilled(b0, ImVec2(b0.x + availW, b0.y + bannerH), theme::withAlpha(statusCol, 0.14f), theme::kRadiusSm);
-  dl->AddRect(b0, ImVec2(b0.x + availW, b0.y + bannerH), theme::withAlpha(statusCol, 0.55f), theme::kRadiusSm);
+  dl->AddRectFilled(b0, ImVec2(b0.x + availW, b0.y + bannerH), theme::withAlpha(statusCol, 0.14f), theme::radiusSm());
+  dl->AddRect(b0, ImVec2(b0.x + availW, b0.y + bannerH), theme::withAlpha(statusCol, 0.55f), theme::radiusSm());
   const float dotR = 4.5f;
   dl->AddCircleFilled(ImVec2(b0.x + theme::kS3 + dotR, b0.y + bannerH * 0.5f), dotR, statusCol);
   char summary[160];
   if (rep.clean()) {
     std::snprintf(summary, sizeof summary, "%s", i18n::tr("Ready for .xm: no issues found"));
   } else {
-    std::snprintf(summary, sizeof summary, "%d %s, %d %s", rep.errors, rep.errors == 1 ? i18n::tr("error") : i18n::tr("errors"),
-                  rep.warnings, rep.warnings == 1 ? i18n::tr("warning") : i18n::tr("warnings"));
+    std::snprintf(summary, sizeof summary, "%s, %s", i18n::plural(rep.errors, "%d error", "%d errors").c_str(),
+                  i18n::plural(rep.warnings, "%d warning", "%d warnings").c_str());
   }
   dl->AddText(a.fontBold ? a.fontBold : a.fontRegular, ImGui::GetFontSize(),
               ImVec2(b0.x + theme::kS3 + dotR * 2 + theme::kS2, b0.y + theme::kS3), P.text, summary);
@@ -175,12 +175,12 @@ void drawCompatWindow(App& a) {
     ImGui::TextWrapped("%s", i18n::tr("All channels, instruments, samples, pattern lengths, orders, and effects fit the .xm limits."));
     ImGui::EndChild();
   } else {
-    const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
-    if (ImGui::BeginTable("##xmissues", 3, tf, ImVec2(0, listH))) {
+    const ImGuiTableFlags tf = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+    if (ui::BeginRowTable("##xmissues", 3, tf, ImVec2(0, listH))) {
       ImGui::TableSetupScrollFreeze(0, 1);
       ImGui::TableSetupColumn(i18n::tr("Level"), ImGuiTableColumnFlags_WidthFixed, 60.0f);
       ImGui::TableSetupColumn(i18n::tr("Issue"), ImGuiTableColumnFlags_WidthStretch);
-      ImGui::TableSetupColumn(i18n::tr("Action"), ImGuiTableColumnFlags_WidthFixed, 108.0f);
+      ImGui::TableSetupColumn(i18n::tr("Action"), ImGuiTableColumnFlags_WidthFixed, 96.0f);  // its buttons' width: the cell padding on both sides
       ImGui::TableHeadersRow();
       for (size_t i = 0; i < rep.issues.size(); ++i) {
         const xm::Issue& iss = rep.issues[i];
@@ -245,19 +245,18 @@ void drawExportModal(App& a) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float bh = ImGui::GetTextLineHeight() + theme::kS2 * 2;
-    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + bh), theme::withAlpha(col, 0.14f), theme::kRadiusSm);
-    dl->AddRect(p0, ImVec2(p0.x + w, p0.y + bh), theme::withAlpha(col, 0.55f), theme::kRadiusSm);
+    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + bh), theme::withAlpha(col, 0.14f), theme::radiusSm());
+    dl->AddRect(p0, ImVec2(p0.x + w, p0.y + bh), theme::withAlpha(col, 0.55f), theme::radiusSm());
     dl->AddCircleFilled(ImVec2(p0.x + theme::kS3 + 4.0f, p0.y + bh * 0.5f), 4.0f, col);
     char txt[192];
     if (rep.clean()) {
-      std::snprintf(txt, sizeof txt, "%s (%d ch, %d %s, %d %s)",
+      std::snprintf(txt, sizeof txt, "%s (%d ch, %s, %s)",
                     i18n::tr(".xm compatible"), rep.usedChannels,
-                    rep.instruments, i18n::tr("instruments"),
-                    rep.patterns, i18n::tr("patterns"));
+                    i18n::plural(rep.instruments, "%d instrument", "%d instruments").c_str(),
+                    i18n::plural(rep.patterns, "%d pattern", "%d patterns").c_str());
     } else {
-      std::snprintf(txt, sizeof txt, "%s: %d %s, %d %s",
-                    i18n::tr("Compatibility check"), rep.errors, rep.errors == 1 ? i18n::tr("error") : i18n::tr("errors"),
-                    rep.warnings, rep.warnings == 1 ? i18n::tr("warning") : i18n::tr("warnings"));
+      std::snprintf(txt, sizeof txt, "%s: %s, %s", i18n::tr("Compatibility check"), i18n::plural(rep.errors, "%d error", "%d errors").c_str(),
+                    i18n::plural(rep.warnings, "%d warning", "%d warnings").c_str());
     }
     dl->AddText(a.fontRegular, ImGui::GetFontSize(), ImVec2(p0.x + theme::kS3 + 14.0f, p0.y + theme::kS2), P.text, txt);
     ImGui::Dummy(ImVec2(w, bh));
@@ -294,7 +293,7 @@ void drawExportModal(App& a) {
       std::snprintf(chLabel, sizeof chLabel, "%d ch", gExport.channelMode);
     }
     ImGui::SetNextItemWidth(160.0f);
-    if (ImGui::BeginCombo("##xmchcombo", chLabel)) {
+    if (ui::FitBeginCombo("##xmchcombo", chLabel)) {
       if (ImGui::Selectable(i18n::tr("Auto"), gExport.channelMode == 0)) gExport.channelMode = 0;
       for (int c : {4, 6, 8, 10, 12, 16, 20, 24, 28, 32}) {
         char optLbl[24];
@@ -478,7 +477,7 @@ void applyFix(App& a, const xm::Issue& iss) {
     case xm::FixKind::ClearMixerFx: {
       if (const MixerTrack* mt = s.mixerTrack(iss.mixerId)) {
         a.doc.beginGroup("clear mixer effects for .xm");
-        for (int k = 0; k < kEffectSlots; ++k) {
+        for (int k = 0; k < static_cast<int>(mt->slots.size()); ++k) {
           if (!mt->slots[static_cast<size_t>(k)].plugin.empty()) a.doc.setSlotPlugin(mt->id, k, "");
         }
         a.doc.endGroup(false);

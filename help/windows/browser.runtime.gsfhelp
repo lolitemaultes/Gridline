@@ -1,0 +1,36 @@
+--- topic
+id: browser/filters/chip[#chip:*]
+kind: control
+title: Browser filter
+summary: One filter of the browser: type, key, tempo, length, tone, or what fits the song.
+hint: runtime (each filter names what it shows)
+keywords: [filter, type, key, tempo, length, tone, fits]
+tags: [browser]
+status: draft
+---
+Click a filter to choose what it lets through. Fits this song has no choices: a click turns it on or off. An active filter shows its value and a cross; click the cross to clear it. Filters work together, and each one is also written into the search field, where you can edit it.
+
+--- topic
+id: browser/tabs/tab[#tab:*]
+kind: control
+title: Browser tab
+summary: One tab of the browser: a folder, the plugins, or favourites.
+hint: runtime (built from the kind of tab)
+keywords: [tab, folder, favourites, plugins]
+tags: [browser]
+status: draft
+---
+Click a tab to show it. Drag it sideways to move it, and middle-click to close it. Right-click to move it left or right, close it or, for a folder tab, rename it. The browser always keeps at least one tab, and the tab order is your own: it is not saved with the project.
+
+--- topic
+id: browser/tree/section[#node:*]
+kind: control
+title: Browser folder
+summary: One folder of the browser; right-click it for a new folder.
+hint: runtime (built from the folder's path)
+keywords: [folder, files, samples]
+tags: [browser]
+status: draft
+---
+Click to fold or open the section. On one of your own folders, right-click for a new folder, Refresh, or Remove from browser; on a Gridline content folder, right-click for a new folder or to show it in the file manager. Drop files on a folder's heading to move them into it.
+

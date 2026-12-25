@@ -10,12 +10,14 @@
 // zones come from an imported program and are shown, not edited (the engine has no zone editor). Read-outs
 // use the engine's laws (dwave_dsp.cpp): times 1 ms + 10 s x v^4, filter and delay cut frequencies
 // 440 Hz x 2^(127 v / 12 - 5), LFO rate 20 Hz x v^2 (synced: (127.5 v^2 + 1) sixteenths).
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <map>
 #include <string>
+#include "../../app/A11yTree.h"  // K-475 A8g
 #include "../../app/KeyGlide.h"
 #include "../../app/PluginEditorsB2.h"
 #include "../../core/I18n.h"
@@ -23,6 +25,8 @@
 #include "dwave_edit.h"
 #include "sampler_dusk_ui.h"
 #include "samplers.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::samplers {
 
@@ -76,7 +80,7 @@ std::string dstName(int d) {
   if (d >= 32 && d <= 47) return "Slot " + std::to_string(d - 31);
   return "?";
 }
-const char* kWaveNames[8] = {"Sine", "Rectified", "Triangle", "Square", "Saw up", "Saw down", "Steps", "Smooth random"};
+const char* kWaveNames[8] = {"Sine", i18n::N_("Rectified"), "Triangle", "Square", "Saw up", "Saw down", "Steps", "Smooth random"};
 
 // One program LFO cycle shape (dwave_dsp.cpp lfoShape); the random shapes as a fixed example.
 double lfoAt(int w, double ph) {
@@ -94,7 +98,7 @@ double lfoAt(int w, double ph) {
 
 // A zone filter (two cascaded RBJ biquads of `type`) at frequency hz, as a complex response.
 std::complex<double> biquadH(int type, double fc, double Q, double hz, double sr) {
-  const double w0 = 2.0 * kPi * std::clamp(fc, 1.0, 0.49 * sr) / sr, sn = std::sin(w0), cs = std::cos(w0), al = sn / (2.0 * Q);
+  const double w0 = 2.0 * kPi * gl::clampSafe(fc, 1.0, 0.49 * sr) / sr, sn = std::sin(w0), cs = std::cos(w0), al = sn / (2.0 * Q);
   double B0 = 1, B1 = 0, B2 = 0;
   const double A0 = 1 + al, A1 = -2 * cs, A2 = 1 - al;
   switch (type) {
@@ -151,9 +155,10 @@ void zonesCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, const DwPr
     const int rows = static_cast<int>((l1.y - l0.y - cv.d(4.0f)) / rowH);
     ImGui::SetCursorScreenPos(l0);
     ImGui::InvisibleButton("##zlist", ImVec2(l1.x - l0.x, l1.y - l0.y));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Zone list"), i18n::plural(n, "%d zone", "%d zones"));
     const bool hov = ImGui::IsItemHovered();
     if (hov && ImGui::GetIO().MouseWheel != 0.0f) v.scroll -= ImGui::GetIO().MouseWheel > 0 ? 1 : -1;
-    v.scroll = std::clamp(v.scroll, 0, std::max(0, n - rows));
+    v.scroll = gl::clampSafe(v.scroll, 0, std::max(0, n - rows));
     const int hit = hov ? v.scroll + static_cast<int>((ImGui::GetIO().MousePos.y - l0.y - cv.d(2.0f)) / rowH) : -1;
     if (ImGui::IsItemClicked() && hit >= 0 && hit < n) v.sel = hit;
     cv.dl->PushClipRect(l0, l1, true);
@@ -180,8 +185,9 @@ void zonesCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, const DwPr
     cv.dl->PopClipRect();
     if (hov && hit >= 0 && hit < n) {
       const DwZone& z = prog.zones[static_cast<size_t>(hit)];
-      a.setHint((z.name.empty() ? "Zone " + std::to_string(hit + 1) : z.name) + "   keys " + noteName(z.lo) + " to " + noteName(z.hi) + ", velocity " +
-                std::to_string(z.vlo) + " to " + std::to_string(z.vhi) + ", root " + noteName(z.root) + "   (click to select, scroll the list)");
+      a.setHint(keycaps::fill(i18n::N_("%s   keys %s to %s, velocity %s to %s, root %s   (click to select, scroll the list)"),
+                              {z.name.empty() ? keycaps::fill(i18n::N_("Zone %s"), {std::to_string(hit + 1)}) : z.name, noteName(z.lo), noteName(z.hi),
+                               std::to_string(z.vlo), std::to_string(z.vhi), noteName(z.root)}));
     }
   }
   // Key range shown: the program's keys, whole octaves, at least three.
@@ -213,6 +219,7 @@ void zonesCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, const DwPr
   ImGui::PopFont();
   ImGui::SetCursorScreenPos(ImVec2(mx0, my0));
   ImGui::InvisibleButton("##zmap", ImVec2(mx1 - mx0, my1 - my0));
+  a11ytree::node(a11y::Role::Image, i18n::tr("Zone map"));
   const bool mhov = ImGui::IsItemHovered();
   const ImVec2 mp = ImGui::GetIO().MousePos;
   int hit = -1;
@@ -249,13 +256,14 @@ void zonesCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, const DwPr
   if (mhov) {
     const int key = std::clamp(klo + static_cast<int>((mp.x - mx0) / kw), 0, 127);
     const int vel = std::clamp(static_cast<int>((my1 - mp.y) / (my1 - my0) * 128.0f), 0, 127);
-    a.setHint("Key " + noteName(key) + ", velocity " + std::to_string(vel) + (hit >= 0 ? "   (click to select this zone)" : ""));
+    a.setHint(keycaps::fill(hit >= 0 ? i18n::N_("Key %s, velocity %s   (click to select this zone)") : i18n::N_("Key %s, velocity %s"), {noteName(key), std::to_string(vel)}));
   }
   // Keyboard aligned with the map columns: plays the channel (a drag glides from key to key; lower = louder).
   auto [k0, k1] = dusk::well(cv, 226, 304, 356, 36);
   const float ky0 = k0.y + cv.d(2.0f), ky1 = k1.y - cv.d(2.0f);
   ImGui::SetCursorScreenPos(ImVec2(mx0, ky0));
   ImGui::InvisibleButton("##fkeys", ImVec2(mx1 - mx0, ky1 - ky0));
+  a11ytree::node(a11y::Role::Image, i18n::tr("Keyboard"));
   const bool khov = ImGui::IsItemHovered();
   const auto& P = theme::pal();
   for (int k = klo; k <= khi; ++k) {
@@ -268,12 +276,18 @@ void zonesCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, const DwPr
         cv.dl->AddTriangleFilled(ImVec2((kx(k) + kx(k + 1)) * 0.5f, ky0 + cv.d(7.0f)), ImVec2(kx(k) + 1.0f, ky0 + cv.d(1.0f)),
                                  ImVec2(kx(k + 1) - 1.0f, ky0 + cv.d(1.0f)), mc);
       }
-    if (k % 12 == 0) {
-      ImGui::PushFont(app().fontMono, cv.font(9.0f));
-      cv.dl->AddText(ImVec2(kx(k) + cv.d(2.0f), ky1 - cv.d(12.0f)), C.dark ? C.textDim : P.ink, noteName(k).c_str());
-      ImGui::PopFont();
-    }
   }
+  // The octaves' names over the finished keys, each on a plain base below the black keys (the keys are 3 px wide: their
+  // lines ran through the names, and the keys after a C were drawn over its name)
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  for (int k = (klo + 11) / 12 * 12; k <= khi; k += 12) {
+    const std::string nm = noteName(k);
+    const ImVec2 b0(kx(k), ky1 - cv.d(12.0f)), b1(kx(k) + cv.d(4.0f) + ui::TextSizeExact(nm.c_str()).x, ky1);
+    cv.dl->AddRectFilled(b0, b1, C.dark ? theme::mix(C.cardTop, C.raisedTop, 0.45f) : P.keyWhite);
+    cv.dl->AddText(ImVec2(b0.x + cv.d(2.0f), b0.y), C.dark ? C.text : P.ink, nm.c_str());
+    togglelog::noteBox("folio::key", nm.c_str(), b0, b1);
+  }
+  ImGui::PopFont();
   {
     const ImGuiIO& io = ImGui::GetIO();
     const bool over = khov && io.MousePos.x >= mx0 && io.MousePos.x < mx1;
@@ -281,7 +295,7 @@ void zonesCard(App& a, const PluginTarget& t, const dusk::Canvas& cv, const DwPr
     const float vel = std::clamp(0.35f + 0.65f * (io.MousePos.y - ky0) / std::max(1.0f, ky1 - ky0), 0.1f, 1.0f);
     keyglide::follow(a, t.isChannel() ? t.owner : kNoId, ImGui::IsItemActive(), k, v.kbKey, vel);
     keyglide::devNoteStrip("folio", ImVec2(mx0, ky0), ImVec2(mx1, ky1), klo, kx(klo), kw, v.kbKey);
-    if (khov) a.setHint("Click or drag across the keys to play " + (k >= 0 ? noteName(k) : std::string()) + "   (lower on a key = louder; marks: root keys)");
+    if (khov) a.setHint(keycaps::fill(i18n::N_("Click or drag across the keys to play %s   (lower on a key = louder; marks: root keys)"), {k >= 0 ? noteName(k) : std::string()}));
   }
 }
 
@@ -300,7 +314,7 @@ void zoneCard(App& a, const dusk::Canvas& cv, const DwZone& z, bool builtin, dou
     const int64_t n = smp ? static_cast<int64_t>(smp->frames()) : 0;
     const ImVec2 g0(w0.x + cv.d(4.0f), w0.y + cv.d(16.0f)), g1(w1.x - cv.d(4.0f), w1.y - cv.d(16.0f));
     if (n > 1) {
-      auto fx = [&](int64_t f) { return g0.x + static_cast<float>(static_cast<double>(std::clamp<int64_t>(f, 0, n)) / static_cast<double>(n)) * (g1.x - g0.x); };
+      auto fx = [&](int64_t f) { return g0.x + static_cast<float>(static_cast<double>(gl::clampSafe<int64_t>(f, 0, n)) / static_cast<double>(n)) * (g1.x - g0.x); };
       const bool loop = z.loopMode >= 2;
       const int64_t ls = z.loopStart, le = z.loopEnd > 0 ? z.loopEnd : n;
       if (loop) cv.dl->AddRectFilled(ImVec2(fx(ls), g0.y), ImVec2(fx(le), g1.y), theme::withAlpha(colLoop, 0.14f));
@@ -358,7 +372,7 @@ void zoneCard(App& a, const dusk::Canvas& cv, const DwZone& z, bool builtin, dou
       if (z.parallel) h = (z.f[0].type > 0 ? h1 : 0.0) + (z.f[1].type > 0 ? h2 : 0.0);
       else h = h1 * h2;
       const double db = 20.0 * std::log10(std::max(std::abs(h), 1e-6));
-      pts[i] = ImVec2(px0 + static_cast<float>(u) * (px1 - px0), std::clamp(y0 - static_cast<float>(db) * (bot - y0) / 48.0f, top, bot));
+      pts[i] = ImVec2(px0 + static_cast<float>(u) * (px1 - px0), gl::clampSafe(y0 - static_cast<float>(db) * (bot - y0) / 48.0f, top, bot));
     }
     dusk::fillUnder(cv.dl, pts, N + 1, bot, colF, 0.20f, 0.0f, top);
     dusk::glowPoly(cv.dl, pts, N + 1, any ? colF : C.textDim, cv.d(1.5f), C.dark);
@@ -435,11 +449,13 @@ void zoneCard(App& a, const dusk::Canvas& cv, const DwZone& z, bool builtin, dou
       ImGui::SetCursorScreenPos(p0);
       ImGui::PushID(i);
       ImGui::InvisibleButton("##slot", ImVec2(p1.x - p0.x, p1.y - p0.y));
+      gsf::live::item(("slots/slot[~slot:" + std::to_string(i + 1) + "]").c_str());
+      a11ytree::node(a11y::Role::Label, used[static_cast<size_t>(i)]);  // text with a hint, no control
       ImGui::PopID();
       if (ImGui::IsItemHovered()) {
         std::string all;
         for (const std::string& u : used) all += (all.empty() ? "" : "  |  ") + u;
-        a.setHint("Matrix slots of this zone: " + all);
+        a.setHint(keycaps::fill(i18n::N_("Matrix slots of this zone: %s"), {all}));
       }
     }
     if (used.empty()) samplerui::line(cv, 610, 300, 348, "no slot in use", C.textDim, 9.5f);
@@ -472,7 +488,7 @@ void drawWaveProgramEditor(App& a, const PluginTarget& t, float width) {
     }
   }
   FolioView& v = gView[t.key()];
-  v.sel = std::clamp(v.sel, 0, std::max(0, static_cast<int>(prog.zones.size()) - 1));
+  v.sel = gl::clampSafe(v.sel, 0, std::max(0, static_cast<int>(prog.zones.size()) - 1));
   ImGui::PushID(kType);
   const dusk::Canvas cv = b2ed::begin(t, width, kW, kH, 40);  // B2: under the plugin header the band is the header's
   const auto& C = cv.c;
@@ -487,7 +503,8 @@ void drawWaveProgramEditor(App& a, const PluginTarget& t, float width) {
   // B2: under the plugin header the switches are on its row (b2ed strip pass) and the band is left out.
   if (b2ed::frame(t)) duskx::titleBand(a, cv, kType, 0, 0, kW, 362);
   if (b2ed::items(t)) {
-    if (samplerui::dataToggle(a, cv, "##glauto", 606, 8, 96, 24, "Auto glide", prog.glideAuto, colQ,
+    if (samplerui::dataToggle(a, cv, "##glauto", 594, 8, 108, 24, "Auto glide",  // K-544: 12 px wider, the whole name
+                               prog.glideAuto, colQ,
                               "Automatic glide: notes glide only when they overlap a held note"))
       commitProgram(a, tt, "Folio automatic glide", [](DwProgram& p) { p.glideAuto = !p.glideAuto; });
     if (samplerui::dataToggle(a, cv, "##hq", 710, 8, 64, 24, "HQ", prog.hq, colQ,
@@ -544,8 +561,7 @@ void drawWaveProgramEditor(App& a, const PluginTarget& t, float width) {
       // Wave chooser.
       {
         const int wv = std::clamp(L.wave, 0, 7);
-        if (samplerui::actionButton(a, cv, "##wave", lx + 50, y + 9, 106, 24, kWaveNames[wv], std::string("LFO ") + std::to_string(k + 1) + " wave: click to choose",
-                                    false, 9.6f))
+        const bool waveHit = samplerui::actionButton(a, cv, "##wave", lx + 50, y + 9, 106, 24, i18n::tr(kWaveNames[wv]), keycaps::fill(i18n::N_("LFO %s wave: click to choose"), {std::to_string(k + 1)}),  false, 9.6f); gsf::live::item(("lfos/lfo[#lfo:" + std::to_string(k + 1) + "]/wave").c_str()); if (waveHit)
           ImGui::OpenPopup("##wavepop");
         dusk::chevronDown(cv.dl, cv.p(lx + 148, y + 21), cv.d(3.0f), C.textDim);
         if (ImGui::BeginPopup("##wavepop")) {
@@ -555,7 +571,12 @@ void drawWaveProgramEditor(App& a, const PluginTarget& t, float width) {
           ImGui::EndPopup();
         }
       }
-      if (samplerui::dataToggle(a, cv, "##sync", lx + w - 60, y + 9, 60, 24, "Sync", L.sync, colLfo, std::string("LFO ") + std::to_string(k + 1) + " tempo sync"))
+      bool syncHit = false;
+      {  // K-482 H1: the name and both sides of the pair under lfos/lfo[#lfo:N]/sync (the sides were one path for both LFOs)
+        gsf::live::Scope lfos("lfos"), lfo("lfo", "#lfo:" + std::to_string(k + 1));
+        syncHit = samplerui::dataToggle(a, cv, "##sync", lx + w - 60, y + 9, 60, 24, "Sync", L.sync, colLfo, std::string("LFO ") + std::to_string(k + 1) + " tempo sync");
+      }
+      if (syncHit)
         commitProgram(a, tt, "Folio LFO sync", [k](DwProgram& p) { p.plfo[k].sync = !p.plfo[k].sync; });
       // Curve: two cycles.
       {
@@ -621,13 +642,18 @@ void drawWaveProgramEditor(App& a, const PluginTarget& t, float width) {
       const Bus& B = buses[b];
       dusk::subCard(cv, bx, y + 10, bw, 106, B.col);
       const bool on = b == 0 ? prog.delayOn : b == 1 ? prog.revOn : prog.choOn;
-      if (samplerui::dataToggle(a, cv, "##on", bx + 8, y + 18, 120, 24, B.title, on, B.col, std::string(B.title) + " send bus"))
+      bool onHit = false;
+      {  // K-482 H1: the name and both sides of the pair under buses/bus[#bus:N]/enable (one path per bus, not one for all)
+        gsf::live::Scope buses("buses"), bus("bus", "#bus:" + std::to_string(b + 1));
+        onHit = samplerui::dataToggle(a, cv, "##enable", bx + 8, y + 18, 120, 24, B.title, on, B.col, std::string(B.title) + " send bus");
+      }
+      if (onHit)
         commitProgram(a, tt, "Folio send bus", [b](DwProgram& p) {
           bool& f = b == 0 ? p.delayOn : b == 1 ? p.revOn : p.choOn;
           f = !f;
         });
       if (b == 0) {
-        if (samplerui::dataToggle(a, cv, "##pp", bx + 136, y + 18, 100, 24, "Ping-pong", prog.pingPong, B.col, "Delay ping-pong: the echoes alternate left and right"))
+        const bool ppHit = samplerui::dataToggle(a, cv, "##pp", bx + 136, y + 18, 100, 24, "Ping-pong", prog.pingPong, B.col, "Delay ping-pong: the echoes alternate left and right"); gsf::live::item("pingPong"); if (ppHit)
           commitProgram(a, tt, "Folio delay ping-pong", [](DwProgram& p) { p.pingPong = !p.pingPong; });
       }
       std::function<std::string(double)> fmts[4];

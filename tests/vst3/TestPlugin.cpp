@@ -14,12 +14,17 @@
 //                          phase mode does, announced with restartComponent from
 //                          the thread that switched it (GitHub #92); a state can
 //                          ask for an infinite tail (a recorder's "keep running").
+// K-506: GRIDLINE_TEST_VST3_GUI gives the gain an interface of its own on every system (it draws nothing
+// and takes any window). GRIDLINE_TEST_PLUGIN_FAULT then names the host calls it makes the wrong way
+// from that interface, from its state calls and (X11) from a run-loop timer: a comma list of ui-restart,
+// ui-resize, ui-reenter, ui-edit, ui-dirty, ui-open, ui-menu, ui-keep-frame, or ui-all (see UiFaults).
 // GRIDLINE_TEST_CHIP="<floor dBFS>:<busy microseconds per 256 frames>" makes the synth behave like a chip-level
 // emulation (GitHub #66): a faint noise floor and a fixed cost in every block whatever it plays,
 // and an infinite tail; "<floor>:<busy>:fx" does the same to the gain effect instead.
 #include <algorithm>
 #include <atomic>
 #include <iterator>
+#include <limits>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -28,12 +33,14 @@
 #endif
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/vst/ivstattributes.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivstcontextmenu.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
@@ -46,7 +53,7 @@
 #include "pluginterfaces/vst/vstspeaker.h"
 #include "Probe.h"
 #include "pluginterfaces/gui/iplugview.h"
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(GRIDLINE_TEST_X11_VIEW)
 #include "../common/TestView.h"
 #endif
 #if defined(_WIN32)
@@ -58,6 +65,11 @@ using namespace Steinberg::Vst;
 
 namespace Steinberg {
 DEF_CLASS_IID(IPlugView)
+DEF_CLASS_IID(IPlugFrame)
+namespace Linux {
+DEF_CLASS_IID(IRunLoop)
+DEF_CLASS_IID(ITimerHandler)
+}  // namespace Linux
 namespace Vst {
 DEF_CLASS_IID(IComponent)
 DEF_CLASS_IID(IAudioProcessor)
@@ -67,6 +79,9 @@ DEF_CLASS_IID(IMessage)
 DEF_CLASS_IID(IAttributeList)
 DEF_CLASS_IID(IHostApplication)
 DEF_CLASS_IID(IComponentHandler)
+DEF_CLASS_IID(IComponentHandler2)
+DEF_CLASS_IID(IComponentHandler3)
+DEF_CLASS_IID(IContextMenu)
 DEF_CLASS_IID(INoteExpressionController)
 DEF_CLASS_IID(IParamValueQueue)
 DEF_CLASS_IID(IParameterChanges)
@@ -135,7 +150,7 @@ enum SynthParam : ParamID { kGain = 0, kWave = 1, kPing = 2, kMode = 3, kPreset 
 // Programs: gain per program.
 const double kProgramGain[3] = {0.25, 0.5, 1.0};
 const char* const kProgramNames[3] = {"Quiet", "Normal", "Loud"};
-enum GainParam : ParamID { kFxGain = 10, kFxSide = 11, kFxBypass = 12, kFxLinear = 13, kFxClick = 14 };
+enum GainParam : ParamID { kFxGain = 10, kFxSide = 11, kFxBypass = 12, kFxLinear = 13, kFxClick = 14, kFxUiPoke = 15 };
 // GitHub #92: the latency the gain's Linear switch adds (one second at 48 kHz).
 constexpr int32 kLinearLatency = 48000;
 
@@ -191,8 +206,15 @@ class RefCounted {
 
 // --------------------------------------------------------------- interface
 
+#if defined(__APPLE__) || defined(GRIDLINE_TEST_X11_VIEW)
 #if defined(__APPLE__)
-// The synth's own interface (macOS): a fixed 360 x 220 NSView.
+const FIDString kViewType = kPlatformTypeNSView;
+bool ownGui() { return true; }
+#else
+const FIDString kViewType = kPlatformTypeX11EmbedWindowID;
+bool ownGui() { return std::getenv("GRIDLINE_TEST_X11_GUI") != nullptr; }
+#endif
+// The synth's own interface: a fixed 360 x 220 view (macOS; Linux with GRIDLINE_TEST_X11_GUI set).
 class TestView final : public RefCounted, public IPlugView {
  public:
   ~TestView() override { removed(); }
@@ -208,7 +230,7 @@ class TestView final : public RefCounted, public IPlugView {
     return kNoInterface;
   }
   tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
-    return type && std::strcmp(type, kPlatformTypeNSView) == 0 ? kResultTrue : kResultFalse;
+    return type && std::strcmp(type, kViewType) == 0 ? kResultTrue : kResultFalse;
   }
   tresult PLUGIN_API attached(void* parent, FIDString type) override {
     if (isPlatformTypeSupported(type) != kResultTrue || view_) return kResultFalse;
@@ -248,6 +270,203 @@ class TestView final : public RefCounted, public IPlugView {
   void* view_ = nullptr;
 };
 #endif
+
+// --------------------------------------------------------------- K-506: an interface that misbehaves
+
+// The process's environment (Windows: this module's static C runtime took its own copy when it was
+// loaded, before the test set the variable; see Chip).
+const char* envValue(const char* name, char* buf, size_t cap) {
+#if defined(_WIN32)
+  const DWORD len = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(cap));
+  return len > 0 && len < cap ? buf : nullptr;
+#else
+  (void)buf, (void)cap;
+  return std::getenv(name);
+#endif
+}
+bool vst3GuiWanted() {
+  char buf[16];
+  return envValue("GRIDLINE_TEST_VST3_GUI", buf, sizeof buf) != nullptr;
+}
+// What GRIDLINE_TEST_PLUGIN_FAULT asks of the gain's interface (read at each call: a test may change it).
+struct UiFaults {
+  bool restart = false;   // restartComponent with every flag, alone and all together
+  bool resize = false;    // resizeView with sizes no window can have (0, negative, inverted, 100000)
+  bool reenter = false;   // resizeView from inside onSize and checkSizeConstraint (bounded at kMaxDepth)
+  bool edit = false;      // performEdit outside beginEdit/endEdit, unknown ids, NaN/inf/out of range, endEdit twice
+  bool dirty = false;     // setDirty on and off
+  bool open = false;      // requestOpenEditor, group edits never opened / never closed
+  bool menu = false;      // IComponentHandler3: a context menu made and used
+  bool keepFrame = false; // keeps the IPlugFrame after the host takes it back; kFxUiPoke resizes through it
+  bool any() const { return restart || resize || reenter || edit || dirty || open || menu || keepFrame; }
+};
+UiFaults uiFaults() {
+  UiFaults f;
+  char buf[256];
+  const char* e = envValue("GRIDLINE_TEST_PLUGIN_FAULT", buf, sizeof buf);
+  if (!e) return f;
+  auto has = [e](const char* w) {
+    const size_t n = std::strlen(w);
+    for (const char* p = e; (p = std::strstr(p, w)) != nullptr; p += n)
+      if ((p == e || p[-1] == ',') && (p[n] == 0 || p[n] == ',')) return true;
+    return false;
+  };
+  const bool all = has("ui-all");
+  f.restart = all || has("ui-restart");
+  f.resize = all || has("ui-resize");
+  f.reenter = all || has("ui-reenter");
+  f.edit = all || has("ui-edit");
+  f.dirty = all || has("ui-dirty");
+  f.open = all || has("ui-open");
+  f.menu = all || has("ui-menu");
+  f.keepFrame = all || has("ui-keep-frame");
+  return f;
+}
+
+class FaultView;
+// The gain: the calls each place of its interface makes (FaultView calls back).
+struct UiFaultOwner {
+  virtual void uiCalls(const char* where, FaultView* view) = 0;
+
+ protected:
+  ~UiFaultOwner() = default;
+};
+
+class FaultView final : public RefCounted, public IPlugView, public Linux::ITimerHandler {
+ public:
+  static constexpr int kMaxDepth = 16;  // the plugin's own limit on nested size calls (a host that recurses stops here)
+  explicit FaultView(UiFaultOwner* owner) : owner_(owner) {}
+  ~FaultView() override {
+    if (frame_) frame_->release();
+    if (kept_) kept_->release();
+  }
+  TEST_REFCOUNT
+  tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+    TEST_QI(IPlugView)
+    TEST_QI(Linux::ITimerHandler)
+    if (same(iid, FUnknown::iid)) {
+      *obj = static_cast<IPlugView*>(this);
+      addRef();
+      return kResultOk;
+    }
+    *obj = nullptr;
+    return kNoInterface;
+  }
+  tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override { return type ? kResultTrue : kResultFalse; }
+  tresult PLUGIN_API attached(void* parent, FIDString type) override {
+    if (!parent || !type || attached_) return kResultFalse;
+    attached_ = true;
+    ++gProbe.views;
+    startTimer();
+    owner_->uiCalls("attached", this);
+    return kResultOk;
+  }
+  tresult PLUGIN_API removed() override {
+    if (!attached_) return kResultOk;
+    owner_->uiCalls("removed", this);
+    stopTimer();
+    attached_ = false;
+    --gProbe.views;
+    return kResultOk;
+  }
+  tresult PLUGIN_API onWheel(float) override { return kResultFalse; }
+  tresult PLUGIN_API onKeyDown(char16, int16, int16) override { return kResultFalse; }
+  tresult PLUGIN_API onKeyUp(char16, int16, int16) override { return kResultFalse; }
+  tresult PLUGIN_API getSize(ViewRect* r) override {
+    if (!r) return kInvalidArgument;
+    *r = ViewRect(0, 0, w_, h_);
+    return kResultOk;
+  }
+  tresult PLUGIN_API onSize(ViewRect* r) override {
+    if (!r) return kInvalidArgument;
+    Nest nest(*this);
+    w_ = r->getWidth(), h_ = r->getHeight();
+    gProbe.uiLastW = w_, gProbe.uiLastH = h_;
+    owner_->uiCalls("onSize", this);
+    if (uiFaults().reenter) askSize(w_ + 10, h_ + 10);  // from inside the host's onSize: a new size, every time
+    return kResultOk;
+  }
+  tresult PLUGIN_API onFocus(TBool) override { return kResultOk; }
+  tresult PLUGIN_API setFrame(IPlugFrame* f) override {
+    if (f) f->addRef();
+    if (frame_ && !f && uiFaults().keepFrame) {  // the host takes it back: kept anyway
+      if (kept_) kept_->release();
+      kept_ = frame_;
+    } else if (frame_) {
+      frame_->release();
+    }
+    frame_ = f;
+    return kResultOk;
+  }
+  tresult PLUGIN_API canResize() override { return kResultTrue; }
+  tresult PLUGIN_API checkSizeConstraint(ViewRect* r) override {
+    if (!r) return kInvalidArgument;
+    Nest nest(*this);
+    const int32 w = std::clamp<int32>(r->getWidth(), 200, 1000), h = std::clamp<int32>(r->getHeight(), 100, 800);
+    if (uiFaults().reenter) askSize(w + 10, h + 10);  // from inside the host's size check
+    *r = ViewRect(r->left, r->top, r->left + w, r->top + h);
+    return kResultOk;
+  }
+  void PLUGIN_API onTimer() override { owner_->uiCalls("timer", this); }
+
+  IPlugFrame* frame() const { return frame_; }
+  bool isAttached() const { return attached_; }
+  // A size asked for from wherever the plugin is (its result: the host's answer).
+  tresult askSize(int32 w, int32 h) {
+    if (!frame_ || depth_ >= kMaxDepth) return kResultFalse;
+    ViewRect r(0, 0, w, h);
+    return frame_->resizeView(this, &r);
+  }
+  tresult askSizeRect(const ViewRect& rect) {
+    if (!frame_ || depth_ >= kMaxDepth) return kResultFalse;
+    ViewRect r = rect;
+    const tresult res = frame_->resizeView(this, &r);
+    char buf[8];
+    if (envValue("GRIDLINE_TEST_LOG_GUI", buf, sizeof buf))  // (as the CLAP gain's "testgui" lines)
+      std::fprintf(stderr, "testgui vst3 resizeView %dx%d -> %d\n", static_cast<int>(rect.getWidth()), static_cast<int>(rect.getHeight()), static_cast<int>(res));
+    return res;
+  }
+  // ui-keep-frame: a resize through the frame the host took back (its window may be long gone).
+  void lateResize() {
+    if (!kept_) return;
+    ViewRect r(0, 0, 400, 300);
+    gProbe.uiLateResize = kept_->resizeView(this, &r);
+    ++gProbe.uiLateResizes;
+  }
+
+ private:
+  struct Nest {  // onSize / checkSizeConstraint nesting (the host calling them again from inside)
+    FaultView& v;
+    explicit Nest(FaultView& view) : v(view) {
+      ++v.depth_;
+      gProbe.uiSizeDepthMax = std::max(gProbe.uiSizeDepthMax, v.depth_);
+    }
+    ~Nest() { --v.depth_; }
+  };
+  void startTimer() {
+#if !defined(__APPLE__) && !defined(_WIN32)
+    if (!frame_ || runLoop_ || !uiFaults().any()) return;
+    void* rl = nullptr;
+    if (frame_->queryInterface(Linux::IRunLoop::iid, &rl) == kResultOk && rl) {
+      runLoop_ = static_cast<Linux::IRunLoop*>(rl);
+      runLoop_->registerTimer(this, 50);
+    }
+#endif
+  }
+  void stopTimer() {
+    if (!runLoop_) return;
+    runLoop_->unregisterTimer(this);
+    runLoop_->release();
+    runLoop_ = nullptr;
+  }
+  UiFaultOwner* owner_;
+  IPlugFrame* frame_ = nullptr;
+  IPlugFrame* kept_ = nullptr;
+  Linux::IRunLoop* runLoop_ = nullptr;
+  int32 w_ = 320, h_ = 200;
+  int depth_ = 0;
+  bool attached_ = false;
+};
 
 // --------------------------------------------------------------- synth processor
 
@@ -304,6 +523,7 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
   tresult PLUGIN_API getRoutingInfo(RoutingInfo&, RoutingInfo&) override { return kNotImplemented; }
   tresult PLUGIN_API activateBus(MediaType, BusDirection, int32, TBool) override { return kResultOk; }
   tresult PLUGIN_API setActive(TBool state) override {
+    if (!state && std::getenv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
     active_ = state;
     return kResultOk;
   }
@@ -580,9 +800,9 @@ class SynthController final : public RefCounted,
     handler_ = h;
     return kResultOk;
   }
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(GRIDLINE_TEST_X11_VIEW)
   IPlugView* PLUGIN_API createView(FIDString name) override {
-    return name && std::strcmp(name, ViewType::kEditor) == 0 ? new TestView : nullptr;
+    return ownGui() && name && std::strcmp(name, ViewType::kEditor) == 0 ? new TestView : nullptr;
   }
 #else
   IPlugView* PLUGIN_API createView(FIDString) override { return nullptr; }
@@ -680,8 +900,11 @@ class SynthController final : public RefCounted,
 
 // --------------------------------------------------------------- gain (single component)
 
-class GainEffect final : public RefCounted, public IComponent, public IAudioProcessor, public IEditController {
+class GainEffect final : public RefCounted, public IComponent, public IAudioProcessor, public IEditController, public UiFaultOwner {
  public:
+  ~GainEffect() override {
+    if (lastView_) lastView_->release();
+  }
   TEST_REFCOUNT
   tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
     TEST_QI(IComponent)
@@ -726,6 +949,7 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
   // fixed 32). Such a state makes the effect really delay its output by what it reports, and the new
   // latency is announced with restartComponent, as plugins whose latency follows their settings do.
   tresult PLUGIN_API setState(IBStream* s) override {
+    uiCalls("setState", lastView_);
     double g, sc;
     if (!readValue(s, g) || !readValue(s, sc)) return kResultFalse;
     gain_ = g;
@@ -749,6 +973,7 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
     return kResultOk;
   }
   tresult PLUGIN_API getState(IBStream* s) override {
+    uiCalls("getState", lastView_);
     writeValue(s, gain_);
     writeValue(s, side_);
     if (delays_ || linear_.load()) {
@@ -828,6 +1053,7 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
   }
   // IEditController
   tresult PLUGIN_API setComponentState(IBStream* s) override {
+    uiCalls("setComponentState", lastView_);
     double g, sc;
     if (!readValue(s, g) || !readValue(s, sc)) return kResultFalse;
     gain_ = g;
@@ -860,6 +1086,10 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
   // interface thread), as a plugin whose mode sets its latency at once does.
   tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue v) override {
     if (id == kFxLinear) switchLinear(v >= 0.5, false);
+    if (id == kFxUiPoke && lastView_) {  // K-506 test hook (not listed): the interface acts on its own (a timer, a click)
+      uiCalls("poke", lastView_);
+      lastView_->lateResize();
+    }
     if (id == kFxClick) {  // test hook (not listed): Linear clicked in the plugin's own interface, which tells the host
       if (handler_) {
         handler_->beginEdit(kFxLinear);
@@ -874,9 +1104,99 @@ class GainEffect final : public RefCounted, public IComponent, public IAudioProc
     handler_ = h;
     return kResultOk;
   }
-  IPlugView* PLUGIN_API createView(FIDString) override { return nullptr; }
+  IPlugView* PLUGIN_API createView(FIDString name) override {
+    if (!vst3GuiWanted() || !name || std::strcmp(name, ViewType::kEditor) != 0) return nullptr;
+    auto* v = new FaultView(this);  // (one reference for the host)
+    v->addRef();                    // the gain keeps one too: a view the host closed can still act (ui-keep-frame)
+    if (lastView_) lastView_->release();
+    lastView_ = v;
+    return v;
+  }
+
+  // K-506: the host calls GRIDLINE_TEST_PLUGIN_FAULT asks for, made from `where` (the interface's
+  // callbacks, its timer, the state calls). They come from the host's own thread, often from inside
+  // one of its calls into the plugin.
+  void uiCalls(const char* where, FaultView* view) override {
+    const UiFaults f = uiFaults();
+    if (!f.any()) return;
+    ++gProbe.uiCalls;
+    const bool sizing = !std::strcmp(where, "onSize") || !std::strcmp(where, "removed");
+    if (f.restart && handler_) {
+      static const int32 flags[] = {kReloadComponent,   kIoChanged,       kParamValuesChanged,         kLatencyChanged,
+                                    kParamTitlesChanged, kMidiCCAssignmentChanged, kNoteExpressionChanged, kIoTitlesChanged,
+                                    kPrefetchableSupportChanged, kRoutingInfoChanged, kKeyswitchChanged, kParamIDMappingChanged};
+      int32 all = 0;
+      for (int32 fl : flags) {
+        handler_->restartComponent(fl);
+        all |= fl;
+      }
+      handler_->restartComponent(all);
+      handler_->restartComponent(0x7FFFFFFF);  // flags no SDK has
+      handler_->restartComponent(0);
+    }
+    if (f.edit && handler_) {
+      handler_->performEdit(kFxGain, 0.3);  // no beginEdit
+      handler_->endEdit(kFxGain);
+      handler_->endEdit(kFxGain);  // twice
+      handler_->beginEdit(0xDEADBEEFu);  // ids the plugin never listed
+      handler_->performEdit(0xDEADBEEFu, 0.5);
+      handler_->endEdit(0xDEADBEEFu);
+      handler_->performEdit(kFxUiPoke, 1.0);  // not listed either
+      handler_->beginEdit(kFxGain);
+      handler_->performEdit(kFxGain, std::numeric_limits<double>::quiet_NaN());
+      handler_->performEdit(kFxGain, std::numeric_limits<double>::infinity());
+      handler_->performEdit(kFxGain, -std::numeric_limits<double>::infinity());
+      handler_->performEdit(kFxGain, -3.0);
+      handler_->performEdit(kFxGain, 7.0);
+      handler_->performEdit(kFxGain, 0.5);
+      handler_->endEdit(kFxGain);
+      handler_->beginEdit(kFxSide);  // never ended
+    }
+    void* h2 = nullptr;
+    if ((f.dirty || f.open) && handler_ && handler_->queryInterface(IComponentHandler2::iid, &h2) == kResultOk && h2) {
+      auto* c2 = static_cast<IComponentHandler2*>(h2);
+      if (f.dirty) {
+        c2->setDirty(true);
+        c2->setDirty(false);
+        c2->setDirty(true);
+      }
+      if (f.open) {
+        c2->requestOpenEditor(ViewType::kEditor);
+        c2->requestOpenEditor("no such view");
+        c2->finishGroupEdit();  // never started
+        c2->startGroupEdit();
+        c2->startGroupEdit();
+        c2->finishGroupEdit();
+      }
+      c2->release();
+    }
+    void* h3 = nullptr;
+    if (f.menu && handler_ && handler_->queryInterface(IComponentHandler3::iid, &h3) == kResultOk && h3) {
+      auto* c3 = static_cast<IComponentHandler3*>(h3);
+      ++gProbe.uiMenusOffered;
+      const ParamID pid = kFxGain;
+      if (IContextMenu* m = c3->createContextMenu(view, &pid)) {
+        IContextMenu::Item item{};
+        (void)m->getItemCount();
+        m->getItem(0, item, nullptr);
+        m->getItem(-1, item, nullptr);
+        m->popup(0, 0);
+        m->release();
+      }
+      if (IContextMenu* m = c3->createContextMenu(nullptr, nullptr)) m->release();
+      c3->release();
+    }
+    if (f.resize && view && !sizing) {
+      gProbe.uiAbsurdAnswers = 0;
+      for (const ViewRect& r : {ViewRect(0, 0, 0, 0), ViewRect(0, 0, -50, -40), ViewRect(0, 0, 100000, 100000), ViewRect(30, 30, 10, 10),
+                                ViewRect(0, 0, 1 << 30, 1 << 30)})
+        if (view->askSizeRect(r) == kResultOk) ++gProbe.uiAbsurdAnswers;
+      view->askSize(320, 200);  // and back to a sane size
+    }
+  }
 
  private:
+  FaultView* lastView_ = nullptr;
   static constexpr int32 kDelayCap = 1 << 17;  // > 32 + kLinearLatency + the state's extra
   // GitHub #92: Linear on or off. The new latency is announced at once from the calling thread
   // (`audio`: from process()), as plugins do from wherever their mode changes.

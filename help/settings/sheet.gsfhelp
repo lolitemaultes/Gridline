@@ -1,0 +1,65 @@
+--- topic
+id: settings/sheet/format
+kind: setting
+title: Format of sheet music
+summary: The kind of file sheet music is saved as: PDF or MusicXML.
+keywords: [sheet, print, notation, pdf, musicxml]
+tags: [settings]
+status: draft
+---
+Set with Format in the Sheet music window. PDF is for printing and reading. MusicXML opens in notation programs.
+
+--- topic
+id: settings/sheet/paper
+kind: setting
+title: Paper of sheet music
+summary: The paper sheet music is written on: A4 or Letter.
+keywords: [sheet, print, notation, paper, a4, letter]
+tags: [settings]
+status: draft
+---
+Set with Paper in the Sheet music window. Until one is chosen it is the paper used in the computer's country.
+
+--- topic
+id: settings/sheet/tempo
+kind: setting
+title: Tempo on sheet music
+summary: The tempo stands over the first bar of sheet music.
+keywords: [sheet, print, notation, tempo, bpm]
+tags: [settings]
+status: draft
+---
+Set with Tempo in the Sheet music window. Only the tempo at the start is written.
+
+--- topic
+id: settings/sheet/chords
+kind: setting
+title: Chord names on sheet music
+summary: The song's chord names stand over the staves of sheet music.
+keywords: [sheet, print, notation, chords, harmony]
+tags: [settings]
+status: draft
+---
+Set with Chord names in the Sheet music window.
+
+--- topic
+id: settings/sheet/words
+kind: setting
+title: Words on sheet music
+summary: The words under the notes are printed on sheet music.
+keywords: [sheet, print, notation, words, lyrics]
+tags: [settings]
+status: draft
+---
+Set with Words in the Sheet music window.
+
+--- topic
+id: settings/sheet/barNumbers
+kind: setting
+title: Bar numbers on sheet music
+summary: Each row of sheet music begins with the number of its first bar.
+keywords: [sheet, print, notation, bars, numbers]
+tags: [settings]
+status: draft
+---
+Set with Bar numbers in the Sheet music window.

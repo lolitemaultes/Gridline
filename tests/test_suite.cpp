@@ -67,7 +67,7 @@ const std::set<std::string> kSilentFx = {"gl.mute", "gl.vocoder", "gl.minirewind
 // Effects whose DSP reads the sidechain (SideIo::scL or a sidechain input parameter).
 const std::set<std::string> kSidechainFx = {"gl.comp", "gl.limiter", "gl.vocoder", "gl.scduck",
                                             "gl.hall", "gl.tideline", "gl.terrace", "gl.transplit", "gl.hitloop",
-                                            "gl.minipress", "gl.minilatch", "gl.miniclang"};
+                                            "gl.minipress", "gl.minilatch", "gl.miniclang", "gl.furrow"};
 // Members played in a quick run (besides each suite's first).
 const std::set<std::string> kQuickPlay = {"gl.comp", "gl.scduck", "gl.reverb", "gl.fm", "gl.minipress", "gl.miniecho"};
 
@@ -389,7 +389,7 @@ void testFormat(const std::string& suiteId, const FormatRun& fr, const std::stri
       continue;
     }
     // Description: name, vendor, buses, parameters (plugin's own, + Mix and Bypass for effects).
-    const size_t nParams = m.info->params.size();
+    const size_t nParams = hostedParamCount(*m.info);  // (not the hidden ones at the end)
     bool desc = c->name == m.name && c->vendor == "Gridline" && c->instrument == m.instrument && c->outputChannels == 2;
     if (m.instrument)
       desc = desc && c->eventInput;
@@ -572,26 +572,46 @@ void testEditors(const std::string& format, const std::vector<std::string>& keys
   }
 }
 
-// What an updated Gridline does at startup with the suites it carries: copies
-// already there always follow it, whatever the install answer.
+// What Gridline does at start-up with the plugins it installed for other programs (K-484: Gridline
+// carries no suite; it downloads the plugins a person ticks). Each check quotes the J-131 rule it
+// replaces where that changed with the user's K-484 decision (the app carries no plugins and installs
+// only ticked ones).
 void testStartupAction() {
   using S = suite::InstallState;
   using A = suite::StartupAction;
-  const auto st = [](S a, S b) {
+  const auto st = [](S a, S b, bool older = false) {
     std::vector<suite::InstallStatus> v(2);
     v[0].state = a;
     v[1].state = b;
+    if (older) v[0].oldBundles = {"/home/me/.vst3/Gridline Suite.vst3"};
     return v;
   };
+  // J-131: "first start asks" -> unchanged
   expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled), "") == A::Ask, "suite startup: first start asks");
+  // J-131: "declined stays declined" -> unchanged
   expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled), "no") == A::None, "suite startup: declined stays declined");
-  expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled), "yes") == A::Copy, "suite startup: automatic install installs");
-  expect(suite::startupAction(st(S::Outdated, S::Outdated), "no") == A::Copy, "suite startup: old copies update even when declined");
-  expect(suite::startupAction(st(S::Outdated, S::Installed), "") == A::Copy, "suite startup: old copies update without asking");
-  expect(suite::startupAction(st(S::Installed, S::NotInstalled), "") == A::Copy, "suite startup: a suite new in this version joins the installed one");
+  // J-131: "automatic install installs" (answer yes, nothing installed: Copy, the whole suite) ->
+  // K-484: None: "yes" only keeps what was ticked up to date; nothing is downloaded that was not ticked.
+  expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled), "yes") == A::None,
+         "suite startup: a yes with nothing installed downloads nothing (was: installs the whole suite)");
+  // J-131: "old copies update even when declined" -> unchanged (Copy is now Update: the same picks, this version)
+  expect(suite::startupAction(st(S::Outdated, S::Outdated), "no") == A::Update, "suite startup: old copies update even when declined");
+  // J-131: "old copies update without asking" -> unchanged
+  expect(suite::startupAction(st(S::Outdated, S::Installed), "") == A::Update, "suite startup: old copies update without asking");
+  // J-131: "a suite new in this version joins the installed one" (Copy) ->
+  // K-484: None: a suite nobody ticked is not installed.
+  expect(suite::startupAction(st(S::Installed, S::NotInstalled), "") == A::None,
+         "suite startup: an untouched suite is not installed (was: joins the installed one)");
+  // J-131: "current copies stay as they are" -> unchanged
   expect(suite::startupAction(st(S::Installed, S::Installed), "yes") == A::None, "suite startup: current copies stay as they are");
+  // J-131: "a package's copies need nothing" -> unchanged
   expect(suite::startupAction(st(S::SystemInstalled, S::SystemInstalled), "") == A::None, "suite startup: a package's copies need nothing");
-  expect(suite::startupAction(st(S::NotShipped, S::NotShipped), "yes") == A::None, "suite startup: a build tree copies nothing");
+  expect(suite::startupAction(st(S::SystemInstalled, S::NotInstalled), "") == A::None, "suite startup: a package's suite: nothing is asked");
+  // J-131: "a build tree copies nothing" (NotShipped) -> K-484: gone: no copy of Gridline carries the suite.
+  // K-484: an older Gridline's one-file copies (a "yes" from its settings) ask again; nothing downloads.
+  expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled, true), "yes") == A::Ask,
+         "suite startup: an older Gridline's one-file copies: asks, downloads nothing");
+  expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled, true), "no") == A::None, "suite startup: ... unless declined");
 }
 
 }  // namespace

@@ -6,7 +6,7 @@
 #   3. a preset saved from a source lands in the user preset folder (lfos/) and lists after the
 #      factory presets; loading it into another source and making a new source from it work; the
 #      targets stay;
-#   4. in each of the four layouts the board, the inspector's preset menu, the New menu and the
+#   4. in Studio and Tracker the board, the inspector's preset menu, the New menu and the
 #      Browser's LFO presets draw (screenshots).
 # Screenshots: <OUT>/<tag>.ppm.
 #   cmake -DAPP=<gridline-app> -DDEMO=<song.gridline.json> -DOUT=<dir> -P lfo_draw_presets_app.cmake
@@ -118,8 +118,8 @@ check("a new source from the preset (${l3_count} points)" l3_count EQUAL 16)
 string(REGEX MATCH "lfos ([0-9]+) targets ([0-9]+)" m "${out}")
 check("three sources, LFO 1 keeps its target (${CMAKE_MATCH_1} ${CMAKE_MATCH_2})" CMAKE_MATCH_1 EQUAL 3 AND CMAKE_MATCH_2 EQUAL 1)
 
-# ---- 4. every layout: the board, the inspector's presets, the New menu (screenshots)
-foreach(lay studio live logic tracker)
+# ---- 4. Studio and Tracker: the board, the inspector's presets, the New menu (screenshots)
+foreach(lay studio tracker)
   run(board_${lay} 50 "2 lfo new\n2 lfo new\n3 lfo link 1 20 1 0.4\n4 lfo open\n10 lfo select 1\n12 lfo preset 2 8\n30 lfo\n48 quit discard\n" --layout ${lay})
   check("${lay}: the board draws" out MATCHES "\\[lfo\\] frame [^\n]* open 1")
   run(presetsmenu_${lay} 50 "2 lfo new\n3 lfo link 1 20 1 0.4\n4 lfo open\n8 lfo popout\n10 lfo select 1\n20 lfo menu presets 1\n30 lfo\n48 quit discard\n" --layout ${lay})

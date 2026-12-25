@@ -149,7 +149,15 @@ void testCatalogue() {
     const PluginInfo* p = findPlugin(t);
     expect(p && p->kind == PluginKind::Generator, (std::string(t) + ": registered").c_str());
     if (!p) continue;
-    expect(p->presets.size() >= 2 && p->presets.size() <= 6, (std::string(t) + ": 2-6 factory presets").c_str());
+    // K-481 bank build (handoff/k481-presets-plan.md, appendix): a plugin's count changes only with its bank batch.
+    constexpr size_t kDcoPresets = 48;  // K-481 batch 5 (target 48)
+    constexpr size_t kWarmPresets = 32, kFmDuoPresets = 24;  // K-481 batch 8 (targets 32 and 24)
+    if (std::string(t) == "gl.dcosynth")
+      expect(p->presets.size() == kDcoPresets, (std::string(t) + ": 48 factory presets (K-481 batch 5)").c_str());
+    else if (std::string(t) == "gl.warmsynth")
+      expect(p->presets.size() == kWarmPresets, (std::string(t) + ": 32 factory presets (K-481 batch 8)").c_str());
+    else
+      expect(p->presets.size() == kFmDuoPresets, (std::string(t) + ": 24 factory presets (K-481 batch 8)").c_str());
     bool presetsSound = true;
     for (const auto& pr : p->presets) {
       PluginState s = fresh(t);
@@ -171,7 +179,7 @@ void testCatalogue() {
     Out silent = render(fresh(t), {}, 4096, 256);
     expect(silent.finite && silent.peak == 0.f && !silent.activeAtEnd, (std::string(t) + ": silent without notes").c_str());
   }
-  expect(findPlugin("gl.dcosynth")->params.size() == DcCount && DcCount == 174, "DCO Synth: tags 0..154 + matrix + panel + engine model");
+  expect(findPlugin("gl.dcosynth")->params.size() == DcCount && DcCount == 175, "DCO Synth: tags 0..154 + matrix + panel + engine model + output level");
 }
 
 void testFmDuo() {
@@ -513,7 +521,50 @@ void corpus(const char* plugin, const char* type) {
 
 }  // namespace
 
+// K-535: a choice is stored as its index (0, 1, 2 ...), not as a 0..1 position.
+// Duty cycle of a pulse: the share of samples above the window's mean.
+double duty(const std::vector<float>& x, int a, int b) {
+  double m = 0;
+  for (int i = a; i < b; ++i) m += x[static_cast<size_t>(i)];
+  m /= std::max(1, b - a);
+  int up = 0;
+  for (int i = a; i < b; ++i) up += x[static_cast<size_t>(i)] > m ? 1 : 0;
+  return static_cast<double>(up) / std::max(1, b - a);
+}
+void testK535Choices() {
+  for (int model : {0, 1}) {
+    PluginState s = defaultPluginState("gl.dcosynth");
+    s = with(s, {{DcModel, static_cast<float>(model)}, {DcDco1Saw, 0}, {DcDco1Pulse, 1}, {DcDco1Pw, 0.6f}, {DcCutoff, 1}, {DcReso, 0},
+                 {DcDco2On, 0}, {DcChorus, 0}, {DcEnv1A, 0.75f}, {DcEnv1S, 1}, {DcEnsOn, 0}, {DcDlyOn, 0}, {DcRevOn, 0}});
+    const Out man = note(with(s, {{DcDco1PwSrc, 1}}), 44100, 40000);
+    const Out env = note(with(s, {{DcDco1PwSrc, 2}}), 44100, 40000);
+    const double mEarly = duty(man.L, 2000, 6000), mLate = duty(man.L, 30000, 38000), eEarly = duty(env.L, 2000, 6000);
+    std::printf("# K-535 PW model %d: manual %.3f / %.3f, env early %.3f\n", model, mEarly, mLate, eEarly);
+    const std::string m = model ? " (reference engine)" : "";
+    expect(std::fabs(mEarly - mLate) < 0.04 && std::fabs(mEarly - 0.199) < 0.06,
+           ("DCO Synth: PW source Manual holds its width (0.2 at amount 0.6) while envelope 1 rises" + m).c_str());
+    expect(std::fabs(mEarly - eEarly) > 0.1, ("DCO Synth: PW source Manual is not Env" + m).c_str());
+  }
+  // The reference delay's feedback filter: High pass and Band pass filter the repeats (they played as Off).
+  PluginState d = defaultPluginState("gl.dcosynth");
+  d = with(d, {{DcModel, 1}, {DcDlyOn, 1}, {DcDlyInput, 1}, {DcDlyTime, 0.2f}, {DcDlyFb, 0.8f}, {DcDlyFbCut, 0.5f}, {DcDlyBlur, 0},
+               {DcRevOn, 0}, {DcEnsOn, 0}, {DcChorus, 0}, {DcCutoff, 1}});
+  auto tail = [&](float type) { return note(with(d, {{DcDlyFbType, type}}), 88200, 4000).L; };
+  const std::vector<float> off = tail(3), lp = tail(0), hp = tail(1), bp = tail(2);
+  auto diff = [](const std::vector<float>& a, const std::vector<float>& b) {
+    double s2 = 0, n2 = 0;
+    for (size_t i = 22050; i < a.size(); ++i) s2 += (a[i] - b[i]) * (a[i] - b[i]), n2 += static_cast<double>(b[i]) * b[i];
+    return std::sqrt(s2 / std::max(1e-12, n2));
+  };
+  std::printf("# K-535 delay filter vs Off: LP %.3f HP %.3f BP %.3f\n", diff(lp, off), diff(hp, off), diff(bp, off));
+  expect(diff(lp, off) > 0.05, "DCO Synth reference delay: Low pass filters the repeats");
+  expect(diff(hp, off) > 0.05, "DCO Synth reference delay: High pass filters the repeats (it played as Off)");
+  expect(diff(bp, off) > 0.05, "DCO Synth reference delay: Band pass filters the repeats (it played as Off)");
+  expect(diff(hp, bp) > 0.05, "DCO Synth reference delay: High pass and Band pass differ");
+}
+
 int main() {
+  testK535Choices();
   testCatalogue();
   testFmDuo();
   testWarm();

@@ -1,6 +1,7 @@
 // Gridline — hosted (VST3 / CLAP / VST2 / AU) plugins in the app.
 #include "../core/I18n.h"
 #include "HostedUi.h"
+#include "../collab/Session.h"
 #include "../core/Crash.h"
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,7 @@
 #include "../host/CrossFormat.h"
 #include "../host/HostedPlugins.h"
 #include "../host/PluginGroups.h"
+#include "../host/PluginHealth.h"
 #include "../host/PluginPrefs.h"
 #include "../host/sandbox/NetBlock.h"
 #include "../host/vst3/Vst3Editor.h"
@@ -19,6 +21,7 @@
 #include "../packs/modulation/modulation_ui.h"
 #include "HostedUiPages.h"
 #include "App.h"
+#include "DevSignal.h"
 #include "PluginSkin.h"
 #include "Theme.h"
 #include "Widgets.h"
@@ -27,13 +30,16 @@
 #include "CollabUi.h"
 #include "AraUi.h"
 #include "../core/SlowCallGate.h"
+#include "../core/StateFreshness.h"
+#include "../../third_party/imgui/imgui_internal.h"
+#include <chrono>
 
 namespace gl {
 
 using theme::pal;
 
 host::HostedInstance* hostedInstanceFor(App& a, const PluginTarget& t) {
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   if (!st || !isHostedType(st->type)) return nullptr;
   if (t.node) {  // K-7: a module in a Junction
     if (t.isChannel()) {
@@ -140,7 +146,7 @@ void takeOver(App& a, const PluginTarget& t, const PluginState& ns, const char* 
 
 // Stores captured plugin state in the song (see takeOver).
 void storeState(App& a, const PluginTarget& t, const std::string& data) {
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   if (!st || st->data == data) return;
   PluginState ns = *st;
   ns.data = data;
@@ -169,6 +175,13 @@ void touchHere(App& a, const PluginTarget& t) {
   c.at = a.now;
   c.dirty = true;
 }
+// K-688: plugins whose values an undo or redo made here has just changed: their state follows it once, without a step
+// of its own (takeOver). Else the project would keep a state from before the undo, when a collaborator's computer
+// had written that, and open with the undone values.
+std::set<uint64_t> gFollowsUndo;
+bool justUndoneHere(App& a) {
+  return a.doc.moveSerial() != 0 && a.doc.moveSerial() == a.doc.history().stateSerial() && a.now - undoui::lastMoveAt() < undoui::kFollowSeconds;
+}
 // May this computer write the plugin's state into the project now?
 bool mayStore(App& a, const PluginTarget& t) {
   if (!collabui::active(a)) return true;
@@ -178,6 +191,13 @@ bool mayStore(App& a, const PluginTarget& t) {
 // 0.7.8: a plugin whose state took longer than a frame to read is not read after each edit any more
 // (it held the interface every time); saving, reloading and closing still read it.
 SlowCallGate gSlowState;
+// K-472 V3: since when each plugin's stored state is behind its last reported change (versions and the live copy's
+// sidecar name them); its slow plugins' timed capture (StateFreshness: once per 60 s, idle only, <= 50 ms).
+StateFreshness gFresh;
+double gLastInput = 0;
+int64_t unixNowHosted() {
+  return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
 
 }  // namespace
 
@@ -201,7 +221,7 @@ std::vector<std::string> devTakeHostedDraws() {
 }
 
 bool hostedLoading(App& a, const PluginTarget& t) {
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   return st && isHostedType(st->type) && findPlugin(st->type) && a.enginePending() && !hostedInstanceFor(a, t);
 }
 
@@ -266,7 +286,7 @@ void applyWindowPolicy(App& a) {
   // (given up after about two seconds, or when the slot holds something else by then).
   auto& q = placedQueue();
   for (auto it = q.begin(); it != q.end();) {
-    const PluginState* st = it->t.state(a.doc.song());
+    const PluginState* st = it->t.state(a.doc);
     if (!R.p.openOnLoad || !st || st->type != it->type || hostedEditorOpen(it->t) || ++it->frames > 120) {
       it = q.erase(it);
     } else if (hostedInstanceFor(a, it->t)) {
@@ -306,15 +326,20 @@ void applyWindowPolicy(App& a) {
 }
 }  // namespace
 
-void setPluginWindowPolicy(const PluginWindowPolicy& p) {
-  policyRun().p = p;
-  policyRun().fresh = true;
-}
 bool pluginWindowPolicyManaged() { return policyRun().managed; }
 
 namespace {
 std::set<uint64_t> gNotResponding;  // targets whose plugin was said to be not responding
 }  // namespace
+
+void pumpPluginTimers(App& a) {
+#if !defined(__APPLE__) && !defined(_WIN32)  // X11 (Linux, the BSDs)
+  if (gRunLoopGlBracket) gRunLoopGlBracket(true);
+  vst3::runLoop()->pump();
+  if (gRunLoopGlBracket) gRunLoopGlBracket(false);
+#endif
+  hostedui::tickEditorTimers(a);
+}
 
 void pumpHostedPlugins(App& a) {
   if (!a.doc.onPluginPlaced)  // K-112: plugins put on a track here (the window policy's "open on load")
@@ -341,6 +366,14 @@ void pumpHostedPlugins(App& a) {
   }
   const std::vector<PluginTarget> targets = targetCache;  // copy: the loop may edit the song
   const bool collab = collabui::active(a);
+  if (collab)
+    if (auto* session = collabui::session(a))
+      for (const ObjectId owner : session->takeUndonePlugins())
+        for (const PluginTarget& t : targets)
+          if (t.owner == owner) {
+            gFollowsUndo.insert(t.key());
+            gCaptureDue.emplace(t.key(), a.now + 0.4);
+          }
   bool idleRead = false;
   for (const PluginTarget& t : targets) {
     host::HostedInstance* hi = hostedInstanceFor(a, t);
@@ -349,9 +382,22 @@ void pumpHostedPlugins(App& a) {
     hi->pumpUi(u);
     if (u.crashed) {
       gNotResponding.erase(t.key());
-      std::fprintf(stderr, "[plugin] %s: crashed (%s)\n", hi->hostedClass().name.c_str(), hi->crashReason().c_str());
+      const host::HostedClass& cls = hi->hostedClass();
+      std::fprintf(stderr, "[plugin] %s: crashed (%s)\n", cls.name.c_str(), hi->crashReason().c_str());
       closeHostedEditor(a, t);
-      a.notify(hi->hostedClass().name + " crashed (" + hi->crashReason() + "). It is silenced; reload it from its plugin window.", true);
+      // K-473 S6: its own process ended (Gridline went on): recorded in its health history and counted
+      // for this session. Nothing is turned off by itself: from the third time the notice offers it.
+      if (hi->sandboxed()) host::health::noteSandboxCrash(cls.type, cls.name, cls.version, std::string());
+      if (hi->sandboxed() && host::health::offerTurnOff(cls.type)) {
+        char msg[400];
+        std::snprintf(msg, sizeof msg, "%s",
+                      i18n::pluralf(host::health::sessionCrashes(cls.type), "%s stopped again (%d time this session). It is silenced: reload it, or turn it off for now, from its plugin window.",
+                                    "%s stopped again (%d times this session). It is silenced: reload it, or turn it off for now, from its plugin window.", cls.name.c_str(),
+                                    host::health::sessionCrashes(cls.type)).c_str());
+        a.notify(msg, true);
+      } else {
+        a.notify(cls.name + " crashed (" + hi->crashReason() + "). It is silenced; reload it from its plugin window.", true);
+      }
       continue;
     }
     // A plugin in its own process that stops answering (its interface thread busy or stuck): said once,
@@ -365,9 +411,10 @@ void pumpHostedPlugins(App& a) {
         a.notify(hi->hostedClass().name + ": " + i18n::tr("responding again."));
       }
       std::fprintf(stderr, "[plugin] %s: %s\n", hi->hostedClass().name.c_str(), stuck ? "not responding" : "responding again");
+      devsig::reach(stuck ? "plugin-not-responding" : "plugin-responding-again");  // dev checks (waitfor)
     }
     if (t.node) {  // K-7: a module's values live in the Junction's data
-      if (const PluginState* st = !u.edits.empty() ? t.state(a.doc.song()) : nullptr) {
+      if (const PluginState* st = !u.edits.empty() ? t.state(a.doc) : nullptr) {
         PluginState ns = *st;
         for (const auto& e : u.edits)
           if (e.index >= 0 && static_cast<size_t>(e.index) < ns.params.size()) ns.params[static_cast<size_t>(e.index)] = static_cast<float>(e.value);
@@ -401,7 +448,7 @@ void pumpHostedPlugins(App& a) {
     }
     if (u.gestureEnd) a.doc.endGesture();
     if (u.readback) {
-      const PluginState* st = t.state(a.doc.song());
+      const PluginState* st = t.state(a.doc);
       if (st && st->params != u.values) {
         PluginState ns = *st;
         ns.params = u.values;
@@ -409,6 +456,7 @@ void pumpHostedPlugins(App& a) {
         takeOver(a, t, ns, "plugin parameters", t.key() ^ 0x706172616d73ull);
       }
     }
+    if (u.captureState && mayStore(a, t)) gFresh.changed(t.key(), unixNowHosted());  // K-472 V3: behind until read
     if (u.captureState && !gCaptureDue.count(t.key()) && mayStore(a, t)) gCaptureDue[t.key()] = a.now + 0.4;
   }
   for (auto it = gCaptureDue.begin(); it != gCaptureDue.end();) {
@@ -418,7 +466,7 @@ void pumpHostedPlugins(App& a) {
     }
     for (const PluginTarget& t : targets)
       if (t.key() == it->first)
-        if (host::HostedInstance* hi = mayStore(a, t) ? hostedInstanceFor(a, t) : nullptr) {
+        if (host::HostedInstance* hi = mayStore(a, t) || (gFollowsUndo.count(t.key()) && justUndoneHere(a)) ? hostedInstanceFor(a, t) : nullptr) {
           std::string data;
           bool got = false;
           double ms = 0;
@@ -426,10 +474,52 @@ void pumpHostedPlugins(App& a) {
             std::fprintf(stderr, "plugin state: %s took %.0f ms to give its state; it is read when saving from now on\n", hi->hostedClass().name.c_str(), ms);
             a.notify(hi->hostedClass().name + ": " + i18n::tr("slow to give its state, so Gridline reads it when saving, not after each edit."), false);
           }
-          if (got) storeState(a, t, data);
+          if (got) {
+            storeState(a, t, data);
+            gFresh.stored(t.key());
+          }
         }
+    gFollowsUndo.erase(it->first);
     it = gCaptureDue.erase(it);
   }
+  // K-472 V3: a slow plugin (read only on Save) behind its last change: a timed read at most once a minute, only
+  // while nothing goes on (no input for 2 s, transport stopped, its interface closed); over 50 ms: save-only again.
+  if (ImGui::GetCurrentContext()) {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || ImGui::IsAnyMouseDown() || io.MouseWheel != 0) gLastInput = a.now;
+    const double keyAgo = ImGui::GetTime() - GImGui->LastKeyboardKeyPressTime;
+    const double idleFor = std::min(a.now - gLastInput, keyAgo >= 0 ? keyAgo : 1e9);
+    for (const PluginTarget& t : targets) {
+      if (!gSlowState.slow(t.key()) || !mayStore(a, t)) continue;
+      if (!gFresh.idleCaptureDue(t.key(), a.now, idleFor, a.engine.playing(), hostedEditorOpen(t))) continue;
+      host::HostedInstance* hi = hostedInstanceFor(a, t);
+      if (!hi) continue;
+      std::string data;
+      const auto t0 = std::chrono::steady_clock::now();
+      const bool got = hi->captureState(data);
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      gFresh.idleCaptured(t.key(), a.now, ms);
+      if (got) {
+        storeState(a, t, data);
+        gFresh.stored(t.key());
+      }
+      std::fprintf(stderr, "plugin state: %s read while idle in %.0f ms%s\n", hi->hostedClass().name.c_str(), ms,
+                   gFresh.saveOnly(t.key()) ? " (too slow: read on save only)" : "");
+      break;  // one a frame
+    }
+  }
+}
+
+std::vector<StaleState> staleHostedStates(App& a) {
+  std::vector<StaleState> v;
+  const std::vector<PluginTarget> targets = hostedTargets(a.doc.song());
+  for (const auto& [key, since] : gFresh.stale())
+    for (const PluginTarget& t : targets)
+      if (t.key() == key) {
+        v.push_back({targetName(a, t), since});
+        break;
+      }
+  return v;
 }
 
 void captureHostedStates(App& a) {
@@ -437,10 +527,31 @@ void captureHostedStates(App& a) {
   for (const PluginTarget& t : hostedTargets(a.doc.song()))
     if (host::HostedInstance* hi = mayStore(a, t) ? hostedInstanceFor(a, t) : nullptr) {  // (a collaborator's state stays theirs)
       std::string data;
-      if (hi->captureState(data)) storeState(a, t, data);
+      if (hi->captureState(data)) {
+        storeState(a, t, data);
+        gFresh.stored(t.key());
+      }
     }
   gCaptureDue.clear();
   araui::captureArchives(a);  // K-91: ARA plug-ins' edits of audio clips
+}
+
+PluginState livePluginState(App& a, const PluginTarget& t) {
+  const PluginState* st = t.state(a.doc);
+  if (!st) return {};
+  if (isHostedType(st->type))
+    if (host::HostedInstance* hi = hostedInstanceFor(a, t); hi && !hi->crashed()) {
+      crash::BusyScope busy("reading a plugin's state", 120);
+      std::string data;
+      if (hi->captureState(data) && !data.empty()) {
+        touchHere(a, t);  // k078-collabplug: a preset saved here is work in the plugin here
+        storeState(a, t, data);
+        gFresh.stored(t.key());
+        gCaptureDue.erase(t.key());
+      }
+    }
+  st = t.state(a.doc);
+  return st ? *st : PluginState{};
 }
 
 void hostedHeaderName(const PluginState& st, std::string& name, std::string& format) {
@@ -469,13 +580,33 @@ void hostedui::collabFlushStates(App& a) {
     if (!mayStore(a, t)) continue;
     if (host::HostedInstance* hi = hostedInstanceFor(a, t); hi && !gSlowState.slow(t.key())) {
       std::string data;
-      if (hi->captureState(data)) storeState(a, t, data);
+      if (hi->captureState(data)) {
+        storeState(a, t, data);
+        gFresh.stored(t.key());
+      }
     }
     gCaptureDue.erase(t.key());
   }
 }
 
 void hostedui::collabTouch(App& a, const PluginTarget& t) { touchHere(a, t); }
+
+void hostedui::flushDueStates(App& a) {
+  if (gCaptureDue.empty()) return;
+  for (const PluginTarget& t : hostedTargets(a.doc.song())) {
+    if (!gCaptureDue.count(t.key())) continue;
+    if (host::HostedInstance* hi = mayStore(a, t) ? hostedInstanceFor(a, t) : nullptr; hi && !gSlowState.slow(t.key())) {
+      std::string data;
+      if (hi->captureState(data)) storeState(a, t, data);
+    }
+    gCaptureDue.erase(t.key());
+  }
+}
+
+void turnOffForNow(App& a, const std::string& type) {
+  changeHostedPlacement(a, type, [&] { host::setPluginDisabled(type, true); });
+  a.notify(i18n::tr("Turned off for now: Plugin Manager turns it back on. Your projects keep its settings."));
+}
 
 void reloadHostedPlugin(App& a, const PluginTarget& t) {
   host::HostedInstance* hi = hostedInstanceFor(a, t);
@@ -496,7 +627,7 @@ void setHostedSandbox(App& a, const std::string& typeRef, bool on) {
   if (host::runsInSandbox(type) == on) return;
   captureHostedStates(a);  // the new instance starts from the current state
   for (const PluginTarget& t : hostedTargets(a.doc.song())) {
-    const PluginState* st = t.state(a.doc.song());
+    const PluginState* st = t.state(a.doc);
     if (st && st->type == type && hostedEditorOpen(t)) {
       const bool wasChain = hostedui::isChainEmbedded(t);
       closeHostedEditor(a, t);
@@ -504,6 +635,25 @@ void setHostedSandbox(App& a, const std::string& typeRef, bool on) {
     }
   }
   host::setRunInSandbox(type, on);
+  if (!on && host::pluginPrefs().autoSandbox.count(type)) {  // K-473: moved there after a crash: back inside, kept there
+    host::setAutoSandbox(type, false);
+    host::health::clearMoved(type);
+  }
+  a.syncEngine();
+}
+
+void changeHostedPlacement(App& a, const std::string& typeRef, const std::function<void()>& change) {
+  const std::string type = typeRef;
+  captureHostedStates(a);  // a new instance (or the placeholder) starts from the current state
+  for (const PluginTarget& t : hostedTargets(a.doc.song())) {
+    const PluginState* st = t.state(a.doc);
+    if (st && st->type == type && hostedEditorOpen(t)) {
+      const bool wasChain = hostedui::isChainEmbedded(t);
+      closeHostedEditor(a, t);
+      if (!wasChain) hostedui::reopenLater(t);
+    }
+  }
+  change();
   a.syncEngine();
 }
 
@@ -515,7 +665,7 @@ void setHostedNetAccess(App& a, const std::vector<std::string>& typesRef, host::
   if (changing.empty()) return;
   captureHostedStates(a);  // the new instances start from the current state
   for (const PluginTarget& t : hostedTargets(a.doc.song())) {
-    const PluginState* st = t.state(a.doc.song());
+    const PluginState* st = t.state(a.doc);
     if (st && changing.count(st->type) && hostedEditorOpen(t)) {
       closeHostedEditor(a, t);
       hostedui::reopenLater(t);  // the new instance shows its interface again
@@ -527,7 +677,7 @@ void setHostedNetAccess(App& a, const std::vector<std::string>& typesRef, host::
 
 int hostedNetworkGuard(App& a, const std::vector<std::string>& types) {
   for (const PluginTarget& t : hostedTargets(a.doc.song())) {
-    const PluginState* st = t.state(a.doc.song());
+    const PluginState* st = t.state(a.doc);
     if (!st || std::find(types.begin(), types.end(), st->type) == types.end()) continue;
     if (host::HostedInstance* hi = hostedInstanceFor(a, t); hi && hi->networkBlocked() && !hi->crashed()) return hi->backend()->networkGuard();
   }
@@ -761,7 +911,7 @@ void outputsSection(App& a, const PluginTarget& t, const host::HostedClass& cls,
 }  // namespace
 
 void hostedParamRow(App& a, const PluginTarget& t, int k, float width) {
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   const PluginInfo* info = st ? findPlugin(st->type) : nullptr;
   if (!info || k < 0 || static_cast<size_t>(k) >= info->params.size()) return;
   paramRow(a, t, hostedInstanceFor(a, t), k, info->params[static_cast<size_t>(k)], width);
@@ -844,7 +994,7 @@ void applyOptions(App& a, const std::string& type, const host::HostOptions& o) {
   if (!cur.sameStructure(o)) {
     captureHostedStates(a);
     for (const PluginTarget& t : hostedTargets(a.doc.song())) {
-      const PluginState* st = t.state(a.doc.song());
+      const PluginState* st = t.state(a.doc);
       if (st && st->type == type && hostedEditorOpen(t)) {
         const bool wasChain = hostedui::isChainEmbedded(t);
         closeHostedEditor(a, t);
@@ -985,11 +1135,11 @@ void processingPage(App& a, host::HostedInstance* hi, float width) {
   if (o.fixedBuffers) {
     ImGui::SameLine(0, 8);
     char sz[32];
-    std::snprintf(sz, sizeof sz, i18n::tr("%d samples"), o.fixedSize);
+    std::snprintf(sz, sizeof sz, "%s", i18n::plural(o.fixedSize, "%d sample", "%d samples").c_str());
     if (ui::BeginCombo("##fixed", sz, 130)) {
       for (int n : {64, 128, 256, 512, 1024}) {
         char nm[32];
-        std::snprintf(nm, sizeof nm, i18n::tr("%d samples"), n);
+        std::snprintf(nm, sizeof nm, "%s", i18n::plural(n, "%d sample", "%d samples").c_str());
         if (ImGui::Selectable(nm, n == o.fixedSize)) o.fixedSize = n;
       }
       ImGui::EndCombo();
@@ -998,6 +1148,9 @@ void processingPage(App& a, host::HostedInstance* hi, float width) {
   row(i18n::N_("Process maximum size buffers"), o.maxBuffers, i18n::N_("One process call per audio block with every note placed inside it at its exact sample. Off: the block is cut at each note (smaller, "
       "varying buffers)."));
   row(i18n::N_("Notify about rendering mode"), o.notifyRender, i18n::N_("Tells the plugin when a song is exported (offline), so it can use its highest quality mode."));
+  // K-477 H5 (R13): the song's chord lane in the plugin's process context (VST3), for a plugin that misreads it
+  row(i18n::N_("Send song chords"), o.sendChords, i18n::N_("Tells the plugin the chord on the song's chord lane while the song plays (VST3 plugins that read it). Turn it off for a plugin that "
+      "misreads it."));
   // GitHub #92: recorders, analysers and meters need every block, silence included.
   row(i18n::N_("Keep processing in silence"), o.keepRunning, i18n::N_("The plugin is called for every block, even while nothing comes in and the transport is stopped (recorders, analysers). Off: it rests "
       "after a few seconds of silence to save processor time."));
@@ -1025,7 +1178,7 @@ void processingPage(App& a, host::HostedInstance* hi, float width) {
       std::snprintf(rng, sizeof rng, i18n::tr("Bend range %d st"), o.mpeBendRange);
       if (ui::BeginCombo("##mperange", rng, 130)) {
         for (int n : {2, 12, 24, 48, 96}) {
-          std::snprintf(rng, sizeof rng, i18n::tr("%d semitones"), n);
+          std::snprintf(rng, sizeof rng, "%s", i18n::plural(n, "%d semitone", "%d semitones").c_str());
           if (ImGui::Selectable(rng, n == o.mpeBendRange)) o.mpeBendRange = n;
         }
         ImGui::EndCombo();
@@ -1035,6 +1188,10 @@ void processingPage(App& a, host::HostedInstance* hi, float width) {
   if (cls.format == "clap")
     row(i18n::N_("Links modulate parameters"), o.modulation, i18n::N_("Controller links and automation move modulatable parameters as modulation: the plugin keeps the song's value and shows the movement "
         "on top."));
+  if (cls.format == "clap")
+    row(i18n::N_("Board sources modulate parameters"), o.boardModulation,
+        i18n::N_("The Modulation board's LFOs, chaos, random and envelopes move modulatable parameters as modulation: the plugin keeps its "
+                 "own value and shows the movement on top. Off: they move the value itself."));
   bool sandbox = hi->sandboxed();
   const bool netLocked = sandbox && host::blocksNetwork(cls.type);  // K-437: blocking needs the sandbox
   ImGui::BeginDisabled(netLocked);
@@ -1055,8 +1212,9 @@ void processingPage(App& a, host::HostedInstance* hi, float width) {
   const double sr = hi->backend()->sampleRate() > 0 ? hi->backend()->sampleRate() : 48000.0;
   const int tail = hi->backend()->tailSamples();
   const std::string tailText = tail >= (1 << 28) ? std::string("infinite") : std::to_string(tail) + " samples";
-  ImGui::TextColored(theme::vec(theme::pal().textDim), i18n::tr("Latency: plugin %d + buffer %d = %d samples (%.1f ms), compensated."),
-                     hi->backend()->latency(), hi->totalLatency() - hi->backend()->latency(), hi->totalLatency(), 1000.0 * hi->totalLatency() / sr);
+  ImGui::TextColored(theme::vec(theme::pal().textDim), "%s",
+                     i18n::pluralf(hi->totalLatency(), "Latency: plugin %d + buffer %d = %d sample (%.1f ms), compensated.", "Latency: plugin %d + buffer %d = %d samples (%.1f ms), compensated.",
+                                   hi->backend()->latency(), hi->totalLatency() - hi->backend()->latency(), hi->totalLatency(), 1000.0 * hi->totalLatency() / sr).c_str());
   ImGui::TextColored(theme::vec(theme::pal().textDim), i18n::tr("Tail: %s."), tailText.c_str());
   pui::endSection();
   if (o != before) applyOptions(a, cls.type, o);
@@ -1112,7 +1270,7 @@ void settingsPage(App& a, const PluginTarget& t, host::HostedInstance* hi, Wrapp
     if (ch->midiOutPort >= 0) {
       int listeners = 0;
       for (const auto& c : s.channels) listeners += c.id != ch->id && c.midiInPort == ch->midiOutPort;
-      ImGui::TextColored(theme::vec(P.textFaint), i18n::tr("%d channel%s listening on port %d"), listeners, listeners == 1 ? "" : "s", ch->midiOutPort);
+      ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::pluralf(listeners, "%d channel listening on port %d", "%d channels listening on port %d", listeners, ch->midiOutPort).c_str());
     }
   } else {
     ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("MIDI ports apply to plugins on channels."));
@@ -1202,7 +1360,7 @@ void otherFormatsSection(App& a, const PluginTarget& t, const PluginState& st, f
     if (ImGui::IsItemHovered()) {
       std::string tip;
       for (const auto& r : c.reasons) tip += (tip.empty() ? "" : "\n") + r;
-      if (c.paramsTotal > 0) tip += "\n" + std::to_string(c.paramsMatched) + " / " + std::to_string(c.paramsTotal) + " parameters";
+      if (c.paramsTotal > 0) tip += "\n" + i18n::pluralf(c.paramsTotal, "%d / %d parameter", "%d / %d parameters", c.paramsMatched, c.paramsTotal);
       ImGui::SetTooltip("%s", tip.c_str());
     }
     ImGui::SameLine();
@@ -1226,7 +1384,7 @@ void otherFormatsSection(App& a, const PluginTarget& t, const PluginState& st, f
 
 void drawHostedEditor(App& a, const PluginTarget& t, float width) {
   const auto& P = pal();
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   const PluginInfo* info = st ? findPlugin(st->type) : nullptr;
   host::HostedInstance* hi = hostedInstanceFor(a, t);
   if (info && !hi && hostedLoading(a, t)) {  // 0.7.8: on its way, not failed (user report: "couldn't load" flashed first)
@@ -1386,7 +1544,21 @@ void drawHostedEditor(App& a, const PluginTarget& t, float width) {
     pui::beginSection("HOSTED PLUGIN", width);
     ImGui::TextColored(theme::vec(P.danger), i18n::tr("%s crashed and is silenced."), cls.name.c_str());
     ImGui::TextColored(theme::vec(P.textDim), "%s", hi->crashReason().c_str());
+    // K-473 S6: from the third crash in its own process this session, it can be turned off for now (only
+    // when asked: nothing is ever turned off by itself). Its place and settings stay in every project.
+    const bool offerOff = hi->sandboxed() && host::health::offerTurnOff(cls.type);
+    if (offerOff) {
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.0f, width - 2 * theme::kS3));
+      ImGui::TextColored(theme::vec(P.textDim), "%s",
+                         i18n::plural(host::health::sessionCrashes(cls.type), "It stopped %d time this session. Turned off, it keeps its place and settings in your projects; Plugin Manager turns it back on.",
+                                      "It stopped %d times this session. Turned off, it keeps its place and settings in your projects; Plugin Manager turns it back on.").c_str());
+      ImGui::PopTextWrapPos();
+    }
     if (ui::TextButton("Reload plugin", false, 0, "Starts the plugin again with the state saved in the project")) reloadHostedPlugin(a, t);
+    if (offerOff) {
+      ImGui::SameLine(0, theme::kS2);
+      if (ui::TextButton("Turn it off for now", false, 0, "Gridline stops loading it; Plugin Manager turns it back on")) turnOffForNow(a, std::string(cls.type));
+    }
     pui::endSection();
     return;
   }
@@ -1413,7 +1585,7 @@ void drawHostedEditor(App& a, const PluginTarget& t, float width) {
 
 void hostedui::drawPage(App& a, const PluginTarget& t, int page, float width) {
   const auto& P = pal();
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   const PluginInfo* info = st ? findPlugin(st->type) : nullptr;
   host::HostedInstance* hi = hostedInstanceFor(a, t);  // (a switch may have replaced it)
   if (!info || !hi || hi->crashed()) return;
@@ -1498,7 +1670,7 @@ void setGenericEditor(App& a, std::string type, bool on) {
   // Gridline's parameter list opens, or the other way round.
   std::vector<PluginTarget> shown;
   for (const PluginTarget& t : hostedTargets(a.doc.song())) {
-    const PluginState* st = t.state(a.doc.song());
+    const PluginState* st = t.state(a.doc);
     if (!st || st->type != type) continue;
     const bool panel = !t.node && (t.isChannel() ? a.settingsChannel == t.owner : a.fxEditor == std::make_pair(t.owner, t.slot));
     if ((hostedEditorOpen(t) && !hostedui::isChainEmbedded(t)) || panel) shown.push_back(t);

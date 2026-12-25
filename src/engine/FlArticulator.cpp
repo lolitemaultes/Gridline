@@ -8,6 +8,7 @@
 #include <limits>
 #include <sstream>
 #include "../core/FlCurves.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::flart {
 
@@ -440,7 +441,7 @@ void LfoShape::set(int tension, int skew, int pw, bool bipolar) {
   const double W = pw / 128.0, S = skew / 256.0;
   T = W <= 0 ? kTwo32 - 1.0 : (1.0 - W) * kTwo32 - 1.0;
   P = kTwo32 * ((1.0 - W) * 0.5 - (1.0 - std::fabs(W)) * S);
-  P = std::clamp(P, 1.0, std::max(1.0, T - 1.0));
+  P = gl::clampSafe(P, 1.0, std::max(1.0, T - 1.0));
   Q = W >= 0 ? P : std::max(1.0, P + W * kTwo32);
   bipolarTension = bipolar;
   if (tension == 0) {

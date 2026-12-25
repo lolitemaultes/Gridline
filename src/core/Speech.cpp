@@ -1,6 +1,9 @@
 // Gridline — K-107: a small formant speech synthesizer. See Speech.h. Formant frequencies are
 // textbook averages of English vowels and consonants; the rules and the synthesis are Gridline's.
 #include "Speech.h"
+#include "SpeechFront.h"
+#include "SpeechSynth.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -134,7 +137,7 @@ void word(const std::string& w, std::vector<std::string>& out) {
 struct Reso {
   double a = 0, b = 0, c = 0, y1 = 0, y2 = 0;
   void set(double f, double bw, double sr) {
-    f = std::clamp(f, 50.0, sr * 0.45);
+    f = gl::clampSafe(f, 50.0, sr * 0.45);
     const double r = std::exp(-kPi * bw / sr);
     c = -r * r;
     b = 2 * r * std::cos(2 * kPi * f / sr);
@@ -170,6 +173,62 @@ const Voice* findVoice(const std::string& name) {
   return nullptr;
 }
 
+std::string voiceLine(const Voice& v) {
+  std::string s = v.name;
+  char b[48];
+  auto num = [&](float x) { std::snprintf(b, sizeof b, ";%g", static_cast<double>(x)), s += b; };
+  for (float x : {v.pitch, v.intonation, v.speed, v.formant, v.breath, v.vibrato, v.robot, v.ring}) num(x);
+  s += std::string(";") + styleId(v.style) + (v.engine == 2 ? ";2" : ";1");
+  for (float x : {v.age, v.rough, v.ringRatio}) num(x);
+  return s;
+}
+
+bool voiceFromLine(const std::string& line, Voice& out, bool* hasEngine) {
+  if (hasEngine) *hasEngine = false;
+  std::vector<std::string> part(1);
+  for (char c : line)
+    if (c == ';') part.emplace_back();
+    else part.back() += c;
+  if (part.size() < 2) return false;
+  Voice v;
+  if (const Voice* known = findVoice(part[0])) v = *known;
+  v.name = part[0], v.engine = 1;
+  auto num = [&](size_t k, float& x) {
+    if (k >= part.size()) return;
+    char* end = nullptr;
+    const double d = std::strtod(part[k].c_str(), &end);
+    if (end != part[k].c_str() && std::isfinite(d)) x = static_cast<float>(d);
+  };
+  float* f[] = {&v.pitch, &v.intonation, &v.speed, &v.formant, &v.breath, &v.vibrato, &v.robot, &v.ring};
+  for (size_t k = 0; k < 8; ++k) num(k + 1, *f[k]);
+  if (part.size() > 9) v.style = styleFromId(part[9]);
+  if (part.size() > 10) {
+    if (hasEngine) *hasEngine = true;
+    v.engine = part[10] == "2" ? 2 : 1;
+  }
+  num(11, v.age), num(12, v.rough), num(13, v.ringRatio);
+  out = sanitized(v);
+  return true;
+}
+
+std::string nameFromText(const std::string& text) {
+  constexpr size_t kMost = 32;
+  std::string t, n, word;  // K-313: the words alone (no pitch marks; joined words apart)
+  for (const Word& w : parse(text).words) t += w.text + " ";
+  for (char c : t) {
+    if (std::isalnum(static_cast<unsigned char>(c))) {
+      word += c;
+      continue;
+    }
+    if (word.empty()) continue;
+    if (n.empty()) n = word.substr(0, kMost);  // only a first word longer than a name is cut
+    else if (n.size() + 1 + word.size() <= kMost) n += " " + word;
+    else break;
+    word.clear();
+  }
+  return n.empty() ? std::string("Speech") : n;
+}
+
 const char* styleId(Style s) {
   switch (s) {
     case Style::Sing: return "sing";
@@ -184,14 +243,6 @@ Style styleFromId(const std::string& id) {
   return Style::Natural;
 }
 
-namespace {
-// The phonemes of a text, each with its word (-1: a pause or a word gap), and the parse.
-struct Seq {
-  std::vector<std::string> ph;
-  std::vector<int> word;
-  Parsed parsed;
-};
-
 bool markValue(const std::string& inside, double& out) {
   size_t a = 0, b = inside.size();
   while (a < b && std::isspace(static_cast<unsigned char>(inside[a]))) ++a;
@@ -204,6 +255,14 @@ bool markValue(const std::string& inside, double& out) {
   out = v;
   return true;
 }
+
+namespace {
+// The phonemes of a text, each with its word (-1: a pause or a word gap), and the parse.
+struct Seq {
+  std::vector<std::string> ph;
+  std::vector<int> word;
+  Parsed parsed;
+};
 
 Seq sequence(const std::string& text) {
   Seq q;
@@ -303,6 +362,18 @@ void putTag(std::vector<uint8_t>& b, const char* t) {
 }  // namespace
 
 Parsed parse(const std::string& text) { return sequence(text).parsed; }
+Parsed parse(const std::string& text, int engine) {
+  if (engine != 2) return parse(text);
+  const front::Utterance u = front::analyse(text);
+  Parsed p;
+  p.marks = u.marks;
+  for (const front::Said& s : u.words) {
+    Word w;
+    w.text = s.text, w.semis = s.semis, w.marked = s.marked, w.begin = s.begin, w.end = s.end;
+    p.words.push_back(w);
+  }
+  return p;
+}
 
 std::vector<std::string> phonemes(const std::string& text) { return sequence(text).ph; }
 
@@ -313,7 +384,7 @@ std::vector<float> render(const std::string& text, const Voice& v, int sampleRat
 Voice sanitized(const Voice& in) {
   Voice v = in;
   const Voice d;
-  auto fix = [](float& x, float def, float lo, float hi) { x = std::isfinite(x) ? std::clamp(x, lo, hi) : def; };
+  auto fix = [](float& x, float def, float lo, float hi) { x = std::isfinite(x) ? gl::clampSafe(x, lo, hi) : def; };
   fix(v.pitch, d.pitch, 20.0f, 2000.0f);
   fix(v.intonation, d.intonation, 0.0f, 1.0f);
   fix(v.speed, d.speed, 0.25f, 4.0f);
@@ -322,11 +393,16 @@ Voice sanitized(const Voice& in) {
   fix(v.vibrato, d.vibrato, 0.0f, 2.0f);
   fix(v.robot, d.robot, 0.0f, 1.0f);
   fix(v.ring, d.ring, 0.0f, 2000.0f);
+  fix(v.ringRatio, d.ringRatio, 0.0f, 16.0f);
+  fix(v.age, d.age, 0.0f, 1.0f);
+  fix(v.rough, d.rough, 0.0f, 1.0f);
   if (v.style != Style::Sing && v.style != Style::Random) v.style = Style::Natural;
+  if (v.engine != 2) v.engine = 1;
   return v;
 }
 
 Rendered renderWords(const std::string& text, const Voice& voiceIn, int sampleRate, double maxSeconds) {
+  if (voiceIn.engine == 2) return synth::render(front::analyse(text), voiceIn, sampleRate, maxSeconds);
   const Seq q = sequence(text);
   const std::vector<std::string>& ph = q.ph;
   Rendered res;
@@ -491,7 +567,7 @@ std::vector<uint8_t> wavWithWords(const Rendered& r, const std::vector<Word>& wo
     put32(b, static_cast<uint32_t>(4 + 24 * n));
     put32(b, static_cast<uint32_t>(n));
     for (size_t k = 0; k < n; ++k) {
-      const uint32_t at = static_cast<uint32_t>(std::clamp<int64_t>(r.wordStarts[k], 0, frames));
+      const uint32_t at = static_cast<uint32_t>(gl::clampSafe<int64_t>(r.wordStarts[k], 0, frames));
       put32(b, static_cast<uint32_t>(k + 1));
       put32(b, at);
       putTag(b, "data");

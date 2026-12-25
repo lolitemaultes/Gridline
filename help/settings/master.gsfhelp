@@ -1,0 +1,10 @@
+--- topic
+id: settings/master/targetLufs
+kind: setting
+title: Loudness target
+summary: The loudness the master mix aims for, -30 to -5 LUFS.
+keywords: [loudness, lufs, master]
+tags: [settings]
+status: draft
+---
+Match target sets the drive to reach it.

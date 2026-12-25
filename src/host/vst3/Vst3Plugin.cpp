@@ -17,7 +17,8 @@ struct Plugin::Handler final : HostObject<sv::IComponentHandler, sv::IComponentH
     return sb::kResultOk;
   }
   sb::tresult PLUGIN_API performEdit(sv::ParamID id, sv::ParamValue v) override {
-    plugin->pushHostEvent({HostEvent::PerformEdit, id, v, 0});
+    if (!std::isfinite(v)) return sb::kInvalidArgument;  // K-506: no value at all (NaN, inf): never into the song
+    plugin->pushHostEvent({HostEvent::PerformEdit, id, std::clamp(v, 0.0, 1.0), 0});
     return sb::kResultOk;
   }
   sb::tresult PLUGIN_API endEdit(sv::ParamID id) override {
@@ -193,8 +194,11 @@ int Plugin::paramIndex(uint32_t id) const {
   return it != paramLookup_.end() && it->first == id ? it->second : -1;
 }
 
-Plugin::~Plugin() {
+Plugin::~Plugin() { close(); }
+
+void Plugin::close() {
   if (editorHost_) editorHost_->pluginGoingAway();
+  editorHost_ = nullptr;
   deactivate();
   if (compCP_ && ctrlCP_) {
     compCP_->disconnect(ctrlCP_.get());

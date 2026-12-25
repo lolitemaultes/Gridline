@@ -36,6 +36,8 @@ void renameField(const std::string& current, const std::function<void(const std:
 
 // Modal one-line text prompt (F2 rename, template names, counts).
 void openPrompt(const std::string& title, const std::string& initial, std::function<void(const std::string&)> ok);
+// K-499 (GitHub #93): the piano roll's "Stretch selection...": a typed factor (tools::scaleTime).
+void pianoStretchPrompt(App& a);
 void drawPrompt();
 
 // File dialog shortcut (defaults to the project folder or $HOME).
@@ -52,7 +54,6 @@ void pianoSelectItems(App& a);
 void progressionItems(App& a, bool riff);
 
 // Edit commands routed to the focused editor (App::editFocus).
-const char* editTargetName(const App& a);
 void editCut(App& a);
 void editCopy(App& a);
 void editPaste(App& a);

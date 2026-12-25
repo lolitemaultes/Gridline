@@ -17,6 +17,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include "NativeView.h"
 #include "../../core/UiScale.h"
@@ -59,6 +60,11 @@ struct Keys {
   std::map<HWND, KeyCopies> copies;             // the keys the hook copied, per container
   std::map<HWND, HWND> savedFocus;
   HHOOK hook = nullptr;
+  // K-515: containers whose interface was pressed (a mouse button down on it or in it) since Gridline
+  // last asked (takeDockedPress). Until a press, an interface inside a Gridline window never keeps the
+  // keyboard it took on its own (PluginWindow.cpp); without this, it never kept it at all on Windows.
+  std::set<HWND> pressed;
+  HHOOK msgHook = nullptr;
   // The key message the hook copied last (cleared at the next one): the same message passed on to
   // the container by the view is not queued twice.
   HWND copiedFor = nullptr;
@@ -164,9 +170,27 @@ LRESULT CALLBACK containerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(h, msg, wp, lp);
 }
 
+// K-515: a mouse button pressed on a view inside a watched container marks the container pressed.
+// A message hook (not a mouse hook): it sees every button message the thread takes from its queue,
+// from the mouse or posted (tests post them to a hidden window: nothing on the screen, no real pointer).
+bool buttonDown(UINT m) {
+  return m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN || m == WM_XBUTTONDOWN || m == WM_LBUTTONDBLCLK ||
+         m == WM_RBUTTONDBLCLK || m == WM_MBUTTONDBLCLK || m == WM_XBUTTONDBLCLK || m == WM_NCLBUTTONDOWN || m == WM_NCRBUTTONDOWN;
+}
+LRESULT CALLBACK pressHook(int code, WPARAM how, LPARAM lp) {
+  const MSG* m = reinterpret_cast<const MSG*>(lp);
+  if (code == HC_ACTION && how == PM_REMOVE && m && m->hwnd && buttonDown(m->message)) {
+    Keys& k = keys();
+    std::lock_guard<std::mutex> g(k.mu);
+    if (HWND c = containerOf(m->hwnd)) k.pressed.insert(c);
+  }
+  return CallNextHookEx(nullptr, code, how, lp);
+}
+
 void ensureHook() {
   Keys& k = keys();
   if (!k.hook) k.hook = SetWindowsHookExW(WH_KEYBOARD, keyHook, nullptr, GetCurrentThreadId());
+  if (!k.msgHook) k.msgHook = SetWindowsHookExW(WH_GETMESSAGE, pressHook, nullptr, GetCurrentThreadId());
 }
 
 }  // namespace
@@ -251,7 +275,12 @@ void destroyDockedContainer(const Window&, void* container) {
 }
 
 bool dockedHolesCut() { return true; }
-bool takeDockedPress(void*) { return false; }
+bool takeDockedPress(void* container) {
+  if (!container) return false;
+  Keys& k = keys();
+  std::lock_guard<std::mutex> g(k.mu);
+  return k.pressed.erase(hwndOf(container)) > 0;
+}
 void releaseKeyFocus(void* container) {
   if (!container || keyFocus(container) == KeyFocus::Host) return;
   if (HWND top = GetAncestor(hwndOf(container), GA_ROOT)) SetFocus(top);
@@ -275,6 +304,22 @@ long windowNumber(const Window&) { return -1; }
 std::string xResources(const Window&) { return {}; }  // X11 only
 bool xServerAnswers() { return false; }
 void installX11SafetyHandlers() {}
+
+bool keepThreadDpiAwareness() {
+  // (DPI_AWARENESS_CONTEXT is a handle; looked up by name: user32 of Windows 10 1607 and later)
+  using Get = HANDLE(WINAPI*)();
+  using Set = HANDLE(WINAPI*)(HANDLE);
+  using Same = BOOL(WINAPI*)(HANDLE, HANDLE);
+  static const HMODULE user = GetModuleHandleW(L"user32.dll");
+  static const Get get = user ? reinterpret_cast<Get>(reinterpret_cast<void*>(GetProcAddress(user, "GetThreadDpiAwarenessContext"))) : nullptr;
+  static const Set set = user ? reinterpret_cast<Set>(reinterpret_cast<void*>(GetProcAddress(user, "SetThreadDpiAwarenessContext"))) : nullptr;
+  static const Same same = user ? reinterpret_cast<Same>(reinterpret_cast<void*>(GetProcAddress(user, "AreDpiAwarenessContextsEqual"))) : nullptr;
+  if (!get || !set || !same) return false;
+  static const HANDLE first = get();
+  if (!first || same(get(), first)) return false;
+  set(first);
+  return true;
+}
 void* sideWindowOpen(const std::string&, int, int, bool) { return nullptr; }
 void sideWindowResize(void*, int, int, bool) {}
 bool sideWindowPump(void*, int&, int&) { return false; }
@@ -305,6 +350,7 @@ void unwatchKeys(void* container) {
   k.queues.erase(hwndOf(container));
   k.copies.erase(hwndOf(container));
   k.savedFocus.erase(hwndOf(container));
+  k.pressed.erase(hwndOf(container));
   if (k.copiedFor == hwndOf(container)) k.copiedFor = nullptr;
 }
 bool containerKey(void*, void*, bool) { return false; }
@@ -324,6 +370,7 @@ KeyFocus keyFocus(void* container) {
     if (p == hwndOf(container)) return f == p ? KeyFocus::Host : isTextField(f) ? KeyFocus::PluginText : KeyFocus::Plugin;
   return KeyFocus::Host;
 }
+bool keyboardElsewhere() { return false; }
 void saveKeyFocus(void* container) {
   HWND f = GetFocus();
   if (!container || !f || keyFocus(container) == KeyFocus::Host) return;

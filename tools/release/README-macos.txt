@@ -20,10 +20,10 @@ Plugins (optional)
   then remove the quarantine flag from them the same way (xattr -dr com.apple.quarantine <bundle>).
 
 Gridline Suite
-  Gridline's instruments and effects as plugins for other music programs (VST3, CLAP, Audio
-  Unit) travel inside Gridline.app. The first time Gridline starts it offers to copy them into
-  ~/Library/Audio/Plug-Ins; Settings > Files > Gridline Suite (or: gridline suite install)
-  does it later.
+  Gridline's instruments and effects as plugins for other music programs (VST3, CLAP, Audio Unit).
+  Gridline downloads only the ones you tick, one file each: the first time it starts it
+  asks, and Settings > Files > Plugins for other programs (or: gridline suite install
+  --plugins ...) does it at any time. The release also has the Gridline Suite installers.
 
 Command line
   "gridline" is the command line tool (render projects, convert FL Studio projects, MCP server):

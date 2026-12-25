@@ -4,6 +4,7 @@
 #include <cmath>
 #include "../core/Fades.h"
 #include "PlaylistTools.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::clipgest {
 
@@ -26,7 +27,7 @@ Clip trimEnd(const Song& s, const TempoMap& tm, const Clip& c, Tick d, bool stre
 Clip slip(const Song& s, const TempoMap& tm, const Clip& c, Tick d, bool zeroCross) { return pltools::slipClip(s, tm, c, d, zeroCross); }
 
 double fadeLength(int kind, double atSec, double durSec, double otherSec) {
-  const double at = std::clamp(atSec, 0.0, std::max(0.0, durSec));
+  const double at = gl::clampSafe(atSec, 0.0, std::max(0.0, durSec));
   return std::max(0.0, kind == 1 ? std::min(at, durSec - otherSec) : std::min(durSec - at, durSec - otherSec));
 }
 

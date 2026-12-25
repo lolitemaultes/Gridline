@@ -286,8 +286,8 @@ int main(int argc, char** argv) {
     size_t params;
     float width;
   };
-  const Pin pins[] = {{"gl.patchplayer", 30, 1100}, {"gl.keyctl", 4, 780},     {"gl.cvctl", 24, 860},       {"gl.cvin", 45, 940},   {"gl.envctl", 204, 920},
-                      {"gl.scribe", 5, 1100},       {"gl.turntable", 21, 880}, {"gl.turntablefx", 18, 880}, {"gl.scduck", 7, 760}};
+  const Pin pins[] = {{"gl.patchplayer", 40, 1100}, {"gl.keyctl", 4, 780},     {"gl.cvctl", 24, 860},       {"gl.cvin", 45, 940},   {"gl.envctl", 204, 920},
+                      {"gl.scribe", 8, 1100},       {"gl.turntable", 21, 880}, {"gl.turntablefx", 18, 880}, {"gl.scduck", 7, 760}};
   for (const Pin& p : pins) {
     const PluginInfo* info = findPlugin(p.type);
     const std::string n = p.type;
@@ -320,8 +320,11 @@ int main(int argc, char** argv) {
     normalizePluginState(st);
     bool ok = st.params.size() == info->params.size();
     for (size_t i = info->params.size() / 2; ok && i < info->params.size(); ++i) {
-      // the appended engine choice (Envelope Mod) opens an old state on its old engine
-      const float want = static_cast<int>(i) == info->legacyModelParam ? 0.0f : static_cast<float>(info->params[i].def);
+      // the appended engine choice (Envelope Mod) opens an old state on its old engine; a parameter with a legacy
+      // default (K-2) takes that one (K-499 b4: Patch Player's effect routes open To mixer)
+      float want = static_cast<int>(i) == info->legacyModelParam ? 0.0f : static_cast<float>(info->params[i].def);
+      for (const auto& [li, lv] : info->legacyDefaults)
+        if (static_cast<size_t>(li) == i) want = lv;
       ok = std::fabs(st.params[i] - want) < 1e-6f;
     }
     expect(ok, (std::string(k.type) + ": a short state normalises with the defaults (an old state keeps its old engine)").c_str());

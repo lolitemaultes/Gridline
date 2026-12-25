@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <sstream>
 #include "Document.h"
+#include "I18n.h"
 #include "PluginInfo.h"
 #include "TrackerData.h"
 #include "TrackerStream.h"
@@ -454,7 +455,7 @@ void setStrictXmChannels(Document& doc, int channels) {
 bool canAddChannel(const Song& song, std::string* reason) {
   if (!song.strictXm) return true;
   if (static_cast<int>(song.channels.size()) >= kMaxInstruments) {
-    if (reason) *reason = "Strict .xm mode: maximum 128 instruments reached";
+    if (reason) *reason = i18n::tr("Strict .xm mode: maximum 128 instruments reached");
     return false;
   }
   if (!hasImportedLanes(song)) {
@@ -463,10 +464,12 @@ bool canAddChannel(const Song& song, std::string* reason) {
       if (reason) {
         char buf[160];
         if (lim >= kMaxChannels)
-          std::snprintf(buf, sizeof buf, "Strict .xm mode: maximum %d channels reached", kMaxChannels);
+          std::snprintf(buf, sizeof buf, "%s", i18n::plural(kMaxChannels, "Strict .xm mode: maximum %d channel reached", "Strict .xm mode: maximum %d channels reached").c_str());
         else
-          std::snprintf(buf, sizeof buf, "Strict .xm mode: channel limit reached (%d / %d ch); raise limit up to 32 or turn off Strict .xm",
-                        static_cast<int>(song.channels.size()), lim);
+          std::snprintf(buf, sizeof buf, "%s",  // (a channel count against the limit: the limit's form)
+                        i18n::pluralf(lim, "Strict .xm mode: channel limit reached (%d / %d ch); raise limit up to 32 or turn off Strict .xm",
+                                      "Strict .xm mode: channel limit reached (%d / %d ch); raise limit up to 32 or turn off Strict .xm",
+                                      static_cast<int>(song.channels.size()), lim).c_str());
         *reason = buf;
       }
       return false;
@@ -480,31 +483,31 @@ bool canUseInstrument(const Song& song, const std::string& pluginType, std::stri
   if (isXmInstrumentType(pluginType)) return true;
   if (reason) {
     if (isHostedType(pluginType))
-      *reason = "Strict .xm mode: third-party VST/CLAP/AU plugins are not supported in .xm modules";
+      *reason = i18n::tr("Strict .xm mode: third-party VST/CLAP/AU plugins are not supported in .xm modules");
     else if (isConvertibleSamplerType(pluginType))
-      *reason = "Strict .xm mode: use Tracker Sampler for native .xm samples (or turn off Strict .xm)";
+      *reason = i18n::tr("Strict .xm mode: use Tracker Sampler for native .xm samples (or turn off Strict .xm)");
     else
-      *reason = "Strict .xm mode: only Tracker Sampler instruments are allowed in .xm";
+      *reason = i18n::tr("Strict .xm mode: only Tracker Sampler instruments are allowed in .xm");
   }
   return false;
 }
 
 bool canAddMixerEffect(const Song& song, std::string* reason) {
   if (!song.strictXm) return true;
-  if (reason) *reason = "Strict .xm mode: mixer effects are not supported in .xm modules";
+  if (reason) *reason = i18n::tr("Strict .xm mode: mixer effects are not supported in .xm modules");
   return false;
 }
 
 bool canCreateAutomation(const Song& song, std::string* reason) {
   if (!song.strictXm) return true;
-  if (reason) *reason = "Strict .xm mode: DAW automation clips are not supported in .xm modules; use pattern effects instead";
+  if (reason) *reason = i18n::tr("Strict .xm mode: DAW automation clips are not supported in .xm modules; use pattern effects instead");
   return false;
 }
 
 bool canAddOrderEntry(const Song& song, int currentOrderCount, std::string* reason) {
   if (!song.strictXm) return true;
   if (currentOrderCount >= kMaxOrders) {
-    if (reason) *reason = "Strict .xm mode: maximum 256 order positions reached";
+    if (reason) *reason = i18n::tr("Strict .xm mode: maximum 256 order positions reached");
     return false;
   }
   return true;
@@ -513,7 +516,7 @@ bool canAddOrderEntry(const Song& song, int currentOrderCount, std::string* reas
 bool canAddPattern(const Song& song, std::string* reason) {
   if (!song.strictXm) return true;
   if (static_cast<int>(song.patterns.size()) >= kMaxPatterns) {
-    if (reason) *reason = "Strict .xm mode: maximum 256 patterns reached";
+    if (reason) *reason = i18n::tr("Strict .xm mode: maximum 256 patterns reached");
     return false;
   }
   return true;
@@ -522,7 +525,7 @@ bool canAddPattern(const Song& song, std::string* reason) {
 bool canSetPatternRows(const Song& song, int rows, std::string* reason) {
   if (!song.strictXm) return true;
   if (rows > kMaxRows) {
-    if (reason) *reason = "Strict .xm mode: patterns are limited to 256 rows";
+    if (reason) *reason = i18n::tr("Strict .xm mode: patterns are limited to 256 rows");
     return false;
   }
   return true;
@@ -531,7 +534,7 @@ bool canSetPatternRows(const Song& song, int rows, std::string* reason) {
 bool canUseNotePitch(const Song& song, int midiPitch, std::string* reason) {
   if (!song.strictXm) return true;
   if (midiPitch < kMinMidiPitch || midiPitch > kMaxMidiPitch) {
-    if (reason) *reason = "Strict .xm mode: valid .xm note range is C-0 to B-7";
+    if (reason) *reason = i18n::tr("Strict .xm mode: valid .xm note range is C-0 to B-7");
     return false;
   }
   return true;
@@ -643,7 +646,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
     if (!ch.noteFx.empty()) {
       Issue iss;
       iss.code = Code::NoteFx;
-      iss.title = "Note FX on \"" + ch.name + "\"";
+      iss.title = "Note effects on \"" + ch.name + "\"";
       iss.detail = "Channel note effects are not part of the .xm format.";
       iss.fix = FixKind::JumpChannel;
       iss.channelId = ch.id;
@@ -765,7 +768,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
     if (rangeCount > 0) {
       Issue iss;
       iss.code = Code::NoteOutOfRange;
-      iss.title = std::to_string(rangeCount) + " note(s) outside C-0..B-7 in \"" + pat.name + "\"";
+      iss.title = i18n::plural(rangeCount, "%d note outside C-0..B-7 in \"%s\"", "%d notes outside C-0..B-7 in \"%s\"", pat.name);
       iss.detail = ".xm notes must stay in C-0..B-7 (MIDI 12..107).";
       iss.fix = FixKind::JumpPatternRow;
       iss.patternId = pat.id;
@@ -776,7 +779,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
     if (badEfxCount > 0) {
       Issue iss;
       iss.code = Code::InvalidXmEffect;
-      iss.title = std::to_string(badEfxCount) + " non-.xm effect(s) in \"" + pat.name + "\"" +
+      iss.title = i18n::plural(badEfxCount, "%d non-.xm effect in \"%s\"", "%d non-.xm effects in \"%s\"", pat.name) +
                   (badEfxSample.empty() ? "" : " (e.g. " + badEfxSample + ")");
       iss.detail = "Valid .xm effects are 0..F and G/H/K/L/P/R/T/X.";
       iss.fix = FixKind::JumpPatternRow;
@@ -788,7 +791,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
     if (badVolCount > 0) {
       Issue iss;
       iss.code = Code::InvalidXmVolCol;
-      iss.title = std::to_string(badVolCount) + " invalid volume-column value(s) in \"" + pat.name + "\"";
+      iss.title = i18n::plural(badVolCount, "%d invalid volume-column value in \"%s\"", "%d invalid volume-column values in \"%s\"", pat.name);
       iss.detail = ".xm volume column accepts 0x10..0x50 (volume 0..64) and 0x60..0xFF (column effects).";
       iss.fix = FixKind::JumpPatternRow;
       iss.patternId = pat.id;
@@ -799,7 +802,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
     if (propCount > 0) {
       Issue iss;
       iss.code = Code::UnsupportedNoteProps;
-      iss.title = std::to_string(propCount) + " note(s) use DAW-only properties in \"" + pat.name + "\"";
+      iss.title = i18n::plural(propCount, "%d note uses DAW-only properties in \"%s\"", "%d notes use DAW-only properties in \"%s\"", pat.name);
       iss.detail = "Note slide/modX/modY/fine/bend/vibrato are not in .xm; use .xm effects (1/2/3/4/E5) instead.";
       iss.fix = FixKind::JumpPatternRow;
       iss.patternId = pat.id;
@@ -810,7 +813,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
     if (offGridCount > 0) {
       Issue iss;
       iss.code = Code::OffGridNotes;
-      iss.title = std::to_string(offGridCount) + " off-grid note(s) in \"" + pat.name + "\"";
+      iss.title = i18n::plural(offGridCount, "%d off-grid note in \"%s\"", "%d off-grid notes in \"%s\"", pat.name);
       iss.detail = "The .xm starts them on their row with a note delay (EDx), as close as the row's ticks allow.";
       iss.fix = FixKind::JumpPatternRow;
       iss.patternId = pat.id;
@@ -832,7 +835,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
   if (arr.layerConflicts > 0) {
     Issue iss;
     iss.code = Code::LayeredOrder;
-    iss.title = std::to_string(arr.layerConflicts) + " cell(s) collide in overlapping playlist clips";
+    iss.title = i18n::plural(static_cast<long>(arr.layerConflicts), "%d cell collides in overlapping playlist clips", "%d cells collide in overlapping playlist clips");
     iss.detail = ".xm plays one pattern per order position, so overlapping clips are merged into one pattern; where two "
                  "fill the same channel on the same row, the top track's cell is kept.";
     iss.fix = FixKind::JumpSong;
@@ -841,7 +844,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
   if (arr.timingSlices > 0) {
     Issue iss;
     iss.code = Code::PlaylistTiming;
-    iss.title = std::to_string(arr.timingSlices) + " clip(s) or gap(s) end between pattern rows";
+    iss.title = i18n::plural(static_cast<long>(arr.timingSlices), "%d clip or gap ends between pattern rows", "%d clips or gaps end between pattern rows");
     iss.detail = "The .xm rounds them to whole rows, which moves what follows slightly.";
     iss.fix = FixKind::JumpSong;
     addIssue(rep, std::move(iss));
@@ -852,7 +855,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
   if (audioClips > 0) {
     Issue iss;
     iss.code = Code::AudioClips;
-    iss.title = std::to_string(audioClips) + " playlist audio clip(s)";
+    iss.title = i18n::plural(audioClips, "%d playlist audio clip", "%d playlist audio clips");
     iss.detail = "Audio clips are not part of .xm; load audio as Tracker Sampler samples instead.";
     iss.fix = FixKind::JumpSong;
     addIssue(rep, std::move(iss));
@@ -874,7 +877,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
     if (fxCount > 0) {
       Issue iss;
       iss.code = Code::MixerEffects;
-      iss.title = std::to_string(fxCount) + " mixer effect(s) on " + tname;
+      iss.title = i18n::plural(fxCount, "%d mixer effect on %s", "%d mixer effects on %s", tname);
       iss.detail = ".xm has no insert or master effect plugins.";
       iss.fix = FixKind::ClearMixerFx;
       iss.mixerId = mt.id;
@@ -915,7 +918,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
   if (automations > 0) {
     Issue iss;
     iss.code = Code::AutomationClips;
-    iss.title = std::to_string(automations) + " DAW automation clip(s)";
+    iss.title = i18n::plural(static_cast<long>(automations), "%d DAW automation clip", "%d DAW automation clips");
     iss.detail = "Automation clips are not supported in .xm modules; use pattern effects instead.";
     iss.fix = FixKind::ClearAutomations;
     addIssue(rep, std::move(iss));
@@ -923,7 +926,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
   if (!song.lfos.empty()) {
     Issue iss;
     iss.code = Code::SongLfos;
-    iss.title = std::to_string(song.lfos.size()) + " LFO board source(s)";
+    iss.title = i18n::plural(static_cast<long>(song.lfos.size()), "%d LFO board source", "%d LFO board sources");
     iss.detail = "LFO board modulation is not supported in .xm modules.";
     iss.fix = FixKind::JumpSong;
     addIssue(rep, std::move(iss));
@@ -931,7 +934,7 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
   if (!song.modLinks.empty()) {
     Issue iss;
     iss.code = Code::ModLinks;
-    iss.title = std::to_string(song.modLinks.size()) + " internal modulation link(s)";
+    iss.title = i18n::plural(static_cast<long>(song.modLinks.size()), "%d internal modulation link", "%d internal modulation links");
     iss.detail = "Internal controller links are not exported to .xm.";
     iss.fix = FixKind::JumpSong;
     addIssue(rep, std::move(iss));
@@ -947,7 +950,8 @@ ValidationReport validateSong(const Song& song, int overrideChannelLimit) {
   if (!song.harmony.chords.empty() || !song.harmony.keys.empty()) {  // K-102
     Issue iss;
     iss.code = Code::ChordTrack;
-    iss.title = std::to_string(song.harmony.chords.size()) + " chord(s) and " + std::to_string(song.harmony.keys.size()) + " key change(s)";
+    iss.title = i18n::plural(static_cast<long>(song.harmony.chords.size()), "%d chord and %s", "%d chords and %s",
+                             i18n::plural(static_cast<long>(song.harmony.keys.size()), "%d key change", "%d key changes"));
     iss.detail = ".xm has no chord track: the chords and keys stay in the Gridline project and are left out of the .xm.";
     iss.fix = FixKind::JumpSong;
     addIssue(rep, std::move(iss));
@@ -972,7 +976,7 @@ trk::Result setXmEffect(std::vector<Note>& notes, const trk::Track& t, const trk
     const uint8_t e = static_cast<uint8_t>(std::clamp(efx, 0, 35));
     const uint8_t p = static_cast<uint8_t>(std::clamp(param, 0, 255));
     if (!isValidXmEffect(e, p)) {
-      r.refused = "Strict .xm mode: valid .xm effects are 0..F and G/H/K/L/P/R/T/X";
+      r.refused = i18n::tr("Strict .xm mode: valid .xm effects are 0..F and G/H/K/L/P/R/T/X");
       return r;
     }
   }
@@ -1011,7 +1015,7 @@ trk::Result setXmEffect(std::vector<Note>& notes, const trk::Track& t, const trk
 trk::Result setXmVolume(std::vector<Note>& notes, const trk::Track& t, const trk::Grid& g, int row, int column, int lane, int volByte) {
   trk::Result r;
   if (volByte >= 0 && !isValidXmVolCol(static_cast<uint8_t>(std::clamp(volByte, 0, 255)))) {
-    r.refused = "Strict .xm mode: invalid .xm volume column value";
+    r.refused = i18n::tr("Strict .xm mode: invalid .xm volume column value");
     return r;
   }
   int k = -1;

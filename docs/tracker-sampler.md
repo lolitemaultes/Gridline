@@ -5,7 +5,7 @@ pattern numbers its instruments. Each entry is a sound with its own volume, pan,
 transpose, loop and start and end points; the instrument's key map says which entry each key plays.
 The patterns name the instrument only, so the entries never change a pattern's instrument numbers.
 
-## The editor in Studio, Smooth and Clips
+## The editor in Studio
 
 Outside the Tracker layout, the Tracker Sampler's window has a rail down its left side with all 16
 entries. Click an entry to pick it and hear it (click again to stop), double-click it for the

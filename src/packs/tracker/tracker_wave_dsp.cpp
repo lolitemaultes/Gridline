@@ -8,9 +8,11 @@
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include "../../core/ReceiptOrigin.h"
 #include "../../engine/Sample.h"
 #include "../edison/edison.h"
 #include "tracker.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::trackerpack {
 
@@ -32,10 +34,10 @@ void movePoints(Wave& w, const std::function<int32_t(int32_t)>& f) {
 }
 void tidy(Wave& w) {
   const int32_t n = w.frames();
-  w.cutA = std::clamp(w.cutA, 0, std::max(0, n - 1));
+  w.cutA = gl::clampSafe(w.cutA, 0, std::max(0, n - 1));
   if (w.cutB > 0) w.cutB = w.cutB >= n ? 0 : std::max(w.cutB, w.cutA + 1);
-  w.loopStart = std::clamp(w.loopStart, 0, n);
-  w.loopLength = std::clamp(w.loopLength, 0, n - w.loopStart);
+  w.loopStart = gl::clampSafe(w.loopStart, 0, n);
+  w.loopLength = gl::clampSafe(w.loopLength, 0, n - w.loopStart);
   if (w.loopLength < 1) {
     w.loopLength = 0;
     w.loop = trk::kLoopOff;
@@ -64,13 +66,23 @@ Span orAll(const Wave& w, Span r) {
   return r.empty() ? Span{0, w.frames()} : r;
 }
 
+// K-321d: the wave's trail through an edit of [r.a, r.b) that left it `n0` -> frames() long.
+double secsOf(const Wave& w, int64_t f) { return w.rate > 0 ? static_cast<double>(f) / w.rate : 0.0; }
+void mapTrail(Wave& w, int64_t n0, ed::EditMap::Kind kind, Span r, const char* op = "", ed::EditMap::Fill fill = ed::EditMap::Scaled,
+              std::shared_ptr<const receipt::OriginV2> pasted = nullptr) {
+  if (!w.prov) return;
+  ed::TrailEdit e;
+  e.kind = kind, e.a = secsOf(w, r.a), e.b = secsOf(w, r.b), e.fill = fill, e.pasted = std::move(pasted);
+  w.prov = ed::mapTrail(w.prov, secsOf(w, n0), secsOf(w, w.frames()), e, op);
+}
+
 }  // namespace
 
 Span clampSpan(const Wave& w, Span r) {
   const int32_t n = w.frames();
   if (r.a > r.b) std::swap(r.a, r.b);
-  r.a = std::clamp(r.a, 0, n);
-  r.b = std::clamp(r.b, r.a, n);
+  r.a = gl::clampSafe(r.a, 0, n);
+  r.b = gl::clampSafe(r.b, r.a, n);
   return r;
 }
 
@@ -92,6 +104,7 @@ bool waveOf(const Edit& e, int slot, const InstrumentAux& inst, Wave& out) {
   out.cutB = e.cuts.end[i];
   out.relNote = sd.relNote;
   out.reverse = sd.reverse;
+  out.prov = ed::provOfFile(sp->path, secsOf(out, out.frames()));
   tidy(out);
   return true;
 }
@@ -100,7 +113,9 @@ bool waveDelete(Wave& w, Span r) {
   r = clampSpan(w, r);
   const int32_t len = r.b - r.a;
   if (len <= 0 || len >= w.frames()) return false;  // a sample keeps at least one frame
+  const int32_t n0 = w.frames();
   eachChannel(w, [&](std::vector<float>& v) { v.erase(v.begin() + r.a, v.begin() + r.b); });
+  mapTrail(w, n0, ed::EditMap::Replace, r);
   movePoints(w, [&](int32_t p) { return p < r.a ? p : p >= r.b ? p - len : r.a; });
   tidy(w);
   return true;
@@ -113,6 +128,7 @@ Wave waveCopy(const Wave& w, Span r) {
   c.stereo = w.stereo;
   c.L.assign(w.L.begin() + r.a, w.L.begin() + r.b);
   if (w.stereo) c.R.assign(w.R.begin() + r.a, w.R.begin() + r.b);
+  c.prov = ed::sliceTrail(w.prov, secsOf(w, w.frames()), secsOf(w, r.a), secsOf(w, r.b));
   return c;
 }
 
@@ -122,13 +138,14 @@ bool wavePaste(Wave& w, Span r, const Wave& clip) {
   std::vector<float> L, R;
   clipChannels(w, clip, L, R);
   const auto n = static_cast<int32_t>(L.size());
-  const int32_t gone = r.b - r.a;
+  const int32_t gone = r.b - r.a, n0 = w.frames();
   w.L.erase(w.L.begin() + r.a, w.L.begin() + r.b);
   w.L.insert(w.L.begin() + r.a, L.begin(), L.end());
   if (w.stereo) {
     w.R.erase(w.R.begin() + r.a, w.R.begin() + r.b);
     w.R.insert(w.R.begin() + r.a, R.begin(), R.end());
   }
+  mapTrail(w, n0, ed::EditMap::Replace, r, "", ed::EditMap::Pasted, clip.prov);
   movePoints(w, [&](int32_t p) {
     if (p < r.a) return p;
     if (gone == 0) return p + n;     // inserted: what follows moves on
@@ -143,11 +160,13 @@ bool waveCrop(Wave& w, Span r) {
   r = clampSpan(w, r);
   const int32_t len = r.b - r.a;
   if (len <= 0 || len >= w.frames()) return false;
+  const int32_t n0 = w.frames();
   eachChannel(w, [&](std::vector<float>& v) {
     v.erase(v.begin() + r.b, v.end());
     v.erase(v.begin(), v.begin() + r.a);
   });
-  movePoints(w, [&](int32_t p) { return std::clamp(p - r.a, 0, len); });
+  mapTrail(w, n0, ed::EditMap::Crop, r);
+  movePoints(w, [&](int32_t p) { return gl::clampSafe(p - r.a, 0, len); });
   tidy(w);
   return true;
 }
@@ -156,6 +175,7 @@ bool waveSilence(Wave& w, Span r) {
   r = clampSpan(w, r);
   if (r.empty()) return false;
   eachChannel(w, [&](std::vector<float>& v) { std::fill(v.begin() + r.a, v.begin() + r.b, 0.0f); });
+  mapTrail(w, w.frames(), ed::EditMap::Replace, r, "", ed::EditMap::Silence);
   return true;
 }
 
@@ -163,6 +183,7 @@ bool waveReverse(Wave& w, Span r) {
   r = orAll(w, r);
   if (r.b - r.a < 2) return false;
   eachChannel(w, [&](std::vector<float>& v) { std::reverse(v.begin() + r.a, v.begin() + r.b); });
+  mapTrail(w, w.frames(), ed::EditMap::Reverse, r, "Reverse");
   return true;
 }
 
@@ -176,6 +197,7 @@ bool waveRamp(Wave& w, Span r, double startGain, double endGain) {
       v[static_cast<size_t>(r.a + i)] = static_cast<float>(v[static_cast<size_t>(r.a + i)] * (startGain + (endGain - startGain) * t));
     }
   });
+  mapTrail(w, w.frames(), ed::EditMap::None, r, "Volume");
   return true;
 }
 
@@ -197,6 +219,7 @@ bool waveDraw(Wave& w, int32_t from, const std::vector<float>& values) {
       }
     });
   }
+  if (changed) mapTrail(w, n, ed::EditMap::None, Span{}, "Draw");
   return changed;
 }
 
@@ -217,6 +240,7 @@ bool waveNormalise(Wave& w, Span r) {
   eachChannel(w, [&](std::vector<float>& v) {
     for (int32_t i = r.a; i < r.b; ++i) v[static_cast<size_t>(i)] = static_cast<float>(v[static_cast<size_t>(i)] * g);
   });
+  mapTrail(w, w.frames(), ed::EditMap::None, r, "Normalize");
   return true;
 }
 
@@ -234,10 +258,12 @@ bool waveResample(Wave& w, int semitones) {
   // at the old speed, so the transpose rises by as much and the pitch stays.
   ed::Audio o = ed::resampleAudio(a, w.rate * ratio, 1);
   if (o.L.empty()) return false;
+  const int32_t n0 = w.frames();
   w.L = std::move(o.L);
   if (w.stereo) w.R = std::move(o.R);
   movePoints(w, [&](int32_t p) { return static_cast<int32_t>(std::floor(p * ratio)); });
   w.relNote = std::clamp(w.relNote + semitones, -48, 71);
+  mapTrail(w, n0, ed::EditMap::Scale, Span{}, "Resample");
   tidy(w);
   return true;
 }
@@ -256,6 +282,11 @@ bool waveCrossfadeLoop(Wave& w, int32_t fadeFrames) {
       v[dst] = static_cast<float>(v[dst] * std::cos(t * kPi * 0.5) + v[src] * std::sin(t * kPi * 0.5));
     }
   });
+  // The loop's end now also plays the frames before its start: those seconds laid over it.
+  if (w.prov) {
+    const double len = secsOf(w, w.frames());
+    w.prov = ed::layerTrails({{w.prov, len, 0.0}, {ed::sliceTrail(w.prov, len, secsOf(w, ls - f), secsOf(w, ls)), secsOf(w, f), secsOf(w, le - f)}}, len, "Crossfade");
+  }
   return true;
 }
 
@@ -271,6 +302,7 @@ bool waveFixDc(Wave& w, Span r) {
     changed = true;
     for (int32_t i = r.a; i < r.b; ++i) v[static_cast<size_t>(i)] = static_cast<float>(v[static_cast<size_t>(i)] - mean);
   });
+  if (changed) mapTrail(w, w.frames(), ed::EditMap::None, r, "DC offset");
   return changed;
 }
 
@@ -284,8 +316,14 @@ bool waveMix(Wave& w, const Wave& other, double balance) {
     v.resize(n, 0.0f);
     for (size_t i = 0; i < n; ++i) v[i] = static_cast<float>(v[i] * (1.0 - balance) + (i < o.size() ? o[i] : 0.0f) * balance);
   };
+  const double l0 = secsOf(w, w.frames());
   mixInto(w.L, L);
   if (w.stereo) mixInto(w.R, R);
+  // Both sounds from the start (only the other one at a balance of 1); a part of no known trail
+  // leaves the whole not known.
+  std::vector<ed::TrailLayer> layers{{other.prov, secsOf(w, static_cast<int64_t>(L.size())), 0.0}};
+  if (balance < 1.0) layers.push_back({w.prov, l0, 0.0});
+  w.prov = w.prov ? ed::layerTrails(layers, secsOf(w, w.frames()), "Mix") : nullptr;
   tidy(w);
   return true;
 }
@@ -310,6 +348,13 @@ bool waveEcho(Wave& w, int count, int32_t distance, double feedback, bool extend
     v = std::move(o);
   };
   eachChannel(w, echo);
+  // Each echo is the audio again, `distance` later (none heard at a feedback of 0).
+  if (w.prov) {
+    const double l0 = secsOf(w, n);
+    std::vector<ed::TrailLayer> layers{{w.prov, l0, 0.0}};
+    for (int k = 1; feedback > 0 && k <= count && static_cast<int64_t>(k) * distance < out; ++k) layers.push_back({w.prov, l0, secsOf(w, static_cast<int64_t>(k) * distance)});
+    w.prov = ed::layerTrails(layers, secsOf(w, out), "Echo");
+  }
   tidy(w);
   return true;
 }
@@ -321,7 +366,9 @@ bool waveMinimise(Wave& w) {
   if (w.reverse) return w.loopStart > 0 && waveDelete(w, Span{0, w.loopStart});
   const int32_t le = w.loopStart + w.loopLength;
   if (le >= w.frames()) return false;
+  const int32_t n0 = w.frames();
   eachChannel(w, [&](std::vector<float>& v) { v.resize(static_cast<size_t>(le)); });
+  mapTrail(w, n0, ed::EditMap::Crop, Span{0, le});
   tidy(w);
   return true;
 }
@@ -335,7 +382,10 @@ bool writeWaveFile(const std::string& path, const Wave& w, Span r) {
   a.channels = w.stereo ? 2 : 1;
   a.L.assign(w.L.begin() + a0, w.L.begin() + a1);
   a.R = w.stereo ? std::vector<float>(w.R.begin() + a0, w.R.begin() + a1) : a.L;
-  return ed::writeWavFile(path, ed::makeContent(a), 24, nullptr);
+  ed::Content c = ed::makeContent(a);
+  ed::setProv(c, ed::sliceTrail(w.prov, secsOf(w, w.frames()), secsOf(w, a0), secsOf(w, a1)));
+  // origin: map (the wave's trail, sliced)
+  return ed::writeWavFile(path, c, 24, nullptr);
 }
 
 std::string commitWave(Edit& e, int slot, const Wave& w, const std::string& dir, const std::string& name) {
@@ -348,7 +398,15 @@ std::string commitWave(Edit& e, int slot, const Wave& w, const std::string& dir,
   const std::string path = ed::renderPath(dir, name.empty() ? std::string("sample") : name, ed::audioHash(a));
   std::error_code ec;
   fs::create_directories(fs::u8path(dir), ec);
-  if (!fs::is_regular_file(fs::u8path(path), ec) && !ed::writeWavFile(path, ed::makeContent(a), 32, nullptr)) return {};
+  ed::Content c = ed::makeContent(std::move(a));
+  ed::setProv(c, w.prov);
+  // origin: map (the wave's trail; a file of the same audio already there gets it when it has none)
+  if (fs::is_regular_file(fs::u8path(path), ec)) {
+    receipt::OriginV2 had;
+    if (w.prov && !(receipt::readOriginV2(path, had) && had.version >= 2)) ed::writeProv(path, c);
+  } else if (!ed::writeWavFile(path, c, 32, nullptr)) {  // origin: map
+    return {};
+  }
   const auto i = static_cast<size_t>(slot);
   e.text.fileOf[i] = static_cast<int>(e.text.files.size());
   e.text.files.push_back(path);

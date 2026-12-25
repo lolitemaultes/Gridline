@@ -1,5 +1,6 @@
 // Gridline - J-89: update check popup and settings (see UpdateUi.h).
 #include "UpdateUi.h"
+#include "../core/Motion.h"  // K-475 A1
 #include "../core/ThreadName.h"
 #include "Keys.h"
 #include "GridlineVersion.h"
@@ -497,7 +498,7 @@ void drawChecking(App& a) {
   State& s = S();
   const auto& P = pal();
   title(a, tr("Checking for updates..."));
-  const int dots = static_cast<int>(ImGui::GetTime() * 3.0) % 4;
+  const int dots = motion::dots(ImGui::GetTime(), 3.0, 4);  // K-475 A1
   dimLine(std::string(tr("Asking GitHub for the latest release")) + std::string(static_cast<size_t>(dots), '.'), P.textDim);
   ImGui::Dummy(ImVec2(kDialogW, theme::kS1 + theme::kS2));
   const float w = buttonW("Cancel");
@@ -700,7 +701,7 @@ void draw(App& a) {
     }
   }
   // Fades in like the other confirmations (J-77).
-  const float appear = std::clamp(static_cast<float>((ImGui::GetTime() - s.shownAt) / 0.18), 0.0f, 1.0f);
+  const float appear = motion::ease(ImGui::GetTime(), s.shownAt, 0.18);  // K-475 A1: no slide under reduced motion
   const float ease = 1.0f - (1.0f - appear) * (1.0f - appear);
   ui::PlaceNextDialog(ImVec2(kDialogW + 2 * theme::kS6, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.15f + 0.85f * ease);

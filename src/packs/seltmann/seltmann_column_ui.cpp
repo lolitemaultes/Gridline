@@ -29,6 +29,7 @@
 #include "../../core/I18n.h"
 #include "../../core/Settings.h"
 #include "seltmann_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann::sui {
 
@@ -85,7 +86,7 @@ void cardAt(const dusk::Canvas& cv, ImVec2 p0, ImVec2 p1) { dusk::card(cv, p0.x,
 ImFont* capFont(App& a) { return a.fontMonoBold ? a.fontMonoBold : a.fontMono; }
 std::string upper(const char* s) {
   std::string up = i18n::tr(s);
-  for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  up = i18n::upper(up);
   return up;
 }
 void capText(ImDrawList* dl, App& a, ImVec2 p, ImU32 col, const char* s) { dl->AddText(capFont(a), kFCap, p, col, upper(s).c_str()); }
@@ -182,11 +183,11 @@ std::string factsOf(const Model& m, bool song) {
   char b[64];
   if (m.grid.kind != KindOneShot && m.grid.kind != KindAmbient) {
     const int bars = static_cast<int>(std::lround(regionBars(m)));
-    std::snprintf(b, sizeof b, "%d %s", bars, bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(bars, "%d bar", "%d bars").c_str());
     facts = std::string(b) + (song ? std::string(" ") + i18n::tr("chopped") : std::string());
   }
   facts += (facts.empty() ? "" : " \xC2\xB7 ") + fmtTime(m.srcFrames / std::max(1.0, m.srcRate));
-  std::snprintf(b, sizeof b, "%d %s", static_cast<int>(m.slices.size()), m.slices.size() == 1 ? i18n::tr("region") : i18n::tr("regions"));
+  std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(m.slices.size()), "%d region", "%d regions").c_str());
   facts += std::string(" \xC2\xB7 ") + b;
   facts += std::string(" \xC2\xB7 ") + chopSummaryText(m);
   if (m.grid.key >= 0 && m.grid.kind != KindBreak && m.grid.keyConfidence >= 0.25) facts += std::string(" \xC2\xB7 ") + i18n::tr(keyName(m.grid.key, m.grid.minor));
@@ -200,8 +201,7 @@ void nameLine(App& a, Ed& e, float x, float cy, float maxW) {
   const char* k = kindLabel(e.m.grid.kind);
   const float tw = a.fontBold->CalcTextSizeA(11.5f, 1e9f, 0, k).x;
   const ImVec2 c0(x, std::round(cy - 10)), c1(x + std::round(tw) + 16, std::round(cy + 10));
-  dl->AddRectFilled(c0, c1, theme::withAlpha(C.hot, 0.14f), 4);
-  dl->AddRect(c0, c1, theme::withAlpha(C.hot, 0.55f), 4);
+  gl::ui::face::plate(dl, c0, c1, 4);  // K-536: read-only, no lit rim
   theme::centreText(dl, a.fontBold, 11.5f, c0, c1, C.dark ? C.hot : C.textHi, k);
   ImGui::SetCursorScreenPos(c0);
   ImGui::InvisibleButton("##skind", ImVec2(c1.x - c0.x, c1.y - c0.y));
@@ -256,7 +256,7 @@ void tempoGroup(App& a, const PluginTarget& t, Ed& e, const Geo& g, ImVec2 p, bo
     const double bpm = tapTempo(e.taps);
     if (bpm > 0 && e.taps.size() >= 4 && !gr.beats.empty()) {
       Model nm = e.m;
-      gridSetBpm(nm.grid, bpm, nm.grid.beats[static_cast<size_t>(std::clamp(nm.grid.bar1, 0, static_cast<int>(nm.grid.beats.size()) - 1))]);
+      gridSetBpm(nm.grid, bpm, nm.grid.beats[static_cast<size_t>(gl::clampSafe(nm.grid.bar1, 0, static_cast<int>(nm.grid.beats.size()) - 1))]);
       nm.grid.loopFit = false;
       rechopKeepPattern(nm, sampleOf(e).get());
       commit(a, t, e, nm, i18n::N_("Tap tempo"), 0x5E17A9ull);
@@ -343,7 +343,7 @@ void playButton(App& a, const PluginTarget& t, Ed& e, ImVec2 p, float w) {
 }
 
 void toolSeg(Ed& e, ImVec2 p, float w) {
-  static const char* const l[3] = {i18n::N_("Play"), i18n::N_("Cut"), i18n::N_("Grid")};
+  static const char* const l[3] = {i18n::N_("Play"), C_("slice", "Cut"), i18n::N_("Grid")};
   static const char* const h[3] = {i18n::N_("Click a region to play it and open its card"),
                                    i18n::N_("Double-click to add a cut, drag a cut to move it, right-click a cut to remove it"),
                                    i18n::N_("Drag the bar-1 flag to move the grid, Alt+drag a bar line to stretch it")};
@@ -709,7 +709,7 @@ void pads(App& a, const PluginTarget& t, Ed& e, const LiveView& lv, ImVec2 p0, I
   const int base = baseNote(a, t);
   const bool slotsMap = static_cast<int>(std::lround(paramOf(a, t, SmKeyMap))) == KeySlots;
   const int pages = std::max(1, (n + per - 1) / per);
-  e.keyPage = std::clamp(e.keyPage, 0, pages - 1);
+  e.keyPage = gl::clampSafe(e.keyPage, 0, pages - 1);
   const float pw = (p1.x - p0.x - kInner * (per - 1)) / per, ph = p1.y - p0.y;
   e.padChips.clear();
   for (int i = 0; i < per; ++i) {

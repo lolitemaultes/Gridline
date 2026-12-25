@@ -1,8 +1,9 @@
 # Gridline: K-446, automated controls move on screen while the song plays.
 # The fixture's playlist automates a channel's volume (channel rack knob), a mixer track's volume
 # (fader), one of that track's effect parameters (effect window), an instrument parameter
-# (instrument window) and a send level, each a ramp up over two bars and back down.
-# In each of the four layouts the app runs hidden (isolated config and HOME, SDL's dummy audio),
+# (instrument window) and a send level, each a ramp up and back down. Here they are four times as long as in the
+# fixture (64 beats, the length of the song): with 16 beats a slow start put both readings after their end.
+# In Studio and Tracker the app runs hidden (isolated config and HOME, SDL's dummy audio),
 # plays, and reports every control's drawn value ("knobs", with the parameter it shows) twice,
 # 1.5 s of playback apart:
 #   1. every automated control on screen shows a moving value; the stored value stays where it was;
@@ -22,7 +23,11 @@ set(ENV{HOME} "${OUT}/home")
 set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg")
 set(ENV{GRIDLINE_CACHE_DIR} "${OUT}/cache")
 file(WRITE "${OUT}/cfg/gridline/settings.json" "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true}}\n")
-configure_file("${DEMO}" "${OUT}/song.gridline.json" COPYONLY)
+file(READ "${DEMO}" song)
+string(REPLACE "\"length\": 1536," "\"length\": 6144," song "${song}")
+string(REPLACE "     768,\n     1.0," "     3072,\n     1.0," song "${song}")
+string(REPLACE "     1536,\n     0.0," "     6144,\n     0.0," song "${song}")
+file(WRITE "${OUT}/song.gridline.json" "${song}")
 
 function(run tag frames script)
   file(WRITE "${OUT}/${tag}.txt" "${script}")
@@ -67,7 +72,7 @@ endfunction()
 set(params "channel volume|20|0" "mixer fader|4|0" "effect parameter|4|1001" "instrument parameter|25|101" "send level|4|200")
 set(required "channel volume" "mixer fader" "effect parameter" "instrument parameter")  # (a send knob shows only for a selected route)
 set(seen "")
-foreach(lay studio live logic tracker)
+foreach(lay studio tracker)
   # Open the effect and the instrument windows, play, wait for the transport, report, play 1.5 s, report.
   run(play_${lay} 60 "4 plugwin fx 2 0\n6 plugwin chan 5\n10 waitfor transport-moved 20\n20 knobs\n22 waitfor k446-never 1.5\n30 knobs\n40 docstate\n58 quit discard\n"
       --layout ${lay} --play)

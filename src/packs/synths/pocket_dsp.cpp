@@ -32,6 +32,7 @@
 #include "../Packs.h"
 #include "pocket.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -161,8 +162,8 @@ class PocketSynthGen final : public Generator {
     blockPos_ = 0;
     tables_ = dynamic_cast<const PocketTables*>(aux.custom.get());
     for (int i = 0; i < PkCount; ++i) {
-      const float v = i < static_cast<int>(s.params.size()) ? s.params[static_cast<size_t>(i)] : 0.f;
-      x_[i] = std::clamp(std::isfinite(v) ? v : 0.f, 0.f, 1.f);
+      const float v = i < static_cast<int>(s.params.size()) ? s.params[static_cast<size_t>(i)] : (i == PkLevel ? 1.f : 0.f);  // K-481
+      x_[i] = gl::clampSafe(std::isfinite(v) ? v : 0.f, 0.f, i == PkLevel ? 2.f : 1.f);  // K-481: Level runs to 200 %
     }
     if (sr_ != lineSr_) {
       lineSr_ = sr_;
@@ -190,6 +191,7 @@ class PocketSynthGen final : public Generator {
     bool others = false;
     for (int k = 0; k < 128; ++k) others = others || (held_[k] && k != note);
     held_[note] = 1;
+    heldId_[note] = id;
     Voice* v = nullptr;
     if (m == 0) {
       for (int i = kVoices - 1; i >= 0 && !v; --i)
@@ -245,11 +247,15 @@ class PocketSynthGen final : public Generator {
     if ((status & 0xF0) == 0xB0 && d1 == 1) wheel_ = d2 / 127.0;  // J-92: mod wheel
   }
   void onNoteOff(uint32_t id) override {
+    // K-535: clear the key this id holds even when no voice carries the id any more (a legato
+    // voice moved on to a newer note), or a later glide back would land on a released key.
     int note = -1;
+    for (int k = 0; k < 128 && note < 0; ++k)
+      if (held_[k] && heldId_[k] == id) note = k;
+    if (note >= 0) held_[note] = 0;
     for (auto& v : v_)
       if (v.on && v.id == id) note = v.note;
     if (note < 0) return;
-    held_[note] = 0;
     for (auto& v : v_) {
       if (!v.on || v.id != id || !v.gated) continue;
       if (mode() == 2) {
@@ -260,6 +266,7 @@ class PocketSynthGen final : public Generator {
           if (held_[k]) to = k;
         if (to >= 0) {
           v.note = to;
+          v.id = v.vx.id = heldId_[to];  // releasing that key later ends the voice
           continue;
         }
       }
@@ -317,7 +324,13 @@ class PocketSynthGen final : public Generator {
     const int n = pocket::oscStack(kind, m, f, fr, lv, off);
     v.nOsc = n;
     for (int k = 0; k < n; ++k) {
-      v.inc[k] = static_cast<uint32_t>(std::max(0.0, fr[k]) * 4294967295.0 / sr_);
+      // K-535: LFO -> Osc mod can push a reader tens of octaves up (fr far above the sample rate);
+      // casting that increment to uint32 was undefined. Wrap it modulo one cycle first: the same
+      // increment as before below the sample rate, a defined alias above it.
+      double x = std::max(0.0, fr[k]) * 4294967295.0 / sr_;
+      if (!(x < 4294967296.0)) x = std::isfinite(x) ? x - std::floor(x / 4294967296.0) * 4294967296.0 : 0.0;
+      if (!(x >= 0.0 && x < 4294967296.0)) x = 0.0;
+      v.inc[k] = static_cast<uint32_t>(x);
       v.lvl[k] = lv[k];
       if (k > 0 && off[k] >= 0) v.ph[k] = v.ph[0] + static_cast<uint32_t>(static_cast<int64_t>(std::llround(off[k] * 4294967296.0)) & 0xFFFFFFFFll);
     }
@@ -417,7 +430,7 @@ class PocketSynthGen final : public Generator {
       double phi = kBeats[std::min(3, static_cast<int>(3 * x_[PkDelayTime]))] * 40.0 / bpm_;
       while (phi > 1) phi *= 0.5;
       const int Lb = static_cast<int>(delay_.size()) - 1;
-      const int D = std::clamp(static_cast<int>((Lb - 1) * phi), 1, Lb);
+      const int D = gl::clampSafe(static_cast<int>((Lb - 1) * phi), 1, Lb);
       const double fb = x_[PkDelayFeedback], k = 0.99 * x_[PkDelayFilter] + 0.01, wet = x_[PkDelayMix] * x_[PkDelayMix];
       for (int i = 0; i < n; ++i) {
         if (dPos_ >= D) dPos_ = 0;
@@ -470,7 +483,8 @@ class PocketSynthGen final : public Generator {
         chorus_[static_cast<size_t>(cPos_)] = L[i] + R[i];
         const double sL = 0.5 + d * std::sin(2 * M_PI * chL_);
         const double tL = read(sL * sL * Nc * d);
-        const double tR = read(0.5 + d * std::sin(2 * M_PI * chR_));
+        const double sR = 0.5 + d * std::sin(2 * M_PI * chR_);  // K-535: the right tap sweeps like the left (was +-d samples)
+        const double tR = read(sR * sR * Nc * d);
         chL_ += (rate + 0.20) / sr_, chR_ += (rate + 0.25) / sr_;
         chL_ -= std::floor(chL_), chR_ -= std::floor(chR_);
         L[i] += static_cast<float>(wet * tL);
@@ -515,7 +529,8 @@ class PocketSynthGen final : public Generator {
       if (any && !fxOn_) fxOn_ = true, tail_ = static_cast<int64_t>(sr_ / 2);  // a note started mid-period
       if (fxOn_) effects(bl, br, len);
       tail_ -= len;
-      for (int q = 0; q < len; ++q) L[i + q] += bl[q], R[i + q] += br[q];
+      const float lv = x_[PkLevel];  // K-481: the output level
+      for (int q = 0; q < len; ++q) L[i + q] += bl[q] * lv, R[i + q] += br[q] * lv;
       i += len;
       blockPos_ += len;
       grid_ = (grid_ + len) % kBlock;
@@ -530,6 +545,7 @@ class PocketSynthGen final : public Generator {
   const PocketTables* tables_ = nullptr;
   float x_[PkCount] = {};
   uint8_t held_[128];
+  uint32_t heldId_[128] = {};  // K-535: which note id holds each key
   Voice v_[kVoices];
   int lastNote_ = -1, grid_ = 0;
   bool fxOn_ = false;

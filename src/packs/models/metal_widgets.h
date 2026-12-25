@@ -15,6 +15,7 @@
 #include "harmor.h"
 #include "metal.h"
 #include "../../core/Platform.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models::metal::ui {
 
@@ -97,7 +98,7 @@ inline bool curveEdit(const flk::Ctx& c, const char* id, float x, float y, float
   }
   if (hov && ImGui::IsMouseClicked(0)) sel = hot;
   if (!dense && hov && ImGui::IsMouseDoubleClicked(0) && hot < 0 && !cv.pts.empty()) {
-    const double xv = std::clamp((m.x - q0.x) / W * view, 0.0, view);
+    const double xv = gl::clampSafe((m.x - q0.x) / W * view, 0.0, view);
     const float yv = std::clamp((q1.y - m.y) / H, 0.0f, 1.0f);
     size_t i = 1;
     while (i < cv.pts.size() && ax[i] < xv) ++i;
@@ -119,7 +120,7 @@ inline bool curveEdit(const flk::Ctx& c, const char* id, float x, float y, float
     p.y = std::clamp((q1.y - m.y) / H, 0.0f, 1.0f);
     if (sel > 0) {
       const double prevX = ax[static_cast<size_t>(sel) - 1];
-      const double nx = std::clamp((m.x - q0.x) / W * view, prevX, view);
+      const double nx = gl::clampSafe((m.x - q0.x) / W * view, prevX, view);
       const double old = p.dt;
       p.dt = static_cast<float>(nx - prevX);
       if (!timeAxis && static_cast<size_t>(sel) + 1 < cv.pts.size())

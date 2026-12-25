@@ -1,0 +1,474 @@
+--- topic
+id: plugin[gl.multidelay]
+kind: window
+title: Multi Delay
+summary: A delay of eight taps, each with its own time, filters, feedback and pan.
+keywords: [delay, echo, taps, multitap]
+tags: [plugins, effects]
+status: draft
+---
+A tap's time can follow tempo steps or milliseconds, and a tap can feed into the next one and add modulation, diffusion and gated slices. There are two models, Reference and Legacy. Switching between them clears the echoes, and some controls work in one model only.
+
+--- topic
+id: plugin[gl.multidelay]/params/tempoSync
+kind: pluginParam
+param: 0
+title: Tempo sync
+summary: Sets every tap's time in steps of the song tempo (a step is a 16th note).
+keywords: [sync, tempo, multi delay]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the Reference model sets this per tap.
+
+--- topic
+id: plugin[gl.multidelay]/params/dry
+kind: pluginParam
+param: 1
+title: Dry
+summary: The level of the dry signal.
+keywords: [dry, level, multi delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/wet
+kind: pluginParam
+param: 2
+title: Wet
+summary: The level of all the taps together.
+keywords: [wet, level, multi delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/input
+kind: pluginParam
+param: 3
+title: Input
+summary: How much signal goes into all the taps.
+keywords: [input, level, multi delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/feedbackScale
+kind: pluginParam
+param: 4
+title: Feedback scale
+summary: Scales every tap's feedback at once.
+keywords: [feedback, scale, multi delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}On
+kind: pluginParam
+param: 5
+title: Tap {n} on
+summary: Turns tap {n} on or off.
+keywords: [tap, on, multi delay]
+tags: [plugins, effects]
+status: draft
+---
+Right-click a tap button to solo it.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}TimeSteps
+kind: pluginParam
+param: 6
+title: Tap {n} time (steps)
+summary: Tap {n}'s delay in steps of the song tempo (a step is a 16th note).
+keywords: [time, steps, sync, tap]
+tags: [plugins, effects]
+status: draft
+---
+Drag the tap's handle in the timeline sideways.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}Time
+kind: pluginParam
+param: 7
+title: Tap {n} time
+summary: Tap {n}'s delay in milliseconds, when it is not on tempo time.
+keywords: [time, ms, tap]
+tags: [plugins, effects]
+status: draft
+---
+Very long times are cut to what the delay can hold (about 5 s at 44.1 kHz).
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}StereoOffset
+kind: pluginParam
+param: 8
+title: Tap {n} stereo offset
+summary: Makes tap {n}'s right side later (positive) or its left (negative).
+keywords: [offset, stereo, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}Input
+kind: pluginParam
+param: 9
+title: Tap {n} input
+summary: How much signal goes into tap {n}.
+keywords: [input, level, tap]
+tags: [plugins, effects]
+status: draft
+---
+The Legacy model treats negative values as silence.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}InputPan
+kind: pluginParam
+param: 10
+title: Tap {n} input pan
+summary: Pans what goes into tap {n}.
+keywords: [pan, input, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}InputFilter
+kind: pluginParam
+param: 11
+title: Tap {n} input filter
+summary: A filter on what goes into tap {n}: low, high, band pass, notch, shelf or peak.
+keywords: [filter, input, tap]
+tags: [plugins, effects]
+status: draft
+---
+The Legacy model offers the first four types.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}InputCutoff
+kind: pluginParam
+param: 12
+title: Tap {n} input cutoff
+summary: The frequency of tap {n}'s input filter.
+keywords: [cutoff, filter, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}InputResonance
+kind: pluginParam
+param: 13
+title: Tap {n} input resonance
+summary: The resonance, or width, of tap {n}'s input filter.
+keywords: [resonance, filter, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}Feedback
+kind: pluginParam
+param: 14
+title: Tap {n} feedback
+summary: How much of tap {n}'s echo is fed back: how many repeats it makes.
+keywords: [feedback, repeats, tap]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model, a tap at 0 feedback is silent unless Leave first echo is on.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}FeedbackMode
+kind: pluginParam
+param: 15
+title: Tap {n} feedback mode
+summary: How tap {n} feeds back: normal, ping-pong, inverted, or off.
+keywords: [feedback, ping pong, mode, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}FeedbackPan
+kind: pluginParam
+param: 16
+title: Tap {n} feedback pan
+summary: Pans tap {n}'s feedback.
+keywords: [pan, feedback, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}FeedbackFilter
+kind: pluginParam
+param: 17
+title: Tap {n} feedback filter
+summary: A filter on each repeat of tap {n}, so the echoes change as they fade.
+keywords: [filter, feedback, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}FeedbackCutoff
+kind: pluginParam
+param: 18
+title: Tap {n} feedback cutoff
+summary: The frequency of tap {n}'s feedback filter.
+keywords: [cutoff, feedback, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}FeedbackResonance
+kind: pluginParam
+param: 19
+title: Tap {n} feedback resonance
+summary: The resonance, or width, of tap {n}'s feedback filter.
+keywords: [resonance, feedback, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}StereoSeparation
+kind: pluginParam
+param: 20
+title: Tap {n} stereo
+summary: How wide tap {n}'s repeats are.
+keywords: [stereo, width, tap]
+tags: [plugins, effects]
+status: draft
+---
+The sign works the other way round in the two models.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}ModRate
+kind: pluginParam
+param: 21
+title: Tap {n} mod rate
+summary: How fast tap {n}'s delay time wobbles.
+keywords: [modulation, rate, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}ModDepth
+kind: pluginParam
+param: 22
+title: Tap {n} mod depth
+summary: How far tap {n}'s delay time wobbles, up to 4 ms.
+keywords: [modulation, depth, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}Diffusion
+kind: pluginParam
+param: 23
+title: Tap {n} diffusion
+summary: Smears tap {n}'s repeats, towards a reverb-like wash.
+keywords: [diffusion, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}GateDivision
+kind: pluginParam
+param: 24
+title: Tap {n} gate slices
+summary: Chops each of tap {n}'s echoes into slices; 0 is off.
+keywords: [gate, slices, grain, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}GateShape
+kind: pluginParam
+param: 25
+title: Tap {n} gate shape
+summary: Makes the slices fade out (negative) or swell in (positive).
+keywords: [gate, shape, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}Output
+kind: pluginParam
+param: 26
+title: Tap {n} output
+summary: How loud tap {n} is.
+keywords: [output, level, tap]
+tags: [plugins, effects]
+status: draft
+---
+Drag the tap's handle in the timeline up or down.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}OutputPan
+kind: pluginParam
+param: 27
+title: Tap {n} output pan
+summary: Places tap {n} left or right.
+keywords: [pan, output, tap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}ToNext
+kind: pluginParam
+param: 28
+title: Tap {n} to next
+summary: Sends tap {n} into the next tap, for chained echoes.
+keywords: [chain, send, tap]
+tags: [plugins, effects]
+status: draft
+---
+The last tap has no next.
+
+--- topic
+id: plugin[gl.multidelay]/params/delayModel
+kind: pluginParam
+param: 197
+title: Delay model
+summary: Which engine plays: Reference (new) or Legacy (older projects).
+keywords: [model, engine, legacy]
+tags: [plugins, effects]
+status: draft
+---
+Switching clears the echoes.
+
+--- topic
+id: plugin[gl.multidelay]/params/oversample
+kind: pluginParam
+param: 198
+title: Oversample
+summary: Runs the delay at twice the sample rate; halves the longest time.
+keywords: [oversample, quality]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}TempoTime
+kind: pluginParam
+param: 199
+title: Tap {n} tempo time
+summary: Sets tap {n}'s time in steps of the song tempo instead of milliseconds.
+keywords: [tempo, sync, tap]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}InputFilterStages
+kind: pluginParam
+param: 200
+title: Tap {n} input filter stages
+summary: Stacks tap {n}'s input filter up to three times, for a steeper slope.
+keywords: [filter, stages, tap]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}InputFilterGain
+kind: pluginParam
+param: 201
+title: Tap {n} input filter gain
+summary: How much a shelf or peak input filter raises or lowers.
+keywords: [filter, gain, tap]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+Only the shelf and peak types use it.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}InputFilterPost
+kind: pluginParam
+param: 202
+title: Tap {n} input filter post
+summary: Moves tap {n}'s input filter after the delay, so it filters only what is heard.
+keywords: [filter, post, tap]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}FeedbackFilterStages
+kind: pluginParam
+param: 203
+title: Tap {n} feedback filter stages
+summary: Stacks tap {n}'s feedback filter up to three times.
+keywords: [filter, stages, tap]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}FeedbackFilterGain
+kind: pluginParam
+param: 204
+title: Tap {n} feedback filter gain
+summary: How much a shelf or peak feedback filter raises or lowers.
+keywords: [filter, gain, tap]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+Only the shelf and peak types use it.
+
+--- topic
+id: plugin[gl.multidelay]/params/tap{n}LeaveFirstEcho
+kind: pluginParam
+param: 205
+title: Tap {n} leave first echo
+summary: Plays tap {n}'s first echo as it is, without the feedback's filter and diffusion.
+keywords: [first echo, tap]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+Shown as "1st dry"; the echo is still delayed.
+
+--- topic
+id: plugin[gl.multidelay]/params/zeroTimeAtMinimum
+kind: pluginParam
+param: 255
+title: Zero time at minimum
+summary: A tap at its shortest tempo time has no delay at all.
+keywords: [zero, time]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.multidelay]/params/gateLaw
+kind: pluginParam
+param: 256
+title: Gate law
+summary: Which version of the gate plays; set by imported projects, not in the editor.
+keywords: [gate, version, import]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.

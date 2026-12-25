@@ -1,0 +1,94 @@
+--- topic
+id: plugin[gl.scduck]
+kind: window
+title: Sidechain Ducker
+summary: A ducker that turns the track down when a sidechain or its own signal gets loud.
+keywords: [sidechain, ducking, pump, dynamics]
+tags: [plugins, effects]
+status: draft
+---
+You set the threshold, ratio, attack, release and range. A listen switch plays the key signal so you can check what triggers the ducking.
+
+--- topic
+id: plugin[gl.scduck]/params/threshold
+kind: pluginParam
+param: 0
+title: Threshold
+summary: How loud the key must get before the track is turned down.
+keywords: [threshold, ducking, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+Drag the ducking pad up or down, or the curve pad sideways.
+
+--- topic
+id: plugin[gl.scduck]/params/ratio
+kind: pluginParam
+param: 1
+title: Ratio
+summary: How strongly the track is turned down as the key goes over the threshold.
+keywords: [ratio, ducking, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+Drag the curve pad up or down.
+
+--- topic
+id: plugin[gl.scduck]/params/attack
+kind: pluginParam
+param: 2
+title: Attack
+summary: How fast the ducking sets in, from 0.5 to 200 ms.
+keywords: [attack, ducking, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+Scroll on the ducking pad.
+
+--- topic
+id: plugin[gl.scduck]/params/release
+kind: pluginParam
+param: 3
+title: Release
+summary: How fast the track comes back up: the length of the pump.
+keywords: [release, pump, ducking, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+Drag the ducking pad sideways.
+
+--- topic
+id: plugin[gl.scduck]/params/range
+kind: pluginParam
+param: 4
+title: Range
+summary: The most the track is turned down, up to 60 dB; at 0 nothing ducks.
+keywords: [range, depth, ducking]
+tags: [plugins, effects]
+status: draft
+---
+Scroll on the curve pad.
+
+--- topic
+id: plugin[gl.scduck]/params/key
+kind: pluginParam
+param: 5
+title: Key
+summary: What triggers the ducking: the sidechain input or the track's own signal.
+keywords: [key, sidechain, trigger]
+tags: [plugins, effects]
+status: draft
+---
+With no sidechain routed in, nothing ducks; Add sidechain from... routes one.
+
+--- topic
+id: plugin[gl.scduck]/params/listenToKey
+kind: pluginParam
+param: 6
+title: Listen to key
+summary: Plays the key signal instead of the track, to check what triggers the ducking.
+keywords: [listen, key, monitor, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+Only on this computer: it is not shared in a collaboration session.

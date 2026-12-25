@@ -1,0 +1,1208 @@
+--- topic
+id: plugin[gl.additive]
+kind: window
+title: Facet
+summary: An additive synth that builds sounds from up to 256 sine partials.
+keywords: [additive, partials, spectrum, morph]
+tags: [plugins, instruments]
+status: draft
+---
+Two timbres, built-in or analysed from a sample, are blended by Morph and shaped by tilt, prism, scatter and a 12-step mask. A partial filter with its own envelope, resonance shapes and a comb phaser then shapes the spectrum across frequency.
+
+--- topic
+id: plugin[gl.additive]/params/timbreA
+kind: pluginParam
+param: 0
+title: Timbre A
+summary: The first spectrum: a built-in wave shape or the custom one from an analysed sample.
+keywords: [timbre, spectrum, wave]
+tags: [plugins, instruments]
+status: draft
+---
+The drawn partials shape it. Custom plays a saw until a sample is analysed.
+
+--- topic
+id: plugin[gl.additive]/params/timbreB
+kind: pluginParam
+param: 1
+title: Timbre B
+summary: The second spectrum, which morph blends towards.
+keywords: [timbre, spectrum, morph]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/morph
+kind: pluginParam
+param: 2
+title: Morph
+summary: Blends from timbre A to timbre B.
+keywords: [morph, blend]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/morphEnv
+kind: pluginParam
+param: 3
+title: Morph envelope
+summary: How far the filter envelope moves the morph, up or down.
+keywords: [morph, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/partials
+kind: pluginParam
+param: 4
+title: Partials
+summary: How many partials (sine waves) make up the sound, 1 to 256.
+keywords: [partials, harmonics]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/tilt
+kind: pluginParam
+param: 5
+title: Tilt
+summary: Tilts the spectrum darker or brighter, in dB per octave of partials.
+keywords: [tilt, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/oddEven
+kind: pluginParam
+param: 6
+title: Odd/even
+summary: Positive cuts the even partials, negative the odd ones.
+keywords: [odd, even, harmonics]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/sub
+kind: pluginParam
+param: 7
+title: Sub
+summary: Adds a sine an octave below.
+keywords: [sub, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/half3
+kind: pluginParam
+param: 104
+title: Half 3
+summary: Adds a sine at one and a half times the pitch.
+keywords: [harmonic, sine]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/half5
+kind: pluginParam
+param: 105
+title: Half 5
+summary: Adds a sine at two and a half times the pitch.
+keywords: [harmonic, sine]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/prism
+kind: pluginParam
+param: 8
+title: Prism
+summary: Stretches or squeezes the partials out of their harmonic places.
+keywords: [prism, inharmonic, stretch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/scatter
+kind: pluginParam
+param: 9
+title: Scatter
+summary: Moves each partial a little out of tune at random.
+keywords: [scatter, random, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/seed
+kind: pluginParam
+param: 10
+title: Seed
+summary: The number the random spectrum, scatter and noise shape start from.
+keywords: [seed, random]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/phaseRand
+kind: pluginParam
+param: 11
+title: Phase random
+summary: Starts each partial at a random point in its wave.
+keywords: [phase, random]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/blur
+kind: pluginParam
+param: 12
+title: Blur
+summary: Smooths changes in the spectrum; higher partials follow more slowly.
+keywords: [blur, smooth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/maskMix
+kind: pluginParam
+param: 13
+title: Mask mix
+summary: How much the 12-step mask shapes the partials.
+keywords: [mask, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/mask{n}
+kind: pluginParam
+param: 84
+title: Mask step {n}
+summary: The level of every 12th partial, from partial {n} on.
+keywords: [mask, step]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/partial{n}
+kind: pluginParam
+param: 52
+title: Partial {n}
+summary: The level of partial {n} in timbre A.
+keywords: [partial, harmonic, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/eqBand{n}
+kind: pluginParam
+param: 98
+title: Timbre EQ band {n}
+summary: Raises or lowers the partials around band {n}, from silence to four times louder.
+keywords: [eq, timbre, band]
+tags: [plugins, instruments]
+status: draft
+---
+The six bands sit at partials 1, 2, 4, 8, 16 and 32; the first and last are shelves.
+
+--- topic
+id: plugin[gl.additive]/params/lowProtect
+kind: pluginParam
+param: 106
+title: Low protect
+summary: Fades out partials below 16 to 256 Hz.
+keywords: [low, protect, bass]
+tags: [plugins, instruments]
+status: draft
+---
+The sub sines are not affected.
+
+--- topic
+id: plugin[gl.additive]/params/grit
+kind: pluginParam
+param: 109
+title: Grit
+summary: Shifts the partials into a rough, inharmonic pattern.
+keywords: [grit, inharmonic]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/detune[#param:110]
+kind: pluginParam
+param: 110
+title: Partial detune
+summary: Detunes the higher partials more than the lower ones, up to 1200 cents.
+keywords: [detune, partials, stretch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/filter
+kind: pluginParam
+param: 14
+title: Filter
+summary: The shape of the partial filter: low-pass, band, comb and more, or off.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/filterScale
+kind: pluginParam
+param: 127
+title: Filter scale
+summary: Whether the filter's width is measured in octaves or in Hz.
+keywords: [filter, scale]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/cutoff
+kind: pluginParam
+param: 15
+title: Cutoff
+summary: Where the partial filter works, 30 Hz to 20 kHz.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/width
+kind: pluginParam
+param: 16
+title: Width
+summary: How wide the filter's slope is.
+keywords: [width, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/resonance
+kind: pluginParam
+param: 17
+title: Resonance
+summary: Boosts the partials around the cutoff in the resonance shape.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/resoShape
+kind: pluginParam
+param: 128
+title: Resonance shape
+summary: The shape of the resonance: peak, spring, plateau and more.
+keywords: [resonance, shape]
+tags: [plugins, instruments]
+status: draft
+---
+Dip and ramp cut instead of boost.
+
+--- topic
+id: plugin[gl.additive]/params/resoOffset
+kind: pluginParam
+param: 130
+title: Resonance offset
+summary: Moves the resonance up to two octaves away from the cutoff.
+keywords: [resonance, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/resoScale
+kind: pluginParam
+param: 131
+title: Resonance scale
+summary: Whether the resonance shape is measured in octaves or in Hz.
+keywords: [resonance, scale]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/adaptiveWidth
+kind: pluginParam
+param: 132
+title: Adaptive width
+summary: Makes the resonance wider for higher notes.
+keywords: [resonance, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/trackMotion
+kind: pluginParam
+param: 133
+title: Track motion
+summary: Lets the resonance follow the cutoff as the envelope and LFO move it.
+keywords: [resonance, motion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/selfOsc
+kind: pluginParam
+param: 129
+title: Self-oscillation
+summary: Adds a sine at the resonance's centre.
+keywords: [self-oscillation, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+It is off while the filter is off.
+
+--- topic
+id: plugin[gl.additive]/params/keyTrack
+kind: pluginParam
+param: 18
+title: Key tracking
+summary: Makes the cutoff follow the notes played, around middle C.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/envAmount
+kind: pluginParam
+param: 19
+title: Envelope amount
+summary: How far the filter envelope moves the cutoff, up to 8 octaves either way.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/envAttack
+kind: pluginParam
+param: 20
+title: Filter envelope attack
+summary: How long the filter envelope takes to rise.
+keywords: [filter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/envDecay
+kind: pluginParam
+param: 21
+title: Filter envelope decay
+summary: How long the filter envelope takes to fall to its sustain.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/envSustain
+kind: pluginParam
+param: 22
+title: Filter envelope sustain
+summary: The level the filter envelope holds while the key is down.
+keywords: [filter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/envRelease
+kind: pluginParam
+param: 23
+title: Filter envelope release
+summary: How long the filter envelope takes to fall after the key is let go.
+keywords: [filter, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/envAttSlope
+kind: pluginParam
+param: 124
+title: Envelope attack slope
+summary: Bends the filter envelope's attack fast or slow at the start.
+keywords: [envelope, slope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/envDecSlope
+kind: pluginParam
+param: 125
+title: Envelope decay slope
+summary: Bends the filter envelope's decay and release.
+keywords: [envelope, slope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/adaptiveEnv
+kind: pluginParam
+param: 126
+title: Adaptive envelope
+summary: Makes the filter envelope faster for higher notes.
+keywords: [envelope, adaptive]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/phaser
+kind: pluginParam
+param: 24
+title: Phaser
+summary: How much the comb phaser cuts notches through the partials.
+keywords: [phaser, comb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/phaserShape
+kind: pluginParam
+param: 137
+title: Phaser shape
+summary: The shape of the phaser's notches.
+keywords: [phaser, shape]
+tags: [plugins, instruments]
+status: draft
+---
+Linear turns the phaser off.
+
+--- topic
+id: plugin[gl.additive]/params/phaserScale
+kind: pluginParam
+param: 138
+title: Phaser scale
+summary: Whether the notches are spaced in octaves or in Hz.
+keywords: [phaser, scale]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/density
+kind: pluginParam
+param: 25
+title: Density
+summary: How many notches the phaser makes.
+keywords: [phaser, density]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/offset
+kind: pluginParam
+param: 26
+title: Offset
+summary: Slides the phaser's notches along the partials.
+keywords: [phaser, offset]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/motion
+kind: pluginParam
+param: 27
+title: Motion
+summary: Moves the phaser's notches by themselves while a note plays.
+keywords: [phaser, motion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/keyOffset
+kind: pluginParam
+param: 140
+title: Key offset
+summary: Moves the phaser's notches with the note played.
+keywords: [phaser, key]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/pluck
+kind: pluginParam
+param: 28
+title: Pluck
+summary: Makes higher partials fade away first, like a plucked string.
+keywords: [pluck, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/pluckTime
+kind: pluginParam
+param: 29
+title: Pluck time
+summary: How long the pluck takes to fade.
+keywords: [pluck, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/pluckMasked
+kind: pluginParam
+param: 120
+title: Pluck masked
+summary: Lets the mask set how much each partial is plucked.
+keywords: [pluck, mask]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/pluckAlt
+kind: pluginParam
+param: 121
+title: Pluck alternative
+summary: Lets the upper partials ring longer instead.
+keywords: [pluck, alternative]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/pluckOnRelease
+kind: pluginParam
+param: 122
+title: Pluck on release
+summary: Starts the pluck's fade when the key is let go.
+keywords: [pluck, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/harmonizer
+kind: pluginParam
+param: 141
+title: Harmonizer
+summary: How much the harmonizer adds copies of the partials higher up.
+keywords: [harmonizer]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/harmWidth
+kind: pluginParam
+param: 142
+title: Harmonizer width
+summary: How many copies the harmonizer adds and how they fade.
+keywords: [harmonizer, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/harmStrength
+kind: pluginParam
+param: 143
+title: Harmonizer strength
+summary: How loud the harmonizer's copies are.
+keywords: [harmonizer, strength]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/harmType
+kind: pluginParam
+param: 144
+title: Harmonizer type
+summary: Where the copies land: octaves above, or the next partials.
+keywords: [harmonizer, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/harmPosition
+kind: pluginParam
+param: 145
+title: Harmonizer position
+summary: Where the harmonizer works: before the filter, phaser or pluck, or last.
+keywords: [harmonizer, position]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/unison
+kind: pluginParam
+param: 30
+title: Unison
+summary: How many copies of each note play, 1 to 9.
+keywords: [unison, voices]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/unisonType
+kind: pluginParam
+param: 136
+title: Unison type
+summary: How the copies are spread: evenly, alternating, or smeared at random.
+keywords: [unison, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/detune
+kind: pluginParam
+param: 31
+title: Unison detune
+summary: How far the unison copies are detuned, up to 100 cents.
+keywords: [unison, detune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/spread
+kind: pluginParam
+param: 32
+title: Unison pan
+summary: How far the unison copies spread left and right.
+keywords: [unison, pan, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/unisonPhase
+kind: pluginParam
+param: 134
+title: Unison phase
+summary: Starts the unison copies at random points in their waves.
+keywords: [unison, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/unisonVar
+kind: pluginParam
+param: 135
+title: Unison variation
+summary: Moves the copies' detune a little at random.
+keywords: [unison, variation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/attack
+kind: pluginParam
+param: 33
+title: Attack
+summary: How long each note takes to fade in.
+keywords: [amp, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/decay
+kind: pluginParam
+param: 34
+title: Decay
+summary: How long each note takes to fall to its sustain level.
+keywords: [amp, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/sustain
+kind: pluginParam
+param: 35
+title: Sustain
+summary: The level a held note settles at.
+keywords: [amp, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/release
+kind: pluginParam
+param: 36
+title: Release
+summary: How long a note fades after the key is let go.
+keywords: [amp, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoShape
+kind: pluginParam
+param: 37
+title: LFO shape
+summary: The LFO's wave, or a source such as the filter envelope, key or velocity.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoRate
+kind: pluginParam
+param: 38
+title: LFO rate
+summary: How fast the LFO runs; with tempo on, in cycles per bar.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoTempo
+kind: pluginParam
+param: 149
+title: LFO tempo
+summary: Times the LFO to the tempo.
+keywords: [lfo, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoFade
+kind: pluginParam
+param: 147
+title: LFO fade
+summary: How long the LFO takes to fade in after a note starts.
+keywords: [lfo, fade]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoGlobal
+kind: pluginParam
+param: 148
+title: LFO global
+summary: Runs one LFO for all notes instead of restarting it per note.
+keywords: [lfo, global]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.additive]/params/lfoPitch
+kind: pluginParam
+param: 39
+title: LFO to pitch
+summary: How far the LFO bends the pitch, up to 12 semitones.
+keywords: [lfo, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoCutoff
+kind: pluginParam
+param: 40
+title: LFO to cutoff
+summary: How far the LFO moves the cutoff, up to 6 octaves.
+keywords: [lfo, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoPhaser
+kind: pluginParam
+param: 41
+title: LFO to phaser
+summary: How far the LFO slides the phaser's notches.
+keywords: [lfo, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoMorph
+kind: pluginParam
+param: 42
+title: LFO to morph
+summary: How far the LFO moves the morph.
+keywords: [lfo, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoMask
+kind: pluginParam
+param: 107
+title: LFO to mask
+summary: How far the LFO moves the mask mix.
+keywords: [lfo, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing with the mask mix at 100%.
+
+--- topic
+id: plugin[gl.additive]/params/lfoDensity
+kind: pluginParam
+param: 139
+title: LFO to density
+summary: How far the LFO changes the phaser's density.
+keywords: [lfo, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/lfoHarm
+kind: pluginParam
+param: 146
+title: LFO to harmonizer
+summary: How far the LFO changes the harmonizer's width.
+keywords: [lfo, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/tremolo
+kind: pluginParam
+param: 108
+title: Tremolo
+summary: How much the LFO swings the level between left and right.
+keywords: [tremolo, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/vibratoDepth
+kind: pluginParam
+param: 111
+title: Vibrato
+summary: Adds a 5.5 Hz vibrato of up to a semitone, fading in.
+keywords: [vibrato]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/glide
+kind: pluginParam
+param: 43
+title: Glide
+summary: How long each note glides from the last, up to a second.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/voiceMode
+kind: pluginParam
+param: 123
+title: Voice mode
+summary: Poly, mono, either with glide, or auto (mono with glide when glide is up).
+keywords: [voice, mode, mono]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/voices
+kind: pluginParam
+param: 44
+title: Voices
+summary: How many notes can play at once, 1 to 16.
+keywords: [voices, polyphony]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/pitch
+kind: pluginParam
+param: 96
+title: Pitch
+summary: Transposes the instrument by up to 24 semitones.
+keywords: [pitch, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/fine
+kind: pluginParam
+param: 97
+title: Fine
+summary: Fine-tunes the instrument by up to 100 cents.
+keywords: [fine, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/volume
+kind: pluginParam
+param: 45
+title: Volume
+summary: The output level.
+keywords: [volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/velAttack
+kind: pluginParam
+param: 112
+title: Velocity to attack
+summary: Harder notes get a shorter attack.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/velRelease
+kind: pluginParam
+param: 113
+title: Velocity to release
+summary: How fast the key is let go changes the release time.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/velVolume
+kind: pluginParam
+param: 114
+title: Velocity to volume
+summary: Softer notes play quieter.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.additive]/params/velEnvAmount
+kind: pluginParam
+param: 115
+title: Velocity to envelope
+summary: Softer notes move the filter less.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/velPluck
+kind: pluginParam
+param: 116
+title: Velocity to pluck
+summary: Harder notes pluck for longer.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/velHarmonizer
+kind: pluginParam
+param: 117
+title: Velocity to harmonizer
+summary: Softer notes widen the harmonizer less.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/velGlide
+kind: pluginParam
+param: 118
+title: Velocity to glide
+summary: Harder notes glide faster.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/velUnison
+kind: pluginParam
+param: 119
+title: Velocity to unison
+summary: Softer notes detune the unison less.
+keywords: [velocity]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/chorus
+kind: pluginParam
+param: 46
+title: Chorus
+summary: How much chorus is heard.
+keywords: [chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/chorusType
+kind: pluginParam
+param: 150
+title: Chorus type
+summary: The chorus character, from classic to flanger, wide and vibrato.
+keywords: [chorus, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/delay
+kind: pluginParam
+param: 47
+title: Delay
+summary: How loud the delay is.
+keywords: [delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/delayType
+kind: pluginParam
+param: 151
+title: Delay type
+summary: Straight, ping-pong or wide.
+keywords: [delay, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/delayTime
+kind: pluginParam
+param: 48
+title: Delay time
+summary: How long the delay waits, up to 1.5 seconds.
+keywords: [delay, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/feedback
+kind: pluginParam
+param: 49
+title: Delay feedback
+summary: How many times the delay repeats.
+keywords: [delay, feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/reverb
+kind: pluginParam
+param: 50
+title: Reverb
+summary: How loud the reverb is.
+keywords: [reverb]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/reverbType
+kind: pluginParam
+param: 152
+title: Reverb type
+summary: The reverb's space, from room to hall, church and booth.
+keywords: [reverb, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/room
+kind: pluginParam
+param: 51
+title: Room
+summary: How large the reverb's room is.
+keywords: [reverb, room]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/compType
+kind: pluginParam
+param: 153
+title: Compressor type
+summary: Off, a limiter, or warm, hot or driven saturation.
+keywords: [compressor, saturation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.additive]/params/comp
+kind: pluginParam
+param: 154
+title: Compressor amount
+summary: How hard the compressor drives.
+keywords: [compressor, drive]
+tags: [plugins, instruments]
+status: draft
+---
+It does nothing while the type is off.

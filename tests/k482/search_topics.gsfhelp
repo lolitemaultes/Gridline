@@ -1,0 +1,749 @@
+--- topic
+id: type:knob.unipolar
+kind: type
+title: Knob
+summary: Drag up or down to turn it; double-click returns it to its default.
+keywords: [knob, drag, default, fine]
+tags: [controls]
+status: draft
+---
+Hold **Shift** while dragging for fine steps, or use the mouse wheel. Right-click for the control's menu:
+type a value, link a controller or automate it.
+
+--- topic
+id: type:knob.bipolar
+kind: type
+title: Knob with a centre
+summary: Drag up or down to turn it either way; double-click returns it to the centre.
+keywords: [knob, centre, drag, fine]
+tags: [controls]
+status: draft
+---
+The centre is the neutral position. Hold **Shift** while dragging for fine steps.
+
+--- topic
+id: type:fader.volume
+kind: type
+title: Volume fader
+summary: Drag the handle to set the level; double-click returns it to its default.
+keywords: [fader, volume, level, gain]
+tags: [controls, mixing]
+status: draft
+---
+Hold **Shift** while dragging for fine steps. The scale shows decibels; the top of the travel adds gain.
+
+--- topic
+id: cmd:file.new
+kind: command
+title: New project
+summary: Starts an empty project; the open one asks to be saved first if it changed.
+keywords: [new, project, empty]
+tags: [files]
+status: draft
+---
+
+--- topic
+id: cmd:file.open
+kind: command
+title: Open project
+summary: Opens a project file from disk.
+keywords: [open, project, load]
+tags: [files]
+status: draft
+---
+
+--- topic
+id: cmd:file.save
+kind: command
+title: Save
+summary: Writes the project to its file, or asks for a name the first time.
+keywords: [save, project, file]
+tags: [files]
+related: [cmd:file.open]
+status: draft
+---
+
+--- topic
+id: cmd:help.context
+kind: command
+title: Help for this
+summary: Opens the help card of the element under the pointer.
+keywords: [help, card, what, explain]
+tags: [view]
+related: [cmd:help.shortcuts]
+status: draft
+---
+Point at any button, knob or field and press {cmd:help.context}. Press it again, press Esc or move the pointer
+away to close the card.
+
+--- topic
+id: cmd:help.shortcuts
+kind: command
+title: Keyboard shortcuts
+summary: Lists every command with its keys, to read or change them.
+keywords: [keys, shortcuts, bindings]
+tags: [keys]
+status: draft
+---
+
+--- topic
+id: cmd:help.whatsThis
+kind: command
+title: What's this?
+summary: Click any element to open its help card instead of using it.
+keywords: [help, what, explain, card]
+tags: [view]
+related: [cmd:help.context]
+status: draft
+---
+A strip at the top shows while it is on. Esc closes an open card, and Esc again leaves it.
+
+--- topic
+id: browser/addFolder
+kind: control
+title: Add folder
+summary: Add a folder of samples or projects to the browser (it is indexed for search)
+tags: [browser]
+status: draft
+---
+
+--- topic
+id: browser/refresh
+kind: control
+title: Refresh
+summary: Refresh: re-read folders and index new or changed files
+tags: [browser]
+status: draft
+---
+
+--- topic
+id: browser/tabs/addTab
+kind: control
+title: Add tab
+summary: Add a tab: a folder, or a tab you closed
+tags: [browser]
+status: draft
+---
+
+--- topic
+id: browser/toolbar/collapse
+kind: control
+title: Collapse
+summary: Collapse all folders
+tags: [browser]
+status: draft
+---
+
+--- topic
+id: channelRack/add
+kind: control
+title: Add
+summary: Add an instrument channel
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack/addChannel
+kind: control
+title: Add channel
+summary: Add an instrument channel (or drop an instrument / audio file onto the rack)
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack/barsdn
+kind: control
+title: Barsdn
+summary: Shorter pattern
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack/barsup
+kind: control
+title: Barsup
+summary: Longer pattern
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack/group
+kind: control
+title: Group
+summary: Display group: show all channels or one group (groups are saved with the project)
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack/row[#channel:*]/mixerTrack
+kind: control
+title: Mixer track
+summary: Mixer track: drag up or down, or scroll, to change it; right-click to pick (M = master)
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack/row[#channel:*]/notes
+kind: control
+title: Notes
+summary: Piano-roll notes: click to edit them in the piano roll
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelRack/spb
+kind: control
+title: Spb
+summary: Steps per bar
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/a
+kind: control
+title: A
+summary: Compare: state A
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/b
+kind: control
+title: B
+summary: Compare: state B
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/color
+kind: control
+title: Color
+summary: Channel colour
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/copyab
+kind: control
+title: Copyab
+summary: Copy the current state to the other compare slot
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/header/name
+kind: control
+title: Name
+summary: Snare
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/inst
+kind: control
+title: Inst
+summary: Instrument
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/name
+kind: control
+title: Name
+summary: Channel name
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/next
+kind: control
+title: Next
+summary: Next preset
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/preset
+kind: control
+title: Preset
+summary: Presets: factory sounds, your saved presets and imported libraries (type to search)
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/prev
+kind: control
+title: Prev
+summary: Previous preset
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/route
+kind: control
+title: Route
+summary: Mixer track this channel plays through
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/save
+kind: control
+title: Save
+summary: Save as a user preset
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: channelSettings[#channel:*]/strip
+kind: control
+title: Strip
+summary: Show the channel strip (volume, pan, pitch, keyboard)
+tags: [channels]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/a
+kind: control
+title: A
+summary: Compare: state A
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/b
+kind: control
+title: B
+summary: Compare: state B
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/copyab
+kind: control
+title: Copyab
+summary: Copy the current state to the other compare slot
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/macros/fold
+kind: control
+title: Fold
+summary: The eight macro knobs of this mixer track: each can drive controls of any effect on it
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/next
+kind: control
+title: Next
+summary: Next preset
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/on
+kind: control
+title: On
+summary: Bypass this effect
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/preset
+kind: control
+title: Preset
+summary: Presets: factory sounds, your saved presets and imported libraries (type to search)
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/prev
+kind: control
+title: Prev
+summary: Previous preset
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/save
+kind: control
+title: Save
+summary: Save as a user preset
+tags: [effects]
+status: draft
+---
+
+--- topic
+id: mixer
+kind: window
+title: Mixer
+summary: Every track's level, pan and effects, side by side, ending at the master.
+keywords: [mixer, tracks, strips, master, effects]
+tags: [mixer, mixing]
+see: [docs/mixer.md#the-master-zone-the-strips-and-the-inspector]
+status: draft
+---
+Each strip is one mixer track. Channels play into the track their rack row routes to; tracks send on to the
+master or to other tracks.
+
+The inspector beside the strips shows the selected track: its effect slots, its sends and where its input
+comes from.
+
+--- topic
+id: mixer/inspector/effects/header
+kind: control
+title: Header
+summary: Fold this section
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/eq/header
+kind: control
+title: Header
+summary: Open this section
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/input/clip
+kind: control
+title: Clip
+summary: Clip lamp: lights when the input reaches 0 dBFS
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/input/polarity
+kind: control
+title: Polarity
+summary: Invert the input's polarity (before the effects and the recording)
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/input/source
+kind: control
+title: Source
+summary: Device input feeding this track · no input device open: Settings → Audio
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/input/trim
+kind: control
+title: Trim
+summary: Input gain before the track's effects, -24 to +24 dB (double-click: 0 dB)
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/sends/header
+kind: control
+title: Header
+summary: Fold this section
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/sends/row[#mixer:*]/pre
+kind: control
+title: Pre
+summary: Pre-fader send: taps the track before its volume and pan
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/sends/row[#mixer:*]/remove
+kind: control
+title: Remove
+summary: Remove send
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/sends/row[#mixer:*]/sidechainOnly
+kind: control
+title: Sidechain only
+summary: Sidechain only: feeds the destination's sidechain input, no audio
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/strip/disable
+kind: control
+title: Disable
+summary: Disable: the input passes straight through (no effects, EQ, fader) and costs no CPU
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/strip/header
+kind: control
+title: Header
+summary: Fold this section
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/strip/mono
+kind: control
+title: Mono
+summary: Make the track mono (stereo separation fully merged) or stereo again
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/strip/polarity
+kind: control
+title: Polarity
+summary: Reverse polarity (selected tracks)
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/strip/swapLR
+kind: control
+title: Swap lr
+summary: Swap left and right (selected tracks)
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/inspector/strip/threaded
+kind: control
+title: Threaded
+summary: Allow threaded processing (off: the track always runs on the audio thread)
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/strips/addtrack
+kind: control
+title: Addtrack
+summary: Add a mixer track
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/strips/strip[#mixer:*]/solo
+kind: control
+title: Solo
+summary: Solo (keeps tracks routed to and from it)
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/toolbar/hold
+kind: control
+title: Hold
+summary: Meters hold their peaks for a moment
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/toolbar/meter[#option:*]
+kind: control
+title: Meter
+summary: Meters: peak, RMS (average level) or both
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/toolbar/routing
+kind: control
+title: Routing
+summary: Routing overview: every route between the tracks
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/toolbar/rows[#option:*]
+kind: control
+title: Rows
+summary: Rows of tracks: inserts wrap into this many rows
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: mixer/toolbar/slots
+kind: control
+title: Slots
+summary: Show each strip's effects on the strip (name and on / off)
+tags: [mixer]
+status: draft
+---
+
+--- topic
+id: pianoRoll/channel
+kind: control
+title: Channel
+summary: Target channel: the channel being edited (tick others in the list to edit them here too)
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/pattern
+kind: control
+title: Pattern
+summary: Double the pattern's length (its notes and automation repeat)
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: pianoRoll/stamp
+kind: control
+title: Stamp
+summary: Chord stamp: pick a chord for Draw and Paint to place (the clicked key is its root)
+tags: [piano-roll]
+status: draft
+---
+
+--- topic
+id: playlist
+kind: window
+title: Playlist
+summary: The song laid out in time: clips on tracks, from left to right.
+keywords: [playlist, arrangement, song, clips, tracks]
+tags: [playlist, arrangement]
+status: draft
+---
+Each clip plays a pattern, an audio file or an automation curve on its track. Drag a clip to move it, its edge to
+make it longer or shorter, and right-click it for its menu.
+
+--- topic
+id: playlist/toolbar/source
+kind: control
+title: Source
+summary: Current clip source: click to choose, right-click: rename & options
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: settings/askToSetUpATrackWhenNothingIsArmed
+kind: control
+title: Ask to set up atrack when nothing is armed
+summary: Record and Play with no mixer track armed asks whether to arm one with your audio input
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/indev
+kind: control
+title: Indev
+summary: Device that mixer track inputs record from (the mixer's INPUT selector picks the channels)
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/measure
+kind: control
+title: Measure
+summary: Measures the round trip through a loopback cable
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/offms
+kind: control
+title: Offms
+summary: Manual offset on top of the automatic one (positive = recordings land later)
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/systemAudio
+kind: control
+title: System audio
+summary: The operating system's audio: works with every device
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: topBar/home
+kind: control
+title: Home
+summary: Home: recent projects and templates (right-click: main menu)
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: topBar/performance
+kind: control
+title: Performance
+summary: Master output level and audio processing load (click: Performance window)
+tags: [transport]
+status: draft
+---
+
+--- topic
+id: topBar/play
+kind: control
+title: Play
+summary: Play / pause (Space)
+tags: [transport]
+status: draft
+---
+

@@ -72,6 +72,23 @@ bool isImageLinePlugin(const std::string& vendor, const std::string& name, const
 std::string suiteVst3Type(const std::string& glType);
 const suite::Member* suiteMemberOfType(const std::string& hostedType);
 
+// K-484: what the decoder does with a third-party plugin, named by the decoder table (FlpDecoderTable.cpp; a
+// single-plugin file's own table) so that a file which hosts nothing links none of it. Each returns true when it
+// filled `m`; `label` names the plugin in the report.
+struct WrapperHosting {
+  bool (*installed)(Context& c, const WrapperInfo& w, const std::string& label, PluginMapping& m);       // the plugin itself
+  bool (*installedSerum)(Context& c, const WrapperInfo& w, const std::string& label, PluginMapping& m);  // K-399: another Serum
+  bool (*unscanned)(const std::string& type);  // not scanned yet, so it may still be installed
+  void (*reportMissing)(Context& c, const std::string& label, const std::string& type);  // scanned and not usable
+};
+using WrapperStandIn = bool (*)(Context& c, const WrapperInfo& w, const std::string& label, PluginMapping& m);
+// The real ones (FlpWrapperHosts.cpp).
+const WrapperHosting& hostedPluginsOfWrappers();
+bool standInForWrapped(Context& c, const WrapperInfo& w, const std::string& label, PluginMapping& m);
+// This program's: nullptr where a file has none.
+const WrapperHosting* wrapperHosting();
+WrapperStandIn wrapperStandIn();
+
 void registerWrapperDecoder(std::map<std::string, PluginDecoder>& d);
 
 }  // namespace gl::flp

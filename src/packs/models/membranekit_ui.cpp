@@ -10,18 +10,48 @@
 //   row 4: Equalizer (on, eight bands) and Limiter (on, gain, release) on one row of twelve cells.
 // The reserved parameters of the reference layout (one per channel, two of the kit) have no control. The
 // selected channel, bank, pattern and page are per-person view state (never in the plugin state).
+#include "../../app/LayoutAudit.h"
 #include <cmath>
 #include <map>
+#include "../../app/GsfLive.h"
+#include "../../core/KeyCaps.h"
 #include "../../app/KeyLight.h"
 #include "drums.h"
 #include "../spacefx/hb2_row.h"
 #include "membrane_ui.h"
+#include "../../core/KeyCaps.h"
+#include "stepper_ui.h"
 
 namespace gl::packs::models {
 
 void drawMembraneKitB21(App& a, const PluginTarget& t, float width);
 
 namespace {
+// K-544: a view picker (one of N, plugin view state, not a parameter) as one segmented control: one track, joined
+// segments, the chosen one tinted. `path` (GSF item path prefix) gets the index + `base` and "]". `spoken` (K-475 A8f):
+// the segment's name for screen readers, a whole format its label goes into ("Pattern %s").
+void pickSeg(const dusk::Canvas& cv, const char* id, float x, float y, float w, int n, int* cur, ImU32 col, const char* hint,
+             const char* path, int base, const char* const* labels = nullptr, const char* spoken = nullptr) {
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + dusk::lg::kCtl);
+  dusk::segTrack(cv, ta, tb);
+  for (int k = 0; k < n; ++k) {
+    const std::string sid = std::string(id) + std::to_string(k), lb = labels ? std::string(labels[k]) : std::to_string(k + 1);
+    ImVec2 c0, c1;
+    ui::face::segmentRect(ta, tb, n, k, 0.0f, &c0, &c1);
+    ImGui::SetCursorScreenPos(c0);
+    const bool hit = ImGui::InvisibleButton(sid.c_str(), ImVec2(std::max(1.0f, c1.x - c0.x), std::max(1.0f, c1.y - c0.y)));
+    if (path) gsf::live::item((std::string(path) + std::to_string(k + base) + "]").c_str());
+    if (a11ytree::collecting()) {
+      a11ytree::node(a11y::Role::Radio, spoken ? keycaps::fill(spoken, {lb}) : std::string(i18n::tr(lb.c_str())));
+      if (*cur == k) a11ytree::states(a11y::state::Selected);
+    }
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+    if (hov && hint) app().setHint(i18n::tr(hint));
+    dusk::segInTrack(cv, ta, tb, n, k, *cur == k, hov, held, false, col, i18n::tr(lb.c_str()), 10.0f, "membranekit::pickSeg");
+    if (hit) *cur = k;
+  }
+}
+
 
 using namespace dr;
 using namespace b21;
@@ -112,9 +142,9 @@ void drawMembraneKitB21(App& a, const PluginTarget& t, float width) {
       const float px = kPad + pad + colW * (i % 4), py = y + kCapH + (i / 4) * 64;
       ImGui::PushID(ch);
       lg::knob(a, t, cv, kitPad(ch, KpVolume), px + 18, py, 28, "", 36, chCol, [](double) { return std::string(); });
-      if (ImGui::IsItemHovered()) a.setHint(fmt("Channel %.0f volume", ch + 1) + "   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)");
+      if (ImGui::IsItemHovered()) a.setHint(keycaps::fill(i18n::N_("Channel %s volume   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)"), {std::to_string(ch + 1)}));
       lg::knob(a, t, cv, kitPad(ch, KpPan), px + 18, py + 32, 22, "", 36, chCol, [](double) { return std::string(); });
-      if (ImGui::IsItemHovered()) a.setHint(fmt("Channel %.0f pan", ch + 1) + "   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)");
+      if (ImGui::IsItemHovered()) a.setHint(keycaps::fill(i18n::N_("Channel %s pan   (drag \xC2\xB7 double-click to reset \xC2\xB7 right-click for menu)"), {std::to_string(ch + 1)}));
       // Pad tile: click plays the channel's key and selects it.
       const float tx = px + 40, tw = colW - 40 - 8 - 40 - 6, th = 56;
       const int key = static_cast<int>(std::lround(k401fx::pv(st, kitPad(ch, KpKey), static_cast<float>(60 + ch))));
@@ -122,6 +152,7 @@ void drawMembraneKitB21(App& a, const PluginTarget& t, float width) {
         const ImVec2 p0 = cv.p(tx, py), p1 = cv.p(tx + tw, py + th);
         ImGui::SetCursorScreenPos(p0);
         ImGui::InvisibleButton("##play", ImVec2(p1.x - p0.x, p1.y - p0.y));
+        gsf::live::item(("channels/channel[#pad:" + std::to_string(ch + 1) + "]/play").c_str());  // K-482 H1: the pad tile
         const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
         lg::face(cv, p0, p1, u.sel == ch || act, hov, chCol);
         if (t.isChannel()) keylight::drawFlash(cv.dl, p0, p1, cv.c.hot, keylight::flash(a, t.owner, key) * (cv.c.dark ? 1.0f : 0.45f), cv.d(4.0f));
@@ -132,6 +163,10 @@ void drawMembraneKitB21(App& a, const PluginTarget& t, float width) {
         if (ImGui::IsItemDeactivated()) a.engine.noteOff(t.owner, key);
         const std::string num = std::to_string(ch + 1), kn = noteName(key), nm = channelName(d, ch);
         const bool muted = k401fx::bv(st, kitPad(ch, KpMute), false);
+        if (a11ytree::collecting()) {  // K-475 A8f: plays the channel while held and shows it; its name and key as the value
+          a11ytree::node(a11y::Role::Button, keycaps::fill(i18n::N_("Channel %s"), {num}), nm + ", " + kn + (muted ? std::string(", ") + i18n::tr("muted") : std::string()));
+          if (u.sel == ch) a11ytree::states(a11y::state::Selected);
+        }
         lg::text(cv, app().fontMono, lg::kFValue, tx + 8, py + 7, u.sel == ch ? chCol : cv.c.textDim, num.c_str());
         lg::textRight(cv, app().fontMono, lg::kFValue, tx + tw - 8, py + 7, cv.c.textDim, kn.c_str());
         cv.dl->PushClipRect(p0, ImVec2(p1.x - cv.d(4.0f), p1.y), true);
@@ -139,7 +174,7 @@ void drawMembraneKitB21(App& a, const PluginTarget& t, float width) {
         cv.dl->AddText(cv.p(tx + 8, py + th - 26), muted ? cv.c.textDim : cv.c.textHi, nm.c_str());
         ImGui::PopFont();
         cv.dl->PopClipRect();
-        if (hov) a.setHint("Channel " + num + " (" + kn + ", " + nm + ")   click: play and edit");
+        if (hov) a.setHint(keycaps::fill(i18n::N_("Channel %s (%s, %s)   click: play and edit"), {num, kn, nm}));
         lg::geo("btn", "pad", tx, py, tw, th);
       }
       const float mx = tx + tw + 6;
@@ -157,9 +192,9 @@ void drawMembraneKitB21(App& a, const PluginTarget& t, float width) {
     knob(a, t, cv, kitPad(u.sel, KpKey), X(2), ky, "Key", c14, masCol, [](double v) { return noteName(static_cast<int>(std::lround(v))); },
          "the key that plays the selected channel");
     const float sx = xMaster + pad, sw = wMaster - 2 * pad, bw = (sw - 4) * 0.5f;
-    for (int b = 0; b < 2; ++b)
-      if (lg::button(cv, b ? "##b2" : "##b1", sx + (bw + 4) * b, y + 112, bw, kCtl, b ? "9-16" : "1-8", u.bank == b, "Shows this bank of channels (view only)", masCol))
-        u.bank = b;
+    (void)bw;
+    static const char* kBank[2] = {"1-8", "9-16"};
+    pickSeg(cv, "##bank", sx, y + 112, sw, 2, &u.bank, masCol, "Shows this bank of channels (view only)", nullptr, 0, kBank, i18n::N_("Channels %s"));  // K-544: one of two
   }
 
   // ---- row 2: the selected channel's model
@@ -184,46 +219,32 @@ void drawMembraneKitB21(App& a, const PluginTarget& t, float width) {
     float x = x0;
     lg::text(cv, nullptr, lg::kFLabel, x, cy + 6, cv.c.textDim, i18n::tr("Pattern"));
     x += lg::textW(cv, nullptr, lg::kFLabel, i18n::tr("Pattern")) + 8;
-    for (int k = 0; k < kKitPatterns; ++k) {
-      const std::string id = "##pat" + std::to_string(k), lb = std::to_string(k + 1);
-      if (lg::button(cv, id.c_str(), x + 28 * k, cy, 24, kCtl, lb.c_str(), u.pattern == k, "Shows and edits this pattern (view only)", seqCol)) u.pattern = k;
-    }
+    pickSeg(cv, "##pat", x, cy, 28.0f * kKitPatterns - 4.0f, kKitPatterns, &u.pattern, seqCol, "Shows and edits this pattern (view only)",
+            "patterns/pattern[#pattern:", 1, nullptr, i18n::N_("Pattern %s"));
     x += 28 * kKitPatterns + 12;
     lg::text(cv, nullptr, lg::kFLabel, x, cy + 6, cv.c.textDim, i18n::tr("Key"));
     x += lg::textW(cv, nullptr, lg::kFLabel, i18n::tr("Key")) + 8;
-    if (lg::button(cv, "##keydn", x, cy, 22, kCtl, "<", false, "The pattern's start key a semitone down (below the lowest: none)")) {
-      P.key = P.key <= 0 ? -1 : P.key - 1;
-      changed = true;
-    }
-    {
+    {  // K-544 (coordinator review): < key > is one stepper control, drawn as one
       const std::string kn = P.key < 0 ? "--" : noteName(P.key);
-      lg::field(cv, "##key", x + 26, cy, 44, kCtl, kn.c_str(), false, 0, "The key that starts this pattern (-- = none)");
-    }
-    if (lg::button(cv, "##keyup", x + 74, cy, 22, kCtl, ">", false, "The pattern's start key a semitone up")) {
-      P.key = std::min(127, P.key < 0 ? 60 : P.key + 1);
-      changed = true;
+      const int st = stepper(cv, "##key", x, cy, 24, 48, kCtl, kn.c_str(), "The pattern's start key a semitone down (below the lowest: none)",
+                             "The pattern's start key a semitone up", "The key that starts this pattern (-- = none)");
+      gsf::live::item("startKey");
+      if (st < 0) P.key = P.key <= 0 ? -1 : P.key - 1, changed = true;
+      if (st > 0) P.key = std::min(127, P.key < 0 ? 60 : P.key + 1), changed = true;
     }
     x += 96 + 12;
     lg::text(cv, nullptr, lg::kFLabel, x, cy + 6, cv.c.textDim, i18n::tr("Length"));
     x += lg::textW(cv, nullptr, lg::kFLabel, i18n::tr("Length")) + 8;
-    if (lg::button(cv, "##lendn", x, cy, 22, kCtl, "<", false, "One step fewer")) {
-      P.length = std::max(0, P.length - 1);
-      changed = true;
-    }
-    {
+    {  // K-544: < length > is one stepper control, drawn as one
       const std::string ln = std::to_string(P.length);
-      lg::field(cv, "##len", x + 26, cy, 36, kCtl, ln.c_str(), false, 0, "Steps the pattern plays (0 = unused)");
-    }
-    if (lg::button(cv, "##lenup", x + 66, cy, 22, kCtl, ">", false, "One step more")) {
-      P.length = std::min(kKitSteps, P.length + 1);
-      changed = true;
+      const int st = stepper(cv, "##len", x, cy, 24, 40, kCtl, ln.c_str(), "One step fewer", "One step more", "Steps the pattern plays (0 = unused)");
+      gsf::live::item("length");
+      if (st < 0) P.length = std::max(0, P.length - 1), changed = true;
+      if (st > 0) P.length = std::min(kKitSteps, P.length + 1), changed = true;
     }
     {  // pages of 16 steps, right-aligned
       const float px = kW - kPad - pad - 4 * 28 + 4;
-      for (int pg = 0; pg < 4; ++pg) {
-        const std::string id = "##pg" + std::to_string(pg), lb = std::to_string(pg + 1);
-        if (lg::button(cv, id.c_str(), px + 28 * pg, cy, 24, kCtl, lb.c_str(), u.page == pg, "Shows steps of this page (view only)", seqCol)) u.page = pg;
-      }
+      pickSeg(cv, "##pg", px, cy, 4 * 28.0f - 4.0f, 4, &u.page, seqCol, "Shows steps of this page (view only)", "pages/page[#option:", 0, nullptr, i18n::N_("Page %s"));  // K-544
       lg::textRight(cv, nullptr, lg::kFLabel, px - 8, cy + 6, cv.c.textDim, i18n::tr("Page"));
     }
     // Steps: 16 columns across the card.
@@ -237,7 +258,13 @@ void drawMembraneKitB21(App& a, const PluginTarget& t, float width) {
       const bool on = (cell & 0x80) != 0;
       const float sx = x0 + colW * s;
       const std::string id = "##st" + std::to_string(s), lb = std::to_string(step + 1);
-      if (lg::button(cv, id.c_str(), sx, gy, cw, 32, lb.c_str(), on, "Step on / off for the selected channel", seqCol)) {
+      audit::nextGridCell();  // K-544: the step row is a cell grid, not a button row
+      const bool stHit = lg::button(cv, id.c_str(), sx, gy, cw, 32, lb.c_str(), on, "Step on / off for the selected channel", seqCol); gsf::live::item(("steps/step[#step:" + std::to_string(step + 1) + "]").c_str());
+      if (a11ytree::collecting()) {  // K-475 A8f: a cell of the step grid (it reads its number)
+        a11ytree::node(a11y::Role::Toggle, keycaps::fill(i18n::N_("Step %s"), {lb}));
+        if (on) a11ytree::states(a11y::state::Pressed);
+      }
+      if (stHit) {
         cell = static_cast<uint8_t>(on ? (cell & 0x7F) : (cell | 0x80));
         changed = true;
       }

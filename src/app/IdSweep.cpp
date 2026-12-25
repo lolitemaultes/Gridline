@@ -9,6 +9,8 @@
 #include <deque>
 #include <map>
 #include <set>
+#include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -118,6 +120,49 @@ void stop(int frameNo) {
   devsig::reach("idsweep-done");  // ("waitfor idsweep-done <s>" in a script)
 }
 
+// K-678 "popupcheck": who asks for which popup in a frame. An id asked for twice belongs to two
+// controls: a click on one shows both their menus (or lists) in one popup.
+struct Asked {
+  std::string str;
+  ImGuiID item = 0;
+  ImRect rect;
+  int count = 0;
+};
+std::map<ImGuiID, Asked> asked;
+std::map<ImGuiID, std::string> askedNames;
+std::set<std::tuple<ImGuiID, ImGuiID, ImGuiID>> shares;
+std::set<ImGuiID> lost;
+int askedFrame = -1, popupsAsked = 0;
+
+void onPopupAsked(ImGuiID id, const char* str) {
+  const ImGuiContext* g = ImGui::GetCurrentContext();
+  if (g != mainCtx) return;
+  if (askedFrame != g->FrameCount) askedFrame = g->FrameCount, asked.clear();
+  if (askedNames.emplace(id, str ? str : "").second) ++popupsAsked;
+  Asked& a = asked[id];
+  const ImGuiLastItemData& it = g->LastItemData;
+  if (++a.count == 1) {
+    a.str = str ? str : "", a.item = it.ID, a.rect = it.Rect;
+    return;
+  }
+  if (!shares.insert({id, a.item, it.ID}).second) return;
+  std::printf("popupshare \"%s\" 0x%08X window \"%s\" item 0x%08X at %.0f,%.0f %.0fx%.0f and item 0x%08X at %.0f,%.0f %.0fx%.0f\n", a.str.c_str(), id,
+              windowName(g->CurrentWindow), a.item, static_cast<double>(a.rect.Min.x), static_cast<double>(a.rect.Min.y),
+              static_cast<double>(a.rect.GetWidth()), static_cast<double>(a.rect.GetHeight()), it.ID, static_cast<double>(it.Rect.Min.x),
+              static_cast<double>(it.Rect.Min.y), static_cast<double>(it.Rect.GetWidth()), static_cast<double>(it.Rect.GetHeight()));
+}
+
+// A popup opened under an id nothing shows: the click did nothing (its opener and its menu are on two id levels).
+void findLostPopups() {
+  const ImGuiContext* g = ImGui::GetCurrentContext();
+  if (!GImGuiGridlinePopupAsked || !g) return;
+  for (const ImGuiPopupData& p : g->OpenPopupStack)
+    if (!p.Window && g->FrameCount - p.OpenFrameCount > 3 && lost.insert(p.PopupId).second) {
+      const auto n = askedNames.find(p.PopupId);
+      std::printf("popuplost 0x%08X \"%s\"\n", p.PopupId, n == askedNames.end() ? "?" : n->second.c_str());
+    }
+}
+
 int demoFrames = 0;  // "idsweep demo": frames left of the check's own conflicting pair
 int strayFrames = 0;  // "idsweep demo stray": frames left of a button drawn outside any window
 
@@ -161,6 +206,7 @@ void drawDemo() {
 }
 
 void frame(ImGuiIO& io, int) {
+  findLostPopups();  // K-678
   items.clear();
   openable.clear();
   if (!sweeping || queue.empty() || --dwellLeft > 0) return;
@@ -256,6 +302,29 @@ void afterRender(bool dev, int frameNo) {
 }
 
 bool devCommand(const std::string& cmd, const std::vector<std::string>& args, int frameNo) {
+  if (cmd == "popupcheck") {
+    if (args.empty() || args[0] != "off") {
+      mainCtx = ImGui::GetCurrentContext();
+      GImGuiGridlinePopupAsked = &onPopupAsked;
+    } else {
+      GImGuiGridlinePopupAsked = nullptr;
+    }
+    std::printf("popupcheck frame %d asked %d shared %zu lost %zu\n", frameNo, popupsAsked, shares.size(), lost.size());
+    std::fflush(stdout);
+    return true;
+  }
+  if (cmd == "popups") {
+    const ImGuiContext* g = ImGui::GetCurrentContext();
+    for (const ImGuiPopupData& p : g->OpenPopupStack) {
+      const auto n = askedNames.find(p.PopupId);
+      const auto a = asked.find(p.PopupId);
+      std::printf("popup 0x%08X \"%s\" asked %d shown %d\n", p.PopupId, n == askedNames.end() ? "" : n->second.c_str(), a == asked.end() ? 0 : a->second.count,
+                  p.Window && p.Window->WasActive ? 1 : 0);
+    }
+    std::printf("popups frame %d open %d\n", frameNo, g->OpenPopupStack.Size);
+    std::fflush(stdout);
+    return true;
+  }
   if (cmd == "idconflicts") {
     std::printf("idconflicts frame %d conflicts %d ids %zu last 0x%08X popup-frames %d\n", frameNo, conflictFrames, conflictIds.size(), lastConflict,
                 popupFrames);

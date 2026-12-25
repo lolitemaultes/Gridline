@@ -78,6 +78,54 @@ Geo layout(float x0, float y0, float x1, float y1, float scale, int tracks);
 double snapDepth(double d);
 double snapPan(double pan, double zone);
 
+// ---------------------------------------------------------------- K-480: the round (360 degree) stage
+// With surround on, the stage is a circle seen from above with the listener at its centre. A track
+// stands at its angle round the listener (MixerTrack::az: 0 front at the top, + right, clockwise,
+// -180..180) and its distance (depth: 0 the nearest ring, 1 the outer one). No perspective: every token
+// is the same size. Tokens never cover the listener and stay inside the circle.
+struct RoundGeo {
+  float cx = 0, cy = 0;           // the listener (the circle's centre)
+  float radius = 0;               // the floor's edge
+  float rNear = 0, rFar = 0;      // token centres at distance 0 and 1
+  float scale = 1.0f, tokenScale = 1.0f;
+  float rOf(double d) const;
+  double dOfR(float r) const;
+  Pt at(double az, double d) const;
+  // The angle (-180..180, 180 straight behind) and distance (clamped to 0..1) of a screen point.
+  void polarOf(float x, float y, double& az, double& d) const;
+  float side() const;
+  Rect token(double az, double d) const;
+  Rect listener() const;          // the listener icon's box (head and ear cups)
+  bool onListener(float x, float y) const;
+  bool inside(float x, float y) const;
+};
+RoundGeo layoutRound(float x0, float y0, float x1, float y1, float scale, int tracks);
+// Display only: angles that keep tokens from overlapping (tracks placed close together are turned apart
+// round their rings, a little each pass). The saved places do not change.
+std::vector<double> separateRound(const RoundGeo& g, const std::vector<double>& az, const std::vector<double>& depth, float gap);
+// Pairs of tokens (at the shown angles) whose faces are closer than gap on both axes.
+int roundClashes(const RoundGeo& g, const std::vector<double>& shown, const std::vector<double>& depth, float gap);
+// Display only: separateRound, and where that leaves faces closer than gap (a small circle, a crowded ring)
+// the tokens shrink (g.tokenScale, in steps, down to minScale) until none are. The saved places do not change.
+std::vector<double> fitRound(RoundGeo& g, const std::vector<double>& az, const std::vector<double>& depth, float gap, float minScale = 0.6f);
+double wrapAzimuth(double az);              // to (-180, 180]
+double snapAzimuth(double az, double step); // Ctrl-drag: whole steps (15 degrees)
+double turnAzimuth(double az, double by);   // the arrow keys: turns through behind
+// Words for an angle (English, marked for translation by the caller): "C", "L30", "R110", "B" and
+// "Front", "Front right", "Right", "Behind right", "Behind", ...
+std::string aroundShort(double az);
+std::string aroundWords(double az);
+// Spread out on the round stage: new angles for these tracks, in their order round the circle (from behind
+// on the left, clockwise). Up to `frontMax` share the front half evenly (-90..90, one alone in front); more
+// go evenly all the way round.
+std::vector<double> spreadRound(const std::vector<double>& az, int frontMax = 7);
+// One spot on the round stage: tracks whose angles are within kJoinDeg and distances within kJoin share it
+// (a drop onto a token takes its exact place; dragging any of them moves them all).
+constexpr double kJoinDeg = 1.0;
+bool sameSpotRound(double az1, double depth1, double az2, double depth2);
+// The indexes sharing track i's spot (i among them, in order).
+std::vector<size_t> spotMatesRound(const std::vector<double>& az, const std::vector<double>& depth, size_t i);
+
 // ---------------------------------------------------------------- groups
 struct Pos {
   ObjectId id = kNoId;

@@ -15,6 +15,7 @@
 #include "core/ClipSources.h"
 #include "core/Document.h"
 #include "core/MenuParity.h"
+#include "core/NameMatch.h"
 #include "core/PatternAutomation.h"
 #include "core/PluginParams.h"
 #include "core/Project.h"
@@ -280,6 +281,39 @@ void testRoundTrips() {
     if (c.kind == ClipKind::Audio && !imp.channel(c.source)) expect(false, "flp: an audio clip without its source");
 }
 
+// K-645: the picker's search: every word, in any order, whatever the letter case and accents.
+void testFindByName() {
+  using namematch::hasWords;
+  expect(hasWords("Break Rolling", "roll BREAK"), "find: words in any order, any letter case");
+  expect(!hasWords("Break Rolling", "roll fill"), "find: every word has to be there");
+  expect(hasWords("Break", "") && hasWords("Break", "   "), "find: nothing typed finds everything");
+  expect(hasWords("Sn\xC3\xA4re Stra\xC3\x9F" "e", "snare") && hasWords("Pad", "P\xC3\x84" "D"), "find: accents make no difference, in the name or typed");
+  expect(hasWords("Cafe\xCC\x81 loop", "caf\xC3\xA9"), "find: an accent a Mac wrote on its own is the same name");
+  expect(hasWords("\xD0\x91\xD0\xB0\xD1\x81", "\xD0\xB1\xD0\xB0\xD1\x81"), "find: Cyrillic capitals");
+  expect(hasWords("\xE3\x83\x89\xE3\x83\xA9\xE3\x83\xA0 1", "\xE3\x83\xA9\xE3\x83\xA0"), "find: Japanese names");
+  expect(!hasWords("\xC5", "x") && namematch::fold("\xFF\xC3").size() == 2, "find: broken text is no crash");
+  expect(namematch::fold("\xC5\x81\xC3\xB3" "d\xC5\xBA \xC4\x9E\xC3\x97") == "lodz g\xC3\x97", "find: Polish and Turkish letters, and a sign that is no letter");
+
+  Song s = makeFixture().song;
+  s.patterns[0].name = "Break A";
+  const ObjectId pid = s.patterns[0].id;
+  expect(ops::clipSourceMatches(s, ClipKind::Pattern, pid, "break"), "find: a pattern by its name");
+  expect(!ops::clipSourceMatches(s, ClipKind::Pattern, 99999, "break") && !ops::clipSourceMatches(s, ClipKind::Audio, 99999, "") &&
+             !ops::clipSourceMatches(s, ClipKind::Automation, 99999, ""), "find: a source that is not there matches nothing");
+  for (auto& ch : s.channels)
+    if (ops::isAudioClipSource(ch)) {
+      ch.name = "Verse";
+      ch.plugin.data = "/music/secret/Dusty Loop 124.wav";
+      expect(ops::clipSourceMatches(s, ClipKind::Audio, ch.id, "verse dusty"), "find: an audio clip by its name and its file's name together");
+      expect(!ops::clipSourceMatches(s, ClipKind::Audio, ch.id, "secret"), "find: not by the folder the file is in");
+      break;
+    }
+  if (!s.automations.empty()) {
+    s.automations[0].name = "Filter sweep";
+    expect(ops::clipSourceMatches(s, ClipKind::Automation, s.automations[0].id, "sweep"), "find: an automation clip by its name");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -295,5 +329,6 @@ int main() {
   testDeleteUnusedAndMulti();
   testAutomationAndPatterns();
   testRoundTrips();
+  testFindByName();
   return finish();
 }

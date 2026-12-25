@@ -102,6 +102,10 @@ const char* exceptionName(DWORD code) {
 void finishFatal(UINT exitCode) {
   ReportInfo& info = gFatalInfo;
   info.thread = plat::threadRole();
+  static char pluginLine[256];  // K-473: the faulting thread's plugin call
+  if (formatPluginLine(plat::threadKey(), pluginLine, sizeof pluginLine) > 0) info.plugin = pluginLine;
+  static char uiLines[960];  // #37: the interface element in play
+  if (formatUi(uiLines, sizeof uiLines) > 0) info.ui = uiLines;
   SessionBlock* s = session();
   char name[128];
   if (s && s->frozen.load() && s->reportReady.load()) {
@@ -225,6 +229,8 @@ const char* threadRole() noexcept {
   return "worker";
 }
 
+uint64_t threadKey() noexcept { return static_cast<uint64_t>(GetCurrentThreadId()) + 1; }  // K-473 (never 0)
+
 void noteAudioThread() noexcept { gAudioThreadId.store(GetCurrentThreadId(), std::memory_order_relaxed); }
 
 void refreshModules() {
@@ -248,6 +254,7 @@ void refreshModules() {
     GetModuleFileNameExW(self, mods[i], path, 1024);
     const std::string utf8 = narrow(path);
     copyText(m.name, sizeof m.name, baseName(utf8.c_str()));
+    tagModule(m, utf8.c_str(), mods[i] == GetModuleHandleW(nullptr));  // K-473
     readPdbId(mods[i], m);
     ++n;
   }
@@ -447,6 +454,12 @@ void rescueNow() {}  // no fork here: the last periodic copy stays
 
 void sleepMs(int ms) { Sleep(static_cast<DWORD>(ms)); }
 
+std::string kernelLogAbout(int64_t pid, const std::string& path) {  // K-495: no such log here
+  (void)pid;
+  (void)path;
+  return "";
+}
+
 namespace {
 volatile int gZero = 0;
 volatile int gSink = 0;
@@ -471,6 +484,7 @@ void forceCrash(const std::string& kind) {
   if (kind == "ill") RaiseException(EXCEPTION_ILLEGAL_INSTRUCTION, 0, 0, nullptr);
   if (kind == "fpe") RaiseException(EXCEPTION_INT_DIVIDE_BY_ZERO, 0, 0, nullptr);
   if (kind == "bus") RaiseException(EXCEPTION_IN_PAGE_ERROR, 0, 0, nullptr);
+  if (kind == "kill") TerminateProcess(GetCurrentProcess(), 9);  // K-495: no handler runs
   if (kind == "abort") std::abort();
   if (kind == "terminate") std::thread([] { throw std::runtime_error("forced uncaught failure in C:\\Users\\someone\\Secret Songs\\x.flp: test"); }).join();
   if (kind == "overflow") gSink = deep(0);

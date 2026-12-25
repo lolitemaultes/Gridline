@@ -3,7 +3,15 @@
 //   gridline suite-info <suite> --plist <out> --version N --factory F --name N --id ID --exe E --min M
 //                [--members <gridline-members.txt>]       (build: the AU bundle's Info.plist; K-308: only the listed members)
 //   gridline suite-info <suite> --member-list <out> <type>...  (K-308: write a bundle's member list)
-//   gridline suite status|install|remove [--json]          the suite in this user's plug-in folders
+//   gridline suite-info --manifest                         (K-484: src/packs/singles.manifest lines, both suites)
+//   gridline suite-info --flp <singles.manifest>           (K-484: src/packs/singles.decoders)
+//   gridline suite status [--json]                         the plugins Gridline put in this user's plug-in folders
+//   gridline suite install --plugins LIST [--formats LIST] [--suite ID]
+//                                                          (K-484) download those plugins from this version's release
+//   gridline suite update                                  bring installed plugins to this version
+//   gridline suite remove [--plugins LIST] [--formats LIST] [--suite ID]   (no --plugins: every one)
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -13,7 +21,11 @@
 #include <vector>
 #include "core/Json.h"
 #include "core/PluginSuite.h"
+#include "core/Singles.h"
+#include "core/flp/FlpSingles.h"
 #include "core/SuiteInstall.h"
+#include "host/net/Http.h"
+#include "packs/Packs.h"
 
 namespace {
 
@@ -79,25 +91,98 @@ void printInstall(const gl::suite::InstallStatus& st, bool json) {
   if (json) {
     gl::Json j = gl::Json::makeObject();
     j.object["suite"] = gl::Json::makeString(st.suite);
-    j.object["shipped"] = gl::Json::makeString(st.shippedVersion);
-    j.object["installed"] = gl::Json::makeString(st.installedVersion);
     j.object["state"] = gl::Json::makeString(gl::suite::stateName(st.state));
     gl::Json b = gl::Json::makeArray();
-    for (const auto& x : st.bundles) {
+    for (const auto& x : st.placed) {
       gl::Json o = gl::Json::makeObject();
+      o.object["type"] = gl::Json::makeString(x.type);
       o.object["format"] = gl::Json::makeString(x.format);
-      o.object["source"] = gl::Json::makeString(x.source);
-      o.object["destination"] = gl::Json::makeString(x.dest);
+      o.object["version"] = gl::Json::makeString(x.version);
+      o.object["path"] = gl::Json::makeString(x.path);
       b.array.push_back(std::move(o));
     }
-    j.object["bundles"] = std::move(b);
+    j.object["installed"] = std::move(b);
+    gl::Json sys = gl::Json::makeArray(), old = gl::Json::makeArray();
+    for (const auto& x : st.system) sys.array.push_back(gl::Json::makeString(x));
+    for (const auto& x : st.oldBundles) old.array.push_back(gl::Json::makeString(x));
+    j.object["system"] = std::move(sys);
+    j.object["older"] = std::move(old);
     std::printf("%s\n", gl::jsonStringify(j, 1).c_str());
     return;
   }
-  std::printf("%s: %s\n", st.suite.c_str(), gl::suite::stateName(st.state));
-  if (!st.shippedVersion.empty()) std::printf("  shipped with this Gridline: %s\n", st.shippedVersion.c_str());
-  if (!st.installedVersion.empty()) std::printf("  installed: %s\n", st.installedVersion.c_str());
-  for (const auto& x : st.bundles) std::printf("  %-5s %s\n        -> %s\n", x.format.c_str(), x.source.c_str(), x.dest.c_str());
+  std::printf("%s: %s\n", st.name.c_str(), gl::suite::stateName(st.state));
+  for (const auto& x : st.placed) std::printf("  %-9s %-6s %s  %s\n", x.version.c_str(), x.format.c_str(), x.type.c_str(), x.path.c_str());
+  if (st.missing) std::printf("  %d deleted by hand (install again to bring back)\n", st.missing);
+  for (const auto& x : st.system) std::printf("  for all users: %s\n", x.c_str());
+  for (const auto& x : st.oldBundles) std::printf("  older one-file copy: %s\n", x.c_str());
+}
+
+std::vector<std::string> splitList(const std::string& s) {
+  std::vector<std::string> out;
+  size_t a = 0;
+  while (a <= s.size()) {
+    size_t b = s.find(',', a);
+    if (b == std::string::npos) b = s.size();
+    std::string w = s.substr(a, b - a);
+    while (!w.empty() && w.front() == ' ') w.erase(0, 1);
+    while (!w.empty() && w.back() == ' ') w.pop_back();
+    if (!w.empty()) out.push_back(w);
+    a = b + 1;
+  }
+  return out;
+}
+
+std::string lowered(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+// --plugins (names, types, file names, all, instruments, effects) x --formats (default: every format
+// this computer's hosts load) for --suite (default: the suite each plugin is in).
+bool choicesFrom(int argc, char** argv, std::vector<gl::suite::Choice>& out, std::string& err) {
+  const std::string suiteArg = arg(argc, argv, "--suite");
+  std::vector<std::string> fmts = splitList(lowered(arg(argc, argv, "--formats")));
+  std::vector<std::string> here;
+  for (const auto& [f, dir] : gl::suite::userPluginFolders()) here.push_back(f == "AU" ? "component" : lowered(f));
+  if (fmts.empty()) fmts = here;
+  for (std::string& f : fmts) {
+    if (f == "au") f = "component";
+    if (std::find(here.begin(), here.end(), f) == here.end()) {
+      err = "no format " + f + " here (" + std::to_string(here.size()) + " formats: vst3, clap" + (here.size() > 2 ? ", au" : "") + ")";
+      return false;
+    }
+  }
+  std::vector<const gl::suite::Member*> picked;
+  for (const std::string& w : splitList(arg(argc, argv, "--plugins"))) {
+    const std::string lw = lowered(w);
+    bool found = false;
+    for (const gl::suite::Suite& su : gl::suite::suites()) {
+      if (!suiteArg.empty() && suiteArg != su.id) continue;
+      for (const gl::suite::Member& m : gl::suite::members(su.id)) {
+        const bool group = lw == "all" || (lw == "instruments" && m.instrument) || (lw == "effects" && !m.instrument);
+        if (group || lowered(m.type) == lw || lowered(m.name) == lw || lowered(gl::singles::fileName(m.name)) == lw) {
+          if (std::find(picked.begin(), picked.end(), &m) == picked.end()) picked.push_back(&m);
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      err = "no plugin called \"" + w + "\" (see gridline suite-info)";
+      return false;
+    }
+  }
+  for (const gl::suite::Member* m : picked)
+    for (const std::string& f : fmts) out.push_back({m->suite, m->type, f});
+  return true;
+}
+
+void printOutcome(const gl::suite::Outcome& o) {
+  for (const auto& p : o.installed) std::printf("installed %s\n", p.c_str());
+  for (const auto& p : o.removed) std::printf("removed %s\n", p.c_str());
+  for (const auto& p : o.setAside) std::printf("set aside %s\n", p.c_str());
+  for (const auto& p : o.kept) std::printf("left alone (not the file Gridline put there) %s\n", p.c_str());
+  if (o.bytes) std::printf("downloaded %.1f MB\n", static_cast<double>(o.bytes) / 1e6);
+  if (!o.ok) std::fprintf(stderr, "error: %s\n", o.error.c_str());
 }
 
 }  // namespace
@@ -119,6 +204,22 @@ int suiteCliMain(int argc, char** argv) {
       os << gl::suite::memberListText(suiteId, types);
       return os ? 0 : 1;
     }
+    if (const std::string mf = arg(argc, argv, "--flp"); !mf.empty()) {  // K-484: src/packs/singles.decoders from the manifest
+      std::ifstream in(mf, std::ios::binary);
+      const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      std::vector<std::pair<std::string, bool>> types;
+      for (const auto& l : gl::singles::parseManifest(text))
+        types.emplace_back(l.type, std::find(l.uses.begin(), l.uses.end(), "all") != l.uses.end());
+      std::fputs(gl::flp::singlesFlpText(types).c_str(), stdout);
+      return types.empty() ? 1 : 0;
+    }
+    if (flag(argc, argv, "--manifest")) {  // K-484: src/packs/singles.manifest lines (uses "-": the manifest keeps its own)
+      for (const auto& s : gl::suite::suites())
+        for (const auto& m : gl::suite::members(s.id))
+          std::printf("%-18s %-9s %-12s %-24s -\n", m.type.c_str(), s.id, gl::packs::groupOfType(m.type).c_str(),
+                      gl::singles::fileName(m.name).c_str());
+      return 0;
+    }
     if (flag(argc, argv, "--excluded")) {
       for (const auto& p : gl::pluginCatalog())
         if (const std::string r = gl::suite::exclusionReason(p); !r.empty()) std::printf("%-16s %-24s %s\n", p.type.c_str(), p.name.c_str(), r.c_str());
@@ -137,6 +238,7 @@ int suiteCliMain(int argc, char** argv) {
       gl::Json o = gl::Json::makeObject();
       o.object["type"] = gl::Json::makeString(m.type);
       o.object["name"] = gl::Json::makeString(m.name);
+      o.object["file"] = gl::Json::makeString(gl::singles::fileName(m.name));  // K-484: Plasma.clap, Plasma.vst3
       o.object["brand"] = gl::Json::makeString(m.brand);
       o.object["vendor"] = gl::Json::makeString(m.vendor);
       o.object["version"] = gl::Json::makeString(m.version);
@@ -157,33 +259,35 @@ int suiteCliMain(int argc, char** argv) {
     if (json) std::printf("%s\n", gl::jsonStringify(all, 1).c_str());
     return 0;
   }
-  // gridline suite status|install|remove
+  // gridline suite status|install|update|remove (K-484: single plugins, downloaded)
   const std::string what = argc >= 3 ? argv[2] : "status";
   const bool json = flag(argc, argv, "--json");
-  // Every suite the build makes (Gridline Suite, Gridline Suite Mini), one after the other.
-  if (what != "status" && what != "install" && what != "remove") {
-    std::fprintf(stderr, "usage: gridline suite status|install|remove [--json]\n");
+  if (what != "status" && what != "install" && what != "update" && what != "remove") {
+    std::fprintf(stderr, "usage: gridline suite status [--json] | install --plugins LIST [--formats LIST] [--suite ID] | update | "
+                         "remove [--plugins LIST] [--formats LIST] [--suite ID]\n");
     return 2;
   }
   int rc = 0;
-  for (const gl::suite::Suite& su : gl::suite::suites()) {
-    gl::suite::InstallStatus st = gl::suite::installStatus(su.id);
-    if (what == "status") {
-      printInstall(st, json);
-      continue;
-    }
+  if (what != "status") {
+    gl::suite::Net net;
+    net.fetch = gl::http::fetcher();
+    net.range = gl::http::rangeFetcher();
+    std::vector<gl::suite::Choice> picks;
     std::string err;
-    if (what == "install" && !gl::suite::install(st, &err)) {
-      std::fprintf(stderr, "could not install the %s: %s\n", su.name, err.c_str());
-      rc = 1;
-      continue;
+    if ((what == "install" || what == "remove") && !choicesFrom(argc, argv, picks, err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 2;
     }
-    if (what == "remove" && !gl::suite::remove(st, &err)) {
-      std::fprintf(stderr, "could not remove the %s: %s\n", su.name, err.c_str());
-      rc = 1;
-      continue;
+    if (what == "install" && picks.empty()) {
+      std::fprintf(stderr, "install: name the plugins with --plugins (names, all, instruments or effects)\n");
+      return 2;
     }
-    printInstall(gl::suite::installStatus(su.id), json);
+    const gl::suite::Outcome o = what == "install" ? gl::suite::install(net, picks)
+                                 : what == "update" ? gl::suite::update(net)
+                                                    : gl::suite::remove(picks);
+    printOutcome(o);
+    rc = o.ok ? 0 : 1;
   }
+  for (const gl::suite::Suite& su : gl::suite::suites()) printInstall(gl::suite::installStatus(su.id), json);
   return rc;
 }

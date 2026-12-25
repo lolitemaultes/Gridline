@@ -238,7 +238,7 @@ int main() {
       ++checked;
       if (f->second != h) {
         ++differ;
-        std::printf("# differs: %s\n", it.name.c_str());
+        std::printf("# differs: %s\t%s (stored %s)\n", key.c_str(), h, f->second.c_str());  // (the row as it would be stored)
       }
     }
     if (!write) {

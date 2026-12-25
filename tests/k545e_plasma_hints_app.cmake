@@ -1,0 +1,68 @@
+# Gridline - K-545e: the hint bar speaks the interface language. Plasma's hints were stored as given
+# (App::setHint) and drawn as stored, so under German they stayed English. With German (GRIDLINE_LANG=de),
+# hovering Plasma's Keyboard button must show the German hint that assets/i18n/de.po holds for it (read
+# from the catalogue at test time, so a later rewording never breaks the check).
+#   cmake -DAPP=<gridline-app> -DPO=<assets/i18n/de.po> -DOUT=<dir> -P k545e_plasma_hints_app.cmake
+cmake_minimum_required(VERSION 3.16)
+file(REMOVE_RECURSE "${OUT}")
+file(MAKE_DIRECTORY "${OUT}")
+set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
+set(ENV{GL_PLASMA_DRAWER_REPORT} "1")
+set(ENV{GRIDLINE_LANG} "de")
+unset(ENV{GRIDLINE_PLUGIN_WINDOW_SIZE})
+
+set(english "Keyboard drawer (Alt+K): pitch/mod wheels, bend range and playing keyboard")
+file(READ "${PO}" po)
+string(FIND "${po}" "msgid \"${english}\"\nmsgstr \"" at)
+if(at LESS 0)
+  message(FATAL_ERROR "FAIL: de.po has no entry for the Keyboard button's hint")
+endif()
+string(LENGTH "msgid \"${english}\"\nmsgstr \"" skip)
+math(EXPR at "${at} + ${skip}")
+string(SUBSTRING "${po}" ${at} 400 rest)
+string(FIND "${rest}" "\"\n" end)
+string(SUBSTRING "${rest}" 0 ${end} german)
+if(german STREQUAL "" OR german STREQUAL english)
+  message(FATAL_ERROR "FAIL: de.po's Keyboard hint is empty or English: '${german}'")
+endif()
+
+function(run tag script frames)
+  file(MAKE_DIRECTORY "${OUT}/${tag}/cfg" "${OUT}/${tag}/home")
+  set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/${tag}/cfg")
+  set(ENV{HOME} "${OUT}/${tag}/home")
+  file(WRITE "${OUT}/${tag}/in.txt" "${script}")
+  execute_process(COMMAND "${APP}" --hidden --no-ui-sounds --no-update-check --plugin gl.plasma --size 1440x900 --frames ${frames}
+                          --dev-input "${OUT}/${tag}/in.txt"
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+  file(WRITE "${OUT}/${tag}/out.txt" "${out}\n---- stderr ----\n${err}")
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "FAIL: ${tag}: gridline-app failed (${rc}): ${OUT}/${tag}/out.txt")
+  endif()
+  set(out "${out}" PARENT_SCOPE)
+  set(err "${err}" PARENT_SCOPE)
+endfunction()
+
+# 1. where the Keyboard button is once the window settled (it moves in the first frames)
+run(pos "" 90)
+string(REGEX MATCHALL "PLASMA_DRAWER open [0-9]+ drawn [0-9]+ button [0-9]+ [0-9]+ [0-9]+ [0-9]+" reps "${err}")
+list(LENGTH reps n)
+if(n EQUAL 0)
+  message(FATAL_ERROR "FAIL: no drawer report: ${OUT}/pos/out.txt")
+endif()
+list(GET reps -1 rep)
+string(REGEX MATCH "button ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)" _ "${rep}")
+math(EXPR hx "${CMAKE_MATCH_1} + 20")  # (its left part: the right half is under the next element)
+math(EXPR hy "${CMAKE_MATCH_2} + ${CMAKE_MATCH_4} / 2")
+
+# 2. come onto it from elsewhere, then read the hint two frames later
+run(hover "90 move 600 400\n95 move ${hx} ${hy}\n97 hint\n" 110)
+string(REGEX MATCH "hint frame 97: [^\n]*" h "${out}")
+message(STATUS "${h}")
+if(h STREQUAL "")
+  message(FATAL_ERROR "FAIL: no hint line: ${OUT}/hover/out.txt")
+endif()
+if(NOT h STREQUAL "hint frame 97: ${german}")
+  message(FATAL_ERROR "FAIL: the Keyboard button's hint is not the German one\n  shown:    ${h}\n  expected: hint frame 97: ${german}")
+endif()
+message(STATUS "ok - Plasma's Keyboard hint shows in German")

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numeric>
 #include "Document.h"
+#include "ClampSafe.h"
 
 namespace gl::lanes {
 
@@ -75,6 +76,16 @@ double stepTick(const Song& song, const Pattern& p, ObjectId channel, int64_t s)
 double stepTicks(const Song& song, const Pattern& p, ObjectId channel) {
   if (!ownGrid(p, channel)) return static_cast<double>(song.ticksPerStep(p));
   return static_cast<double>(barOf(song, p)) / static_cast<double>(grid(p, channel));
+}
+
+int noteValueGrid(const Song& song, const Pattern& p, int division, int tuplet) {
+  if (division <= 0 || song.ppq <= 0 || (tuplet != 1 && tuplet != 3 && tuplet != 5)) return 0;
+  // A whole note is 4 quarter notes; a tuplet of t plays t notes in the time of t - 1 (5 in the time of 4).
+  const int64_t bar = song.patternBarTicks(p);
+  const int64_t num = bar * division * tuplet, den = int64_t{4} * song.ppq * (tuplet == 1 ? 1 : tuplet - 1);
+  if (bar <= 0 || num % den != 0) return 0;
+  const int64_t g = num / den;
+  return g >= 1 && g <= kMaxLaneGrid ? static_cast<int>(g) : 0;
 }
 
 int64_t stepsPerPass(const Song& song, const Pattern& p, ObjectId channel) {
@@ -241,7 +252,7 @@ bool regridChannel(Pattern& q, ObjectId ch, int want, Regrid how) {
 bool setGrid(Document& d, ObjectId pattern, const std::vector<ObjectId>& channels, int g, Regrid how) {
   const Pattern* p = d.song().pattern(pattern);
   if (!p || channels.empty()) return false;
-  g = g <= 0 ? 0 : std::clamp(g, 1, std::max(kMaxLaneGrid, p->stepsPerBar));
+  g = g <= 0 ? 0 : gl::clampSafe(g, 1, std::max(kMaxLaneGrid, p->stepsPerBar));
   Pattern probe = *p;
   bool change = false;
   for (ObjectId ch : channels)

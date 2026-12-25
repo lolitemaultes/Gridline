@@ -1,7 +1,7 @@
 # Gridline: Platter in a collaborative project: what the jog changes in the project reaches the
 # other person, what the hand does live stays on this computer. Two hidden app windows (each with
 # its own config, SDL's dummy audio driver: nothing shows, nothing sounds) over the app's real
-# network path, once per window layout:
+# network path, once in Studio and once in the Tracker:
 #   1. Alex has a Platter channel (a track on each deck, a controller profile with its jog wheels,
 #      the mapping drawer open), makes the project collaborative and invites Sam;
 #   2. Alex clicks the jog wheel's encoding button: the binding's encoding changes, and Sam's
@@ -39,7 +39,7 @@ function(songOf file out)
   set(${out} "${song}" PARENT_SCOPE)
 endfunction()
 
-foreach(layout studio live logic tracker)
+foreach(layout studio tracker)
   set(D "${OUT}/${layout}")
   file(MAKE_DIRECTORY "${D}")
   # ---- where the jog wheel's encoding button is (Alex's window by itself, a fresh config as

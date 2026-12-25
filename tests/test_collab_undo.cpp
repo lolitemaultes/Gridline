@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <random>
 #include <set>
@@ -16,7 +17,10 @@
 #include "Check.h"
 #include "collab/CollabSim.h"
 #include "collab/LocalState.h"
+#include "core/Mcp.h"
 #include "core/Project.h"
+#include "core/ProjectScript.h"
+#include "packs/modulation/junction.h"
 
 using namespace gl;
 using namespace gl::collab;
@@ -882,6 +886,41 @@ void testPreviewEdits() {
   expect(!t.a.doc.undo() || t.a.doc.history().size() <= before, "undo after the preview works on your real steps");
 }
 
+// Q-19 (seed 216): Sam sets a channel's steps, Alex clears them (the row goes), Sam sets them again (a new row);
+// undoing in reverse order (Sam, Alex, Sam) gives back the start: Alex's undo brings back the row Alex cleared, not
+// Sam's later one, and Sam's first undo then takes it away whole (no empty row left).
+void testUndoRowMadeAgain() {
+  Trio t(216, "rowagain", true);
+  const ObjectId pat = t.a.doc.song().patterns[0].id, L = t.lead();
+  const std::string start = songText(t.a);
+  auto row = [&](Peer& p) {
+    const Pattern* q = p.doc.song().pattern(pat);
+    std::string r = "-";
+    if (q && q->steps.count(L)) {
+      r.clear();
+      for (uint8_t v : q->steps.at(L)) r += v ? "x" : ".";
+    }
+    return r;
+  };
+  t.b.doc.setStep(pat, L, 2, 100);
+  t.sync();
+  const std::string sams = row(t.a);
+  t.a.doc.setStep(pat, L, 2, 0);  // the row is all zero: it goes
+  t.sync();
+  t.b.doc.setStep(pat, L, 0, 100);  // a new row
+  t.sync();
+  expect(row(t.a) != "-" && row(t.a) != sams, "the row made again differs from the one cleared");
+  t.b.doc.undo();
+  t.sync();
+  expect(row(t.a) == "-" && row(t.c) == "-", "Sam's undo takes the new row away");
+  t.a.doc.undo();
+  t.sync();
+  expect(row(t.a) == sams && row(t.b) == sams && row(t.c) == sams, ("Alex's undo brings back the row Alex cleared (" + row(t.a) + " / " + row(t.b) + " / " + row(t.c) + ")").c_str());
+  t.b.doc.undo();
+  t.sync();
+  expect(songText(t.a) == start && songText(t.b) == start && songText(t.c) == start, ("undo in reverse order gives back the start (" + row(t.a) + ")").c_str());
+}
+
 // Random edits by three peers, then everyone undoes in reverse order: always the start again.
 void testRandomReverse(uint32_t seed) {
   Trio t(seed, "random" + std::to_string(seed), true);
@@ -1041,6 +1080,862 @@ void testOpenGroupAcrossFlushes() {
   expect(!clipOf(t.b, c1) && !clipOf(t.b, c2) && same(t.a, t.b), "open group: a later step's undo leaves the swept clips deleted");
 }
 
+// K-688: a Junction is one value in the shared project. Undo and redo of what one person did in it take back that
+// alone, and leave what the other did elsewhere in the same Junction.
+namespace pm = packs::modulation;
+
+pm::JGraph graphOf(const Peer& p, ObjectId ch) { return pm::junctionOf(p.doc.song().channel(ch)->plugin); }
+void editGraph(Peer& p, ObjectId ch, const char* label, uint64_t mergeKey, const std::function<void(pm::JGraph&)>& fn) {
+  PluginState st = p.doc.song().channel(ch)->plugin;
+  pm::JGraph g = pm::junctionOf(st);
+  fn(g);
+  st.data = pm::serializeJunction(g);
+  p.doc.editChannel(ch, label, [&](Channel& c) { c.plugin = st; }, mergeKey);
+}
+pm::JNode moduleOf(uint32_t id, const char* type, float v, const std::string& data = {}) {
+  pm::JNode n;
+  n.id = id;
+  n.plugin.type = type;
+  n.plugin.params = {v, 0.25f, 0.75f};
+  n.plugin.data = data;
+  n.x = static_cast<float>(id) * 10;
+  return n;
+}
+pm::JLink cableOf(uint32_t src, uint32_t dst) {
+  pm::JLink l;
+  l.src = src;
+  l.dst = dst;
+  return l;
+}
+
+struct Rack : Trio {  // both have a Junction with an installed plugin (16) and a built-in effect (17)
+  ObjectId ch = kNoId;
+  size_t steps = 0;
+  Rack(uint32_t seed, const std::string& name) : Trio(seed, name) {
+    ch = lead();
+    a.doc.editChannel(ch, "junction", [&](Channel& c) {
+      c.plugin = PluginState{};
+      c.plugin.type = "gl.patcher";
+      pm::JGraph g;
+      g.nodes = {moduleOf(16, "clap:k688.test", 0.5f, "clap1:old"), moduleOf(17, "gl.filter", 0.5f)};
+      g.links = {cableOf(16, 17), cableOf(17, pm::kJOutputs)};
+      g.next = 18;
+      c.plugin.data = pm::serializeJunction(g);
+    });
+    sync();
+    steps = a.doc.history().position();
+    notices.clear();
+  }
+  void set(Peer& p, uint32_t node, size_t k, float v, uint64_t mergeKey = 0) {
+    editGraph(p, ch, "plugin parameters", mergeKey, [&](pm::JGraph& g) { g.node(node)->plugin.params[k] = v; });
+  }
+  void state(Peer& p, const char* data) {
+    editGraph(p, ch, "plugin state", 0, [&](pm::JGraph& g) { g.node(16)->plugin.data = data; });
+  }
+  void undo(Peer& p) { p.doc.undo(), sync(); }
+  void redo(Peer& p) { p.doc.redo(), sync(); }
+  bool is(uint32_t node, size_t k, double v) const {
+    for (const Peer* p : {&a, &b}) {
+      const pm::JGraph g = graphOf(*p, ch);
+      if (!g.node(node) || !near(g.node(node)->plugin.params[k], v)) return false;
+    }
+    return true;
+  }
+  bool stateIs(const char* d) const { return graphOf(a, ch).node(16)->plugin.data == d && graphOf(b, ch).node(16)->plugin.data == d; }
+};
+
+void testJunctionUndo() {
+  {
+    Rack t(401, "jstate");
+    t.set(t.a, 16, 0, 1.0f);
+    t.sync();
+    t.state(t.b, "clap1:new");  // Sam has the plugin's window open: that computer reads the state that followed
+    t.sync();
+    t.undo(t.a);
+    expect(t.is(16, 0, 0.5), "a value turned in an installed plugin in a Junction is undone for both, whoever read the plugin's state since");
+    expect(t.stateIs("clap1:new"), "the state read since stays");
+    expect(t.notices.empty(), "nothing to tell: the whole step was undone");
+    t.redo(t.a);
+    expect(t.is(16, 0, 1.0) && t.stateIs("clap1:new"), "redo brings the value back for both");
+    t.undo(t.a);
+    expect(t.is(16, 0, 0.5) && same(t.a, t.b), "and undo takes it back again; both have the same project");
+  }
+  {
+    Rack t(402, "jother");
+    t.set(t.a, 16, 0, 1.0f);
+    t.sync();
+    t.set(t.b, 17, 1, 0.9f);
+    t.set(t.b, 16, 2, 0.1f);
+    editGraph(t.b, t.ch, "move", 0, [](pm::JGraph& g) { g.node(16)->x = 333; });
+    t.sync();
+    t.undo(t.a);
+    expect(t.is(16, 0, 0.5), "undo works after the other person changed something else in the same Junction");
+    expect(t.is(17, 1, 0.9) && t.is(16, 2, 0.1) && near(graphOf(t.a, t.ch).node(16)->x, 333), "and their changes survive it");
+    t.redo(t.a);
+    expect(t.is(16, 0, 1.0) && t.is(17, 1, 0.9) && t.is(16, 2, 0.1), "and the redo");
+    t.undo(t.b), t.undo(t.b), t.undo(t.b);
+    expect(t.is(16, 0, 1.0) && t.is(17, 1, 0.25) && t.is(16, 2, 0.75), "the other person undoes their own changes, not yours");
+    expect(t.notices.empty() && same(t.a, t.b), "nothing to tell, and both have the same project");
+  }
+  {
+    Rack t(403, "jsame");
+    t.set(t.a, 16, 0, 1.0f);
+    t.sync();
+    t.set(t.b, 16, 0, 0.8f);
+    t.sync();
+    t.undo(t.a);
+    expect(t.is(16, 0, 0.8), "a later change of the same value stays theirs");
+    expect(has(t.lastNotice(), "Sam"), "and you are told who changed it");
+  }
+  {
+    Rack t(404, "jpartly");
+    editGraph(t.a, t.ch, "two values", 0, [](pm::JGraph& g) { g.node(16)->plugin.params[0] = 1, g.node(17)->plugin.params[0] = 1; });
+    t.sync();
+    t.set(t.b, 17, 0, 0.8f);
+    t.sync();
+    t.undo(t.a);
+    expect(t.is(16, 0, 0.5) && t.is(17, 0, 0.8), "a step with two values: yours goes back, the one they changed since stays");
+    expect(has(t.lastNotice(), "except") && has(t.lastNotice(), "Sam"), "and you are told");
+  }
+  {  // one long gesture, the other computer writing in between
+    Rack t(405, "jlong");
+    for (float v : {0.6f, 0.7f, 0.8f}) {
+      t.set(t.a, 16, 0, v, 77);
+      t.sync();
+      t.state(t.b, ("clap1:" + std::to_string(v)).c_str());
+      t.set(t.b, 17, 1, v);
+      t.sync();
+    }
+    expect(t.a.doc.history().position() == t.steps + 1, "a gesture stays one step while the other works elsewhere in the Junction");
+    t.undo(t.a);
+    expect(t.is(16, 0, 0.5) && t.is(17, 1, 0.8), "its undo goes back to where the gesture began, their value stays");
+  }
+  {  // modules and cables
+    Rack t(406, "jmodule");
+    const auto add = [&](Peer& p) {
+      editGraph(p, t.ch, "add module", 0, [](pm::JGraph& g) {
+        g.nodes.push_back(moduleOf(18, "gl.delay", 0.3f));
+        g.links = {cableOf(16, 17), cableOf(17, 18), cableOf(18, pm::kJOutputs)};
+        g.next = 19;
+      });
+      t.sync();
+    };
+    add(t.a);
+    t.set(t.b, 17, 0, 0.9f);
+    t.sync();
+    t.undo(t.a);
+    const pm::JGraph g = graphOf(t.b, t.ch);
+    expect(!g.node(18) && g.links == std::vector<pm::JLink>{cableOf(16, 17), cableOf(17, pm::kJOutputs)} && t.is(17, 0, 0.9),
+           "undo of an added module takes it and its cables away, puts the old cable back and keeps their value");
+    t.redo(t.a);
+    expect(t.is(18, 0, 0.3) && graphOf(t.b, t.ch).links.size() == 3 && t.is(17, 0, 0.9), "redo brings module and cables back");
+    t.set(t.b, 18, 0, 0.6f);
+    t.sync();
+    t.undo(t.a);
+    expect(t.is(18, 0, 0.6), "a module they have changed since stays");
+    expect(has(t.lastNotice(), "Sam") && same(t.a, t.b), "and you are told; both have the same project");
+  }
+  {  // the same plugin outside a Junction: its values and its state are values of their own there
+    Trio t(408, "joutside");
+    const ObjectId ch = t.lead();
+    t.a.doc.editChannel(ch, "plugin", [&](Channel& c) { c.plugin = moduleOf(16, "clap:k688.test", 0.5f, "clap1:old").plugin; });
+    t.sync();
+    const auto is = [&](float v, const char* d) {
+      for (const Peer* p : {&t.a, &t.b})
+        if (const PluginState& s = p->doc.song().channel(ch)->plugin; !near(s.params[0], v) || s.data != d) return false;
+      return true;
+    };
+    t.a.doc.editChannel(ch, "plugin parameters", [](Channel& c) { c.plugin.params[0] = 1.0f; });
+    t.sync();
+    t.b.doc.editChannel(ch, "plugin state", [](Channel& c) { c.plugin.data = "clap1:new", c.plugin.params[1] = 0.9f; });
+    t.sync();
+    t.a.doc.undo(), t.sync();
+    const bool undone = is(0.5f, "clap1:new");
+    t.a.doc.redo(), t.sync();
+    expect(undone && is(1.0f, "clap1:new") && near(t.a.doc.song().channel(ch)->plugin.params[1], 0.9), "outside a Junction undo and redo of a plugin's value work as they did");
+  }
+  {  // the Junction is gone
+    Rack t(407, "jgone");
+    t.set(t.a, 16, 0, 1.0f);
+    t.sync();
+    t.b.doc.setChannelPlugin(t.ch, "gl.sampler");
+    t.sync();
+    t.undo(t.a);
+    expect(t.a.doc.song().channel(t.ch)->plugin.type == "gl.sampler" && same(t.a, t.b), "undo in a Junction the other replaced leaves the new instrument");
+  }
+}
+
+// Random graphs: a change made in the state it started from gives its result, and strict changes that met nothing
+// of someone else's can be taken back to exactly what was there.
+void testJunctionCarryFuzz() {
+  std::mt19937 rng(688);
+  const auto r = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+  const auto change = [&](pm::JGraph g) {
+    for (int k = 1 + r(3); k > 0; --k) {
+      const int what = r(7);
+      if (what == 0 || g.nodes.empty()) {
+        g.nodes.insert(g.nodes.begin() + r(static_cast<int>(g.nodes.size()) + 1), moduleOf(g.next, r(2) ? "gl.delay" : "clap:x", 0.1f * static_cast<float>(r(10))));
+        ++g.next;
+        continue;
+      }
+      pm::JNode& n = g.nodes[static_cast<size_t>(r(static_cast<int>(g.nodes.size())))];
+      if (what <= 2) n.plugin.params[static_cast<size_t>(r(3))] = 0.1f * static_cast<float>(r(10));
+      else if (what == 3) n.plugin.data = "s" + std::to_string(r(5));
+      else if (what == 4) n.y = static_cast<float>(r(300));
+      else if (what == 5) {
+        const pm::JLink l = cableOf(n.id, r(2) ? pm::kJOutputs : g.nodes[static_cast<size_t>(r(static_cast<int>(g.nodes.size())))].id);
+        auto it = std::find(g.links.begin(), g.links.end(), l);
+        if (it == g.links.end()) g.links.push_back(l);
+        else g.links.erase(it);
+      } else {
+        const uint32_t id = n.id;
+        g.links.erase(std::remove_if(g.links.begin(), g.links.end(), [&](const pm::JLink& l) { return l.src == id || l.dst == id; }), g.links.end());
+        g.nodes.erase(g.nodes.begin() + (&n - g.nodes.data()));
+      }
+    }
+    return g;
+  };
+  int same = 0, alone = 0;  // several changes made at once in a later state, as one after the other
+  for (int i = 0; i < 4000; ++i) {
+    pm::JGraph a;
+    for (int k = 0; k < 4; ++k) a = change(a);
+    std::string one = pm::serializeJunction(change(a)), all = one;
+    std::vector<pm::JChange> list(3);
+    std::vector<const pm::JChange*> at;
+    bool ok = true;
+    pm::JGraph from = a;
+    for (pm::JChange& c : list) {
+      pm::JGraph to = change(from);
+      if (r(2)) {  // (values and states of the modules alone, as a plugin's read-back)
+        to = from;
+        for (pm::JNode& n : to.nodes)
+          if (r(3) == 0) n.plugin.data = "s" + std::to_string(r(5)), n.plugin.params[0] = 0.1f * static_cast<float>(r(10));
+      }
+      const std::string A = pm::serializeJunction(from), B = pm::serializeJunction(to);
+      ok = ok && pm::junctionChange(A, B, c);
+      alone += c.from.nodes.size() < from.nodes.size();
+      at.push_back(&c);
+      pm::JCarry n;
+      ok = ok && pm::junctionCarry(A, B, one, true, one, n);
+      if (r(3)) from = to;
+    }
+    same += ok && pm::junctionCarryAll(at, all) && all == one;
+  }
+  expect(same == 4000 && alone > 1000, "changes read once and made together give what they give one by one");
+  int whole = 0, back = 0, bad = 0;
+  constexpr int kRuns = 4000;
+  for (int i = 0; i < kRuns; ++i) {
+    pm::JGraph a;
+    for (int k = 0; k < 3; ++k) a = change(a);
+    const pm::JGraph b = change(a), c = change(b);
+    const std::string A = pm::serializeJunction(a), B = pm::serializeJunction(b), C = pm::serializeJunction(c);
+    std::string x, y;
+    pm::JCarry n;
+    whole += pm::junctionCarry(A, B, A, true, x, n) && x == B && n.left == 0;
+    if (!pm::junctionCarry(B, A, C, true, x, n)) ++bad;
+    pm::JGraph g;
+    if (!pm::parseJunction(x, g) || pm::serializeJunction(g) != x || g.next < c.next) ++bad;  // valid, no cable to a module that is gone
+    back += pm::junctionCarry(x, C, x, true, y, n) && y == C && n.left == 0;  // redo gives back what the undo took
+  }
+  expect(whole == kRuns && back == kRuns, "a change made in the state it started from gives exactly its result");
+  expect(bad == 0, "every result is a valid graph");
+}
+
+// Two people in one Junction, each on modules of their own, in any order, undo and redo included: each one's part is
+// at every moment as if they had worked alone.
+void testJunctionTogether() {
+  int bad = 0;
+  std::string where;
+  for (uint32_t seed = 410; seed < 420; ++seed) {
+    Rack t(seed, "jtogether" + std::to_string(seed));
+    std::mt19937 rng(seed);
+    struct Own {
+      Peer* p;
+      uint32_t node;                        // the module they turn
+      std::vector<std::vector<float>> at;   // its values, and an extra module's (or none), after each of their steps
+      size_t pos = 0;
+      uint32_t extra = 0;
+    } own[2] = {{&t.a, 16, {{0.5f, -1}}}, {&t.b, 17, {{0.5f, -1}}}};
+    for (int i = 0; i < 40; ++i) {
+      Own& o = own[rng() % 2];
+      const unsigned what = rng() % 10;
+      if (what < 3 && o.pos > 0) {
+        t.undo(*o.p);
+        --o.pos;
+      } else if (what < 5 && o.pos + 1 < o.at.size()) {
+        t.redo(*o.p);
+        ++o.pos;
+      } else {
+        std::vector<float> now = o.at[o.pos];
+        const float v = static_cast<float>(rng() % 1000) / 1000.0f;
+        if (what == 9) {
+          const uint32_t id = 40 + o.node;
+          now[1] = now[1] < 0 ? v : -1;
+          editGraph(*o.p, t.ch, "module", 0, [&](pm::JGraph& g) {
+            if (now[1] >= 0) {
+              g.nodes.push_back(moduleOf(id, "gl.delay", v));
+              g.links.push_back(cableOf(o.node, id));
+              g.next = std::max(g.next, id + 1);
+              return;
+            }
+            g.links.erase(std::remove(g.links.begin(), g.links.end(), cableOf(o.node, id)), g.links.end());
+            g.nodes.erase(g.nodes.begin() + (g.node(id) - g.nodes.data()));
+          });
+        } else {
+          now[0] = v;
+          t.set(*o.p, o.node, 0, v);
+        }
+        t.sync();
+        o.at.resize(o.pos + 1);
+        o.at.push_back(now);
+        ++o.pos;
+      }
+      for (const Own& w : own)
+        for (const Peer* p : {&t.a, &t.b}) {
+          const pm::JGraph g = graphOf(*p, t.ch);
+          const pm::JNode* x = g.node(40 + w.node);
+          const std::vector<float>& want = w.at[w.pos];
+          const bool cable = std::find(g.links.begin(), g.links.end(), cableOf(w.node, 40 + w.node)) != g.links.end();
+          if (near(g.node(w.node)->plugin.params[0], want[0]) && (x != nullptr) == (want[1] >= 0) && cable == (x != nullptr) &&
+              (!x || near(x->plugin.params[0], want[1])))
+            continue;
+          if (!bad++) where = " (seed " + std::to_string(seed) + ", step " + std::to_string(i) + ")";
+        }
+    }
+    if (!same(t.a, t.b)) ++bad;
+  }
+  expect(bad == 0, ("two people in one Junction, each on their own modules: each one's undo and redo work as if alone" + where).c_str());
+}
+
+// What they removed or put back themselves is not brought back by a redo; also after closing and opening the project.
+void testJunctionRedoKeepsTheirs() {
+  Rack t(421, "jredo");
+  t.set(t.a, 16, 0, 1.0f);
+  t.sync();
+  t.set(t.b, 16, 0, 0.5f);
+  t.sync();
+  t.undo(t.a), t.redo(t.a);
+  expect(t.is(16, 0, 0.5), "a value they set back themselves stays through undo and redo");
+  editGraph(t.a, t.ch, "two values", 0, [](pm::JGraph& g) { g.node(16)->plugin.params[1] = 1, g.node(17)->plugin.params[1] = 1; });
+  t.sync();
+  t.set(t.b, 17, 1, 0.25f);
+  t.sync();
+  t.undo(t.a);
+  expect(t.is(16, 1, 0.25) && t.is(17, 1, 0.25), "undo takes back what is left of the step");
+  t.redo(t.a);
+  expect(t.is(16, 1, 1) && t.is(17, 1, 0.25), "and redo gives back that alone");
+  t.undo(t.a);
+  t.a.s.reset();
+  std::string err;
+  Peer again;
+  again.s = Session::open(again.doc, config(t.a.folder, t.a.id, t.a.label, &t.clock), &err);
+  expect(again.s != nullptr, "the project opens again");
+  if (!again.s) return;
+  again.doc.redo();
+  const pm::JGraph g = graphOf(again, t.ch);
+  expect(near(g.node(16)->plugin.params[1], 1) && near(g.node(17)->plugin.params[1], 0.25), "the same after closing the project and opening it again");
+}
+
+// The other person took away what the step was about: nothing comes back in half, and the project still loads.
+bool wholeAndLoads(Rack& t) {
+  if (!same(t.a, t.b)) return false;
+  for (const Peer* p : {&t.a, &t.b}) {
+    const PluginState& st = p->doc.song().channel(t.ch)->plugin;
+    if (st.type == "gl.patcher" && pm::serializeJunction(pm::junctionOf(st)) != st.data) return false;  // (reading drops a cable without its module)
+    const std::string file = p->folder + "/check.gridline.json";
+    Song back;
+    if (!saveProject(file, p->doc.song()) || !loadProject(file, back) || !back.channel(t.ch) || !(back.channel(t.ch)->plugin == st)) return false;
+  }
+  return true;
+}
+
+void testJunctionTakenAway() {
+  const auto remove = [](pm::JGraph& g, uint32_t id) {
+    g.links.erase(std::remove_if(g.links.begin(), g.links.end(), [&](const pm::JLink& l) { return l.src == id || l.dst == id; }), g.links.end());
+    g.nodes.erase(g.nodes.begin() + (g.node(id) - g.nodes.data()));
+  };
+  {
+    Rack t(431, "jgonemodule");
+    t.set(t.a, 17, 0, 1.0f);
+    t.sync();
+    editGraph(t.b, t.ch, "delete module", 0, [&](pm::JGraph& g) { remove(g, 17); });
+    t.sync();
+    const std::string left = t.a.doc.song().channel(t.ch)->plugin.data;
+    t.undo(t.a);
+    expect(t.a.doc.song().channel(t.ch)->plugin.data == left && wholeAndLoads(t), "undo of a value in a module they removed changes nothing");
+    expect(has(t.lastNotice(), "Nothing left to undo") && has(t.lastNotice(), "Sam"), "and you are told");
+    t.redo(t.a);
+    expect(t.a.doc.song().channel(t.ch)->plugin.data == left && wholeAndLoads(t), "nor does the redo");
+    t.undo(t.b);
+    expect(t.is(17, 0, 1.0) && graphOf(t.a, t.ch).links.size() == 2 && wholeAndLoads(t), "their own undo brings the module back with your value and its cables");
+  }
+  {
+    Rack t(432, "jgonecable");
+    const auto gain = [&](Peer& p, float v) {
+      editGraph(p, t.ch, "cable level", 0, [&](pm::JGraph& g) { std::find_if(g.links.begin(), g.links.end(), [](const pm::JLink& l) { return l.src == 16; })->gain = v; });
+      t.sync();
+    };
+    gain(t.a, 0.25f);
+    editGraph(t.b, t.ch, "delete cable", 0, [](pm::JGraph& g) { g.links.erase(g.links.begin()); });
+    t.sync();
+    t.undo(t.a);
+    expect(graphOf(t.b, t.ch).links == std::vector<pm::JLink>{cableOf(17, pm::kJOutputs)} && wholeAndLoads(t), "undo of a cable's level they removed does not bring the cable back");
+    expect(has(t.lastNotice(), "Sam"), "and you are told");
+    t.redo(t.a);
+    expect(graphOf(t.b, t.ch).links.size() == 1 && wholeAndLoads(t), "nor does the redo");
+  }
+  {  // you removed one module, they the one at the other end of its cable
+    Rack t(433, "jgoneend");
+    editGraph(t.a, t.ch, "delete module", 0, [&](pm::JGraph& g) { remove(g, 16); });
+    t.sync();
+    editGraph(t.b, t.ch, "delete module", 0, [&](pm::JGraph& g) { remove(g, 17); });
+    t.sync();
+    t.undo(t.a);
+    const pm::JGraph g = graphOf(t.b, t.ch);
+    expect(g.nodes.size() == 1 && g.node(16) && g.links.empty() && wholeAndLoads(t), "a module comes back without the cable to one they removed");
+    expect(has(t.lastNotice(), "except") && has(t.lastNotice(), "Sam"), "and you are told");
+    t.redo(t.a);
+    expect(graphOf(t.b, t.ch).nodes.empty() && wholeAndLoads(t), "and redo takes it away again");
+  }
+  {  // the module your step added
+    Rack t(434, "jgoneadded");
+    editGraph(t.a, t.ch, "add module", 0, [](pm::JGraph& g) {
+      g.nodes.push_back(moduleOf(18, "gl.delay", 0.3f));
+      g.links = {cableOf(16, 17), cableOf(17, 18), cableOf(18, pm::kJOutputs)};
+      g.next = 19;
+    });
+    t.sync();
+    editGraph(t.b, t.ch, "delete module", 0, [&](pm::JGraph& g) { remove(g, 18); });
+    t.sync();
+    t.undo(t.a);
+    expect(!graphOf(t.b, t.ch).node(18) && graphOf(t.b, t.ch).links.size() == 2 && wholeAndLoads(t), "undo of adding a module they removed since puts the old cable back");
+    t.redo(t.a);
+    expect(!graphOf(t.b, t.ch).node(18) && wholeAndLoads(t), "and redo does not bring their removed module back");
+  }
+}
+
+// An assistant's edit or a script in the middle of a gesture in the Junction, on either computer.
+bool assistant(Peer& p, const std::string& args) {
+  script::SimpleProjectHost host{p.doc};
+  mcp::Environment env{p.doc, host};
+  mcp::Session m{env};
+  m.handle(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}})");
+  m.handle(R"({"jsonrpc":"2.0","method":"notifications/initialized"})");
+  const std::string r = m.handle(R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"edit_channel","arguments":)" + args + "}}");
+  const bool ok = has(r, "\"isError\":false");
+  if (!ok) std::printf("# %s\n", r.c_str());
+  return ok;
+}
+bool script(Peer& p, const std::string& code) {
+  script::SimpleProjectHost host{p.doc};
+  script::Vm vm;
+  script::openProjectApi(vm, host);
+  const script::ProjectRunResult r = script::runProject(vm, host, code, "test", "script: test");
+  if (!r.ok) std::printf("# %s\n", r.error.c_str());
+  return r.ok && r.changed;
+}
+
+void testJunctionMidStep() {
+  for (const bool byScript : {false, true}) {
+    const std::string who = byScript ? "a script" : "an assistant's edit";
+    const auto volume = [&](Peer& p) { return byScript ? script(p, "project.channels.setVolume(2, 0.3)") : assistant(p, R"({"channel":2,"volume":0.3})"); };
+    const auto replace = [&](Peer& p) { return byScript ? script(p, "project.channels.setPlugin(2, 'gl.sampler')") : assistant(p, R"({"channel":2,"plugin":"gl.sampler"})"); };
+    {
+      Rack t(byScript ? 441 : 442, "jmidown");
+      const double v0 = vol(t.a, t.ch);
+      t.set(t.a, 16, 0, 0.6f, 77);
+      const bool done = volume(t.a);
+      t.sync();
+      const double v1 = vol(t.b, t.ch);
+      t.set(t.a, 16, 0, 0.8f, 77);
+      t.sync();
+      t.undo(t.a);
+      const bool first = t.is(16, 0, 0.6) && near(vol(t.b, t.ch), v1);
+      t.undo(t.a);
+      const bool second = t.is(16, 0, 0.6) && near(vol(t.b, t.ch), v0);
+      t.undo(t.a);
+      expect(done && !near(v0, v1) && first && second && t.is(16, 0, 0.5) && wholeAndLoads(t), (who + " of yours in the middle of your gesture: three steps, each undone whole").c_str());
+      t.redo(t.a), t.redo(t.a), t.redo(t.a);
+      expect(t.is(16, 0, 0.8) && near(vol(t.b, t.ch), v1) && wholeAndLoads(t), "and redone");
+    }
+    {
+      Rack t(byScript ? 443 : 444, "jmidtheirs");
+      t.set(t.a, 16, 0, 0.6f, 77);
+      t.sync();
+      const bool done = volume(t.b);
+      t.sync();
+      const double v1 = vol(t.a, t.ch);
+      t.set(t.a, 16, 0, 0.8f, 77);
+      t.sync();
+      t.undo(t.a);
+      expect(done && t.a.doc.history().position() == t.steps && t.is(16, 0, 0.5) && near(vol(t.a, t.ch), v1) && wholeAndLoads(t),
+             (who + " of theirs in the middle of your gesture: one step, its undo leaves their change").c_str());
+    }
+    {
+      Rack t(byScript ? 445 : 446, "jmidgone");
+      t.set(t.a, 16, 0, 0.6f, 77);
+      t.sync();
+      const bool done = replace(t.b);
+      t.sync();
+      t.undo(t.a);
+      const PluginState& now = t.a.doc.song().channel(t.ch)->plugin;
+      expect(done && now.type == "gl.sampler" && now.data.empty() && wholeAndLoads(t), (who + " of theirs replaces the Junction in the middle of your gesture: your undo leaves the new instrument whole").c_str());
+      t.redo(t.a);
+      expect(t.b.doc.song().channel(t.ch)->plugin.type == "gl.sampler" && t.b.doc.song().channel(t.ch)->plugin.data.empty() && wholeAndLoads(t), "and so does your redo");
+      t.undo(t.b);
+      expect(t.is(16, 0, 0.6) && graphOf(t.a, t.ch).links.size() == 2 && wholeAndLoads(t), "their undo brings the Junction back as it was");
+    }
+  }
+}
+
+// After an undo or redo the computer it was made on reads an installed plugin's state and writes it into the project
+// without a step of its own (HostedUi takeOver): the steps go on as if it had always been so.
+void testStateFollows() {
+  const auto follow = [](Rack& t, uint32_t node, const char* data) {
+    t.a.doc.patchSong([&](Song& s) {
+      PluginState st;
+      const pm::JGraph g = graphOf(t.a, t.ch);
+      if (const pm::JNode* n = g.node(node)) st = n->plugin, st.data = data;
+      pm::junctionSetNodeState(s.channel(t.ch)->plugin, node, st);
+    });
+    t.sync();
+  };
+  const auto there = [](Rack& t, uint32_t id) { return (graphOf(t.a, t.ch).node(id) ? 1 : 0) + (graphOf(t.b, t.ch).node(id) ? 1 : 0); };
+  const auto addTo = [](Rack& t, uint32_t id) {
+    editGraph(t.a, t.ch, "add module", 0, [&](pm::JGraph& g) {
+      g.nodes.push_back(moduleOf(id, "clap:k688.test", 0.5f));
+      g.links.push_back(cableOf(id, pm::kJOutputs));
+      g.next = id + 1;
+    });
+    t.sync();
+  };
+  {  // a state that comes from the other computer: the plugin there takes the song's values, none are read back as its own
+    Rack t(450, "jstatearrives");
+    addTo(t, 18);
+    (void)takeRemotePluginData("clap1:fromalex");
+    follow(t, 18, "clap1:fromalex");
+    expect(takeRemotePluginData("clap1:fromalex"), "a state that arrives for a plugin in a Junction is known as the other computer's");
+  }
+  {  // the work of one write does not grow with the history, and a step it reached late has it all the same
+    uint64_t parses[2] = {};
+    bool ok = true;
+    for (const int steps : {10, 90}) {
+      Rack t(static_cast<uint32_t>(steps) + 480, "jfollowlong" + std::to_string(steps));
+      addTo(t, 18);
+      for (int i = 0; i < steps; ++i) t.set(t.a, 16, 1, 0.005f * static_cast<float>(i)), t.sync();
+      t.undo(t.a);
+      t.a.doc.patchSong([&](Song& s) {
+        PluginState st = graphOf(t.a, t.ch).node(18)->plugin;
+        st.data = "clap1:late";
+        pm::junctionSetNodeState(s.channel(t.ch)->plugin, 18, st);
+      });
+      const uint64_t before = pm::junctionParses();
+      t.a.s->frame(t.net.now);  // Alex's computer alone: it writes the state
+      parses[steps > 10] = pm::junctionParses() - before;
+      t.sync();
+      for (int i = 0; i < steps; ++i) t.undo(t.a);
+      ok = ok && there(t, 18) == 0 && t.notices.empty();
+      t.redo(t.a);
+      ok = ok && there(t, 18) == 2 && graphOf(t.b, t.ch).node(18)->plugin.data == "clap1:late" && same(t.a, t.b);
+    }
+    expect(parses[0] == parses[1] && parses[0] < 8, ("a state read after an undo costs the same with 10 and with 90 steps in the Junction (" + std::to_string(parses[0]) + " and " + std::to_string(parses[1]) + " reads)").c_str());
+    expect(ok, "and the undo of the oldest of them has it, and so does the redo");
+  }
+  // Closed, or gone without being closed, with such writes noted: opened again from the folder.
+  const auto historyOf = [](const std::string& folder) {
+    for (const auto& e : std::filesystem::recursive_directory_iterator(folder))
+      if (e.path().filename().string().rfind("history-", 0) == 0) return e.path().string();
+    return std::string();
+  };
+  const auto opens = [&](Rack& t, const std::string& folder, bool followed) {
+    std::string err;
+    Peer again;
+    again.s = Session::open(again.doc, config(folder, t.a.id, t.a.label, &t.clock), &err);
+    if (!again.s || again.doc.history().size() != t.steps + 2 || again.doc.history().position() != t.steps + 1) return false;
+    again.doc.undo();
+    if (!followed) return graphOf(again, t.ch).node(18) != nullptr;
+    if (graphOf(again, t.ch).node(18)) return false;
+    again.doc.redo();
+    const pm::JGraph g = graphOf(again, t.ch);
+    return g.node(18) && g.node(18)->plugin.data == "clap1:two";
+  };
+  enum class Way { Closed, Full, Gone, Older, Bad };
+  for (const Way way : {Way::Closed, Way::Full, Way::Gone, Way::Older, Way::Bad}) {
+    const size_t room = std::exchange(Session::followMaxBytes, way == Way::Full ? size_t{0} : Session::followMaxBytes);
+    Rack t(440 + static_cast<uint32_t>(way), "jfollowopen" + std::to_string(static_cast<int>(way)));
+    addTo(t, 18);
+    t.set(t.a, 16, 1, 0.9f), t.sync();
+    t.undo(t.a);
+    follow(t, 18, "clap1:one");
+    follow(t, 18, "clap1:two");
+    Session::followMaxBytes = room;
+    if (way == Way::Gone) {  // saved (as every few seconds), then the computer went down
+      t.a.s->saveNow();
+      const std::string copy = t.a.folder + "_gone";
+      std::filesystem::remove_all(copy);
+      std::filesystem::copy(t.a.folder, copy, std::filesystem::copy_options::recursive);
+      expect(opens(t, copy, true), "and when Gridline went down after saving instead of closing");
+      continue;
+    }
+    t.a.s.reset();
+    if (way == Way::Closed) expect(opens(t, t.a.folder, true), "a state read after an undo is followed also after closing the project and opening it again");
+    if (way == Way::Full) expect(opens(t, t.a.folder, true), "the same when there is no room to keep such writes");
+    if (way == Way::Closed || way == Way::Full) continue;
+    const std::string file = historyOf(t.a.folder);
+    std::string text;
+    Json h;
+    bool ok = collab::readFileText(file, text) && jsonParse(text, h) && h.find("follows") && h.object["follows"].array.size() == 2;
+    const auto with = [&](const std::function<void(Json&)>& change) {
+      Json x = h;
+      change(x);
+      const std::string folder = t.a.folder + "_x";
+      std::filesystem::remove_all(folder);
+      std::filesystem::copy(t.a.folder, folder, std::filesystem::copy_options::recursive);
+      std::ofstream(historyOf(folder), std::ios::binary) << jsonStringify(x, 0);
+      return opens(t, folder, false);
+    };
+    if (way == Way::Older) {  // (0.7.9 and the first 0.8.0 builds: no such field; they leave it out when they save)
+      ok = ok && with([](Json& x) {
+        x.object.erase("follows");
+        for (Json& s : x.object["steps"].array) s.object.erase("fol");
+      });
+      expect(ok, "a history saved by an older version opens as it was");
+      continue;
+    }
+    const auto note = [](Json& x, size_t i) -> Json& { return x.object["follows"].array[i]; };
+    int bad = 0;
+    for (const std::function<void(Json&)>& change : std::vector<std::function<void(Json&)>>{
+             [&](Json& x) { x.object["follows"] = Json::makeString("?"); },
+             [&](Json& x) { note(x, 1) = Json::makeNumber(3); },
+             [&](Json& x) { note(x, 1).object.erase("t"); },
+             [&](Json& x) { note(x, 1).object.erase("f"); },
+             [&](Json& x) { note(x, 1).object["t"] = Json::makeNumber(1); },
+             [&](Json& x) { note(x, 1).object["k"] = Json::makeString(""); },
+             [&](Json& x) { note(x, 1).object["s"] = Json::makeNumber(1e300); },
+             [&](Json& x) { note(x, 0).object["f"] = Json::makeNumber(1), note(x, 0).object["t"] = Json::makeNumber(2); },
+             [&](Json& x) { note(x, 1).object["s"] = Json::makeNumber(-4); },
+             [&](Json& x) { std::swap(note(x, 0).object["s"], note(x, 1).object["s"]); },
+             [&](Json& x) {
+               for (Json& s : x.object["steps"].array) s.object["fol"] = Json::makeNumber(1e300);
+               x.object["follows"] = Json::makeArray();
+             }})
+      bad += with(change) ? 0 : 1;
+    Session::followMaxBytes = 16;  // (larger than this computer keeps)
+    bad += with([](Json&) {}) ? 0 : 1;
+    Session::followMaxBytes = room;
+    expect(ok && bad == 0, ("a damaged or oversized note in the history is left out, the project and its steps open (" + std::to_string(bad) + " did not)").c_str());
+  }
+  {  // steps that are gone, and those that come after
+    Rack t(446, "jfollowgone");
+    addTo(t, 18);
+    t.set(t.a, 16, 1, 0.9f), t.sync();
+    t.undo(t.a);
+    follow(t, 18, "clap1:one");
+    follow(t, 18, "clap1:two");
+    const size_t noted = t.a.s->followsHeld();
+    t.set(t.a, 16, 2, 0.6f), t.sync();  // a new edit: the redo part is thrown away
+    t.a.s->saveNow();
+    const size_t stay = t.a.s->followsHeld();
+    editGraph(t.a, t.ch, "delete module", 0, [](pm::JGraph& g) {
+      g.links.erase(std::remove_if(g.links.begin(), g.links.end(), [](const pm::JLink& l) { return l.src == 18 || l.dst == 18; }), g.links.end());
+      g.nodes.erase(std::find_if(g.nodes.begin(), g.nodes.end(), [](const pm::JNode& n) { return n.id == 18; }));
+    });
+    t.sync();
+    t.undo(t.a);
+    bool ok = there(t, 18) == 2 && graphOf(t.b, t.ch).node(18)->plugin.data == "clap1:two";
+    t.undo(t.a), t.undo(t.a);
+    ok = ok && there(t, 18) == 0 && t.notices.empty();
+    t.redo(t.a);
+    ok = ok && there(t, 18) == 2 && graphOf(t.b, t.ch).node(18)->plugin.data == "clap1:two" && same(t.a, t.b);
+    expect(ok, "a new edit after the undo, and the plugin deleted: undo and redo bring the newest state");
+    t.a.doc.clearHistory();
+    t.set(t.a, 16, 2, 0.7f), t.sync();
+    t.a.s->saveNow();
+    expect(noted == 2 && stay == 2 && t.a.s->followsHeld() == 0, "nothing is kept for steps that are gone");
+    follow(t, 18, "clap1:three");
+    t.a.doc.editChannel(t.kick(), "other", [](Channel& c) { c.plugin = moduleOf(1, "clap:k688.test", 0.5f, "clap1:k").plugin; });
+    t.sync();
+    t.a.doc.clearHistory();
+    t.set(t.a, 16, 2, 0.8f), t.sync();
+    t.a.doc.patchSong([&](Song& s) { s.channel(t.kick())->plugin.data = "clap1:k2"; });
+    t.sync();
+    expect(t.a.s->followsHeld() == 0, "nor for a plugin that no step has changed");
+  }
+  {  // the connection is lost meanwhile, and the Junction copied
+    Rack t(447, "jfollowoffline");
+    addTo(t, 18);
+    t.net.disconnect(&t.a, &t.b);
+    t.undo(t.a), t.redo(t.a);
+    follow(t, 18, "clap1:one");
+    const PluginState copied = t.a.doc.song().channel(t.ch)->plugin;
+    t.a.doc.editChannel(t.kick(), "paste", [&](Channel& c) { c.plugin = copied; });
+    t.sync();
+    t.set(t.b, 17, 1, 0.33f), t.sync();
+    t.net.connect(&t.a, &t.b);
+    t.sync();
+    const auto copyHas = [&] { return graphOf(t.b, t.kick()).node(18) && graphOf(t.b, t.kick()).node(18)->plugin.data == "clap1:one"; };
+    bool ok = there(t, 18) == 2 && copyHas();
+    t.undo(t.a);
+    ok = ok && there(t, 18) == 2 && t.b.doc.song().channel(t.kick())->plugin.type == "gl.kick";
+    t.redo(t.a);
+    ok = ok && copyHas();
+    t.undo(t.a), t.undo(t.a);
+    expect(ok && same(t.a, t.b), "the connection lost in between and a copy of the Junction: the copy has the state, the undo is right for both");
+  }
+  for (const bool busy : {false, true}) {  // (busy: the other person turns a value of the other plugin in between)
+    Rack t(busy ? 452 : 451, busy ? "jfollowbusy" : "jfollow");
+    const auto theirs = [&](float v) {
+      if (busy) t.set(t.b, 16, 1, v), t.sync();
+    };
+    for (const uint32_t id : {18u, 19u}) {
+      addTo(t, id);
+      theirs(0.1f * static_cast<float>(id - 17));
+    }
+    bool ok = there(t, 18) == 2 && there(t, 19) == 2;
+    for (int round = 0; round < 3; ++round) {
+      const std::string read = "clap1:read" + std::to_string(round);
+      t.undo(t.a);
+      theirs(0.3f + 0.1f * static_cast<float>(round));
+      ok = ok && there(t, 19) == 0 && there(t, 18) == 2;
+      follow(t, 18, (read + "u").c_str());
+      t.undo(t.a);
+      ok = ok && there(t, 19) == 0 && there(t, 18) == 0;
+      t.redo(t.a);
+      follow(t, 18, (read + "r").c_str());
+      ok = ok && there(t, 18) == 2 && there(t, 19) == 0;
+      t.redo(t.a);
+      follow(t, 19, read.c_str());
+      ok = ok && there(t, 18) == 2 && there(t, 19) == 2;
+    }
+    expect(ok && t.notices.empty() && wholeAndLoads(t),
+           busy ? "and also while the other person turns a value in the same Junction" : "installed plugins added to a Junction: undo and redo take them away and bring them back each time, whatever state is read after it");
+    t.state(t.b, "clap1:theirs");
+    editGraph(t.b, t.ch, "plugin parameters", 0, [](pm::JGraph& g) { g.node(19)->plugin.params[0] = 0.9f; });
+    t.sync();
+    t.undo(t.a);
+    expect(there(t, 19) == 2 && has(t.lastNotice(), "Sam"), "a plugin the other person did change stays, and you are told");
+  }
+  // What the other person changed in the module stays theirs, whether the state is read before or after it.
+  struct Theirs {
+    const char* what;
+    void (*change)(pm::JNode&);
+  };
+  const Theirs changes[] = {{"a value", [](pm::JNode& n) { n.plugin.params[1] = 0.6f; }},
+                            {"its state", [](pm::JNode& n) { n.plugin.data = "clap1:theirs"; }},
+                            {"its bypass", [](pm::JNode& n) { n.mode = pm::JMode::Bypass; }},
+                            {"its name", [](pm::JNode& n) { n.name = "Lead"; }}};
+  uint32_t seed = 460;
+  for (const Theirs& c : changes)
+    for (const bool readAfter : {false, true}) {
+      Rack t(seed++, "jfollowtheirs");
+      addTo(t, 18);
+      t.undo(t.a), t.redo(t.a);
+      if (!readAfter) follow(t, 18, "clap1:read");
+      editGraph(t.b, t.ch, "theirs", 0, [&](pm::JGraph& g) { c.change(*g.node(18)); });
+      t.sync();
+      if (readAfter) follow(t, 18, "clap1:read");
+      const pm::JNode before = *graphOf(t.a, t.ch).node(18);
+      t.undo(t.a);
+      const pm::JGraph ga = graphOf(t.a, t.ch), gb = graphOf(t.b, t.ch);
+      expect(ga.node(18) && gb.node(18) && *ga.node(18) == before && *gb.node(18) == before && has(t.lastNotice(), "Sam") && wholeAndLoads(t),
+             (std::string("a plugin you added in which the other person changed ") + c.what + " stays, as it is" + (readAfter ? ", also when its state is read here after that" : "")).c_str());
+    }
+  {  // removed and replaced instead of added
+    Rack t(480, "jfollowremove");
+    editGraph(t.a, t.ch, "remove module", 0, [](pm::JGraph& g) { pm::jRemoveNode(g, 16); });
+    t.sync();
+    bool ok = there(t, 16) == 0;
+    for (int round = 0; round < 3; ++round) {
+      t.undo(t.a);
+      follow(t, 16, ("clap1:back" + std::to_string(round)).c_str());
+      ok = ok && there(t, 16) == 2 && t.is(16, 0, 0.5) && t.is(16, 1, 0.25) && graphOf(t.a, t.ch).links.size() == 2;
+      t.redo(t.a);
+      ok = ok && there(t, 16) == 0;
+    }
+    expect(ok && t.notices.empty() && wholeAndLoads(t), "an installed plugin taken out of a Junction: undo and redo, several times");
+  }
+  {
+    Rack t(481, "jfollowreplace");
+    editGraph(t.a, t.ch, "replace", 0, [](pm::JGraph& g) { g.node(16)->plugin = moduleOf(16, "clap:k688.other", 0.7f).plugin; });
+    t.sync(), t.notices.clear();
+    const auto type = [&](const char* want, double v) {
+      const pm::JGraph ga = graphOf(t.a, t.ch), gb = graphOf(t.b, t.ch);
+      return ga.node(16)->plugin.type == want && gb.node(16)->plugin.type == want && t.is(16, 0, v);
+    };
+    bool ok = type("clap:k688.other", 0.7);
+    for (int round = 0; round < 3; ++round) {
+      const std::string n = std::to_string(round);
+      follow(t, 16, ("clap1:new" + n).c_str());
+      t.undo(t.a);
+      follow(t, 16, ("clap1:old" + n).c_str());
+      ok = ok && type("clap:k688.test", 0.5);
+      t.redo(t.a);
+      ok = ok && type("clap:k688.other", 0.7);
+    }
+    expect(ok && t.notices.empty() && wholeAndLoads(t), "an installed plugin replaced in a Junction: undo and redo, several times");
+  }
+  {  // the write itself: no step, redo stays, the saved song stays saved
+    Rack t(482, "jfollowquiet");
+    addTo(t, 18);
+    addTo(t, 19);
+    t.undo(t.a), t.undo(t.a), t.redo(t.a);
+    t.a.doc.markSaved();
+    const size_t at = t.a.doc.history().position(), all = t.a.doc.history().size();
+    follow(t, 18, "clap1:read");
+    expect(t.a.doc.history().position() == at && t.a.doc.history().size() == all && t.a.doc.history().canRedo() && !t.a.doc.modified(),
+           "a state read after a redo adds no step, keeps the redo and leaves the saved song saved");
+    const pm::JNode* first = nullptr;
+    const pm::JGraph g = graphOf(t.b, t.ch);
+    first = g.node(18);
+    expect(first && first->plugin.data == "clap1:read" && near(first->plugin.params[0], 0.5) && near(first->plugin.params[2], 0.75), "and it reaches the other person, with the module's settings");
+  }
+  // an installed plugin outside a Junction: a channel's instrument, a mixer slot
+  for (const bool mixer : {false, true}) {
+    Rack t(mixer ? 484 : 483, mixer ? "jfollowslot" : "jfollowplain");
+    const ObjectId track = t.a.doc.song().mixer.back().id;
+    const auto plug = [&](Song& s) -> PluginState& { return mixer ? s.mixerTrack(track)->slots[0].plugin : s.channel(t.ch)->plugin; };
+    const auto edit = [&](const char* label, const std::function<void(PluginState&)>& fn) {
+      if (mixer) t.a.doc.editMixerTrack(track, label, [&](MixerTrack& m) {
+        if (m.slots.empty()) m.slots.emplace_back();
+        fn(m.slots[0].plugin);
+      });
+      else t.a.doc.editChannel(t.ch, label, [&](Channel& c) { fn(c.plugin); });
+      t.sync();
+    };
+    const auto read = [&](const std::string& data) { t.a.doc.patchSong([&](Song& s) { plug(s).data = data; }), t.sync(); };
+    const auto is = [&](const char* type, double v, const std::string& data) {
+      for (Peer* p : {&t.a, &t.b}) {
+        Song s = p->doc.song();
+        const PluginState& x = plug(s);
+        if (x.type != type || !near(x.params[0], v) || x.data != data) return false;
+      }
+      return true;
+    };
+    edit("first", [](PluginState& p) { p = moduleOf(16, "clap:k688.test", 0.5f, "clap1:one").plugin; });
+    edit("turned", [](PluginState& p) { p.params[0] = 0.9f, p.data = "clap1:two"; });
+    edit("replaced", [](PluginState& p) { p = moduleOf(16, "clap:k688.other", 0.7f, "clap1:x").plugin; });
+    t.notices.clear();  // (that they are not installed here)
+    bool ok = true;
+    std::string one = "clap1:one", two = "clap1:two", x = "clap1:x";
+    for (int round = 0; round < 3; ++round) {
+      const std::string n = std::to_string(round);
+      t.undo(t.a);
+      ok = ok && is("clap:k688.test", 0.9, two);
+      read(two = "clap1:two" + n);
+      t.undo(t.a);
+      ok = ok && is("clap:k688.test", 0.5, one);
+      read(one = "clap1:one" + n);
+      t.redo(t.a);
+      ok = ok && is("clap:k688.test", 0.9, two);
+      t.redo(t.a);
+      ok = ok && is("clap:k688.other", 0.7, x);
+      read(x = "clap1:x" + n);
+    }
+    expect(ok && same(t.a, t.b), mixer ? "an installed effect in a mixer slot, turned and replaced: undo and redo bring its state too, several times"
+                                       : "an installed plugin that is the channel's instrument, turned and replaced: undo and redo bring its state too, several times");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1057,13 +1952,24 @@ int main() {
   testRedoList();
   testLocalOnly();
   testLocalOnRemovedObject();
+  testJunctionCarryFuzz();
+  testJunctionUndo();
+  testJunctionTogether();
+  testJunctionRedoKeepsTheirs();
+  testJunctionTakenAway();
+  testJunctionMidStep();
+  testStateFollows();
   testUndoFuzz();
   testLimits();
   testSkipSetting();
   testPersistence();
   testPreviewEdits();
   testOpenGroupAcrossFlushes();
-  for (uint32_t seed : {201u, 202u, 203u, 204u, 205u}) testRandomReverse(seed);
+  for (uint32_t seed : {201u, 202u, 203u, 204u, 205u, 216u}) testRandomReverse(seed);  // 216: Q-19
+  testUndoRowMadeAgain();
+  // GRIDLINE_UNDO_REVERSE_SEEDS=n: n more seeds of the reverse-order undo (long runs)
+  if (const char* more = std::getenv("GRIDLINE_UNDO_REVERSE_SEEDS"))
+    for (uint32_t k = 1; k <= static_cast<uint32_t>(std::max(0, std::atoi(more))); ++k) if (206u + k != 216u) testRandomReverse(206u + k);
   for (uint32_t seed : {301u, 302u, 303u}) testRandomMixed(seed);
   return finish();
 }

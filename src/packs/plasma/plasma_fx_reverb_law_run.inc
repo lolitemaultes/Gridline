@@ -36,7 +36,7 @@ void reverbImported(FxUnit& u, const float* p, float* L, float* R, int n, const 
     }
     if (rtype == 2) preS += 0.12;  // the vintage tank speaks 120 ms after its input
   }
-  const float preD = static_cast<float>(std::clamp(preS * sr, 1.0, static_cast<double>(u.pre[0].n - 8)));
+  const float preD = static_cast<float>(gl::clampSafe(preS * sr, 1.0, static_cast<double>(u.pre[0].n - 8)));
   u.quietPre = static_cast<int>(preD);
   const double m = std::clamp(P("kParamWet") / 100.0, 0.0, 1.0), mw = 0.5 - 0.5 * std::cos(3.14159265358979 * m);
   const double gWet = mw * kSrcUnit, gDry = 1 - mw * mw, inv = 1.0 / kSrcUnit;

@@ -53,7 +53,7 @@ const char* filterSentence(int q) {
     case F_Res: return i18n::N_("Resonance: a peak at the cutoff that makes the filter sing.");
     case F_Drive: return i18n::N_("Drives the sound into the filter for grit and warmth.");
     case F_Var: return i18n::N_("A setting that depends on the filter type, such as its slope or vowel.");
-    case F_Stereo: return i18n::N_("Moves the cutoff apart for the left and right sides.");
+    case F_Stereo: return i18n::N_("Moves the cutoff apart for the left and right sides. Above 0 % the right side is higher, below 0 % the left side.");
     case F_Wet: return i18n::N_("Blends the filtered sound with the unfiltered one.");
     case F_Level: return i18n::N_("How loud the filter's output is.");
     case F_KeyTrack: return i18n::N_("How much the cutoff follows the keys you play.");

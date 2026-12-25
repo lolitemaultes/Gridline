@@ -80,4 +80,12 @@ const Preset& preset(int k);
 // Where each track stands in preset k (input order, never two on one point).
 std::vector<Pos> arrangePreset(int k, const std::vector<Role>& roles);
 
+// K-480: Arrange by sound on the round stage (input order): drums and bass in front at the centre, vocals
+// nearest in front, keys and guitars to the front sides, pads and strings round the sides, loops behind the
+// sides, effects behind. Never two on one point (one steps round, away from the front).
+struct RoundPos {
+  double az = 0, depth = 0;
+};
+std::vector<RoundPos> arrangeRoundByRole(const std::vector<Role>& roles);
+
 }  // namespace gl::stage

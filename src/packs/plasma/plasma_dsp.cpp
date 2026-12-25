@@ -14,8 +14,10 @@
 #include "../../core/Json.h"
 #include "../Packs.h"
 #include "plasma_dsp.h"
+#include "plasma_graph.h"
 #include "plasma_vital.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -120,6 +122,8 @@ std::array<double, 128> parseTun(const std::string& text, bool& ok) {
 }
 }  // namespace
 
+double lfoCurveAt(const Curve& c, double x, bool bankLaw) { return curveAtLaw(c, x, bankLaw); }
+
 FxInputHook gFxInputHook = nullptr;
 
 // The cache key of a sound's prepared data: its data without the Patch view's box places (moving
@@ -152,7 +156,7 @@ std::shared_ptr<const Aux> buildAux(const PluginState& state) {
   (void)factoryMips();
   (void)factoryNoises();
   (void)fft2048();
-  std::string key = auxKeyOf(state.data);
+  const std::string key = auxKeyOf(state.data) + sampleCache().foldKey();
   {
     std::lock_guard<std::mutex> lk(auxMu());
     auto it = auxCache().find(key);
@@ -431,14 +435,7 @@ struct EnvSet {
 // J-203m: the source's stage shape is the segment bend family: with q = curve / 100,
 // s = 4 q^3 (q <= 0.5) or 1 - 4 (1 - q)^3 and k = 2 ln(s / (1 - s)) (within 0.3 of the 9.5 atanh fit
 // over 60..90, steeper at the ends; verified against the reference's output).
-inline double stageK(double curve, bool steep) {
-  const double c = (curve - 50) / 50.0;
-  if (!steep) return c * 8.0;
-  const double q = std::clamp(curve / 100.0, 0.0, 1.0);
-  if (std::fabs(q - 0.5) < 2e-6) return 0;
-  const double s = std::clamp(q <= 0.5 ? 4.0 * q * q * q : 1.0 - 4.0 * (1.0 - q) * (1.0 - q) * (1.0 - q), 1e-12, 1.0 - 2e-12);
-  return 2.0 * std::log(s / (1.0 - s));
-}
+using graph::stageK;  // K-538: shared with the Envelopes page's graph (plasma_graph.h)
 void envStage(EnvState& e, int stage, const EnvSet& p, double srv) {
   e.stage = stage;
   e.t = 0;
@@ -516,6 +513,7 @@ inline void envTick(EnvState& e, const EnvSet& p, double srv, bool held) {
 
 struct LfoState {
   double phase = 0, envStart = 0, t = 0, out = 0, outR = 0, y = 0, sm = 0, smR = 0, smY = 0, sh = 0;
+  double read = 0;  // K-538: the shape position read last (the editors' dot)
   double lx = 0.1, ly = 0, lz = 0;  // chaos
   bool done = false, smInit = false, shInit = false;
   int cycles = 0;
@@ -597,6 +595,9 @@ struct Note {
   float ampPrev = 0;
   bool ampSnap = false;  // the first chunk sets ampPrev to its target (imported voices start at their gain)
   double scan[kOscs] = {};
+  double livePh[kOscs] = {};    // K-485: the initial phase (with its routes) last applied to each oscillator
+  double phTgt[kOscs] = {};     // K-485: the routed initial phase at the last control (the target livePh follows)
+  bool phGlide[kOscs] = {};     // K-485: livePh is gliding toward phTgt after a jump of its source
   float menv[kOscs] = {};       // multisample envelope level
   int menvStage[kOscs] = {};
   double menvT[kOscs] = {};     // seconds in the current delay / hold stage
@@ -627,6 +628,7 @@ class PlasmaGen final : public Generator {
     destOf_.assign(kParamCount, -1);
     for (auto& g : goff_) g = 0;
     scaleBuf_.reserve(16);
+    ownScale_.reserve(16), songScaleA_.reserve(16), songScaleB_.reserve(16);  // K-477 H5
     held_.reserve(80);
     fxOrder_.reserve(kFxSlots + 4);
     for (auto& r : retired_) r.store(nullptr);
@@ -700,7 +702,7 @@ class PlasmaGen final : public Generator {
   struct Live {
     std::atomic<int> voices{0}, arpStep{-1};
     mutable std::atomic<uint32_t> views{0};  // counted by liveView (the editor reads the displays)
-    std::atomic<float> oscPos[kOscs], env[kEnvs], envTime[kEnvs], lfo[kLfos], lfoPh[kLfos], fx[kFxSlots], outL{0}, outR{0}, mod[kModSlots], cut[kFilters];
+    std::atomic<float> oscPos[kOscs], env[kEnvs], envTime[kEnvs], envProg[kEnvs], lfo[kLfos], lfoPh[kLfos], lfoRd[kLfos], fx[kFxSlots], outL{0}, outR{0}, mod[kModSlots], cut[kFilters];
     std::atomic<int> envStage[kEnvs], oscOn[kOscs];
     std::atomic<double> clipPos{-1};
     std::atomic<float> src[SourceCount];  // every modulation source's output (lead note / global)
@@ -805,6 +807,7 @@ class PlasmaGen final : public Generator {
     tempo_ = ctx.tempo > 1 ? ctx.tempo : 120;
     playing_ = ctx.playing;
     beat_ = ctx.ppq > 0 ? ctx.tick / ctx.ppq : 0;
+    harmony_ = ctx.harmony, harmonyCount_ = ctx.harmonyCount, ppq_ = ctx.ppq > 0 ? ctx.ppq : 96;  // K-477 H5 (this call only)
     bool bankChanged = false;
     if (FxBank* b = pending_.exchange(nullptr)) {
       bankChanged = true;
@@ -846,6 +849,10 @@ class PlasmaGen final : public Generator {
       prevOs_ = os_, lawDec_ = lawDec;
     }
     srv_ = sr_ * os_;
+    // K-535 (A1): the per-note expression response runs inside the oversampled voice: its ~5 ms smoothing and
+    // 1.5 kHz brightness shelf are set for that rate (Generator::process sets them for the base rate).
+    vxCoefOs_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.005 * srv_)));
+    vxShelfOs_ = static_cast<float>(1.0 - std::exp(-2.0 * 3.14159265358979 * 1500.0 / srv_));
     if (!same || !matrixBuilt_) {
       std::copy(p.begin(), p.begin() + static_cast<std::ptrdiff_t>(n), lastParams_.begin());
       lastN_ = n, lastAux_ = aux_;
@@ -853,8 +860,14 @@ class PlasmaGen final : public Generator {
       matrixBuilt_ = true;
     }
     // scale for the arp / porta (Key + Scale)
-    scaleBuf_.clear();
-    for (int s : scaleSteps(static_cast<int>(G(G_Scale)))) scaleBuf_.push_back(s);
+    ownScale_.clear();
+    for (int s : scaleSteps(static_cast<int>(G(G_Scale)))) ownScale_.push_back(s);
+    // K-477 H5: Key from the song: the oscillators' scale steps follow the key at the block start, the arp
+    // the key at each control period (and a change inside it from its sample, runSequencers)
+    followSong_ = G(tailP(T_KeyFrom)) >= 0.5f && harmony_;
+    const HarmonySpan* ksp = followSong_ ? harmonySpanAt(harmony_, harmonyCount_, ctx.tick) : nullptr;
+    if (ksp && ksp->hasKey()) keySteps(*ksp, scaleBuf_);
+    else scaleBuf_.assign(ownScale_.begin(), ownScale_.end());
     // editor previews
     const int pk = previewKey_.exchange(-1);
     if (pk >= 0) noteIn(0xFFFF0000u | static_cast<uint32_t>(pk), pk, 0.8f, NoteProps{}, true);
@@ -927,6 +940,15 @@ class PlasmaGen final : public Generator {
       const float c = std::clamp(std::cbrt(std::max(0.f, toNorm(pm, b))) + off, 0.f, 1.f);
       return fromNorm(pm, c * c * c);
     }
+    if (cubeDest_[static_cast<size_t>(d)] == 4) {
+      // K-485, imported matrix law on a whole-number knob (octave, semitones): the modulated knob position picks one
+      // of the knob's values through equal-width bins (n values: value = lo + min(n - 1, floor(pos x n))), measured
+      // on octave / semitone / sub octave routes from a constant source and an LFO (steps at 0.44 / 1.33 / 2.22 /
+      // 3.11 octaves of offset, not at the halfway points)
+      const float steps = pm.hi - pm.lo + 1.f;
+      const float pos = std::clamp(toNorm(pm, b) + off, 0.f, 1.f);
+      return pm.lo + std::min(steps - 1.f, std::floor(pos * steps));
+    }
     if (cubeDest_[static_cast<size_t>(d)] == 3)  // time scaling on the source's knob: logarithmic 10%..1000% (2 decades across full range)
       return std::clamp(b * std::pow(10.0f, 2.0f * off), 0.1f, 10.0f);
     if (cubeDest_[static_cast<size_t>(d)] == 2) {  // compressor makeup on the source's knob: gain = 1 + 30.62 knob^2
@@ -968,6 +990,14 @@ class PlasmaGen final : public Generator {
     return p >= 0 && p == makeup && std::lround(G(fxP(s, X_Type))) == FxComp;
   }
 
+  // K-485: whole-number pitch knobs (oscillator octave and semitones, sub octave) take the stepped imported law
+  bool steppedKnob(int dst) const {
+    if (dst == subP(S_Octave)) return true;
+    if (dst < kOscBase || dst >= kOscBase + kOscs * O_Count) return false;
+    const int p = (dst - kOscBase) % O_Count;
+    return p == O_Octave || p == O_Semi;
+  }
+
   void buildMatrix() {
     const bool law = modLaw_ = G(tailP(T_ModLaw)) >= 0.5f;
     std::fill(destOf_.begin(), destOf_.end(), -1);
@@ -994,7 +1024,7 @@ class PlasmaGen final : public Generator {
           d = destCount_++;
           destOf_[static_cast<size_t>(dst)] = d;
           destParam_[d] = dst;
-          cubeDest_[static_cast<size_t>(d)] = static_cast<uint8_t>(!law ? 0 : cubeKnob(dst) ? 1 : squareKnob(dst) ? 2 : (dst == G_EnvScale || dst == G_LfoScale) ? 3 : 0);
+          cubeDest_[static_cast<size_t>(d)] = static_cast<uint8_t>(!law ? 0 : cubeKnob(dst) ? 1 : squareKnob(dst) ? 2 : (dst == G_EnvScale || dst == G_LfoScale) ? 3 : steppedKnob(dst) ? 4 : 0);
         }
       }
       for (int q : {src, static_cast<int>(std::lround(G(modP(s, M_Aux))))}) {
@@ -1263,32 +1293,7 @@ class PlasmaGen final : public Generator {
     const double beat = 60.0 / tempo_;
     const bool bpm = V(n, envP(e, E_Bpm)) >= 0.5f;
     const bool envLaw = G(tailP(T_EnvLaw)) >= 0.5f;
-    // Imported beat-sync envelope time law: musical triplet/straight/dotted beat divisions (1/512 .. 128 beats)
-    static constexpr double kSyncBeats[49] = {
-        1.0 / 512.0, 1.0 / 384.0, 3.0 / 1024.0, 1.0 / 256.0, 1.0 / 192.0, 3.0 / 512.0, 1.0 / 128.0, 1.0 / 96.0,  3.0 / 256.0,
-        1.0 / 64.0,  1.0 / 48.0,  3.0 / 128.0,  1.0 / 32.0,  1.0 / 24.0,  3.0 / 64.0,  1.0 / 16.0,  1.0 / 12.0,  3.0 / 32.0,
-        1.0 / 8.0,   1.0 / 6.0,   3.0 / 16.0,   1.0 / 4.0,   1.0 / 3.0,   3.0 / 8.0,   1.0 / 2.0,   2.0 / 3.0,   3.0 / 4.0,
-        1.0,         4.0 / 3.0,   1.5,          2.0,         8.0 / 3.0,   3.0,         4.0,         16.0 / 3.0,  6.0,
-        8.0,         32.0 / 3.0,  12.0,         16.0,        64.0 / 3.0,  24.0,        32.0,        128.0 / 3.0, 48.0,
-        64.0,        256.0 / 3.0, 96.0,         128.0};
-    auto tm = [&](int k) {
-      const float v = V(n, envP(e, k));
-      double s = envTime(v);
-      if (bpm) {
-        if (envLaw) {
-          if (v <= 1e-4f) {
-            s = 0.0;
-          } else {
-            // K-398: exact 49-step BeatSync grid spans indices 2..48 over v in (0, 1] (verified v=0.45..0.99).
-            const int idx = std::clamp(static_cast<int>(std::lround(2.0 + 46.0 * static_cast<double>(v))), 0, 48);
-            s = kSyncBeats[idx] * beat;
-          }
-        } else {
-          s = s * 2.0 * beat;  // knob seconds read as beats
-        }
-      }
-      return std::max(0.0, s * scale);
-    };
+    auto tm = [&](int k) { return graph::envStageSeconds(V(n, envP(e, k)), bpm, envLaw, beat, scale); };  // K-538: shared with the graph
     p.a = tm(E_Attack), p.h = tm(E_Hold), p.d = tm(E_Decay), p.r = tm(E_Release);
     p.s = levelGain(V(n, envP(e, E_Sustain)));
     p.ca = V(n, envP(e, E_CurveA)), p.cd = V(n, envP(e, E_CurveD)), p.cr = V(n, envP(e, E_CurveR));
@@ -1557,6 +1562,7 @@ class PlasmaGen final : public Generator {
     const int mode = static_cast<int>(V(&n, oscP(o, O_PhaseMemory)));
     const bool law = G(tailP(T_OscLaw)) >= 0.5f;
     const float initPh = V(&n, oscP(o, O_Phase));
+    n.livePh[o] = initPh;
     const float randPh = V(&n, oscP(o, O_RandPhase));
     // K-398: imported multisample oscillators apply the global velocity curve (scalars.velo)
     // to both SFZ velocity-layer selection and amp_veltrack gain scaling.
@@ -1871,7 +1877,7 @@ class PlasmaGen final : public Generator {
     const LfoAux& la = aux_->lfo[static_cast<size_t>(l)];
     const std::vector<CurvePt>* pts = &la.pts;
     if (pts->empty()) {
-      const int sh = std::clamp(static_cast<int>(G(lfoP(l, L_Shape))), 1, static_cast<int>(aux_->factoryShapes.size()) - 1);
+      const int sh = gl::clampSafe(static_cast<int>(G(lfoP(l, L_Shape))), 1, static_cast<int>(aux_->factoryShapes.size()) - 1);
       pts = &aux_->factoryShapes[static_cast<size_t>(sh)];
     }
     const bool bank = G(tailP(T_LfoLaw)) >= 0.5f;
@@ -1890,7 +1896,7 @@ class PlasmaGen final : public Generator {
       CurvePt& p = tmp[b.point];
       if (b.axis == 0) {
         const float lo = b.point > 0 ? tmp[b.point - 1].x : 0.f, hi = b.point + 1 < cnt ? tmp[b.point + 1].x : 1.f;
-        p.x = std::clamp((b.point + 1 == cnt ? 1.f : base.x) + bus * (b.point == 0 ? 1.f : 0.5f), lo, std::max(lo, hi));
+        p.x = gl::clampSafe((b.point + 1 == cnt ? 1.f : base.x) + bus * (b.point == 0 ? 1.f : 0.5f), lo, std::max(lo, hi));
       } else if (b.axis == 1) {
         const bool closing = b.point + 1 == cnt && cnt > 1;
         p.y = std::clamp((closing ? (*pts)[0].y : base.y) + bus * 0.5f, 0.f, 1.f);
@@ -1986,14 +1992,14 @@ class PlasmaGen final : public Generator {
         // Imported synced LFO law (K-398): each straight division band splits into 3 sub-steps
         // (straight / next-faster dotted when Dotted is on / current triplet when Triplets is on).
         const double u = std::clamp(static_cast<double>(V(n, lfoP(l, L_Rate))), 0.0, 1.0);
-        const int idx = std::clamp(static_cast<int>(std::floor(u * (top * 3.0) + 0.48)), 0, top * 3);
+        const int idx = gl::clampSafe(static_cast<int>(std::floor(u * (top * 3.0) + 0.48)), 0, top * 3);
         const int base = idx / 3, sub = idx % 3;
         beats = lfoRateDivisionBeats(base);
         const bool dot = V(n, lfoP(l, L_Dot)) >= 0.5f, trip = V(n, lfoP(l, L_Trip)) >= 0.5f;
         if (sub == 2 && trip) beats *= 2.0 / 3.0;
         else if (sub >= 1 && dot && base < top) beats = lfoRateDivisionBeats(base + 1) * 1.5;
       } else {
-        const int i = std::clamp(static_cast<int>(std::lround(V(n, lfoP(l, L_Rate)) * top)), 0, top);
+        const int i = gl::clampSafe(static_cast<int>(std::lround(V(n, lfoP(l, L_Rate)) * top)), 0, top);
         beats = lfoRateDivisionBeats(i);
         if (V(n, lfoP(l, L_Dot)) >= 0.5f) beats *= 1.5;
         if (V(n, lfoP(l, L_Trip)) >= 0.5f) beats *= 2.0 / 3.0;
@@ -2169,6 +2175,7 @@ class PlasmaGen final : public Generator {
         if (dir == 1) x = 1.0 - x;
         else if (dir == 2) x = (s.cycles & 1) ? 1.0 - x : x;
       }
+      s.read = x;  // K-538: after phase modulation, swing and direction (the editors' dot is here on the line)
       if (vitalLfo && type == LfoNormal && !aux_->lfo[static_cast<size_t>(l)].pts.empty()) {
         const auto& vl = aux_->model.vital.lfo[static_cast<size_t>(l)];
         const auto& pts = aux_->lfo[static_cast<size_t>(l)].pts;
@@ -2361,7 +2368,7 @@ class PlasmaGen final : public Generator {
     if (!s.mip) {
       const int t = static_cast<int>(V(&n, oscP(o, O_Table)));
       const auto& fm = factoryMips();
-      s.mip = fm[static_cast<size_t>(std::clamp(t - 1, 0, static_cast<int>(fm.size()) - 1))].get();
+      s.mip = fm[static_cast<size_t>(gl::clampSafe(t - 1, 0, static_cast<int>(fm.size()) - 1))].get();
     }
     s.srv = srv_;
     s.pitch = oscPitch(n, o) + fold;
@@ -2685,6 +2692,33 @@ class PlasmaGen final : public Generator {
     OscSet* os = c.os;
     for (int o = 0; o < kOscs; ++o) {
       oscSettings(n, o, os[o]);
+      // K-485, imported matrix law: a routed initial phase keeps moving the wavetable phase while its source moves
+      // (measured: LFO 1 at 50 % on it bends key 60 by +-2 Hz, the phase's rate of change; a constant source only
+      // offsets the start). Spread over the control period's oversampled frames.
+      os[o].phaseRamp = 0;
+      if (modLaw_ && os[o].type == OscWavetable && destOf_[static_cast<size_t>(oscP(o, O_Phase))] >= 0) {
+        const double cur = V(&n, oscP(o, O_Phase));
+        if (firstCtl) {
+          n.osc[o].shiftPhase(cur - n.livePh[o]);  // the note starts at its routed phase
+          n.livePh[o] = n.phTgt[o] = cur;
+          n.phGlide[o] = false;
+        } else {
+          // K-485 round 2 (measured): a jump of the source (over 0.02 cycles in one control period: a vertical LFO step,
+          // an envelope attack) is not applied at once; the phase glides toward its routed value on a one-pole of
+          // 80 ms and locks back onto it once the moving target crosses it. Smooth movement is followed exactly.
+          double y = cur;
+          const double e0 = n.phTgt[o] - n.livePh[o];
+          const bool was = n.phGlide[o];
+          if (!was && std::fabs(cur - n.phTgt[o]) > 0.02) n.phGlide[o] = true;
+          if (n.phGlide[o]) {
+            y = n.livePh[o] + (cur - n.livePh[o]) * (1.0 - std::exp(-dtSec / 0.08));
+            if ((was && e0 * (cur - n.livePh[o]) <= 0) || std::fabs(cur - y) < 1e-5) y = cur, n.phGlide[o] = false;
+          }
+          os[o].phaseRamp = (y - n.livePh[o]) / static_cast<double>(std::max(1, period * os_));
+          n.livePh[o] = y;
+          n.phTgt[o] = cur;
+        }
+      }
       // granular scan through the source (classic law only; imported granLaw scans natively in OscVoice)
       if (os[o].type == OscGranular && !os[o].granLaw) n.scan[o] += os[o].scan * dtSec * 0.1;
       if (n.scan[o] > 1) n.scan[o] -= 1;
@@ -2764,7 +2798,7 @@ class PlasmaGen final : public Generator {
         const double x = 0.5 + 0.5 * tone;
         const bool hp = tone > 0;
         const double fc = hp ? 430.0 * std::exp2(21.5 * (x - 0.7)) : 2000.0 * std::exp2(21.5 * (x - 0.3));
-        const double w = 2.0 * 3.14159265358979323846 * std::clamp(fc, 5.0, 0.45 * srv_) / srv_;
+        const double w = 2.0 * 3.14159265358979323846 * gl::clampSafe(fc, 5.0, 0.45 * srv_) / srv_;
         const double cw = std::cos(w), al = std::sin(w) / (2.0 * 0.70710678118654752), a0 = 1.0 + al;
         const double b0 = hp ? (1.0 + cw) * 0.5 : (1.0 - cw) * 0.5, b1 = hp ? -(1.0 + cw) : 1.0 - cw;
         c.nTk[0] = static_cast<float>(b0 / a0), c.nTk[1] = static_cast<float>(b1 / a0), c.nTk[2] = static_cast<float>(b0 / a0);
@@ -2805,9 +2839,9 @@ class PlasmaGen final : public Generator {
         hz *= std::exp2((n.pitch - (G(tailP(T_KeyCentre)) >= 0.5f ? 32.0 : 60.0)) / 12.0);
       }
       hz *= std::exp2((n.rndCut + n.vc.cutoff) * 2.0);
-      hz = std::clamp(hz, 8.0, srv_ * 0.48);
+      hz = gl::clampSafe(hz, 8.0, srv_ * 0.48);
       const double res = std::clamp(V(&n, filtP(f, F_Res)) + (boost ? 0.f : fy * 0.25f), 0.f, 1.f);
-      double spread = (V(&n, filtP(f, F_Stereo)) - 0.5) * 48.0;
+      double spread = filterStereoSpan(V(&n, filtP(f, F_Stereo)));
       if (vitalOn) {
         const int cd = destOf_[static_cast<size_t>(filtP(f, F_Freq))];
         if (cd >= 0) {
@@ -2866,6 +2900,7 @@ class PlasmaGen final : public Generator {
   // ---------------------------------------------------------------- one note, one chunk of audio
   void renderNote(Note& n, int frames, bool grid, int period) {
     exprVoice(n.vx, n.id);  // K-99: update per-voice MPE expression state
+    n.vx.coef = vxCoefOs_, n.vx.shelfA = vxShelfOs_;  // K-535 (A1): at the voice's oversampled rate
     // GitHub #87: the note's velocity glide is n.vv (its ramp in oversampled samples, applied to
     // g0 below); exprVoice also follows it in n.vx.vel, which would scale the note a second time.
     // n.vx keeps only the pressure and timbre response.
@@ -3190,7 +3225,28 @@ class PlasmaGen final : public Generator {
       const ArpSlot& s = aux_->model.arp[static_cast<size_t>(activeArp())];
       float offs[14];
       for (int i = 0; i < 14; ++i) offs[i] = GV(G_ArpRate + i);
-      arp_.run(s, offs, m, sr_, tempo_, beat_, playing_, G(G_Swing), static_cast<int>(G(G_SwingDiv)), scaleBuf_, static_cast<int>(G(G_Key)), seqOut_);
+      // K-477 H5: the key here (the song's, else Key + Scale) and a change inside this period from its sample
+      const std::vector<int>* scA = &ownScale_;
+      const std::vector<int>* scB = nullptr;
+      int keyA = static_cast<int>(G(G_Key)), keyB = keyA, changeAt = 1 << 30;
+      if (followSong_) {
+        const double tick = beat_ * ppq_;
+        const HarmonySpan* sp = harmonySpanAt(harmony_, harmonyCount_, tick);
+        if (sp && sp->hasKey()) keySteps(*sp, songScaleA_), scA = &songScaleA_, keyA = sp->keyRoot + 1;
+        double next = -1;
+        if (sp) next = static_cast<double>(sp->end);
+        else
+          for (int k = 0; k < harmonyCount_ && next < 0; ++k)
+            if (static_cast<double>(harmony_[k].start) > tick) next = static_cast<double>(harmony_[k].start);
+        const double at = next >= 0 ? (next - tick) / ppq_ * 60.0 / tempo_ * sr_ : 1e18;
+        if (at < m) {
+          const HarmonySpan* nx = harmonySpanAt(harmony_, harmonyCount_, next);
+          changeAt = std::max(0, static_cast<int>(std::ceil(at - 1e-9)));
+          if (nx && nx->hasKey()) keySteps(*nx, songScaleB_), scB = &songScaleB_, keyB = nx->keyRoot + 1;
+          else scB = &ownScale_, keyB = static_cast<int>(G(G_Key));
+        }
+      }
+      arp_.run(s, offs, m, sr_, tempo_, beat_, playing_, G(G_Swing), static_cast<int>(G(G_SwingDiv)), *scA, keyA, seqOut_, scB, keyB, changeAt);
       live_.arpStep.store(arp_.step(), std::memory_order_relaxed);
       if (midiOut == 2 || midiOut == 3)  // Synth, Arpeggiator (K-438: its notes only)
         for (int i = 0; i < seqOut_.n; ++i) midi(seqOut_.ev[i]);
@@ -3285,6 +3341,7 @@ class PlasmaGen final : public Generator {
     FxContext fc;
     fc.sr = sr_, fc.tempo = tempo_, fc.beat = beat_, fc.playing = playing_, fc.driveBoost = G(tailP(T_DriveMode)) >= 0.5f;
     fc.noteRetrig = fxRetrig_;
+    fc.imported = modLaw_;
     fxRetrig_ = false;
     // bus / direct / master gains: under the imported law they glide to their targets over about
     // 113 ms and snap within 0.01, as the source's gain smoothing does
@@ -3320,8 +3377,8 @@ class PlasmaGen final : public Generator {
     const float lim = modLaw_ ? 4.f : 1e30f;  // imported: the output is held within +-4 (+12 dBFS)
     for (int i = 0; i < m; ++i) {
       const float dv = gain(2, i), mv = gain(3, i);
-      float l = std::clamp((bus[0][i] + bus[2][i] * dv) * mv, -lim, lim);
-      float r = std::clamp((bus[1][i] + bus[3][i] * dv) * mv, -lim, lim);
+      float l = gl::clampSafe((bus[0][i] + bus[2][i] * dv) * mv, -lim, lim);
+      float r = gl::clampSafe((bus[1][i] + bus[3][i] * dv) * mv, -lim, lim);
       if (!std::isfinite(l) || !std::isfinite(r)) l = r = 0;
       L[i] += l;
       R[i] += r;
@@ -3506,12 +3563,14 @@ class PlasmaGen final : public Generator {
       live_.env[e].store(n ? static_cast<float>(n->env[e].level) : 0.f, std::memory_order_relaxed);
       live_.envStage[e].store(n ? n->env[e].stage : 0, std::memory_order_relaxed);
       live_.envTime[e].store(n ? static_cast<float>(n->env[e].secs) : 0.f, std::memory_order_relaxed);
+      live_.envProg[e].store(n ? static_cast<float>(std::min(1.0, n->env[e].t)) : 0.f, std::memory_order_relaxed);
     }
     for (int l = 0; l < kLfos; ++l) {
       const bool mono = G(lfoP(l, L_Mono)) >= 0.5f || !n;
       const LfoState& s = mono ? globalLfo_[l] : n->lfo[l];
       live_.lfo[l].store(static_cast<float>(s.out), std::memory_order_relaxed);
       live_.lfoPh[l].store(static_cast<float>(s.phase), std::memory_order_relaxed);
+      live_.lfoRd[l].store(static_cast<float>(s.read), std::memory_order_relaxed);
     }
     for (int s = 0; s < kModSlots; ++s) live_.mod[s].store(n ? n->modOut[s] : gmodOut_[s], std::memory_order_relaxed);
     // every source as the matrix sees it for the lead note (the source meters on the tabs);
@@ -3541,6 +3600,7 @@ class PlasmaGen final : public Generator {
   bool inArpZone(int key) const { return !aux_ || (key >= aux_->model.arpKeyMin && key <= aux_->model.arpKeyMax); }
   std::shared_ptr<const Aux> hostAux_;
   double sr_ = 48000, srv_ = 96000, tempo_ = 120, beat_ = 0;
+  float vxCoefOs_ = 0.0f, vxShelfOs_ = 0.0f;  // K-535 (A1): the per-note expression response at srv_
   bool playing_ = false;
   int os_ = 2, prevOs_ = 2;
   std::vector<float> base_;
@@ -3583,6 +3643,17 @@ class PlasmaGen final : public Generator {
   float chanBend_[16] = {}, chanY_[16] = {}, chanZ_[16] = {};
   bool sustain_ = false;
   std::vector<int> scaleBuf_;
+  // K-477 H5: Key from the song
+  std::vector<int> ownScale_, songScaleA_, songScaleB_;
+  const HarmonySpan* harmony_ = nullptr;
+  int harmonyCount_ = 0, ppq_ = 96;
+  bool followSong_ = false;
+  // The song key's steps from its root (as scaleSteps), no allocation (reserved).
+  static void keySteps(const HarmonySpan& sp, std::vector<int>& out) {
+    out.clear();
+    for (int k = 0; k < 12; ++k)
+      if ((sp.keyMask >> ((sp.keyRoot + k) % 12)) & 1u) out.push_back(k);
+  }
   Arp arp_;
   ClipPlayer clip_;
   std::array<ClipPlayer, 8> spanClip_;          // poly keyboard span: one player per held key
@@ -3634,8 +3705,9 @@ bool liveView(const Generator* g, LiveView& out) {
     out.env[e] = l.env[e].load(std::memory_order_relaxed);
     out.envStage[e] = l.envStage[e].load(std::memory_order_relaxed);
     out.envTime[e] = l.envTime[e].load(std::memory_order_relaxed);
+    out.envProgress[e] = l.envProg[e].load(std::memory_order_relaxed);
   }
-  for (int i = 0; i < kLfos; ++i) out.lfo[i] = l.lfo[i].load(std::memory_order_relaxed), out.lfoPhase[i] = l.lfoPh[i].load(std::memory_order_relaxed);
+  for (int i = 0; i < kLfos; ++i) out.lfo[i] = l.lfo[i].load(std::memory_order_relaxed), out.lfoPhase[i] = l.lfoPh[i].load(std::memory_order_relaxed), out.lfoRead[i] = l.lfoRd[i].load(std::memory_order_relaxed);
   for (int s = 0; s < kFxSlots; ++s) out.fxMeter[s] = l.fx[s].load(std::memory_order_relaxed);
   for (int s = 0; s < kModSlots; ++s) out.mod[s] = l.mod[s].load(std::memory_order_relaxed);
   for (int f = 0; f < kFilters; ++f) out.filterCut[f] = l.cut[f].load(std::memory_order_relaxed);

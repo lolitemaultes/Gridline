@@ -1,0 +1,493 @@
+// Gridline - K-484: downloading single Gridline Suite plugins out of the release's zips
+// (core/SuiteDownload.h), offline: zips made here, a fake server that answers byte ranges (or does
+// not), the release's two lists made here.
+//   - only the ticked plugins' bytes are fetched (every requested range is checked against the
+//     other plugins' entries), each file is checked against the list, then moved into place;
+//   - a server that ignores byte ranges, a file that does not match the list, a zip that lies
+//     (names outside the plugin's folder, links, other compression, sizes, offsets, a damaged or
+//     oversized directory) stop it, name the plugin, and leave nothing behind;
+//   - a fuzz pass of damaged zips fails safely (run it under ASan/UBSan);
+//   - the list is used only when SHA256SUMS (signed, when keys are given) vouches for it.
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <random>
+#include <set>
+#include <string>
+#include <tuple>
+#include <vector>
+#include "Check.h"
+#include "Hermetic.h"
+#include "core/Json.h"
+#include "core/Sha256.h"
+#include "core/SuiteDownload.h"
+#include "core/Update.h"
+#include "core/UpdateVerify.h"
+#include "core/Zip.h"
+#include "core/Platform.h"
+#include "host/net/Http.h"
+#if !defined(_WIN32)
+#include "update_fake_server.h"
+#endif
+
+namespace fs = std::filesystem;
+using namespace gl;
+namespace dl = gl::suite::download;
+
+namespace {
+
+void expect(bool ok, const std::string& name) { expect(ok, name.c_str()); }
+
+// ---- a zip builder with every field under the test's control (stored entries)
+struct Ent {
+  std::string name;
+  std::string data;
+  uint16_t method = 0;
+  uint8_t madeBy = 3;
+  uint32_t mode = 0100644;
+  bool lieSize = false, liePacked = false, badOffset = false, hugeLocalName = false;
+};
+void le16(std::string& s, uint32_t v) {
+  s += static_cast<char>(v & 0xFF);
+  s += static_cast<char>((v >> 8) & 0xFF);
+}
+void le32(std::string& s, uint32_t v) {
+  le16(s, v & 0xFFFF);
+  le16(s, v >> 16);
+}
+struct Built {
+  std::string bytes;
+  std::map<std::string, std::pair<uint64_t, uint64_t>> spans;  // name -> [local header, end of data)
+};
+Built build(const std::vector<Ent>& ents, bool truncateDir = false, uint32_t lieDirSize = 0) {
+  Built b;
+  std::string cd;
+  for (const Ent& e : ents) {
+    const uint32_t crc = gl::crc32(reinterpret_cast<const uint8_t*>(e.data.data()), e.data.size());
+    const uint64_t at = b.bytes.size();
+    le32(b.bytes, 0x04034b50);
+    le16(b.bytes, 20);
+    le16(b.bytes, 0x800);
+    le16(b.bytes, e.method);
+    le32(b.bytes, 0);
+    le32(b.bytes, crc);
+    le32(b.bytes, static_cast<uint32_t>(e.data.size()));
+    le32(b.bytes, static_cast<uint32_t>(e.data.size()));
+    le16(b.bytes, e.hugeLocalName ? 0xFFFF : static_cast<uint32_t>(e.name.size()));
+    le16(b.bytes, 0);
+    b.bytes += e.name;
+    b.bytes += e.data;
+    b.spans[e.name] = {at, b.bytes.size()};
+    le32(cd, 0x02014b50);
+    le16(cd, (static_cast<uint32_t>(e.madeBy) << 8) | 20);
+    le16(cd, 20);
+    le16(cd, 0x800);
+    le16(cd, e.method);
+    le32(cd, 0);
+    le32(cd, crc);
+    le32(cd, e.liePacked ? 0x7FFFFFFF : static_cast<uint32_t>(e.data.size()));
+    le32(cd, e.lieSize ? static_cast<uint32_t>(e.data.size() + 1) : static_cast<uint32_t>(e.data.size()));
+    le16(cd, static_cast<uint32_t>(e.name.size()));
+    le16(cd, 0);
+    le16(cd, 0);
+    le16(cd, 0);
+    le16(cd, 0);
+    le32(cd, e.mode << 16);
+    le32(cd, e.badOffset ? 0x7FFFFFF0u : static_cast<uint32_t>(at));
+    cd += e.name;
+  }
+  const uint64_t cdAt = b.bytes.size();
+  b.bytes += truncateDir ? cd.substr(0, cd.size() / 2) : cd;
+  le32(b.bytes, 0x06054b50);
+  le16(b.bytes, 0);
+  le16(b.bytes, 0);
+  le16(b.bytes, static_cast<uint32_t>(ents.size()));
+  le16(b.bytes, static_cast<uint32_t>(ents.size()));
+  le32(b.bytes, lieDirSize ? lieDirSize : static_cast<uint32_t>(cd.size()));
+  le32(b.bytes, static_cast<uint32_t>(cdAt));
+  le16(b.bytes, 0);
+  return b;
+}
+
+std::string blob(const std::string& tag, size_t n) {
+  std::string s;
+  std::mt19937 rng(static_cast<uint32_t>(std::hash<std::string>()(tag)));
+  while (s.size() < n) s += static_cast<char>(rng() & 0xFF);
+  return s;
+}
+std::string hex(const std::string& s) { return sha256Hex(s.data(), s.size()); }
+
+// ---- a fake server
+struct Server {
+  std::map<std::string, std::string> files;  // url -> bytes
+  bool honourRange = true;
+  int shortBy = 0;  // send this many bytes less
+  std::vector<std::pair<uint64_t, uint64_t>> asked;  // [from, to) per request
+  uint64_t sent = 0;
+  dl::RangeFetcher fetcher() {
+    return [this](const std::string& url, uint64_t off, uint64_t len) {
+      dl::RangeAnswer a;
+      auto it = files.find(url);
+      if (it == files.end()) {
+        a.status = 404;
+        return a;
+      }
+      const std::string& f = it->second;
+      asked.push_back({off, off + len});
+      if (!honourRange) {  // the whole file, as a server that ignores Range sends it
+        a.status = 200;
+        a.body.assign(f.begin(), f.end());
+        sent += f.size();
+        return a;
+      }
+      if (off >= f.size()) {
+        a.status = 416;
+        return a;
+      }
+      const uint64_t end = std::min<uint64_t>(f.size(), off + len) - static_cast<uint64_t>(shortBy);
+      a.status = 206;
+      a.first = off;
+      a.total = f.size();
+      a.body.assign(f.begin() + static_cast<std::ptrdiff_t>(off), f.begin() + static_cast<std::ptrdiff_t>(end));
+      sent += a.body.size();
+      return a;
+    };
+  }
+  bool touched(uint64_t from, uint64_t to) const {
+    for (const auto& r : asked)
+      if (r.first < to && from < r.second) return true;
+    return false;
+  }
+};
+
+update::Release releaseWith(const std::vector<std::string>& names) {
+  update::Release r;
+  r.tag = "v0.8.0";
+  for (const std::string& n : names) {
+    update::Asset a;
+    a.name = n;
+    a.url = "https://example.invalid/" + n;
+    r.assets.push_back(a);
+  }
+  return r;
+}
+
+std::string listJson(const std::vector<std::tuple<std::string, std::string, std::string, std::string, Built*, std::vector<Ent>*>>& zips) {
+  Json root = Json::makeObject();
+  Json files = Json::makeArray();
+  for (const auto& [name, product, system, format, b, ents] : zips) {
+    Json f = Json::makeObject();
+    f.object["name"] = Json::makeString(name);
+    f.object["product"] = Json::makeString(product);
+    f.object["kind"] = Json::makeString("all");
+    f.object["system"] = Json::makeString(system);
+    if (!format.empty()) f.object["format"] = Json::makeString(format);
+    f.object["size"] = Json::makeNumber(static_cast<double>(b->bytes.size()));
+    Json mem = Json::makeArray();
+    for (const Ent& e : *ents) {
+      if (!e.name.empty() && e.name.back() == '/') continue;
+      Json m = Json::makeObject();
+      m.object["path"] = Json::makeString(e.name);
+      m.object["size"] = Json::makeNumber(static_cast<double>(e.data.size()));
+      m.object["sha256"] = Json::makeString(hex(e.data));
+      mem.array.push_back(m);
+    }
+    f.object["members"] = mem;
+    files.array.push_back(f);
+  }
+  root.object["files"] = files;
+  return jsonStringify(root, 0);
+}
+
+std::string read(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+std::vector<std::string> tree(const fs::path& root) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  if (!fs::exists(root, ec)) return out;
+  for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+    if (it->is_regular_file()) out.push_back(fs::relative(it->path(), root).generic_string());
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+const std::string S = "Gridline Suite", M = "Gridline Suite Mini";
+
+dl::Pick pick(const std::string& product, const std::string& file, const std::string& fmt) {
+  dl::Pick p;
+  p.product = product;
+  p.suiteName = product == "mini" ? M : S;
+  p.type = "gl." + file;
+  p.name = file;
+  p.file = file;
+  p.format = fmt;
+  return p;
+}
+
+}  // namespace
+
+int main() {
+  const fs::path home = fs::u8path(test::hermeticTestEnv("k484-suite-download"));
+  const dl::Machine linux64 = dl::machineFor(update::Target("linux", "x86_64"));
+  expect(linux64.family == "linux" && linux64.label == "x86_64" && linux64.binDir == "x86_64-linux", "this computer: Linux x86_64");
+  expect(dl::machineFor(update::Target("windows", "aarch64")).binDir == "arm64-win" && dl::machineFor(update::Target("freebsd", "x86_64")).label == "freebsd-x86_64",
+         "Windows ARM and FreeBSD");
+
+  // The Suite's CLAP zip for Linux x86_64, and Suite Mini's one zip for Linux (both processors).
+  std::vector<Ent> clap = {{S + "/", ""},
+                           {S + "/README.txt", "readme"},
+                           {S + "/CLAP/x86_64/" + S + "/HiHat.clap", blob("hihat", 300000), 0, 3, 0100755},
+                           {S + "/CLAP/x86_64/" + S + "/Plasma.clap", blob("plasma", 500000), 0, 3, 0100755},
+                           {S + "/CLAP/x86_64/" + S + "/Reverb.clap", blob("reverb", 400000), 0, 3, 0100755}};
+  std::vector<Ent> mini = {{M + "/VST3/" + M + "/Trim.vst3/Contents/x86_64-linux/Trim.so", blob("trim-x86", 200000), 0, 3, 0100755},
+                           {M + "/VST3/" + M + "/Trim.vst3/Contents/aarch64-linux/Trim.so", blob("trim-arm", 200000), 0, 3, 0100755},
+                           {M + "/VST3/" + M + "/Trim.vst3/Contents/Resources/moduleinfo.json", "{}"},
+                           {M + "/CLAP/x86_64/" + M + "/Trim.clap", blob("trim-clap", 150000), 0, 3, 0100755}};
+  Built bc = build(clap), bm = build(mini);
+  const std::string cname = "Gridline-Suite-0.8.0-linux-x86_64-clap.zip", mname = "Gridline-Suite-Mini-0.8.0-linux-all.zip";
+  const std::string json = listJson({{cname, "suite", "linux-x86_64", "clap", &bc, &clap}, {mname, "mini", "linux", "", &bm, &mini}});
+  update::Release rel = releaseWith({cname, mname, "Gridline-0.8.0-SHA256SUMS", "Gridline-0.8.0-downloads.json"});
+  std::vector<dl::Archive> list;
+  std::string err;
+  expect(dl::parseList(json, rel, list, &err) && list.size() == 2, "the list reads: " + err);
+  Server srv;
+  srv.files[rel.assets[0].url] = bc.bytes;
+  srv.files[rel.assets[1].url] = bm.bytes;
+  dl::Folders to;
+  to.vst3 = (home / "vst3").u8string();
+  to.clap = (home / "clap").u8string();
+  to.temp = (home / "tmp").u8string();
+
+  // ---- only the ticked plugin's bytes
+  dl::Result r = dl::install(list, {pick("suite", "Plasma", "clap")}, linux64, to, srv.fetcher());
+  expect(r.ok, "Plasma (CLAP) installs: " + r.error);
+  expect(tree(home / "clap") == std::vector<std::string>{S + "/Plasma.clap"}, "exactly one file");
+  expect(read(home / "clap" / S / "Plasma.clap") == clap[3].data, "the file is the plugin's own, byte for byte");
+  expect((fs::status(home / "clap" / S / "Plasma.clap").permissions() & fs::perms::owner_exec) != fs::perms::none, "it keeps its execute bit");
+  const auto& hh = bc.spans[clap[2].name];
+  const auto& rv = bc.spans[clap[4].name];
+  expect(!srv.touched(hh.first, hh.second) && !srv.touched(rv.first, rv.second), "the other plugins' bytes are never asked for");
+  expect(r.downloaded < clap[3].data.size() + 80000 && r.downloaded == srv.sent, "downloaded: Plasma and the directory, nothing more (" +
+                                                                                       std::to_string(r.downloaded) + " bytes)");
+  expect(tree(home / "tmp").empty(), "nothing left in the work folder");
+
+  // ---- a bundle from a zip with both processors: this one's binary only
+  srv.asked.clear();
+  r = dl::install(list, {pick("mini", "Trim", "vst3")}, linux64, to, srv.fetcher());
+  expect(r.ok && tree(home / "vst3") == std::vector<std::string>{M + "/Trim.vst3/Contents/Resources/moduleinfo.json",
+                                                                  M + "/Trim.vst3/Contents/x86_64-linux/Trim.so"},
+         "a VST3 bundle: this processor's binary and its resources: " + r.error);
+  const auto& arm = bm.spans[mini[1].name];
+  expect(!srv.touched(arm.first, arm.second), "the other processor's binary is never asked for");
+
+  // ---- installing again replaces the older copy
+  r = dl::install(list, {pick("suite", "Plasma", "clap"), pick("suite", "HiHat", "clap")}, linux64, to, srv.fetcher());
+  expect(r.ok && tree(home / "clap") == std::vector<std::string>{S + "/HiHat.clap", S + "/Plasma.clap"} && r.installed.size() == 2,
+         "a second install adds HiHat and replaces Plasma, nothing else left: " + r.error);
+
+  // ---- a server that ignores byte ranges
+  Server whole = srv;
+  whole.honourRange = false;
+  whole.sent = 0;
+  dl::Folders to2 = to;
+  to2.clap = (home / "clap2").u8string();
+  r = dl::install(list, {pick("suite", "Reverb", "clap")}, linux64, to2, whole.fetcher());
+  expect(!r.ok && r.error.find("whole file") != std::string::npos && tree(home / "clap2").empty(), "a server that ignores ranges stops it: " + r.error);
+  Server shortSrv = srv;
+  shortSrv.shortBy = 1;
+  r = dl::install(list, {pick("suite", "Reverb", "clap")}, linux64, to2, shortSrv.fetcher());
+  expect(!r.ok && tree(home / "clap2").empty(), "a short answer stops it: " + r.error);
+
+  // ---- a file that does not match the list
+  {
+    std::vector<Ent> bad = clap;
+    bad[4].data[1000] ^= 0x55;  // the zip's Reverb differs from the one the list vouches for
+    Built bb = build(bad);
+    Server s2;
+    s2.files[rel.assets[0].url] = bb.bytes;
+    s2.files[rel.assets[1].url] = bm.bytes;
+    r = dl::install(list, {pick("suite", "Reverb", "clap")}, linux64, to2, s2.fetcher());
+    expect(!r.ok && r.failed == "Reverb (CLAP)" && r.error.find("does not match") != std::string::npos, "a changed file is refused and named: " + r.error);
+    expect(tree(home / "clap2").empty() && tree(home / "tmp").empty(), "nothing is left of it");
+  }
+  // ---- unknown plugin or format for this computer
+  r = dl::install(list, {pick("suite", "Plasma", "vst3")}, linux64, to2, srv.fetcher());
+  expect(!r.ok && r.error.find("no VST3 download of Plasma") != std::string::npos, "a format the release does not have here is named: " + r.error);
+  r = dl::install(list, {pick("suite", "Missing", "clap")}, linux64, to2, srv.fetcher());
+  expect(!r.ok && r.failed == "Missing (CLAP)", "a plugin the zip does not have is named");
+  // ---- cancel
+  std::atomic<bool> stop{true};
+  dl::Options opt;
+  opt.cancel = &stop;
+  r = dl::install(list, {pick("suite", "Reverb", "clap")}, linux64, to2, srv.fetcher(), opt);
+  expect(!r.ok && r.error == "cancelled" && tree(home / "clap2").empty(), "cancel stops it, nothing left");
+
+  // ---- zips that lie
+  auto hostile = [&](const std::string& what, std::vector<Ent> ents, bool truncate = false, uint32_t lieDir = 0) {
+    Built hb = build(ents, truncate, lieDir);
+    // The list vouches for the honest files (as the release's list would); the zip lies.
+    std::vector<Ent> honest = clap;
+    const std::string j = listJson({{cname, "suite", "linux-x86_64", "clap", &hb, &honest}});
+    std::vector<dl::Archive> l;
+    std::string e2;
+    if (!dl::parseList(j, rel, l, &e2)) return std::string("list refused: ") + e2;
+    Server s;
+    s.files[rel.assets[0].url] = hb.bytes;
+    const dl::Result hr = dl::install(l, {pick("suite", "Plasma", "clap")}, linux64, to2, s.fetcher());
+    expect(!hr.ok && tree(home / "clap2").empty() && tree(home / "tmp").empty(), what + ": refused, nothing left (" + hr.error + ")");
+    expect(s.sent < 2 * clap[3].data.size() + 200000, what + ": never more than the plugin's own bytes fetched");
+    return hr.error;
+  };
+  {
+    auto e = clap;
+    e[3].mode = 0120777;  // a link
+    hostile("a link", e);
+    e = clap;
+    e[3].method = 99;
+    hostile("another compression", e);
+    e = clap;
+    e[3].lieSize = true;
+    hostile("a size that lies", e);
+    e = clap;
+    e[3].liePacked = true;
+    hostile("a packed size that lies", e);
+    e = clap;
+    e[3].badOffset = true;
+    hostile("an offset past the end", e);
+    e = clap;
+    e[3].hugeLocalName = true;
+    hostile("a local header that lies", e);
+    hostile("a truncated directory", clap, true);
+    hostile("an oversized directory", clap, false, 0x7FFFFFF0u);
+    e = clap;
+    e[3].name = S + "/CLAP/x86_64/" + S + "/../../../../evil/Plasma.clap";
+    hostile("a name outside the plugin's folder", e);
+  }
+  {  // the list itself may not name a path outside its folder
+    std::vector<Ent> e = clap;
+    e[3].name = "../escape/Plasma.clap";
+    Built hb = build(e);
+    std::vector<dl::Archive> l;
+    std::string e2;
+    expect(!dl::parseList(listJson({{cname, "suite", "linux-x86_64", "clap", &hb, &e}}), rel, l, &e2), "a list with an unsafe path is refused");
+  }
+
+  // ---- fuzz: damaged zips fail safely (or, untouched where it matters, install the exact file)
+  {
+    std::mt19937 rng(484);
+    int okRuns = 0, failedRuns = 0;
+    for (int i = 0; i < 1500; ++i) {
+      std::string z = bc.bytes;
+      const int flips = 1 + static_cast<int>(rng() % 8);
+      for (int k = 0; k < flips; ++k) {
+        // mostly the directory and the headers, where a lie does harm
+        const size_t at = (rng() % 4 == 0) ? rng() % z.size() : z.size() - 1 - (rng() % std::min<size_t>(z.size(), 2000));
+        z[at] = static_cast<char>(rng() & 0xFF);
+      }
+      if (rng() % 10 == 0) z.resize(rng() % z.size());
+      Server s;
+      s.files[rel.assets[0].url] = z;
+      dl::Folders tf = to2;
+      tf.clap = (home / "fuzz").u8string();
+      std::vector<dl::Archive> l = list;
+      l[0].size = z.size();
+      const dl::Result fr = dl::install(l, {pick("suite", "Plasma", "clap")}, linux64, tf, s.fetcher());
+      if (fr.ok) {
+        ++okRuns;
+        if (read(home / "fuzz" / S / "Plasma.clap") != clap[3].data) expect(false, "fuzz: an install that succeeds has the exact file");
+      } else {
+        ++failedRuns;
+        if (!tree(home / "fuzz").empty()) expect(false, "fuzz: a failure leaves nothing (run " + std::to_string(i) + ")");
+      }
+      std::error_code ec;
+      fs::remove_all(home / "fuzz", ec);
+    }
+    expect(okRuns + failedRuns == 1500 && failedRuns > 0, "fuzz: 1500 damaged zips, " + std::to_string(failedRuns) + " refused, " + std::to_string(okRuns) +
+                                                             " installed the exact file");
+  }
+
+  // ---- the list is used only when SHA256SUMS vouches for it (and its signature, with keys)
+  {
+    update::Release r2 = releaseWith({cname, "Gridline-0.8.0-SHA256SUMS", "Gridline-0.8.0-SHA256SUMS.minisig", "Gridline-0.8.0-downloads.json"});
+    const std::string sums = hex(json) + "  Gridline-0.8.0-downloads.json\n";
+    std::map<std::string, std::string> web = {{"https://example.invalid/Gridline-0.8.0-SHA256SUMS", sums},
+                                              {"https://example.invalid/Gridline-0.8.0-downloads.json", json}};
+    auto fetch = [&](const std::string& url) {
+      update::HttpResult h;
+      auto it = web.find(url);
+      if (it != web.end()) {
+        h.status = 200;
+        h.body = it->second;
+      } else {
+        h.status = 404;
+      }
+      return h;
+    };
+    dl::ListResult lr = dl::fetchList(fetch, r2, {});
+    expect(lr.ok && lr.archives.size() == 1, "the list checks out against SHA256SUMS: " + lr.error);
+    web["https://example.invalid/Gridline-0.8.0-downloads.json"] = json + " ";
+    lr = dl::fetchList(fetch, r2, {});
+    expect(!lr.ok && lr.error.find("does not match") != std::string::npos, "a changed list is refused: " + lr.error);
+    web["https://example.invalid/Gridline-0.8.0-downloads.json"] = json;
+    std::array<uint8_t, 32> seed{};
+    seed[0] = 7;
+    update::MinisignKey key;
+    key.pub = update::ed25519PublicKey(seed);
+    key.keyId = {1, 2, 3, 4, 5, 6, 7, 8};
+    lr = dl::fetchList(fetch, r2, {key});
+    expect(!lr.ok && lr.error.find("signature") != std::string::npos, "with a release key, an unsigned list is refused");
+    web["https://example.invalid/Gridline-0.8.0-SHA256SUMS.minisig"] =
+        update::signMinisign(seed, key.keyId, sums, "timestamp:1\tfile:Gridline-0.8.0-SHA256SUMS", false);
+    lr = dl::fetchList(fetch, r2, {key});
+    expect(lr.ok, "with a release key, a signed list checks out: " + lr.error);
+  }
+#if !defined(_WIN32)
+  // ---- the real byte-range requests (host/net/Http: curl here), against a local server
+  {
+    testsrv::Server web;
+    gl::platform::setEnv("GRIDLINE_UPDATE_TEST_SERVER", web.base().c_str());
+    testsrv::Route z;
+    z.body = bc.bytes;
+    web.set("/dl/" + cname, z);
+    std::vector<dl::Archive> l = list;
+    l[0].url = web.base() + "/dl/" + cname;
+    dl::Folders tf = to;
+    tf.clap = (home / "http").u8string();
+    dl::Result hr = dl::install(l, {pick("suite", "Reverb", "clap")}, linux64, tf, http::rangeFetcher());
+    expect(hr.ok && read(home / "http" / S / "Reverb.clap") == clap[4].data, "over HTTP: only Reverb, byte for byte: " + hr.error);
+    bool ranged = !web.seen().empty();
+    for (const testsrv::Seen& seenReq : web.seen()) ranged = ranged && seenReq.range.rfind("bytes=", 0) == 0;
+    expect(ranged, "over HTTP: every request asks for a byte range");
+    expect(hr.downloaded < clap[4].data.size() + 80000, "over HTTP: Reverb and the directory, nothing more (" + std::to_string(hr.downloaded) + ")");
+    // A server that ignores Range: the answer is the whole file, and the download stops at once.
+    z.ignoreRange = true;
+    web.set("/dl/" + cname, z);
+    tf.clap = (home / "http2").u8string();
+    hr = dl::install(l, {pick("suite", "Plasma", "clap")}, linux64, tf, http::rangeFetcher());
+    expect(!hr.ok && hr.error.find("whole file") != std::string::npos && tree(home / "http2").empty(),
+           "over HTTP: a server that ignores ranges stops it, nothing installed: " + hr.error);
+    // One that answers a closed range with the rest of the file: refused as well.
+    z.ignoreRange = false;
+    z.ignoreRangeEnd = true;
+    web.set("/dl/" + cname, z);
+    hr = dl::install(l, {pick("suite", "Plasma", "clap")}, linux64, tf, http::rangeFetcher());
+    expect(!hr.ok && hr.error.find("more than the part") != std::string::npos && tree(home / "http2").empty(),
+           "over HTTP: a server that sends more than the range is refused: " + hr.error);
+    z.ignoreRangeEnd = false;
+    z.ignoreRange = true;
+    web.set("/dl/" + cname, z);
+    const dl::RangeAnswer whole = http::getRange(l[0].url, 0, 1000);
+    expect(whole.status == 200 && whole.body.empty(), "over HTTP: a 200 answer brings no bytes in");
+    gl::platform::setEnv("GRIDLINE_UPDATE_TEST_SERVER", "");
+  }
+#endif
+  return finish();
+}

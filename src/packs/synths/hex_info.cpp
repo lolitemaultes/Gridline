@@ -156,6 +156,7 @@ std::vector<ParamDesc> hexParams() {
         ch(f + "type", {"Delay", "Chorus", "Reverb", "Flanger", "Phaser", "Lo-fi"}, s == 0 ? FxChorus : FxDelay);
   }
   P(HxUnused, "(spare)", 0);
+  q[HxUnused].hidden = true;  // K-535: a slot of the reference layout, no control
   P(HxBendRange, "Bend range", 0.175);
   q[HxLfo1Sync] = ch("LFO 1 sync", syncNames(), 0);
   q[HxLfo1Free] = tog("LFO 1 free running", true);
@@ -307,8 +308,146 @@ bool parseHexData(const std::string& text, HexData& d) {
 
 PluginInfo hexSynthInfo() {
   PluginInfo p{"gl.hexsynth", "Hex Synth", "Synth", PluginKind::Generator, hexParams(), false, hexPresets()};
+  {  // K-481 bank (2026-12-14): Init first, then the rest of the 48. Gain is fitted to -13 LUFS on the category phrase.
+    using V = std::vector<std::pair<int, float>>;
+    p.presets.insert(p.presets.begin(), {"Init", {}});
+    auto A = [&](const char* name, V v) { p.presets.push_back({name, std::move(v)}); };
+    auto st = [](int semis) { return 0.5f + static_cast<float>(semis) / 198.f; };  // oscillator coarse: +-99 st
+    auto W = [](int osc, int wave) { return std::make_pair(HxWave + osc, static_cast<float>(wave)); };
+    auto on = [](int osc, float level) { return V{{HxOscOn + osc, 1.f}, {HxMix + osc, level}}; };
+    auto cat = [](V a, const V& b) {
+      a.insert(a.end(), b.begin(), b.end());
+      return a;
+    };
+    const std::pair<int, float> lp{HxFilterType, 1.f}, mono{HxVoices, 0.f}, fx1{HxFxOn, 1.f}, fx2{HxFxOn + 1, 1.f};
+    auto fxType = [](int slot, int kind) { return std::make_pair(HxFxType + slot, static_cast<float>(kind)); };
+    // Bass (waves: 1 sine, 8 square, 12 saw, 13 warm odd, 15 driven sine, 19 reed)
+    A("Sine Floor", {W(0, 1), {HxTranspose, 0.5f - 12.f / 48.f}, mono, {HxAmpR, 0.1f}});
+    A("Saw Bite Bass", {W(0, 12), lp, {HxCutoff, 0.3f}, {HxReso, 0.3f}, {HxFltEnvAmt, 0.75f}, {HxFltD, 0.35f}, {HxFltS, 0.2f}, mono});
+    A("FM Pluck Bass", cat({W(0, 1), {HxFm + 0 + 1, 0.45f}, {HxOscD + 1, 0.35f}, {HxOscS + 1, 0.f}, mono}, on(1, 0.f)));
+    A("Square Sub Bass", cat({W(0, 8), lp, {HxCutoff, 0.35f}, mono}, cat(on(1, 0.6f), {W(1, 1), {HxCoarse + 1, st(-12)}})));
+    A("Warm Odd Bass", {W(0, 13), lp, {HxCutoff, 0.4f}, {HxFltEnvAmt, 0.65f}, {HxFltD, 0.4f}, {HxFltS, 0.3f}, mono, {HxGlide, 0.15f}});
+    A("Driven Low", {W(0, 15), {HxDrive, 0.35f}, lp, {HxCutoff, 0.35f}, mono});
+    A("Reed Bass", {W(0, 19), lp, {HxCutoff, 0.38f}, {HxReso, 0.2f}, mono, {HxAmpR, 0.1f}});
+    A("Unison Low", {W(0, 12), {HxUnison, 2.f}, {HxUniDetune, 0.15f}, lp, {HxCutoff, 0.33f}, mono});
+    // Lead
+    A("Octave Lead", {W(0, 16), lp, {HxCutoff, 0.7f}, mono, {HxGlide, 0.2f}, fx1, fxType(0, FxDelay)});
+    A("Sync Lead", {W(0, 30), lp, {HxCutoff, 0.75f}, mono, {HxGlide, 0.15f}, fx1, fxType(0, FxDelay)});
+    A("Formant Lead", {W(0, 27), {HxLfo1Osc, 0.53f}, {HxLfo1Speed, 0.6f}, mono, fx1, fxType(0, FxReverb)});
+    A("Square Wave Lead", {W(0, 9), mono, {HxGlide, 0.12f}, {HxLfo1Osc, 0.52f}, fx1, fxType(0, FxChorus)});
+    A("FM Lead", cat({W(0, 1), {HxFm + 0 + 1, 0.35f}, mono, {HxGlide, 0.1f}, fx1, fxType(0, FxDelay)}, cat(on(1, 0.f), {{HxCoarse + 1, st(12)}})));
+    // Pad
+    A("Hollow Pad", cat({W(0, 17), {HxAmpA, 0.45f}, {HxAmpR, 0.7f}, {HxUnison, 3.f}, {HxUniPan, 0.8f}, fx1, fxType(0, FxReverb)}, {}));
+    A("Choir Pad", cat({W(0, 28), {HxAmpA, 0.5f}, {HxAmpR, 0.7f}, {HxUnison, 3.f}, {HxUniPan, 0.8f}, fx1, fxType(0, FxChorus), fx2,
+                        fxType(1, FxReverb)},
+                       cat(on(1, 0.6f), {W(1, 29), {HxFine + 1, 0.53f}})));
+    A("Saw Stack Pad", {W(0, 12), {HxUnison, 5.f}, {HxUniDetune, 0.3f}, {HxUniPan, 0.9f}, lp, {HxCutoff, 0.5f}, {HxAmpA, 0.4f}, {HxAmpR, 0.7f},
+                        fx1, fxType(0, FxReverb)});
+    A("Phased Pad", {W(0, 7), {HxUnison, 3.f}, {HxAmpA, 0.45f}, {HxAmpR, 0.7f}, fx1, fxType(0, FxPhaser), fx2, fxType(1, FxReverb)});
+    A("Sine Stack Pad", cat({W(0, 3), {HxAmpA, 0.5f}, {HxAmpR, 0.75f}, fx1, fxType(0, FxReverb)}, cat(on(1, 0.5f), {W(1, 1), {HxCoarse + 1, st(12)}})));
+    A("Warm Wash", {W(0, 13), {HxUnison, 4.f}, {HxUniDetune, 0.25f}, lp, {HxCutoff, 0.45f}, {HxAmpA, 0.5f}, {HxAmpR, 0.75f}, fx1, fxType(0, FxChorus),
+                    fx2, fxType(1, FxReverb)});
+    // Keys
+    A("FM Piano", cat({W(0, 1), {HxFm + 0 + 1, 0.3f}, {HxOscD + 1, 0.45f}, {HxOscS + 1, 0.f}, {HxAmpD, 0.6f}, {HxAmpS, 0.2f}, {HxAmpR, 0.3f}},
+                      cat(on(1, 0.f), {{HxCoarse + 1, st(12)}})));
+    A("Tine Keys", cat({W(0, 1), {HxFm + 0 + 1, 0.4f}, {HxOscD + 1, 0.3f}, {HxOscS + 1, 0.f}, {HxAmpD, 0.65f}, {HxAmpS, 0.25f}, {HxAmpR, 0.3f},
+                        fx1, fxType(0, FxChorus)},
+                       cat(on(1, 0.f), {{HxCoarse + 1, st(24)}})));
+    A("Reed Keys", {W(0, 19), {HxAmpD, 0.6f}, {HxAmpS, 0.4f}, {HxAmpR, 0.25f}, fx1, fxType(0, FxChorus)});
+    A("Clavinet", {W(0, 11), lp, {HxCutoff, 0.55f}, {HxFltEnvAmt, 0.6f}, {HxFltD, 0.35f}, {HxFltS, 0.3f}, {HxAmpD, 0.55f}, {HxAmpS, 0.45f}, {HxAmpR, 0.15f}});
+    // Pluck
+    A("Sine Pluck", cat({W(0, 1), {HxFm + 0 + 1, 0.4f}, {HxOscD + 1, 0.25f}, {HxOscS + 1, 0.f}, {HxAmpD, 0.45f}, {HxAmpS, 0.f}, {HxAmpR, 0.3f}},
+                        on(1, 0.f)));
+    A("Saw Pluck", {W(0, 12), lp, {HxCutoff, 0.35f}, {HxFltEnvAmt, 0.8f}, {HxFltD, 0.3f}, {HxFltS, 0.f}, {HxAmpD, 0.45f}, {HxAmpS, 0.f}, {HxAmpR, 0.3f}});
+    A("Bell Pluck", {W(0, 18), {HxAmpD, 0.5f}, {HxAmpS, 0.f}, {HxAmpR, 0.4f}, fx1, fxType(0, FxDelay)});
+    A("Hollow Pluck", {W(0, 17), {HxAmpD, 0.45f}, {HxAmpS, 0.f}, {HxAmpR, 0.3f}, fx1, fxType(0, FxReverb)});
+    A("Pulse Pluck", {W(0, 10), lp, {HxCutoff, 0.4f}, {HxFltEnvAmt, 0.7f}, {HxFltD, 0.3f}, {HxFltS, 0.f}, {HxAmpD, 0.45f}, {HxAmpS, 0.f}, {HxAmpR, 0.3f},
+                      fx1, fxType(0, FxDelay)});
+    A("Formant Pluck", {W(0, 25), {HxAmpD, 0.45f}, {HxAmpS, 0.f}, {HxAmpR, 0.3f}, fx1, fxType(0, FxChorus)});
+    // Bell
+    A("Chime Stack", cat({W(0, 18), {HxAmpD, 0.75f}, {HxAmpS, 0.f}, {HxAmpR, 0.65f}, fx1, fxType(0, FxReverb)}, cat(on(1, 0.4f), {W(1, 1), {HxCoarse + 1, st(19)}})));
+    A("FM Gong", cat({W(0, 1), {HxFm + 0 + 1, 0.6f}, {HxOscD + 1, 0.8f}, {HxOscS + 1, 0.f}, {HxAmpD, 0.8f}, {HxAmpS, 0.f}, {HxAmpR, 0.7f}, fx1, fxType(0, FxReverb)},
+                     cat(on(1, 0.f), {{HxCoarse + 1, st(17)}, {HxFine + 1, 0.56f}})));
+    A("Music Box", {W(0, 2), {HxTranspose, 0.5f + 12.f / 48.f}, {HxAmpD, 0.55f}, {HxAmpS, 0.f}, {HxAmpR, 0.5f}, fx1, fxType(0, FxReverb)});
+    // Brass & Strings
+    A("Saw Brass", {W(0, 12), {HxUnison, 2.f}, lp, {HxCutoff, 0.35f}, {HxFltEnvAmt, 0.7f}, {HxFltA, 0.3f}, {HxFltD, 0.5f}, {HxFltS, 0.5f}, {HxAmpA, 0.15f}});
+    A("String Ensemble", {W(0, 12), {HxUnison, 4.f}, {HxUniDetune, 0.25f}, {HxUniPan, 0.9f}, lp, {HxCutoff, 0.55f}, {HxAmpA, 0.35f}, {HxAmpR, 0.5f},
+                          fx1, fxType(0, FxChorus)});
+    A("Reed Section", {W(0, 19), {HxUnison, 3.f}, {HxAmpA, 0.25f}, {HxAmpR, 0.4f}, fx1, fxType(0, FxReverb)});
+    // Sequence
+    A("Seq Square", {W(0, 8), lp, {HxCutoff, 0.4f}, {HxReso, 0.35f}, {HxFltEnvAmt, 0.7f}, {HxFltD, 0.25f}, {HxFltS, 0.f}, {HxAmpD, 0.35f}, {HxAmpS, 0.2f}});
+    A("Seq Sync", {W(0, 32), lp, {HxCutoff, 0.6f}, {HxAmpD, 0.35f}, {HxAmpS, 0.2f}, fx1, fxType(0, FxDelay)});
+    A("Seq FM", cat({W(0, 1), {HxFm + 0 + 1, 0.5f}, {HxOscD + 1, 0.2f}, {HxOscS + 1, 0.f}, {HxAmpD, 0.35f}, {HxAmpS, 0.2f}}, cat(on(1, 0.f), {{HxCoarse + 1, st(7)}})));
+    // Texture
+    A("Bit Noise Air", {W(0, 21), lp, {HxCutoff, 0.6f}, {HxFltLfo1, 0.6f}, {HxLfo1Speed, 0.2f}, {HxAmpA, 0.5f}, {HxAmpR, 0.75f}, fx1, fxType(0, FxReverb)});
+    A("Lo-fi Drift", {W(0, 12), {HxUnison, 3.f}, {HxAmpA, 0.45f}, {HxAmpR, 0.7f}, fx1, fxType(0, FxLoFi), fx2, fxType(1, FxReverb)});
+    A("Flanged Hum", {W(0, 7), {HxAmpA, 0.45f}, {HxAmpR, 0.7f}, fx1, fxType(0, FxFlanger)});
+    // FX
+    A("Pitch Riser", {W(0, 12), {HxEnvToPitch, 0.9f}, {HxFltA, 0.7f}, {HxFltS, 1.f}, {HxUnison, 3.f}, fx1, fxType(0, FxReverb)});
+    A("Laser Drop", {W(0, 30), {HxEnvToPitch, 0.1f}, {HxFltD, 0.5f}, {HxFltS, 0.f}, fx1, fxType(0, FxDelay)});
+  }
+  // K-481 bank (2026-12-14): each new preset's gain (and Init's), fitted to -13 LUFS on its category phrase (true
+  // peak at most -0.5 dBTP).
+  for (const auto& [name, level] : std::initializer_list<std::pair<const char*, float>>{
+      {"Init", 0.5125f},
+      {"Sine Floor", 0.6464f},
+      {"Saw Bite Bass", 0.7505f},
+      {"FM Pluck Bass", 0.5834f},
+      {"Square Sub Bass", 0.6040f},
+      {"Warm Odd Bass", 0.5914f},
+      {"Driven Low", 0.5536f},
+      {"Reed Bass", 0.7460f},
+      {"Unison Low", 0.6403f},
+      {"Octave Lead", 0.5944f},
+      {"Sync Lead", 0.7011f},
+      {"Formant Lead", 0.5434f},
+      {"Square Wave Lead", 0.4981f},
+      {"FM Lead", 0.5039f},
+      {"Hollow Pad", 0.5161f},
+      {"Choir Pad", 0.5469f},
+      {"Saw Stack Pad", 0.5192f},
+      {"Phased Pad", 0.4868f},
+      {"Sine Stack Pad", 0.6508f},
+      {"Warm Wash", 0.5437f},
+      {"FM Piano", 0.5079f},
+      {"Tine Keys", 0.4868f},
+      {"Reed Keys", 0.5733f},
+      {"Clavinet", 0.7167f},
+      {"Sine Pluck", 0.5912f},
+      {"Saw Pluck", 0.7112f},
+      {"Bell Pluck", 0.5965f},
+      {"Hollow Pluck", 0.5973f},
+      {"Pulse Pluck", 0.7211f},
+      {"Formant Pluck", 0.6003f},
+      {"Chime Stack", 0.5208f},
+      {"FM Gong", 0.4493f},
+      {"Music Box", 0.5782f},
+      {"Saw Brass", 0.5149f},
+      {"String Ensemble", 0.4968f},
+      {"Reed Section", 0.4391f},
+      {"Seq Square", 0.7251f},
+      {"Seq Sync", 0.7777f},
+      {"Seq FM", 0.6271f},
+      {"Bit Noise Air", 0.6873f},
+      {"Lo-fi Drift", 0.3760f},
+      {"Flanged Hum", 0.6603f},
+      {"Pitch Riser", 0.4666f},
+      {"Laser Drop", 0.5341f}})
+    for (auto& pr : p.presets)
+      if (pr.name == name) pr.values.push_back({HxGain, level});
   p.editorWidth = 1080;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
+  // K-481 batch 3 (2026-12-12): each failing preset's level, fitted to -13 LUFS on its category phrase (true
+  // peak at most -0.5 dBTP): replaces the preset's own value, or adds one.
+  for (const auto& [name, level] : std::initializer_list<std::pair<const char*, float>>{
+      {"Stack Lead", 0.5924f}})
+    for (auto& pr : p.presets)
+      if (pr.name == name) {
+        bool set = false;
+        for (auto& kv : pr.values)
+          if (kv.first == HxGain) kv.second = level, set = true;
+        if (!set) pr.values.push_back({HxGain, level});
+      }
   return p;
 }
 

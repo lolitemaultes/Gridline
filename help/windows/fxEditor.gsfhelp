@@ -1,0 +1,226 @@
+--- topic
+id: fxEditor[#mixer:*/slot:*]/a
+kind: control
+title: Compare A
+summary: Compare: state A
+tags: [effects]
+status: draft
+---
+Switches to the A side of the compare: the effect's settings swap with the ones kept on the other side. Each
+switch is one undo step.
+
+The other side lives only while Gridline is open; it is not saved with the project.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/b
+kind: control
+title: Compare B
+summary: Compare: state B
+tags: [effects]
+status: draft
+---
+Switches to the B side of the compare: the effect's settings swap with the ones kept on the other side. Each
+switch is one undo step.
+
+The other side lives only while Gridline is open; it is not saved with the project.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/copyab
+kind: control
+title: Copy to the other slot
+summary: Copy the current state to the other compare slot
+tags: [effects]
+status: draft
+---
+Copies the current settings to the other compare side, so both start the same and you can change one of
+them.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/macros/fold
+kind: control
+title: Macros
+summary: The eight macro knobs of this mixer track: each can drive controls of any effect on it
+tags: [effects]
+status: draft
+---
+Opens or closes this mixer track's eight macro knobs. Each knob can drive controls of any effect on the
+track: press Map, then move a control, or pick one from the list.
+
+The panel starts open when a macro is in use.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/next
+kind: control
+title: Next preset
+summary: Next preset
+tags: [effects]
+status: draft
+---
+Loads the next preset; after the last one it goes back to the first. The list is the plugin's own factory presets followed by your preset library.
+
+Loading a preset is one undo step.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/on
+kind: control
+title: Effect on/off
+summary: Turns this effect on or off (off bypasses it)
+tags: [effects]
+status: draft
+---
+Off, the effect is bypassed: the track's sound passes it untouched. On, it works again.
+
+One undo step; saved with the project.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/preset
+kind: control
+title: Preset
+summary: Factory sounds, your saved presets and imported libraries (type to search)
+tags: [effects]
+status: draft
+---
+Opens the preset list: Default (the effect's own starting point), the factory presets, then your library in
+folders. Type to search the whole list.
+
+Loading a preset is one undo step.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/prev
+kind: control
+title: Previous preset
+summary: Previous preset
+tags: [effects]
+status: draft
+---
+Loads the previous preset; before the first one it goes to the last. The list is the plugin's own factory presets followed by your preset library.
+
+Loading a preset is one undo step.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/save
+kind: control
+title: Save preset
+summary: Save as a user preset
+tags: [effects]
+status: draft
+---
+Saves the effect's current settings as a preset in your library, under a name you type.
+
+Presets belong to you on this computer and are not part of the project.
+
+--- topic
+id: fxEditor
+kind: window
+title: Effect window
+summary: The editor of one effect on a mixer track.
+keywords: [effect, editor, window, plugin]
+tags: [effects]
+status: draft
+---
+Double-click an effect slot to open it. The title names the effect, its track and its slot. The header row holds the effect menu, presets, the A/B compare, the on switch and the mix knob; the track's macros sit underneath. Only one effect window is open at a time: opening another effect replaces it.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/compareFlip
+kind: control
+title: Recall
+summary: Flip with the spare state (A/B compare)
+keywords: [compare, a/b, recall]
+tags: [effects]
+status: draft
+---
+Click again to swap back. Each swap is one undo step. The first time, with nothing stored yet, it stores the current settings instead. The spare lives only while Gridline is open; it is not saved with the project. Effects that have it include Parametric EQ.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/compareStore
+kind: control
+title: Store
+summary: Store this state as the spare (A/B compare)
+keywords: [compare, a/b, store]
+tags: [effects]
+status: draft
+---
+It does not change the sound. Use Recall to swap between the two. Effects that have it include Parametric EQ.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/hdrmenu
+kind: control
+title: Effect menu
+summary: Effect menu: presets, state, slot
+keywords: [menu, presets, state]
+tags: [effects]
+status: draft
+---
+Load or save presets, copy, paste, randomize or reset the settings, replace, turn off, move or remove the effect, or close the window.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/header/name
+kind: control
+title: Effect name
+summary: The effect's name; point at it to read what it does.
+keywords: [name, effect]
+tags: [effects]
+hint: runtime (the effect's name and one-line description)
+status: draft
+---
+
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/mix
+kind: control
+title: Effect mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [effects]
+hint: runtime (built from value)
+status: draft
+---
+It is the same mix as on the effect's slot in the mixer, and can be automated. Drag up or down to change it; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/options
+kind: control
+title: Settings
+summary: Opens the effect's settings: display, quality and behaviour options.
+keywords: [settings, options]
+tags: [effects]
+hint: runtime (state: Settings: band solo on Shift, tokens, phase rotation, histogram, heat map/Options: 0.2 dB safety margin, spare state/Monitor options: spectrum, heatmap, spare state/Curve options: random, flat, invert, interpolate banks 1 to 8, copy)
+status: draft
+---
+On Parametric EQ it holds band solo on Shift, quality, linear phase, the band tokens, the histogram and the heat map. These are saved with the effect.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/responseGraph
+kind: control
+title: Response graph
+summary: The effect's frequency response; drag the points to shape it.
+keywords: [graph, response, eq, bands]
+tags: [effects]
+hint: runtime (the readout under the pointer, then the actions)
+status: draft
+---
+On Parametric EQ: drag a band's point to move its frequency and gain, hold Shift for finer steps, middle-drag to change its width, and scroll over it for width. Double-click a point to reset it, or an empty spot to add a band there. Right-click a point for its menu. Dragging or scrolling an empty area changes the output level.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/tooltip00
+kind: control
+title: Graph readout
+summary: The frequency, note and level under the pointer on the graph.
+keywords: [readout, frequency]
+tags: [effects]
+hint: runtime (the readout under the pointer)
+status: draft
+---
+Over a band's point it shows that band instead.
+
+--- topic
+id: fxEditor[#mixer:*/slot:*]/zoomGrip
+kind: control
+title: Editor size
+summary: Drag the corner to make the editor bigger or smaller, from 60% to 200%.
+keywords: [zoom, size, resize]
+tags: [effects]
+hint: runtime (built from the current size)
+status: draft
+---
+The size is remembered for this kind of effect, not saved with the project. Only the editor grows; the header row stays the same size.

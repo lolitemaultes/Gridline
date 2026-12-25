@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <memory>
 #include <vector>
+#include "../../app/A11yTree.h"
 #include "../../app/Theme.h"
+#include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "plasma_ui.h"
@@ -103,50 +105,70 @@ void glowDot(const Ctx& c, ImVec2 at, float r, ImU32 col) {
   c.dl->AddCircleFilled(at, c.s(r) * 0.45f, c.P.dark ? IM_COL32(255, 255, 255, 216) : IM_COL32(255, 255, 255, 255), 12);
 }
 
+namespace {
+// K-545i: a heading's characters in capitals, in the interface language: the text translated, then each whole UTF-8
+// character (the byte-wise loop split "é" or any Japanese character into bytes, drawn as "?");
+// i18n::upper raises them).
+std::vector<std::string> capsChars(const char* s) {
+  std::vector<std::string> out;
+  const std::string t = i18n::upper(i18n::tr(s ? s : ""));
+  for (size_t i = 0; i < t.size();) {
+    const auto b = static_cast<unsigned char>(t[i]);
+    const size_t n = b < 0x80 ? 1 : (b >> 5) == 0x6 ? 2 : (b >> 4) == 0xE ? 3 : (b >> 3) == 0x1E ? 4 : 1;
+    out.push_back(t.substr(i, n));
+    i += n;
+  }
+  return out;
+}
+}  // namespace
 void capsText(const Ctx& c, float x, float y, const char* s, ImU32 col, float px, float track) {
   MonoText mono;
   float cx = x;
-  char ch[2] = {0, 0};
-  for (const char* p = s; *p; ++p) {
-    ch[0] = static_cast<char>(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
-    text(c, cx, y, ch, col, px, true);
-    cx += textW(c, ch, px, true) + track;
+  for (const std::string& ch : capsChars(s)) {
+    text(c, cx, y, ch.c_str(), col, px, true);
+    cx += textW(c, ch.c_str(), px, true) + track;
   }
+}
+void capsLine(const Ctx& c, float x, float cy, const char* s, ImU32 col, float px, float track) {
+  MonoText mono;  // (its face sets where the line starts)
+  capsText(c, x, lineTop(c, cy, px, true), s, col, px, track);
 }
 float capsW(const Ctx& c, const char* s, float px, float track) {
   MonoText mono;
   float w = 0;
-  char ch[2] = {0, 0};
-  for (const char* p = s; *p; ++p) {
-    ch[0] = static_cast<char>(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
-    w += textW(c, ch, px, true) + track;
-  }
+  for (const std::string& ch : capsChars(s)) w += textW(c, ch.c_str(), px, true) + track;
   return w;
 }
 
 float sectionHead(const Ctx& c, float x, float y, float w, const char* title, const char* hint, const char* right) {
   const float h = M(22), cy = y + h * 0.5f;
   const float tp = T(10.5f);
-  capsText(c, x, cy - tp * 0.68f, title, c.P.label, tp, M(1.0f));
+  capsLine(c, x, cy, title, c.P.label, tp, M(1.0f));
   const float tw = capsW(c, title, tp, M(1.0f));
   float rx = x + w;
   if (right && *right) {
     const float rw = textW(c, right, T(11), false);
-    text(c, rx - rw, cy - T(11) * 0.68f, right, c.P.textFaint, T(11), false);
+    textL(c, rx - rw, cy, right, c.P.textFaint, T(11), false);
     rx -= rw + M(10);
   }
   if (hint && *hint && textW(c, hint, T(11.5f), false) < rx - (x + tw + M(10)) - M(8))
-    text(c, x + tw + M(10), cy - T(11.5f) * 0.68f, hint, c.P.textFaint, T(11.5f), false);
+    textL(c, x + tw + M(10), cy, hint, c.P.textFaint, T(11.5f), false, tp);
   return rx;
 }
 
+float segWidth(const Ctx& c, float w, const std::vector<const char*>& labels, bool mono, float px) {
+  std::unique_ptr<MonoText> m;
+  if (mono) m = std::make_unique<MonoText>();
+  float need = M(4);
+  for (const char* l : labels) need += textW(c, l, px, false) + M(16);
+  return std::max(w, std::ceil(need));
+}
 int segPick(Ctx& c, const char* id, float x, float y, float w, float h, const std::vector<const char*>& labels, int cur, bool mono, float px) {
   ImGui::PushID(id);
   const int n = static_cast<int>(labels.size());
   layoutBox(c, x, y, w, h, id);
-  c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), c.P.field, c.s(M(4)));
-  c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), c.P.line, c.s(M(4)));
-  const float pad = h > M(24) ? M(2) : M(1), gap = M(2);
+  segTrack(c, x, y, w, h, M(4));  // K-542: one track, the segments joined inside it
+  const float pad = h > M(24) ? M(2) : M(1), gap = 0.f;
   float tot = 0;
   std::vector<float> ws(static_cast<size_t>(n));
   for (int i = 0; i < n; ++i) {
@@ -167,16 +189,11 @@ int segPick(Ctx& c, const char* id, float x, float y, float w, float h, const st
     ImGui::SetCursorScreenPos(c.p(sx, y + pad));
     if (ImGui::InvisibleButton("##sg", c.F.sz(sw, h - pad * 2))) hit = i;
     const bool hov = ImGui::IsItemHovered(), on = i == cur;
-    if (on) {
-      c.dl->AddRectFilled(c.p(sx, y + pad), c.p(sx + sw, y + h - pad), c.P.accentSoft, c.s(M(3)));
-      c.dl->AddRect(c.p(sx, y + pad), c.p(sx + sw, y + h - pad), c.P.accent, c.s(M(3)));
-    } else if (hov) {
-      c.dl->AddRectFilled(c.p(sx, y + pad), c.p(sx + sw, y + h - pad), c.P.panelHi, c.s(M(3)));
-    }
+    segFace(c, sx, y + pad, sw, h - pad * 2, on, hov, c.P.hot, M(3));
     {
       std::unique_ptr<MonoText> m;
       if (mono) m = std::make_unique<MonoText>();
-      textMid(c, sx, sx + sw, y + h * 0.5f, labels[static_cast<size_t>(i)], on ? c.P.accentText : (hov ? c.P.text : c.P.label), px, false);
+      textMid(c, sx, sx + sw, y + h * 0.5f, labels[static_cast<size_t>(i)], on ? onFaceInk(c, c.P.hot, c.P.field) : (hov ? c.P.text : c.P.label), px, false);
     }
     ImGui::PopID();
     sx += sw + gap;
@@ -196,16 +213,32 @@ bool btnLook(Ctx& c, const char* id, float x, float y, float w, float h, const c
   }
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
+  ImU32 ink = quiet && !hov ? c.P.label : c.P.text;
   if (on) {
-    c.dl->AddRectFilled(a, b, c.P.accentSoft, c.s(M(4)));
-    c.dl->AddRect(a, b, c.P.accent, c.s(M(4)));
+    ink = onFace(c, a, b, c.s(M(4)), c.P.hot, underFace(c), "plasma::btnLook");
   } else if (!quiet || hov) {
     c.dl->AddRectFilled(a, b, act ? c.P.panelLo : (hov ? c.P.headOn : c.P.panelHi), c.s(M(4)));
     c.dl->AddRect(a, b, hov ? c.P.lineHi : c.P.line, c.s(M(4)));
   }
-  if (label && *label) textMid(c, x, x + w, y + h * 0.5f, label, on ? c.P.accentText : (quiet && !hov ? c.P.label : c.P.text), px, false);
+  if (label && *label) textMid(c, x, x + w, y + h * 0.5f, label, ink, px, false);
   ImGui::PopID();
   return click;
+}
+
+bool btnPlus(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, const char* hint, const char* why, float px) {
+  if (why) ImGui::BeginDisabled();
+  const bool click = btnLook(c, id, x, y, w, h, "", why != nullptr, false, px);
+  if (why) ImGui::EndDisabled();
+  const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+  a11ytree::hint(why ? why : hint);
+  if (hov) c.a.setHint(why ? why : hint);
+  if (hov && why) tipHere(i18n::tr(why));
+  if (why) c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), c.P.line, c.s(M(4)));
+  const float e = M(9), gap = M(6), tw = textW(c, label, px, false), x0 = x + (w - e - gap - tw) * 0.5f, cy = y + h * 0.5f;
+  const ImU32 ink = why ? c.P.textFaint : c.P.text;
+  ::gl::ui::drawIconFitC(c.dl, ::gl::ui::Icon::Plus, c.p(x0 + e * 0.5f, cy), ImVec2(c.s(e), c.s(e)), ink);
+  textL(c, x0 + e + gap, cy, label, ink, px, false);
+  return click && !why;
 }
 
 // ---- the block menu: a caps head, rows with a glyph, the name and its shortcut, rules between groups
@@ -242,7 +275,6 @@ bool menuItemLook(const Ctx& c, const char* id, const char* label, const char* k
   ImGui::PopID();
   if (hv) {
     dl->AddRectFilled(at, ImVec2(at.x + w, at.y + h), danger ? theme::withAlpha(c.P.danger, 0.14f) : c.P.accentSoft, c.s(M(4)));
-    if (!danger) dl->AddRect(at, ImVec2(at.x + w, at.y + h), theme::withAlpha(c.P.accent, 0.7f), c.s(M(4)));
   }
   const ImU32 col = !enabled ? c.P.textFaint : danger ? c.P.danger : c.P.text, gc = !enabled ? c.P.textFaint : danger ? c.P.danger : c.P.textDim;
   // the glyph: 1 open large, 2 power, 3 fold, 4 more, 5 patch, 6 question, 7 bin, 8 reset, 9 copy,
@@ -329,7 +361,7 @@ void modChip(const Ctx& c, float rx, float y, const char* label, ImU32 col) {
   const float x = rx - w;
   c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), theme::withAlpha(col, 0.45f), c.s(M(9)));
   c.dl->AddCircleFilled(c.p(x + M(7 + 2.5f), y + h * 0.5f), c.s(M(2.5f)), col, 10);
-  text(c, x + M(7 + 5 + 5), y + h * 0.5f - T(10) * 0.68f, label, c.P.label, T(10), false);
+  textL(c, x + M(7 + 5 + 5), y + h * 0.5f, label, c.P.label, T(10), false);
 }
 
 }  // namespace gl::packs::plasma::ui

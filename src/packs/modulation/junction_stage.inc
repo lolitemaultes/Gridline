@@ -45,7 +45,7 @@ void textEl(ImDrawList* dl, ImFont* f, float pt, float x, float y, float h, floa
 }
 std::string caps(const char* s) {
   std::string up = i18n::tr(s);
-  for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  up = i18n::upper(up);
   return up;
 }
 float capW(const char* s) { return tw(fMonoB(), kFCap, caps(s).c_str()); }
@@ -80,6 +80,11 @@ bool btn(const char* id, ImVec2 p0, ImVec2 sz, const char* label, bool on = fals
   const auto& C = cv.c;
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, sz);
+  if (a11ytree::collecting()) {  // K-475 A8g
+    a11ytree::node(a11y::Role::Button, a11y::buttonName(label ? i18n::tr(label) : "", hint ? i18n::tr(hint) : nullptr));
+    a11ytree::states(on ? a11y::state::Pressed : 0);
+    a11ytree::hint(hint);
+  }
   const bool hv = ImGui::IsItemHovered();
   const ImVec2 p1(p0.x + sz.x, p0.y + sz.y);
   const float r = 4;
@@ -89,11 +94,8 @@ bool btn(const char* id, ImVec2 p0, ImVec2 sz, const char* label, bool on = fals
     dusk::vgradRect(cv.dl, p0, p1, f, theme::mix(f, theme::pal().ink, 0.12f), r);
     cv.dl->AddRect(p0, p1, theme::mix(C.hot, theme::pal().ink, 0.25f), r, 0, 1.0f);
     ink = theme::contrastText(C.hot);
-  } else if (on) {
-    dusk::vgradRect(cv.dl, p0, p1, C.onTop, C.onBot, r);
-    cv.dl->AddRect(p0, p1, C.onBorder, r, 0, 1.0f);
-    cv.dl->AddRectFilled(ImVec2(p0.x + 4, p1.y - 3), ImVec2(p1.x - 4, p1.y - 1), C.hot, 1.0f);
-    ink = C.hot;
+  } else if (on) {  // K-542 (batch 5): the shared "on" face (the soft tint, label in the accent; it was a lit box with an underline)
+    ink = ui::face::toggle(cv.dl, p0, p1, r, true, hv, ImGui::IsItemActive(), false, C.hot, "junction::btn").text;
   } else {
     dusk::vgradRect(cv.dl, p0, p1, hv ? theme::mix(C.raisedTop, C.text, 0.08f) : C.raisedTop, C.raisedBot, r);
     cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), C.cardSheen, 1.0f);
@@ -105,9 +107,9 @@ bool btn(const char* id, ImVec2 p0, ImVec2 sz, const char* label, bool on = fals
   const float w = *t ? tw(f, kFBody, t) : 0.0f;
   const float iw = icon >= 0 ? 14.0f : 0.0f, sp = (icon >= 0 && *t) ? 6.0f : 0.0f, cw = chevron ? 16.0f : 0.0f;
   const float x = std::round((p0.x + p1.x - (iw + sp + w + cw)) * 0.5f);
-  const float cy = (p0.y + p1.y) * 0.5f - (on ? 1.0f : 0.0f);
+  const float cy = (p0.y + p1.y) * 0.5f;
   if (icon >= 0) ui::drawIcon(cv.dl, static_cast<ui::Icon>(icon), ImVec2(x + 7, cy), 13, ink);
-  if (*t) cv.dl->AddText(f, kFBody, ImVec2(x + iw + sp, std::round(theme::textTop(f, kFBody, p0.y, sz.y - (on ? 2.0f : 0.0f)))), ink, t);
+  if (*t) cv.dl->AddText(f, kFBody, ImVec2(x + iw + sp, std::round(theme::textTop(f, kFBody, p0.y, sz.y))), ink, t);
   if (chevron) dusk::chevronDown(cv.dl, ImVec2(x + iw + sp + w + 11, cy + 0.5f), 3.5f, C.textDim);
   if (hv && hint) app().setHint(i18n::tr(hint));
   return clicked;
@@ -124,6 +126,8 @@ bool seg(const char* id, ImVec2 p0, float w, float h, const char* const* labels,
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(q0);
     if (ImGui::InvisibleButton("##seg", ImVec2(q1.x - q0.x, h)) && cur != i) cur = i, changed = true;
+    a11ytree::node(a11y::Role::Radio, i18n::tr(labels[i]));  // K-475 A8g
+    a11ytree::states(i == cur ? a11y::state::Selected : 0);
     dusk::segFace(cv, q0, q1, i == cur, ImGui::IsItemHovered(), i18n::tr(labels[i]), kFBody);
     ImGui::PopID();
   }
@@ -134,6 +138,18 @@ bool seg(const char* id, ImVec2 p0, float w, float h, const char* const* labels,
 // A cable filter: an LED switch in the kind's colour, with the number of cables of that kind.
 void filterSwitch(const char* id, ImVec2 p0, ImVec2 sz, const char* label, bool& on, ImU32 tone, size_t count, const char* hint) {
   const dusk::Canvas cv = canvas();
+  {  // K-542 (user 2026-12-17): the kind and its cable count, then an [Off | On] pair in the kind's colour (no LED dot)
+    char n[64];
+    std::snprintf(n, sizeof n, "%s  %zu", i18n::tr(label), count);
+    dusk::OnOffOpts o;
+    o.accent = tone, o.fontPt = kFBody;
+    const float x = (p0.x - cv.p(0, 0).x) / cv.s, y = (p0.y - cv.p(0, 0).y) / cv.s;
+    const int pick = dusk::onOffDraw(cv, id, x, y, sz.x / cv.s, sz.y / cv.s, n, on, o, [&](int) {
+      if (ImGui::IsItemHovered() && hint) app().setHint(i18n::tr(hint));
+    });
+    if (pick >= 0) on = pick == 1;
+    return;
+  }
   ImGui::SetCursorScreenPos(p0);
   if (ImGui::InvisibleButton(id, sz)) on = !on;
   const bool hv = ImGui::IsItemHovered();
@@ -237,6 +253,7 @@ void nodeKnob(EditTarget& e, View& v, JNode& n, int k, float cx, float y, float 
   ImGui::PushID(static_cast<int>(n.id * 1000 + static_cast<uint32_t>(k)));
   ImGui::SetCursorScreenPos(ImVec2(cx - diam * 0.5f, y));
   ImGui::InvisibleButton("##nk", ImVec2(diam, diam));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, i18n::tr(d.name.c_str()), d.format(d.clamp(n.plugin.params[static_cast<size_t>(k)])));  // K-475
   const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   static double dragNorm = 0;
   double val = d.clamp(n.plugin.params[static_cast<size_t>(k)]);
@@ -291,18 +308,22 @@ std::vector<int> knobParams(const JNode& n) {
 std::map<uint64_t, int> gPages;
 float pager(const char* id, uint64_t key, int pages, float x1, float y, float h = kCtl) {
   int& pg = gPages[key];
-  pg = std::clamp(pg, 0, std::max(0, pages - 1));
+  pg = gl::clampSafe(pg, 0, std::max(0, pages - 1));
   if (pages <= 1) return 0;
   ImGui::PushID(id);
   const float bw = 26;
   if (btn("##nx", ImVec2(x1 - bw, y), ImVec2(bw, h), "", false, nullptr, static_cast<int>(ui::Icon::Chevron))) pg = std::min(pages - 1, pg + 1);
-  if (btn("##pv", ImVec2(x1 - 2 * bw - 4, y), ImVec2(bw, h), "", false, nullptr, static_cast<int>(ui::Icon::ChevronLeft))) pg = std::max(0, pg - 1);
+  if (btn("##pv", ImVec2(x1 - 2 * bw - 8, y), ImVec2(bw, h), "", false, nullptr, static_cast<int>(ui::Icon::ChevronLeft))) pg = std::max(0, pg - 1);
+  if (a11ytree::collecting()) {  // K-475
+    a11ytree::nodeFor(ImGui::GetID("##nx"), a11y::Role::Button, i18n::tr("Next page"));
+    a11ytree::nodeFor(ImGui::GetID("##pv"), a11y::Role::Button, i18n::tr("Previous page"));
+  }
   ImGui::PopID();
   char t[32];
   std::snprintf(t, sizeof t, "%d / %d", pg + 1, pages);
   const float w = tw(fMono(), 11.5f, t);
-  textV(ImGui::GetWindowDrawList(), fMono(), 11.5f, x1 - 2 * bw - 12 - w, y, h, dusk::colors().textDim, t);
-  return 2 * bw + 16 + w;
+  textV(ImGui::GetWindowDrawList(), fMono(), 11.5f, x1 - 2 * bw - 16 - w, y, h, dusk::colors().textDim, t);
+  return 2 * bw + 20 + w;
 }
 
 // ------------------------------------------------------------------ the map's modules
@@ -446,7 +467,7 @@ void popups(EditTarget& e, View& v) {
       ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(i18n::tr("Minimap corner"))) {
-      const char* names[4] = {"Top left", "Top right", "Bottom right", "Bottom left"};
+      const char* names[4] = {i18n::N_("Top left"), i18n::N_("Top right"), i18n::N_("Bottom right"), i18n::N_("Bottom left")};
       for (int k = 0; k < 4; ++k)
         if (ImGui::MenuItem(i18n::tr(names[k]), nullptr, v.miniCorner == k)) v.miniCorner = k;
       ImGui::EndMenu();
@@ -476,13 +497,40 @@ Counts counts(const View& v) {
   return c;
 }
 
-// The three cable filters in a row from x; returns the right edge.
-float filters(View& v, float x, float y, float w) {
+// K-544 (batch 5): each cable filter as wide as its name and count beside the whole Off | On pair (onOffDraw's own fit
+// rule), so the names stay whole ("Audi…", "Note…", "Para…" in 104 px cells), 8 px apart.
+constexpr float kFilterGap = 8;
+std::array<float, 3> filterWidths(const View& v) {
+  const dusk::Canvas cv = canvas();
   const Counts n = counts(v);
-  filterSwitch("##fa", ImVec2(x, y), ImVec2(w, kCtl), "Audio", v.showAudio, kindColor(JKind::Audio), n.audio, "Show audio cables");
-  filterSwitch("##fn", ImVec2(x + w + kInner, y), ImVec2(w, kCtl), "Notes", v.showNotes, kindColor(JKind::Notes), n.notes, "Show note cables");
-  filterSwitch("##fp", ImVec2(x + 2 * (w + kInner), y), ImVec2(w, kCtl), "Params", v.showParams, kindColor(JKind::Param), n.params, "Show parameter cables");
-  return x + 3 * w + 2 * kInner;
+  static const char* const names[3] = {i18n::N_("Audio"), C_("musical notes", "Notes"), i18n::N_("Params")};
+  const size_t cnt[3] = {n.audio, n.notes, n.params};
+  const float pair = dusk::onOffPairW(cv, kFBody);
+  std::array<float, 3> w{};
+  ImGui::PushFont(nullptr, cv.font(kFBody));
+  for (int i = 0; i < 3; ++i) {
+    char b[64];
+    std::snprintf(b, sizeof b, "%s  %zu", i18n::tr(names[i]), cnt[i]);
+    w[static_cast<size_t>(i)] = std::ceil(ui::TextSizeExact(b).x / std::max(0.01f, cv.d(1.0f)) + 8.0f + pair + 1.0f) * cv.s;
+  }
+  ImGui::PopFont();
+  return w;
+}
+float filtersWidth(const View& v) {
+  const std::array<float, 3> w = filterWidths(v);
+  return w[0] + w[1] + w[2] + 2 * kFilterGap * canvas().s;
+}
+// The three cable filters in a row from x; returns the right edge.
+float filters(View& v, float x, float y) {
+  const Counts n = counts(v);
+  const std::array<float, 3> w = filterWidths(v);
+  const float g = kFilterGap * canvas().s;
+  filterSwitch("##fa", ImVec2(x, y), ImVec2(w[0], kCtl), "Audio", v.showAudio, kindColor(JKind::Audio), n.audio, "Show audio cables");
+  gsf::live::item("audioCables");
+  filterSwitch("##fn", ImVec2(x + w[0] + g, y), ImVec2(w[1], kCtl), C_("musical notes", "Notes"), v.showNotes, kindColor(JKind::Notes), n.notes, "Show note cables");
+  filterSwitch("##fp", ImVec2(x + w[0] + w[1] + 2 * g, y), ImVec2(w[2], kCtl), "Params", v.showParams, kindColor(JKind::Param), n.params, "Show parameter cables");
+  gsf::live::item("paramCables");
+  return x + w[0] + w[1] + w[2] + 2 * g;
 }
 
 // The status line: what is in the patch on the left, the map's keys on the right.
@@ -490,7 +538,7 @@ void statusLine(EditTarget& e, View& v, JRuntime* rt, float x0, float y, float x
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const Counts n = counts(v);
   char buf[160];
-  std::snprintf(buf, sizeof buf, i18n::tr("%zu modules  \xC2\xB7  %zu audio, %zu note, %zu parameter cables"), v.g.nodes.size(), n.audio, n.notes, n.params);
+  std::snprintf(buf, sizeof buf, "%s", i18n::pluralf(static_cast<long>(v.g.nodes.size()), "%zu module  \xC2\xB7  %zu audio, %zu note, %zu parameter cables", "%zu modules  \xC2\xB7  %zu audio, %zu note, %zu parameter cables", v.g.nodes.size(), n.audio, n.notes, n.params).c_str());
   std::string line = buf;
   if (v.latency && rt) line += "  \xC2\xB7  " + std::to_string(rt->latency(v.g, e.a->builder.sampleRate())) + " smp";
   textV(dl, fMono(), 11.5f, x0, y, 20, bareInk(false), line.c_str());
@@ -509,16 +557,17 @@ void inspectorHead(EditTarget& e, View& v, JNode& n, float x0, float y, float x1
   dl->AddCircleFilled(ImVec2(x0 + 5, y + kCtl * 0.5f), 4.5f, tint, 16);
   const float tmax = (x1 - x0 - 16) * 0.62f;
   textEl(dl, fBold(), 15.0f, x0 + 16, y, kCtl, tmax, C.textHi, title.c_str());
-  const std::string kind = info ? (n.name.empty() ? info->category : info->name) : std::string(i18n::tr("not available here"));
+  std::string kind = info ? (n.name.empty() ? info->category : info->name) : std::string(i18n::tr("not available here"));
+  if (kind == title) kind.clear();  // a slot named after its plugin: the name once ("Filter", not "Filter  Filter")
   const float tw1 = std::min(tmax, tw(fBold(), 15.0f, title.c_str()));
   textEl(dl, fMono(), 11.5f, x0 + 16 + tw1 + 10, y, kCtl, x1 - (x0 + 16 + tw1 + 10), C.textDim, kind.c_str());
   y += kCtl + 8;
-  const float bw = (x1 - x0 - kInner) / 2;
+  const float bw = (x1 - x0 - 8) / 2;  // K-544: the 8 px gap between two buttons
   if (btn("##byp", ImVec2(x0, y), ImVec2(bw, kCtl), "Bypass", n.mode == JMode::Bypass, "Bypass: the module's inputs pass through")) {
     n.mode = n.mode == JMode::Bypass ? JMode::On : JMode::Bypass;
     edit(v, Pending::Graph, "bypass module");
   }
-  if (btn("##mut", ImVec2(x0 + bw + kInner, y), ImVec2(bw, kCtl), "Mute", n.mode == JMode::Mute, "Mute: the module is silent")) {
+  if (btn("##mut", ImVec2(x0 + bw + 8, y), ImVec2(bw, kCtl), "Mute", n.mode == JMode::Mute, "Mute: the module is silent")) {
     n.mode = n.mode == JMode::Mute ? JMode::On : JMode::Mute;
     edit(v, Pending::Graph, "mute module");
   }
@@ -555,6 +604,7 @@ void inspectorHead(EditTarget& e, View& v, JNode& n, float x0, float y, float x1
     const ImVec2 p0(x0, y), p1(x1, y + kCtl);
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##mix", ImVec2(x1 - x0, kCtl));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, i18n::tr("Mix"), std::to_string(static_cast<int>(std::lround(n.mix * 100))) + "%");  // K-475
     const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     if (act && ImGui::GetIO().MouseDelta.x != 0) {
       n.mix = std::clamp(n.mix + ImGui::GetIO().MouseDelta.x / (x1 - x0), 0.0f, 1.0f);
@@ -582,7 +632,7 @@ void knobRow(EditTarget& e, View& v, JNode& n, float x0, float y, float x1, floa
   const int per = std::max(1, static_cast<int>((x1 - x0) / 80.0f));
   const int pages = (static_cast<int>(ks.size()) + per - 1) / per;
   pager("##kp", e.key ^ n.id, pages, x1, pagerY);
-  const int pg = std::clamp(gPages[e.key ^ n.id], 0, pages - 1);
+  const int pg = gl::clampSafe(gPages[e.key ^ n.id], 0, pages - 1);
   const float cell = (x1 - x0) / static_cast<float>(per);
   const PluginInfo* info = findPlugin(n.plugin.type);
   const int from = pg * per, to = std::min(static_cast<int>(ks.size()), (pg + 1) * per);
@@ -626,6 +676,15 @@ void drivesPopup(EditTarget& e, View& v, int hp, int& erased) {
         edit(v, Pending::Graph, "parameter range", e.key ^ 0x4A524E00ull ^ k);
       }
       if (ImGui::IsItemDeactivated()) e.a->doc.endGesture();
+      if (a11ytree::collecting()) {  // K-475: the pair's two fields
+        ImGui::PushID("##r");
+        for (int i = 0; i < 2; ++i) {
+          ImGui::PushID(i);
+          a11ytree::nodeFor(ImGui::GetID(""), a11y::Role::Slider, std::string(i == 0 ? i18n::tr("Range, low") : i18n::tr("Range, high")) + ", " + t);
+          ImGui::PopID();
+        }
+        ImGui::PopID();
+      }
     }
     ImGui::SameLine(0, 6);
     if (ui::IconButton("x", ui::Icon::Close, false, 20, i18n::tr("Remove this cable"))) {
@@ -669,6 +728,7 @@ void nameField(EditTarget& e, View& v, int hp, float x, float y, float w, float 
   ImGui::PushFont(fBold(), 13.0f);
   ImGui::SetNextItemWidth(w);
   const bool done = ImGui::InputText("##nm", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll) || ImGui::IsItemDeactivatedAfterEdit();
+  if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID("##nm"), a11y::Role::TextField, i18n::tr("Control name"), name);  // K-475
   const bool editing = ImGui::IsItemActive(), hv = ImGui::IsItemHovered();
   ImGui::PopFont();
   ImGui::PopStyleVar();
@@ -696,7 +756,7 @@ void nameField(EditTarget& e, View& v, int hp, float x, float y, float w, float 
 void cablesButton(EditTarget& e, View& v, int hp, ImVec2 p0, float w, int& erased) {
   const int links = cablesOf(v, hp);
   char more[32];
-  std::snprintf(more, sizeof more, links == 0 ? i18n::tr("no cables") : links == 1 ? i18n::tr("1 cable") : i18n::tr("%d cables"), links);
+  std::snprintf(more, sizeof more, "%s", links == 0 ? i18n::tr("no cables") : i18n::plural(links, "%d cable", "%d cables").c_str());
   if (btn("##cab", p0, ImVec2(w, 24), more, false, "What this control drives: ranges, add or remove cables", -1, false, true)) ImGui::OpenPopup("##drives");
   ImGui::SetNextWindowPos(ImVec2(p0.x, p0.y + 26));
   drivesPopup(e, v, hp, erased);
@@ -708,6 +768,7 @@ bool snapChip(const char* id, ImVec2 p0, float w, const char* name, const char* 
   const auto& C = cv.c;
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, kCtl));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, std::string(i18n::tr("Snapshot")) + ": " + name);  // K-475
   const bool hv = ImGui::IsItemHovered();
   const ImVec2 p1(p0.x + w, p0.y + kCtl);
   const float r = kCtl * 0.5f;
@@ -777,8 +838,8 @@ void trackOuts(EditTarget& e, float x, float y, float w) {
     const int track = static_cast<int>(std::lround(e.p(PhSend0 + k)));
     const std::string now = track >= 0 && static_cast<size_t>(track) < song.mixer.size() ? mixerTrackName(song, static_cast<size_t>(track)) : std::string(i18n::tr("Off"));
     const std::string lab = "Out " + std::to_string(k + 2) + ": " + now;
-    const ImVec2 p(x + (w + kInner) * static_cast<float>(k), y);
-    if (btn("##trk", p, ImVec2(w, kCtl), lab.c_str(), track >= 0, "Where this output goes in the mixer", -1, false, true)) ImGui::OpenPopup("##track");
+    const ImVec2 p(x + (w + 8) * static_cast<float>(k), y);  // K-544 (batch 5): 8 px apart (kInner, 6)
+    const bool trkHit = btn("##trk", p, ImVec2(w, kCtl), lab.c_str(), track >= 0, "Where this output goes in the mixer", -1, false, true); gsf::live::item(("outputs/output[#output:" + std::to_string(k + 2) + "]").c_str()); if (trkHit) ImGui::OpenPopup("##track");
     ImGui::SetNextWindowPos(ImVec2(p.x, p.y + kCtl + 2));
     if (ImGui::BeginPopup("##track")) {
       if (ImGui::MenuItem(i18n::tr("Off"), nullptr, track < 0)) e.a->doc.setParam(e.pid(PhSend0 + k), -1.0, false);
@@ -825,6 +886,7 @@ void emptySlot(EditTarget& e, View& v, int idx, float x, float y, float w, float
   ImGui::PushID(1000 + idx);
   ImGui::SetCursorScreenPos(ImVec2(x, y));
   if (ImGui::InvisibleButton("##slot", ImVec2(w, h))) ImGui::OpenPopup("##slotadd");
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, std::string(i18n::tr("Add a control")) + " " + std::to_string(idx + 1));  // K-475
   const bool hv = ImGui::IsItemHovered();
   if (hv) {
     dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), theme::withAlpha(C.text, 0.04f), 4);
@@ -892,7 +954,7 @@ void panelPage(EditTarget& e, View& v, ImVec2 p0, ImVec2 p1, int cols, float kno
   const bool room = static_cast<int>(ps.size()) < kMacros + kPatchMaps;
   const int pages = std::max(1, (static_cast<int>(ps.size()) + (room ? 1 : 0) + per - 1) / per);
   pager("##pp", e.key ^ 0x50414E45ull, pages, x1, p0.y + kCP);
-  const int pg = std::clamp(gPages[e.key ^ 0x50414E45ull], 0, pages - 1);
+  const int pg = gl::clampSafe(gPages[e.key ^ 0x50414E45ull], 0, pages - 1);
   int& sel = gPanelSel[e.key];
   if (std::find(ps.begin(), ps.end(), sel) == ps.end()) sel = ps.empty() ? 0 : ps.front();
   int erased = -1;
@@ -932,11 +994,12 @@ void panelPage(EditTarget& e, View& v, ImVec2 p0, ImVec2 p1, int cols, float kno
 }
 
 // A percentage you drag sideways, on a dark field (a cable's range end). True while it changes.
-bool pctDrag(const char* id, ImVec2 p0, float w, float& val) {
+bool pctDrag(const char* id, ImVec2 p0, float w, float& val, const char* name) {
   const auto& C = dusk::colors();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton(id, ImVec2(w, kCtl));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, name, std::to_string(static_cast<int>(std::lround(val * 100))) + "%");  // K-475
   const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   bool changed = false;
   const float d = ImGui::GetIO().MouseDelta.x - ImGui::GetIO().MouseDelta.y;
@@ -1008,7 +1071,7 @@ void panelDock(EditTarget& e, View& v, ImVec2 d0, ImVec2 d1, float rowY) {
   const int pages = std::max(1, (static_cast<int>(ls.size()) + kPer - 1) / kPer);
   const uint64_t pk = e.key ^ 0x44525645ull ^ static_cast<uint64_t>(hp);
   pager("##dp", pk, pages, kx1, d0.y + kCP);
-  const int pg = std::clamp(gPages[pk], 0, pages - 1);
+  const int pg = gl::clampSafe(gPages[pk], 0, pages - 1);
   if (ls.empty())
     textV(dl, fReg(), 12.5f, kx0, rowY, kCtl, C.textFaint, i18n::tr("Nothing yet: Drive a parameter adds a cable from this control to a module."));
   const float cw = std::floor((kx1 - kx0 - kGap * (kCols - 1)) / kCols);
@@ -1033,10 +1096,10 @@ void panelDock(EditTarget& e, View& v, ImVec2 d0, ImVec2 d1, float rowY) {
     if (ranged) {
       float lo = l.lo, hi = l.hi;
       const float rx = tx1;
-      const bool c1 = pctDrag("##lo", ImVec2(rx, cy), rw, lo);
+      const bool c1 = pctDrag("##lo", ImVec2(rx, cy), rw, lo, i18n::tr("Range, low"));
       const bool done1 = ImGui::IsItemDeactivated();
       textV(dl, fMono(), kFVal, rx + rw + 3, cy, kCtl, C.textFaint, "-");
-      const bool c2 = pctDrag("##hi", ImVec2(rx + rw + 14, cy), rw, hi);
+      const bool c2 = pctDrag("##hi", ImVec2(rx + rw + 14, cy), rw, hi, i18n::tr("Range, high"));
       const bool done2 = ImGui::IsItemDeactivated();
       if (c1 || c2) {
         l.lo = lo, l.hi = hi;
@@ -1095,19 +1158,19 @@ void body(EditTarget& e, View& v, const skin::Skin& K, JRuntime* rt) {
     seg("##page", ImVec2(o.x + kCP, ty), 160, kCtl, kJPages, 2, v.page);
   }
   if (v.page == 0) {
-    const float fw = 104, fx0 = std::round(o.x + (W - (3 * fw + 2 * kInner)) * 0.5f);
-    filters(v, fx0, ty, fw);
+    const float fx0 = std::round(o.x + (W - filtersWidth(v)) * 0.5f);
+    filters(v, fx0, ty);
   } else {
     const char* t = i18n::tr("Drag a knob; click its name to rename it; click a card to see what it drives in the dock below");
     textV(dl, fReg(), 12.5f, o.x + kCP + (hdr ? 0.0f : 160 + 24), ty, kCtl, C.textFaint, t);
   }
   float rx = s1.x - kCP - 40;
-  if (btn("##view", ImVec2(rx, ty), ImVec2(40, kCtl), "", false, "View: what the map shows, the minimap, arrange", static_cast<int>(ui::Icon::More)))
+  const bool viewHit = btn("##view", ImVec2(rx, ty), ImVec2(40, kCtl), "", false, "View: what the map shows, the minimap, arrange", static_cast<int>(ui::Icon::More)); gsf::live::item("viewMenu"); if (viewHit)
     ImGui::OpenPopup("##jviewmenu");
-  rx -= kInner + 108;
-  if (btn("##patches", ImVec2(rx, ty), ImVec2(108, kCtl), "Patches", false, "Load a factory patch", -1, false, true)) ImGui::OpenPopup("##jpatches");
-  rx -= kInner + 40;
-  if (btn("##add", ImVec2(rx, ty), ImVec2(40, kCtl), "", false, "Add a module: instrument, effect or note processor", static_cast<int>(ui::Icon::Plus), true))
+  rx -= kFilterGap + 108;  // K-544 (batch 5): the toolbar's buttons 8 px apart (6)
+  const bool patchesHit = btn("##patches", ImVec2(rx, ty), ImVec2(108, kCtl), "Patches", false, "Load a factory patch", -1, false, true); gsf::live::item("patches"); if (patchesHit) ImGui::OpenPopup("##jpatches");
+  rx -= kFilterGap + 40;
+  const bool addHit = btn("##add", ImVec2(rx, ty), ImVec2(40, kCtl), "", false, "Add a module: instrument, effect or note effect", static_cast<int>(ui::Icon::Plus), true); gsf::live::item("addModule"); if (addHit)
     openAdd(v, mapW, mapH);
   popups(e, v);
   // the dock: the selected module (left), its knobs on one row, the output (right)
@@ -1146,7 +1209,7 @@ void body(EditTarget& e, View& v, const skin::Skin& K, JRuntime* rt) {
   if (fx) {  // the effect's extra outputs: Out 2 to Out 5 to mixer tracks
     cap(dl, o.x + kCP, y, kCtl, "Track outs", bareInk(true));
     const float x = o.x + kCP + capW("Track outs") + 10;
-    trackOuts(e, x, y, std::min(170.0f, (o.x + W - kCP - x - 3 * kInner) / 4));
+    trackOuts(e, x, y, std::min(170.0f, (o.x + W - kCP - x - 3 * 8) / 4));
     y += kCtl + 8;
   }
   statusLine(e, v, rt, o.x + kCP, y, o.x + W - kCP);

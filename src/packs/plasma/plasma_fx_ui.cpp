@@ -8,25 +8,30 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include "../../app/A11yTree.h"
 #include "../../app/LayoutAudit.h"
 #include "../../app/UrlImportUi.h"
+#include "../../app/Widgets.h"
 #include "../../core/I18n.h"
 #include "plasma_dsp.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "plasma_labels.h"
 #include "plasma_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 
 const char* fxDisplayName(int type) {
   static const char* n[FxTypeCount] = {"Empty",  "Drive",           "Flanger", "Phaser",          "Chorus",         "Echo",
-                                       "Dynamics", "Space",         "EQ",      "Filter",          "Widen",          "Frequency shift",
-                                       "Impulse space", "Utility",  "Split low / high", "Split low / mid / high", "Split mid / side"};
+                                       "Dynamics", "Space",         "EQ",      "Filter",          "Widen",          i18n::N_("Frequency shift"),
+                                       i18n::N_("Impulse space"), "Utility",  i18n::N_("Split low / high"), i18n::N_("Split low / mid / high"), i18n::N_("Split mid / side")};
   return type >= 0 && type < FxTypeCount ? n[type] : "Empty";
 }
 
 namespace {
 
-constexpr float kListX = 12, kListW = 300, kEdX = kListX + kListW + 12, kEdW = 1000 - 12 - kEdX;
+constexpr float kListX = 12, kListW = 300, kEdX = kListX + kListW + 12;
 constexpr float kTop = kStageY + 10, kBottom = kStageB - 12;
 // The parameter shown as the editor's Mix bar (-1: none).
 int mixIndex(int type) {
@@ -59,6 +64,7 @@ void addFx(Ctx& c, int type, int rack, int parent, int band, int beforeIndex = -
   if (beforeIndex >= 0 && beforeIndex <= static_cast<int>(c.m.fx.size())) c.m.fx.insert(c.m.fx.begin() + beforeIndex, n);
   else c.m.fx.push_back(n);
   c.m.fxExtra[static_cast<size_t>(s)] = FxExtra{};
+  if (type == FxBode) c.m.fxExtra[static_cast<size_t>(s)].v = 2;  // K-611: a new shifter plays the clean pair
   std::vector<std::pair<int, double>> ps = {{fxP(s, X_Type), type}, {fxP(s, X_On), 1}};
   const auto& defs = fxParams(type);
   for (int q = 0; q < kFxParams; ++q) ps.push_back({fxP(s, X_P0 + q), q < static_cast<int>(defs.size()) ? fxDefaultNorm(type, q) : 0.0});
@@ -125,22 +131,7 @@ void addMenu(Ctx& c, int rack, int parent, int band) {
   }
 }
 
-// Sentence case for a control label ("FILTER TYPE" -> "Filter type").
-std::string niceLabel(const char* s) {
-  std::string o = s ? s : "";
-  if (o == "Q") return o;
-  if (o == "BPM") return "Tempo sync";
-  if (o == "FREQ") return "Frequency";
-  if (o == "MIX") return "Mix";
-  // a channel's own control ("TIME L" -> "Left time")
-  if (o.size() > 2 && o[o.size() - 2] == ' ' && (o.back() == 'L' || o.back() == 'R')) {
-    std::string base = o.substr(0, o.size() - 2);
-    for (char& ch : base) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    return (o.back() == 'L' ? "Left " : "Right ") + base;
-  }
-  for (size_t i = 1; i < o.size(); ++i) o[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(o[i])));
-  return o;
-}
+// (K-535: niceLabel moved to plasma_labels.h)
 
 // ------------------------------------------------------------------ module displays
 void distDisplay(Ctx& c, int s, float x, float y, float w, float h) {
@@ -437,17 +428,19 @@ void laneRow(Ctx& c, const FxNode& n, float x, float y, float w, float h, int ba
   }
   // the mix as a short meter at the right, the output level as a dot
   const int mq = mixIndex(type);
-  const bool narrow = w < 240;  // a column row: no mix meter
-  const float lx1 = x + w - 26, lx0 = narrow ? lx1 : lx1 - 54, ly = y + h * 0.5f;
   {  // a small picture of what it does
     const float pw = 36, ph = h - 10;
     c.dl->AddRectFilled(c.p(tx, y + 5), c.p(tx + pw, y + 5 + ph), c.P.well, c.s(3));
     fxPicture(c, s, tx + 3, y + 7, pw - 6, ph - 4, false);
     tx += pw + 8;
   }
-  c.dl->PushClipRect(c.p(tx, y), c.p(lx0 - 8, y + h), true);
-  labelBeside(c, tx, y, h, i18n::tr(fxDisplayName(type)), on ? c.P.text : c.P.textFaint, 12.0f, false);
-  c.dl->PopClipRect();
+  // K-535 (user 12-15): the name comes first: the mix meter gives way when the name would not fit beside it, and a
+  // name still too long ends in an ellipsis (it was cut mid-letter, "Impulse spac")
+  const char* name = i18n::tr(fxDisplayName(type));
+  const float lx1 = x + w - 26, ly = y + h * 0.5f;
+  const bool narrow = w < 240 || textW(c, name, 12.0f, false) > lx1 - 54 - 8 - tx;  // a column row or a long name: no mix meter
+  const float lx0 = narrow ? lx1 : lx1 - 54;
+  labelBeside(c, tx, y, h, ellipsize(c, name, lx0 - 8 - tx, 12.0f).c_str(), on ? c.P.text : c.P.textFaint, 12.0f, false);
   if (!narrow) c.dl->AddLine(c.p(lx0, ly), c.p(lx1, ly), c.P.line, std::max(1.f, c.s(3)));
   const float mixN = mq >= 0 ? static_cast<float>(val(c, fxP(s, X_P0 + mq))) : 1.f;
   if (!narrow) c.dl->AddLine(c.p(lx0, ly), c.p(lx0 + (lx1 - lx0) * mixN, ly), on ? c.P.knob : c.P.textFaint, std::max(1.f, c.s(3)));
@@ -505,9 +498,20 @@ void laneMenu(Ctx& c, int r) {
       if (n.rack == r && n.parent < 0) gone.push_back(n.slot);
     for (int s : gone) removeFx(c, s);
   }
+  // the two switches of a lane's foot, which has no room for them in a small window
+  ImGui::Separator();
+  if (r == 0) {
+    if (ImGui::MenuItem(i18n::tr("Keep on preset load"), nullptr, c.m.lockFx)) {
+      c.m.lockFx = !c.m.lockFx;
+      commit(c, "Keep effects on preset load");
+    }
+  } else {
+    const int k = tailP(T_BusChain), chain = vali(c, k), bit = r == 1 ? 1 : 2;
+    if (ImGui::MenuItem(r == 1 ? i18n::tr("Send A feeds Send B instead of returning") : i18n::tr("Send B feeds Send A instead of returning"), nullptr, (chain & bit) != 0)) setv(c, k, chain ^ bit);
+  }
 }
 
-constexpr float kRowH = 34, kHeadH = 40;
+constexpr float kRowH = 34, kHeadH = 44;
 // Rows chain r needs (effects, bands, the band "+" rows; at least one for the empty note).
 int laneRows(const Ctx& c, int r, const std::vector<FxNode>& nodes) {
   int rows = 0;
@@ -527,7 +531,7 @@ int laneRows(const Ctx& c, int r, const std::vector<FxNode>& nodes) {
 void lane(Ctx& c, int r, const std::vector<FxNode>& nodes, float y, float h, float rowH) {
   const float x = kListX, w = kListW;
   ImGui::PushID(r + 6600);
-  card(c, x - 3, y, w + 6, h, i18n::tr(laneName(r)));
+  card(c, x - 3, y, w + 6, h, i18n::tr(laneName(r)), -1, true);
   // the card's free space is a drop target: move to the end of this chain
   {
     ImGui::SetCursorScreenPos(c.p(x, y + kHeadH));
@@ -541,13 +545,13 @@ void lane(Ctx& c, int r, const std::vector<FxNode>& nodes, float y, float h, flo
       ImGui::EndDragDropTarget();
     }
   }
-  if (button(c, "add", x + w - 122, y + 7, 76, 24, "+ Add", false, 11.0f)) ImGui::OpenPopup("##addfx");
+  if (button(c, "add", x + w - 136, y + kCardHeadMid - 13, 80, 26, "+ Add", false, 11.0f)) ImGui::OpenPopup("##addfx");
   if (ImGui::IsItemHovered()) c.a.setHint("Add an effect at the end of this chain");
   if (ImGui::BeginPopup("##addfx")) {
     addMenu(c, r, -1, 0);
     ImGui::EndPopup();
   }
-  dropField(c, "lm", x + w - 42, y + 7, 34, 24, "...", [&] { laneMenu(c, r); });
+  dropField(c, "lm", x + w - 50, y + kCardHeadMid - 13, 42, 26, "...", [&] { laneMenu(c, r); });
   if (ImGui::IsItemHovered()) c.a.setHint("Copy, paste or empty this chain");
   float ry = y + kHeadH;
   int drawn = 0;
@@ -598,7 +602,7 @@ void fxChoice(Ctx& c, int s, int type, int q, float x, float y, float w, float h
   const int k = fxP(s, X_P0 + q);
   reach(k);
   const int cnt = static_cast<int>(d.choices.size());
-  const int cur = std::clamp(static_cast<int>(std::lround(fxPlain(type, q, val(c, k)))), 0, std::max(0, cnt - 1));
+  const int cur = gl::clampSafe(static_cast<int>(std::lround(fxPlain(type, q, val(c, k)))), 0, std::max(0, cnt - 1));
   int step = 0;
   // the filter effect's types read with the editor's filter names (the stored index unchanged)
   const bool filterType = type == FxFilter && std::strcmp(d.key, "kParamType") == 0;
@@ -633,8 +637,8 @@ void fxChoice(Ctx& c, int s, int type, int q, float x, float y, float w, float h
                 if (ImGui::Selectable(choiceName(j).c_str(), j == cur)) setv(c, k, fxNorm(type, q, j));
             },
             true, &step);
-  if (ImGui::IsItemHovered()) c.a.setHint(paramLongName(k) + ": " + (cnt ? choiceName(cur) : ptext(c, k)) + "   (click: choose, arrows: step)");
-  if (step && cnt) setv(c, k, fxNorm(type, q, std::clamp(cur + step, 0, cnt - 1)));
+  if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("%s: %s   (click: choose, arrows: step)"), {paramLongName(k), cnt ? std::string(choiceName(cur)) : ptext(c, k)}));
+  if (step && cnt) setv(c, k, fxNorm(type, q, gl::clampSafe(cur + step, 0, cnt - 1)));
 }
 
 // The selected effect: header (on / off, name, Mix, meter, Remove), then its display and up to six
@@ -650,14 +654,14 @@ void fxEditor(Ctx& c, const FxNode& n, int bandType, float x, float y, float w, 
     const float hx = x + w - 384;
     if (mixQ >= 0) {
       ImGui::PushID(mixQ + 200);
-      bar(c, fxP(s, X_P0 + mixQ), hx, y + 6, 220, 24, "Mix");
+      bar(c, fxP(s, X_P0 + mixQ), hx, y + kCardHeadMid - 13, 220, 26, "Mix");
       ImGui::PopID();
     }
     const float mx = hx + 230, mw = 50;
-    c.dl->AddRectFilled(c.p(mx, y + 15), c.p(mx + mw, y + 21), c.P.field, c.s(2));
+    c.dl->AddRectFilled(c.p(mx, y + kCardHeadMid - 3), c.p(mx + mw, y + kCardHeadMid + 3), c.P.field, c.s(2));
     if (c.hasLive)
-      c.dl->AddRectFilled(c.p(mx, y + 15), c.p(mx + mw * std::clamp(c.live.fxMeter[s], 0.f, 1.f), y + 21), c.P.good, c.s(2));
-    if (button(c, "rm", x + w - 96, y + 6, 84, 24, "Remove", false, 11.0f)) removeFx(c, s);
+      c.dl->AddRectFilled(c.p(mx, y + kCardHeadMid - 3), c.p(mx + mw * std::clamp(c.live.fxMeter[s], 0.f, 1.f), y + kCardHeadMid + 3), c.P.good, c.s(2));
+    if (button(c, "rm", x + w - 97, y + kCardHeadMid - 13, 84, 26, "Remove", false, 11.0f)) removeFx(c, s);
   }
   const auto& defs = fxParams(type);
   std::vector<int> dials, rest;
@@ -666,8 +670,8 @@ void fxEditor(Ctx& c, const FxNode& n, int bandType, float x, float y, float w, 
     if (defs[static_cast<size_t>(q)].kind == 0 && dials.size() < 6) dials.push_back(q);
     else rest.push_back(q);
   }
-  const float L = x + 14, W = w - 28;
-  float yy = top + 8;
+  const float L = x + 13, W = w - 26;
+  float yy = top + 4;
   const bool hasDisplay = type != FxNone && type != FxUtility;
   auto dial = [&](int q, float cx, float cy, float r) {
     ImGui::PushID(q + 200);
@@ -725,8 +729,8 @@ void fxEditor(Ctx& c, const FxNode& n, int bandType, float x, float y, float w, 
 
 void effectsView(Ctx& c) {
   const float hx = stageHead(c, "Effects");
-  text(c, hx, kStageHeadY + 8, i18n::tr("Main chain first, then the two sends"), c.P.textDim, 11.0f, false);
-  if (button(c, "lock", kStageW - 212, kStageHeadY + 3, 200, 24, c.m.lockFx ? "Kept on preset load" : "Keep on preset load", c.m.lockFx,
+  textL(c, hx, kStageHeadY + 16, i18n::tr("Main chain first, then the two sends"), c.P.textDim, 11.0f, false);
+  if (button(c, "lock", kStageW - 212, kStageHeadY + 3, 200, 26, c.m.lockFx ? "Kept on preset load" : "Keep on preset load", c.m.lockFx,
              11.0f)) {
     c.m.lockFx = !c.m.lockFx;
     commit(c, "Keep effects on preset load");
@@ -757,7 +761,7 @@ void effectsView(Ctx& c) {
         sel = &n;
         break;
       }
-  const float ex = kEdX - 3, ew = kEdW + 6, ey = kTop, eh = kBottom - kTop;
+  const float ex = kEdX - 3, ew = kStageW - 9 - ex, ey = kTop, eh = kBottom - kTop;
   if (!sel) {
     card(c, ex, ey, ew, eh, "");
     textC(c, ex + ew * 0.5f, ey + eh * 0.5f - 8, i18n::tr("No effects yet. Use + Add on a chain."), c.P.textDim, 12.0f, false);
@@ -776,7 +780,7 @@ float effectsColumn(Ctx& c, float x, float y, float w) {
   int& r = c.u.fxRack;
   r = std::clamp(r, 0, 2);
   {  // which chain: the main one or a send
-    static const char* const names[3] = {"Main", "Send A", "Send B"};
+    static const char* const names[3] = {C_("main chain", "Main"), "Send A", "Send B"};
     const float bw = (w - 8) / 3;
     for (int i = 0; i < 3; ++i) {
       ImGui::PushID(i);
@@ -852,8 +856,8 @@ float effectsColumn(Ctx& c, float x, float y, float w) {
       if (defs[static_cast<size_t>(q)].kind == 0 && dials.size() < 6) dials.push_back(q);
       else rest.push_back(q);
     }
-    led(c, fxP(s, X_On), x, y + 6, 10);
-    const bool det = section(c, "sel", x + 18, y, w - 18, i18n::tr(fxDisplayName(type)), "", !rest.empty());
+    const float pw = onOffPair(c, fxP(s, X_On), x, y + 11, 1.0f) + 6;  // K-542: an [Off | On] pair, no lamp
+    const bool det = section(c, "sel", x + pw, y, w - pw, i18n::tr(fxDisplayName(type)), "", !rest.empty());
     const float dh = 84;
     if (type == FxDistortion) distDisplay(c, s, x, y, w, dh);
     else if (type == FxFilter) filterDisplay(c, s, x, y, w, dh);
@@ -906,6 +910,7 @@ float effectsColumn(Ctx& c, float x, float y, float w) {
 
 
 void fxAddMenu(Ctx& c, int rack) { addMenu(c, rack, -1, 0); }
+void fxLaneMenu(Ctx& c, int rack) { laneMenu(c, rack); }
 void fxRemove(Ctx& c, int slot) { removeFx(c, slot); }
 void fxDropOn(Ctx& c, int slot) { acceptFxDrop(c, slot); }
 void fxOrderMain(Ctx& c, const std::vector<int>& slots) {
@@ -960,7 +965,10 @@ float fxBody(Ctx& c0, int s, float x, float y, float w) {
     else rest.push_back(q);
   }
   if (mixQ >= 0) dials.push_back(mixQ);
-  const float ph = M(130), dw = M(124), pw = std::max(M(60), w - dw - M(10));
+  // the picture is as tall as the 2 x 2 dials beside it need, with a margin (130 left the bottom row's
+  // values on the card's border)
+  const float cellH0 = M(36 + 2 + 15 + 14), tot0 = cellH0 * 2 + M(6);
+  const float ph = std::max(M(130), tot0 + M(10)), dw = M(124), pw = std::max(M(60), w - dw - M(10));
   if (type == FxDistortion) distDisplay(c, s, x, y, pw, ph);
   else if (type == FxFilter) filterDisplay(c, s, x, y, pw, ph);
   else {
@@ -1000,6 +1008,11 @@ float fxBody(Ctx& c0, int s, float x, float y, float w) {
 std::string fxSub(const Ctx& c, int s) {
   const int type = vali(c, fxP(s, X_Type));
   const auto& defs = fxParams(type);
+  if (type == FxConvolve) {  // its impulse: the loaded file's name, or the built-in one
+    const int q = fxParamIndex(type, "kParamIr");
+    const std::string& ir = c.m.fxExtra[static_cast<size_t>(s)].ir;
+    if (std::lround(fxPlain(type, q, val(c, fxP(s, X_P0 + q)))) == 0) return ir.empty() ? i18n::tr("Built-in room") : refStem(c.m, ir);
+  }
   for (int q = 0; q < static_cast<int>(defs.size()); ++q)
     if (defs[static_cast<size_t>(q)].kind == 2) {
       std::string t = paramText(fxP(s, X_P0 + q), val(c, fxP(s, X_P0 + q)), &c.st.params);
@@ -1037,11 +1050,14 @@ float fxBlock(Ctx& c, const FxNode& n, int r, float x, float y, float w, int ban
   const std::string sub = fxSub(c, s);
   o.enable = fxP(s, X_On), o.fam = fam, o.drag = true, o.canRemove = true, o.selected = c.u.fxSel == s;
   if (!sub.empty()) o.sub = sub.c_str();
+  o.subWhole = type == FxConvolve;
   KnobColour kc(fam);
   const float y0 = y;
   const bool open = blockBegin(c, b, "fx", x, y, w, title.c_str(), o, [&](float mx, float my, float mw, float mh) {
     fxTypeGlyphPublic(c, type, mx, my, mw, mh, fam);
   });
+  if (o.subWhole && o.sub) a11ytree::hint((title + ": " + sub).c_str());
+  if (o.subWhole && o.sub && ImGui::IsItemHovered()) c.a.setHint(title + ": " + sub), tipHere(sub.c_str());  // (a narrow block has no room for it)
   if (ImGui::BeginDragDropSource()) {
     ImGui::SetDragDropPayload("PLASMA_FX", &s, sizeof(int));
     ImGui::TextUnformatted(title.c_str());
@@ -1069,6 +1085,26 @@ float fxLane(Ctx& c, int r, float x, float y, float w) {
     if (bandsOf(t))
       for (const auto& ch : nodes)
         if (ch.parent == n.slot && ch.rack == r && vali(c, fxP(ch.slot, X_Type)) != FxNone) y = fxBlock(c, ch, r, x + 16, y, w - 16, t);
+    if (const int nb = bandsOf(t); nb > 0) {  // a splitter: its Low and High buttons put an effect into that band
+      const float gap = M(6), h = M(26), bx = x + 16, bw = (w - 16 - gap * (nb - 1)) / nb;
+      // greyed where an effect could not be added or would not be heard
+      const char* why = freeSlot(c) < 0 ? i18n::N_("All 24 effect places are in use") : val(c, fxP(n.slot, X_On)) < 0.5 ? i18n::N_("The splitter is off: switch it on to add effects to its bands") : nullptr;
+      ImGui::PushID(n.slot + 7000);
+      for (int b = 0; b < nb; ++b) {
+        ImGui::PushID(b);
+        const float ax = bx + b * (bw + gap);
+        if (btnPlus(c, "addb", ax, y, bw, h, i18n::tr(bandName(t, b)), i18n::N_("Add an effect to this band"), why, T(11.5f))) ImGui::OpenPopup("##addband");
+        sgA11y(keycaps::fill(i18n::N_("Add an effect to %s"), {trs(bandName(t, b))}).c_str());
+        menuUnder(c, "##addband", ax, y, bw, h);
+        if (ImGui::BeginPopup("##addband")) {
+          addMenu(c, r, n.slot, b);
+          ImGui::EndPopup();
+        }
+        ImGui::PopID();
+      }
+      ImGui::PopID();
+      y += h + M(8);
+    }
   }
   {  // the end of the lane: drop an effect here, or click to pick one
     const float h = M(40);
@@ -1077,6 +1113,7 @@ float fxLane(Ctx& c, int r, float x, float y, float w) {
     ImGui::SetCursorScreenPos(c.p(x, y));
     if (ImGui::InvisibleButton("##addfx", c.F.sz(w, h))) ImGui::OpenPopup("##addfx");
     const bool hv = ImGui::IsItemHovered();
+    sgA11y(i18n::N_("Add an effect at the end of this chain"));
     if (hv) c.a.setHint("Drag an effect here from the right, or click to pick one");
     layoutBox(c, x, y, w, h, "drop");
     const ImU32 col = dragging ? c.P.accent : (hv ? c.P.lineHi : theme::withAlpha(c.P.line, 1.f));
@@ -1094,10 +1131,10 @@ float fxLane(Ctx& c, int r, float x, float y, float w) {
     const ImU32 tc = dragging ? c.P.accentText : c.P.textFaint;
     const ImVec2 pc = c.p(cx + M(8), y + h * 0.5f);
     c.dl->AddCircle(pc, c.s(M(8)), tc, 18, std::max(1.f, c.s(M(1))));
-    c.dl->AddLine(ImVec2(pc.x - c.s(M(3.5f)), pc.y), ImVec2(pc.x + c.s(M(3.5f)), pc.y), tc, std::max(1.f, c.s(M(1.2f))));
-    c.dl->AddLine(ImVec2(pc.x, pc.y - c.s(M(3.5f))), ImVec2(pc.x, pc.y + c.s(M(3.5f))), tc, std::max(1.f, c.s(M(1.2f))));
-    text(c, cx + M(24), y + h * 0.5f - T(11.5f) * 0.68f, msg, tc, T(11.5f), false);
+    ::gl::ui::drawIconFitC(c.dl, ::gl::ui::Icon::Plus, pc, ImVec2(c.s(M(9)), c.s(M(9))), tc);
+    textL(c, cx + M(24), y + h * 0.5f, msg, tc, T(11.5f), false);
     fxLaneDrop(c, r, -1, ImRect(c.p(x, y), c.p(x + w, y + h)), ImGui::GetID("end"));
+    menuUnder(c, "##addfx", x, y, w, h);
     if (ImGui::BeginPopup("##addfx")) {
       addMenu(c, r, -1, 0);
       ImGui::EndPopup();
@@ -1114,7 +1151,9 @@ void fxLaneFoot(Ctx& c, int r, float x, float y, float w) {
   const float h = M(28);
   {
     MonoText mono;
-    capsText(c, x, y + h * 0.5f - T(10) * 0.62f, r == 0 ? "Out" : "Return", c.P.textFaint, T(10), M(0.8f));
+    // every word of the foot on one baseline, the Level field's (labelBeside): the caption and Goes to sat
+    // a few pixels off it
+    capsText(c, x, besideY(c, y, h, T(10), true), r == 0 ? "Out" : "Return", c.P.textFaint, T(10), M(0.8f));
   }
   float fx = x + capsW(c, r == 0 ? "Out" : "Return", T(10), M(0.8f)) + M(12);
   const int lk = r == 0 ? G_MasterVol : (r == 1 ? G_Bus1Vol : G_Bus2Vol);
@@ -1132,7 +1171,7 @@ void fxLaneFoot(Ctx& c, int r, float x, float y, float w) {
   const int chain = vali(c, tailP(T_BusChain));
   const bool chained = (r == 1 && (chain & 1)) || (r == 2 && chain >= 2);
   const char* dest = "Plasma out";
-  if (r > 0) dest = chained ? (r == 1 ? (chain == 3 ? "Nothing" : "Send B") : "Send A") : vali(c, r == 1 ? G_Bus1Dest : G_Bus2Dest) == 0 ? "Main" : "Plasma out";
+  if (r > 0) dest = chained ? (r == 1 ? (chain == 3 ? "Nothing" : "Send B") : "Send A") : vali(c, r == 1 ? G_Bus1Dest : G_Bus2Dest) == 0 ? C_("main chain", "Main") : "Plasma out";
   float dw;
   {
     MonoText mono;
@@ -1153,10 +1192,10 @@ void fxLaneFoot(Ctx& c, int r, float x, float y, float w) {
   layoutBox(c, gx, y, gw, h, "Goes to");
   c.dl->AddRectFilled(c.p(gx, y), c.p(gx + gw, y + h), c.P.field, c.s(M(4)));
   c.dl->AddRect(c.p(gx, y), c.p(gx + gw, y + h), hv && r > 0 ? c.P.lineHi : c.P.line, c.s(M(4)));
-  text(c, gx + M(10), y + h * 0.5f - T(11.5f) * 0.68f, "Goes to", c.P.label, T(11.5f), false);
+  labelBeside(c, gx + M(10), y, h, "Goes to", c.P.label, T(11.5f), false);
   {
     MonoText mono;
-    text(c, gx + gw - M(10) - dw, y + h * 0.5f - T(11.5f) * 0.68f, dest, c.P.text, T(11.5f), false);
+    labelBeside(c, gx + gw - M(10) - dw, y, h, dest, c.P.text, T(11.5f), false);
   }
   // in between: Main keeps its effects on a preset load; Send A can feed Send B
   const float mw = gx - M(8) - fx;
@@ -1168,7 +1207,7 @@ void fxLaneFoot(Ctx& c, int r, float x, float y, float w) {
     if (ImGui::IsItemHovered()) c.a.setHint("Keep on load: loading another sound keeps these effects");
   } else if (r > 0 && mw > M(60)) {  // feed the other send (both: Send B into Send A, Send A returns nothing)
     const int bit = r == 1 ? 1 : 2;
-    const char* lb = r == 1 ? (mw > M(110) ? "To Send B" : "To B") : (mw > M(110) ? "To Send A" : "To A");
+    const char* lb = r == 1 ? (mw > M(110) ? i18n::N_("To Send B") : i18n::N_("To B")) : (mw > M(110) ? i18n::N_("To Send A") : i18n::N_("To A"));
     reach(tailP(T_BusChain));
     if (btnLook(c, "chain", fx, y, mw, h, lb, true, (chain & bit) != 0, T(11.5f))) setv(c, tailP(T_BusChain), chain ^ bit);
     if (ImGui::IsItemHovered()) c.a.setHint(r == 1 ? "Send A feeds Send B instead of returning" : "Send B feeds Send A instead of returning");

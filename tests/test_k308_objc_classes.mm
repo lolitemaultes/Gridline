@@ -1,15 +1,15 @@
 // Gridline - K-308: Objective-C class names of the plugin bundles (macOS).
 //
-// Single-plugin downloads carry the same engine binary (Plasma.vst3, Loupe.vst3, ...). Classes
-// compiled into it would clash in a host that loads two of them ("Class X is implemented in
-// both"), so the editors' classes are made at run time under a name of their own per loaded image
-// (host/ui/ObjcClass.h), and the one class a host finds by name, the Audio Unit's view factory,
-// gets a per-bundle name from the packaging step (tools/release/package-plugins.py).
+// Every plugin of the suites is its own file (K-484: Plasma.vst3, Reverb.vst3, ...), built from the
+// same code. Classes compiled into two of them would clash in a host that loads both ("Class X is
+// implemented in both"), so the editors' classes are made at run time under a name of their own per
+// loaded image (host/ui/ObjcClass.h), and the one class a host finds by name, the Audio Unit's view
+// factory, is compiled in under a name of its own per plugin (GridlineAU_<suite>_<file>_ViewFactory).
 //
-// Checks: the run-time class helper (names, instance variables, super calls); then two real
-// single-plugin downloads made from this build's suite bundles, loaded in this process: no class
-// name in common, nothing logged about duplicate classes, and each Audio Unit's view factory found
-// in its own bundle under its own name.
+// Checks: the run-time class helper (names, instance variables, super calls); then two of this
+// build's own plugin files in two formats, loaded in this process: no class name in common, nothing
+// logged about duplicate classes, and each Audio Unit's view factory found in its own bundle under
+// its own name.
 #import <AudioToolbox/AUCocoaUIView.h>
 #import <Cocoa/Cocoa.h>
 #include <dlfcn.h>
@@ -18,15 +18,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 #include "Check.h"
 #include "Hermetic.h"
-#include "core/PluginInfo.h"
-#include "core/PluginSuite.h"
 #include "host/ui/ObjcClass.h"
 
 namespace fs = std::filesystem;
@@ -35,12 +32,6 @@ using namespace gl;
 namespace {
 
 void expect(bool ok, const std::string& name) { expect(ok, name.c_str()); }
-
-std::string quote(const std::string& s) {
-  std::string r = "'";
-  for (char c : s) r += c == '\'' ? std::string("'\\''") : std::string(1, c);
-  return r + "'";
-}
 
 void testRuntimeClass() {
   const std::string n1 = objc::uniqueName("GridlineProbe"), n2 = objc::uniqueName("GridlineProbe");
@@ -98,50 +89,25 @@ std::string captureStderr(const std::string& file, F fn) {
   return ss.str();
 }
 
-void testSingleDownloads(const std::string& tmp) {
-  const char* kPicks[] = {"gl.plasma", "gl.edison"};
-  // The catalogue the release writes with `gridline suite-info gridline --json` (the fields the packager reads).
-  const std::string cat = tmp + "/catalogue.json";
-  {
-    std::ofstream f(cat);
-    f << "[";
-    bool first = true;
-    for (const suite::Member& m : suite::members("gridline")) {
-      f << (first ? "" : ",") << "{\"type\":\"" << m.type << "\",\"name\":\"" << m.name << "\",\"kind\":\""
-        << (m.instrument ? "instrument" : "effect") << "\",\"category\":\"" << (m.info ? m.info->category : "") << "\",\"au\":\""
-        << suite::fourcc(m.auType) << "/" << suite::fourcc(m.auSubtype) << "/GrLn\"}";
-      first = false;
-    }
-    f << "]";
-  }
-  const std::string out = tmp + "/out";
-  std::string cmd = quote(GRIDLINE_PYTHON) + " -I " + quote(GRIDLINE_PACKAGE_PLUGINS) + " --suite gridline --family macos --version 0.0.0 --catalogue " +
-                    quote(cat) + " --input " + quote(GRIDLINE_PLUGIN_DIR) + " --out " + quote(out) + " --sign --singles-only";
-  for (const char* p : kPicks) cmd += std::string(" --only ") + p;
-  cmd += " > " + quote(tmp + "/package.log") + " 2>&1";
-  expect(std::system(cmd.c_str()) == 0, "the packager makes two single-plugin downloads from this build");
-  std::vector<std::string> names = {"Plasma", "Loupe"};
-  for (const std::string& n : names) {
-    const std::string zip = out + "/Gridline-Suite-" + n + "-0.0.0-macos.zip";
-    const std::string unz = "ditto -x -k " + quote(zip) + " " + quote(tmp + "/x");
-    expect(fs::exists(zip) && std::system(unz.c_str()) == 0, "unpacked " + n);
-  }
-  auto vst3 = [&](const std::string& n) { return tmp + "/x/" + n + "/VST3/Gridline Suite/" + n + ".vst3/Contents/MacOS/Gridline Suite"; };
-  auto au = [&](const std::string& n) { return tmp + "/x/" + n + "/Components/" + n + ".component"; };
-  std::vector<std::string> binaries = {vst3("Plasma"), vst3("Loupe"), au("Plasma") + "/Contents/MacOS/Gridline Suite",
-                                       au("Loupe") + "/Contents/MacOS/Gridline Suite"};
+void testSingles(const std::string& tmp) {
+  const std::string dir = GRIDLINE_SINGLES_DIR;
+  std::vector<std::string> names = {"Plasma", "Reverb"};
+  auto vst3 = [&](const std::string& n) { return dir + "/VST3/Gridline Suite/" + n + ".vst3/Contents/MacOS/" + n; };
+  auto au = [&](const std::string& n) { return dir + "/Components/Gridline Suite/" + n + ".component"; };
+  std::vector<std::string> binaries = {vst3(names[0]), vst3(names[1]), au(names[0]) + "/Contents/MacOS/" + names[0],
+                                       au(names[1]) + "/Contents/MacOS/" + names[1]};
   for (const std::string& b : binaries) expect(fs::exists(b), "binary there: " + b);
 
   // Load all four (two VST3, two Audio Units) the way a host does; nothing may be logged about duplicates.
   std::vector<void*> handles;
-  NSBundle* plasmaAu = [NSBundle bundleWithPath:[NSString stringWithUTF8String:au("Plasma").c_str()]];
-  NSBundle* loupeAu = [NSBundle bundleWithPath:[NSString stringWithUTF8String:au("Loupe").c_str()]];
+  NSBundle* firstAu = [NSBundle bundleWithPath:[NSString stringWithUTF8String:au(names[0]).c_str()]];
+  NSBundle* secondAu = [NSBundle bundleWithPath:[NSString stringWithUTF8String:au(names[1]).c_str()]];
   const std::string log = captureStderr(tmp + "/stderr.txt", [&] {
     for (int i = 0; i < 2; ++i) handles.push_back(dlopen(binaries[static_cast<size_t>(i)].c_str(), RTLD_NOW | RTLD_LOCAL));
-    [plasmaAu load];
-    [loupeAu load];
+    [firstAu load];
+    [secondAu load];
   });
-  expect(handles[0] && handles[1] && [plasmaAu isLoaded] && [loupeAu isLoaded], "the four single-plugin binaries load in one process");
+  expect(handles[0] && handles[1] && [firstAu isLoaded] && [secondAu isLoaded], "the four plugin binaries load in one process");
   expect(log.find("implemented in both") == std::string::npos, "no duplicate class is logged: " + log.substr(0, 300));
 
   // Compiled classes per image: none in common, the only one left is the AU view factory.
@@ -171,15 +137,16 @@ void testSingleDownloads(const std::string& tmp) {
   // Each AU's view factory, found by name in its own bundle as hosts do.
   auto factoryOf = [](const std::set<std::string>& s) {
     for (const std::string& c : s)
-      if (c.find("Factory_T") != std::string::npos) return c;
+      if (c.find("ViewFactory") != std::string::npos) return c;
     return std::string();
   };
-  const std::string fp = factoryOf(sets[2]), fl = factoryOf(sets[3]);
-  expect(!fp.empty() && !fl.empty() && fp != fl && fp.find("0000000000000000") == std::string::npos, "each AU has its own factory class: " + fp + " " + fl);
-  Class cp = fp.empty() ? Nil : [plasmaAu classNamed:[NSString stringWithUTF8String:fp.c_str()]];
-  Class cl = fl.empty() ? Nil : [loupeAu classNamed:[NSString stringWithUTF8String:fl.c_str()]];
-  expect(cp != Nil && cl != Nil && cp != cl, "each bundle finds its own factory by name");
-  expect(cp && [cp conformsToProtocol:@protocol(AUCocoaUIBase)], "the factory is a Cocoa view factory");
+  const std::string f1 = factoryOf(sets[2]), f2 = factoryOf(sets[3]);
+  expect(f1 == "GridlineAU_GridlineSuite_" + names[0] + "_ViewFactory" && f2 == "GridlineAU_GridlineSuite_" + names[1] + "_ViewFactory",
+         "each AU has its own factory class: " + f1 + " " + f2);
+  Class c1 = f1.empty() ? Nil : [firstAu classNamed:[NSString stringWithUTF8String:f1.c_str()]];
+  Class c2 = f2.empty() ? Nil : [secondAu classNamed:[NSString stringWithUTF8String:f2.c_str()]];
+  expect(c1 != Nil && c2 != Nil && c1 != c2, "each bundle finds its own factory by name");
+  expect(c1 && [c1 conformsToProtocol:@protocol(AUCocoaUIBase)], "the factory is a Cocoa view factory");
   // (The binaries stay loaded: Objective-C images are not unloaded.)
 }
 
@@ -192,7 +159,7 @@ int main() {
     testRuntimeClass();
     const std::string tmp = hermetic + "/single";
     fs::create_directories(tmp);
-    testSingleDownloads(tmp);
+    testSingles(tmp);
   }
   return finish();
 }

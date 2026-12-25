@@ -1,7 +1,7 @@
 // Gridline — "modulation" pack: Arpeggiator editor (gl.arp), round 22 option B "Pattern roll", 600 x 496.
 //   title band: wordmark, description, the live step;
-//   Pattern: the seven directions as buttons with a drawn glyph each;
-//   Plays: Range (1-4 octaves), Latch, and a roll of the next sixteen steps worked out with the engine's own
+//   Pattern: the seven directions as buttons with an icon each;
+//   Plays: Range (1-4 octaves), Notes from (K-477 H4: held keys or the chord lane), Latch, and a roll of the next sixteen steps worked out with the engine's own
 //          indexing (Arpeggiator::step: up-down period 2L - 2, octave = index / notes, steps k = n / repeats,
 //          length = step x gate, odd steps late by swing x half a step, velocity per mode) for an example chord
 //          (C4 E4 G4); the roll is a pad: drag sideways for Gate, up and down for Swing, the wheel steps Range;
@@ -19,42 +19,9 @@ constexpr float kH = 496.0f;
 constexpr const char* kType = "gl.arp";
 const char* const kDirs[7] = {"Up", "Down", "Up-down", "Down-up", "Random", "As played", "Chord"};
 
-void dirGlyph(const dusk::Canvas& cv, float cx, float cy, int k, ImU32 col) {
-  ImDrawList* dl = cv.dl;
-  const float th = cv.d(1.6f);
-  auto P = [&](float dx, float dy) { return cv.p(cx + dx, cy + dy); };
-  switch (k) {
-    case 0:
-      dl->AddLine(P(-7, 5), P(7, -5), col, th);
-      dl->AddTriangleFilled(P(7, -5), P(1, -5), P(6, 0), col);
-      break;
-    case 1:
-      dl->AddLine(P(-7, -5), P(7, 5), col, th);
-      dl->AddTriangleFilled(P(7, 5), P(1, 5), P(6, 0), col);
-      break;
-    case 2: {
-      const ImVec2 pts[3] = {P(-8, 5), P(0, -5), P(8, 5)};
-      dl->AddPolyline(pts, 3, col, 0, th);
-      break;
-    }
-    case 3: {
-      const ImVec2 pts[3] = {P(-8, -5), P(0, 5), P(8, -5)};
-      dl->AddPolyline(pts, 3, col, 0, th);
-      break;
-    }
-    case 4:
-      for (const auto& d : {ImVec2(-6, 3), ImVec2(-2, -4), ImVec2(2, 2), ImVec2(6, -2)}) dl->AddCircleFilled(P(d.x, d.y), cv.d(1.8f), col, 10);
-      break;
-    case 5: {
-      const ImVec2 pts[4] = {P(-8, 2), P(-3, -4), P(2, 4), P(8, -2)};
-      dl->AddPolyline(pts, 4, col, 0, th);
-      break;
-    }
-    default:
-      for (float dy : {-5.0f, 0.0f, 5.0f}) dl->AddRectFilled(P(-5, dy - 1.5f), P(5, dy + 1.5f), col, cv.d(1.0f));
-      break;
-  }
-}
+// K-600: the picture of each direction, one SVG file each (assets/icons/ui).
+constexpr ::gl::ui::Icon kDirIcons[7] = {::gl::ui::Icon::ArpUp,     ::gl::ui::Icon::ArpDown,   ::gl::ui::Icon::ArpUpDown, ::gl::ui::Icon::ArpDownUp,
+                                         ::gl::ui::Icon::ArpRandom, ::gl::ui::Icon::ArpPlayed, ::gl::ui::Icon::ArpChord};
 
 // Same xorshift as the engine's Rng (a fresh processor's random direction).
 struct Xs {
@@ -155,7 +122,7 @@ void arpEditorB(EditTarget& e) {
   {
     const std::string note = std::string(i18n::tr(kDirs[dir])) + "  \xC2\xB7  " + i18n::tr(kRanges[rng]);
     nfx::card(cv, "pattern", x0, y, W, 88, "Pattern", note.c_str());
-    const float gap = 4.0f, bw = (W - 2 * in - gap * 6) / 7.0f;
+    const float gap = 8.0f, bw = (W - 2 * in - gap * 6) / 7.0f;
     const ParamId pid = t.pid(ArDirection);
     const auto desc = describeParam(a.doc.song(), pid);
     for (int i = 0; i < 7 && desc; ++i) {
@@ -164,13 +131,14 @@ void arpEditorB(EditTarget& e) {
       ImGui::PushID(i);
       ImGui::SetCursorScreenPos(p0);
       if (ImGui::InvisibleButton("##dir", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != dir) a.doc.setParam(pid, i, false);
+      nfx::a11yName(a11y::Role::Radio, i18n::tr(kDirs[i]), i == dir ? a11y::state::Selected : 0);  // K-475 A8c: one direction
       const bool hov = ImGui::IsItemHovered();
       if (i == 0) pui::devItemHere(pid);
       pui::paramMenuItem(a, pid, *desc);
-      if (hov) a.setHint(desc->name + ": " + i18n::tr(kDirs[i]));
+      if (hov) a.setHint(std::string(i18n::trParam(desc->name)) + ": " + i18n::tr(kDirs[i]));
       lg::face(cv, p0, p1, i == dir, hov, hot);
       const ImU32 col = i == dir ? hot : hov ? cv.c.text : cv.c.textDim;
-      dirGlyph(cv, bx + bw * 0.5f, by + 12, i, col);
+      ::gl::ui::drawIconBox(cv.dl, kDirIcons[i], cv.p(bx + bw * 0.5f, by + 12), cv.d(16.0f), col);
       ImGui::PushFont(i == dir ? app().fontBold : nullptr, cv.font(10.0f));
       theme::centreText(cv.dl, ImGui::GetFont(), cv.font(10.0f), cv.p(bx, by + 22), cv.p(bx + bw, by + 37), col, i18n::tr(kDirs[i]));
       ImGui::PopFont();
@@ -182,10 +150,14 @@ void arpEditorB(EditTarget& e) {
   // ---- Plays: range, latch, the pattern roll
   y += 88 + nfx::kG;
   {
-    nfx::card(cv, "plays", x0, y, W, 186, "Plays", i18n::tr("example: C4 E4 G4"));
+    // K-477 H4: Notes from (held keys, the chord lane's tones) between Range and Latch.
+    const bool lane = e.ip(ArNotesFrom) != AnHeld;
+    nfx::card(cv, "plays", x0, y, W, 186, "Plays", i18n::tr(lane ? "the chord lane's tones (example: C4 E4 G4)" : "example: C4 E4 G4"));
     static const char* const kOct[4] = {"1 oct", "2 oct", "3 oct", "4 oct"};
-    lg::seg(a, t, cv, ArRange, x0 + in, y + 34, 340, 24, kOct, 4, false, hot, false, "range");
-    lg::toggle(a, t, cv, ArLatch, x0 + W - in - 110, y + 34, 110, 24, "Latch", hot);
+    const float segW = 196, lw = 96, fx = x0 + in + segW + 10, fw = W - 2 * in - segW - lw - 20;
+    lg::seg(a, t, cv, ArRange, x0 + in, y + 34, segW, 24, kOct, 4, false, hot, false, "range");
+    lg::combo(a, t, cv, ArNotesFrom, fx, y + 34, fw, 24, "From");
+    lg::toggle(a, t, cv, ArLatch, x0 + W - in - lw, y + 34, lw, 24, "Latch", hot);
     const std::vector<std::pair<float, float>> held = {{60.0f, 0.8f}, {64.0f, 0.8f}, {67.0f, 0.8f}};
     const auto pat = pattern(st, held, 16, hot);
     int lo = 127, hi = 0;
@@ -220,13 +192,14 @@ void arpEditorB(EditTarget& e) {
   {
     nfx::card(cv, "timing", x0, y, tw, 134, "Timing");
     const float cx0 = x0 + 6, cw = (tw - 12) / 5.0f, ky = y + 40;
+    const auto kx = [&](int i) { return cx0 + cw + 33.0f + 68.0f * static_cast<float>(i); };  // (the last one 11 px clear of the edge: "Transponieren")
     nfx::caption(cv, cx0 + 6, ky, "Rate");
     lg::combo(a, t, cv, ArRate, cx0 + 6, ky + 18, cw - 12, nfx::kCtl, nullptr);
     auto pct = [](double v) { return nfx::fmt("%.0f%%", v * 100.0); };
-    lg::knob(a, t, cv, ArGate, cx0 + cw * 1.5f, ky, 40, "Gate", cw - 4, hot, pct);
-    lg::knob(a, t, cv, ArRepeat, cx0 + cw * 2.5f, ky, 40, "Repeats", cw - 4, hot, [](double v) { return nfx::fmt("%.0f", std::round(v)); });
-    lg::knob(a, t, cv, ArSwing, cx0 + cw * 3.5f, ky, 40, "Swing", cw - 4, hot, pct);
-    lg::knob(a, t, cv, ArTranspose, cx0 + cw * 4.5f, ky, 40, "Transpose", cw - 4, hot, [](double v) { return nfx::fmt("%+.0f st", std::round(v)); });
+    lg::knob(a, t, cv, ArGate, kx(0), ky, 40, "Gate", cw - 4, hot, pct);
+    lg::knob(a, t, cv, ArRepeat, kx(1), ky, 40, "Repeats", cw - 4, hot, [](double v) { return nfx::fmt("%.0f", std::round(v)); });
+    lg::knob(a, t, cv, ArSwing, kx(2), ky, 40, "Swing", cw - 4, hot, pct);
+    lg::knob(a, t, cv, ArTranspose, kx(3), ky, 40, "Transpose", 82, hot, [](double v) { return nfx::fmt("%+.0f st", std::round(v)); });
   }
   // ---- Velocity
   {
@@ -236,7 +209,7 @@ void arpEditorB(EditTarget& e) {
     nfx::card(cv, "velocity", vx, y, vw, 134, "Velocity", i18n::tr(kVel[vm]));
     const float bx = vx + in, by = y + 40, bw = vw - 2 * in - 84;
     ImGui::PushID(ArVelMode + 104729);
-    for (int i = 0; i < 3; ++i) lg::segment(a, t, cv, ArVelMode, i, 3, vm, bx, by + i * 26, bw, 22, kVel[i], false, hot, "velmode");
+    for (int i = 0; i < 3; ++i) lg::segment(a, t, cv, ArVelMode, i, 3, vm, bx, by + i * 26.8f, bw, 22, kVel[i], false, hot, "velmode");
     ImGui::PopID();
     lg::knob(a, t, cv, ArVelocity, bx + bw + 42, by, 40, "Fixed", 76, vm == 1 ? hot : cv.c.textFaint,
              [](double v) { return nfx::fmt("%.0f%%", v * 100.0); });

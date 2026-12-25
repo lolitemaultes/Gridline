@@ -84,6 +84,12 @@ const Style& style(Preset p);
 float topBarHeight(const Style& s, bool menusInWindow);
 // True when the style changes nothing (Studio): the app applies no style then.
 bool isStudio(const Style& s);
+// K-499 (#93 item 7): the person's Corners setting ("ui.cornerScale": 0 Square, 1 Default, 2 Round) as a
+// scale (any other value: Default, 1).
+float cornerScale(double setting);
+// The factor the interface's corners take in a layout: the setting's scale in Studio, Clips and Smooth; the
+// Tracker keeps its own classic look in all three settings (1: its corners exactly as designed).
+float cornerFactor(const Style& s, double setting);
 // One line per field, for reports and tests ("controlBarH 45").
 std::string describe(const Style& s);
 

@@ -7,15 +7,20 @@
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <vector>
+#include "BrowserHidden.h"
 #include "PluginInfo.h"
+#include "LibraryFit.h"
 #include "Presets.h"
+#include "SoundFacts.h"
 
 namespace gl::browse {
 
@@ -39,6 +44,10 @@ const char* kindName(Kind k);  // "audio", "midi", "project", …
 bool kindFromName(const std::string& name, Kind& out);
 // Files the browser lists (everything but Kind::Other / Folder).
 inline bool listable(Kind k) { return k != Kind::Other && k != Kind::Folder; }
+// K-486 (coordinator 12-18): whether folder `dir` (or one inside it) holds a file the browser lists as audio, not
+// hidden (a name starting with '.'). Analysis files beside the audio (Scribe's .glpitch, shared with collaborators)
+// do not count. Stops at the first audio file found; false for a missing folder. Local folders only.
+bool hasListedAudio(const std::string& dir);
 
 // ------------------------------------------------------------- file metadata
 struct FileMeta {
@@ -63,6 +72,21 @@ struct FileMeta {
   // "tonal", ...; sound::analyse), and whether the tempo / key came from the audio.
   std::string sound;
   bool bpmHeard = false, keyHeard = false;
+  // K-478: the library's facts (core/SoundFacts.h), filled by the indexer's second stage. factsVersion
+  // 0 = not yet analysed for them (an entry from before K-478, or not decodable yet). `type` is the
+  // finer kind (K-218's `sound` stays as it was heard); typeConf under sound::kUnsure shows a "?".
+  int factsVersion = 0;
+  std::string type;
+  float typeConf = 0;
+  sound::Shot shot = sound::Shot::Unknown;
+  int root = -1;            // MIDI note of a pitched one-shot
+  uint16_t pcMask = 0;      // pitch classes it uses
+  float beat0 = -1;         // a loop's first beat, seconds
+  float tone = -1;          // brightness 0..1
+  float lufs = -144, peakDb = -144;
+  float attackMs = -1, decayMs = -1;
+  bool hasLike = false;     // like: kept in <config>/browser-likeness.bin, not in the JSON cache
+  sound::LikeVector like{};
   // Length in beats at its tempo; 0 when either is unknown.
   double beats() const { return bpm > 0 && seconds > 0 ? seconds * bpm / 60.0 : 0.0; }
 };
@@ -133,6 +157,15 @@ std::vector<float> computePeaks(const std::vector<float>& left, const std::vecto
 //   sound:S   K-218: the sound kind heard in the audio (kick, snare, hat, bass, vocal, drums, ...)
 //   scale:major|minor   the mode, any key
 //   beats:N / beats:A-B   length in beats at the file's tempo (N±0.5)
+//   like:"<file>"   K-478: ranked by likeness to that file, by path or name ("more like this"), nearest first; the
+//             other filters still apply. likeAnyType / likeSamePack widen / narrow it, likeOwnType keeps to its type (set by the UI).
+// K-478 L3: the tone words (brightness, SoundFacts' tone 0..1): dark below kToneWarm, warm (or mid)
+// below kToneBright, bright from there.
+inline constexpr float kToneWarm = 1.0f / 3.0f, kToneBright = 2.0f / 3.0f;
+// A note name ("c4", "F#2", "eb-1"; C4 = 60) as a MIDI note; a name without an octave gives -1 and its
+// pitch class in `pc`. False if it is not a note name.
+bool parseNoteName(const std::string& text, int& midi, int& pc);
+
 struct Query {
   std::vector<std::string> words;
   std::set<Kind> kinds;
@@ -143,8 +176,20 @@ struct Query {
   double lenLo = 0, lenHi = 0;  // 0/0 = any
   std::vector<std::string> sounds;  // any of them
   double beatsLo = 0, beatsHi = 0;  // 0/0 = any
+  std::string like;                 // K-478
+  bool likeAnyType = false, likeSamePack = false, likeOwnType = false;
+  // K-478 L3: tone:dark..mid (or 0.2..0.5), shot:oneshot|loop|long, root:c2..c3 (C4 = 60; a bare
+  // note name = any octave), loud:-14..-8 (LUFS), fits:song (score >= fit::kKeep) or fits:>0.8.
+  float toneLo = -1, toneHi = -1;   // -1/-1 = any
+  std::vector<sound::Shot> shots;   // any of them
+  int rootLo = -1, rootHi = -1;     // MIDI notes; -1/-1 = any
+  int rootPc = -1;                  // a note name without an octave
+  float loudLo = 0, loudHi = 0;     // 0/0 = any
+  bool loudSet = false;
+  float fitsMin = -1;               // -1 = no fit filter (Index::search scores against setSongContext)
   bool fileFilters() const {
-    return !kinds.empty() || !tags.empty() || bpmHi > 0 || key >= 0 || minor >= 0 || lenHi > 0 || !sounds.empty() || beatsHi > 0;
+    return !kinds.empty() || !tags.empty() || bpmHi > 0 || key >= 0 || minor >= 0 || lenHi > 0 || !sounds.empty() || beatsHi > 0 ||
+           !like.empty() || toneHi >= 0 || !shots.empty() || rootHi >= 0 || rootPc >= 0 || loudSet || fitsMin >= 0;
   }
   bool empty() const { return words.empty() && pluginKinds.empty() && !fileFilters(); }
 };
@@ -210,6 +255,7 @@ enum class DropAction {
   NewPatchChannel,         // .sf2 / .sf3 or one of its patches → new Patch Player channel playing it (K-333)
   LoadPatch,               // ... → the Patch Player window / channel row plays it (K-333)
   ReplaceWithPatchPlayer,  // ... → another instrument's row becomes a Patch Player playing it (K-333)
+  NewScribeChannel,        // 0.8.0: audio → a new Scribe right below the Scribe dropped on (its further files)
 };
 // What a dragged item is. FL presets (.fst) are decoded first and described
 // by what they contain (plugin preset or chain).
@@ -267,6 +313,17 @@ class Index {
   // GitHub #66: the worker waits (between files) until `seconds` from now: the app holds it while
   // the song plays or the user drags something, each frame, so a hold left unrenewed ends by itself.
   void holdFor(double seconds);
+  // K-478 B5/B6: whether and where a pass also listens to the sounds it lists (tempo, key, kind, likeness). Listing the
+  // files never waits for it. `mayUsePower` is asked on the worker, every few seconds at most: false (the computer runs
+  // on its battery) ends the pass's listening; the next pass goes on where it was. Taken over by the next start().
+  struct Listening {
+    bool on = true;
+    HiddenFolders quiet;  // the sounds in these folders are only listed
+    std::function<bool()> mayUsePower;
+  };
+  void setListening(const Listening& l);
+  // Forgets what was heard and found (tags and stars stay) and starts a pass.
+  void rebuild();
   bool lowPriority() const { return lowPriority_.load(); }  // the last pass's thread ran as a background job
   uint64_t rests() const { return rests_.load(); }          // pauses the pace and holds made (tests)
   bool busy() const { return busy_.load(); }
@@ -274,14 +331,37 @@ class Index {
   size_t pending() const { return pending_.load(); }
   uint64_t generation() const { return gen_.load(); }  // bumps when entries change
 
+  // K-478 L5: what the library knows so far (MCP library_status, the browser's status line).
+  static constexpr size_t kMaxFiles = 80000;  // a pass walks at most this many files
+  struct Status {
+    size_t files = 0, audio = 0;
+    size_t analysed = 0;  // audio files with today's facts (or that will not decode)
+    size_t waiting = 0;   // audio files still to analyse
+    size_t quiet = 0;     // audio files in folders that are only listed, never listened to (Listening)
+    bool off = false;        // listening is off
+    bool onBattery = false;  // the last pass stopped listening because the computer runs on its battery
+    bool busy = false;    // a pass is running
+    bool held = false;    // the app holds it (the song plays or something is dragged)
+    bool capReached = false;  // the last pass stopped at kMaxFiles
+  };
+  Status status() const;
   bool lookup(const std::string& path, FileMeta& out) const;
-  // Entries matching the query, sorted by name, at most `limit`.
+  // Entries matching the query, sorted by name, at most `limit`. K-478: like: sorts nearest first;
+  // fits: keeps the entries whose fit against the song context scores at least q.fitsMin, best first.
   std::vector<FileMeta> search(const Query& q, size_t limit = 400) const;
+  // K-478 L3: the song where the playhead is, for fits: (fit::contextAt; the app sets it when the key,
+  // chord, tempo or section changes). Until set, everything fits.
+  void setSongContext(const fit::SongContext& c);
+  fit::SongContext songContext() const;
   size_t size() const;
   // Adds / replaces one entry (also used for files outside the roots, e.g. on preview).
   void put(const FileMeta& m);
   // Analyses one file now on the calling thread (and stores it). False if not audio.
   bool analyseNow(const std::string& path, FileMeta* out = nullptr);
+  // K-478 B2: the same on a thread of the index's own (a long file takes many seconds); returns at once. It waits for
+  // no pass, no pause and no power: the user asked for this one sound. A newer request takes the place of one waiting.
+  void analyseSoon(const std::string& path);
+  bool analysing(const std::string& path) const;  // asked for with analyseSoon and not there yet
 
   // User tags (lower case, unique). Saved immediately.
   void setTags(const std::string& path, std::vector<std::string> tags);
@@ -291,6 +371,9 @@ class Index {
   // the file's own, the automatic ones from its name and folders) with how many files carry it,
   // the most used first (then by name), at most `limit`. "starred" is left out (a place of its own).
   std::vector<std::pair<std::string, int>> tagCounts(size_t limit = 24) const;
+  // K-478 L3: how many files are of each type (the finer kind, else the K-218 sound), most first: the
+  // Type chip's list.
+  std::vector<std::pair<std::string, int>> typeCounts() const;
   // K-18: a file or folder was renamed / moved: its entries (and every entry inside the
   // folder) and their tags follow it; `to` empty forgets them (moved to the trash). Saved.
   void movePath(const std::string& from, const std::string& to);
@@ -300,6 +383,39 @@ class Index {
 
   // Fills metadata of one file (stat + optional decode). Exposed for tests.
   static FileMeta describe(const std::string& path, bool analyse);
+  // K-478: the facts of a decoded file into `m` (its tempo, key and name stay as they are; the name
+  // decides the type when the audio is unsure). Sets factsVersion. Exposed for tests.
+  static void applyFacts(FileMeta& m, const std::vector<float>& left, const std::vector<float>& right, double rate);
+
+  // K-478: a read-only copy of every audio entry for readers that must not take the index's lock
+  // (the "more like this" ranking on the UI thread). Rebuilt when the entries changed and the last copy
+  // is at least `maxAgeSec` old (or the index is idle); cheap to hold.
+  struct SnapshotEntry {
+    std::string path;
+    std::string type;
+    float typeConf = 0;
+    sound::Shot shot = sound::Shot::Unknown;
+    int root = -1;
+    uint16_t pcMask = 0;
+    float tone = -1;
+    double seconds = 0, bpm = 0;
+    bool hasLike = false;
+    sound::LikeVector like{};
+  };
+  struct LibrarySnapshot {
+    uint64_t generation = 0;
+    std::vector<SnapshotEntry> files;  // sorted by path
+    // Flat copies for ranking (prepare() builds them from `files`): the vectors, a number per type, the
+    // one-shot / loop, whether a vector is there.
+    std::vector<sound::LikeVector> likes;
+    std::vector<uint16_t> typeIds;
+    std::vector<uint8_t> shots, hasLike;
+    void prepare();
+  };
+  std::shared_ptr<const LibrarySnapshot> snapshot(double maxAgeSec = 1.0) const;
+  // Where the likeness vectors live: next to the cache file. "" without a cache file.
+  std::string likenessFile() const;
+  size_t factsPending() const { return factsPending_.load(); }  // stage B's queue (tests, status)
 
  private:
   void run(std::vector<std::pair<std::string, bool>> roots);
@@ -307,22 +423,60 @@ class Index {
   // seconds a piece), then waits out a hold. False once the pass is cancelled.
   bool rest(std::chrono::steady_clock::time_point t0, double minGap);
   bool sleepFor(double seconds);  // false when cancelled meanwhile
+  // The file like: names (mu_ held): a path, or a sound's file name with or without its ending (the first of that name
+  // that has been listened to).
+  std::string likeTarget(const std::string& like) const;
+  void endAsker();  // drops what waits and joins the thread of analyseSoon
   mutable std::mutex mu_;
   std::mutex sleepMu_;
   std::condition_variable wake_;
   Pace pace_;     // (mu_)
   Pace runPace_;  // the running pass's (copied at start)
+  Listening listen_, runListen_;  // K-478 B5/B6: as the two above
+  std::atomic<bool> onBattery_{false};
   std::atomic<int64_t> holdUntil_{0};  // steady clock, ns
+  std::atomic<bool> capReached_{false};  // K-478 L5
   std::atomic<bool> lowPriority_{false};
   std::atomic<uint64_t> rests_{0};
   std::map<std::string, FileMeta> entries_;
+  fit::SongContext song_;  // K-478 L3 (under mu_)
   std::map<std::string, std::vector<std::string>> tags_;
   std::vector<std::pair<std::string, bool>> roots_;
   std::string cacheFile_;
   std::thread worker_;
+  // analyseSoon: the path being analysed, the one after it, whether the thread runs (askMu_)
+  mutable std::mutex askMu_;
+  std::string askNow_, askNext_;
+  bool asking_ = false;
+  std::thread asker_;
   std::atomic<bool> cancel_{false}, busy_{false};
   std::atomic<size_t> done_{0}, pending_{0};
   std::atomic<uint64_t> gen_{0};
+  std::atomic<size_t> factsPending_{0};
+  mutable std::mutex snapMu_;
+  mutable std::shared_ptr<const LibrarySnapshot> snap_;
+  mutable std::chrono::steady_clock::time_point snapAt_{};
+  std::string likenessBytes() const;              // browser-likeness.bin's contents (mu_ held)
+  void applyLikeness(const std::string& data);    // (mu_ held; a damaged file is ignored)
 };
+
+// ------------------------------------------------------------ more like this (K-478)
+// The pack a file belongs to: the folder above its own ("Pack/Kicks/a.wav" -> "Pack"); a file directly in
+// a folder whose parent is a root counts its own folder's parent all the same.
+std::string packOf(const std::string& path);
+struct LikeOptions {
+  bool anyType = false;   // off: sounds of the file's own type first (others after them)
+  bool samePack = false;  // only sounds from the file's pack
+  size_t limit = 50;
+};
+// Ranks the snapshot's sounds by likeness to `path` (sound::likeDistance on the vectors; a different
+// type, then a different one-shot / loop, counts against a sound). Returns indices into snap.files,
+// nearest first, never `path` itself; empty when `path` has no likeness vector. Lock-free on the
+// snapshot: the UI thread may call it.
+std::vector<size_t> similar(const Index::LibrarySnapshot& snap, const std::string& path, const LikeOptions& opt = {});
+// K-478 L3: what "Fits this song" reads from an entry (core/LibraryFit.h): its pitch classes (K-478's,
+// else a pitched one-shot's root, else K-218's key as a scale; none for drums), loop and tempo, and
+// whether its key and tempo were only heard in the audio.
+fit::Sound fitSound(const FileMeta& m);
 
 }  // namespace gl::browse

@@ -27,6 +27,7 @@
 #include "../../engine/TimeStretch.h"
 #include "../../engine/pitch/Kernel.h"
 #include "sfx_common.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx::detail {
 
@@ -623,7 +624,7 @@ inline void eqCurve(IrBuf& ir, const std::vector<EnvPoint>& eq, double mix, doub
   std::vector<double> Gs(G.size());
   for (int i = 0; i <= N; ++i) {
     double acc = 0;
-    for (int j = -R; j <= R; ++j) acc += sk[static_cast<size_t>(j + R)] * G[static_cast<size_t>(std::clamp(i - j, 0, N))];
+    for (int j = -R; j <= R; ++j) acc += sk[static_cast<size_t>(j + R)] * G[static_cast<size_t>(gl::clampSafe(i - j, 0, N))];
     Gs[static_cast<size_t>(i)] = acc;
   }
   const std::vector<float> h = firFromCurve(Gs);
@@ -927,7 +928,7 @@ inline void buildKernel(const IrBuf& ir, ConvKernel& k) {
   auto h = [&](int p, long i) { return i < k.len ? ir.p[p][static_cast<size_t>(i)] : 0.f; };
   k.partsA = std::clamp((k.len - kHeadLen + kBA - 1) / kBA, 0, kPartsA);
   k.partsB = std::clamp((k.len - kBB * kStartB + kBB - 1) / kBB, 0, kMaxPartsB);
-  k.partsC = std::clamp((k.len - kBC * kStartC + kBC - 1) / kBC, 0, capC);
+  k.partsC = gl::clampSafe((k.len - kBC * kStartC + kBC - 1) / kBC, 0, capC);
   Fft fa, fb, fc;
   fa.init(2 * kBA);
   fb.init(2 * kBB);
@@ -983,6 +984,8 @@ inline std::string irKey(const PluginState& s) {
   if (pi(s, CvSource, SrcHall) != SrcFile) {  // generated spaces ignore the path line
     size_t nl = d.find('\n');
     d = nl == std::string::npos ? std::string() : d.substr(nl);
+  } else {
+    d += sampleCache().foldKey();
   }
   return std::string(buf) + ext + "|" + d;
 }
@@ -1278,6 +1281,19 @@ class ConvolverFx final : public Effect {
     capC_.store(kDefPartsC);
     pre_[0].init(static_cast<size_t>(0.5 * kMaxRate) + 8);
     pre_[1].init(static_cast<size_t>(0.5 * kMaxRate) + 8);
+    lat_[0].init(kMaxLatency);
+    lat_[1].init(kMaxLatency);
+  }
+  // K-535 (triage item 4): Reported latency goes to the engine for delay compensation, and the dry path is
+  // delayed by it here, so after compensation the dry sound stays in time and the wet sound comes that many
+  // samples earlier (it trims a response's leading silence). 0 (the default) changes nothing.
+  static int latencyOf(const PluginState& s) {
+    const double v = s.params.size() > static_cast<size_t>(CvLatency) ? s.params[CvLatency] : 0.0;
+    return static_cast<int>(std::clamp(std::nearbyint(v), 0.0, static_cast<double>(kMaxLatency)));
+  }
+  int latencyFor(const PluginState& s, double sampleRate) const override {
+    (void)sampleRate;
+    return latencyOf(s);
   }
   ~ConvolverFx() override {
     delete c_;
@@ -1351,8 +1367,13 @@ class ConvolverFx final : public Effect {
     const bool sync = computeGains(s, ctx, k);
     ConvStage& c = *c_;
     const float* gC = sync ? c.gains.data() : nullptr;
+    const size_t latN = static_cast<size_t>(latencyOf(s));
     for (int i = 0; i < n; ++i) {
       float xl = L[i], xr = R[i];
+      float dxl = xl, dxr = xr;  // the dry term: delayed by the reported latency
+      if (latN > 0) dxl = lat_[0].at(latN), dxr = lat_[1].at(latN);
+      lat_[0].push(xl);
+      lat_[1].push(xr);
       float m = 0.5f * (xl + xr), sd = 0.5f * (xl - xr) * inW;
       float il = mono ? m : m + sd, ir = mono ? m : m - sd;
       if (flMatch && !mono) {
@@ -1396,12 +1417,12 @@ class ConvolverFx final : public Effect {
       c.feedSpread(il, ir, k ? k->specC : nullptr, k ? k->paths : 2, k ? k->partsC : 0, gC);
       if (flMatch) {
         const float a1 = outAS_.at(i), b1 = outBS_.at(i), d1 = dryS_.at(i);
-        L[i] = flush(xl * d1 + yl * a1 + yr * b1);
-        R[i] = flush(xr * d1 + yl * b1 + yr * a1);
+        L[i] = flush(dxl * d1 + yl * a1 + yr * b1);
+        R[i] = flush(dxr * d1 + yl * b1 + yr * a1);
       } else {
         float wm = 0.5f * (yl + yr), ws = 0.5f * (yl - yr) * outW;
-        L[i] = flush(xl * dry + (wm + ws) * wetT);
-        R[i] = flush(xr * dry + (wm - ws) * wetT);
+        L[i] = flush(dxl * dry + (wm + ws) * wetT);
+        R[i] = flush(dxr * dry + (wm - ws) * wetT);
       }
     }
     if (flMatch) dryS_.end(), inAS_.end(), inBS_.end(), outAS_.end(), outBS_.end();
@@ -1412,6 +1433,8 @@ class ConvolverFx final : public Effect {
     c_->clear();
     pre_[0].clear();
     pre_[1].clear();
+    lat_[0].clear();
+    lat_[1].clear();
     std::memset(hist_, 0, sizeof hist_);
     hp_ = 0;
   }
@@ -1458,6 +1481,8 @@ class ConvolverFx final : public Effect {
   std::atomic<ConvStage*> pending_{nullptr}, retired_{nullptr};
   std::atomic<int> capC_{0};
   Ring pre_[2];
+  Ring lat_[2];  // dry delay for Reported latency (K-535)
+  static constexpr size_t kMaxLatency = 65536;
   float hist_[2][2 * kHeadLen] = {};
   int hp_ = 0;
   float gainsA_[kPartsA] = {};

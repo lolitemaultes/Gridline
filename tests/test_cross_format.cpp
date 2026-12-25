@@ -423,6 +423,42 @@ void standIns() {
   standin::setHiddenPlugins({});
 }
 
+// What a missing plugin is called: never by its track.
+void storedNames() {
+  const auto called = [](const char* type) {
+    PluginState st;
+    st.type = type;
+    return xformat::storedName(st);
+  };
+  expect(called("clap:com.example.tapeloop") == "tapeloop" && called("lv2:http://example.org/plugins/warmer") == "warmer", "a readable id gives its last part");
+  expect(called("vst3:0123456789ABCDEF0123456789ABCDEF").empty() && called("vst2:1178686283").empty() && called("au:aufx/ABCD/Exam").empty() &&
+             called("clap:com.example.12").empty(),
+         "a number or code is no name");
+  const char* kType = "vst3:0123456789ABCDEF0123456789ABCDEF";
+  const auto record = [&](const char* name, const char* vendor) {  // an effect on the track "Drums", opened
+    Json project, id;
+    jsonParse(R"({"mixer":[{"id":7,"name":"Drums","slots":[{"plugin":{"params":[]}}]}]})", project);
+    Json& plug = project.object["mixer"].array[0].object["slots"].array[0].object["plugin"];
+    plug.object["type"] = Json::makeString(kType);
+    if (name) {
+      id = Json::makeObject();
+      id.object["type"] = Json::makeString(kType), id.object["name"] = Json::makeString(name);
+      if (*vendor) id.object["vendor"] = Json::makeString(vendor);
+      plug.object["ident"] = id;
+    }
+    xformat::resolveProjectJson(project);
+    return project.object["mixer"].array[0].object["slots"].array[0].object["plugin"].object["ident"];
+  };
+  expect(record(nullptr, "").text("name").empty(), "opening writes no track's name into a plugin's record");
+  xformat::LoadNote note;
+  note.via = "missing", note.from = kType;
+  expect(xformat::describe(note).rfind(std::string("Unknown plugin (") + kType + ") ", 0) == 0, "the load report: Unknown plugin and the id");
+  note.from = "clap:com.example.tapeloop";
+  expect(xformat::describe(note).rfind("tapeloop (CLAP) ", 0) == 0, "the load report: the readable end of the id");
+  expect(record("Drums", "").text("name").empty(), "a track's name an earlier version wrote there goes");
+  expect(record("Drums", "Example Audio").text("name") == "Drums" && record("Echo Room", "").text("name") == "Echo Room", "a plugin's own name stays");
+}
+
 }  // namespace
 
 int main() {
@@ -434,5 +470,6 @@ int main() {
   project();
   flImport();
   standIns();
+  storedNames();
   return finish();
 }

@@ -49,6 +49,17 @@ struct SessionBlock {
   std::atomic<uint32_t> handled;        // the user already dealt with this session's end
   std::atomic<uint32_t> unsaved;        // the project has unsaved work
   std::atomic<uint32_t> exitCode;       // Windows: filled in by the sentinel
+  // K-495: the long work under way (Stage), the file it is about and since when, and the memory
+  // the session had at most, the computer's and how much was still free at the last look.
+  std::atomic<uint32_t> stage;
+  std::atomic<uint32_t> stageSerial;    // odd while stageFile / stageAudioMs are written
+  std::atomic<int64_t> stageSince;      // unix time
+  std::atomic<uint64_t> stageAudioMs;
+  std::atomic<uint64_t> peakRssKb;
+  std::atomic<uint64_t> totalRamKb;
+  std::atomic<uint64_t> availableKb;    // + 1 (0: never looked)
+  std::atomic<int64_t> memorySeenUnix;  // when the watchdog last looked
+  char stageFile[96];
   char reportName[128];
   char sessionName[48];
   char version[32];
@@ -117,17 +128,26 @@ class Writer {
 };
 
 // ---- modules: two fixed tables, the crash path reads the finished one ----
-constexpr int kMaxModules = 640;
+constexpr int kMaxModules = 2048;  // K-473: a macOS app loads 600 or more system images before any plugin (they come last)
 struct Module {
   uintptr_t base;
   uintptr_t execStart, execEnd;
   char name[56];
   uint8_t idBytes[20];
   uint32_t idLen;
+  int16_t pluginRow;  // K-473: row of the plugin table (tagModule) this module belongs to, -1 none
+  uint8_t main;       // the program itself
 };
 const Module* findModule(uintptr_t pc) noexcept;
 Module* beginModules() noexcept;  // the table not in use; refreshing is one thread at a time
 void endModules(int count) noexcept;
+// K-473: called for each module while the table is being refreshed (normal code, not signal context):
+// marks the program itself and the modules of plugin bundles (notePluginBundle).
+void tagModule(Module& m, const char* fullPath, bool isMain);
+// The plugin types of a module's row ("" past the last). Signal context.
+const char* pluginRowType(int row, int k) noexcept;
+// "plugin: <type> (<name>) during <what>\n" for the thread with that key ("" when it calls no plugin).
+size_t formatPluginLine(uint64_t threadKey, char* out, size_t cap) noexcept;
 const char* baseName(const char* path) noexcept;
 void copyText(char* out, size_t cap, const char* in) noexcept;
 extern char gProgramName[56];  // the main program's module name
@@ -147,6 +167,9 @@ struct ReportInfo {
   const char* message = nullptr;   // scrubbed
   const char* note = nullptr;
   const char* inside = nullptr;    // freeze: what the UI thread is inside (InsideScope), lines
+  const char* plugin = nullptr;    // K-473: the "plugin:" line of the thread (formatPluginLine)
+  const char* ui = nullptr;        // #37: the "ui …:" lines (formatUi), the interface element in play
+  const char* kernel = nullptr;    // K-495: "ended": what the kernel log says (plat::kernelLogAbout)
   uintptr_t pcs[kMaxFrames] = {};
   bool scanned[kMaxFrames] = {};   // found by scanning the stack, not by the frame chain
   int frames = 0;
@@ -161,6 +184,8 @@ const char* userC() noexcept;
 const char* terminateText() noexcept;
 void setTerminateText(const char* text) noexcept;
 void writeReport(const ReportInfo& info, Writer& w) noexcept;
+// #37: the "ui …:" lines of the paths the UI thread recorded (crash::setUiPath); signal-safe. Returns the length.
+size_t formatUi(char* out, size_t cap) noexcept;
 // <kind>-YYYYMMDD-HHMMSS-<pid>.txt
 void reportFileName(const char* kind, int64_t unixTime, int64_t pid, char* name, size_t cap) noexcept;
 void joinPath(char* out, size_t cap, const char* dir, const char* name) noexcept;
@@ -180,6 +205,8 @@ void sampleUiStack(ReportInfo& out);
 void currentStack(ReportInfo& out);
 void currentThreadName(char* out, size_t cap);
 const char* threadRole() noexcept;
+// K-473: the calling thread's identity, never 0 (signal context).
+uint64_t threadKey() noexcept;
 void noteAudioThread() noexcept;
 void ignoreStackLookForTest();
 void* mapFile(const std::string& path, size_t size, bool create);
@@ -205,6 +232,10 @@ int64_t currentPid() noexcept;
 void rescueNow();
 void forceCrash(const std::string& kind);
 void sleepMs(int ms);
+// K-495: what the kernel log says about process `pid`, read only where that needs no privileges
+// (Linux /dev/kmsg, or `path` when given): "out of memory" (the system ended it for want of memory),
+// "nothing", "not readable"; "" where the system has no such log to read. Normal code.
+std::string kernelLogAbout(int64_t pid, const std::string& path);
 }  // namespace plat
 
 }  // namespace gl::crash::detail

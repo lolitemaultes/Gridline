@@ -7,13 +7,15 @@
 //   v4  MIDI controller links                                       (Gridline 0.4)
 //   v5  internal controller links, channel note processors, sidechain sends (Gridline 0.5)
 #pragma once
+#include <functional>
+#include <cstdint>
 #include <string>
 #include "Json.h"
 #include "Song.h"
 
 namespace gl {
 
-inline constexpr int kProjectSchemaVersion = 10;  // v10 (grid2-1118): one clip a grid slot, clip / scene launch settings  // v9 (K-224): Stage rooms (only projects with 2+ rooms); v7 (J-98): gl.bitcrush Bits law; v8 (J-104): Downsample -> Rate (Hz)
+inline constexpr int kProjectSchemaVersion = 11;  // v11 (0.8.0): what 0.7.9 would drop without a word (core/ProjectNeeds.h; only songs that use it)  // v10 (grid2-1118): one clip a grid slot, clip / scene launch settings  // v9 (K-224): Stage rooms (only projects with 2+ rooms); v7 (J-98): gl.bitcrush Bits law; v8 (J-104): Downsample -> Rate (Hz)
 inline constexpr const char* kProjectFormatTag = "gridline-project";
 
 bool loadProject(const std::string& path, Song& out, std::string* err = nullptr);
@@ -25,6 +27,10 @@ bool saveProject(const std::string& path, const Song& song, std::string* err = n
 std::string projectToText(const Song& song);
 // withFlOrigin = false leaves out Song::flOrigin (J-111: collaboration syncs it separately).
 Json songToJson(const Song& song, bool withFlOrigin = true);
+// K-471 P2 (tests): songToJson calls made on the thread that called markInterfaceThread() (the app's
+// interface thread), which background duties (recovery copy, versions, autosave) must never make.
+void markInterfaceThread();
+uint64_t interfaceThreadSerializations();
 // Accepts any known schema version (migrating it) and validates references.
 bool songFromJson(const Json& j, Song& out, std::string* err = nullptr);
 // While one lives (this thread), songFromJson builds the rack's automation lanes only from what the
@@ -69,6 +75,8 @@ void automationClipFromJson(const Json& ja, AutomationClip& a);
 void noteExtrasToJson(const Note& n, Json& jn);
 void noteExtrasFromJson(const Json& jn, Note& n);
 
+// The format version songToJson writes for `s` (8 to kProjectSchemaVersion: the oldest that holds it).
+int projectSchemaFor(const Song& s);
 // One plugin state as the project document stores it ("plugin" objects).
 Json pluginStateToJson(const PluginState& p);
 PluginState pluginStateFromJson(const Json& j);
@@ -85,6 +93,18 @@ bool writeFileAtomic(const std::string& path, const std::string& text, std::stri
 // folder after it (projects, backups, the recovery copy): after a power cut the file is either the
 // old one or the new one, never empty or cut short. A failed write leaves the old file untouched.
 bool writeFileSynced(const std::string& path, const std::string& text, std::string* err = nullptr);
+// K-472 V1: writeFileSynced that hands the synced temp file to `check` before the rename; when it
+// returns false the temp is removed, the old file stays and the call fails (errno EIO). Versions and
+// the live copy read their bytes back here, so a damaged write never replaces a good one.
+bool writeFileSyncedChecked(const std::string& path, const std::string& text, const std::function<bool(const std::string& tmp)>& check,
+                            std::string* err = nullptr);
+// K-472 V1 (tests; GRIDLINE_DEV_WRITE_FAIL=enospc@<n>[x<count>] in the app): `count` synced writes,
+// starting with the `nth` from now on, fail part way with `errnum` (ENOSPC, EIO, EACCES). errnum 0
+// turns it off.
+void setWriteFaultForTests(int errnum, int nth = 1, int count = 1);
+// K-472 V7: a synced write done elsewhere (the recording spill's appends) takes its turn of the fault switch above:
+// the errno this write must fail with, else 0.
+int takeSyncedWriteFault();
 // J-78: why writing `path` failed (errno), in words the user can act on:
 // "cannot write Song.flp: no permission to write in /x (read-only folder or
 // disk). Choose another folder."

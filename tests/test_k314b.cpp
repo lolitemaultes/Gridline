@@ -241,7 +241,7 @@ void testEqualityCoversFields() {
   // Fields an operator== leaves out on purpose (each one's reason in its declaration's comment).
   const std::map<std::string, std::set<std::string>> allowed = {
       // view and session state: no undo step, never "modified"
-      {"Song", {"pluginWindows", "workspaceCopy", "collabChat", "portLinks", "idSlot", "idStride", "newTrackRoom"}},
+      {"Song", {"pluginWindows", "workspaceCopy", "collabChat", "portLinks", "videoRow", "idSlot", "idStride", "newTrackRoom", "idIndex_"}},
       {"LiveSettings", {"view"}},  // read once from 0.7.7 development saves, never written
       {"SmoothView", {"library"}},
       {"EffectSlot", {"uid"}},  // the running instance's identity (Document::tagSlots), never saved
@@ -286,9 +286,12 @@ void testRestCoversSong() {
       {"collabChat", "synced via meta/chat:* (no undo step)"},
       {"pluginWindows", "this computer's open windows"},
       {"portLinks", "this computer's JACK / PipeWire port connections"},
+      {"recordSetups", "this computer's record setups (K-358 R3: its arms and inputs; collab/LocalState masks them)"},
+      {"videoRow", "whether this person's Playlist shows the video's row (K-94; collab/LocalState masks it)"},
       {"idSlot", "session state"},
       {"idStride", "session state"},
       {"newTrackRoom", "session state"},
+      {"idIndex_", "K-471 P4: the interface thread's look-up cache (never copied)"},
   };
   expect(fields.size() > 30, "rest: reads Song's fields");
   for (const std::string& f : fields) {
@@ -619,8 +622,28 @@ void testSlideVelocityTravels() {
   expect(got && (!got->notes.count(ch) || got->notes.at(ch).empty()) && p.same(), "slide velocity: the collaborator's undo removes them on both peers");
 }
 
+// K-603: a note's word travels, as a field of its own: one person moves the note while another types its word, and both stay.
+void testNoteWordTravels() {
+  Pair p(16, "k603_words", baseSong());
+  const ObjectId pat = p.a.doc.song().patterns[0].id, ch = p.a.doc.song().channels.back().id;
+  p.a.doc.setNotes(pat, ch, {Note(0, 96, 60, 100), Note(96, 96, 62, 100)}, "notes");
+  p.settle();
+  const auto note = [&](const Peer& x, size_t i) { return x.doc.song().pattern(pat)->notes.at(ch).at(i); };
+  p.b.doc.editSong("word", [&](Song& x) { x.pattern(pat)->notes.at(ch)[0].word = {"ri", "R IH1", true}; });
+  p.settle();
+  expect(note(p.a, 0).word == NoteWord{"ri", "R IH1", true} && p.same(), "note word: it reaches the other person with its sounds");
+  p.a.doc.editSong("move", [&](Song& x) { x.pattern(pat)->notes.at(ch)[1].pitch = 67; });
+  p.b.doc.editSong("word", [&](Song& x) { x.pattern(pat)->notes.at(ch)[1].word.text = "ver"; });
+  p.settle();
+  expect(note(p.a, 1).pitch == 67 && note(p.a, 1).word.text == "ver" && p.same(), "note word: one moves the note, the other types its word: both stay");
+  p.b.doc.undo();
+  p.settle();
+  expect(note(p.a, 1).word.empty() && note(p.a, 0).word.text == "ri" && p.same(), "note word: the undo of a word reaches the other person");
+}
+
 int main() {
   testEqualityCoversFields();
+  testNoteWordTravels();
   testRestCoversSong();
   testEveryRestFieldTravels();
   testLegacyProjectKeepsValues();

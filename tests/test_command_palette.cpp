@@ -172,7 +172,7 @@ int main() {
     const keys::Chord ctrlK = keys::parse("Ctrl+K"), ctrlShiftP = keys::parse("Ctrl+Shift+P");
     const keys::Command* pc = keys::findCommand("view.commandPalette");
     expect(pc != nullptr && pc->context == keys::Context::Global, "the palette is a global command");
-    for (keys::Profile p : {keys::Profile::Studio, keys::Profile::Live, keys::Profile::Logic})
+    for (keys::Profile p : {keys::Profile::Studio})  // K-534: the Clips and Smooth sets went
       for (bool sep : {false, true}) {
         keys::Keymap km;
         km.setProfile(p, sep);
@@ -192,18 +192,6 @@ int main() {
     for (const keys::Command* c : studio.shadows("view.commandPalette", ctrlK)) shadowOnlyRack &= std::string(c->id) == "rack.graphEditor" || std::string(c->id) == "notes.link";  // c080: the Notes page's link key (only while it has the keyboard)
     expect(shadowOnlyRack, "studio: only the channel rack's own Ctrl+K takes the key from the palette");
     expect(studio.shadows("view.commandPalette", ctrlShiftP).empty(), "Ctrl+Shift+P opens the palette in every window");
-    keys::Keymap live;
-    live.setProfile(keys::Profile::Live, false);
-    expect(!live.bindings("view.commandPalette").empty() && live.bindings("view.commandPalette")[0] == ctrlK, "live: Ctrl+K");
-    keys::Keymap logic;
-    logic.setProfile(keys::Profile::Logic, false);
-    expect(keys::format(logic.bindings("options.typingKeyboard").front()) == "Ctrl+K", "logic: Ctrl+K stays the typing keyboard (that set's own key)");
-    expect(logic.bindings("view.commandPalette").size() == 1 && logic.bindings("view.commandPalette")[0] == ctrlShiftP, "logic: the palette keeps Ctrl+Shift+P");
-    keys::Keymap logicMac;
-    logicMac.setProfile(keys::Profile::Logic, true);
-    expect(keys::format(logicMac.bindings("options.typingKeyboard").front()) == "Cmd+K", "logic on macOS: Cmd+K stays the typing keyboard");
-    expect(logicMac.bindings("view.commandPalette").size() == 1 && keys::format(logicMac.bindings("view.commandPalette")[0]) == "Cmd+Shift+P",
-           "logic on macOS: the palette is Cmd+Shift+P");
     // A user binding Ctrl+K to something else through the shortcut editor takes it from the palette.
     keys::Keymap user;
     const auto lost = user.assign("pattern.new", ctrlK, false);
@@ -236,6 +224,32 @@ int main() {
     expect(first("tape del") == "Tape Delay", "plugin search: every word must match");
     expect(first("compresor") == "Compressor", "plugin search: one letter missing still finds it");
     expect(cmdpal::rank(plugs, "zzzz", {}).empty(), "plugin search: no match lists nothing");
+  }
+
+  // K-563: help topics of one name and place.
+  {
+    using H = cmdpal::HelpTopic;
+    expect(cmdpal::sentences("One. Two!\nThree 1.5 dB. ") == std::vector<std::string>{"One.", "Two!", "Three 1.5 dB."}, "help rows: sentences");
+    expect(cmdpal::sentences("\xE4\xB8\x80\xE3\x80\x82\xE4\xBA\x8C\xE3\x80\x82").size() == 2, "help rows: sentences ending in the CJK full stop");
+    auto r = cmdpal::tellApart({H{"Swirl", "Swirl", "How much.", "Louder. Only the Legacy engine uses it."},
+                                H{"Swirl", "Swirl", "How much.", "Louder. Changing it clicks. Only the Reference engine uses it."}});
+    expect(r[0].keep && r[1].keep && r[0].sentence == 1 && r[1].sentence == 2, "help rows: the sentence naming the engine");
+    r = cmdpal::tellApart({H{"A", "A", "x", "y."}, H{"A", "A", "x", "y."}, H{"A", "A", "x", "z."}});
+    expect(r[0].keep && !r[1].keep && r[2].keep && r[0].sentence == 0 && r[2].sentence == 0, "help rows: the same text folds to the first topic");
+    r = cmdpal::tellApart({H{"Mixer", "Mixer > Sends", "x", "a."}, H{"Mixer", "Mixer > Strips", "x", "b."}});
+    expect(r[0].useLong && r[1].useLong && r[0].sentence < 0, "help rows: longer places first");
+    r = cmdpal::tellApart({H{"A", "A", "x", std::string(80, 'a') + "."}, H{"A", "A", "x", ""}});
+    expect(r[0].keep && r[1].keep && r[0].sentence < 0 && !r[0].useLong, "help rows: no short sentence leaves the group as it is");
+  }
+
+  // K-563: what a row lights and how its place gets shorter.
+  {
+    using V = std::vector<int>;
+    expect(cmdpal::shownHits("Show hints for the control", {0, 3, 7, 13, 17}) == V{0}, "lit letters: single ones inside words stay plain");
+    expect(cmdpal::shownHits("Swing roll notes", {0, 1, 2, 6}) == V{0, 1, 2, 6}, "lit letters: runs and beginnings of words");
+    expect(cmdpal::shownHits("Color", {2}).empty(), "lit letters: nothing left leaves the name plain");
+    expect(cmdpal::shownHits("\xC3\x9C" "ber", {0, 1}) == V{0, 1} && cmdpal::shownHits("a\xC3\xBC", {1, 2}).empty(), "lit letters: a UTF-8 letter counts once");
+    expect(cmdpal::shorterPlace("A > B > C") == "B > C" && cmdpal::shorterPlace("B > C") == "C" && cmdpal::shorterPlace("C").empty(), "a place loses its first step");
   }
 
   return finish();

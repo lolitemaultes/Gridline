@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <set>
 #include "BrowserIndex.h"
 #include "ChordRead.h"
@@ -20,9 +22,13 @@
 #include "McpInternal.h"
 #include "NoteText.h"
 #include "NoteTools.h"
+#include "ProjectInterop.h"
+#include "SongTools.h"
 #include "StageRoomOps.h"
 #include "TrackModes.h"
+#include "../host/PluginReport.h"
 #include "../packs/utility/utility.h"
+#include "ClampSafe.h"
 
 namespace gl::mcp::detail {
 
@@ -81,27 +87,44 @@ void keyAtOr(const Song& s, Tick t, int& root, int& scale) {
 }
 
 // ========================================================== chord lane ====
+// One chord of the lane as the tool lists it (number, id, symbol, start, length, numeral in the key there).
+Json chordJ(const Song& s, size_t i) {
+  const HarmonyChord& c = s.harmony.chords[i];
+  Json j = jobj({{"chord", jnum(static_cast<double>(i + 1))},
+                 {"id", jnum(c.id)},
+                 {"symbol", jstr(c.symbol())},
+                 {"start", songBeatsJ(s, c.start)},
+                 {"length", beatsJ(s, c.length)}});
+  if (const HarmonyKey* k = harmony::keyAt(s.harmony, c.start))
+    j.object["numeral"] = jstr(chord::romanName(harmony::chordOf(c.spell), k->root, k->scale));
+  return j;
+}
+
 Json chordLaneJson(const Song& s) {
   Json keys = Json::makeArray(), chords = Json::makeArray();
   for (size_t i = 0; i < s.harmony.keys.size(); ++i) {
     const HarmonyKey& k = s.harmony.keys[i];
     keys.array.push_back(jobj({{"key", jnum(static_cast<double>(i + 1))},
                                {"id", jnum(k.id)},
-                               {"position", beatsJ(s, k.pos)},
+                               {"position", songBeatsJ(s, k.pos)},
                                {"name", jstr(harmony::keyName(k, harmony::keyUsesFlats(k.root, k.scale)))}}));
   }
-  for (size_t i = 0; i < s.harmony.chords.size(); ++i) {
-    const HarmonyChord& c = s.harmony.chords[i];
-    Json j = jobj({{"chord", jnum(static_cast<double>(i + 1))},
-                   {"id", jnum(c.id)},
-                   {"symbol", jstr(c.symbol())},
-                   {"start", beatsJ(s, c.start)},
-                   {"length", beatsJ(s, c.length)}});
-    if (const HarmonyKey* k = harmony::keyAt(s.harmony, c.start))
-      j.object["numeral"] = jstr(chord::romanName(harmony::chordOf(c.spell), k->root, k->scale));
-    chords.array.push_back(std::move(j));
-  }
+  for (size_t i = 0; i < s.harmony.chords.size(); ++i) chords.array.push_back(chordJ(s, i));
   return jobj({{"keys", keys}, {"chords", chords}, {"shown", jbool(s.harmony.showsLane())}});
+}
+
+// K-477 H7: where next / context read: a song beat (position), or a pattern's placement (the one under `at`,
+// else its first) plus `offset` beats into it.
+bool lanePosition(const Song& s, const Json& a, Tick& t, std::string& err) {
+  if (!has(a, "pattern")) {
+    t = songTicks(s, argNum(a, "position", 0));
+    return true;
+  }
+  const Pattern* p = patternAt(s, argInt(a, "pattern"), err);
+  if (!p) return false;
+  const Tick under = has(a, "at") ? songTicks(s, argNum(a, "at")) : Tick(-1);
+  t = ops::patternSongPosition(s, p->id, kNoId, under) + toTicks(s, argNum(a, "offset", 0));
+  return true;
 }
 
 // A chord by its number in the list (1 = first) or its id.
@@ -134,11 +157,42 @@ ToolResult tChordLane(Environment& env, const Json& a) {
   std::string what;
   if (action == "list") {
     return ok(chordLaneJson(s), std::to_string(s.harmony.chords.size()) + " chords, " + std::to_string(s.harmony.keys.size()) + " keys");
+  } else if (action == "next") {  // K-477 H7: the chord that starts next after a position (read only)
+    Tick t = 0;
+    if (!lanePosition(s, a, t, err)) return fail(err);
+    size_t best = s.harmony.chords.size();
+    for (size_t i = 0; i < s.harmony.chords.size(); ++i)
+      if (s.harmony.chords[i].start > t && (best == s.harmony.chords.size() || s.harmony.chords[i].start < s.harmony.chords[best].start)) best = i;
+    if (best == s.harmony.chords.size()) return ok(jobj({{"position", songBeatsJ(s, t)}, {"chord", Json()}}), "no chord after this");
+    return ok(jobj({{"position", songBeatsJ(s, t)}, {"chord", chordJ(s, best)}, {"in", beatsJ(s, s.harmony.chords[best].start - t)}}),
+              "next: " + s.harmony.chords[best].symbol());
+  } else if (action == "context") {  // K-477 H7: the chord, its tones and the key at a position (read only)
+    Tick t = 0;
+    if (!lanePosition(s, a, t, err)) return fail(err);
+    Json out = jobj({{"position", songBeatsJ(s, t)}, {"chord", Json()}, {"tones", Json::makeArray()}, {"key", Json()}});
+    const ops::KeyAt k = ops::keyAt(s, t);
+    HarmonyKey hk;
+    hk.root = k.root, hk.scale = k.scale;
+    const bool flats = k.found() ? harmony::keyUsesFlats(k.root, k.scale) : false;
+    if (k.found()) out.object["key"] = jstr(harmony::keyName(hk, flats));
+    std::string summary = "no chord";
+    if (const HarmonyChord* c = harmony::chordAt(s.harmony, t)) {
+      for (size_t i = 0; i < s.harmony.chords.size(); ++i)
+        if (&s.harmony.chords[i] == c) out.object["chord"] = chordJ(s, i);
+      const auto pcs = harmony::pitchClasses(c->spell);
+      const int root = ((c->spell.root % 12) + 12) % 12;
+      const bool flat = k.found() ? flats : c->symbol().size() > 1 && c->symbol()[1] == 'b';
+      for (int d = 0; d < 12; ++d)
+        if (pcs[static_cast<size_t>((root + d) % 12)]) out.object["tones"].array.push_back(jstr(harmony::noteName((root + d) % 12, flat)));
+      summary = c->symbol();
+    }
+    if (k.found()) summary += " in " + out.object["key"].str;
+    return ok(std::move(out), summary);
   } else if (action == "set_key") {
     int root = 0, scale = 1;
     if (!parseKeyText(argStr(a, "key"), root, scale))
       return fail("give the key as a note and a scale: \"A minor\", \"C major\", \"F# dorian\" (scales: " + scaleNames() + ")");
-    const Tick pos = toTicks(s, argNum(a, "position", 0));
+    const Tick pos = songTicks(s, argNum(a, "position", 0));
     changed = d.editHarmony("set song key", [&](Harmony& h, Song& ids) { harmony::setKey(h, ids, pos, root, scale); });
     what = "set the key";
   } else if (action == "remove_key") {
@@ -151,13 +205,13 @@ ToolResult tChordLane(Environment& env, const Json& a) {
   } else if (action == "add") {
     harmony::ChordSpell sp;
     if (!spellOf(argStr(a, "symbol"), sp, err)) return fail(err);
-    const Tick start = toTicks(s, argNum(a, "start", 0));
+    const Tick start = songTicks(s, argNum(a, "start", 0));
     const Tick len = has(a, "length") ? toTicks(s, argNum(a, "length")) : bar;
     if (len <= 0) return fail("length must be more than 0 beats");
     changed = d.editHarmony("add chord", [&](Harmony& h, Song& ids) { harmony::placeChord(h, ids, start, len, sp); });
     what = "added " + harmony::format(sp);
   } else if (action == "type") {
-    const Tick start = toTicks(s, argNum(a, "start", 0));
+    const Tick start = songTicks(s, argNum(a, "start", 0));
     const Tick each = has(a, "each") ? toTicks(s, argNum(a, "each")) : bar;
     if (each <= 0) return fail("each must be more than 0 beats");
     std::string bad;
@@ -178,7 +232,7 @@ ToolResult tChordLane(Environment& env, const Json& a) {
       sp.root = ((sp.root + t) % 12 + 12) % 12;
       if (sp.bass >= 0) sp.bass = ((sp.bass + t) % 12 + 12) % 12;
     }
-    const Tick start = has(a, "start") ? toTicks(s, argNum(a, "start")) : c->start;
+    const Tick start = has(a, "start") ? songTicks(s, argNum(a, "start")) : c->start;
     const Tick len = has(a, "length") ? toTicks(s, argNum(a, "length")) : c->length;
     if (len <= 0) return fail("length must be more than 0 beats");
     changed = d.editHarmony("edit chord", [&](Harmony& h, Song&) {
@@ -208,7 +262,7 @@ ToolResult tChordLane(Environment& env, const Json& a) {
     what = "cleared the lane";
   } else if (action == "generate") {
     int root = 0, scale = 1;
-    const Tick start = toTicks(s, argNum(a, "start", 0));
+    const Tick start = songTicks(s, argNum(a, "start", 0));
     if (has(a, "key")) {
       if (!parseKeyText(argStr(a, "key"), root, scale)) return fail("give the key as a note and a scale: \"A minor\", \"C major\"");
     } else {
@@ -237,7 +291,7 @@ ToolResult tChordLane(Environment& env, const Json& a) {
     if (notes.empty()) return fail("the pattern has no notes" + std::string(only ? " on that channel" : ""));
     harmony::ReadOptions o;
     o.ppq = s.ppq;
-    const Tick at = toTicks(s, argNum(a, "start", 0));
+    const Tick at = songTicks(s, argNum(a, "start", 0));
     int root = -1, scale = 1;
     if (const HarmonyKey* k = harmony::keyAt(s.harmony, at)) root = k->root, scale = k->scale;
     o.keyRoot = root, o.keyScale = scale;
@@ -254,8 +308,8 @@ ToolResult tChordLane(Environment& env, const Json& a) {
     const Channel* c = channelAt(s, argInt(a, "channel"), err);
     if (!c) return fail(err);
     if (s.harmony.chords.empty()) return fail("the chord lane is empty: add chords first (action add, type or generate)");
-    const Tick from = toTicks(s, argNum(a, "from", 0));
-    const Tick to = has(a, "to") ? toTicks(s, argNum(a, "to")) : from + s.patternLength(*p);
+    const Tick from = songTicks(s, argNum(a, "from", 0));
+    const Tick to = has(a, "to") ? songTicks(s, argNum(a, "to")) : from + s.patternLength(*p);
     if (to <= from) return fail("to must be after from");
     int root = 0, scale = 1;
     keyAtOr(s, from, root, scale);
@@ -386,8 +440,8 @@ bool referenceOf(Environment& env, const std::string& path, std::string& target,
     return true;
   }
   if (starts("time/")) {
-    const Tick t = toTicks(s, std::atof(path.c_str() + 5));
-    target = "gl:t/" + std::to_string(t), label = "Bar " + std::to_string(t / std::max<Tick>(1, s.barTicks()) + 1);
+    const Tick t = songTicks(s, std::atof(path.c_str() + 5));
+    target = "gl:t/" + std::to_string(t), label = "Bar " + std::to_string((t - songOrigin(s)) / std::max<Tick>(1, s.barTicks()) + 1);
     return true;
   }
   if (starts("chord/")) {
@@ -574,12 +628,16 @@ ToolResult tLayout(Environment& env, const Json& a) {
     if (!env.allowEdits || env.propose) return fail(env.allowEdits ? "switching the layout is not a proposal: ask the user, or switch to Allow changes" : env.editsOffMessage);
     if (!env.app.setLayout) return fail("switching the layout needs the Gridline app (the headless server has no window)");
     const std::string want = lowerStr(argStr(a, "switch"));
+    // K-534: Clips and Smooth are not in 0.8.0; say so plainly rather than switch to something else.
+    if (layout::retiredId(want))
+      return fail("Clips and Smooth are not in this version of Gridline (they are being rebuilt). The project's clips and track data are "
+                  "kept. Available layouts: Studio, Tracker");
     std::string id;
     for (int i = 0; i < layout::kPresetCount; ++i) {
       const auto p = static_cast<layout::Preset>(i);
       if (want == layout::id(p) || want == lowerStr(layout::displayName(p))) id = layout::id(p);
     }
-    if (id.empty()) return fail("no layout \"" + argStr(a, "switch") + "\": Studio, Clips, Smooth or Tracker");
+    if (id.empty()) return fail("no layout \"" + argStr(a, "switch") + "\": Studio or Tracker");
     std::string err;
     if (!env.app.setLayout(id, err)) return fail(err.empty() ? "could not switch the layout" : err);
     active = id;  // the window changes on the next frame
@@ -587,7 +645,7 @@ ToolResult tLayout(Environment& env, const Json& a) {
   Json list = Json::makeArray();
   for (int i = 0; i < layout::kPresetCount; ++i) {
     const auto p = static_cast<layout::Preset>(i);
-    Json j = jobj({{"id", jstr(layout::id(p))}, {"name", jstr(layout::displayName(p))}, {"beta", jbool(layout::isBeta(p))}, {"about", jstr(layout::blurb(p))}});
+    Json j = jobj({{"id", jstr(layout::id(p))}, {"name", jstr(layout::displayName(p))}, {"about", jstr(layout::blurb(p))}});
     if (!active.empty()) j.object["active"] = jbool(active == layout::id(p));
     list.array.push_back(std::move(j));
   }
@@ -601,24 +659,75 @@ ToolResult tLayout(Environment& env, const Json& a) {
 }
 
 // ============================================================== library ====
+// K-478 L5: a pitched one-shot's root as a note name (C4 = 60).
+std::string noteName(int midi) {
+  static const char* n[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+  return midi < 0 || midi > 127 ? std::string() : std::string(n[midi % 12]) + std::to_string(midi / 12 - 1);
+}
+
+Json libraryFileJ(const AppBridge::LibraryFile& f) {
+  Json j = jobj({{"path", jstr(f.path)}, {"kind", jstr(f.kind)}});
+  if (f.seconds > 0) j.object["seconds"] = jnum(round4(f.seconds));
+  if (f.bpm > 0) {
+    j.object["bpm"] = jnum(round4(f.bpm));
+    j.object["bpm_from"] = jstr(f.bpmHeard ? "audio" : "name");
+  }
+  if (f.key >= 0) {
+    j.object["key"] = jstr(browse::keyName(f.key, f.minor));
+    j.object["key_from"] = jstr(f.keyHeard ? "audio" : "name");
+  }
+  if (!f.tags.empty()) {
+    Json t = Json::makeArray();
+    for (const auto& x : f.tags) t.array.push_back(jstr(x));
+    j.object["tags"] = t;
+  }
+  // K-478 L5: the library's facts, when it has them.
+  if (!f.sound.empty()) {
+    j.object["sound"] = jstr(f.sound);
+    if (f.soundConf > 0) j.object["sound_conf"] = jnum(round4(f.soundConf));
+  }
+  if (!f.shot.empty()) j.object["shot"] = jstr(f.shot);
+  if (f.root >= 0) j.object["root"] = jstr(noteName(f.root));
+  if (f.tone >= 0) j.object["tone"] = jnum(round4(f.tone));
+  if (f.lufs > -143) j.object["lufs"] = jnum(std::round(f.lufs * 10.0f) / 10.0);
+  if (f.peak > -143) j.object["peak"] = jnum(std::round(f.peak * 10.0f) / 10.0);
+  if (f.hasFit) {
+    j.object["fit"] = jnum(round4(f.fit));
+    j.object["transpose"] = jnum(f.transpose);
+    j.object["why"] = jstr(f.why);
+  }
+  return j;
+}
+
 ToolResult tBrowse(Environment& env, const Json& a) {
   if (!env.app.browse) return fail("the browser's library needs the Gridline app (connect to the running app)");
   const size_t limit = static_cast<size_t>(argInt(a, "limit", 50));
-  const auto files = env.app.browse(argStr(a, "query"), limit + 1);
-  Json list = Json::makeArray();
-  for (size_t i = 0; i < files.size() && i < limit; ++i) {
-    const auto& f = files[i];
-    Json j = jobj({{"path", jstr(f.path)}, {"kind", jstr(f.kind)}});
-    if (f.seconds > 0) j.object["seconds"] = jnum(round4(f.seconds));
-    if (f.bpm > 0) j.object["bpm"] = jnum(round4(f.bpm));
-    if (f.key >= 0) j.object["key"] = jstr(browse::keyName(f.key, f.minor));
-    if (!f.tags.empty()) {
-      Json t = Json::makeArray();
-      for (const auto& x : f.tags) t.array.push_back(jstr(x));
-      j.object["tags"] = t;
-    }
-    list.array.push_back(std::move(j));
+  // K-478 L5: the filters as the search box's keys, after the query's own words.
+  std::string query = argStr(a, "query");
+  static const std::pair<const char*, const char*> keys[] = {{"type", "sound"}, {"shot", "shot"}, {"key", "key"},   {"bpm", "bpm"},
+                                                             {"length", "len"}, {"tone", "tone"}, {"loud", "loud"}, {"root", "root"}};
+  for (const auto& [arg, key] : keys) {
+    if (!has(a, arg)) continue;
+    const std::string v = argStr(a, arg);
+    if (v.empty() || v.find_first_of(" \t\r\n\"") != std::string::npos)
+      return fail(std::string(arg) + ": one value without spaces or quotes (e.g. " + (std::string(arg) == "bpm" ? "120-130" : "kick") + ")");
+    query += " " + std::string(key) + ":" + v;
   }
+  if (has(a, "like")) {
+    const std::string p = argStr(a, "like");
+    if (p.empty() || p.find('"') != std::string::npos) return fail("like: a library file's path (without quotes)");
+    query += " like:\"" + p + "\"";
+  }
+  if (has(a, "fits_min")) {
+    char b[32];
+    std::snprintf(b, sizeof b, " fits:%.4f", argNum(a, "fits_min"));
+    query += b;
+  } else if (argBool(a, "fits_song")) {
+    query += " fits:song";
+  }
+  const auto files = env.app.browse(query, limit + 1);
+  Json list = Json::makeArray();
+  for (size_t i = 0; i < files.size() && i < limit; ++i) list.array.push_back(libraryFileJ(files[i]));
   Json j = jobj({{"files", list}});
   if (files.size() > limit) j.object["more"] = jstr("narrow the query or raise limit");
   j.object["hint"] = jstr("add_channel with sample: <path> makes a Sampler channel playing an audio file");
@@ -633,6 +742,8 @@ bool within(const fs::path& p, const fs::path& root) {
   }
   return true;
 }
+
+constexpr const char* kOutside = "the file is outside the folders assistants may read (the project folder, the export folder and the browser's library folders)";
 
 }  // namespace
 
@@ -653,6 +764,10 @@ bool readableAudio(const Environment& env, const std::string& requested, std::st
   std::error_code ec;
   fs::path req(requested);
   fs::path full = req.is_absolute() ? req : fs::path(roots.front()) / req;
+  if (onOtherComputer(requested, roots) || onOtherComputer(full.string(), roots)) {
+    err = kOutside;
+    return false;
+  }
   fs::path canon = fs::canonical(full, ec);
   if (ec || !fs::is_regular_file(canon, ec)) {
     err = "no such file: " + requested;
@@ -664,7 +779,7 @@ bool readableAudio(const Environment& env, const std::string& requested, std::st
     if (!ec && !rc.empty() && within(canon, rc)) inside = true;
   }
   if (!inside) {
-    err = "the file is outside the folders assistants may read (the project folder, the export folder and the browser's library folders)";
+    err = kOutside;
     return false;
   }
   if (browse::kindOf(canon.string()) != browse::Kind::Audio) {
@@ -673,6 +788,301 @@ bool readableAudio(const Environment& env, const std::string& requested, std::st
   }
   out = canon.string();
   return true;
+}
+
+namespace {
+
+// The strings of every plugin state inside a patch: whatever a plugin might read as a path.
+void pluginTexts(const Json& j, bool inside, std::vector<std::string>& out) {
+  if (inside && j.is(Json::Type::String)) out.push_back(j.str);
+  for (const auto& v : j.array) pluginTexts(v, inside, out);
+  for (const auto& [k, v] : j.object) pluginTexts(v, inside || k == "plugin" || k == "noteFx", out);
+}
+
+// The data of installed plugins (type and data) in one state's texts: its own, and every plugin state kept inside a
+// container's data, a structured document or a stand-in's record, however deep. Data nested deeper than any of
+// Gridline's own formats goes in as it is, so it counts as new.
+void hostedData(const std::string& type, const std::string& data, int depth, std::set<std::string>& out) {
+  if (data.empty()) return;
+  if (isHostedType(type) || depth > 12) {
+    out.insert(type + "\n" + data);
+    return;
+  }
+  const size_t at = data.find_first_not_of(" \t\r\n");
+  Json j;
+  if (at == std::string::npos || (data[at] != '{' && data[at] != '[') || !parse(data, j)) return;
+  std::function<void(const Json&, const std::string&)> walk = [&](const Json& v, const std::string& owner) {
+    if (v.is(Json::Type::String)) return hostedData(owner, v.str, depth + 1, out);
+    for (const Json& x : v.array) walk(x, {});
+    const std::string inner = v.is(Json::Type::Object) ? v.text("type") : std::string();
+    for (const auto& [k, x] : v.object) walk(x, k == "data" ? inner : std::string());
+  };
+  walk(j, {});
+}
+
+std::vector<const PluginState*> statesOf(const Song& s) {
+  std::vector<const PluginState*> v;
+  for (const Channel& c : s.channels) {
+    v.push_back(&c.plugin);
+    for (const PluginState& p : c.noteFx) v.push_back(&p);
+  }
+  for (const MixerTrack& m : s.mixer)
+    for (const EffectSlot& e : m.slots) v.push_back(&e.plugin);
+  return v;
+}
+
+void hostedData(const PluginState& p, std::set<std::string>& out) {
+  hostedData(p.type, p.data, 0, out);
+  hostedData({}, p.original, 0, out);
+  hostedData({}, p.model, 0, out);
+}
+
+// An installed plugin's own data is a block only that plugin reads: it may name any file, and Gridline cannot tell.
+// A patch may move what the project has already, and never write a new one.
+bool onlyKnownHostedData(const Song& before, const Song& after, std::string& err) {
+  std::set<std::string> now, had;
+  const auto was = statesOf(before), is = statesOf(after);
+  for (size_t i = 0; i < is.size(); ++i)
+    if (!(i < was.size() && was[i]->type == is[i]->type && was[i]->data == is[i]->data && was[i]->original == is[i]->original && was[i]->model == is[i]->model))
+      hostedData(*is[i], now);
+  if (now.empty()) return true;
+  for (const PluginState* p : was) hostedData(*p, had);
+  for (const std::string& b : now)
+    if (!had.count(b)) {
+      err = "an installed plugin's own data cannot be written here, only copied from the same plugin in this project (it is a block only the "
+            "plugin reads). Set its parameters with set_parameters, load a preset with edit_channel or add_plugin (list_presets), or give "
+            "data \"\" for the plugin's own start";
+      return false;
+    }
+  return true;
+}
+
+}  // namespace
+
+bool allowPluginFiles(const Environment& env, const Song& before, Song& after, const Json& patch, std::string& err) {
+  std::vector<std::string> texts;
+  pluginTexts(patch, false, texts);
+  if (texts.empty()) return true;
+  if (!onlyKnownHostedData(before, after, err)) return false;
+  std::vector<fs::path> roots;
+  std::vector<std::string> rootNames;
+  std::error_code ec;
+  auto addRoot = [&](const std::string& r) {
+    rootNames.push_back(r);
+    const fs::path c = fs::weakly_canonical(fs::u8path(r), ec);
+    if (!ec && !c.empty()) roots.push_back(c);
+  };
+  for (const auto& r : env.writeRoots()) addRoot(r);
+  if (env.app.libraryRoots)
+    for (const auto& r : env.app.libraryRoots()) addRoot(r);
+  // Where `p` leads, "" when outside the folders (said without a look at whether it exists).
+  auto inside = [&](const fs::path& p) {
+    std::error_code e;
+    const fs::path c = fs::weakly_canonical(p, e);
+    if (!e)
+      for (const auto& r : roots)
+        if (within(c, r)) return c;
+    return fs::path();
+  };
+
+  // The references Gridline knows, in each plugin's own format.
+  Song had = before;
+  std::set<std::string> known;
+  forEachRef(had, [&](std::string& p, bool) { known.insert(p); });
+  forEachRef(after, [&](std::string& p, bool) {
+    if (!err.empty() || known.count(p) || p.find('\0') != std::string::npos) return;
+    if (onOtherComputer(p, rootNames)) {
+      err = kOutside;
+      return;
+    }
+    std::error_code e;
+    const fs::path given = fs::u8path(p);
+    if (!isFullPath(p)) {
+      const bool there = !roots.empty() && fs::exists(roots.front() / given, e);
+      if (!there && !fs::exists(given, e) && !looksLikeFilePath(p) && p.find_first_of("/\\") == std::string::npos) return;  // (a name, not a file)
+    }
+    const fs::path at = inside(isFullPath(p) || roots.empty() ? given : roots.front() / given);
+    if (at.empty()) err = kOutside;
+    else if (!fs::exists(at, e)) err = "no such file: " + p;
+    else if (!isFullPath(p)) p = at.generic_u8string();
+  });
+  if (!err.empty()) return false;
+
+  // Anything else in a plugin's data that names a file or folder on this disk, whatever its format.
+  for (const std::string& t : texts) {
+    for (size_t i = 0; i < t.size(); ++i) {
+      const bool drive = i + 2 < t.size() && std::isalpha(static_cast<unsigned char>(t[i])) && t[i + 1] == ':' && (t[i + 2] == '/' || t[i + 2] == '\\');
+      if (!drive && t[i] != '/' && !(t[i] == '\\' && i + 1 < t.size() && t[i + 1] == '\\')) continue;
+      if (i > 0 && (std::isalnum(static_cast<unsigned char>(t[i - 1])) || t[i - 1] == '/')) continue;  // (inside a word or a path)
+      std::string p = t.substr(i, std::min(t.find_first_of("\n\r\t\"|", i), i + 4096) - i);
+      p.resize(std::min(p.size(), p.find('\0')));
+      if (onOtherComputer(p, rootNames) && !known.count(p)) {
+        const size_t name = p.find_first_not_of("/\\"), share = p.find_first_of("/\\", name);
+        const bool path = (i == 0 || t[i - 1] != ':') &&  // (after a colon: a web address, or C:\\ written twice)
+                          share != std::string::npos && p.find_first_not_of("/\\", share) != std::string::npos &&
+                          std::all_of(p.begin() + static_cast<long>(name), p.begin() + static_cast<long>(share),
+                                      [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_' || c == '$'; });
+        if (path && (p[0] == '\\' || p.find('.') != std::string::npos)) {  // (coded data can hold a // of its own, never a dot)
+          err = kOutside;
+          return false;
+        }
+#if defined(_WIN32)
+        continue;  // never looked at
+#endif
+      }
+      for (; p.size() > 1; p.resize(std::min(p.find_last_of(" #,;", p.size() - 1), p.size() - 1))) {  // (what follows the name)
+        std::error_code e;
+        if (!known.count(p) && fs::exists(fs::u8path(p), e)) {
+          if (inside(fs::u8path(p)).empty()) {
+            err = kOutside;
+            return false;
+          }
+          break;
+        }
+        if (p.find_last_of(" #,;") == std::string::npos) break;
+      }
+    }
+  }
+  return true;
+}
+
+// K-478 L5: more like this, for a file of the library (read limits as readableAudio: inside the library's
+// folders, the project folder or the export folder; nothing is decoded, the index already knows it).
+ToolResult tSimilarSamples(Environment& env, const Json& a) {
+  if (!env.app.similar) return fail("the browser's library needs the Gridline app (connect to the running app)");
+  const std::string requested = argStr(a, "path");
+  std::string canon, err;
+  if (!readableAudio(env, requested, canon, err)) return fail(err);
+  const size_t count = static_cast<size_t>(argInt(a, "count", 20));
+  const bool samePack = argBool(a, "same_pack"), anyType = argBool(a, "any_type");
+  // The index keeps a file under the path its folder was walked by; a link in that path (macOS /var)
+  // makes the canonical one differ: the path as asked first.
+  auto files = fs::path(requested).is_absolute() ? env.app.similar(requested, count, samePack, anyType) : std::vector<AppBridge::LibraryFile>{};
+  if (files.empty()) files = env.app.similar(canon, count, samePack, anyType);
+  Json list = Json::makeArray();
+  for (const auto& f : files) list.array.push_back(libraryFileJ(f));
+  Json j = jobj({{"files", list}});
+  if (list.array.empty())
+    j.object["note"] = jstr("nothing yet: the file may not be analysed yet (library_status shows how far the library is)");
+  return ok(j, std::to_string(list.array.size()) + " similar files");
+}
+
+ToolResult tLibraryStatus(Environment& env, const Json&) {
+  if (!env.app.libraryStatus) return fail("the browser's library needs the Gridline app (connect to the running app)");
+  Json j = env.app.libraryStatus();
+  const double waiting = j.find("waiting") ? j.find("waiting")->number : 0;
+  return ok(j, waiting > 0 ? std::to_string(static_cast<long long>(waiting)) + " files waiting for analysis" : "library analysed");
+}
+
+// ============================================================== versions ====
+ToolResult tListVersions(Environment& env, const Json&) {
+  if (!env.app.versions) return fail("versions are kept by the Gridline app: connect to the app (the headless server keeps none)");
+  Json list = env.app.versions();
+  const size_t n = list.array.size();
+  return ok(jobj({{"versions", std::move(list)},
+                  {"note", jstr("newest first; restore_version replaces the project with one as one undo step (a version of the project as "
+                                "it is now is kept first)")}}),
+            std::to_string(n) + " versions");
+}
+
+ToolResult tKeepVersion(Environment& env, const Json& a) {
+  if (!env.app.keepVersion) return fail("versions are kept by the Gridline app: connect to the app (the headless server keeps none)");
+  std::string err;
+  const std::string id = env.app.keepVersion(argStr(a, "note"), err);
+  if (id.empty()) return fail(err.empty() ? "no version was kept" : err);
+  return ok(jobj({{"kept", jstr(id)}}), "kept version " + id);
+}
+
+ToolResult tRestoreVersion(Environment& env, const Json& a) {
+  if (!env.app.restoreVersion) return fail("versions are kept by the Gridline app: connect to the app (the headless server keeps none)");
+  if (env.propose)  // (a zipped project's version comes in only once its files are there: later than a proposal can see)
+    return fail(std::string("Restoring a version replaces the whole project, so it cannot be proposed: the user restores it in Project versions.") + kNotProposed);
+  const std::string id = argStr(a, "id");
+  std::string err;
+  if (!env.app.restoreVersion(id, true, err)) return fail(err.empty() ? "could not restore that version" : err);
+  return ok(jobj({{"restored", jstr(id)}}), "restored version " + id);
+}
+
+// ============================================================== plugin report ====
+ToolResult tPluginReport(Environment& env, const Json& a) {
+  Json rep;
+  if (env.app.pluginReport && !argBool(a, "measure")) {
+    rep = env.app.pluginReport();
+  } else {
+    const double seconds = gl::clampSafe(argNum(a, "seconds", 10), 0.5, std::min(120.0, env.maxRenderSeconds));
+    const Song song = env.songSnapshot ? env.songSnapshot() : env.doc.song();
+    host::report::Report r;
+    std::string err;
+    if (!host::report::measure(song, seconds, 48000, r, err)) return fail(err);
+    rep = host::report::toJson(r);
+  }
+  const Json* rows = rep.find("plugins");
+  const size_t n = rows ? rows->array.size() : 0;
+  rep.object["note"] = jstr("cpuAverage / cpuPeak: share of one core's real time (1 = a whole core); latencySamples: the delay each plugin adds, "
+                            "compensated by the engine; runsIn: inside Gridline, its own process or the 32-bit bridge");
+  return ok(std::move(rep), std::to_string(n) + " plugins");
+}
+
+// K-477 H3: Fit to chords on a pattern (ops::fitPattern), one undo step.
+ToolResult tFitToChords(Environment& env, const Json& a) {
+  Document& d = env.doc;
+  const Song& s = d.song();
+  std::string err;
+  const Pattern* p = patternAt(s, argInt(a, "pattern"), err);
+  if (!p) return fail(err);
+  if (s.harmony.chords.empty()) return fail("the song has no chords: add some to the chord lane first (chord_lane)");
+  static const char* const kModes[] = {"keep_passing", "nearest", "follow_root"};
+  const std::string mode = argStr(a, "mode", "keep_passing");
+  int mi = -1;
+  for (int i = 0; i < 3; ++i)
+    if (mode == kModes[i]) mi = i;
+  if (mi < 0) return fail("unknown mode \"" + mode + "\": keep_passing, nearest, follow_root");
+  ops::FitRequest rq;
+  rq.pattern = p->id;
+  if (has(a, "channel")) {
+    const Channel* c = channelAt(s, argInt(a, "channel"), err);
+    if (!c) return fail(err);
+    rq.channels = {c->id};
+    if (const Json* ns = a.find("notes"); ns && ns->is(Json::Type::Array)) {
+      const auto it = p->notes.find(c->id);
+      const size_t count = it == p->notes.end() ? 0 : it->second.size();
+      std::vector<bool> sel(count, false);
+      for (const Json& n : ns->array) {
+        const long long k = n.is(Json::Type::Number) ? static_cast<long long>(n.number) : 0;
+        if (k < 1 || static_cast<size_t>(k) > count) return fail("note " + std::to_string(k) + " is not one of the channel's " + std::to_string(count) + " notes");
+        sel[static_cast<size_t>(k - 1)] = true;
+      }
+      rq.sel[c->id] = sel;
+    }
+  } else if (a.find("notes")) {
+    return fail("notes need a channel: the note numbers are the channel's notes in the pattern");
+  }
+  if (has(a, "at")) {
+    const Tick at = songTicks(s, argNum(a, "at"));
+    for (const Clip& c : s.playlist)
+      if (c.kind == ClipKind::Pattern && c.pattern == p->id && at >= c.start && at < c.start + s.clipLength(c)) rq.fromClip = c.id;
+    if (rq.fromClip == kNoId) rq.songAt = at;
+  }
+  rq.makeCopy = argBool(a, "make_copy") && rq.fromClip != kNoId;
+  ObjectId copied = kNoId;
+  const ops::FitResult r = ops::fitPattern(d, rq, static_cast<ops::FitMode>(mi), &copied);
+  Json out = jobj({{"moved", jnum(r.moved)}, {"total", jnum(r.total)}, {"mode", jstr(mode)},
+                   {"pattern", jnum(patternNumber(d.song(), copied != kNoId ? copied : p->id))}});
+  return ok(std::move(out), "moved " + std::to_string(r.moved) + " of " + std::to_string(r.total) + " notes");
+}
+
+// ============================================================== interface tree ====
+ToolResult tUiTree(Environment& env, const Json& a) {
+  if (!env.app.uiTree) return fail("the interface tree is the Gridline app's: connect to the app (the headless server draws no interface)");
+  std::string err;
+  Json tree = env.app.uiTree(a, err);
+  if (tree.is(Json::Type::Null)) return fail(err.empty() ? "no interface tree yet" : err);
+  const Json* cov = tree.find("coverage");
+  const Json* nodes = tree.find("nodes");
+  const size_t n = nodes ? nodes->array.size() : 0;
+  std::string summary = std::to_string(n) + " nodes";
+  if (cov) summary += ", " + std::to_string(static_cast<int>(cov->num("unnamed"))) + " unnamed controls";
+  return ok(std::move(tree), summary);
 }
 
 void addSongTools(std::vector<Tool>& v) {
@@ -688,17 +1098,35 @@ void addSongTools(std::vector<Tool>& v) {
     v.push_back(std::move(t));
     return v.back();
   };
+  add("fit_to_chords", "fit to chords",
+      "Moves a pattern's notes onto the song's chords (the chord lane) where the pattern plays; only pitches change (at most 6 "
+      "semitones, ties go down). Modes: keep_passing (default: notes on a beat go to the nearest chord tone, off-beat notes only need "
+      "to be in the key), nearest (every note to the nearest chord tone), follow_root (notes move with the chord's root from the "
+      "first chord). Where there is no chord, notes go to the key's scale; with neither, they stay. channel + notes (1-based) fit "
+      "only those notes; at (song beats) picks the placement whose chords are read; make_copy gives that clip its own fitted copy of "
+      "the pattern. One undo step. Returns moved and total. Example: {\"pattern\": 1, \"mode\": \"nearest\"}",
+      objSchema({{"pattern", intP(kPatternD, 1, 999)},
+                 {"mode", enumP("How notes are fitted (default keep_passing)", {"keep_passing", "nearest", "follow_root"})},
+                 {"channel", intP(kChannelD, 1, 999)},
+                 {"notes", arrP("Only these notes of the channel (1-based, in the pattern's order)", intP("Note number", 1, 100000), 100000)},
+                 {"at", numP("Read the chords where the pattern plays at this song beat (default: its first placement)", 0, 1e7)},
+                 {"make_copy", boolP("With at on a clip of the pattern: that clip gets its own copy, fitted (the other clips keep the pattern)")}},
+                {"pattern"}),
+      false, tFitToChords);
   add("chord_lane", "chord lane and song key",
       "The song's chord lane and key track, which the piano roll's chord tones, Autox's key and the chord tool follow. Actions: "
-      "list (default); set_key (key \"A minor\", position in beats); remove_key (key number); add (symbol \"Am7\", start, length in "
+      "list (default); next (the chord after position, or after a pattern's placement: pattern, at, offset; with in = beats until it); "
+      "context (the chord, its tones from the root and the key at position, or in a pattern's placement: pattern, at, offset); set_key (key \"A minor\", position in beats); remove_key (key number); add (symbol \"Am7\", start, length in "
       "beats, default a bar); type (text \"C Am F G\" or \"Dm7 | G7 | Cmaj7\", start, each); edit (chord number or id: symbol, start, "
       "length, transpose); remove (chords [numbers]); clear (keys: also the key track); generate (key, count, each, adventure 0..1, "
       "seed, start); from_pattern (reads the chords of a pattern's notes: pattern, channel, start where the pattern sits); "
       "to_pattern (writes the lane's chords from..to as notes: pattern, channel, octave, bass, replace). One undo step. "
       "Example: {\"action\": \"type\", \"text\": \"Am F C G\", \"start\": 0}",
-      objSchema({{"action", enumP("What to do (default list)", {"list", "set_key", "remove_key", "add", "type", "edit", "remove", "clear", "generate", "from_pattern", "to_pattern"})},
+      objSchema({{"action", enumP("What to do (default list)", {"list", "next", "context", "set_key", "remove_key", "add", "type", "edit", "remove", "clear", "generate", "from_pattern", "to_pattern"})},
                  {"key", prop("string", "set_key / generate: the key (\"A minor\", \"Eb major\", \"D dorian\"); remove_key: its number as text or use keyNumber")},
-                 {"position", numP("set_key: from this beat on (default 0)", 0, 1e7)},
+                 {"position", numP("set_key: from this beat on (default 0); next / context: the song beat read (default 0)", 0, 1e7)},
+                 {"at", numP("next / context with pattern: the placement under this song beat (default its first)", 0, 1e7)},
+                 {"offset", numP("next / context with pattern: beats into the placement (default 0)", 0, 1e6)},
                  {"symbol", strP("add / edit: a chord symbol (C, Am7, F#maj9/A, Bb7(b9), Gsus4)", 64)},
                  {"text", strP("type: chords separated by spaces, commas, dashes or bars", 4096)},
                  {"start", numP("add / type / generate / from_pattern / edit: start in beats", 0, 1e7)},
@@ -738,16 +1166,86 @@ void addSongTools(std::vector<Tool>& v) {
                  {"label", strP("reference: the chip's text (default the object's name)", 256)}}),
       false, tNotes);
   add("layout", "window layout",
-      "Gridline's four window layouts (Studio, Clips, Smooth, Tracker): which one is on screen, which are marked Beta, and switching "
+      "Gridline's window layouts (Studio, Tracker): which one is on screen, and switching "
       "to another one (the user's own setting, as View > Window layout; never part of the project). Menus and command ids differ per "
       "layout: list_commands again after a switch. Example: {\"switch\": \"tracker\"}",
-      objSchema({{"switch", strP("Switch to this layout: studio, clips, smooth, tracker (id or name)", 32)}}), true, tLayout)
+      objSchema({{"switch", strP("Switch to this layout: studio or tracker (id or name)", 32)}}), true, tLayout)
       .grouped = false;
   add("browse", "search the library",
       "Searches the browser's library (Gridline's content folders and the folders the user added) like the browser's search box: "
-      "words, type:audio, bpm:120-130, key:Am, len:<2, tag:..., sound:kick. Returns file paths with length, tempo, key and tags. "
-      "Example: {\"query\": \"kick type:audio\"}",
-      objSchema({{"query", strP("Search text", 256)}, {"limit", intP("Most files (default 50)", 1, 500)}}, {"query"}), true, tBrowse);
+      "words, type:audio, bpm:120-130, key:Am, len:<2, tag:..., sound:kick, tone:dark..mid, shot:loop, root:c2..c3, loud:-14..-8, "
+      "fits:song. The filters below add the same keys. Returns file paths with length, tempo, key (and whether the name or the audio "
+      "said it), tags and what the library heard: sound type, one-shot / loop / long, root note, tone (0 dark .. 1 bright), "
+      "loudness (LUFS) and peak; with fits_song also the fit to the song at the playhead (0..1), the move in semitones and why, "
+      "best first. Example: {\"query\": \"kick type:audio\"}",
+      objSchema({{"query", strP("Search text", 256)},
+                 {"type", strP("Sound type: kick, snare, clap, hat, cymbal, tom, perc, 808, bass, pad, lead, vocal, drums, chords, riser, "
+                               "fx, tonal (commas for any of them)", 64)},
+                 {"shot", strP("oneshot, loop or long (| or , for any of them)", 32)},
+                 {"key", strP("Key, e.g. Am, F#, Ebmin", 16)},
+                 {"bpm", strP("Tempo: 120, 120-130, >140", 32)},
+                 {"length", strP("Seconds: <2, 4-8, >30", 32)},
+                 {"tone", strP("dark, warm (mid), bright, a range dark..mid, or numbers 0.2..0.5", 32)},
+                 {"loud", strP("Loudness in LUFS: -14..-8, >-10, <-20", 32)},
+                 {"root", strP("A pitched one-shot's root: c2..c3, a3, or a note name for any octave", 16)},
+                 {"fits_song", boolP("Only files that fit the song at the playhead (score 0.7 and up), best first")},
+                 {"fits_min", numP("Like fits_song with your own lowest score", 0, 1)},
+                 {"like", strP("A library file: rank by likeness to it, nearest first (similar_samples has more choices)", 1024)},
+                 {"limit", intP("Most files (default 50)", 1, 500)}}),
+      true, tBrowse);
+  add("similar_samples", "find similar samples",
+      "More like this: the library's files that sound most like one of its files (type, tone, envelope, loudness, width ...), "
+      "nearest first. Files of another type, or one-shots against loops, rank after the rest unless any_type is set. The file "
+      "must be inside the browser's library folders, the project folder or the export folder; only what the library has "
+      "already analysed is used (nothing is read or decoded). Example: {\"path\": \"/home/me/Samples/Kicks/kick_01.wav\", \"count\": 10}",
+      objSchema({{"path", strP("The audio file (absolute, or relative to the first library folder)", 1024)},
+                 {"count", intP("Most files (default 20)", 1, 100)},
+                 {"same_pack", boolP("Only files of the same pack (the folder two levels up)")},
+                 {"any_type", boolP("Rank every type together (default: the same type first)")}},
+                {"path"}),
+      true, tSimilarSamples);
+  add("library_status", "library analysis state",
+      "How far the browser's library is: files and audio files indexed, how many are analysed (type, tone, loudness, likeness) "
+      "and how many wait, whether a pass is running, whether it pauses and why (the song plays, on battery, switched off), its "
+      "folders, and whether it reached its file limit (max_files). Example: {}",
+      objSchema({}), true, tLibraryStatus);
+  add("list_versions", "list project versions",
+      "The open project's versions: copies Gridline keeps automatically while the user works, before big changes, on every save "
+      "and before a restore (Settings > Versions and recovery). Newest first, with id, local time, why it was kept, the last edit "
+      "before it, size and whether it is kept for ever. Example: {}",
+      objSchema({}), true, tListVersions);
+  add("keep_version", "keep a project version",
+      "Keeps a version of the open project as it is now, unsaved work included, until the user stops keeping it: worth doing before a "
+      "large change. Changes nothing in the project and does not save its file. "
+      "Example: {\"note\": \"before the new chorus\"}",
+      objSchema({{"note", strP("What it is, shown in the version list", 120)}}), false, tKeepVersion)
+      .grouped = false;
+  add("restore_version", "restore a project version",
+      "Replaces the open project with one of its versions (an id from list_versions) as one undo step; a version of the project "
+      "as it is now is kept first, so nothing is lost. In a shared project only its admin may do this. "
+      "Example: {\"id\": \"20261207T101500Z-000012-4321\"}",
+      objSchema({{"id", strP("Version id (list_versions)", 64)}}, {"id"}), false, tRestoreVersion)
+      .destructive = true;
+  add("plugin_report", "plugin CPU and latency",
+      "Every plugin the project runs: where (channel, mixer track and slot), its format, whether it runs inside Gridline, in its own "
+      "process or through the 32-bit bridge, its CPU (average and peak, share of one core's real time), the delay it adds (samples, "
+      "ms) and its crash history. Connected to the app: live readings while it plays. measure (or the headless server): renders the "
+      "first seconds offline on one thread and measures them. Example: {}",
+      objSchema({{"measure", boolP("Render and measure now instead of the app's live readings")},
+                 {"seconds", numP("Seconds to measure (default 10, at most 120)", 0.5, 120)}}),
+      true, tPluginReport);
+  add("ui_tree", "interface tree (accessibility)",
+      "The interface as a screen reader sees it: every window and pane of the frame just drawn, and in each its controls in reading "
+      "order with role (button, toggle, slider, menu, grid ...), name, value, states (focused, pressed, checked, disabled ...), range "
+      "and rectangle. Menus carry their rows; an editor grid's value is what its keyboard cursor is on. Ids are stable between runs "
+      "(help paths, else window and item). What is typed into text fields is left out. \"announcements\" lists what was announced (transport, undo and redo, notifications). Read only. Example: {\"window\": \"Mixer\", \"interactive\": true}",
+      objSchema({{"window", strP("Only this window or pane (its stable name: Mixer, Channel rack, ##topbar ...)", 128)},
+                 {"interactive", boolP("Only controls (and their windows)")},
+                 {"unnamed", boolP("Only controls that have no name yet")},
+                 {"limit", intP("At most this many nodes (default all)", 1, 100000)},
+                 {"since", numP("Announcements after this number (default: the last 10)", 0, 1e15)}}),
+      true, tUiTree)
+      .grouped = false;
 }
 
 }  // namespace gl::mcp::detail

@@ -1,6 +1,6 @@
 // Gridline - window layout presets in the interface (K-79). See LayoutPresets.h.
 #include "LayoutPresets.h"
-#include "LiveLook.h"
+#include "../core/Motion.h"  // K-475 A1
 #include <cfloat>
 #include <cmath>
 #include <cstdlib>
@@ -32,24 +32,8 @@ Preset gOverride = Preset::Studio;
 bool gSwitchPending = false;
 Preset gSwitchTo = Preset::Studio;
 
-// The tracks set tells Command from Control on macOS. GRIDLINE_DEV_KEYS_NO_CMD=1 (dev and tests) gives a
-// macOS run the set every other system has, so k112_menus checks the Linux and Windows menu tree on a Mac.
-bool separateCmd() {
-#if defined(__APPLE__)
-  static const bool fold = [] {
-    const char* e = std::getenv("GRIDLINE_DEV_KEYS_NO_CMD");
-    return e && *e && *e != '0';
-  }();
-  return !fold;
-#else
-  return false;
-#endif
-}
-
 keys::Profile toProfile(Preset p) {
   switch (p) {
-    case Preset::Live: return keys::Profile::Live;
-    case Preset::Logic: return keys::Profile::Logic;
     case Preset::Tracker: return keys::Profile::Tracker;  // K-112: F1 to F8 pick the typing octave
     default: return keys::Profile::Studio;
   }
@@ -75,7 +59,7 @@ Preset menuStyle(const App& a) { return gHasOverride ? gOverride : layout::menuS
 
 void applyKeyProfile(App& a) {
   const Preset p = gHasOverride ? gOverride : layout::keyProfile(a.settings);
-  keys::keymap().setProfile(toProfile(p), separateCmd());
+  keys::keymap().setProfile(toProfile(p));
   std::string err;
   // A dev run with --layout keeps the user's overrides out (they belong to the set in the settings).
   const std::string own = gHasOverride ? std::string() : a.settings.getString(layout::bindingsKey(p));
@@ -110,7 +94,7 @@ bool takeSwitch(Preset* out) {
   return true;
 }
 
-void viewLayoutMenu(App& a) {
+void layoutItems(App& a) {
   const layout::Linked linked = layout::linkedFromSettings(a.settings);
   // Each item leads with the layout's glyph, drawn in the menu's icon column (widened for it past the
   // check mark's gutter). K-297: the room was spaces before the name, which the system menu bar, the
@@ -122,18 +106,19 @@ void viewLayoutMenu(App& a) {
   for (int i = 0; i < layout::kPresetCount; ++i) {
     const Preset p = static_cast<Preset>(i);
     const bool on = gActive == p;
-    // Clips and Smooth: "Beta" in the shortcut column (the system menu bar and the menu tree show it there too).
-    if (ImGui::MenuItemEx(i18n::tr(layout::displayName(p)), room.c_str(), layout::isBeta(p) ? i18n::tr(layout::betaTag()) : nullptr, on))
+    if (ImGui::MenuItemEx(i18n::tr(layout::displayName(p)), room.c_str(), nullptr, on))
       choose(a, p, linked);
     const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
     const float x = r0.x + GImGui->CurrentWindow->DC.MenuColumns.OffsetLabel - 8.0f - glyphW * 0.5f;
     drawGlyph(ImGui::GetWindowDrawList(), ImVec2(x, std::round((r0.y + r1.y) * 0.5f)), glyphW, p,
               ImGui::GetColorU32(on ? ImGuiCol_Text : ImGuiCol_TextDisabled));
     if (ImGui::IsItemHovered())
-      ui::Hint(layout::isBeta(p) ? std::string(i18n::tr(layout::blurb(p))) + ". " + i18n::tr(layout::betaTag()) + ": " + i18n::tr(layout::betaHint())
-                                 : std::string(i18n::tr(layout::blurb(p))));
+      ui::Hint(std::string(i18n::tr(layout::blurb(p))));
   }
   ImGui::Separator();
+}
+
+void layoutSettingsItem(App& a) {
   if (ImGui::MenuItem(i18n::tr("Layout settings..."))) {
     a.showSettings = true;
     a.settingsTab = 4;
@@ -141,34 +126,9 @@ void viewLayoutMenu(App& a) {
   }
 }
 
-void showPresetWindows(App& a, Preset p) {
-  switch (p) {
-    case Preset::Live:
-      a.showBrowser = a.showPiano = a.showPlaylist = a.showMixer = true;
-      a.showRack = false;  // a tab of the bottom panel when opened (F6)
-      a.showLivePads = true;  // the second main view, behind the playlist (Tab)
-      a.focusWindow = !gHasOverride && a.settings.getString("ui.layout.live.view") == "pads" ? "Live pads" : "Playlist";
-      break;
-    case Preset::Logic:
-      a.showBrowser = a.showPlaylist = true;
-      a.showMixer = a.showPiano = a.showRack = a.showHistory = false;  // the bottom and right panes start hidden
-      // c080-pads-dock: the main area's tab the person last chose (the tracks unless the pads)
-      a.showLivePads = !gHasOverride && a.settings.getString("ui.layout.logic.view") == "pads";
-      if (a.showLivePads) a.focusWindow = "Live pads";
-      break;
-    default:
-      a.showBrowser = a.showRack = a.showPiano = a.showPlaylist = a.showMixer = true;
-      break;
-  }
-}
+void viewLayoutMenu(App& a) { layoutItems(a), layoutSettingsItem(a); }
 
-void enterPreset(App& a, Preset p) {
-  if (shellBuilt(a, p)) return;  // K-112: the region shell places the windows by their homes
-  if (p == Preset::Live && !a.showLivePads) {
-    a.showLivePads = true;  // the second main view, a tab behind the playlist
-    if (ImGuiWindow* w = findWindow("Playlist")) ImGui::FocusWindow(w);
-  }
-}
+void showPresetWindows(App& a, Preset) { a.showBrowser = a.showRack = a.showPiano = a.showPlaylist = a.showMixer = true; }
 
 namespace {
 double gSwitchedAt = -1.0;
@@ -179,7 +139,7 @@ void noteSwitched(double now) { gSwitchedAt = now; }
 
 void drawSwitchFade(double now) {
   if (gSwitchedAt < 0) return;
-  const double t = (now - gSwitchedAt) / kFade;
+  const double t = motion::animationsOn() ? (now - gSwitchedAt) / kFade : 1.0;  // K-475 A1: no fade under reduced motion
   if (t >= 1.0 || t < 0.0) {
     gSwitchedAt = -1.0;
     return;
@@ -230,76 +190,9 @@ std::string openWindows(App& a) {
   return out;
 }
 
-// ---- pane groups (logic preset) ----
-
 namespace {
-struct Member {
-  bool App::*flag;
-  const char* window;
-};
-const Member kBottom[] = {{&App::showMixer, "Mixer"}, {&App::showPiano, "Piano roll"}, {&App::showRack, "Channel rack"}};
 int gLastEditor = 1;  // piano roll
 }  // namespace
-
-void paneGroupsFrame(App& a) {
-  static bool prev[3] = {false, false, false};
-  static Preset prevPreset = Preset::Count;
-  static float heights[2] = {0, 0};  // 0 mixer, 1 editors
-  static int shownKind = -1;
-  static bool closedByGroup[3] = {false, false, false};  // open before, closed only because the pane is shared
-  constexpr int n = 3;
-  if (gActive == Preset::Logic && shellBuilt(a, gActive)) return;  // K-112: the shell's exclusive regions do this
-  if (gActive != Preset::Logic) {
-    if (prevPreset == Preset::Logic)  // leaving: what the shared pane hid comes back
-      for (int i = 0; i < n; ++i)
-        if (closedByGroup[i]) a.*kBottom[i].flag = true;
-    for (bool& c : closedByGroup) c = false;
-    prevPreset = gActive;
-    return;
-  }
-  if (prevPreset != Preset::Logic) {  // just switched in: start from what is open
-    for (int i = 0; i < n; ++i) prev[i] = a.*kBottom[i].flag;
-    prevPreset = Preset::Logic;
-    shownKind = -1;
-  }
-  int opened = -1;
-  for (int i = 0; i < n; ++i)
-    if (a.*kBottom[i].flag && !prev[i]) {
-      opened = i;
-      break;
-    }
-  for (int i = 0; i < n; ++i)
-    if (!(a.*kBottom[i].flag) && prev[i]) closedByGroup[i] = false;  // closed by the person: stays closed
-  if (opened >= 0) {
-    closedByGroup[opened] = false;
-    for (int i = 0; i < n; ++i)
-      if (i != opened && a.*kBottom[i].flag) {
-        a.*kBottom[i].flag = false;
-        closedByGroup[i] = true;
-      }
-    if (opened > 0) gLastEditor = opened;
-    // The mixer and the editors keep their own pane heights.
-    const int kind = opened == 0 ? 0 : 1;
-    if (ImGuiWindow* w = findWindow(kBottom[opened].window))
-      if (ImGuiDockNode* node = w->DockId ? ImGui::DockBuilderGetNode(w->DockId) : nullptr) {
-        if (shownKind >= 0 && shownKind != kind) heights[shownKind] = node->SizeRef.y;
-        if (shownKind != kind && heights[kind] > 0) node->SizeRef.y = heights[kind];
-      }
-    shownKind = kind;
-  } else {
-    // Several open at once (a saved layout): the first one stays.
-    bool seen = false;
-    for (int i = 0; i < n; ++i)
-      if (a.*kBottom[i].flag) {
-        if (seen) {
-          a.*kBottom[i].flag = false;
-          closedByGroup[i] = true;
-        }
-        seen = true;
-      }
-  }
-  for (int i = 0; i < n; ++i) prev[i] = a.*kBottom[i].flag;
-}
 
 void toggleEditors(App& a) {
   if (a.showPiano || a.showRack) {
@@ -329,20 +222,14 @@ void bringDocked(ImGuiWindow* w) {
 }
 
 void toggleMainView(App& a) {
-  if (livelook::active(a)) {  // K-112c: the Live layout shows one main view at a time
-    livelook::showView(a, !livelook::gridView(a));
-    return;
-  }
-  // c080-pads-dock (user 2026-11-30): in Smooth too the pads take the main area in turns with the tracks (two
-  // tabs of its centre, its own switch naming them), as in Studio; Smooth keeps its choice.
-  const char* viewKey = gActive == Preset::Logic ? "ui.layout.logic.view" : "ui.layout.live.view";
+  // c080-pads-dock (user 2026-11-30): the pads take the main area in turns with the playlist (the dock layout
+  // brings the one in front back).
   ImGuiWindow* pads = findWindow("Live pads");
   ImGuiWindow* list = findWindow("Playlist");
   if (!a.showLivePads || !pads) {
     a.showLivePads = true;
     a.showPlaylist = true;
     a.focusWindow = "Live pads";
-    if (!gHasOverride) a.settings.set(viewKey, "pads");
     return;
   }
   const bool padsFront = padsInFront(a);
@@ -353,7 +240,6 @@ void toggleMainView(App& a) {
   }
   bringDocked(to);
   a.focusWindow = padsFront ? "Playlist" : "Live pads";
-  if (!gHasOverride) a.settings.set(viewKey, padsFront ? "playlist" : "pads");
 }
 
 bool padsInFront(App& a) {
@@ -367,8 +253,6 @@ void showPlaylist(App& a) {
   a.showPlaylist = true;
   if (ImGuiWindow* list = findWindow("Playlist")) bringDocked(list);
   a.focusWindow = "Playlist";
-  if (gActive == Preset::Live && a.showLivePads && !gHasOverride) a.settings.set("ui.layout.live.view", "playlist");
-  if (gActive == Preset::Logic && !gHasOverride) a.settings.set("ui.layout.logic.view", "playlist");  // c080-pads-polish
 }
 
 void showPads(App& a) {

@@ -1,0 +1,166 @@
+--- topic
+id: settings/piano/autoDrawCurve
+kind: setting
+title: Draw with
+summary: The curve drawn in automation lanes and clips: stepped, linear or smooth.
+keywords: [automation, draw, curve]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/chordTones
+kind: setting
+title: Show chord tones
+summary: Shades the piano roll rows of the song chord's tones while that chord sounds.
+keywords: [chords, piano roll]
+tags: [settings]
+status: draft
+---
+In the piano roll's View menu. The keyboard marks the chord's tones with small dots (the root's larger): the chord under the pointer, or at the playhead while the song plays. Hovering a note names its place in the chord ("E4, the 3rd of C"). Off by default; nothing shows in a song without chords.
+
+--- topic
+id: settings/piano/editableGhosts
+kind: setting
+title: Editable ghost notes
+summary: Clicking another channel's ghost note switches to that channel with the note selected.
+keywords: [ghost notes, piano roll]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/fitMode
+kind: setting
+title: Fit to chords mode
+summary: The way Fit to chords fitted notes last time (it opens with it).
+keywords: [chords, fit]
+tags: [settings]
+status: draft
+---
+0 Keep passing notes, 1 Nearest chord tone, 2 Follow the root.
+
+--- topic
+id: settings/piano/followKeyMarkers
+kind: setting
+title: Scale follows key markers
+summary: The piano roll's scale highlight follows the song's key markers.
+keywords: [scale, key, markers]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/laneGrid/fine
+kind: setting
+title: Fine lane snap
+summary: The snap grid of the piano roll's fine pitch lane, from off to an octave.
+keywords: [lane, snap, fine pitch]
+tags: [settings]
+status: draft
+---
+Hold Alt while drawing to place freely.
+
+--- topic
+id: settings/piano/laneGrid/modX
+kind: setting
+title: Mod X lane snap
+summary: The snap grid of the piano roll's Mod X lane: off, 1/4, 1/8, 1/16 or 10 %.
+keywords: [lane, snap, mod x]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/laneGrid/modY
+kind: setting
+title: Mod Y lane snap
+summary: The snap grid of the piano roll's Mod Y lane: off, 1/4, 1/8, 1/16 or 10 %.
+keywords: [lane, snap, mod y]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/laneGrid/pan
+kind: setting
+title: Pan lane snap
+summary: The snap grid of the piano roll's pan lane: off, 1/4, 1/8 or 1/10.
+keywords: [lane, snap, pan]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/laneGrid/release
+kind: setting
+title: Release lane snap
+summary: The snap grid of the piano roll's release lane: off, 1/4, 1/8, 1/16 or 10 %.
+keywords: [lane, snap, release]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/laneGrid/velocity
+kind: setting
+title: Velocity lane snap
+summary: The snap grid of the velocity lane, and of other lanes without their own.
+keywords: [lane, snap, velocity]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/laneHeight
+kind: setting
+title: Lane height
+summary: Height of the piano roll's lower lane in pixels; 0 is automatic.
+keywords: [lane, height, piano roll]
+tags: [settings]
+status: draft
+---
+Drag the splitter above it; double-click it for automatic.
+
+--- topic
+id: settings/piano/previewWhilePlaying
+kind: setting
+title: Preview notes while playing
+summary: Clicking or dragging notes plays them even while the song plays.
+keywords: [preview, notes, playing]
+tags: [settings]
+status: draft
+---
+Also in the Tracker.
+
+--- topic
+id: settings/piano/recentChords
+kind: setting
+title: Recent chords
+summary: The chord stamp's recently used chords, newest first, up to six.
+keywords: [chords, stamp, recent]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/piano/snapChordTones
+kind: setting
+title: Snap to chord tones
+summary: Drawn, moved and played notes land on the tones of the song chord above them.
+keywords: [chords, snap, piano roll]
+tags: [settings]
+status: draft
+---
+In the piano roll's View menu. A note goes to the nearest tone of the chord at its start (ties go down, at most 6 semitones); a note dragged only sideways keeps its pitch. Notes played on a MIDI keyboard follow the chord at the playhead in song mode; elsewhere "Snap played notes to the scale" applies. Off by default.
+
+--- topic
+id: settings/piano/snapIncomingMidi
+kind: setting
+title: Snap played notes to the scale
+summary: Notes from a MIDI keyboard sound and record on the highlighted scale.
+keywords: [scale, midi, snap]
+tags: [settings]
+status: draft
+---
+Only while a scale is shown.

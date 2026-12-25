@@ -1,0 +1,36 @@
+--- topic
+id: playlist/toolbar/follow
+kind: control
+title: Auto scrolling
+summary: The view follows the song position while it plays.
+hint: runtime (state: Auto scrolling is on: the playlist follows the song position while it plays (click to keep the view still)/Auto scrolling is off: the view stays where you put it while the song plays (click to follow the song position))
+keywords: [scroll, follow, view, position]
+tags: [playlist]
+status: draft
+---
+Click to turn auto scrolling on or off. While it is on, the playlist follows the song as it plays in song mode. It pauses while you hold a mouse button down.
+
+--- topic
+id: playlist/picker/row[#source:*]
+kind: control
+title: Clip source row
+summary: One pattern, audio channel or automation clip you can place in the playlist.
+hint: runtime (built from the kind of source)
+keywords: [source, pattern, audio, automation, picker]
+tags: [playlist]
+status: draft
+---
+Click to make it the current source, and drag it into the playlist. Click with Ctrl held to pick several, or with Shift held for a range. Hold the button down to hear the source. Double-click to edit it: a pattern opens the channel rack, audio opens its channel settings, automation opens its editor. Right-click for its menu.
+
+--- topic
+id: playlist/picker/tab[#option:*]
+kind: control
+title: Picker tab
+summary: Shows the patterns, audio clips or automation clips in the picker panel.
+hint: runtime (built from the tab)
+keywords: [picker, tab, patterns, audio, automation]
+tags: [playlist]
+status: draft
+---
+Click to list pattern, audio or automation sources. Right-click to turn on or off hearing a source while you press it.
+

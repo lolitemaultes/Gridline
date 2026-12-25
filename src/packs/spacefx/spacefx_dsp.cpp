@@ -10,6 +10,7 @@
 #include "sfx_hall.h"
 #include "sfx_mod.h"
 #include "spacefx.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx {
 
@@ -326,7 +327,7 @@ double SmoothCurve::at(double t) const {
   const double s = (t - x[a]) / h, s2 = s * s, s3 = s2 * s;
   const double v = (2 * s3 - 3 * s2 + 1) * y[a] + (s3 - 2 * s2 + s) * h * m[a] + (3 * s2 - 2 * s3) * y[i] + (s3 - s2) * h * m[i];
   // Monotone by construction; the clamp only removes rounding outside the segment's range.
-  return std::clamp(v, std::min(y[a], y[i]), std::max(y[a], y[i]));
+  return gl::clampSafe(v, std::min(y[a], y[i]), std::max(y[a], y[i]));
 }
 
 ConvCurve::ConvCurve(const std::vector<EnvPoint>& pts, bool smooth) : p_(&pts), sm_(smooth), sc_(smooth ? pts : std::vector<EnvPoint>{}) {}

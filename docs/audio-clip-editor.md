@@ -25,7 +25,9 @@ views, picked with **Main | Advanced** in its header. Gridline remembers the one
   start and end handles (drop a file on it to replace the sample, or use **Replace sample...**),
   then the groups in that window's order: **Playback**, **Time stretching** and **Processing**;
   **Volume envelope** and **Filter**; **LFO**, **Root and voice** and **Channel**; **FX shape**,
-  **FX tone** and **FX space**. Each knob shows its name above and its value below. It fits the
+  **FX tone** and **FX space**. **Channel** has the cut groups beside the channel's volume, pan and
+  pitch: notes of this channel stop the channels whose **Cut by** has the number in its **Cuts**
+  (the same number in both makes the channel cut itself). Each knob shows its name above and its value below. It fits the
   window at its normal size without scrolling; in a small window the page scrolls. The clip's own
   settings (gain, fades, warp and the rest) are on Advanced.
 - **Advanced** is the full window described below: the tools row, the clip's waveform editor and
@@ -38,42 +40,6 @@ undo step. Switching keeps the clip, its time selection and the tab you were on.
 Where it shows:
 
 - **Studio:** a window of its own.
-- **Clips:** the band at the bottom shows it in the band's own way, as cards side by side like the
-  device chain's, all inside the band (nothing opens over the clip grid or the arrangement). The
-  clip band shows the selected audio clip; the device band shows a sampler channel in its card the
-  same way (with the clip chosen in the arrangement, else its first clip, else the channel alone).
-  From the left:
-  - the **head card**: the colour, the name, the previous and next preset and the menu in its
-    title; the file, its rate and length, its warp markers, how many clips share the sample and
-    how many more are selected; the mixer track (and a free one), **Open in Loupe**, and the
-    channel's **Volume**, **Pan** and **Pitch**;
-  - the **sample display**: the tools (pointer, warp, slip, fade, slice, pencil, scrub, zoom),
-    **Snap**, the preview and its loop, the view menu (**Wave** or **Spectrum**, **Bars** or
-    **Time**, the snap grid, **Follow**), the live analysis and **Edit audio...**, over the
-    waveform and its **SAMPLE** strip (without a clip: the whole sample with its handles and loop);
-  - a card per module, in the tabs' order: for a clip of the clip grid **Launch** and **Follow
-    action** first, then **Clip**, **Fades**, **Warp**, then the sample's (**Sample**, **Sample
-    warp**, **Playback**, **Voice**, **Envelope**, **Filter**, **LFO**, **FX shape**, **FX tone**,
-    **FX space**) and the channel's (**Channel**, **Polyphony**, **Echo**, **Layer and MIDI**,
-    **Note processors**, **Macros**). Each card has every control of its module, fitted to the
-    band's height (the display shows when the band is tall enough for it).
-
-  The cards scroll sideways inside the band when they do not all fit (the mouse wheel over them,
-  or the scroll bar under them). Click a card's arrow, or double-click its title, to fold it to a
-  narrow strip; click the strip to open it again. **Channel settings** of a sampler select its
-  card and show it there, with that tab's first card in view; a tab asked for does the same. Asked for in a window (the device's window
-  button), the settings open as this window. Nothing opens above the band: other instruments and
-  effects open in their own windows, as in Studio.
-- **Smooth:** in Smooth's own places. The inspector's **Region** card has the region's own
-  settings as rows, under its name, mute, loop, position and length: **Clip** (gain, semitones,
-  cents, normalize gain, reverse, the loop's start; takes and **Reset loop start** in its menu),
-  **Fades** (shapes, lengths, curves, **Auto crossfade**) and **Warp** (follow tempo, fit to tempo,
-  half, twice, original, stretch, speed, the warp markers and their menu, the stretch engine).
-  Double-clicking an audio region opens the card. The lower pane's **Audio** tab is the audio
-  editor: a local inspector on its left (the region and its channel, the menu and the presets at
-  its head with the mixer track box under the name, then a section for each of the sample's and
-  the channel's modules, **Output** last;
-  click a section's name to fold or unfold it) and the tools and the waveform on its right.
 - **Tracker:** the Sample editor in the lower band holds this window, drawn in the Tracker's own
   look (its bevelled panels, buttons, knobs and colours). Every way in opens it there: a
   double-click on an audio clip, **Edit clip...**, a Sampler's **Channel settings** and **Open
@@ -92,8 +58,11 @@ Where it shows:
 ## The header
 
 The clip's (or channel's) colour and name, its warp markers, the file (its rate, mono or stereo
-and length) and how many clips share the sample. With several audio clips selected it says how
-many more are selected. On the right: the mixer track box, where a plugin window's header has it
+and length; for a surround file, see below) and how many clips share the sample. A stereo file whose two sides are identical, such as
+the render of an instrument that plays in the middle, says **stereo (both sides identical)**: it is
+still a two-channel file, kept in memory as one copy. The render of an installed instrument whose output
+is one channel is like this (see [the plugin report](plugin-safety.md#the-plugin-report)). With
+several audio clips selected it says how many more are selected. On the right: the mixer track box, where a plugin window's header has it
 (it shows the track the channel plays through; click it for the mixer's tracks, **Route to a free
 mixer track** first; each pick is one undo step) and the free track's button beside it, the
 sampler's presets (previous and next when the header is narrow) and the menu (the sampler's
@@ -101,6 +70,24 @@ presets, load and save, copy and paste, randomize, reset, replace the instrument
 colour, delete, the piano roll, **Show in the channel rack**, **Make this clip's sample unique**
 and the **Audio tools** submenu). The channel's volume, pan, pitch and **Open in Loupe** are in the
 **Output** module (see below).
+
+### Surround files (5.1 and 7.1)
+
+A sample with six or eight channels (a 5.1 or 7.1 file) plays its front left and right only: the
+header says **5.1 front pair** (or **7.1 front pair**). Gridline never folds it on its own when a
+project opens.
+
+To hear the whole file in stereo, click **Fold to stereo** on the sample's line, under the
+waveform. Every speaker is then mixed into left and right (the centre into both, the surround
+speakers into their own side, the subwoofer left out), the way a stereo system plays a surround
+file; the header says **5.1 folded** and the button stays lit as **Folded to stereo**. Click it
+again to hear the front pair. Each click is one undo step.
+
+The choice belongs to the project and to the file: every channel and clip that plays the file plays
+it the same way, and the choice is saved with the project, travels with the file when the project is
+packaged or a missing file is found again, and reaches everyone in a shared session. It works
+whether the project's own surround (see [Mixer](mixer.md#surround)) is on or off. An `.flp` export
+does not carry the choice; its report lists the folded files.
 
 ## The waveform
 
@@ -168,8 +155,7 @@ The tabs and their modules:
 
 **This clip** (blue)
 
-- **Clip** tab: **Launch** (Clips, a clip of the clip grid: its launch settings and follow
-  actions), **Clip** and **Fades**.
+- **Clip** tab: **Clip** and **Fades**.
 - **Clip:** **Gain** and **Pan** (this clip only; the playlist shows a changed gain or pan in the
   clip's name strip), **Semitones** and **Cents**, **Normalize gain**, **Reverse** (this clip),
   **Mute**, **Loop** and the loop's start. Its menu has **Reset loop start** and the takes (the
@@ -223,7 +209,7 @@ plays)
 - **Polyphony:** voices, glide, mono and porta, and cut groups.
 - **Echo:** the channel's note echoes.
 - **Layer and MIDI:** layer children and the layer mode, display group and MIDI input.
-- **Note processors** and **Macros.**
+- **Note effects** and **Macros.**
 
 ## Edit audio and analysis
 
@@ -235,8 +221,7 @@ and keeps the old one; the clip plays the new file, as one undo step. Its **Send
 has **Split stems...**, **Chop**, **To sampler**, **To slicer**, **Export WAV** and **Consolidate**.
 
 The analysis readout in the tool row measures the clip (or the selection, or the whole sample
-without a clip). In the Clips band it is in the sample display's tool row, and in Smooth in the audio
-editor's tool row.
+without a clip).
 
 ### Reverse and Normalize
 

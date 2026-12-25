@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "../core/ClampSafe.h"
 
 namespace gl::cdelay {
 
@@ -48,7 +49,7 @@ class Line {
   size_t delaySamples(const Settings& s, double hostTempo) const {
     const double bpm = s.bpm > 0 ? s.bpm : std::max(1.0, hostTempo);
     double d = s.stepRound ? (s.ticks / 48.0) * std::nearbyint(sr_ * 15.0 / bpm) : std::nearbyint(sr_ * s.ticks * 0.3125 / bpm);
-    return static_cast<size_t>(std::clamp(d, 1.0, static_cast<double>(buf_[0].size() / 2)));
+    return static_cast<size_t>(gl::clampSafe(d, 1.0, static_cast<double>(buf_[0].size() / 2)));
   }
   void process(const Settings& s, double hostTempo, float* L, float* R, int n) {
     const size_t N = buf_[0].size();

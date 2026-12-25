@@ -1,0 +1,885 @@
+--- topic
+id: plugin[gl.transplit]
+kind: window
+title: Transient Split
+summary: Splits the sound into transient and sustain parts, each with its own level and effect.
+keywords: [transient, sustain, split, dynamics]
+tags: [plugins, effects]
+status: draft
+---
+Each part has its own level, tilt and on switch, and one effect: saturate, bounce, diffuse, blur or echo. Each part can also go to its own route. There are Gridline and Reference engines, and each one keeps its own settings.
+
+--- topic
+id: plugin[gl.transplit]/params/engine
+kind: pluginParam
+param: 27
+title: Engine
+summary: Gridline or Reference; each keeps its own settings.
+keywords: [engine]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.transplit]/params/split
+kind: pluginParam
+param: 0
+title: Split
+summary: Splits the change into a low and a high band at this frequency; at 20 Hz it is off.
+keywords: [split, crossover]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/splitBalance
+kind: pluginParam
+param: 1
+title: Split balance
+summary: Which band the change acts on most: positive spares the lows, negative the highs.
+keywords: [balance, band]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only. It needs a split above 20 Hz.
+
+--- topic
+id: plugin[gl.transplit]/params/transientLevel
+kind: pluginParam
+param: 2
+title: Transient level
+summary: How loud the transient part is, from silent to +12 dB.
+keywords: [transient, level]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/transientTilt
+kind: pluginParam
+param: 11
+title: Transient tilt
+summary: Tilts the transient part darker or brighter by up to 6 dB.
+keywords: [transient, tilt]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/transientOn
+kind: pluginParam
+param: 23
+title: Transient on
+summary: Keeps or drops the transient part.
+keywords: [transient, on]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/transientEffect
+kind: pluginParam
+param: 13
+title: Transient effect
+summary: The effect on the transient part: saturate, bounce, diffuse, blur, echo or off.
+keywords: [transient, effect]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/transientEffectMix
+kind: pluginParam
+param: 14
+title: Transient effect mix
+summary: How much of the transient effect is heard.
+keywords: [transient, effect, mix]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/transientEffectA
+kind: pluginParam
+param: 15
+title: Transient effect A
+summary: The transient effect's first knob: drive, spacing, depth or feedback.
+keywords: [transient, effect]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/transientEffectB
+kind: pluginParam
+param: 16
+title: Transient effect B
+summary: The transient effect's second knob: tone, decay, size, length or time.
+keywords: [transient, effect]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/transientEchoSync
+kind: pluginParam
+param: 25
+title: Transient echo sync
+summary: Times the transient echo to the tempo.
+keywords: [transient, echo, sync]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainLevel
+kind: pluginParam
+param: 4
+title: Sustain level
+summary: How loud the sustain part is, from silent to +12 dB.
+keywords: [sustain, level]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainTilt
+kind: pluginParam
+param: 12
+title: Sustain tilt
+summary: Tilts the sustain part darker or brighter by up to 6 dB.
+keywords: [sustain, tilt]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainOn
+kind: pluginParam
+param: 24
+title: Sustain on
+summary: Keeps or drops the sustain part.
+keywords: [sustain, on]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainEffect
+kind: pluginParam
+param: 17
+title: Sustain effect
+summary: The effect on the sustain part: saturate, bounce, diffuse, blur, echo or off.
+keywords: [sustain, effect]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainEffectMix
+kind: pluginParam
+param: 18
+title: Sustain effect mix
+summary: How much of the sustain effect is heard.
+keywords: [sustain, effect, mix]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainEffectA
+kind: pluginParam
+param: 19
+title: Sustain effect A
+summary: The sustain effect's first knob: drive, spacing, depth or feedback.
+keywords: [sustain, effect]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainEffectB
+kind: pluginParam
+param: 20
+title: Sustain effect B
+summary: The sustain effect's second knob: tone, decay, size, length or time.
+keywords: [sustain, effect]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainEchoSync
+kind: pluginParam
+param: 26
+title: Sustain echo sync
+summary: Times the sustain echo to the tempo.
+keywords: [sustain, echo, sync]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/detection
+kind: pluginParam
+param: 3
+title: Detection
+summary: How sharply transients are picked out: sharp, medium or soft.
+keywords: [detection, transient]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sensitivity
+kind: pluginParam
+param: 9
+title: Sensitivity
+summary: How easily a sound counts as a transient.
+keywords: [sensitivity, transient]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/hold
+kind: pluginParam
+param: 10
+title: Hold
+summary: How long a transient is held, up to 50 ms.
+keywords: [hold, transient]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/release
+kind: pluginParam
+param: 5
+title: Release
+summary: How fast a transient fades back into the sustain: short, medium or long.
+keywords: [release, transient]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/drive
+kind: pluginParam
+param: 6
+title: Drive
+summary: Saturates the whole output.
+keywords: [drive, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/mix
+kind: pluginParam
+param: 7
+title: Mix
+summary: How much of the processed sound is heard against the dry sound.
+keywords: [mix]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/gain
+kind: pluginParam
+param: 8
+title: Gain
+summary: The output level, up to 18 dB either way.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/lookAhead
+kind: pluginParam
+param: 21
+title: Look-ahead
+summary: Delays the sound 1.5 ms so transients are caught from their start.
+keywords: [look-ahead, latency]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/stereoLink
+kind: pluginParam
+param: 22
+title: Stereo link
+summary: Detects transients on both sides together.
+keywords: [stereo, link]
+tags: [plugins, effects]
+status: draft
+---
+Gridline engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/transientSendRoute
+kind: pluginParam
+param: 70
+title: Transient send route
+summary: A route that receives the transient part.
+keywords: [send, route]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/sustainSendRoute
+kind: pluginParam
+param: 71
+title: Sustain send route
+summary: A route that receives the sustain part.
+keywords: [send, route]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/detectionSource
+kind: pluginParam
+param: 72
+title: Detection source
+summary: Where transients are detected: the track's sidechain or a route.
+keywords: [sidechain, detection]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSensitivity
+kind: pluginParam
+param: 28
+title: Sensitivity
+summary: How easily a sound counts as a transient.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refHold
+kind: pluginParam
+param: 29
+title: Hold
+summary: How long a transient is held, 1 to 250 ms.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refRelease
+kind: pluginParam
+param: 30
+title: Release
+summary: How fast a transient fades, 1 to 250 ms.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTransientLevel
+kind: pluginParam
+param: 31
+title: Transient level
+summary: How loud the transient part is, up to +12 dB.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSustainLevel
+kind: pluginParam
+param: 32
+title: Sustain level
+summary: How loud the sustain part is, up to +12 dB.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTransientTilt
+kind: pluginParam
+param: 33
+title: Transient tilt
+summary: Tilts the transient part darker or brighter by up to 6 dB.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSustainTilt
+kind: pluginParam
+param: 34
+title: Sustain tilt
+summary: Tilts the sustain part darker or brighter by up to 6 dB.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refLookAhead
+kind: pluginParam
+param: 61
+title: Look-ahead
+summary: Detects transients 2 ms early.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refStereoLink
+kind: pluginParam
+param: 62
+title: Stereo link
+summary: Detects transients on both sides together.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refDetectionMode
+kind: pluginParam
+param: 63
+title: Detection mode
+summary: How often transients can trigger: smooth, balanced or dense.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTransientOn
+kind: pluginParam
+param: 64
+title: Transient on
+summary: Keeps or drops the transient part.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSustainOn
+kind: pluginParam
+param: 65
+title: Sustain on
+summary: Keeps or drops the sustain part.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTransientEffect
+kind: pluginParam
+param: 66
+title: Transient effect
+summary: The effect on the transient part: saturation, bounce, diffusion, delay or off.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only. Blur does nothing in this engine.
+
+--- topic
+id: plugin[gl.transplit]/params/refSustainEffect
+kind: pluginParam
+param: 67
+title: Sustain effect
+summary: The effect on the sustain part: saturation, bounce, diffusion, delay or off.
+keywords: [reference]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only. Blur does nothing in this engine.
+
+--- topic
+id: plugin[gl.transplit]/params/refTDiffusionMix
+kind: pluginParam
+param: 35
+title: Transient diffusion mix
+summary: How much of the transient diffusion is heard.
+keywords: [transient, diffusion]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTDiffusionDepth
+kind: pluginParam
+param: 36
+title: Transient diffusion depth
+summary: How strongly the transient diffusion smears.
+keywords: [transient, diffusion]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTDiffusionDelay
+kind: pluginParam
+param: 37
+title: Transient diffusion size
+summary: How large the transient diffusion is.
+keywords: [transient, diffusion]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTSaturationMix
+kind: pluginParam
+param: 41
+title: Transient saturation mix
+summary: How much of the transient saturation is heard.
+keywords: [transient, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTSaturationDrive
+kind: pluginParam
+param: 42
+title: Transient saturation drive
+summary: How hard the transient saturation drives, up to 18 dB.
+keywords: [transient, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTSaturationWarmth
+kind: pluginParam
+param: 43
+title: Transient saturation warmth
+summary: Darkens the transient saturation.
+keywords: [transient, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTBounceMix
+kind: pluginParam
+param: 47
+title: Transient bounce mix
+summary: How much of the transient bounce is heard.
+keywords: [transient, bounce]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTBounceAmpCurve
+kind: pluginParam
+param: 48
+title: Transient bounce decay
+summary: How the transient bounce's taps fade.
+keywords: [transient, bounce]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTBounceTimeCurve
+kind: pluginParam
+param: 49
+title: Transient bounce spacing
+summary: How the transient bounce's taps are spaced.
+keywords: [transient, bounce]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTDelayMix
+kind: pluginParam
+param: 53
+title: Transient delay mix
+summary: How much of the transient delay is heard.
+keywords: [transient, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTDelayTime
+kind: pluginParam
+param: 54
+title: Transient delay time
+summary: How long the transient delay waits, up to 2 seconds.
+keywords: [transient, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTDelaySyncedTime
+kind: pluginParam
+param: 55
+title: Transient delay synced time
+summary: The transient delay's time in 16th notes, when synced.
+keywords: [transient, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTDelayFeedback
+kind: pluginParam
+param: 56
+title: Transient delay feedback
+summary: How many times the transient delay repeats.
+keywords: [transient, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refTDelaySync
+kind: pluginParam
+param: 68
+title: Transient delay sync
+summary: Times the transient delay to the tempo.
+keywords: [transient, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSDiffusionMix
+kind: pluginParam
+param: 38
+title: Sustain diffusion mix
+summary: How much of the sustain diffusion is heard.
+keywords: [sustain, diffusion]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSDiffusionDepth
+kind: pluginParam
+param: 39
+title: Sustain diffusion depth
+summary: How strongly the sustain diffusion smears.
+keywords: [sustain, diffusion]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSDiffusionDelay
+kind: pluginParam
+param: 40
+title: Sustain diffusion size
+summary: How large the sustain diffusion is.
+keywords: [sustain, diffusion]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSSaturationMix
+kind: pluginParam
+param: 44
+title: Sustain saturation mix
+summary: How much of the sustain saturation is heard.
+keywords: [sustain, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSSaturationDrive
+kind: pluginParam
+param: 45
+title: Sustain saturation drive
+summary: How hard the sustain saturation drives, up to 18 dB.
+keywords: [sustain, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSSaturationWarmth
+kind: pluginParam
+param: 46
+title: Sustain saturation warmth
+summary: Darkens the sustain saturation.
+keywords: [sustain, saturation]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSBounceMix
+kind: pluginParam
+param: 50
+title: Sustain bounce mix
+summary: How much of the sustain bounce is heard.
+keywords: [sustain, bounce]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSBounceAmpCurve
+kind: pluginParam
+param: 51
+title: Sustain bounce decay
+summary: How the sustain bounce's taps fade.
+keywords: [sustain, bounce]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSBounceTimeCurve
+kind: pluginParam
+param: 52
+title: Sustain bounce spacing
+summary: How the sustain bounce's taps are spaced.
+keywords: [sustain, bounce]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSDelayMix
+kind: pluginParam
+param: 57
+title: Sustain delay mix
+summary: How much of the sustain delay is heard.
+keywords: [sustain, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSDelayTime
+kind: pluginParam
+param: 58
+title: Sustain delay time
+summary: How long the sustain delay waits, up to 2 seconds.
+keywords: [sustain, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSDelaySyncedTime
+kind: pluginParam
+param: 59
+title: Sustain delay synced time
+summary: The sustain delay's time in 16th notes, when synced.
+keywords: [sustain, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSDelayFeedback
+kind: pluginParam
+param: 60
+title: Sustain delay feedback
+summary: How many times the sustain delay repeats.
+keywords: [sustain, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.transplit]/params/refSDelaySync
+kind: pluginParam
+param: 69
+title: Sustain delay sync
+summary: Times the sustain delay to the tempo.
+keywords: [sustain, delay]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.

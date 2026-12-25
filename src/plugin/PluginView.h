@@ -72,6 +72,14 @@ class View {
 
 std::unique_ptr<View> createView(Instance& inst);
 
+// The calling thread's current OpenGL binding, saved before and restored
+// after foreign code runs (plugin interfaces opening may bind their own).
+struct GlBinding {
+  void* a = nullptr;
+  void* b = nullptr;
+  unsigned long c = 0;
+};
+
 // A window for a hosted plugin's own interface (see the top of this file).
 // Sizes and positions in the window system's logical units; positions are
 // global and top-left based.
@@ -95,6 +103,8 @@ class HostWindow {
   // Checks (tests, dev): bar frames drawn, owned by the window showing
   // Gridline's editor, on screen, size of the plugin's own view.
   virtual int barFrames() const = 0;
+  // The binding is the bar's own: it goes with this window, so nobody may restore it afterwards.
+  virtual bool ownsGl(const GlBinding& g) const = 0;
   virtual bool ownedByEditor() const = 0;
   virtual bool visible() const = 0;
   virtual bool pluginViewSize(int& w, int& h) const = 0;
@@ -113,13 +123,6 @@ class HostWindow {
 std::unique_ptr<HostWindow> createHostWindow(View& owner, const std::string& title, const host::layout::WindowLayout& L, bool resizable,
                                              bool barOnly, Surface& bar, const int* place, int index);
 
-// The calling thread's current OpenGL binding, saved before and restored
-// after foreign code runs (plugin interfaces opening may bind their own).
-struct GlBinding {
-  void* a = nullptr;
-  void* b = nullptr;
-  unsigned long c = 0;
-};
 GlBinding currentGl();
 void restoreGl(const GlBinding& g);
 
@@ -149,6 +152,8 @@ class Frame final : public Surface {
   Instance& inst_;
   void* ctx_ = nullptr;  // ImGuiContext*
   int pendingResize_ = 0;  // frames left for the host to take a requested size
+  int askedAt_[2] = {0, 0};  // the window's size when it was asked: the same afterwards, the host said no
+  int measured_[2] = {0, 0};  // the editor's size in the frame before: one it keeps is asked for
   bool rendererReady_ = false;
   bool layoutDone_ = false;
   bool placeRack_ = false;

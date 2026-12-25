@@ -1,0 +1,141 @@
+--- topic
+id: cmd:auto.cancel
+kind: command
+title: Close tool or clear selection
+summary: Closes an open automation tool, or else clears the point selection.
+keywords: [cancel, close]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.copy
+kind: command
+title: Copy points
+summary: Copies the selected automation points.
+keywords: [copy, points]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.cut
+kind: command
+title: Cut points
+summary: Copies the selected points, then deletes them.
+keywords: [cut, points]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.delete
+kind: command
+title: Delete selected points
+summary: Deletes the selected points of the automation clip.
+keywords: [delete, points]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.deselect
+kind: command
+title: Deselect
+summary: Clears the point selection.
+keywords: [deselect]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.invertSelection
+kind: command
+title: Invert selection
+summary: Selects the unselected points and deselects the selected ones.
+keywords: [invert, selection]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.lfo
+kind: command
+title: LFO tool
+summary: Opens the LFO tool, which writes a wave over the selection or the whole clip.
+keywords: [lfo, wave]
+tags: [automation]
+status: draft
+---
+It has shape, speed, phase, tension and gate, with a live preview. Two or more selected points make it write over the selection only.
+
+--- topic
+id: cmd:auto.paste
+kind: command
+title: Paste points
+summary: Inserts the copied points at the last selected point or the song position.
+keywords: [paste, points]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.pasteReplace
+kind: command
+title: Paste, replacing points
+summary: Pastes like Paste, with the pasted points replacing the ones already there.
+keywords: [paste, replace]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.quantize
+kind: command
+title: Quantize points
+summary: Snaps the selected points, or all of them, to the snap grid.
+keywords: [quantize, snap]
+tags: [automation]
+status: draft
+---
+Points landing on the same tick keep only the last.
+
+--- topic
+id: cmd:auto.selectAll
+kind: command
+title: Select all points
+summary: Selects every point of the automation clip.
+keywords: [select, all]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.toolDelete
+kind: command
+title: Delete tool
+summary: Switches to the delete tool: click or drag over points to delete them.
+keywords: [delete, tool]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.toolDraw
+kind: command
+title: Draw tool
+summary: Switches to the draw tool: click to add points, drag points and curve rings.
+keywords: [draw, tool]
+tags: [automation]
+status: draft
+---
+
+--- topic
+id: cmd:auto.toolSelect
+kind: command
+title: Select tool
+summary: Switches to the select tool: drag a box to select points.
+keywords: [select, tool]
+tags: [automation]
+status: draft
+---

@@ -15,6 +15,7 @@
 #include "../../engine/Program.h"
 #include "../Packs.h"
 #include "junction.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -336,7 +337,7 @@ void prepareJunction(const PluginState& state, const JGraph& gIn, ChannelAux& au
       if (feedback[k] && src >= 0) {
         e.ring = a->rings++;
         const RunNode& sn = a->nodes[static_cast<size_t>(src)];
-        a->ringSrc.push_back(sn.firstOut + std::clamp(l.sp, 0, sn.outs - 1));
+        a->ringSrc.push_back(sn.firstOut + gl::clampSafe(l.sp, 0, sn.outs - 1));
       } else if (arrive > leave) {
         const int d = std::min(arrive - leave, kJMaxLatency);
         DelayLine dl;
@@ -537,8 +538,9 @@ struct JRuntime::Impl {
     if (s == seen && hostedFor == &a) return;
     seen = s;
     hostedFor = &a;
-    for (size_t i = 0; i < a.nodes.size(); ++i) {
-      hgen[i] = nullptr, hfx[i] = nullptr;
+    // All of them: this may be a smaller graph, and a plugin past its end is deleted once `ack` has moved on.
+    hgen.fill(nullptr), hfx.fill(nullptr);
+    for (size_t i = 0; i < std::min(a.nodes.size(), static_cast<size_t>(kJMaxNodes)); ++i) {
       if (!a.nodes[i].hosted || !s) continue;
       for (const HostedEntry& e : s->entries)
         if (e.id == a.nodes[i].id && e.hash == a.nodes[i].hash) {
@@ -667,6 +669,12 @@ void JRuntime::stopSound() {
   allOff();
   for (size_t i = 0; i < static_cast<size_t>(kJMaxNodes); ++i)
     if (Effect* f = d_->fx(i)) f->stopSound();
+}
+
+int JRuntime::hostedHeld() const {
+  int n = 0;
+  for (size_t i = 0; i < static_cast<size_t>(kJMaxNodes); ++i) n += d_->hgen[i] || d_->hfx[i] ? 1 : 0;
+  return n;
 }
 
 bool JRuntime::ownPlayback() const {
@@ -910,7 +918,7 @@ void JRuntime::run(const PluginState& host, const ProcessContext& ctx, float* L,
           Generator* g = d_->gen(si);
           if (!g || e.port > g->auxOutputCount() || !g->auxOutput(e.port - 1, sl, sr) || !sl || !sr) return;
         } else {
-          const size_t b = static_cast<size_t>(sn.firstOut + std::clamp(e.port, 0, sn.outs - 1)) * kFrames;
+          const size_t b = static_cast<size_t>(sn.firstOut + gl::clampSafe(e.port, 0, sn.outs - 1)) * kFrames;
           sl = a.bufL.data() + b, sr = a.bufR.data() + b;
         }
       }

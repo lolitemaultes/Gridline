@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <string>
 #include "DuskGridUi.h"
 #include "PluginUI.h"
 
@@ -32,9 +33,14 @@ inline Pass& pass() {
 // True while the header row draws the editor's strip items.
 inline bool inStrip() { return pass().on; }
 // The strip's frame (card, the caption) is drawn: the editor is drawn alone.
-inline bool frame(const PluginTarget& t) { return !inStrip() && !pui::headerDrawn(t); }
+// (K-543: also when the header had no room for the strip's items on its row: the editor keeps its strip in its body)
+inline bool hostTook(const PluginTarget& t) { return pui::headerDrawn(t) && pui::headerShowsSwitches(t); }
+inline bool frame(const PluginTarget& t) { return !inStrip() && !hostTook(t); }
 // The strip's items (switches, status, meter) are drawn: on the header row, or in the editor drawn alone.
-inline bool items(const PluginTarget& t) { return inStrip() || !pui::headerDrawn(t); }
+inline bool items(const PluginTarget& t) { return inStrip() || !hostTook(t); }
+// K-543: the strip is drawn in the editor's own body because the header row had no room for it (a section's title
+// row): an editor may then start its items at the card's left edge (its title is on the header).
+inline bool inBody(const PluginTarget& t) { return !inStrip() && pui::headerDrawn(t) && !pui::headerShowsSwitches(t); }
 // The parts that stay in the editor's own strip when the header is drawn (not in the strip pass).
 inline bool body() { return !inStrip(); }
 
@@ -64,7 +70,7 @@ inline dusk::Canvas begin(const PluginTarget& t, float width, float designW, flo
     cv.o = ImVec2(std::round(pass().at.x - pass().x0 * cv.s), std::round(pass().at.y + 11.0f - pass().yc * cv.s));
     return cv;
   }
-  const bool hdr = pui::headerDrawn(t);
+  const bool hdr = hostTook(t);
   const dusk::Canvas cv = dusk::begin(width, designW, designH, hdr ? crop : -1.0f);
   if (hdr) noteTop(t, cv.p(0, crop).y);
   return cv;
@@ -78,6 +84,17 @@ inline dusk::Canvas pulled(const dusk::Canvas& cv, float dx) {
   return c;
 }
 
+// Tests (GL_HEADER_CHECK): an item of the strip drawn from screen x `x0` on starts left of the strip's own room, so it
+// is over the header's items (the Save icon): on stderr once per editor and item, "B2OVER <type> <item> <px>".
+inline void noteLeft(const PluginTarget& t, float x0, const char* item) {
+  static const bool chk = std::getenv("GL_HEADER_CHECK") != nullptr;
+  if (!chk || !inStrip() || x0 >= pass().at.x - 0.5f) return;
+  const PluginState* st = t.state(app().doc.song());
+  static std::map<std::string, int> seen;
+  if (!seen.emplace((st ? st->type : "?") + item, 1).second) return;
+  std::fprintf(stderr, "B2OVER %s %s %d\n", st ? st->type.c_str() : "?", item, static_cast<int>(std::lround(pass().at.x - x0)));
+}
+
 using EditorFn = void (*)(App&, const PluginTarget&, float);
 // Header parts whose switches are the editor's strip items from design x X0 to X1 (less PULL, the design px the
 // right group is pulled in by), centred on design y YC. The editor returns after its items in the strip pass.
@@ -87,6 +104,7 @@ constexpr int kSlack = 2;
 template <EditorFn Ed, int X0, int X1, int YC, int PULL = 0>
 pui::HeaderParts stripParts(App&, const PluginTarget&) {
   pui::HeaderParts p;
+  p.bodyFallback = true;  // K-543: no room on the row: the editor keeps its strip in its body (never a second header row)
   // (the header asks for its parts with the cursor at its left edge: the room it has is the row's width)
   const float full = static_cast<float>(X1 - X0 - PULL + kSlack);
   const float left = ImGui::GetCursorScreenPos().x, room = std::floor(ImGui::GetContentRegionAvail().x);

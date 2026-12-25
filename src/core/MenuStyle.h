@@ -16,23 +16,10 @@ enum class Block : int {
   // Gathered items (MenuStyles.cpp).
   Navigate,  // song position, zoom, follow, song / live mode
   Record,    // record, metronome, count-in, typing keyboard, recording options
-  Mix,       // mixer windows and mixer layout
-  Program,   // the program menu on the mark: about, settings, shortcuts, welcome screen, quit
-  Track,     // K-112b (Tracks layout): new, duplicate and delete tracks, the track's own menu
-  Window,    // K-112b (Tracks layout): the editors and windows, plugin windows shown or hidden
-  TracksEdit,    // K-112b (Tracks layout): Edit in that layout's grouping (Studio's Edit stays as it is)
-  TracksRecord,  // K-112b (Tracks layout): Record in that layout's grouping (Live keeps Record)
   Pages,         // K-106 (Tracker layout): the pages and header screens, named as the header names them
-  TracksView,    // R04-09 (Tracks layout): the panes the View menu shows (inspector, editors, lists, ...)
   TrackerEdit,     // K-106: Edit with the pattern editor's block and row edits (Studio's Edit commands, regrouped)
   TrackerPattern,  // K-106: the pattern editor's settings (edit mode, edit step, follow, columns)
   TrackerView,     // K-106: Studio's View less the pages and header screens the Tracker names otherwise
-  ClipsCreate,   // K-112c (Clips layout): new audio / MIDI tracks, a marker, imports (then Add in a submenu)
-  ClipsNavigate, // K-112c (Clips layout): the views and bands to go to
-  ClipsRecord,   // K-112c (Clips layout): Arrangement and Session record, the click, the record options
-  TracksFile,    // R04-09 (Tracks layout): File's close items and the Bounce submenu, after the studio's File
-  ClipsFile,     // checkpoint 49 (Clips layout): File as the reference's (Studio's File rows, regrouped)
-  ClipsEdit,     // checkpoint 49 (Clips layout): Edit as the reference's (Studio's Edit, and the clip rows of Patterns)
   Count
 };
 

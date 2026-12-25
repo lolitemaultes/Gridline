@@ -1,4 +1,27 @@
-# Channel rack: cloning, hiding, audio clips, new patterns and polyrhythms
+# Channel rack: cloning, hiding, audio clips, new patterns, polyrhythms and the mixer track
+
+## The mixer track number
+
+The box between a channel's volume knob and its name shows the mixer track it plays into (M is the
+Master). Drag it up or down, or scroll the mouse wheel over it (no button held), to move the channel to
+the next or previous mixer track; right-click it to pick one from the list. A turn of the wheel is one
+undo step and reaches collaborators. When the rack scrolls (many channels, or a long pattern), the plain
+wheel scrolls the rack: click the number first, or hold Ctrl (Cmd on macOS) while scrolling, as for the
+pan and volume knobs.
+
+## Rack size and name width
+
+**Rack size** in the rack's menu makes the rows **Normal** (26 px, as before), **Large** (32 px) or
+**Extra large** (40 px). The headphones button, the knobs, the mixer track box, the name button and
+the steps grow with the rows; the knobs never get smaller than the app's smallest knob, and the
+automatic name column grows by the same amount, so names never get squeezed. A floating rack grows
+once when you change the size, so every row and step fits (as far as the window allows). The
+Tracker's Steps page uses the same size.
+
+Drag the right edge of the name buttons to set how wide the name column is (64 to 320 px). The
+steps take the rest and scroll sideways when they do not fit. Double-click the edge, or choose
+**Rack size > Automatic name width**, to go back to the automatic width. Both settings are yours
+alone: they are kept in your settings, never in the project.
 
 ## Clone with or without the notes
 
@@ -13,12 +36,6 @@ Right-click a channel's name for these:
 
 In the Tracker, the instrument menu has **Clone without notes** too. Each clone is one undo step.
 
-In the Clips and Smooth layouts, right-click a track's header for **Duplicate without notes**: a
-copy of the track right after it, with a copy of its instrument, its effects and its settings, and
-no clips (so no notes). With several tracks selected, each is copied. A track of clips playing
-other instruments gets a track of its own playing a copy of their sound. In Smooth, the **Track**
-menu in the menu bar has it too, for the selected track.
-
 ## A channel's sequence in a new pattern
 
 When a channel has lit steps or notes in the current pattern, its menu offers:
@@ -30,28 +47,13 @@ When a channel has lit steps or notes in the current pattern, its menu offers:
 
 In the Tracker, the instrument menu has **Copy its notes to a new pattern**. Each is one undo step.
 
-In the Clips and Smooth layouts, a track's header menu has **Copy to a new pattern** too (in
-Smooth, the **Track** menu in the menu bar as well, for the selected track). It takes the track's
-notes and steps from its selected clip (else its first clip of the current pattern, else its first
-clip) into a new pattern right after that one, which becomes the current pattern, and puts a clip
-of the new pattern on the track where that clip is, with its length and settings. The original
-clip stays where it was:
-
-- in Smooth the new region lies on the original region, in either **Drag** mode;
-- in Clips a clip of the clip grid goes in the slot under the original (a slot holds one clip; when
-  that slot is taken, or the original is in the last scene, an empty scene is put in under it, as
-  **Duplicate** does); an arrangement clip lies on the original.
-
-The original pattern keeps its notes, and other clips of it stay as they are. One undo step, and it
-reaches collaborators.
-
 ## Deleting several channels
 
 Select channels in the rack (Ctrl+click or Shift+click their names), then right-click one of them
 and choose **Delete**, which shows how many it removes, or press Shift+Delete. One question
 confirms it, and the channels go together with their notes, steps, automation, mixer routing and
-track links, as one undo step that reaches collaborators. The same works for tracks in Clips and
-Smooth and for instruments in the Tracker.
+track links, as one undo step that reaches collaborators. The same works for instruments in the
+Tracker.
 
 ## Transpose
 
@@ -106,6 +108,8 @@ or straight from the playlist: move an audio clip with the pointer out of the pl
 - **On a sample channel's row** (a Sampler or another instrument that plays a sample): its sample is
   replaced; its routing, volume, pan, steps and notes stay. Hold **Shift** to add a new channel
   below it instead.
+  Between two instruments that play a sample, the sample stays too. Projects saved before 0.8.0 load
+  unchanged.
 - **On any other row** (a synth, a drum machine, a plugin): that channel stays as it is and
   the audio goes into a new Sampler channel right below it. The row shows **New channel below**.
 
@@ -114,8 +118,7 @@ the file or the clip, and joins the display group the rack shows. An audio clip 
 brings its sound: the Sampler starts and ends where the clip does (its trimmed edges), plays
 backwards if the clip does, and takes the clip's pitch, stretch and tempo sync and its channel's
 sound settings. The clip itself stays where it was. In the Tracker the same drops work on the
-Steps page. Clips has no channel rack; drop audio on its tracks there instead. Every drop is one
-undo step and reaches collaborators with its audio.
+Steps page. Every drop is one undo step and reaches collaborators with its audio.
 
 ## Colours of new channels and patterns
 
@@ -140,7 +143,11 @@ its steps per bar (orange when the row has a grid of its own) and an orange hand
 its steps. A pattern whose rows already have a grid or a length shows them without the setting.
 
 **The grid.** Click a row's chip. Choose a count in **Steps per bar**, **Per beat** or **Per
-pattern**, or type any count from 1 to 64 in **Other**. The steps play exactly where they fall in
+pattern**, or type any count from 1 to 64 in **Other**. **Note values** picks the grid by note length:
+**1/4**, **1/8**, **1/16** or **1/32**, played **Straight**, as **Triplets** (three in the time of two) or as
+**Quintuplets** (five in the time of four). In 4/4, 1/8 triplets are 12 steps a bar, 1/16 quintuplets 20 and
+1/32 quintuplets 40; a note value that does not fit a whole number of times in the pattern's bar (1/4
+triplets in 3/4) is greyed out. The steps play exactly where they fall in
 the bar, also where that is between two ticks (5 or 7 to the bar), so a row of 5 stays in time
 however long it plays. Under **The steps already set** choose what happens to steps already lit:
 
@@ -165,7 +172,7 @@ what the row does **When the pattern starts again**:
   did before.
 
 A row keeps running through a pattern clip in the playlist that loops the whole pattern and through
-a Clips slot from its launch. A clip that loops only part of the pattern restarts it at its own
+a clip grid slot from its launch. A clip that loops only part of the pattern restarts it at its own
 loop, and playing the pattern on its own (pattern mode) plays its first pass each time round.
 
 **Don't loop** removes the length. **Burn into the pattern** writes the row out as plain content:
@@ -175,7 +182,7 @@ up again (at most 64 bars). Exporting to MIDI or an FL Studio project writes the
 way, since those files have no such rows.
 
 Every change to a grid or a length is one undo step and is shared in a collaboration session. The
-Steps page in the Tracker, the Clips clip view and the Smooth step editor show the same rows. In the
+Steps page in the Tracker shows the same rows. In the
 piano roll a row on its own grid adds the **Row grid** snap, a bracket over each beat with the count,
 and the other rows' steps as ghost notes. In the Tracker's pattern editor a row on its own grid shows
 its steps on the nearest row, marked with ~, and a track loop is drawn as a line with the rows after
@@ -199,15 +206,15 @@ you can edit them in the piano roll:
   off; **The clip player's notes** writes the clip and switches only the clip player off, so the
   arpeggiator goes on playing the written notes.
 
-Both are in the channel's menu under **Steps**, in the plugin window's menu (in every layout,
-including the instrument's menu in Clips), and in the piano roll's **Tools** menu (where the first
+Both are in the channel's menu under **Steps**, in the plugin window's menu (in every layout),
+and in the piano roll's **Tools** menu (where the first
 is called **Bake note effects into the notes**). Each is one undo
 step and reaches everyone in a collaboration session.
 
 ### An installed plugin's MIDI output
 
 Arpeggiator, sequencer and chord plugins send notes on their MIDI output. Two commands in the
-plugin window's menu (every layout, including the instrument's menu in Clips) and the channel's
+plugin window's menu (every layout) and the channel's
 **Steps** menu turn those notes into a pattern:
 
 - **Write its MIDI output to the piano roll** plays one pass of the current pattern without sound

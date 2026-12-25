@@ -4,8 +4,9 @@
 #      embed their real Cocoa NSView interfaces inline inside Studio's Device chain (`inside 1 ... chain 1`)
 #      with edge-to-edge card widths and live frame coordinates.
 #   2. Resizing the Device chain panel taller smoothly re-fits the resizable CLAP view via adjust_size;
-#      shrinking the panel shorter than the plugins' minimum heights cleanly detaches and falls back to
-#      compact cards (`mode compact reason tootall`); growing back re-embeds automatically.
+#      shrinking the panel shorter than the plugins' minimum heights keeps both embedded at the
+#      smallest size they accept, top-aligned, their card bodies scrolling (size alone never shows a
+#      compact card); growing back keeps them embedded.
 #   3. Single-editor guarantee: opening a device's floating window detaches its inline embed FIRST
 #      (NEVER 2 native views simultaneously!), card shows `mode window reason floating`, and bringing it
 #      back inline closes the floating window and re-embeds inline.
@@ -70,7 +71,7 @@ set(script "5 toasts clear
 46 parts chain resize 1200 480
 56 parts chain stats
 56 plugwin info
-# Snapshot 2 (frame 70): panel resized too short (160px -> body ~96px < 160px min) -> both detach & fall back
+# Snapshot 2 (frame 70): panel resized short (160px -> body ~96px < 160px min) -> both stay embedded and scroll
 60 parts chain resize 1200 160
 70 parts chain stats
 70 plugwin info
@@ -213,16 +214,16 @@ set(clapH56 "${CMAKE_MATCH_2}")
 check("frame 56: resizable CLAP gain grew taller when panel resized 320 -> 440 (${clapW42}x${clapH42} -> ${clapW56}x${clapH56})"
       clapH56 GREATER clapH42)
 
-# Snapshot 2 (frame 70): Panel shrunk too short (130px) -> 0 windows, both fall back to compact cards (tootall), deepIdle 1
+# Snapshot 2 (frame 70): Panel shrunk short (160px) -> both stay embedded at the smallest size they accept, bodies scroll
 get_snap(2 s2)
-check("frame 70: shrinking panel below minimum height detaches both native views (0 windows)"
-      out MATCHES "plugwin frame 70: 0 windows")
-check("frame 70: devchain reports compact fallback with native 0 and deepIdle 1"
-      s2 MATCHES "native 0 showninwin 0 deepIdle 1")
-check("frame 70: VST3 fell back cleanly with reason tootall"
-      s2 MATCHES "dev 0 [^\n]* mode compact reason tootall attached 0")
-check("frame 70: CLAP fell back cleanly with reason tootall"
-      s2 MATCHES "dev 1 [^\n]* mode compact reason tootall attached 0")
+check("frame 70: a panel shorter than the interfaces keeps both embedded (2 windows)"
+      out MATCHES "plugwin frame 70: 2 windows")
+check("frame 70: devchain reports 2 native embeds"
+      s2 MATCHES "native 2 showninwin 0 deepIdle 0")
+check("frame 70: VST3 keeps its 360x220 and its card body scrolls"
+      s2 MATCHES "dev 0 [^\n]* mode native reason none attached 1 embed 360x220 body [0-9]+ offY 0 content 220 bodyScroll 0")
+check("frame 70: CLAP takes its 160 px minimum and its card body scrolls"
+      s2 MATCHES "dev 1 [^\n]* mode native reason none attached 1 embed [0-9]+x160 body [0-9]+ offY 0 content 160 bodyScroll 0")
 
 # Snapshot 3 (frame 84): Panel grown back to 340 -> both re-embed inline cleanly
 get_snap(3 s3)

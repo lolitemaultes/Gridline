@@ -7,8 +7,11 @@
 #include <cstdio>
 #include <mutex>
 #include "../../engine/Dsp.h"
+
+#include "../../core/I18n.h"
 #include "edison.h"
 #include "edison_internal.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -42,8 +45,8 @@ Content makeContent(Audio a) {
 Range clampRange(const Content& c, Range r) {
   const int64_t n = c.frames();
   if (r.a > r.b) std::swap(r.a, r.b);
-  r.a = std::clamp<int64_t>(r.a, 0, n);
-  r.b = std::clamp<int64_t>(r.b, 0, n);
+  r.a = gl::clampSafe<int64_t>(r.a, 0, n);
+  r.b = gl::clampSafe<int64_t>(r.b, 0, n);
   return r;
 }
 
@@ -60,7 +63,7 @@ Range rangeAfterEdit(const Content& before, const Content& after, Range edited) 
 
 int64_t mapFrame(const Content& before, const Content& after, const EditMap& m, int64_t pos) {
   const int64_t n0 = before.frames(), n1 = after.frames();
-  pos = std::clamp<int64_t>(pos, 0, n0);
+  pos = gl::clampSafe<int64_t>(pos, 0, n0);
   int64_t out = pos;
   switch (m.kind) {
     case EditMap::Replace: {
@@ -79,7 +82,7 @@ int64_t mapFrame(const Content& before, const Content& after, const EditMap& m, 
     case EditMap::TrimSilence: {
       Range r = m.kind == EditMap::Crop ? clampRange(before, m.r) : loudRange(before.a(), m.thresholdDb);
       if (m.kind == EditMap::TrimSilence && r.a == 0 && r.b == n0) break;  // nothing trimmed
-      out = std::clamp<int64_t>(pos - r.a, 0, std::max<int64_t>(0, r.len()));
+      out = gl::clampSafe<int64_t>(pos - r.a, 0, std::max<int64_t>(0, r.len()));
       break;
     }
     case EditMap::Scale:
@@ -87,7 +90,7 @@ int64_t mapFrame(const Content& before, const Content& after, const EditMap& m, 
       break;
     default: break;
   }
-  return std::clamp<int64_t>(out, 0, n1);
+  return gl::clampSafe<int64_t>(out, 0, n1);
 }
 
 Range mapSelection(const Content& before, const Content& after, const EditMap& m, Range sel) {
@@ -261,8 +264,8 @@ Content perSample(const Content& c, Range r, F f) {
 
 // ------------------------------------------------------------------ cut / paste / trim
 Audio extract(const Audio& a, Range r) {
-  r.a = std::clamp<int64_t>(r.a, 0, a.frames());
-  r.b = std::clamp<int64_t>(r.b, r.a, a.frames());
+  r.a = gl::clampSafe<int64_t>(r.a, 0, a.frames());
+  r.b = gl::clampSafe<int64_t>(r.b, r.a, a.frames());
   Audio o;
   o.rate = a.rate;
   o.channels = a.channels;
@@ -286,7 +289,7 @@ Content insertAudio(const Content& c, int64_t at, const Audio& clipIn) {
   const Audio& base = c.a();
   // An empty editor takes the clip's own format.
   Audio clip = base.frames() == 0 && c.markers.empty() ? clipIn : conform(clipIn, base);
-  at = std::clamp<int64_t>(at, 0, base.frames());
+  at = gl::clampSafe<int64_t>(at, 0, base.frames());
   Audio a = base.frames() == 0 ? makeAudio(clip.rate, clip.channels, 0) : base;
   a.L.insert(a.L.begin() + at, clip.L.begin(), clip.L.end());
   a.R.insert(a.R.begin() + at, clip.R.begin(), clip.R.end());
@@ -329,11 +332,11 @@ Content trimSilence(const Content& c, double thresholdDb, Range* kept) {
 // ------------------------------------------------------------------ fades and levels
 const char* curveName(Curve c) {
   switch (c) {
-    case Curve::Linear: return "Linear";
-    case Curve::Fast: return "Fast start";
-    case Curve::Slow: return "Slow start";
-    case Curve::SCurve: return "S-curve";
-    case Curve::EqualPower: return "Equal power";
+    case Curve::Linear: return i18n::N_("Linear");
+    case Curve::Fast: return i18n::N_("Fast start");
+    case Curve::Slow: return i18n::N_("Slow start");
+    case Curve::SCurve: return i18n::N_("S-curve");
+    case Curve::EqualPower: return i18n::N_("Equal power");
     default: return "?";
   }
 }
@@ -546,7 +549,7 @@ Content declick(const Content& c, Range r, double sensitivity, int* fixedOut) {
 // ------------------------------------------------------------------ markers / regions / loop
 Content addMarker(const Content& c, int64_t pos, const std::string& name) {
   Content o = c;
-  pos = std::clamp<int64_t>(pos, 0, c.frames());
+  pos = gl::clampSafe<int64_t>(pos, 0, c.frames());
   auto it = std::upper_bound(o.markers.begin(), o.markers.end(), pos, [](int64_t p, const Marker& m) { return p < m.pos; });
   o.markers.insert(it, Marker{pos, name});
   return o;
@@ -567,7 +570,7 @@ Content renameMarker(const Content& c, size_t i, const std::string& name) {
 Content moveMarker(const Content& c, size_t i, int64_t pos) {
   if (i >= c.markers.size()) return c;
   Marker moved = c.markers[i];
-  moved.pos = std::clamp<int64_t>(pos, 0, c.frames());
+  moved.pos = gl::clampSafe<int64_t>(pos, 0, c.frames());
   Content o = removeMarker(c, i);
   auto it = std::upper_bound(o.markers.begin(), o.markers.end(), moved.pos, [](int64_t p, const Marker& m) { return p < m.pos; });
   o.markers.insert(it, std::move(moved));
@@ -577,10 +580,10 @@ Content moveMarker(const Content& c, size_t i, int64_t pos) {
 Range markerSpan(const Content& c, size_t index) {
   const int64_t n = c.frames();
   if (n <= 0 || index >= c.markers.size()) return {};
-  const int64_t from = std::clamp<int64_t>(c.markers[index].pos, 0, n);
+  const int64_t from = gl::clampSafe<int64_t>(c.markers[index].pos, 0, n);
   int64_t to = n;
   for (const Marker& m : c.markers) {
-    const int64_t p = std::clamp<int64_t>(m.pos, 0, n);
+    const int64_t p = gl::clampSafe<int64_t>(m.pos, 0, n);
     if (p > from && p < to) to = p;
   }
   return {from, std::max(from, to)};
@@ -607,7 +610,7 @@ Content importWarpMarkers(const Content& c, const std::vector<WarpMarker>& warp)
   int k = 1;
   for (const WarpMarker& w : sorted) {
     if (!std::isfinite(w.at) || !std::isfinite(w.to)) continue;
-    const int64_t pos = std::clamp<int64_t>(static_cast<int64_t>(std::llround(w.at * rate)), 0, n);
+    const int64_t pos = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(w.at * rate)), 0, n);
     std::string name = findExistingName(w.id, pos);
     if (name.empty()) {
       char b[32];
@@ -641,19 +644,19 @@ std::vector<WarpMarker> exportWarpMarkers(const Content& c, const std::vector<Wa
   std::vector<uint32_t> usedIds;
   usedIds.reserve(sorted.size());
   for (const Marker& m : sorted) {
-    const int64_t clampedPos = std::clamp<int64_t>(m.pos, 0, n);
+    const int64_t clampedPos = gl::clampSafe<int64_t>(m.pos, 0, n);
     uint32_t id = m.warpId;
     if (id == 0 || std::find(usedIds.begin(), usedIds.end(), id) != usedIds.end()) id = nextId++;
     usedIds.push_back(id);
 
     const bool hasOrig = m.warpId != 0 && m.warpOrigAt >= 0.0 && m.warpTo >= 0.0 && std::isfinite(m.warpOrigAt) && std::isfinite(m.warpTo);
-    const bool unmoved = hasOrig && std::clamp<int64_t>(static_cast<int64_t>(std::llround(m.warpOrigAt * rate)), 0, n) == clampedPos;
+    const bool unmoved = hasOrig && gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(m.warpOrigAt * rate)), 0, n) == clampedPos;
     double at = 0.0, to = 0.0;
     if (unmoved) {
       at = m.warpOrigAt;
       to = m.warpTo;
     } else {
-      at = std::clamp(static_cast<double>(clampedPos) / rate, 0.0, fileSec);
+      at = gl::clampSafe(static_cast<double>(clampedPos) / rate, 0.0, fileSec);
       if (hasOrig) {
         if (std::fabs(m.warpTo - m.warpOrigAt) < 1e-6)
           to = at;
@@ -670,7 +673,7 @@ std::vector<WarpMarker> exportWarpMarkers(const Content& c, const std::vector<Wa
       const double maxTo = out.back().to + da / kWarpMinSpeed * 0.999;
       if (to < minTo || to > maxTo) {
         const double interp = origPts.empty() ? at : warpTimeAt(origPts, at);
-        to = std::clamp(interp, minTo, maxTo);
+        to = gl::clampSafe(interp, minTo, maxTo);
       }
     }
     out.push_back(WarpMarker{id, at, to});
@@ -741,8 +744,8 @@ Content snapMarkersToZero(const Content& c, int64_t radius) {
 
 int64_t nearestZeroCrossing(const Audio& a, int64_t pos, int64_t radius) {
   const int64_t n = a.frames();
-  if (n < 2) return std::clamp<int64_t>(pos, 0, n);
-  pos = std::clamp<int64_t>(pos, 0, n - 1);
+  if (n < 2) return gl::clampSafe<int64_t>(pos, 0, n);
+  pos = gl::clampSafe<int64_t>(pos, 0, n - 1);
   auto mid = [&a](int64_t i) { return a.L[static_cast<size_t>(i)] + a.R[static_cast<size_t>(i)]; };
   // A crossing at i: sign change between i-1 and i (or an exact zero at i).
   auto crossing = [&](int64_t i) {

@@ -1,6 +1,7 @@
 #include "HostedPlugins.h"
 #include "../core/ThreadName.h"
 #include "CrossFormat.h"
+#include "CutGate.h"
 #include "../core/Crash.h"
 #include <algorithm>
 #include <chrono>
@@ -20,8 +21,10 @@
 #include "../engine/AudioEngine.h"
 #include "PluginFolders.h"
 #include "PluginPrefs.h"
+#include "SafeMode.h"
 #include "ScanLog.h"
 #include "sandbox/Sandbox.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::host {
 
@@ -104,6 +107,7 @@ PluginInfo makePluginInfo(const HostedClass& c) {
       d.def = p.def >= 0.5 ? 1 : 0;
     } else {
       d.def = p.def;
+      if (p.stepCount > 1) d.steps = p.stepCount;  // K-476 M3 (stepped, no value names)
     }
     info.params.push_back(std::move(d));
     info.hostParamIds.push_back(p.id);  // collaborators map parameters by these
@@ -133,6 +137,7 @@ void setError(const std::string& e) {
   gLastError = e;
 }
 std::atomic<uint64_t> gGeneration{0};
+std::atomic<uint64_t> gLatencyTailAsks{0};  // K-546: latencyTailAsks()
 // Q-14: lock-free bitmask of plugin formats scanned (or populated from cache / registration) so
 // UI rows can distinguish "not scanned yet" from "not installed" without ever blocking on scan locks.
 std::atomic<uint32_t> gScannedFormatBits{0};
@@ -181,6 +186,16 @@ void callOnUiThread(const std::function<void()>& fn) {
 
 UiThreadRenderScope::UiThreadRenderScope() { tRenderWorker = true; }
 UiThreadRenderScope::~UiThreadRenderScope() { tRenderWorker = false; }
+bool inUiThreadRenderScope() { return tRenderWorker; }
+bool mayMakeHosted(const Song& song) {
+  const auto may = [](const PluginState& p) { return isHostedType(p.type) || p.type == "gl.patcher" || p.type == "gl.patcherfx"; };
+  for (const Channel& c : song.channels)
+    if (may(c.plugin)) return true;
+  for (const MixerTrack& m : song.mixer)
+    for (const EffectSlot& s : m.slots)
+      if (may(s.plugin)) return true;
+  return false;
+}
 
 OfflineBuildScope::OfflineBuildScope() : was_(tOfflineBuild) { tOfflineBuild = true; }
 OfflineBuildScope::~OfflineBuildScope() { tOfflineBuild = was_; }
@@ -317,6 +332,8 @@ void atomicMax(std::atomic<float>& a, float v) {
   }
 }
 
+std::atomic<int> gLiveCores{0};  // K-547 (liveHostedInstances)
+
 // Shared by the instrument and effect adapters: parameter mapping, state
 // loading, the audio-side parameter diff, event scheduling, the fixed size
 // buffer and the UI pump.
@@ -335,6 +352,7 @@ class Core final : public HostedInstance {
 
   Core(std::shared_ptr<const HostedClass> cls, std::unique_ptr<Backend> b, bool sandboxed, bool netBlocked)
       : cls_(std::move(cls)), b_(std::move(b)), sandboxed_(sandboxed), netBlocked_(netBlocked), opts_(hostOptions(cls_->type)) {
+    gLiveCores.fetch_add(1, std::memory_order_relaxed);
     const size_t n = cls_->params.size();
     ids_.resize(n);
     mapped_.resize(n);
@@ -344,8 +362,17 @@ class Core final : public HostedInstance {
       mapped_[k] = b_->paramIndex(ids_[k]) >= 0;
       modulated_[k] = opts_.modulation && mapped_[k] && b_->supportsParamMod(ids_[k]) && !cls_->isChoice(k) && cls_->params[k].stepCount == 0;
     }
+    boardMod_.resize(n);
+    for (size_t k = 0; k < n; ++k)
+      boardMod_[k] = !modulated_[k] && opts_.boardModulation && mapped_[k] && b_->supportsParamMod(ids_[k]) && !cls_->isChoice(k) &&
+                     cls_->params[k].stepCount == 0;
+    lfoBase_.assign(n, 0.0f);
+    softValue_.assign(n, 0.0f);
+    lfoFresh_.assign(n, 0);
+    soft_.assign(n, 0);
     sent_.assign(n, std::nanf(""));
     sentMod_.assign(n, 0.0);
+    seen_.assign(n, 0.0f);
     ctrlKnown_.assign(n, std::nanf(""));
     ownEdit_.assign(n, std::nanf(""));
     ownEditPump_.assign(n, 0);
@@ -367,13 +394,22 @@ class Core final : public HostedInstance {
     }
   }
   ~Core() override {
+    gLiveCores.fetch_sub(1, std::memory_order_relaxed);
     if (renderWorker_ && std::this_thread::get_id() != creator_) callOnUiThread([this] { goAway(); });
     else goAway();
   }
   void goAway() {
     if (b_->onGoingAway) b_->onGoingAway();
     suspend();
-    if (b_->lost()) (void)b_.release();  // its destructor would call the plugin, and that throws
+    crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::Close, cls_->ara);  // K-473
+    if (!b_->lost()) {
+      try {
+        b_->close();
+      } catch (...) {
+        b_->markLost();
+      }
+    }
+    if (b_->lost()) keepForever(b_.release());  // its destructor would call the plugin, and that throws
     b_.reset();
   }
   // This instance belongs to a render on a worker thread (UiThreadRenderScope).
@@ -382,6 +418,8 @@ class Core final : public HostedInstance {
   Backend* backend() override { return b_.get(); }
   const HostedClass& hostedClass() const override { return *cls_; }
   bool sandboxed() const override { return sandboxed_; }
+  // K-473: the type a crash report names while this thread calls the plugin (nothing for one in its own process).
+  const char* scopeType() const { return sandboxed_ ? nullptr : cls_->type.c_str(); }
   bool networkBlocked() const override { return netBlocked_; }
   bool crashed() const override { return b_->crashed(); }
   std::string crashReason() const override { return b_->crashReason(); }
@@ -405,7 +443,9 @@ class Core final : public HostedInstance {
   }
   int totalLatencyNow() const {
     try {
-      return (uiBlocked() ? 0 : b_->latency()) + fixedSize_;
+      const int own = uiBlocked() ? 0 : b_->latency();
+      latencySeen_.store(own, std::memory_order_relaxed);
+      return own + fixedSize_;
     } catch (...) {
       b_->markLost();
       return fixedSize_;
@@ -413,7 +453,7 @@ class Core final : public HostedInstance {
   }
   bool stale() const {
     const bool wantSandbox = cls_->needsBridge32 || runsInSandbox(cls_->type);
-    return reload_.load() || wantSandbox != sandboxed_ || blocksNetwork(cls_->type) != netBlocked_ ||
+    return reload_.load() || wantSandbox != sandboxed_ || pluginDisabled(cls_->type) || blocksNetwork(cls_->type) != netBlocked_ ||
            !hostOptions(cls_->type).sameStructure(opts_);
   }
   void takeCpu(float& average, float& peak) override {
@@ -424,6 +464,7 @@ class Core final : public HostedInstance {
     peak = cpuPeak_.exchange(0, std::memory_order_relaxed);
   }
   uint64_t midiOutCount() const override { return midiOutTotal_.load(std::memory_order_relaxed); }
+  uint64_t droppedChanges() const override { return droppedChanges_.load(std::memory_order_relaxed); }
   bool hasMidiOutput() const override { return b_->hasEventOutput(); }
 
   // ---- UI thread ----
@@ -463,6 +504,7 @@ class Core final : public HostedInstance {
   }
   void prepareHostSafe(const PluginState& st, double sr, bool offline) {
     crash::InsideScope inside("a plugin taking its state:", cls_->name);
+    crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::SetState, cls_->ara);  // K-473
     try {
       prepareHostNow(st, sr, offline);
     } catch (...) {
@@ -471,6 +513,13 @@ class Core final : public HostedInstance {
     }
   }
   void prepareHostNow(const PluginState& st, double sr, bool offline) {
+    // K-546: what was sent (and the song's base values) change here: the next block looks at every parameter
+    // (also once this is done, whichever way it returns).
+    rescan_.store(true, std::memory_order_release);
+    struct Rescan {
+      std::atomic<bool>& f;
+      ~Rescan() { f.store(true, std::memory_order_release); }
+    } rescanAfter{rescan_};
     for (size_t k = 0; k < ids_.size(); ++k) base_[k].store(k < st.params.size() ? st.params[k] : std::nanf(""), std::memory_order_relaxed);
     if (uiBlocked()) return;
     // GitHub #92: an offline render's instance is in its offline mode before it is prepared, so the
@@ -495,6 +544,7 @@ class Core final : public HostedInstance {
     if (needPrepare) b_->prepare(sr, AudioEngine::kMaxBlock);
     if (needLoad) {
       const bool took = st.data.empty() || b_->setState(st.data);
+      ++textGen_;  // K-546: the plugin's texts may differ now
       lastData_ = st.data;
       loaded_ = true;
       // K-78: a state moved from another format of the plugin: its parameters must read back as saved,
@@ -554,26 +604,74 @@ class Core final : public HostedInstance {
   // analyser). Instruments keep the GitHub #66 rule (chip emulations report an infinite tail and
   // rest), unless the option is on. Audio thread.
   bool keepsRunning(bool effect) const { return opts_.keepRunning || (effect && infiniteTail_.load(std::memory_order_relaxed)); }
+  // K-546: the plugin asked its latency or tail (counted: latencyTailAsks)
+  int askLatency() {
+    gLatencyTailAsks.fetch_add(1, std::memory_order_relaxed);
+    return b_->latencyNow();
+  }
+  int askTail() {
+    gLatencyTailAsks.fetch_add(1, std::memory_order_relaxed);
+    return b_->tailNow();
+  }
+  int askRestTail() {
+    gLatencyTailAsks.fetch_add(1, std::memory_order_relaxed);
+    return b_->restTail();
+  }
   void noteTail() {
-    int tail = 0;
+    int tail = 0, rest = -1;
     try {
-      tail = uiBlocked() || !b_->active() ? 0 : b_->tailNow();
+      tail = uiBlocked() || !b_->active() ? 0 : askTail();
+      rest = uiBlocked() || !b_->active() ? -1 : askRestTail();  // K-546
     } catch (...) {
       b_->markLost();
     }
     infiniteTail_.store(tail >= (1 << 28), std::memory_order_relaxed);
+    restTail_.store(rest, std::memory_order_relaxed);
+    restRate_.store(b_->sampleRate(), std::memory_order_relaxed);
+  }
+  // K-546 (audio thread): frames of exact silence in and out after which leaving this plugin out while
+  // playing cannot change its sound: its reported tail and kPlayRestHold more (plugins that report less
+  // than they hold, and plugins that make sound from the transport alone: a break in their pattern
+  // shorter than the hold is heard through, and the first sound out of silence marks them as such for
+  // good, EffectRuntime::selfSound); -1: never (an unknown or infinite tail, Keep processing in silence, it takes
+  // events, or it runs in its own process: its tail is not asked there).
+  static constexpr double kPlayRestHold = 4.0;  // seconds
+  int restFrames() const {
+    const int tail = restTail_.load(std::memory_order_relaxed);
+    if (tail < 0 || keepsRunning(true) || b_->hasEventInput()) return -1;
+    const double sr = restRate_.load(std::memory_order_relaxed);
+    return sr > 0 ? tail + static_cast<int>(kPlayRestHold * sr) : -1;
+  }
+  // K-546 (audio thread): something this plugin must get in the coming block (a parameter value or a
+  // modulation amount it has not been sent, an event waiting): it runs, it is not left out.
+  bool wantsBlock(const PluginState& st) const {
+    if (pendingCount_ > 0) return true;
+    const size_t n = std::min(sent_.size(), st.params.size());
+    if (sameAsSeen(st, n)) return false;  // K-546: nothing changed since everything was sent
+    for (size_t k = 0; k < n; ++k) {
+      if (!mapped_[k]) continue;
+      const float v = st.params[k];
+      if (modulated_[k]) {
+        const float base = base_[k].load(std::memory_order_relaxed);
+        const float b = std::isnan(base) ? v : base;
+        if (b != sent_[k] || std::fabs((cls_->toNormalized(k, v) - cls_->toNormalized(k, b)) - sentMod_[k]) > 1e-9) return true;
+        continue;
+      }
+      if (v != sent_[k]) return true;
+    }
+    return false;
   }
   // GitHub #92: a latency the plugin reports now and has not announced (yet) is taken at once (the
   // instance is suspended): many plugins tell a change their state brought later, from their own
   // interface thread (which an export's build does not wait for), and some never do.
   void syncLatencyNow() {
     if (!b_->active()) return;
-    const int now = b_->latencyNow();
+    const int now = askLatency();
     if (now >= 0 && now != b_->latency()) b_->restart(kRestartLatency);
   }
   // Whether a latency restart would change nothing: the plugin reports what it was activated with.
   bool latencyInEffect() {
-    const int now = b_->latencyNow();
+    const int now = askLatency();
     return now >= 0 && now == b_->latency();
   }
   // GitHub #92: the restarts (latency, reload, parameter list) the plugin asked for while it took its
@@ -592,6 +690,7 @@ class Core final : public HostedInstance {
 
   void pumpUi(UiUpdate& u) override {
     crash::InsideScope inside("a plugin's frame (idle, edits, values):", cls_->name);
+    crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::Frame, cls_->ara);  // K-473
     try {
       pumpUiNow(u);
     } catch (...) {
@@ -619,12 +718,13 @@ class Core final : public HostedInstance {
     const size_t restarted = std::min(earlyDone_, events_.size());
     earlyDone_ = 0;
     b_->drainHostEvents(events_);
+    if (!events_.empty()) ++textGen_;  // K-546: anything the plugin said (a restart, new parameter info, an edit)
     for (size_t ei = 0; ei < events_.size(); ++ei) {
       const HostEvent& e = events_[ei];
       switch (e.kind) {
         case HostEvent::PerformEdit: {
           int k = indexOf(e.id);
-          if (k < 0) break;
+          if (k < 0 || !std::isfinite(e.value)) break;  // K-506: an id it never listed, a value that is none (any format, the sandbox too)
           float v = static_cast<float>(cls_->fromNormalized(static_cast<size_t>(k), e.value));
           ctrlKnown_[static_cast<size_t>(k)] = v;
           ownEdit_[static_cast<size_t>(k)] = v;  // the controller has it; the song takes it after this call
@@ -665,13 +765,13 @@ class Core final : public HostedInstance {
     if (++latencyPoll_ >= kLatencyPollEvery) {
       latencyPoll_ = 0;
       noteTail();
-      const int now = latencyPollOff_ ? -1 : b_->latencyNow();
+      const int now = latencyPollOff_ ? -1 : askLatency();
       if (now >= 0 && now != b_->latency()) {
         suspend();
         b_->restart(kRestartLatency);
         resetSchedule();
         resume();
-        const int after = b_->latencyNow();
+        const int after = askLatency();
         latencyPollOff_ = after >= 0 && after != b_->latency();
       }
     }
@@ -679,6 +779,7 @@ class Core final : public HostedInstance {
     OutputValue ov{};
     while (b_->popOutputValue(ov)) {
       b_->setParamNormalized(ov.id, ov.value);
+      ++textGen_;  // K-546: another parameter's text may depend on it
       int k = indexOf(ov.id);
       if (k >= 0) ctrlKnown_[static_cast<size_t>(k)] = static_cast<float>(cls_->fromNormalized(static_cast<size_t>(k), ov.value));
     }
@@ -700,7 +801,9 @@ class Core final : public HostedInstance {
       if (std::isnan(a) || a == ctrlKnown_[k] || !mapped_[k]) continue;
       b_->setParamNormalized(ids_[k], cls_->toNormalized(k, a));
       ctrlKnown_[k] = a;
+      ++textGen_;  // K-546: a value moved from Gridline's side (automation, a link, a knob, the list): every text may differ
     }
+    b_->flushParamValues();  // K-546: this frame's values in one go (an instance in its own process)
     if (programCapture_) {
       programCapture_ = false;
       u.captureState = true;
@@ -722,6 +825,7 @@ class Core final : public HostedInstance {
 
   bool captureState(std::string& data) override {
     crash::InsideScope inside("a plugin giving its state:", cls_->name);
+    crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::GetState, cls_->ara);  // K-473
     try {
       if (uiBlocked() || b_->notResponding() || !b_->getState(data)) return false;  // (not responding: the project keeps what it has)
     } catch (...) {
@@ -735,9 +839,20 @@ class Core final : public HostedInstance {
 
   std::string paramText(int index, float value) override {
     if (uiBlocked() || b_->notResponding() || index < 0 || static_cast<size_t>(index) >= ids_.size() || !mapped_[static_cast<size_t>(index)]) return {};
+    // K-546: a list of parameters asked every row's text every frame (26 rows at 15 frames: about 400 calls a second,
+    // each an RPC for a plugin in its own process). The same value's text is kept until the plugin says anything
+    // (textGen_) or for kTextKeepSeconds, whichever comes first.
+    const size_t ix = static_cast<size_t>(index);
+    if (textMemo_.size() != ids_.size()) textMemo_.assign(ids_.size(), TextMemo{});
+    TextMemo& m = textMemo_[ix];
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (m.gen == textGen_ && m.value == value && now - m.at < kTextKeepSeconds) return m.text;
     crash::InsideScope inside("a plugin's parameter text:", cls_->name);
+    crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::Param, cls_->ara);  // K-473
     try {
-      return b_->paramText(ids_[static_cast<size_t>(index)], cls_->toNormalized(static_cast<size_t>(index), value));
+      m.text = b_->paramText(ids_[ix], cls_->toNormalized(ix, value));
+      m.value = value, m.at = now, m.gen = textGen_;
+      return m.text;
     } catch (...) {
       reportThrow();
       b_->markLost();
@@ -766,10 +881,12 @@ class Core final : public HostedInstance {
   bool selectProgram(int i) override {
     if (uiBlocked()) return false;
     crash::InsideScope inside("a plugin selecting a program:", cls_->name);
+    crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::Program, cls_->ara);  // K-473
     suspend();
     bool ok = false;
     try {
       ok = b_->selectProgram(i);
+      ++textGen_;  // K-546
     } catch (...) {
       reportThrow();
       b_->markLost();
@@ -796,10 +913,12 @@ class Core final : public HostedInstance {
   bool loadLibraryPreset(size_t i) override {
     if (uiBlocked() || i >= libraryPresets().size()) return false;
     crash::InsideScope inside("a plugin loading a preset:", cls_->name);
+    crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::Preset, cls_->ara);  // K-473
     suspend();
     bool ok = false;
     try {
       ok = b_->loadPreset(presets_[i]);
+      ++textGen_;  // K-546
     } catch (...) {
       reportThrow();
       b_->markLost();
@@ -847,32 +966,110 @@ class Core final : public HostedInstance {
     }
   }
 
+  // K-546 (audio thread): the song's values are those of the last pass that sent everything, and nothing
+  // else changed what was sent since (prepareHostNow sets rescan_): there is nothing to send. One memcmp
+  // instead of a walk over every parameter each block (2048 parameters: about 2.5 us a block).
+  bool sameAsSeen(const PluginState& st, size_t n) const {
+    return seenN_ == n && !rescan_.load(std::memory_order_acquire) && (n == 0 || std::memcmp(st.params.data(), seen_.data(), n * sizeof(float)) == 0);
+  }
+  // K-476 M3: a board source moved parameter k around `base` in this control pass (audio thread).
+  void linkBase(int k, float base) {
+    if (k < 0 || static_cast<size_t>(k) >= mapped_.size() || !mapped_[static_cast<size_t>(k)]) return;
+    lfoBase_[static_cast<size_t>(k)] = base;
+    lfoFresh_[static_cast<size_t>(k)] = 1;
+    rescan_.store(true, std::memory_order_relaxed);  // K-546 x K-476: this pass is walked (sameAsSeen cannot skip it)
+  }
+  // K-476 M3: where a value a board source set lands in the block: at the control block's last frame
+  // (the handover clamps it into a shorter block), so a plugin that reads its parameter queue sample
+  // by sample ramps from the last block's value to this one (a two-point ramp) instead of stepping.
+  static constexpr int kRampAt = kControlBlock - 1;
+
   // Changed parameter values (and modulation amounts) at the current input position.
   void sendParams(const PluginState& st) {
     const size_t n = std::min(sent_.size(), st.params.size());
+    if (sameAsSeen(st, n)) return;
+    rescan_.store(false, std::memory_order_relaxed);
+    bool complete = true;  // every value sent (none left for the next block, none sent again each block)
     for (size_t k = 0; k < n; ++k) {
       if (!mapped_[k]) continue;
       float v = st.params[k];
+      if (std::isnan(v)) complete = false;  // (sent again every block, as before)
+      const bool board = lfoFresh_[k] != 0;  // a board source moved it in this control pass
+      lfoFresh_[k] = 0;
+      const int at = board ? kRampAt : 0;
+      if (boardMod_[k]) {
+        // K-476 M3: under a board source the plugin keeps the base and gets the rest as modulation.
+        // A pass with no board source on it and a new value (switched off, unlinked, the base moved
+        // by hand) ends that: the modulation goes back to 0 and the value is sent as it is.
+        if (board) {
+          soft_[k] = 1;
+          softValue_[k] = v;
+          const float b = lfoBase_[k];
+          if (b != sent_[k]) {
+            if (!queueParam(ids_[k], cls_->toNormalized(k, b), at, false)) {
+              complete = false;
+              break;
+            }
+            sent_[k] = b;
+            audioVals_[k].store(b, std::memory_order_relaxed);
+          }
+          const double mod = cls_->toNormalized(k, v) - cls_->toNormalized(k, b);
+          if (std::fabs(mod - sentMod_[k]) > 1e-9) {
+            if (!queueParam(ids_[k], mod, at, true)) {
+              complete = false;
+              break;
+            }
+            sentMod_[k] = mod;
+          }
+          continue;
+        }
+        if (soft_[k]) {
+          if (v == softValue_[k]) continue;  // (a pass that ran no board source: nothing moved)
+          soft_[k] = 0;
+        }
+        if (sentMod_[k] != 0.0) {
+          if (!queueParam(ids_[k], 0.0, 0, true)) {
+            complete = false;
+            break;
+          }
+          sentMod_[k] = 0.0;
+        }
+      }
       if (modulated_[k]) {
         // The plugin keeps the song's value; the difference is modulation.
         const float base = base_[k].load(std::memory_order_relaxed);
         const float b = std::isnan(base) ? v : base;
         if (b != sent_[k]) {
-          if (!queueParam(ids_[k], cls_->toNormalized(k, b), 0, false)) break;
+          if (!queueParam(ids_[k], cls_->toNormalized(k, b), 0, false)) {
+            complete = false;
+            break;
+          }
           sent_[k] = b;
           audioVals_[k].store(b, std::memory_order_relaxed);
         }
         const double mod = cls_->toNormalized(k, v) - cls_->toNormalized(k, b);
         if (std::fabs(mod - sentMod_[k]) > 1e-9) {
-          if (!queueParam(ids_[k], mod, 0, true)) break;
+          if (!queueParam(ids_[k], mod, 0, true)) {
+            complete = false;
+            break;
+          }
           sentMod_[k] = mod;
         }
         continue;
       }
       if (v == sent_[k]) continue;
-      if (!queueParam(ids_[k], cls_->toNormalized(k, v), 0, false)) break;  // full: the rest go next block
+      if (!queueParam(ids_[k], cls_->toNormalized(k, v), at, false)) {  // full: the rest go next block
+        complete = false;
+        break;
+      }
       sent_[k] = v;
       audioVals_[k].store(v, std::memory_order_relaxed);
+    }
+    if (complete) {
+      if (n) std::memcpy(seen_.data(), st.params.data(), n * sizeof(float));
+      seenN_ = n;
+    } else {
+      seenN_ = SIZE_MAX;
     }
   }
 
@@ -885,8 +1082,55 @@ class Core final : public HostedInstance {
     p.ev = e;
     insert(p);
   }
+  // K-567 (a cut group): `later`: one of the messages that end the plugin's sound, sent once its output
+  // has faded; endingFirst() brings those forward. !later: ahead of what is already due on that sample
+  // (`nth`: how many went there this way before it).
+  void queueEnding(const NoteEvent& e, int offset, bool later, int nth) {
+    if (pendingCount_ >= kMaxPending) return;
+    Pending p;
+    p.at = inClock_ + std::max(0, offset);
+    p.kind = Pending::Event;
+    p.ending = later;
+    p.ev = e;
+    if (later) {
+      insert(p);
+      ++endings_;
+      return;
+    }
+    int i = 0;
+    while (i < pendingCount_ && pending_[i].at < p.at) ++i;
+    i = std::min(i + nth, pendingCount_);
+    for (int k = pendingCount_++; k > i; --k) pending_[k] = pending_[k - 1];
+    pending_[i] = p;
+  }
+  // The endings still to come are due at `offset`, ahead of what is queued there next (a note, a message).
+  void endingFirst(int offset) {
+    if (endings_ <= 0) return;
+    const int64_t at = inClock_ + std::max(0, offset);
+    for (int i = 0; i < pendingCount_; ++i) {
+      if (!pending_[i].ending || pending_[i].at <= at) continue;
+      Pending p = pending_[i];
+      for (int k = i + 1; k < pendingCount_; ++k) pending_[k - 1] = pending_[k];
+      --pendingCount_;
+      p.at = at;
+      insert(p);
+    }
+  }
+  // Its latency as last asked for on the UI thread (every compensation asks), its fixed block size included.
+  int knownLatency() const { return std::max(0, latencySeen_.load(std::memory_order_relaxed)) + fixedSize_; }
+  // K-474 M9: a block handed over early and not collected yet is answered (and dropped) first, so the
+  // plugin's process and Gridline stay on the same block.
+  void settleSubmitted() {
+    if (submittedN_ <= 0) return;
+    submittedN_ = 0;
+    (void)b_->collect();
+    MidiOut m;
+    while (b_->popMidiOut(m)) {
+    }
+  }
   void dropInput() {
-    pendingCount_ = 0;
+    settleSubmitted();
+    pendingCount_ = endings_ = 0;
     b_->clearInput();
   }
 
@@ -896,6 +1140,25 @@ class Core final : public HostedInstance {
   void run(int n, const float* inL, const float* inR, const float* scL, const float* scR, float* outL, float* outR, bool add, float* aux,
            int auxCount, int auxPos) {
     Backend* p = b_.get();
+    if (submittedN_ <= 0) p->engineBlock(n);  // K-474 M9: the pieces below share this block's budget
+    if (submittedN_ > 0) {  // K-474 M9: handed over early (submitRun): its answer is this block
+      const int len = submittedN_;
+      submittedN_ = 0;
+      const int64_t t0 = monoNanos();
+      bool ok = false;
+      {
+        crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::Process, cls_->ara);  // K-473
+        ok = p->collect();
+      }
+      ok = finishBlock(inClock_, len, ok, submitNs_ + (monoNanos() - t0), submittedTr_.sampleRate);
+      for (int bus = 0; bus <= auxCount; ++bus) {
+        float* dl = bus == 0 ? outL : aux + static_cast<size_t>(bus - 1) * 2 * AudioEngine::kMaxBlock + auxPos;
+        float* dr = bus == 0 ? outR : dl + AudioEngine::kMaxBlock;
+        emit(ok, bus, 0, std::min(len, n), dl, dr, bus == 0 && add);
+      }
+      inClock_ += n;
+      return;
+    }
     if (fixedSize_ <= 0) {
       const int maxb = std::max(1, p->maxBlock());
       for (int done = 0; done < n;) {
@@ -970,6 +1233,7 @@ class Core final : public HostedInstance {
  private:
   struct Pending {
     enum Kind : uint8_t { Event, Param, Mod } kind = Event;
+    bool ending = false;  // K-567 (queueEnding)
     int64_t at = 0;  // absolute input sample
     NoteEvent ev;
     uint32_t id = 0;
@@ -995,7 +1259,8 @@ class Core final : public HostedInstance {
     pending_[i] = p;
   }
   void resetSchedule() {
-    pendingCount_ = 0;
+    settleSubmitted();
+    pendingCount_ = endings_ = 0;
     fill_ = 0;
     std::fill(fifoIn_.begin(), fifoIn_.end(), 0.0f);
     std::fill(fifoOut_.begin(), fifoOut_.end(), 0.0f);
@@ -1031,36 +1296,43 @@ class Core final : public HostedInstance {
     }
   }
 
-  // Hands the plugin what is due in [start, start + len) and processes len frames.
-  bool processBlock(int64_t start, int len) {
+  // Hands the plugin what is due in [start, start + len) (events, parameter changes) and fills its
+  // transport for that block.
+  void handOver(int64_t start, int len, Transport& tr) {
     Backend* p = b_.get();
     int used = 0;
     for (; used < pendingCount_ && pending_[used].at < start + len; ++used) {
       Pending& q = pending_[used];
-      const int off = static_cast<int>(std::clamp<int64_t>(q.at - start, 0, len - 1));
+      const int off = static_cast<int>(gl::clampSafe<int64_t>(q.at - start, 0, len - 1));
       if (q.kind == Pending::Event) {
+        if (q.ending) --endings_;
         NoteEvent e = q.ev;
         e.offset = off;
         p->addEvent(e);
-      } else if (q.kind == Pending::Param) {
-        p->addParamChange(q.id, q.value, off);
       } else {
-        p->addParamMod(q.id, q.value, off);
+        const bool took = q.kind == Pending::Param ? p->addParamChange(q.id, q.value, off) : p->addParamMod(q.id, q.value, off);
+        // K-546 fix 7: the plugin's list for this block is full: this change and everything after it go with
+        // the next block, in their order (they used to be dropped while counted as sent). One the plugin
+        // takes in no block at all (refused as the block's first) is dropped, so the queue always moves.
+        if (!took) {
+          if (used > 0) break;
+          droppedChanges_.fetch_add(1, std::memory_order_relaxed);  // (counted: the plugin report shows it)
+        }
       }
     }
     if (used > 0) {
       std::memmove(static_cast<void*>(pending_.get()), pending_.get() + used, sizeof(Pending) * static_cast<size_t>(pendingCount_ - used));
       pendingCount_ -= used;
     }
-    Transport tr;
     context(start - ctxClock_, tr);
-    const int64_t t0 = monoNanos();
-    tr.systemNanos = t0;
-    const bool ok = p->process(len, tr);
-    const int64_t dt = monoNanos() - t0;
+    tr.systemNanos = monoNanos();
+  }
+  // After the plugin's answer: its time (dt, ns of this thread), its MIDI out; the clock moves on.
+  bool finishBlock(int64_t start, int len, bool ok, int64_t dt, double sampleRate) {
+    Backend* p = b_.get();
     cpuNs_.fetch_add(static_cast<uint64_t>(std::max<int64_t>(0, dt)), std::memory_order_relaxed);
     cpuFrames_.fetch_add(static_cast<uint64_t>(len), std::memory_order_relaxed);
-    const double sr = tr.sampleRate > 0 ? tr.sampleRate : 48000.0;
+    const double sr = sampleRate > 0 ? sampleRate : 48000.0;
     atomicMax(cpuPeak_, static_cast<float>(static_cast<double>(dt) / (len / sr * 1e9)));
     MidiOut m;
     while (p->popMidiOut(m)) {
@@ -1072,6 +1344,49 @@ class Core final : public HostedInstance {
     clock_ += len;
     return ok;
   }
+  // Hands the plugin what is due in [start, start + len) and processes len frames.
+  bool processBlock(int64_t start, int len) {
+    Backend* p = b_.get();
+    Transport tr;
+    handOver(start, len, tr);
+    const int64_t t0 = tr.systemNanos;
+    bool ok = false;
+    {
+      crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::Process, cls_->ara);  // K-473
+      ok = p->process(len, tr);
+    }
+    return finishBlock(start, len, ok, monoNanos() - t0, tr.sampleRate);
+  }
+
+ public:
+  // K-474 M9 (early dispatch): whether the next run(n) is one call into the plugin that can be handed over
+  // now and answered later: a backend that answers from elsewhere (the sandbox), no fixed block size, n
+  // within its largest block and no note to split the block at (the same test run() makes).
+  bool canSubmitRun(int n) const {
+    const Backend* p = b_.get();
+    if (submittedN_ > 0 || fixedSize_ > 0 || !p->canSubmitEarly() || n <= 0 || n > std::max(1, p->maxBlock())) return false;
+    if (!opts_.maxBuffers)
+      for (int q = 0; q < pendingCount_; ++q) {
+        const int64_t at = pending_[q].at - inClock_;
+        if (pending_[q].kind == Pending::Event && at > 0 && at < n) return false;
+      }
+    return true;
+  }
+  // ... hands it over: run(n) for the same n then only collects the answer (an instrument: no input).
+  void submitRun(int n) {
+    Backend* p = b_.get();
+    p->engineBlock(n);
+    feed(nullptr, nullptr, nullptr, nullptr, n);
+    handOver(inClock_, n, submittedTr_);
+    {
+      crash::PluginScope scope(scopeType(), cls_->name.c_str(), crash::PluginCall::Process, cls_->ara);  // K-473
+      p->submit(n, submittedTr_);
+    }
+    submittedN_ = n;
+    submitNs_ = monoNanos() - submittedTr_.systemNanos;
+  }
+
+ private:
 
   // Copies (or adds) output bus `bus` of the last block to dl/dr.
   void emit(bool ok, int bus, int from, int len, float* dl, float* dr, bool add) {
@@ -1130,6 +1445,11 @@ class Core final : public HostedInstance {
     }
     out.projectSamples = static_cast<int64_t>(std::llround(out.projectQn * 60.0 / tempo * sr));
     out.continuousSamples = clock_;
+    if (ctx.harmony && opts_.sendChords) {  // K-477 H1: the chord lane's chord at the block start (song mode); H5 R13: per-plugin switch
+      const HostChord hc = hostChordOf(ctx.harmonyAt(ctx.tick + (ctx.playing ? static_cast<double>(offset) * qnPerSample * ppq : 0.0)));
+      out.chordValid = hc.valid;
+      out.chordKeyNote = hc.keyNote, out.chordRootNote = hc.rootNote, out.chordMask = hc.chordMask;
+    }
     out.changed = ctx.jumped && offset <= 0;
     out.offline = ctx.offline && opts_.notifyRender;
   }
@@ -1158,9 +1478,31 @@ class Core final : public HostedInstance {
   HostOptions opts_;
   std::atomic<bool> reload_{false};
   std::vector<uint32_t> ids_;
+  // K-546: the last text the plugin gave for each parameter (UI thread), kept while its value and textGen_ hold
+  struct TextMemo {
+    float value = 0;
+    double at = -1e9;
+    uint64_t gen = 0;
+    std::string text;
+  };
+  static constexpr double kTextKeepSeconds = 1.0;
+  std::vector<TextMemo> textMemo_;
+  uint64_t textGen_ = 1;
   std::vector<bool> mapped_, modulated_;
+  // K-476 M3: parameters the Modulation board's sources move as modulation (boardModulation), and,
+  // per parameter (audio thread): the base a board source gave in this control pass (lfoBase_, with
+  // lfoFresh_ set until sendParams takes it), whether it is modulated now (soft_) and the value
+  // it was then (softValue_).
+  std::vector<bool> boardMod_;
+  std::vector<float> lfoBase_, softValue_;
+  std::vector<uint8_t> lfoFresh_, soft_;
   std::vector<float> sent_;       // audio thread (UI while suspended)
   std::vector<double> sentMod_;   // audio thread: modulation amounts sent
+  // K-546 (audio thread): the song's values of the last pass that sent everything (sendParams), how many
+  // (SIZE_MAX: none), and whether what was sent changed elsewhere since (set by prepareHostNow, any thread).
+  std::vector<float> seen_;
+  size_t seenN_ = SIZE_MAX;
+  std::atomic<bool> rescan_{true};
   std::vector<float> ctrlKnown_;  // UI thread
   // K-168 (UI thread): the last value the plugin's own interface gave each parameter, until the
   // engine has sent it (NaN: none pending), and the pump it came in.
@@ -1190,6 +1532,8 @@ class Core final : public HostedInstance {
   int latencyPoll_ = 0;
   bool latencyPollOff_ = false;
   std::atomic<bool> infiniteTail_{false};  // GitHub #92: see keepsRunning
+  std::atomic<int> restTail_{-1};      // K-546: Backend::restTail as last asked (UI thread), -1: never rests
+  std::atomic<double> restRate_{0};    // ... and the sample rate it was asked at
   int offlineApplied_ = 0;               // audio thread / UI while suspended
   std::atomic<int> offlineRequest_{-1};  // audio → UI
   // audio-thread scheduling
@@ -1199,11 +1543,17 @@ class Core final : public HostedInstance {
   int64_t clock_ = 0;     // samples the plugin processed (continuous time)
   std::unique_ptr<Pending[]> pending_;
   int pendingCount_ = 0;
+  int endings_ = 0;  // K-567: of them, the endings (queueEnding)
+  mutable std::atomic<int> latencySeen_{0};
+  int submittedN_ = 0;     // K-474 M9: a block handed over early (submitRun), collected by the next run()
+  Transport submittedTr_{};
+  int64_t submitNs_ = 0;
   int fixedSize_ = 0, fill_ = 0, fifoBuses_ = 0;
   std::vector<float> fifoIn_, fifoOut_;
   std::unique_ptr<Generator::MidiOutEvent[]> midiOut_;
   int midiOutCount_ = 0;
   std::atomic<uint64_t> midiOutTotal_{0};
+  std::atomic<uint64_t> droppedChanges_{0};  // K-546 fix 7 (audio thread adds, any thread reads)
   std::atomic<uint64_t> cpuNs_{0}, cpuFrames_{0};
   std::atomic<float> cpuPeak_{0};
 };
@@ -1224,7 +1574,9 @@ class HostedGenerator final : public Generator {
   bool notesHeld() const override {
     for (const auto& n : notes_)
       if (n.used) return true;
-    return deferredCount_ > 0;
+    for (bool down : sustain_)  // K-546: a sustain pedal down holds what it was playing
+      if (down) return true;
+    return deferredCount_ > 0 || !gate_.idle();  // K-567: cut: it runs on until its output opens again
   }
   // K-144: per-note pitch as the plugin's options say (HostOptions::notePitch): note tuning, MPE
   // channels (every note its own pitch bend) or nothing; otherwise the engine bends the channel.
@@ -1264,6 +1616,63 @@ class HostedGenerator final : public Generator {
     startNote(id, pitch, velocity, std::clamp(props.color, 0, 15), &props);
   }
   void onCut(uint32_t id) override { stopNote(id, 0.0f); }
+  // K-567: nothing to end while it rests, or since it went silent by itself after the last cut (else a
+  // cutter's every note would keep a silent plugin from resting).
+  bool cutAllMatters(bool resting) const override { return hasEvents() || (!resting && !silentSinceCut_); }
+  // K-567: a cut group: everything this plugin sounds ends. Its output fades over 4 ms (CutGate.h, at
+  // the position the cut is heard: the plugin's latency later) and then it is told: note-offs, and
+  // either CLAP's choke or, on every MIDI channel it was played on, sustain up, All Notes Off and All
+  // Sound Off. A held pedal goes down again for the notes to come. A note that starts on this very
+  // sample stays: then the messages go ahead of it, and nothing fades.
+  void onCutAll() override {
+    const int off = eventOffset();
+    const int64_t now = blockStart_ + off;
+    if (now == lastCutAt_) return;  // a chord of the cutting channel
+    lastCutAt_ = now;
+    silentSinceCut_ = false;
+    bool starting = lastRawOnAt_ == now;
+    for (const auto& n : notes_) starting = starting || (n.used && n.startAt == now);
+    int nth = 0;
+    auto tell = [&](const NoteEvent& e) {
+      if (!entered_) queue(e, off);
+      else core_->queueEnding(e, starting ? off : off + gate_.fadeSamples(), !starting, nth++);
+    };
+    auto midi = [&](int status, int ch, int d1, int d2) {
+      NoteEvent e;
+      e.type = NoteEvent::Midi;
+      e.channel = static_cast<int8_t>(ch);
+      e.midi[0] = static_cast<uint8_t>(status | ch), e.midi[1] = static_cast<uint8_t>(d1), e.midi[2] = static_cast<uint8_t>(d2);
+      tell(e);
+    };
+    for (auto& n : notes_)
+      if (n.used && n.startAt != now) {
+        tell(noteOffOf(n, 0.0f));
+        n.used = false;
+      }
+    if (!core_->backend()->hasEventInput()) return;
+    for (int ch = 0; ch < 16; ++ch)
+      for (int key = 0; key < 128; ++key)
+        if (rawHeld_[ch][key >> 6] >> (key & 63) & 1u) midi(0x80, ch, key, 0);
+    if (lastRawOnAt_ != now) std::memset(rawHeld_, 0, sizeof rawHeld_);
+    if (core_->backend()->takesChoke()) {
+      NoteEvent e;
+      e.type = NoteEvent::Choke;
+      tell(e);
+    } else {
+      const uint32_t played = channels_ ? channels_ : 1u;
+      for (int ch = 0; ch < 16; ++ch) {
+        if (!(played >> ch & 1u)) continue;
+        midi(0xB0, ch, 64, 0);
+        midi(0xB0, ch, 123, 0);
+        midi(0xB0, ch, 120, 0);
+        if (pedal_[ch] > 0) midi(0xB0, ch, 64, pedal_[ch]);
+      }
+      forgetBends();
+      for (int& v : lastBend_)  // MPE: a bend that was not centred is sent again with its channel's next note
+        if (v != 8192) v = -1;
+    }
+    if (!starting) gate_.close(now + core_->knownLatency());
+  }
   // GitHub #87: slide notes glide a note's volume through the plugin's per-note volume (VST3's
   // volume note expression) where it has one; otherwise the base class scales the plugin's output.
   bool ownVelocityGlide() const override { return core_->backend()->supportsNoteVolume(); }
@@ -1322,6 +1731,23 @@ class HostedGenerator final : public Generator {
   void onMidi(uint8_t s, uint8_t a, uint8_t b) override {
     const uint8_t st = s & 0xF0;
     const int ch = s & 15;
+    if (st == 0xB0 && a == 64) sustain_[ch] = b >= 64;  // K-546 (notesHeld)
+    if (st == 0xB0 && (a == 120 || a == 123)) sustain_[ch] = false;
+    core_->endingFirst(eventOffset());  // K-567: a cut's messages go before anything newer
+    silentSinceCut_ = false;
+    if (st == 0xB0 && a == 64) pedal_[ch] = b & 0x7F;
+    if (st == 0x90 || st == 0x80) {
+      const uint64_t bit = uint64_t{1} << (a & 63);
+      uint64_t& held = rawHeld_[ch][(a & 0x7F) >> 6];
+      if (st == 0x90 && b > 0) {
+        held |= bit;
+        channels_ |= 1u << ch;
+        lastRawOnAt_ = blockStart_ + eventOffset();
+        gate_.open(lastRawOnAt_ + core_->knownLatency());
+      } else {
+        held &= ~bit;
+      }
+    }
     if (st == 0xE0 && bendMerge()) {  // the wheel / a bend line: added to the channel pitch's share
       const int raw = ((b & 0x7F) << 7) | (a & 0x7F);
       extBend_[ch] = static_cast<double>(raw - 8192) / 8192.0 * static_cast<double>(channelBendRange());
@@ -1354,15 +1780,19 @@ class HostedGenerator final : public Generator {
   // (CC 123) on every MIDI channel, for notes the plugin holds by itself
   // (its own arpeggiator / latch, notes a controller's raw MIDI started).
   void onAllOff() override {
+    forgetRaw();
     for (auto& n : notes_)
       if (n.used) stopNote(n.id, 0.5f);
+    for (bool& d : sustain_) d = false;  // (channelMessages sends sustain off)
     channelMessages(false);
     forgetBends();
   }
   // Panic: the same plus All Sound Off (CC 120): tails end too.
   void onKill() override {
+    forgetRaw();
     for (auto& n : notes_)
       if (n.used) stopNote(n.id, 0.0f);
+    for (bool& d : sustain_) d = false;
     channelMessages(true);
     forgetBends();
   }
@@ -1374,9 +1804,11 @@ class HostedGenerator final : public Generator {
     for (int c = 0; c < 16; ++c)
       if (lastNote_[c].on) sendMergedBend(c);
   }
+  void linkBase(int param, float base) override { core_->linkBase(param, base); }  // K-476 M3
   void configure(const PluginState& state, const ChannelAux& aux, const ProcessContext& ctx) override {
     (void)aux;
     sampleRate_ = ctx.sampleRate;
+    gate_.configure(sampleRate_);
     if (entered_) core_->leave();  // (a block that never rendered)
     entered_ = false;
     if (core_->backend()->crashed()) return;  // silent: render adds nothing
@@ -1398,15 +1830,56 @@ class HostedGenerator final : public Generator {
   // One call per block (wholeBlock): the events of the block are already
   // queued with their offsets; Core splits the block at them when the
   // "process maximum size buffers" option is off.
+  // K-474 M9 (early dispatch): a plugin in its own process takes its block at the start of the graph.
+  bool mayStartEarly() const override {
+    const Backend* b = core_->backend();
+    return b->canSubmitEarly() && !b->crashed();
+  }
+  bool startRender(int n) override {
+    if (!entered_) return false;
+    blockStart_ += n;  // (render()'s first steps, done here)
+    emitGlides(n);
+    begun_ = true;
+    try {
+      if (core_->canSubmitRun(n)) {
+        core_->submitRun(n);
+        return true;
+      }
+    } catch (...) {  // no allocation, lock or I/O here (Backend::markLost)
+      core_->backend()->markLost();
+    }
+    return false;
+  }
   void render(float* L, float* R, int n) override {
-    blockStart_ += n;
+    const bool begun = begun_;
+    begun_ = false;
+    if (!begun) blockStart_ += n;
     if (!entered_) {
       clearAux(0, n);
       return;
     }
-    emitGlides(n);
+    if (!begun) emitGlides(n);
     try {
-      core_->run(n, nullptr, nullptr, nullptr, nullptr, L, R, true, aux_.data(), auxCount_, 0);
+      if (gate_.idle() && !silentSinceCut_) {
+        core_->run(n, nullptr, nullptr, nullptr, nullptr, L, R, true, aux_.data(), auxCount_, 0);
+      } else {  // K-567: cut: the plugin's own sound on its own, then into the channel
+        float* own[2 + 2 * kMaxAuxOutputs] = {cutL_, cutR_};
+        core_->run(n, nullptr, nullptr, nullptr, nullptr, cutL_, cutR_, false, aux_.data(), auxCount_, 0);
+        for (int k = 0; k < 2 * auxCount_; ++k) own[2 + k] = aux_.data() + static_cast<size_t>(k) * AudioEngine::kMaxBlock;
+        const int outs = 2 + 2 * auxCount_;
+        if (gate_.idle()) {  // silent since the last cut, unless it starts again by itself
+          for (int c = 0; c < outs && silentSinceCut_; ++c)
+            for (int i = 0; i < n; ++i)
+              if (std::fabs(own[c][i]) >= CutGate::kSilence) {
+                silentSinceCut_ = false;
+                break;
+              }
+        } else {
+          gate_.process(blockStart_ - n, n, own, outs);
+          silentSinceCut_ = gate_.idle() && gate_.openedInSilence();
+        }
+        for (int i = 0; i < n; ++i) L[i] += cutL_[i], R[i] += cutR_[i];
+      }
     } catch (...) {  // no allocation, lock or I/O here (Backend::markLost)
       core_->backend()->markLost();
       clearAux(0, n);
@@ -1469,6 +1942,9 @@ class HostedGenerator final : public Generator {
   //      via member-channel 0xE0 (`cur - key`).
   //   6. PitchOff: sends integer `key` only with e.tuning = 0 (no per-note tuning, MPE or slides).
   void startNote(uint32_t id, double pitch, float velocity, int channel, const NoteProps* props) {
+    core_->endingFirst(eventOffset());  // K-567: a cut just before it: its messages first, and the output opens
+    gate_.open(blockStart_ + eventOffset() + core_->knownLatency());
+    silentSinceCut_ = false;
     Note* slot = nullptr;
     for (auto& n : notes_)
       if (!n.used) {
@@ -1481,6 +1957,7 @@ class HostedGenerator final : public Generator {
     }
     const int key = std::clamp(static_cast<int>(std::lround(pitch)), 0, 127);
     if (mpe()) channel = mpeChannel();  // K-144: each note on a member channel of its own
+    channels_ |= 1u << (channel & 15);
     // Most plugins know a note by its key alone, so an earlier note still held on this key ends
     // first: its note-off, due now (clips back to back) or later (overlap), would otherwise end
     // the new note. Notes starting on the same sample stay a stack, as they always were.
@@ -1534,17 +2011,26 @@ class HostedGenerator final : public Generator {
   void stopNote(uint32_t id, float velocity) {
     Note* n = find(id);
     if (!n) return;
+    queue(noteOffOf(*n, velocity), eventOffset());
+    n->used = false;
+  }
+  NoteEvent noteOffOf(const Note& n, float velocity) const {
     NoteEvent e;
     e.type = NoteEvent::NoteOff;
-    e.noteId = n->noteId;
-    e.key = n->key;
-    e.channel = n->channel;
+    e.noteId = n.noteId;
+    e.key = n.key;
+    e.channel = n.channel;
     e.velocity = velocity;
     const bool suppressTuning = (bendMerge() && core_->backend()->supportsPitchBend()) || mpe() ||
                                 core_->options().notePitch == HostOptions::PitchOff;
-    e.tuning = suppressTuning ? 0.0 : n->base - n->key;
-    queue(e, eventOffset());
-    n->used = false;
+    e.tuning = suppressTuning ? 0.0 : n.base - n.key;
+    return e;
+  }
+  // K-567: all notes off or a panic: a cut's messages still to come go first; no key, no pedal is down.
+  void forgetRaw() {
+    core_->endingFirst(eventOffset());
+    std::memset(rawHeld_, 0, sizeof rawHeld_);
+    std::memset(pedal_, 0, sizeof pedal_);
   }
   void channelMessages(bool soundOff) {
     if (!core_->backend()->hasEventInput()) return;
@@ -1689,6 +2175,17 @@ class HostedGenerator final : public Generator {
       if (v != 8192) v = -1;
   }
   LastNote lastNote_[16];
+  // K-567 (onCutAll): the output after a cut; whether it went silent by itself since the last one; the
+  // samples of the last cut and the last raw MIDI note; the MIDI channels it was ever played on; the
+  // pedal (CC 64) and the raw MIDI keys down per channel; its own output for the fade.
+  CutGate gate_;
+  bool silentSinceCut_ = false;
+  int64_t lastCutAt_ = -1, lastRawOnAt_ = -1;
+  uint32_t channels_ = 0;
+  uint8_t pedal_[16] = {};
+  uint64_t rawHeld_[16][2] = {};
+  float cutL_[AudioEngine::kMaxBlock] = {}, cutR_[AudioEngine::kMaxBlock] = {};
+  bool sustain_[16] = {};  // K-546: CC 64 down per MIDI channel (the engine does not rest it meanwhile)
   double extBend_[16] = {};
   int sentBend_[16] = {8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192};
   bool mpeAnnounced_ = false;
@@ -1702,6 +2199,7 @@ class HostedGenerator final : public Generator {
   NoteEvent deferred_[kDeferred];  // events from outside a block (kill, panic): sent with the next one
   int deferredCount_ = 0;
   bool entered_ = false;
+  bool begun_ = false;  // K-474 M9: render()'s first steps done by startRender()
   Note notes_[256];
   int32_t nextNoteId_ = 1;
   int64_t blockStart_ = 0;  // frames this instrument has run
@@ -1725,9 +2223,12 @@ class HostedEffect final : public Effect {
   // state; effects that take MIDI get All Notes Off / All Sound Off with the
   // next block.
   void reset() override { soundOff_ = true; }
+  void linkBase(int param, float base) override { core_->linkBase(param, base); }  // K-476 M3
   // GitHub #66: one that takes notes may be played with nothing coming in: it keeps running.
   // GitHub #92: nor one that must hear silence too (Keep processing in silence, an infinite tail).
   bool restsWhenFaint() const override { return !core_->backend()->hasEventInput() && !core_->keepsRunning(true); }
+  int restFramesNow() const override { return core_->restFrames(); }                         // K-546
+  bool wantsBlock(const PluginState& state) const override { return core_->wantsBlock(state); }  // K-546
   void setSideIo(const SideIo& io) override { io_ = io; }
   void prepareHost(const PluginState& state, double sampleRate) override { core_->prepareHost(state, sampleRate); }
   int latencySamples() const override { return core_->totalLatency(); }
@@ -1782,6 +2283,14 @@ std::unique_ptr<Core> makeCore(const std::string& type) {
     setError("plugin not installed or not scanned: " + type);
     return nullptr;
   }
+  if (pluginDisabled(type)) {  // K-473: turned off after a crash; the song keeps its settings
+    setError(cls->name + ": turned off after a crash (Plugin Manager turns it back on)");
+    return nullptr;
+  }
+  if (safemode::on()) {  // K-473 S5: known (no stand-in), kept as a placeholder, not loaded
+    setError(cls->name + ": safe mode, plugins are off (restart normally to load it)");
+    return nullptr;
+  }
   // K-132: loading a plugin (adding or replacing one, a project opening) holds the interface up for
   // as long as the plugin takes: long work, not a freeze.
   crash::BusyScope busy("loading a plugin", 120);
@@ -1800,8 +2309,15 @@ std::unique_ptr<Core> makeCore(const std::string& type) {
       return nullptr;
     }
   }
-  std::unique_ptr<Backend> b = sandbox ? createSandboxBackend(helperExe, cls->format, cls->bundle, cls->uid, &err, cls->name, netBlock)
-                                       : createBackend(cls->format, cls->bundle, cls->uid, &err);
+  std::unique_ptr<Backend> b;
+  if (sandbox) {
+    b = createSandboxBackend(helperExe, cls->format, cls->bundle, cls->uid, &err, cls->name, netBlock);
+  } else {
+    crash::crumb("plugin load", cls->name.c_str());  // K-473: the last plugins loaded, in a report
+    crash::notePluginBundle(cls->bundle, cls->type);  // K-473: its modules name it in a report
+    crash::PluginScope scope(cls->type.c_str(), cls->name.c_str(), crash::PluginCall::Load, cls->ara);
+    b = createBackend(cls->format, cls->bundle, cls->uid, &err);
+  }
   if (!b) {
     setError(cls->name + ": " + err);
     return nullptr;
@@ -1838,6 +2354,8 @@ std::unique_ptr<Effect> createHostedEffect(const std::string& type) {
   else make();
   return out;
 }
+
+int liveHostedInstances() { return gLiveCores.load(std::memory_order_relaxed); }
 
 HostedInstance* hostedInstance(Generator* g) {
   auto* h = dynamic_cast<HostedGenerator*>(g);
@@ -2387,6 +2905,7 @@ void rescanFolder(const std::string& exe, const std::string& format, const std::
 }
 
 uint64_t hostedClassesGeneration() { return gGeneration.load(); }
+uint64_t latencyTailAsks() { return gLatencyTailAsks.load(std::memory_order_relaxed); }
 
 bool scanRunning() { return service().running.load(); }
 

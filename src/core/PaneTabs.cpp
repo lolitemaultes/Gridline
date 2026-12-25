@@ -1,5 +1,6 @@
 // Gridline - K-237: pane tab strips (see PaneTabs.h).
 #include "PaneTabs.h"
+#include "ClampSafe.h"
 #include <algorithm>
 
 namespace gl::panetabs {
@@ -38,7 +39,7 @@ bool move(Strip& s, const std::string& name, int to) {
   const int pins = pinnedCount(s);
   const bool pin = s.pinned.count(name) > 0;
   const int lo = pin ? 0 : pins, hi = pin ? pins - 1 : static_cast<int>(s.order.size()) - 1;
-  to = std::clamp(to, lo, hi);
+  to = gl::clampSafe(to, lo, hi);
   if (to == from) return false;
   s.order.erase(s.order.begin() + from);
   s.order.insert(s.order.begin() + to, name);
@@ -87,7 +88,7 @@ bool close(Strip& s, const std::string& name, const std::string& region, History
 void reopen(Strip& s, const Closed& c) {
   if (c.window.empty()) return;
   if (indexOf(s, c.window) < 0) {
-    const int at = std::clamp(c.index, pinnedCount(s), static_cast<int>(s.order.size()));
+    const int at = gl::clampSafe(c.index, pinnedCount(s), static_cast<int>(s.order.size()));
     s.order.insert(s.order.begin() + at, c.window);
   }
   s.active = c.window;

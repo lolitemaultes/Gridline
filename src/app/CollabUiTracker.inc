@@ -165,7 +165,7 @@ void tLamp(ImVec2 centre, ImU32 col, bool pulse = false) {
   const ImVec2 q0(std::round(centre.x - r), std::round(centre.y - r)), q1(q0.x + 2 * r, q0.y + 2 * r);
   tv::bevelBox(gT.dl, ImVec2(q0.x - 1, q0.y - 1), ImVec2(q1.x + 1, q1.y + 1), true);
   if (pulse) {
-    col = theme::withAlpha(col, 0.55f + 0.45f * static_cast<float>(0.5 + 0.5 * std::sin(ImGui::GetTime() * 4.0)));
+    col = theme::withAlpha(col, 0.55f + 0.45f * motion::pulse(ImGui::GetTime(), 4.0));  // K-475 A1
   }
   gT.dl->AddRectFilled(q0, q1, col);
 }
@@ -240,7 +240,7 @@ bool tNumber(App& a, const char* id, int* v, ImVec2 p, float w, int lo, int hi) 
   if (done) {
     const int n = std::atoi(b);
     if (n != *v) {
-      *v = std::clamp(n, lo, hi);
+      *v = gl::clampSafe(n, lo, hi);
       return true;
     }
   }
@@ -264,7 +264,7 @@ void tNameCaption(TCol& c, const char* typed, const std::string& clean, const ch
     tNote(c, tr("A project needs a name."), theme::lit(P.danger), 1, x);
   } else if (n > kMaxProjectNameChars) {
     char b[96];
-    std::snprintf(b, sizeof b, tr("Names are at most %d characters: the rest is left out."), static_cast<int>(kMaxProjectNameChars));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(kMaxProjectNameChars), "Names are at most %d character: the rest is left out.", "Names are at most %d characters: the rest is left out.").c_str());
     tNote(c, b, P.hot, 2, x);
   } else {
     tNote(c, ok, P.textFaint, 2, x);
@@ -289,12 +289,12 @@ TList tListBox(App& a, const char* id, ImVec2 p0, ImVec2 p1, int n, double* firs
     tv::vScrollBar(a, id, ImVec2(p1.x - 2 - sw, p0.y + 2), ImVec2(p1.x - 2, p1.y - 2), first, fits, n, 1);
     right = p1.x - 2 - sw - 1;
     if (ImGui::IsMouseHoveringRect(p0, p1) && ImGui::GetIO().MouseWheel != 0) {
-      *first = std::clamp(*first - ImGui::GetIO().MouseWheel, 0.0, static_cast<double>(n - fits));
+      *first = gl::clampSafe(*first - ImGui::GetIO().MouseWheel, 0.0, static_cast<double>(n - fits));
     }
   } else {
     *first = 0;
   }
-  *first = std::clamp(std::round(*first), 0.0, static_cast<double>(std::max(0, n - fits)));
+  *first = gl::clampSafe(std::round(*first), 0.0, static_cast<double>(std::max(0, n - fits)));
   L.x0 = p0.x + 2, L.x1 = right, L.y0 = p0.y + 2, L.y1 = p1.y - 2;
   L.first = static_cast<int>(*first);
   L.shown = std::min(fits, n - L.first);
@@ -399,7 +399,7 @@ void tPageShare(App& a, ImVec2 t0, ImVec2 t1, float pad) {
     }
   }
   // -- join
-  TCol j = tBox(a, xc, t1.x - pad, y0, y1, "Join");
+  TCol j = tBox(a, xc, t1.x - pad, y0, y1, C_("collab session", "Join"));
   if (!gateOk || !networkBuiltIn()) {
     ImGui::BeginDisabled();
   }
@@ -442,7 +442,7 @@ void tPageProjects(App& a, ImVec2 t0, ImVec2 t1, float pad) {
   Ui& u = U();
   const auto& P = pal();
   const auto known = ctlOf(a).knownProjects();
-  const float cmdW = std::round(std::clamp(std::max({tBtnW(a, "Keep a private copy..."), tBtnW(a, "Open collaborative project...")}) + 8, gT.fs * 10, gT.fs * 17));
+  const float cmdW = std::round(gl::clampSafe(std::max({tBtnW(a, "Keep a private copy..."), tBtnW(a, "Open collaborative project...")}) + 8, gT.fs * 10, gT.fs * 17));
   const float xa = t0.x + pad, xb = t1.x - pad - cmdW, y0 = t0.y + pad, y1 = t1.y - pad;
   char right[32];
   std::snprintf(right, sizeof right, "%d", static_cast<int>(known.size()));
@@ -473,7 +473,7 @@ void tPageProjects(App& a, ImVec2 t0, ImVec2 t1, float pad) {
     const bool hov = ImGui::IsItemHovered(), dbl = hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
     ImGui::PopID();
     if (i == sel) {
-      gT.dl->AddRectFilled(ImVec2(L.x0, y), ImVec2(L.x1, y + L.rowH), theme::withAlpha(P.surface600, 0.95f));
+      gT.dl->AddRectFilled(ImVec2(L.x0, y), ImVec2(L.x1, y + L.rowH), trackerview::rowSelected(P));
     } else if (hov) {
       gT.dl->AddRectFilled(ImVec2(L.x0, y), ImVec2(L.x1, y + L.rowH), theme::withAlpha(P.surface700, 0.6f));
     }
@@ -629,7 +629,7 @@ void tPageSession(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad)
       online += pv.connected && s.isActive(site) ? 1 : 0;
     }
     char b[64];
-    std::snprintf(b, sizeof b, tr("%d of %d online"), online, static_cast<int>(s.activeMembers().size()));
+    std::snprintf(b, sizeof b, "%s", i18n::pluralf(online, "%d of %d online", "%d of %d online", online, static_cast<int>(s.activeMembers().size())).c_str());
     if (row("Members", b, tv::valueInk(), tv::monoFont(a))) {
       col.next(gT.rowH);
     }
@@ -662,7 +662,10 @@ void tPageSession(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad)
     } else if (open == 1) {
       std::snprintf(b, sizeof b, "%s", s.isAdmin() ? tr("1 change needs your review") : tr("1 change awaiting the admin's review"));
     } else {
-      std::snprintf(b, sizeof b, s.isAdmin() ? tr("%d changes need your review") : tr("%d changes awaiting the admin's review"), static_cast<int>(open));
+      std::snprintf(b, sizeof b, "%s",
+                    (s.isAdmin() ? i18n::plural(static_cast<long>(open), "%d change needs your review", "%d changes need your review")
+                                 : i18n::plural(static_cast<long>(open), "%d change awaiting the admin's review", "%d changes awaiting the admin's review"))
+                        .c_str());
     }
     const bool canReview = open > 0 && s.isAdmin();
     const float rw = canReview ? tBtnW(a, "Review...") + tv::space::kGap : 0.0f;
@@ -753,7 +756,7 @@ void tPageSession(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad)
   const int idleDays = last && nowMs > last ? static_cast<int>((nowMs - last) / 86400000ull) : 0;
   if (idleDays >= 30 || std::getenv("GRIDLINE_DEV_ABANDONED")) {
     char b[160];
-    std::snprintf(b, sizeof b, tr("Nobody has synced with you for %d days."), std::max(idleDays, 30));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(std::max(idleDays, 30), "Nobody has synced with you for %d day.", "Nobody has synced with you for %d days.").c_str());
     TCol m = f;
     m.foot = footY - gT.line;
     tNote(m, std::string(b) + " " + tr("Nothing is deleted by itself. Keep it shared, or make it a normal project on this computer."), P.hot, 3);
@@ -801,7 +804,7 @@ void tPageMembers(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad)
     }
   }
   u.trk.member = sel ? sel->site : 0;
-  const float cmdW = std::round(std::clamp(std::max({tBtnW(a, "Go to what they are on"), tBtnW(a, "Follow their playhead"), tBtnW(a, "Remove from project...")}) + 8,
+  const float cmdW = std::round(gl::clampSafe(std::max({tBtnW(a, "Go to what they are on"), tBtnW(a, "Follow their playhead"), tBtnW(a, "Remove from project...")}) + 8,
                                            gT.fs * 10, gT.fs * 16));
   const float xa = t0.x + pad, xb = t1.x - pad - cmdW, y0 = t0.y + pad, y1 = t1.y - pad;
   int online = 1;
@@ -809,7 +812,7 @@ void tPageMembers(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad)
     online += pv.connected && s.isActive(site) ? 1 : 0;
   }
   char right[64];
-  std::snprintf(right, sizeof right, tr("%d of %d online"), online, static_cast<int>(s.activeMembers().size()));
+  std::snprintf(right, sizeof right, "%s", i18n::pluralf(online, "%d of %d online", "%d of %d online", online, static_cast<int>(s.activeMembers().size())).c_str());
   TCol col = tBox(a, xa, xb - pad, y0, y1, "Members", right);
   // a collaborator this computer could not reach directly: what still works (under the list)
   std::string failed;
@@ -829,7 +832,7 @@ void tPageMembers(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad)
           failed + ". " + tr("A collaborator online with you both relays changes. A TURN server (Connection page) or a reconnect code can also help."));
   }
   const float W = L.x1 - L.x0;
-  const float wName = std::round(std::clamp(W * 0.36f, gT.fs * 9, gT.fs * 18)), wRole = std::round(gT.fs * 6.5f);
+  const float wName = std::round(gl::clampSafe(W * 0.36f, gT.fs * 9, gT.fs * 18)), wRole = std::round(gT.fs * 6.5f);
   for (int r = 0; r < L.shown; ++r) {
     const Member& m = *rows[static_cast<size_t>(L.first + r)];
     const bool me = m.site == s.site(), gone = !s.isActive(m.site);
@@ -869,7 +872,7 @@ void tPageMembers(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad)
     }
     ImGui::PopID();
     if (m.site == u.trk.member) {
-      gT.dl->AddRectFilled(ImVec2(L.x0, y), ImVec2(L.x1, y + L.rowH), theme::withAlpha(P.surface600, 0.95f));
+      gT.dl->AddRectFilled(ImVec2(L.x0, y), ImVec2(L.x1, y + L.rowH), trackerview::rowSelected(P));
     } else if (hov) {
       gT.dl->AddRectFilled(ImVec2(L.x0, y), ImVec2(L.x1, y + L.rowH), theme::withAlpha(P.surface700, 0.6f));
     }
@@ -1688,7 +1691,7 @@ void trackerPage(App& a, ImVec2 p0, ImVec2 p1) {
         online += pv.connected && s->isActive(site) ? 1 : 0;
       }
       char b[64];
-      std::snprintf(b, sizeof b, tr("%d of %d online"), online, static_cast<int>(s->activeMembers().size()));
+      std::snprintf(b, sizeof b, "%s", i18n::pluralf(online, "%d of %d online", "%d of %d online", online, static_cast<int>(s->activeMembers().size())).c_str());
       t2 = b;
       if (!s->ready()) {
         t1 = tr("Connecting"), lc = P.hot, pulse = true;

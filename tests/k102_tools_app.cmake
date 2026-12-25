@@ -2,8 +2,7 @@
 # pointer:
 #   1. Tracker: the pattern editor's chord column shows the song's chords at the pattern's place; a double-click
 #      on a row of it opens the chord typing field there, a right-click the chord menu; the order list shows the
-#      key change (Tracker only: no chord column in the other layouts' pattern views);
-#   2. Clips: each scene row shows its chords as pills ("livegrid scenechords");
+#      key change (Tracker only: no chord column in Studio's pattern views);
 #   3. the chord tool on the lane (the lane's menu > Open the chord tool): Suggest adds a chord to the lane while
 #      it is open, Cancel puts the lane back as it was, and Accept keeps an edit as one undo step;
 #   4. the melody card (the piano roll's menu > Melody...): an idea comes at once (ghost notes), Keep (clicked)
@@ -11,7 +10,7 @@
 #   5. Strict .xm lists the chord track among what the .xm leaves out.
 #   6. a chord pill (lane) or chord row (Tracker) dragged onto a Notes page becomes a chord chip there (GL_CHORD);
 #   7. the Chord progression window's toolbar rows fit the window (a group that does not fit goes onto a new row,
-#      none ends past the right edge) and its sliders draw their values over the handle, in each layout, at 100 %
+#      none ends past the right edge) and its sliders draw their values over the handle, in Studio and Tracker, at 100 %
 #      and 200 %, on the dark and the light theme.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k102_tools_app.cmake
 cmake_minimum_required(VERSION 3.18)
@@ -113,10 +112,6 @@ run(studiocol studio "4 typing off\n10 harmonytype \"Am F C G\"\n30 harmony\n")
 hstate(30)
 check("${tcol} EQUAL 0" "studio: no Tracker chord column leaks into another layout")
 
-# ---- 2. Clips: scene pills ----
-run(clips live "4 typing off\n10 harmonytype \"Am F C G\"\n30 livegrid\n40 shot \"${OUT}/clips.ppm\"\n")
-check("out MATCHES \"livegrid scenechords 0 [1-9]\"" "clips: the first scene shows its chords as pills")
-
 # ---- 3. the chord tool on the lane ----
 run(tool studio "\
 4 typing off
@@ -169,13 +164,10 @@ hstate(196)
 check("${hc} EQUAL ${c0}" "tool: Ctrl+Z takes the whole session back")
 
 # ---- 4. the melody card ----
-foreach(layout studio logic live tracker)
-  set(pre "4 typing off\n")
-  if(layout STREQUAL "live")
-    set(pre "4 typing off\n6 harmonypattern 4\n")  # (a new Clips set has no pattern until a MIDI clip is made)
-  endif()
+foreach(layout studio tracker)
   run(melody_${layout} ${layout} "\
-${pre}10 harmonytype \"Am F C G\"
+4 typing off
+10 harmonytype \"Am F C G\"
 20 melody open
 40 melody
 44 shot \"${OUT}/melody_${layout}.ppm\"
@@ -245,13 +237,12 @@ ${grab}34 atwindow Notes
 endforeach()
 
 # ---- 7. the Chord progression window: toolbar rows that fit, sliders that keep their values readable ----
-foreach(layout studio live logic tracker)
+foreach(layout studio tracker)
   foreach(scale 1 2)
     set(theme "")
     if(scale EQUAL 2)
       set(theme --light)
     endif()
-    # (a new Clips set has no pattern or instrument to open the window on: one first)
     run(chordtool_${layout}_${scale} ${layout} "1 harmonypattern\n40 chordtool\n42 shot \"${OUT}/chordtool_${layout}_${scale}.ppm\"\n44 quit discard\n" --show chords --ui-scale ${scale} ${theme})
     if(NOT out MATCHES "chordtool frame 40: open 1 groups ([0-9]+) rows ([0-9]+) outside ([0-9]+) right [0-9.]+ sliders ([0-9]+)")
       check("FALSE" "${layout} x${scale}: the Chord progression window opens and reports its toolbar")

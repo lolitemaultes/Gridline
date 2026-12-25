@@ -1,0 +1,28 @@
+﻿Track Receipt,Golden Project
+Format,2
+"A helper, not legal advice. Check the figures against your licence on Tracklib."
+
+Artist,Title,Part,From (s),To (s),Range (s),Seconds used,Tier to choose (s),Over 60 s,Measured,Plays in song (s),Heard (s),Licence based on,Source,Pitch,Speed,Reversed %,Chops,Effects,Recognisable
+Copper Lane,Night Ferry,,20.000,26.000,6.000,6.0,15,no,yes,12.0,,,Measured,,,,,,100
+Neon Harbor,Paper Lanterns,,10.000,14.500,4.500,8.5,15,no,yes,50.0,3.1,What is read,Measured,'-2.0 to +3.0 st,x0.90 to x1.10,16,6,"Reverb, Filter",85
+Neon Harbor,Paper Lanterns,,40.000,44.000,4.000,8.5,15,no,yes,50.0,3.1,What is read,Measured,'-2.0 to +3.0 st,x0.90 to x1.10,16,6,"Reverb, Filter",85
+Velvet Static,Glass Orchard,,4.000,6.000,2.000,2.0,2,no,yes,,,,Entered,,,,,,
+
+File,Song,Stem,Where in the project,Bars,Part of the file,Part of the original,Starts,Counted
+Neon Harbor-Paper Lanterns-Drums_separated--130.00bpm-Am-[Clearance Required].wav,Paper Lanterns,Drums_separated,"Playlist track 2, audio clip",1-9,0:10.0-0:14.5,0:10.0-0:14.5,16,yes
+Neon Harbor-Paper Lanterns-Master--130.00bpm-Am-[Clearance Required].wav,Paper Lanterns,Master,Channel 3 'Chops' (Sampler),1-9,"0:11.0-0:13.0, 0:40.0-0:44.0","0:11.0-0:13.0, 0:40.0-0:44.0",12,yes
+Velvet Static-Glass Orchard-Keys--96.00bpm-C-[Clearance Required].wav,Glass Orchard,Keys,Channel 4 'Keys' (a VST3 instrument),,whole file (not measured),,5,"yes, estimated: edit in Track Receipt"
+Copper Lane-Night Ferry-Vocals--88.00bpm-Dm-[Clearance Required].wav,Night Ferry,Vocals,"Playlist track 5, audio clip",1-9,0:20.0-0:26.0,0:20.0-0:26.0,2,yes
+Royalty free kick.wav,-,,Channel 1 'Kick' (Sampler),1-9,0:00.0-0:00.4,0:00.0-0:00.4,200,no (not ticked)
+
+Not measured,Uses inside a plugin Gridline cannot measure: each counts as the whole file until the parts or the length are entered.
+Song,File,Where in the project,Notes played,Note seconds,At most (s),Stand-in for,Entered
+Velvet Static - Glass Orchard,Velvet Static-Glass Orchard-Keys--96.00bpm-C-[Clearance Required].wav,Channel 4 'Keys' (a VST3 instrument),5,2.5,2.5,Plasma,0:04-0:06
+
+Changes since 2026-12-17 10:00
+Change,Song or file,What,Before,After
+Changed,Night Ferry,Seconds used,0.0 s,6.0 s
+Changed,Night Ferry,Tier,Not played,Up to 15 s
+Changed,Night Ferry,Newly used,,0:20.0-0:26.0
+Changed,Paper Lanterns,Seconds used,7.0 s,8.5 s
+Changed,Paper Lanterns,Newly used,,0:13.0-0:14.5

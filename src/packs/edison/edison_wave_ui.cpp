@@ -3,6 +3,7 @@
 // selection with snapping, scrubbing, spectral brush, overview scroller and
 // the bottom bar with view options and level / pitch readouts. J-207: every
 // size from edison_style.h (one row of equal-height controls in the bar).
+#include "../../app/A11yTree.h"  // K-475
 #include "../../app/GlEpoch.h"
 #include "../../core/ThreadName.h"
 #include <SDL_opengl.h>
@@ -14,6 +15,7 @@
 #include "../../core/I18n.h"
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
+#include "../../app/GsfLive.h"
 #include "edison_repair_ui.h"
 #include "edison_style.h"
 #include "edison_ui.h"
@@ -24,6 +26,7 @@
 #include "../../app/Keys.h"
 #include "../../engine/SampleWarpRender.h"
 #include "../../engine/Dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -51,7 +54,7 @@ float yOfHz(const Session& s, double hz, float y0, float y1) {
 }
 
 int64_t snapFrame(App& a, const Session& s, const Geo& g, double f) {
-  int64_t p = std::clamp<int64_t>(static_cast<int64_t>(std::llround(f)), 0, s.frames());
+  int64_t p = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(f)), 0, s.frames());
   if (ImGui::GetIO().KeyShift && ImGui::GetIO().KeyAlt) return p;
   switch (s.snap) {
     case 1: return nearestZeroCrossing(s.cur().a(), p, static_cast<int64_t>(s.rate() * 0.004));
@@ -64,7 +67,7 @@ int64_t snapFrame(App& a, const Session& s, const Geo& g, double f) {
     }
     case 3: {
       const double beat = s.rate() * 60.0 / std::max(10.0, a.doc.song().tempo);
-      return std::clamp<int64_t>(static_cast<int64_t>(std::llround(std::round(f / beat) * beat)), 0, s.frames());
+      return gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(std::round(f / beat) * beat)), 0, s.frames());
     }
     default: return p;
   }
@@ -124,7 +127,7 @@ void drawLanes(App& a, Session& s, ImDrawList* dl, const Geo& g, float scale) {
       std::vector<ImVec2> pts;
       pts.reserve(static_cast<size_t>(i1 - i0));
       const float* x = au.ch(ln);
-      for (int64_t i = i0; i < i1; ++i) pts.push_back(ImVec2(g.xOf(static_cast<double>(i)), std::clamp(mid - x[i] * half, y0, y1)));
+      for (int64_t i = i0; i < i1; ++i) pts.push_back(ImVec2(g.xOf(static_cast<double>(i)), gl::clampSafe(mid - x[i] * half, y0, y1)));
       if (pts.size() > 1) dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), C(col::Wave), 0, std::max(1.f, scale * 0.8f));
       if (fpp < 0.2)
         for (auto& p : pts) dl->AddCircleFilled(p, std::max(1.5f, scale * 1.4f), C(col::WaveSel));
@@ -246,7 +249,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   // Auto-scroll with the playhead.
   const double pos = live ? -1.0 : playPos(a, s);
   if (autoScroll(a) && pos >= 0 && !s.dragging && (pos < s.viewStart || pos > s.viewStart + s.viewLen * 0.98))
-    s.viewStart = std::clamp(pos - s.viewLen * 0.05, 0.0, std::max(0.0, n - s.viewLen));
+    s.viewStart = gl::clampSafe(pos - s.viewLen * 0.05, 0.0, std::max(0.0, n - s.viewLen));
   g.start = live ? 0.0 : s.viewStart;
   g.len = live ? s.fit.span(g.W(), P(8)) : std::max(1.0, s.viewLen);
   const double vr = viewRate(s);
@@ -300,6 +303,8 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
         }
     }
     const double t0 = g.start / vr, t1 = (g.start + g.len) / vr;
+    static const bool geo = std::getenv("GRIDLINE_EDITOR_GEO") != nullptr;
+    std::string traceRow;
     dl->PushClipRect(r0, g.p1, true);
     const float tickCy = r0.y + (rulerH - P(4)) * 0.5f;  // labels centred in the ruler above the region band
     for (double t = std::floor(t0 / step) * step; t <= t1; t += step) {
@@ -307,7 +312,16 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
       dl->AddLine(ImVec2(x, r1.y - P(6)), ImVec2(x, r1.y), C(col::RulerText, 0.7f));
       dl->AddLine(ImVec2(x, g.p0.y), ImVec2(x, g.p1.y), C(col::WaveGrid), 1.f);
       std::string lbl = timeText(a, s, static_cast<int64_t>(std::llround(t * vr)), step < 0.1);
-      sty::textAt(dl, fm, fs, x + P(4), tickCy, C(col::RulerText), lbl.c_str(), 0);
+      // A time that does not fit whole between the ruler's ends is left out: its tick stays, no digit is cut.
+      const float lx = std::round(x + P(4)), lw = sty::textW(fm, fs, lbl.c_str());
+      const bool whole = lx >= r0.x && lx + lw <= r1.x;
+      if (whole) sty::textAt(dl, fm, fs, lx, tickCy, C(col::RulerText), lbl.c_str(), 0);
+      if (geo) traceRow += " " + lbl + (whole ? "@" : "#") + std::to_string(static_cast<int>(lx - r0.x)) + "+" + std::to_string(static_cast<int>(std::ceil(lw)));
+    }
+    if (geo) {  // (each new row once: tests/k539_loupe_ruler_app.py)
+      static std::string last;
+      if (traceRow != last) std::fprintf(stderr, "louperuler %d%s\n", static_cast<int>(r1.x - r0.x), traceRow.c_str());
+      last = traceRow;
     }
     dl->PopClipRect();
   }
@@ -407,6 +421,8 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   ImGui::BeginDisabled(live);
   ImGui::SetCursorScreenPos(r0);
   ImGui::InvisibleButton("ruler", ImVec2(std::max(1.f, r1.x - r0.x), std::max(1.f, r1.y - r0.y)), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  gsf::live::item("ruler");  // K-482 H1
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Ruler"));  // K-475: pointer edits
   const bool busy = s.job.active();
   static float rulerPressX = 0;  // a drag along the ruler scrubs (a click sets the play position)
   if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -427,7 +443,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
     }
   }
   if (s.dragMarker < 0 && ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left) && s.frames() > 1) {
-    const double f = std::clamp(g.frameAt(mouse.x), 0.0, n);
+    const double f = gl::clampSafe(g.frameAt(mouse.x), 0.0, n);
     if (!s.scrubbing && std::fabs(mouse.x - rulerPressX) > P(3)) scrubBegin(a, s, f);
     else if (s.scrubbing) scrubMove(a, s, f);
   }
@@ -437,13 +453,13 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   const bool markerDragged = ImGui::GetIO().MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >= P(3) * P(3);
   if (s.dragMarker >= 0 && ImGui::IsItemActive() && markerDragged && static_cast<size_t>(s.dragMarker) < c.markers.size()) {
     // J-67: previewed where it will land (the snapped frame), gliding between snap points.
-    const double to = static_cast<double>(snapFrame(a, s, g, g.frameAt(std::clamp(mouse.x, g.p0.x, g.p1.x))));
-    float x = std::clamp(g.xOf(scrollui::glide(0x45444D4Bull, to, s.snap != 0, 0.5)), g.p0.x, g.p1.x);
+    const double to = static_cast<double>(snapFrame(a, s, g, g.frameAt(gl::clampSafe(mouse.x, g.p0.x, g.p1.x))));
+    float x = gl::clampSafe(g.xOf(scrollui::glide(0x45444D4Bull, to, s.snap != 0, 0.5)), g.p0.x, g.p1.x);
     dl->AddLine(ImVec2(x, r0.y), ImVec2(x, g.p1.y), C(col::Marker), std::max(2.f, P(2)));
   }
   if (s.dragMarker >= 0 && ImGui::IsItemDeactivated()) {
     if (markerDragged && static_cast<size_t>(s.dragMarker) < c.markers.size()) {
-      int64_t to = snapFrame(a, s, g, g.frameAt(std::clamp(mouse.x, g.p0.x, g.p1.x)));
+      int64_t to = snapFrame(a, s, g, g.frameAt(gl::clampSafe(mouse.x, g.p0.x, g.p1.x)));
       if (to != c.markers[static_cast<size_t>(s.dragMarker)].pos) applyNow(a, s, "Move marker", moveMarker(c, static_cast<size_t>(s.dragMarker), to));
     }
     s.dragMarker = -1;
@@ -487,7 +503,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   const float warpLaneH = s.warpOn ? P(14) : 0.0f;
   {
     const float bh = P(18);
-    const float bw = std::round(bh * 0.9f + ImGui::CalcTextSize(i18n::tr(warpwave::modeWord())).x + 10.0f);
+    const float bw = warpwave::modeButtonWidth(warpwave::modeWord(), bh);
     bool overWarpBtn = false;
     if (n > 0 || s.warpOn) {  // c080: nothing to warp in an empty file
       ImGui::SetCursorScreenPos(ImVec2(g.p1.x - bw - P(8), g.p0.y + P(4)));
@@ -542,6 +558,8 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   ImGui::SetCursorScreenPos(g.p0);
   ImGui::InvisibleButton("lanes", ImVec2(std::max(1.f, g.W()), std::max(1.f, g.p1.y - g.p0.y - warpLaneH)),
                          ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  gsf::live::item("waveform");  // K-482 H1: the lanes (select, edit, drop a file)
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Waveform"));  // K-475: pointer edits
   // J-97: an audio file dragged from the browser (or another application) onto the
   // waveform loads into Loupe, like "Load audio file..." (one step of Loupe's undo).
   // Loupe's own drag out never lands back on its own waveform (that only made an undo step).
@@ -566,7 +584,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   }
   const bool hovered = ImGui::IsItemHovered();
   ImGuiIO& io = ImGui::GetIO();
-  const double fm0 = std::clamp(g.frameAt(mouse.x), 0.0, n);
+  const double fm0 = gl::clampSafe(g.frameAt(mouse.x), 0.0, n);
   if (hoverEdge != 0 && hovered) {
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     a.setHint(i18n::tr("Selection edge: drag to move it (Shift-click elsewhere also extends the selection)"));
@@ -675,13 +693,13 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
       if (io.KeyAlt) {
         s.vZoom = std::clamp(s.vZoom * static_cast<float>(factor), 0.25f, 16.f);
       } else {
-        const double anchorFrame = std::clamp(g.frameAt(pinchPos.x), 0.0, n);
+        const double anchorFrame = gl::clampSafe(g.frameAt(pinchPos.x), 0.0, n);
         zoomBy(s, 1.0 / factor, anchorFrame);
       }
     }
     ImVec2 smartPos{};
     if (!live && gestureui::consumeSmartZoom(hovered, g.p0.x, g.p0.y, g.p1.x, g.p1.y, smartPos)) {
-      const double anchorFrame = std::clamp(g.frameAt(smartPos.x), 0.0, n);
+      const double anchorFrame = gl::clampSafe(g.frameAt(smartPos.x), 0.0, n);
       s.smartZoom.toggle(s.viewStart, s.viewLen, n, anchorFrame);
     }
     float panDx = 0.0f, panDy = 0.0f;
@@ -729,18 +747,18 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   if (ImGui::BeginPopup("lanemenu")) {
     const bool has = s.frames() > 0, sel = !s.sel.empty();
     const Range tr = target(s);
-    if (ImGui::MenuItem(i18n::tr("Cut"), "Ctrl+X", false, sel && !busy)) {
-      clipboard() = extract(c.a(), s.sel);
+    if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), "Ctrl+X", false, sel && !busy)) {
+      copyToClipboard(c, s.sel);
       Range r = s.sel;
       runEdit(a, s, "Cut", [r](const Content& cc) { return deleteRange(cc, r); }, EditMap::replace(r));
     }
-    if (ImGui::MenuItem(i18n::tr("Copy"), "Ctrl+C", false, has)) clipboard() = extract(c.a(), tr);
+    if (ImGui::MenuItem(i18n::tr("Copy"), "Ctrl+C", false, has)) copyToClipboard(c, tr);
     if (ImGui::MenuItem(i18n::tr("Paste"), "Ctrl+V", false, clipboard().frames() > 0 && !busy)) {
       Audio clip = clipboard();
       Range sl = s.sel;
       int64_t at = s.cursor;
       runEdit(a, s, "Paste", [clip, sl, at](const Content& cc) { return sl.empty() ? insertAudio(cc, at, clip) : replaceRange(cc, sl, clip); },
-              EditMap::replace(sl.empty() ? Range{at, at} : sl));
+              EditMap::paste(sl.empty() ? Range{at, at} : sl, clipboardTrail()));
     }
     if (ImGui::MenuItem(i18n::tr("Delete"), "Del", false, sel && !busy)) {
       Range r = s.sel;
@@ -754,7 +772,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
     if (ImGui::MenuItem(i18n::tr("Fade in"), nullptr, false, has && !busy)) runEdit(a, s, "Fade in", [tr, k = static_cast<Curve>(s.fadeCurve)](const Content& cc) { return fadeIn(cc, tr, k); });
     if (ImGui::MenuItem(i18n::tr("Fade out"), nullptr, false, has && !busy)) runEdit(a, s, "Fade out", [tr, k = static_cast<Curve>(s.fadeCurve)](const Content& cc) { return fadeOut(cc, tr, k); });
     if (ImGui::MenuItem(i18n::tr("Normalize"), nullptr, false, has && !busy)) runEdit(a, s, "Normalize", [tr](const Content& cc) { return normalize(cc, tr, 0); });
-    if (ImGui::MenuItem(i18n::tr("Reverse"), nullptr, false, has && !busy)) runEdit(a, s, "Reverse", [tr](const Content& cc) { return reverse(cc, tr); });
+    if (ImGui::MenuItem(i18n::tr("Reverse"), nullptr, false, has && !busy)) runEdit(a, s, "Reverse", [tr](const Content& cc) { return reverse(cc, tr); }, EditMap::reverse(tr));
     ImGui::Separator();
     if (ImGui::MenuItem(sel ? i18n::tr("Add region") : i18n::tr("Add marker"), "M", false, has)) addMarkerAtCursor(a, s);
     if (ImGui::MenuItem(i18n::tr("Set loop from selection"), nullptr, false, sel)) applyNow(a, s, "Set loop", setLoop(c, s.sel));
@@ -788,9 +806,11 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   }
   ImGui::SetCursorScreenPos(sc0);
   ImGui::InvisibleButton("overview", ImVec2(std::max(1.f, sc1.x - sc0.x), std::max(1.f, sc1.y - sc0.y)));
+  gsf::live::item("overview");  // K-482 H1
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Overview"));  // K-475: pointer scrolling
   if (ImGui::IsItemActive() && n > 0 && !live) {
     const double f = (mouse.x - sc0.x) / std::max(1.f, sc1.x - sc0.x) * n;
-    s.viewStart = std::clamp(f - s.viewLen * 0.5, 0.0, std::max(0.0, n - s.viewLen));
+    s.viewStart = gl::clampSafe(f - s.viewLen * 0.5, 0.0, std::max(0.0, n - s.viewLen));
   }
   if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Overview: drag to scroll"));
 
@@ -798,12 +818,12 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   {
     sty::Btn b;
     b.lit = autoScroll(a);
-    b.mark = false;
     b.flat = true;  // a quiet strip: the glyph says whether it follows
     dl->AddRectFilled(ImVec2(sideX, p0.y), ImVec2(p1.x, barY), C(col::RulerBg));
     b.hint = "Auto-scroll: follow the playback position";
     if (sty::iconButton("autoscroll", ImVec2(sideX, p0.y), ImVec2(p1.x, barY), ui::Icon::ScrollTo, P(sty::kBarIcon), b))
       setAutoScroll(a, !autoScroll(a));
+    gsf::live::item("autoScrollStrip");  // K-482 H1: the strip right of the waveform (the inspector's toggle is autoScroll)
   }
   dl->AddLine(ImVec2(sideX - 0.5f, p0.y), ImVec2(sideX - 0.5f, barY), C(col::BtnLo), 1.f);
 
@@ -834,12 +854,14 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
     b.enabled = s.spectral;
     b.hint = "Spectral brush: paint time / frequency areas, then apply a gain to them (B)";
     if (sty::iconButton("v_brush", ImVec2(x, by), ImVec2(x + ctl, by + ctl), ui::Icon::Paint, ico, b)) s.brushMode = !s.brushMode;
+    gsf::live::autoItem("v_brush");  // K-482 H1: spectralBrush
     sty::note("bar.brush", "brush", ImVec2(x, by), ImVec2(x + ctl, by + ctl));
     x += ctl + cg;
     b = sty::Btn{};
     b.enabled = s.spectral && !s.brush.empty();
     b.hint = "Apply a gain to the painted areas...";
     if (sty::iconButton("v_apply", ImVec2(x, by), ImVec2(x + ctl, by + ctl), ui::Icon::Check, ico, b)) openTool(s, Tool::Spectral);
+    gsf::live::autoItem("v_apply");  // K-482 H1: applyBrush
     sty::note("bar.brush", "apply", ImVec2(x, by), ImVec2(x + ctl, by + ctl));
     x += ctl + sg;
   }
@@ -878,6 +900,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
       b.hint = hint;
       b.enabled = en;
       const bool c2 = sty::iconButton(id, ImVec2(x, by), ImVec2(x + ctl, by + ctl), icon, ico, b);
+      gsf::live::autoItem(id);  // K-482 H1: zoomOut, zoomIn, zoomToSelection, zoomAll
       sty::note("bar.zoom", id, ImVec2(x, by), ImVec2(x + ctl, by + ctl));
       x += ctl + cg;
       return c2;
@@ -962,7 +985,7 @@ void drawWaveArea(App& a, Session& s, ImVec2 p0, ImVec2 p1, const sty::Metrics& 
   }
   }
   // Frame around the whole editor.
-  dl->AddRect(ImVec2(p0.x - 0.5f, p0.y - 0.5f), ImVec2(p1.x + 0.5f, p1.y + 0.5f), C(col::BtnLo), sty::kRadius, 0, 1.f);
+  dl->AddRect(ImVec2(p0.x - 1, p0.y - 1), ImVec2(p1.x + 1, p1.y + 1), C(col::BtnLo), sty::kRadius, 0, 1.f);
 }
 
 }  // namespace gl::packs::edison

@@ -11,6 +11,7 @@ cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}/home")
 set(ENV{SDL_AUDIODRIVER} "dummy")
+set(ENV{GRIDLINE_TEST_X11_GUI} "1")  # K-659: Linux: the test synths show their X11 interface
 set(ENV{GRIDLINE_PLUGIN_WINDOWS} "own")  # 0.7.8: installed plugins in windows of their own, as before (inside Gridline: plugin_dock_app)
 set(ENV{GRIDLINE_NO_PLUGIN_SCAN} "1")
 set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}")

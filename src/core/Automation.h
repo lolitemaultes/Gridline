@@ -46,6 +46,9 @@ struct AutomationLane {
     std::shared_ptr<const AutomationClip> clip;
   };
   std::vector<Instance> inst;
+  // K-480: a parameter round a circle (a track's surround azimuth): the clips' points are unwrapped when
+  // the lane is built, so each segment takes the shorter way round, and valueAt wraps the value back.
+  bool circular = false;
   // Normalized parameter value (clip value through the clip's min/max) at a
   // song tick. Before the first clip: its start value; after a clip: its end value.
   double valueAt(double tick) const;
@@ -69,6 +72,10 @@ struct AutomationLane {
 // One lane per automated parameter. Muted clips, clips on muted tracks and
 // clips whose automation has no points are skipped.
 std::vector<AutomationLane> automationLanes(const Song& song);
+// K-480: a lane on a parameter round a circle takes the shorter way round between its points and is marked
+// circular (its clips' curves are replaced by unwrapped copies). Every other lane stays as it is. The lanes of
+// automationLanes() have it; the engine does it for a pattern's and a live clip's (Program.cpp).
+void takeShortArcs(const Song& song, AutomationLane& lane);
 
 // Tempo over the song as piecewise-constant segments (tempo automation is
 // sampled on a fine tick grid). Converts between ticks and seconds.

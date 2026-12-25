@@ -10,6 +10,7 @@
 #include <cmath>
 #include "models_rt.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -485,7 +486,7 @@ class AdditiveGen final : public Generator {
     // Self-oscillation: a sine at the resonance centre.
     {
       const double rc = (resTrack_ ? cut : keyCut) * std::pow(2.0, m_.resOffset / 12.0);
-      v.self.inc = phaseInc(std::clamp(rc, 20.0, nyq), sr_);
+      v.self.inc = phaseInc(gl::clampSafe(rc, 20.0, nyq), sr_);
       const float t = resOsc_ > 0 && m_.fltType != AfOff ? resOsc_ * 2.0f * gNorm : 0.0f;
       v.self.damp = (t - v.self.amp) / kCtl;
     }

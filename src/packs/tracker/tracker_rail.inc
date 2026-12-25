@@ -122,10 +122,26 @@ bool rbutton(const Canvas& cv, const char* id, float x, float y, float w, float 
 }
 
 // An icon button (zoom, order, duplicate, remove).
+// K-475 A8c: a control's spoken name from its hint: the hint's first clause, translated ("Zoom out (Alt+Z)" -> "Zoom out").
+std::string a11yHintName(const char* hint) {
+  std::string n = hint ? i18n::tr(hint) : "";
+  for (const char* cut : {" (", ": ", ". "})
+    if (const size_t at = n.find(cut); at != std::string::npos && at > 0) n.resize(at);
+  return n;
+}
+
+// K-475 A8c: describes the item just drawn for screen readers (when the tree is collected).
+void a11yName(a11y::Role role, const std::string& name, uint16_t states = 0, const std::string& value = {}) {
+  if (!a11ytree::collecting()) return;
+  a11ytree::node(role, name, value);
+  if (states) a11ytree::states(states);
+}
+
 bool iconButton(const Canvas& cv, const char* id, float x, float y, float w, float h, ui::Icon icon, bool enabled, const char* hint) {
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y))) && enabled;
+  if (a11ytree::collecting()) a11yName(a11y::Role::Button, a11yHintName(hint), enabled ? 0 : a11y::state::Disabled);
   const bool hov = ImGui::IsItemHovered();
   lg::face(cv, p0, p1, false, hov && enabled, 0);
   ui::drawIconBox(cv.dl, icon, ImVec2((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f), cv.d(14.0f), enabled ? (hov ? cv.c.textHi : cv.c.text) : cv.c.textFaint);
@@ -135,7 +151,20 @@ bool iconButton(const Canvas& cv, const char* id, float x, float y, float w, flo
 }
 
 // An on / off switch that is not a parameter (a lit LED when on).
-bool ledToggle(const Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, bool on, const char* hint, bool enabled = true) {
+// `pairW` > 0: the pair's width (design px), so the name's box ends where the caller's column edge is.
+bool ledToggle(const Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, bool on, const char* hint, bool enabled = true,
+               float pairW = 0.0f) {
+  {  // K-542 (user 2026-12-17): an [Off | On] pair beside the name, no LED dot (true: the caller flips the state)
+    dusk::OnOffOpts o;
+    o.dimmed = !enabled, o.fontPt = lg::kFBody, o.pairW = pairW;
+    ImGui::BeginDisabled(!enabled);
+    const int pick = dusk::onOffDraw(cv, id, x, y, w, h, label, on, o, [&](int side) {
+      if (side < 0) gsf::live::autoItem(id);
+      if (ImGui::IsItemHovered() && hint) app().setHint(i18n::tr(hint));
+    });
+    ImGui::EndDisabled();
+    return pick >= 0 && enabled;
+  }
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   ImGui::PushID(id);
@@ -211,7 +240,7 @@ void valueMenu(const char* id, ImVec2 r0, ImVec2 r1, const char* name, long cur,
     ImGui::SetNextItemWidth(160);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     if (ImGui::InputScalar("##typed", ImGuiDataType_S64, &gTyped, nullptr, nullptr, "%lld", ImGuiInputTextFlags_EnterReturnsTrue)) {
-      set(static_cast<long>(std::clamp<long long>(gTyped, lo, hi)));
+      set(static_cast<long>(gl::clampSafe<long long>(gTyped, lo, hi)));
       ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -237,12 +266,12 @@ bool valueKnob(const Canvas& cv, const char* id, float cx, float y, float diam, 
   if (enabled) {
     if (ImGui::IsItemActivated()) active = iid, acc = v;
     if (act && active == iid) {
-      acc = std::clamp(acc - io.MouseDelta.y * (hi - lo) / (io.KeyShift ? 900.0 : 180.0), lo, hi);
+      acc = gl::clampSafe(acc - io.MouseDelta.y * (hi - lo) / (io.KeyShift ? 900.0 : 180.0), lo, hi);
       v = std::round(acc);
       ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
     }
     if (hov && io.MouseWheel != 0) {
-      v = std::clamp(v + (io.MouseWheel > 0 ? 1.0 : -1.0) * (io.KeyShift ? 10.0 : 1.0), lo, hi);
+      v = gl::clampSafe(v + (io.MouseWheel > 0 ? 1.0 : -1.0) * (io.KeyShift ? 10.0 : 1.0), lo, hi);
       ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     }
     if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) v = def;
@@ -299,21 +328,27 @@ bool valueKnob(const Canvas& cv, const char* id, float cx, float y, float diam, 
 // A stepper: - value +, the value centred in the monospaced face; the wheel over it steps too. Returns
 // -1 / +1 for a step asked for (Shift held: the caller's bigger step), 0 none.
 int stepper(const Canvas& cv, const char* id, float x, float y, float w, float h, const std::string& text, bool canDown, bool canUp, const char* hint,
-            bool enabled = true, bool lit = false) {
+            bool enabled = true, bool lit = false, ParamId pid = {}) {  // pid (paramStepper): its - and + are named params/x/down, params/x/up
   int step = 0;
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   const float bw = cv.d(22.0f);
   ImGui::PushID(id);
   const float r = cv.d(4.0f);
   cv.dl->AddRectFilled(p0, p1, cv.c.fieldBg, r);
+  gl::audit::track(p0, p1);  // K-544: -, the value and + are one box (crowd::joined)
   ImGui::SetCursorScreenPos(p0);
   if (ImGui::InvisibleButton("-", ImVec2(bw, p1.y - p0.y)) && enabled && canDown) step = -1;
+  if (pid.owner != kNoId) pui::nameParamChild(pid, "down"); else gsf::live::autoItem(id, {}, "#part:down");  // K-482 H1: the - button
   const bool hd = ImGui::IsItemHovered() && enabled && canDown;
   ImGui::SetCursorScreenPos(ImVec2(p1.x - bw, p0.y));
   if (ImGui::InvisibleButton("+", ImVec2(bw, p1.y - p0.y)) && enabled && canUp) step = 1;
+  if (pid.owner != kNoId) pui::nameParamChild(pid, "up"); else gsf::live::autoItem(id, {}, "#part:up");  // K-482 H1: the + button
   const bool hu = ImGui::IsItemHovered() && enabled && canUp;
   ImGui::SetCursorScreenPos(ImVec2(p0.x + bw, p0.y));
   ImGui::InvisibleButton("##mid", ImVec2(std::max(1.0f, p1.x - p0.x - 2 * bw), p1.y - p0.y));
+  gsf::live::autoItem(id);  // GSF: the stepper's value by its id (tslstart -> loopStart, tslen -> loopLength; paramStepper names it by its parameter)
+  if (a11ytree::collecting() && pid.owner == kNoId)  // K-475 A8c: a value with no parameter: its hint names it, its text is the value
+    a11yName(a11y::Role::Slider, a11yHintName(hint), enabled ? 0 : a11y::state::Disabled, text);
   const bool hm = ImGui::IsItemHovered() && enabled;
   if (hm && ImGui::GetIO().MouseWheel != 0) {
     const int d = ImGui::GetIO().MouseWheel > 0 ? 1 : -1;
@@ -361,20 +396,23 @@ void readField(const Canvas& cv, float x, float y, float w, float h, const char*
 bool textField(const Canvas& cv, const char* id, float x, float y, float w, float h, char* buf, size_t size, const char* hintText, bool enabled = true) {
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
-  ImGui::PushStyleColor(ImGuiCol_FrameBg, cv.c.fieldBg);
-  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f));
-  ImGui::PushStyleColor(ImGuiCol_FrameBgActive, cv.c.fieldBg);
-  ImGui::PushStyleColor(ImGuiCol_Border, cv.c.fieldBorder);
+  // a field with nothing to name keeps the greyed look of a disabled one (its face and border toward the card), while
+  // its hint stays at full strength (see below)
+  const ImU32 face = enabled ? cv.c.fieldBg : theme::mix(cv.c.fieldBg, cv.c.cardBot, 0.45f);
+  ImGui::PushStyleColor(ImGuiCol_FrameBg, face);
+  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, enabled ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : face);
+  ImGui::PushStyleColor(ImGuiCol_FrameBgActive, face);
+  ImGui::PushStyleColor(ImGuiCol_Border, enabled ? cv.c.fieldBorder : theme::mix(cv.c.fieldBorder, cv.c.cardBot, 0.45f));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, cv.d(4.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
   ImGui::PushFont(nullptr, cv.font(lg::kFBody));
   const float fh = ImGui::GetFontSize();
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(cv.d(9.0f), std::max(0.0f, (p1.y - p0.y - fh) * 0.5f)));
   ImGui::SetNextItemWidth(p1.x - p0.x);
-  if (!enabled) ImGui::BeginDisabled();
-  ImGui::InputTextWithHint(id, i18n::tr(hintText), buf, size);
+  // k457: a field with nothing to name is read-only, not disabled: its hint ("(empty entry)") says why and reads at
+  // textFaint's AA (ImGui draws a disabled field's hint at 60 %, 2.7:1 in Light)
+  ImGui::InputTextWithHint(id, i18n::tr(hintText), buf, size, enabled ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_ReadOnly);
   const bool done = ImGui::IsItemDeactivatedAfterEdit();
-  if (!enabled) ImGui::EndDisabled();
   ImGui::PopStyleVar();
   ImGui::PopFont();
   ImGui::PopStyleVar(2);
@@ -389,8 +427,8 @@ void startPart(App& a, const PluginTarget& t, const InstrumentAux& inst, const E
   if (!t.isChannel() || k < 0 || k >= trk::kMaxSamples || !inst.data[static_cast<size_t>(k)]) return;
   const int32_t c0 = std::max(0, e.cuts.start[static_cast<size_t>(k)]);
   const int32_t len = inst.text.def.samples[static_cast<size_t>(k)].length;
-  const int32_t f = std::clamp(from - c0, 0, std::max(0, len - 1));
-  const int32_t tt = to > 0 ? std::clamp(to - c0, 0, len) : 0;
+  const int32_t f = gl::clampSafe(from - c0, 0, std::max(0, len - 1));
+  const int32_t tt = to > 0 ? gl::clampSafe(to - c0, 0, len) : 0;
   if (to > 0 && tt <= f) return;
   const int pitch = std::clamp(note + trk::kPitchOffset, 0, 127);
   gPreview.serial = requestAudition(&inst, k, pitch, f, tt);
@@ -444,11 +482,11 @@ void pageBand(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
     int page = rl.page;
     if (dusk::pageTabs(cv, "##tspages", labels, 2, &page, tint(), tabsX, kM, false, 2 * tabW + kGap, kRailPageHints)) rl.page = page;
     pui::devPointsSet("tsam.pages", pui::DevPoints{cv.p(tabsX, kM).x, cv.p(tabsX, kM).y, cv.p(tabsX + 2 * tabW + kGap, kM + kR).x,
-                                                   cv.p(tabsX, kM + kR).y, 1.0, {{0.25, 0.5, 0}, {0.75, 0.5, 0}}, -1, -1, 0});
+                                                   cv.p(tabsX, kM + kR).y, 1.0, {{0.25, 0.5, 0}, {0.75, 0.5, 0}}, -1, -1, 0, {}});
   } else if (const pui::HeaderLayout* hl = pui::headerLayout(t)) {
     for (const auto& it : hl->items)  // (the header's tabs, for the dev checks)
       if (it.first == "tabs")
-        pui::devPointsSet("tsam.pages", pui::DevPoints{it.second.x, it.second.y, it.second.z, it.second.w, 1.0, {{0.25, 0.5, 0}, {0.75, 0.5, 0}}, -1, -1, 0});
+        pui::devPointsSet("tsam.pages", pui::DevPoints{it.second.x, it.second.y, it.second.z, it.second.w, 1.0, {{0.25, 0.5, 0}, {0.75, 0.5, 0}}, -1, -1, 0, {}});
   }
   reach({10, 24});
   // A short line beside the name: what this window is.
@@ -461,10 +499,9 @@ void pageBand(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
     const char* chip = i18n::tr("Strict .xm");
     const float cw = lg::textW(cv, app().fontBold, lg::kFBody, chip) + 28.0f, cx = tabsX - kGap - cw;
     const ImVec2 p0 = cv.p(cx, kM), p1 = cv.p(cx + cw, kM + kR);
-    cv.dl->AddRectFilled(p0, p1, theme::withAlpha(cv.c.hot, cv.c.dark ? 0.14f : 0.12f), cv.d(13.0f));
-    cv.dl->AddRect(p0, p1, theme::withAlpha(cv.c.hot, 0.75f), cv.d(13.0f), 0, 1.0f);
+    gl::ui::face::plate(cv.dl, p0, p1, cv.d(3.0f));  // K-536: read-only, no lit rim
     ImGui::PushFont(app().fontBold, cv.font(lg::kFBody));
-    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFBody), p0, p1, cv.c.hot, chip);
+    theme::centreText(cv.dl, ImGui::GetFont(), cv.font(lg::kFBody), p0, p1, gl::dusk::plateInk(cv, cv.c.hot), chip);
     ImGui::PopFont();
     if (ImGui::IsMouseHoveringRect(p0, p1))
       a.setHint(i18n::tr("Strict .xm is on: the labels say what a module keeps; nothing in the editor is lost"));
@@ -615,6 +652,8 @@ void railCards(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl
     ImGui::PushID(k);
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##row", ImVec2(p1.x - p0.x, p1.y - p0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    gsf::live::item(("samples/sample[#sample:" + std::to_string(k + 1) + "]").c_str());
+    const ImGuiID rowItem = ImGui::GetItemID();  // K-475 A8c: named below, once its sample's name is known
     const bool hov = ImGui::IsItemHovered();
     const bool onNumber = ImGui::GetIO().MousePos.x < cv.p(rx + 26.0f, 0).x;
     const bool playingRow = gPreview.serial && gPreview.key == t.key() && gPreview.slot == k;
@@ -685,6 +724,10 @@ void railCards(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl
       nm = i18n::tr("empty");
       col = cv.c.textFaint;
     }
+    if (a11ytree::collecting()) {  // K-475 A8c: an entry of the sample list, its sample as the value
+      a11ytree::nodeFor(rowItem, a11y::Role::ListItem, std::string(i18n::tr("Entry")) + " " + hex2(k + 1), nm);
+      if (sel) a11ytree::statesFor(rowItem, a11y::state::Selected);
+    }
     ImGui::PushFont(sel ? app().fontBold : nullptr, cv.font(lg::kFBody));
     const float nx = cv.p(rx + 44.0f, 0).x;
     cv.dl->PushClipRect(ImVec2(nx, p0.y), ImVec2(std::max(nx, cv.p(mx - 2.0f, 0).x), p1.y), true);
@@ -707,7 +750,7 @@ void railCards(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl
                                                  for (int k = 0; k < trk::kMaxSamples; ++k) v.push_back({0.6, 1.0 - (k + 0.5) / 16.0, 0});
                                                  return v;
                                                }(),
-                                                 -1, -1, 0});
+                                                 -1, -1, 0, {}});
   reach({9, 10, 11, 20, 74, 117});
   entryMenu(a, t, ed, rl, e, sound);
 
@@ -748,7 +791,7 @@ void railCards(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl
   }
   if (iconButton(cv, "##tsdel", x + 3 * (iw + kGap), y, iw, kR, ui::Icon::Trash, have, "Remove the sample (asks first)")) rl.askRemove = entry;
   y += kR + kGap;
-  if (rbutton(cv, "##tssave", x, y, w, kR, "Save range as WAV...", have, "The range (or the whole sample) as a WAV file")) {
+  const bool saveRangeHit = rbutton(cv, "##tssave", x, y, w, kR, "Save range as WAV...", have, "The range (or the whole sample) as a WAV file"); gsf::live::item("exportRange"); if (saveRangeHit) {
     Wave wv;
     if (waveOf(e, entry, inst, wv)) {
       const Span r = rangeOf(*ed.m, entry);
@@ -776,8 +819,9 @@ void paramStepper(App& a, const PluginTarget& t, const Canvas& cv, int param, fl
   const double v = getParam(a.doc.song(), pid).value_or(d->def);
   const std::string text = param == trk::PRowsPerBeat ? rowsText(v) : std::to_string(static_cast<int>(std::lround(v)));
   ImGui::PushID(param);
-  const int s = stepper(cv, "##pst", x, y, w, h, text, v > d->min + 0.5, v < d->max - 0.5, hint);
-  if (s != 0) a.doc.setParam(pid, std::clamp(std::round(v) + s, d->min, d->max), false);
+  const int s = stepper(cv, "##pst", x, y, w, h, text, v > d->min + 0.5, v < d->max - 0.5, hint, true, false, pid);
+  pui::nameParamItem(pid);
+  if (s != 0) a.doc.setParam(pid, gl::clampSafe(std::round(v) + s, d->min, d->max), false);
   pui::paramContextMenu(a, pid, cv.p(x, y), cv.p(x + w, y + h));
   ImGui::PopID();
 }
@@ -861,7 +905,7 @@ void midiCard(App& a, const PluginTarget& t, const Canvas& cv, Edit& e, float y0
     setMidi(nm, "pitch wheel range", 42, false);
   }
   y += diam + 34.0f + kGap;
-  if (ledToggle(cv, "##tsmmute", x, y, w, kR, "Mute own sound", m.mute, "Silences the instrument's own sound; notes sent to MIDI still go out")) {
+  const bool muteOwnHit = ledToggle(cv, "##tsmmute", x, y, w, kR, "Mute own sound", m.mute, "Silences the instrument's own sound; notes sent to MIDI still go out"); gsf::live::item("muteOwnSound"); if (muteOwnHit) {
     MidiSettings nm = m;
     nm.mute = !nm.mute;
     setMidi(nm, "mute instrument", 0, true);
@@ -874,14 +918,13 @@ void presetCard(App& a, const PluginTarget& t, const Canvas& cv, float y0, float
   const float x = kRightX + kP, w = kRightW - 2 * kP, hw = (w - kGap) * 0.5f;
   float y = y0 + kT;
   const ObjectId ch = t.owner;
-  if (rbutton(cv, "##tsplib", x, y, hw, kR, "Load...", true, "A saved Tracker Sampler preset from your library")) ImGui::OpenPopup("##tspresetlib");
-  if (rbutton(cv, "##tspsave", x + hw + kGap, y, hw, kR, "Save...", true, "The instrument as a preset (its samples copied with it), or every instrument at once"))
-    ImGui::OpenPopup("##tspresetsave");
+  { gsf::live::Scope presetScope("preset"); if (rbutton(cv, "##tsplib", x, y, hw, kR, "Load...", true, "A saved Tracker Sampler preset from your library")) ImGui::OpenPopup("##tspresetlib"); }  // GSF: preset/load (the sample rail's Load... is "load")
+  { gsf::live::Scope presetScope("preset"); if (rbutton(cv, "##tspsave", x + hw + kGap, y, hw, kR, "Save...", true, "The instrument as a preset (its samples copied with it), or every instrument at once")) ImGui::OpenPopup("##tspresetsave"); }  // GSF: preset/save (the header's save is "save")
   y += kR + kGap;
   if (rbutton(cv, "##tspopen", x, y, hw, kR, "Open file...", true, "Load a preset file")) loadPresetDialog(a, t.owner, t.slot);
-  if (rbutton(cv, "##tspfile", x + hw + kGap, y, hw, kR, "Save to file...", true, "Save the instrument as a preset file")) savePresetDialog(a, t.owner, t.slot);
+  const bool saveFileHit = rbutton(cv, "##tspfile", x + hw + kGap, y, hw, kR, "Save to file...", true, "Save the instrument as a preset file"); gsf::live::item("saveFile"); if (saveFileHit) savePresetDialog(a, t.owner, t.slot);
   y += kR + kGap;
-  if (rbutton(cv, "##tspwav", x, y, w, kR, "Export samples as WAV...", true, "Each sample as a WAV file (several samples: one file each)")) {
+  const bool exportSamplesHit = rbutton(cv, "##tspwav", x, y, w, kR, "Export samples as WAV...", true, "Each sample as a WAV file (several samples: one file each)"); gsf::live::item("exportSamples"); if (exportSamplesHit) {
     const Channel* c = a.doc.song().channel(ch);
     const std::string base = c && !c->name.empty() ? c->name : std::string("Instrument");
     menus::fileDialog(a, i18n::tr("Export the samples"), true, {".wav"}, base + ".wav", [&a, ch](const std::string& p) {
@@ -921,7 +964,7 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
   char note[96] = "";
   if (have) {
     std::snprintf(note, sizeof note, "%s %s  \xC2\xB7  %.1f kHz  \xC2\xB7  %s", grouped(static_cast<long long>(sp->frames())).c_str(), i18n::tr("frames"),
-                  sp->sampleRate / 1000.0, sp->mono() ? i18n::tr("mono") : i18n::tr("stereo"));
+                  sp->sampleRate / 1000.0, sp->monoFile() ? i18n::tr("mono") : i18n::tr("stereo"));
   }
   lg::card(cv, "wave", kMidX, y0, kMidW, h, title.c_str(), slotColour(entry), note, k >= 0);
   reach({38});
@@ -937,14 +980,14 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
   if (have) {
     g.frames = static_cast<int32_t>(std::min<size_t>(sp->frames(), 0x3FFFFFFF));
     g.rate = sp->sampleRate > 0 ? sp->sampleRate : 44100.0;
-    g.s0 = std::clamp(e.cuts.start[static_cast<size_t>(k)], 0, g.frames - 1);
-    g.s1 = e.cuts.end[static_cast<size_t>(k)] > 0 ? std::clamp(e.cuts.end[static_cast<size_t>(k)], g.s0 + 1, g.frames) : g.frames;
+    g.s0 = gl::clampSafe(e.cuts.start[static_cast<size_t>(k)], 0, g.frames - 1);
+    g.s1 = e.cuts.end[static_cast<size_t>(k)] > 0 ? gl::clampSafe(e.cuts.end[static_cast<size_t>(k)], g.s0 + 1, g.frames) : g.frames;
     if (ed.m->viewSlot != k || ed.m->viewLen <= 0 || ed.m->viewLen > g.frames) {
       ed.m->viewSlot = k;
       ed.m->viewStart = 0;
       ed.m->viewLen = g.frames;
     }
-    ed.m->viewStart = std::clamp(ed.m->viewStart, 0.0, std::max(0.0, g.frames - ed.m->viewLen));
+    ed.m->viewStart = gl::clampSafe(ed.m->viewStart, 0.0, std::max(0.0, g.frames - ed.m->viewLen));
   }
   if (rbutton(cv, "##tswave", x, y, pw, kR, "Wave", have, "Play the whole sample at the play note (Alt+P)", playing))
     startPart(a, t, inst, e, k, g.s0, 0, note49);
@@ -956,8 +999,8 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
   reach({68, 69, 70, 71, 72});
   auto zoom = [&](double f, double centre) {
     if (!have) return;
-    const double len = std::clamp(ed.m->viewLen * f, std::min<double>(g.frames, 64.0), static_cast<double>(g.frames));
-    ed.m->viewStart = std::clamp(centre - (centre - ed.m->viewStart) * len / ed.m->viewLen, 0.0, g.frames - len);
+    const double len = gl::clampSafe(ed.m->viewLen * f, std::min<double>(g.frames, 64.0), static_cast<double>(g.frames));
+    ed.m->viewStart = gl::clampSafe(centre - (centre - ed.m->viewStart) * len / ed.m->viewLen, 0.0, g.frames - len);
     ed.m->viewLen = len;
   };
   const float zx = x + w - 4 * kR - 3 * kGap;
@@ -983,7 +1026,7 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
     ed.m->viewStart = 0, ed.m->viewLen = g.frames;
   if (iconButton(cv, "##tszrange", zx + 3 * (kR + kGap), y, kR, kR, ui::Icon::LoopArrows, have && !sel.empty(), "Zoom to the range (Alt+S)") && !sel.empty()) {
     ed.m->viewLen = std::max<double>(std::min<double>(g.frames, 64.0), sel.b - sel.a);
-    ed.m->viewStart = std::clamp<double>(sel.a, 0.0, g.frames - ed.m->viewLen);
+    ed.m->viewStart = gl::clampSafe<double>(sel.a, 0.0, g.frames - ed.m->viewLen);
   }
   reach({41, 42, 44});
   y += kR + kGap;
@@ -1020,6 +1063,7 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(p0);
     if (ImGui::InvisibleButton("##tswellempty", ImVec2(p1.x - p0.x, p1.y - p0.y))) loadInto(a, t.owner, entry);
+    a11yName(a11y::Role::Button, t1, 0, t2);  // K-475 A8c: the empty entry's well loads a sample (what it says, as shown)
     if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Click to load a sample into this entry, or drop an audio file here"));
     reach({26, 39, 40, 45, 46, 33, 34, 35});
   } else {
@@ -1143,13 +1187,13 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
     pui::devPointsSet("tsam.wave", pui::DevPoints{X0, wy0, X0 + W, wy1, ed.m->viewLen,
                                                   {{g.s0 - ed.m->viewStart, 0.1, 0}, {g.s1 - ed.m->viewStart, 0.1, 0}, {lA - ed.m->viewStart, 0.95, 0},
                                                    {lB - ed.m->viewStart, 0.95, 0}},
-                                                  ed.marker, hot, 0});
+                                                  ed.marker, hot, 0, {}});
     // The pointer.
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##tswell", ImVec2(p1.x - p0.x, p1.y - p0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hov = ImGui::IsItemHovered();
     const ImGuiIO& io = ImGui::GetIO();
-    const auto frameAt = [&](float px) { return static_cast<int32_t>(std::lround(std::clamp(fOf(px), 0.0, static_cast<double>(g.frames)))); };
+    const auto frameAt = [&](float px) { return static_cast<int32_t>(std::lround(gl::clampSafe(fOf(px), 0.0, static_cast<double>(g.frames)))); };
     if (hot >= 0 || ed.marker >= 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     else if (inStrip || ed.marker == 4) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -1234,7 +1278,7 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
       }
       if (wx != 0) {
-        ed.m->viewStart = std::clamp(ed.m->viewStart - wx * ed.m->viewLen * 0.1, 0.0, g.frames - ed.m->viewLen);
+        ed.m->viewStart = gl::clampSafe(ed.m->viewStart - wx * ed.m->viewLen * 0.1, 0.0, g.frames - ed.m->viewLen);
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
       }
       a.setHint(i18n::tr("Flags: sample start and end (below), loop start and end (above; Alt: a zero crossing). Drag the strip above the loop: the whole loop. "
@@ -1257,7 +1301,7 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
       if (ImGui::IsItemActivated()) ed.grab = ImGui::GetIO().MousePos.x < t0 || ImGui::GetIO().MousePos.x > t1 ? -1 : ImGui::GetIO().MousePos.x - t0;
       if (ImGui::IsItemActive()) {
         const double gg = ed.grab < 0 ? (t1 - t0) * 0.5 : ed.grab;
-        ed.m->viewStart = std::clamp((ImGui::GetIO().MousePos.x - gg - b0.x) / BW * g.frames, 0.0, g.frames - ed.m->viewLen);
+        ed.m->viewStart = gl::clampSafe((ImGui::GetIO().MousePos.x - gg - b0.x) / BW * g.frames, 0.0, g.frames - ed.m->viewLen);
       }
       if (sh) a.setHint(i18n::tr("Drag to scroll the view"));
     }
@@ -1265,7 +1309,7 @@ void waveCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl,
   y += 6.0f + kGap;
   // Readouts and the loop steppers (33-35, 46).
   const float fw = (w - 4 * kGap) / 5.0f;
-  readField(cv, x, y, fw, kR, "Start", have ? grouped(g.s0) : "-");
+  readField(cv, x, y, fw, kR, C_("start position", "Start"), have ? grouped(g.s0) : "-");
   readField(cv, x + (fw + kGap), y, fw, kR, "End", have ? grouped(g.s1) : "-");
   readField(cv, x + 2 * (fw + kGap), y, fw, kR, "Range", have && !sel.empty() ? grouped(sel.a) + "-" + grouped(sel.b) : "-");
   if (have) {
@@ -1350,8 +1394,8 @@ void loopFormatCard(App& a, const PluginTarget& t, const Canvas& cv, Edit& e, co
   int32_t s0 = 0, s1 = 0;
   if (have && inst.files[static_cast<size_t>(k)]) {
     const auto frames = static_cast<int32_t>(std::min<size_t>(inst.files[static_cast<size_t>(k)]->frames(), 0x3FFFFFFF));
-    s0 = std::clamp(e.cuts.start[static_cast<size_t>(k)], 0, std::max(0, frames - 1));
-    s1 = e.cuts.end[static_cast<size_t>(k)] > 0 ? std::clamp(e.cuts.end[static_cast<size_t>(k)], s0 + 1, frames) : frames;
+    s0 = gl::clampSafe(e.cuts.start[static_cast<size_t>(k)], 0, std::max(0, frames - 1));
+    s1 = e.cuts.end[static_cast<size_t>(k)] > 0 ? gl::clampSafe(e.cuts.end[static_cast<size_t>(k)], s0 + 1, frames) : frames;
   }
   static const char* modes[] = {"No loop", "Forward", "Ping-pong"};
   static const char* hints[] = {"The sample plays once", "The loop repeats forwards while the note holds",
@@ -1360,10 +1404,13 @@ void loopFormatCard(App& a, const PluginTarget& t, const Canvas& cv, Edit& e, co
   if (m >= 0) opSampleLoopType(a, t, k, static_cast<uint8_t>(m), s0, s1, &e);
   y += kR + kGap;
   const float bitsW = (w - kGap) * 0.42f, backW = w - bitsW - kGap;
+  // the name's box ends on the "No loop" face's right edge above it (the pair takes the rest, less the 4 px between
+  // name and pair): the column has one right edge (k539 crawl, K-544 column edges)
+  const float loopCw = (w - kGap * 2.0f) / 3.0f;
   if (ledToggle(cv, "##tsback", x, y, backW, kR, "Backwards", have && sd.reverse,
                 strict ? "Plays the sample, or its loop, from end to start. A module stores the audio reversed (export writes it so)"
                        : "Plays the sample, or its loop, from end to start (the audio is not changed)",
-                have))
+                have, backW - loopCw - 4.0f))
     opSampleReverse(a, t, k, !sd.reverse, &e);
   static const char* bits[] = {"16-bit", "8-bit"};
   static const char* bitHints[] = {"The sample plays at full resolution", "The sample plays rounded to 256 steps, as an 8-bit sample"};
@@ -1433,7 +1480,7 @@ void toolsCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& rl
     for (size_t i = 0; i < rows[row].size(); ++i) {
       const Tool& tl = rows[row][i];
       ImGui::PushID(row * 16 + static_cast<int>(i));
-      if (rbutton(cv, "##tool", x + (bw + kGap) * static_cast<float>(i), y, bw, kR, tl.label, tl.enabled, tl.hint, false, pt)) tl.run();
+      { gsf::live::Scope toolScope("tools"); const bool toolHit = rbutton(cv, "##tool", x + (bw + kGap) * static_cast<float>(i), y, bw, kR, tl.label, tl.enabled, tl.hint, false, pt); gsf::live::autoItem(tl.label); if (toolHit) tl.run(); }  // GSF: the tool grid's buttons: tools/volume, tools/duplicate…
       ImGui::PopID();
     }
     y += kR + kGap;
@@ -1477,7 +1524,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
   const int which = pan ? 1 : 0;
   trk::Envelope& env = pan ? e.text.def.pan : e.text.def.vol;
   char note[48];
-  std::snprintf(note, sizeof note, i18n::tr("%d of %d points"), static_cast<int>(env.count), trk::kEnvPoints);
+  std::snprintf(note, sizeof note, "%s", i18n::pluralf(trk::kEnvPoints, "%d of %d point", "%d of %d points", static_cast<int>(env.count), trk::kEnvPoints).c_str());
   lg::card(cv, pan ? "panenv" : "volenv", kMidX, y0, kMidW, h, pan ? "PANNING ENVELOPE" : "VOLUME ENVELOPE", rl.envFocus == which ? cv.c.hot : 0, note, env.on());
   ImGui::PushID(which);
   const float x = kMidX + kP, w = kMidW - 2 * kP;
@@ -1503,6 +1550,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
                  pan ? "Click: use this slot's panning envelope. Right-click: keep this one there, or give the slot its starting shape"
                      : "Click: use this slot's volume envelope, fadeout and vibrato. Right-click: keep these there, or give the slot its starting shape"))
         opEnvApplySlot(a, t, pan, pan ? slots.pan[static_cast<size_t>(s)] : slots.vol[static_cast<size_t>(s)], &e);
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, std::string(i18n::tr("Envelope preset")) + " " + lb);  // K-475
       if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
         gSlotMenu = s;
         ImGui::OpenPopup("##envslot");
@@ -1516,7 +1564,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
         (pan ? slots.pan : slots.vol)[static_cast<size_t>(s)] = takeEnvSlot(e.text.def, pan);
         if (!saveEnvSlots(envSlotsPath(a), slots)) a.notify(i18n::tr("The envelope slots could not be saved"), true);
       }
-      std::snprintf(it, sizeof it, i18n::tr("Give slot %d its starting shape again"), s + 1);
+      std::snprintf(it, sizeof it, i18n::tr("Give slot %d its starting shape again"), s + 1);  // count-ok: a slot's number
       if (ImGui::MenuItem(it)) {
         const EnvSlots f = factoryEnvSlots();
         (pan ? slots.pan : slots.vol)[static_cast<size_t>(s)] = (pan ? f.pan : f.vol)[static_cast<size_t>(s)];
@@ -1536,7 +1584,8 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
   if (ed.envDrag[which] < 0 || ed.envSpan[which] <= 0)
     ed.envSpan[which] = static_cast<float>(std::max(48, static_cast<int>(std::ceil(lastX * 1.25 / 16.0)) * 16)) * rl.envZoom[which];
   const float span = ed.envSpan[which];
-  const float gx0 = p0.x + cv.d(22.0f), gx1 = p1.x - cv.d(10.0f), gy0 = p0.y + cv.d(8.0f), gy1 = p1.y - cv.d(16.0f);
+  // (K-539: the gutters keep a point's ring at tick 0 or level 64 off the axis labels: x from 26, ticks 7 under the axis)
+  const float gx0 = p0.x + cv.d(26.0f), gx1 = p1.x - cv.d(10.0f), gy0 = p0.y + cv.d(8.0f), gy1 = p1.y - cv.d(21.0f);
   auto pt = [&](int i) {
     return ImVec2(gx0 + (gx1 - gx0) * static_cast<float>(env.x[static_cast<size_t>(i)]) / span, gy1 - (gy1 - gy0) * static_cast<float>(env.y[static_cast<size_t>(i)]) / 64.0f);
   };
@@ -1549,7 +1598,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
       const float px = std::round(gx0 + (gx1 - gx0) * static_cast<float>(tk) / span) + 0.5f;
       dl->AddLine(ImVec2(px, gy0), ImVec2(px, gy1), tk == 0 ? cv.c.gridLine : cv.c.gridSub);
       const std::string lb = std::to_string(tk);
-      dl->AddText(ImVec2(px - ui::TextSizeExact(lb.c_str()).x * 0.5f, gy1 + cv.d(2.0f)), cv.c.textFaint, lb.c_str());
+      dl->AddText(ImVec2(px - ui::TextSizeExact(lb.c_str()).x * 0.5f, gy1 + cv.d(7.0f)), cv.c.textFaint, lb.c_str());
     }
     dl->AddLine(ImVec2(gx0, gy1), ImVec2(gx1, gy1), cv.c.gridLine);
     if (pan) dl->AddLine(ImVec2(gx0, (gy0 + gy1) * 0.5f), ImVec2(gx1, (gy0 + gy1) * 0.5f), cv.c.gridSub);
@@ -1597,6 +1646,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
   // Points and interaction.
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##envg", ImVec2(p1.x - p0.x, p1.y - p0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, pan ? i18n::tr("Panning envelope") : i18n::tr("Volume envelope"));  // K-475
   const bool hov = ImGui::IsItemHovered();
   const ImVec2 m = ImGui::GetIO().MousePos;
   int hot = -1;
@@ -1654,7 +1704,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
     }
     ImGui::EndPopup();
   }
-  rl.envSel[which] = std::clamp(rl.envSel[which], 0, std::max(0, env.count - 1));
+  rl.envSel[which] = gl::clampSafe(rl.envSel[which], 0, std::max(0, env.count - 1));
   for (int i = 0; i < env.count; ++i) {
     const ImVec2 q = pt(i);
     const bool hi = i == hot || i == ed.envDrag[which];
@@ -1674,7 +1724,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
       const ImVec2 q = pt(i);
       float bx = q.x + cv.d(10.0f);
       if (bx + ts.x + cv.d(10.0f) > p1.x) bx = q.x - cv.d(10.0f) - ts.x - cv.d(10.0f);
-      const float by = std::clamp(q.y - ts.y * 0.5f - cv.d(3.0f), p0.y + 2.0f, p1.y - ts.y - cv.d(8.0f));
+      const float by = gl::clampSafe(q.y - ts.y * 0.5f - cv.d(3.0f), p0.y + 2.0f, p1.y - ts.y - cv.d(8.0f));
       dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + ts.x + cv.d(10.0f), by + ts.y + cv.d(6.0f)), cv.c.fieldBg, cv.d(3.0f));
       dl->AddRect(ImVec2(bx, by), ImVec2(bx + ts.x + cv.d(10.0f), by + ts.y + cv.d(6.0f)), cv.c.onBorder, cv.d(3.0f));
       dl->AddText(ImVec2(bx + cv.d(5.0f), by + cv.d(3.0f)), cv.c.textHi, b);
@@ -1686,7 +1736,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
                        : i18n::tr("Click to add a point (12 at most). Right-click: add here. Wheel: zoom the ticks"));
   }
   {
-    pui::DevPoints dp{gx0, gy0, gx1, gy1, span, {}, ed.envDrag[which], hot, 0};
+    pui::DevPoints dp{gx0, gy0, gx1, gy1, span, {}, ed.envDrag[which], hot, 0, {}};
     for (int i = 0; i < env.count; ++i) dp.pts.push_back({static_cast<double>(env.x[static_cast<size_t>(i)]), env.y[static_cast<size_t>(i)] / 64.0, 0});
     pui::devPointsSet(pan ? "tsam.env.pan" : "tsam.env.vol", dp);
   }
@@ -1697,7 +1747,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
   const float sw = (w - 7 * kGap) / 8.0f;
   const int big = ImGui::GetIO().KeyShift ? 10 : 1;
   {
-    static const char* caps[] = {"Point", "Tick", "Level", "Sustain", "Loop from", "Loop to"};
+    static const char* caps[] = {"Point", C_("tracker time", "Tick"), "Level", "Sustain", "Loop from", "Loop to"};
     for (int i = 0; i < 6; ++i) caption(cv, x + (sw + kGap) * static_cast<float>(i), y, i == 2 && pan ? "Place" : caps[i]);
   }
   y += kCapH;
@@ -1717,7 +1767,7 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
   std::snprintf(b, sizeof b, "%d", any ? static_cast<int>(env.y[static_cast<size_t>(sel)]) - (pan ? 32 : 0) : 0);
   if (const int s = stepper(cv, "##lvl", sx, y, sw, kR, b, any && env.y[static_cast<size_t>(sel)] > 0, any && env.y[static_cast<size_t>(sel)] < (pan ? 63 : 64),
                             pan ? "The point's place (Shift: by 10)" : "The point's level (Shift: by 10)", any))
-    opEnvPointMove(a, t, pan, sel, env.x[static_cast<size_t>(sel)], std::clamp(env.y[static_cast<size_t>(sel)] + s * big, 0, pan ? 63 : 64), &e);
+    opEnvPointMove(a, t, pan, sel, env.x[static_cast<size_t>(sel)], gl::clampSafe(env.y[static_cast<size_t>(sel)] + s * big, 0, pan ? 63 : 64), &e);
   if (any)
     valueMenu("##lvlm", cv.p(sx, y), cv.p(sx + sw, y + kR), pan ? i18n::tr("Point place (0 to 63)") : i18n::tr("Point level"), env.y[static_cast<size_t>(sel)], 0,
               pan ? 63 : 64, pan ? 32 : 64, [&](long v) { opEnvPointMove(a, t, pan, sel, env.x[static_cast<size_t>(sel)], static_cast<int>(v), &e); });
@@ -1726,17 +1776,17 @@ void envelopeCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail&
   std::snprintf(b, sizeof b, "%s", sus ? std::to_string(env.sustain + 1).c_str() : "-");
   if (const int s = stepper(cv, "##sus", sx, y, sw, kR, b, any && (!sus || env.sustain > 0), any && (!sus || env.sustain + 1 < env.count),
                             "The sustain point (sets it and switches Sustain on)", any))
-    opEnvSustain(a, t, pan, sus ? std::clamp(env.sustain + s, 0, env.count - 1) : sel, &e);
+    opEnvSustain(a, t, pan, sus ? gl::clampSafe(env.sustain + s, 0, env.count - 1) : sel, &e);
   sx += sw + kGap;
   std::snprintf(b, sizeof b, "%s", lp ? std::to_string(env.loopStart + 1).c_str() : "-");
   if (const int s = stepper(cv, "##ls", sx, y, sw, kR, b, any && (!lp || env.loopStart > 0), any && (!lp || env.loopStart + 1 < env.count),
                             "The loop's first point (sets it and switches Loop on)", any))
-    opEnvLoopStart(a, t, pan, lp ? std::clamp(env.loopStart + s, 0, env.count - 1) : sel, &e);
+    opEnvLoopStart(a, t, pan, lp ? gl::clampSafe(env.loopStart + s, 0, env.count - 1) : sel, &e);
   sx += sw + kGap;
   std::snprintf(b, sizeof b, "%s", lp ? std::to_string(env.loopEnd + 1).c_str() : "-");
   if (const int s = stepper(cv, "##le", sx, y, sw, kR, b, any && (!lp || env.loopEnd > 0), any && (!lp || env.loopEnd + 1 < env.count),
                             "The loop's last point (sets it and switches Loop on)", any))
-    opEnvLoopEnd(a, t, pan, lp ? std::clamp(env.loopEnd + s, 0, env.count - 1) : sel, &e);
+    opEnvLoopEnd(a, t, pan, lp ? gl::clampSafe(env.loopEnd + s, 0, env.count - 1) : sel, &e);
   sx += sw + kGap;
   {
     int px = 0, py = 0;
@@ -1779,6 +1829,7 @@ void keyMapCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& r
   ImGui::PopFont();
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##tskeys", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Sample of each key"));  // K-475
   const bool hov = ImGui::IsItemHovered();
   const ImVec2 m = ImGui::GetIO().MousePos;
   const int under = gl::toIntClamped((m.x - p0.x) / kw, 0, 95);
@@ -1820,7 +1871,7 @@ void keyMapCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& r
     const float lit = t.isChannel() ? keylight::key(a, t.owner, stripKeyPitch(n)) : 0.0f;
     if (lit > 0.001f) dl->AddRectFilled(ImVec2(a0.x, a0.y + (a1.y - a0.y) * 0.35f), ImVec2(a1.x, a1.y - cv.d(7.0f)), withAlpha(cv.c.hot, static_cast<int>(210 * lit)));
   }
-  pui::devPointsSet("tsam.keys", pui::DevPoints{p0.x, p0.y, p1.x, p1.y, 96.0, {}, -1, under, 0});
+  pui::devPointsSet("tsam.keys", pui::DevPoints{p0.x, p0.y, p1.x, p1.y, 96.0, {}, -1, under, 0, {}});
   if (hov) {
     char b[200];
     const int slot = builtin ? 0 : e.text.def.keymap[static_cast<size_t>(under)] & 15;
@@ -1838,8 +1889,11 @@ void keyMapCard(App& a, const PluginTarget& t, const Canvas& cv, Ed& ed, Rail& r
 void fadeVibratoCard(App& a, const PluginTarget& t, const Canvas& cv, Edit& e, float y0, float h) {
   trk::InstrumentDef& d = e.text.def;
   char note[96];
-  std::snprintf(note, sizeof note, d.fadeout > 0 ? i18n::tr("fadeout %d ticks  \xC2\xB7  vibrato from tick %d") : i18n::tr("no fadeout  \xC2\xB7  vibrato from tick %d"),
-                d.fadeout > 0 ? 32768 / d.fadeout : d.vibSweep, d.vibSweep);
+  if (d.fadeout > 0)
+    std::snprintf(note, sizeof note, "%s",
+                  i18n::pluralf(32768 / d.fadeout, "fadeout %d tick  \xC2\xB7  vibrato from tick %d", "fadeout %d ticks  \xC2\xB7  vibrato from tick %d", 32768 / d.fadeout, d.vibSweep).c_str());
+  else
+    std::snprintf(note, sizeof note, i18n::tr("no fadeout  \xC2\xB7  vibrato from tick %d"), d.vibSweep);
   lg::card(cv, "fadevib", kMidX, y0, kMidW, h, "FADE AND VIBRATO", 0, note);
   const float x = kMidX + kP, y = y0 + kT, cell = 64.0f, diam = 30.0f;
   char b[32];
@@ -1974,7 +2028,7 @@ void keys(App& a, const PluginTarget& t, Ed& ed, Rail& rl, Edit& e, const Instru
     } else if (pressed(ImGuiKey_Z) && ed.m->viewLen > 0) {
       const auto frames = static_cast<double>(inst.files[static_cast<size_t>(k)] ? inst.files[static_cast<size_t>(k)]->frames() : 0);
       const double len = std::min(frames, ed.m->viewLen * 2.0);
-      ed.m->viewStart = std::clamp(ed.m->viewStart - (len - ed.m->viewLen) * 0.5, 0.0, std::max(0.0, frames - len));
+      ed.m->viewStart = gl::clampSafe(ed.m->viewStart - (len - ed.m->viewLen) * 0.5, 0.0, std::max(0.0, frames - len));
       ed.m->viewLen = len;
     }
   }
@@ -2001,7 +2055,7 @@ void keys(App& a, const PluginTarget& t, Ed& ed, Rail& rl, Edit& e, const Instru
       if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) dy = step;
       if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) dy = -step;
       if (dx || dy)
-        opEnvPointMove(a, t, pan, sel, env.x[static_cast<size_t>(sel)] + dx, std::clamp(env.y[static_cast<size_t>(sel)] + dy, 0, pan ? 63 : 64), &e);
+        opEnvPointMove(a, t, pan, sel, env.x[static_cast<size_t>(sel)] + dx, gl::clampSafe(env.y[static_cast<size_t>(sel)] + dy, 0, pan ? 63 : 64), &e);
     }
   }
 }

@@ -1,6 +1,10 @@
 // Gridline — channel settings window: strip, routing, instrument parameters,
 // sample loading and waveform for the sampler.
 #include <algorithm>
+#include "core/GsfPath.h"
+#include "KnobKinds.h"
+#include "LfoUi.h"
+#include "GsfLive.h"
 #include "PluginIcons.h"
 #include "MacroUi.h"
 #include "LayoutShellUi.h"
@@ -27,7 +31,6 @@
 #include "App.h"
 #include "CollabUi.h"
 #include "CollabChatUi.h"
-#include "LogicPlugins.h"
 #include "GamepadUi.h"
 #include "LayoutPresets.h"
 #include "../core/MixerOps.h"
@@ -41,6 +44,7 @@
 #include "BrowserUi.h"
 #include "UrlImportUi.h"
 #include "Windows.h"
+#include "DialogLayout.h"
 #include "../packs/modulation/modulation_ui.h"
 #include "../packs/PacksUi.h"
 #include "../core/Platform.h"
@@ -53,8 +57,15 @@
 #include "../engine/ClipSource.h"
 #include "TrackerEditors.h"
 #include "Viewports.h"
+#include "PluginSafetyUi.h"
 #include "SmoothScrollUi.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "LayoutAudit.h"
+#include "MiscPageCheck.h"
+#include "PageProbe.h"
+#include "CardFlow.h"
+#include "imgui_hooks/ImGuiItemHook.h"
+#include "../core/ClampSafe.h"
 #include <map>
 
 namespace gl {
@@ -145,6 +156,27 @@ static void drawWaveform(App& a, ObjectId channel, const SamplePtr& smp, ImVec2 
 // drawn; dev checks read StripDev.
 namespace {
 
+// K-544: the Poly | Mono bar's width: both words whole, never narrower than the 80 px toggles beside it, on the card grid.
+float voiceModeW() {
+  const float pad = ImGui::GetStyle().FramePadding.x;
+  const float word = std::max(ImGui::CalcTextSize(i18n::tr("Poly")).x, ImGui::CalcTextSize(i18n::tr("Mono")).x);
+  const float need = std::max(80.0f, std::ceil(2.0f * (word + 2.0f * pad) + 4.0f));
+  return std::ceil((need + cards::kGap) / cards::kCell) * cards::kCell - cards::kGap;  // (on the card grid, as the toggles are)
+}
+
+// The Misc page's Voices card: the bar and Porta side by side in one row (user 2026-12-22: the window must not grow for
+// the bar), each as wide as its words need on the 8 px grid.
+struct VoiceRow {
+  float bar = 0, porta = 0;
+  float width() const { return bar + cards::kGap + porta; }
+};
+VoiceRow voiceRow(bool tight) {
+  auto up8 = [](float w) { return std::ceil(w / 8.0f - 0.01f) * 8.0f; };
+  const float word = std::max(ImGui::CalcTextSize(i18n::tr("Poly")).x, ImGui::CalcTextSize(i18n::tr("Mono")).x);
+  const float pad = tight ? 5.0f : 6.0f, padB = tight ? 5.0f : ImGui::GetStyle().FramePadding.x;
+  return {up8(2.0f * (word + 2.0f * pad) + 4.0f), up8(ImGui::CalcTextSize(i18n::tr("Porta")).x + 2.0f * padB + 4.0f)};
+}
+
 ImVec2 devPlace;        // (dev) plugwin at: where the channel window goes
 int devPlaceFrames = 0;  // and for how many more frames
 
@@ -231,7 +263,145 @@ float& stripContentH(App& a) {
   }
   return h;
 }
+
+// ---- K-522: the Misc page's geometry probe (dev "plugwin miscgeo"): the next frame that draws the page
+// records every interactive item, every text run and every section header of it, checks them
+// (MiscPageCheck.h) and prints them, relative to the page's origin, as "miscgeo ..." lines.
+struct MiscProbe {
+  bool pending = false, on = false;
+  ImGuiWindow* root = nullptr;
+  ImVec2 origin;
+  float noteEnd = 1e9f;
+  std::vector<miscpage::Item> items;
+  std::vector<ImGuiID> ids;
+  std::vector<align::Box> heads, cards;
+  std::vector<std::string> headText;  // (a header's title when its page named it: the order holds while it is scrolled out)
+};
+MiscProbe& miscProbe() {
+  static MiscProbe p;
+  return p;
+}
+void miscProbeItem(ImGuiID id, ImVec2 a, ImVec2 b) {
+  MiscProbe& p = miscProbe();
+  ImGuiContext* g = ImGui::GetCurrentContext();
+  ImGuiWindow* w = g ? g->CurrentWindow : nullptr;
+  if (!p.on || !id || !w || w->RootWindow != p.root || id == w->ID || id == w->MoveId) return;
+  if (b.x - a.x < 2 || b.y - a.y < 2 || b.y < p.origin.y) return;
+  miscpage::Item it;
+  it.r = align::Box{a.x, a.y, b.x, b.y};
+  const float wd = b.x - a.x, ht = b.y - a.y;
+  it.kind = std::fabs(wd - ht) <= 1.0f && wd <= 64 ? miscpage::kKnob : miscpage::kButton;
+  p.items.push_back(it);
+  p.ids.push_back(id);
+}
+void miscProbeInfo(ImGuiID id, const char* label, int) {
+  MiscProbe& p = miscProbe();
+  if (!p.on || p.ids.empty() || p.ids.back() != id || !label) return;
+  miscpage::Item& it = p.items.back();
+  it.label = label;
+  if (it.kind != miscpage::kKnob && label[0] == '#' && label[1] == '#') it.kind = miscpage::kList;
+}
+// The last item (a ui::Label) is a section header; or one drawn at `at` (a caption drawn straight to the list).
+void miscProbeHead(const char* title = nullptr) {
+  if (!miscProbe().on) return;
+  miscProbe().heads.push_back(align::Box{ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y});
+  miscProbe().headText.push_back(title ? title : "");
+}
+void miscProbeHeadAt(ImVec2 at, float w, float h) {
+  if (!miscProbe().on) return;
+  miscProbe().heads.push_back(align::Box{at.x, at.y, at.x + w, at.y + h});
+  miscProbe().headText.push_back("");
+}
+void miscProbeCard(ImVec2 p0, ImVec2 p1) {
+  if (miscProbe().on) miscProbe().cards.push_back(align::Box{p0.x, p0.y, p1.x, p1.y});
+}
+void miscProbeNoteEnd() {
+  if (miscProbe().on) miscProbe().noteEnd = ImGui::GetCursorScreenPos().y;
+}
+bool miscProbeBegin() {
+  MiscProbe& p = miscProbe();
+  if (!p.pending) return false;
+  p.pending = false, p.on = true;
+  p.root = ImGui::GetCurrentWindow()->RootWindow;
+  p.origin = ImGui::GetCursorScreenPos();
+  p.noteEnd = 1e9f;
+  p.items.clear(), p.ids.clear(), p.heads.clear(), p.cards.clear(), p.headText.clear();
+  imhook::setProbeHooks(&miscProbeItem, &miscProbeInfo);
+  return true;
+}
+void miscProbeGraph(ImVec2 p0, ImVec2 p1) {
+  MiscProbe& p = miscProbe();
+  if (!p.on) return;
+  miscpage::Item it;
+  it.r = align::Box{p0.x, p0.y, p1.x, p1.y};
+  it.kind = miscpage::kGraph;
+  it.label = "graph";
+  p.items.push_back(it);
+  p.ids.push_back(0);
+}
+void miscProbeEnd(const std::string& type, float width, const char* page) {
+  MiscProbe& p = miscProbe();
+  imhook::setProbeHooks(nullptr, nullptr);
+  p.on = false;
+  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  miscpage::Page pg;
+  pg.x0 = p.origin.x, pg.y0 = p.origin.y, pg.noteEnd = p.noteEnd;
+  pg.clip = align::Box{w->InnerClipRect.Min.x, w->InnerClipRect.Min.y, w->InnerClipRect.Max.x, w->InnerClipRect.Max.y};
+  pg.items = p.items;
+  pg.heads = p.heads;
+  pg.cards = p.cards;
+  for (const align::Text& t : audit::textRuns(p.root)) {
+    if (t.r.y0 < p.origin.y - 1 || t.alpha < 0.05f) continue;
+    miscpage::Run r;
+    r.r = t.r, r.baseline = t.baseline, r.size = t.size, r.clipped = t.clipped, r.str = t.str;
+    pg.texts.push_back(r);
+  }
+  const auto findings = miscpage::check(pg);
+  const float ox = p.origin.x, oy = p.origin.y;
+  auto box = [&](const align::Box& b) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%.1f %.1f %.1f %.1f", static_cast<double>(b.x0 - ox), static_cast<double>(b.y0 - oy), static_cast<double>(b.x1 - ox),
+                  static_cast<double>(b.y1 - oy));
+    return std::string(buf);
+  };
+  std::printf("miscgeo begin %s page %s width %.0f clip %s noteend %.1f win %.1f %.1f %.1f %.1f\n", type.c_str(), page, static_cast<double>(width), box(pg.clip).c_str(),
+              static_cast<double>(p.noteEnd < 1e8f ? p.noteEnd - oy : -1), static_cast<double>(p.root->Pos.x), static_cast<double>(p.root->Pos.y),
+              static_cast<double>(p.root->Size.x), static_cast<double>(p.root->Size.y));
+  // (how the page fits its window: the page's height, the window's view of it, its scroll range and bar)
+  std::printf("miscgeo fit page %.1f view %.1f scrollmax %.1f scrollbar %d origin %.1f %.1f\n", static_cast<double>(ImGui::GetCursorScreenPos().y - oy),
+              static_cast<double>(w->InnerClipRect.Max.y - w->InnerClipRect.Min.y), static_cast<double>(w->ScrollMax.y), w->ScrollbarY ? 1 : 0,
+              static_cast<double>(ox), static_cast<double>(oy));
+  for (const align::Box& cd : pg.cards) std::printf("miscgeo card %s\n", box(cd).c_str());
+  std::string order;
+  for (size_t hi = 0; hi < pg.heads.size(); ++hi) {
+    const align::Box& h = pg.heads[hi];
+    std::string txt = hi < p.headText.size() ? p.headText[hi] : std::string();
+    for (const miscpage::Run& r : pg.texts)
+      if (txt.empty() && std::fabs(r.r.x0 - h.x0) < 1.0f && std::fabs(r.r.y0 - h.y0) < 3.0f) txt = r.str;
+    std::printf("miscgeo head %s base %.1f \"%s\"\n", box(h).c_str(), static_cast<double>(miscpage::detail::baselineOf(pg, h) - oy), txt.c_str());
+    order += (order.empty() ? "" : "|") + txt;
+  }
+  std::printf("miscgeo order %s\n", order.c_str());
+  static const char* const kinds[] = {"knob", "button", "list", "graph"};
+  for (const miscpage::Item& it : pg.items)
+    std::printf("miscgeo item %s %s \"%s\"\n", kinds[std::clamp(it.kind, 0, 3)], box(it.r).c_str(), it.label.c_str());
+  for (const miscpage::Run& r : pg.texts)
+    std::printf("miscgeo text %s base %.1f size %.1f%s \"%s\"\n", box(r.r).c_str(), static_cast<double>(r.baseline - oy), static_cast<double>(r.size),
+                r.clipped ? " clipped" : "", r.str.c_str());
+  for (const align::Finding& f : findings)
+    std::printf("miscgeo finding %s %.1f at %s: %s\n", f.rule.c_str(), static_cast<double>(f.off), box(f.a).c_str(), f.detail.c_str());
+  std::printf("miscgeo end %s findings %zu\n", type.c_str(), findings.size());
+  std::fflush(stdout);
+}
 }  // namespace
+
+namespace pageprobe {
+void head(const char* title) { miscProbeHead(title); }
+void headAt(ImVec2 at, float w, float h) { miscProbeHeadAt(at, w, h); }
+void card(ImVec2 p0, ImVec2 p1) { miscProbeCard(p0, p1); }
+void graph(ImVec2 p0, ImVec2 p1) { miscProbeGraph(p0, p1); }
+void strictEnd() { miscProbeNoteEnd(); }
+}  // namespace pageprobe
 
 // ---- Note settings: tuning, time, polyphony / porta, cut groups, echo,
 // layer children and display group of a channel. `part` -1: all of them (Windows.h).
@@ -259,15 +429,17 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
   auto knob = [&](const char* key, double v, const ParamDesc& d, bool bipolar, const std::function<void(Channel&, double)>& set,
                   const char* valueText = nullptr, const char* shortName = nullptr) {
     // (the name under the cell, the full one in a tooltip when it is the short one)
+    const char* full = i18n::tr(d.name == "Time" ? C_("duration", "Time") : d.name.c_str());  // K-545: the name in the interface language (they stayed English)
     auto nameFor = [&](ImFont* f, float fs, float room) -> const char* {
-      if (!shortName || f->CalcTextSizeA(fs, 1e9f, 0, d.name.c_str()).x <= room) return d.name.c_str();
+      if (!shortName || f->CalcTextSizeA(fs, 1e9f, 0, full).x <= room) return full;
       return i18n::tr(shortName);
     };
     auto fullNameTip = [&](const char* shown, ImVec2 p, ImVec2 sz) {
-      if (shown == d.name.c_str()) return;
+      if (shown == full) return;
       ImGui::SetCursorScreenPos(p);
       ImGui::InvisibleButton("##name", ImVec2(std::max(1.0f, sz.x), std::max(1.0f, sz.y)));
-      ui::Tooltip(d.name.c_str());
+      gsf::live::item((gsf::camel(key) + "Name").c_str());  // K-482 H1: the cell's name (its full text in a tooltip)
+      ui::Tooltip(full);
     };
     if (grid) {  // the module grid: the name above, the knob, its value below, centred in the cell
       float gw = 64;
@@ -277,12 +449,14 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
       ImDrawList* gdl = ImGui::GetWindowDrawList();
       ImFont* uf = ImGui::GetFont();
       auto centred = [&](ImFont* f, const std::string& t, float y, ImU32 col) {
-        const float tw = f->CalcTextSizeA(11.0f, 1e9f, 0, t.c_str()).x;
-        if (tw > gw) theme::textEllipsis(gdl, f, 11.0f, ImVec2(at.x, y), gw, col, t.c_str());
-        else gdl->AddText(f, 11.0f, ImVec2(std::round(cx - tw * 0.5f), y), col, t.c_str());
+        // (K-545: a longer name a little smaller, never under 10 px, as the Sample editor's other knobs)
+        const float fw = f->CalcTextSizeA(11.0f, 1e9f, 0, t.c_str()).x, fs = fw > gw ? std::max(10.0f, 11.0f * gw / fw) : 11.0f;
+        const float tw = f->CalcTextSizeA(fs, 1e9f, 0, t.c_str()).x;
+        if (tw > gw) theme::textEllipsis(gdl, f, fs, ImVec2(at.x, y), gw, col, t.c_str());
+        else gdl->AddText(f, fs, ImVec2(std::round(cx - tw * 0.5f), y), col, t.c_str());
       };
       const char* shown = nameFor(uf, 11.0f, gw);
-      centred(uf, shown, at.y, P.textDim);
+      centred(uf, shown, at.y, grid->dimNames ? P.textDim : P.text);  // K-518 (user approved 2026-12-10): a control's name at full ink
       {
         const float nw = std::min(gw, uf->CalcTextSizeA(11.0f, 1e9f, 0, shown).x);
         fullNameTip(shown, ImVec2(std::round(cx - nw * 0.5f), at.y), ImVec2(nw, 12.0f));
@@ -290,12 +464,14 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
       ImGui::SetCursorScreenPos(ImVec2(cx - r, at.y + grid->knobOff));
       bool rel = false;
       double nv = v;
+      ui::SetNextKnobKind(grid->dark ? ui::KnobKind::FlatWell : ui::KnobKind::Flat);  // K-634
       if (ui::Knob("k", &nv, d, r, nullptr, bipolar, &rel)) {
         std::string label = std::string("change channel ") + d.name;
         for (auto& ch : label) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         a.doc.editChannel(id, label, [&](Channel& ch) { set(ch, d.clamp(nv)); }, 0x4E53000000000000ull ^ (static_cast<uint64_t>(id) << 8) ^ std::hash<std::string>{}(key));
       }
-      if (shortName && ImGui::IsItemHovered() && !ImGui::IsItemActive()) ui::Tooltip(d.name.c_str());
+      gsf::live::item(gsf::camel(d.name).c_str());  // GSF: the knob by its name, not "k"
+      if (shortName && ImGui::IsItemHovered() && !ImGui::IsItemActive()) ui::Tooltip(full);
       if (rel) a.doc.endGesture();
       centred(a.fontMono ? a.fontMono : uf, valueText ? std::string(valueText) : d.format(v), at.y + grid->valueOff, P.text);
       ImGui::PopID();
@@ -307,11 +483,13 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
     ImGui::SetCursorPosX(x + (cell - 28) * 0.5f);
     bool rel = false;
     double nv = v;
+    ui::SetNextKnobKind(ui::KnobKind::Flat);  // K-634
     if (ui::Knob("k", &nv, d, 14, nullptr, bipolar, &rel)) {
       std::string label = std::string("change channel ") + d.name;
       for (auto& ch : label) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
       a.doc.editChannel(id, label, [&](Channel& ch) { set(ch, d.clamp(nv)); }, 0x4E53000000000000ull ^ (static_cast<uint64_t>(id) << 8) ^ std::hash<std::string>{}(key));
     }
+    gsf::live::item(gsf::camel(d.name).c_str());  // GSF: the knob by its name (transpose, glide, echoes, modXPerEcho…), not "k"
     if (rel) a.doc.endGesture();
     std::string val = valueText ? valueText : d.format(v);
     ImGui::PushFont(a.fontMono, 10.0f);
@@ -331,7 +509,7 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
     }
     ImGui::SetCursorPosX(x + std::max(0.0f, (cell - ts.x) * 0.5f));
     ImGui::TextColored(theme::vec(P.textDim), "%s", shown);
-    if (shown != d.name.c_str()) ui::Tooltip(d.name.c_str());
+    if (shown != full) ui::Tooltip(full);
     ImGui::PopFont();
     ImGui::SetCursorPosX(x);
     ImGui::Dummy(ImVec2(cell, 0));
@@ -354,7 +532,9 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
   const bool all = part < 0;
   auto on = [&](int k) { return all || part == k; };
   auto heading = [&](const char* t) {
-    if (all) ui::Label(t);
+    if (!all) return;
+    ui::Label(t);
+    miscProbeHead();
   };
 
   // Tuning & time.
@@ -369,27 +549,27 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
     std::snprintf(buf, sizeof buf, "%+d st", trVal);
     ui::SetNextKnobParam(trPid);
     ui::SetNextKnobStep(1);
-    knob("transpose", trVal, desc("Transpose", "st", -kChannelTransposeMax, kChannelTransposeMax, 0), true,
+    knob("transpose", trVal, desc(i18n::N_("Transpose"), "st", -kChannelTransposeMax, kChannelTransposeMax, 0), true,
          [](Channel& ch, double v) { ch.transpose = std::clamp(static_cast<int>(std::lround(v)), -kChannelTransposeMax, kChannelTransposeMax); }, buf);
     ui::Hint("Channel transpose in semitones (-48..+48 st). Works on every native and installed instrument (MIDI note transpose for installed plugins)");
   }
   ImGui::SameLine(0, 0);
   ui::SetNextKnobStep(1);
-  knob("fine", c->fine, desc("Fine", "ct", -200, 200, 0), true, [](Channel& ch, double v) { ch.fine = static_cast<int>(std::lround(v)); });
+  knob("fine", c->fine, desc(i18n::N_("Fine"), "ct", -200, 200, 0), true, [](Channel& ch, double v) { ch.fine = static_cast<int>(std::lround(v)); });
   ui::Hint("Channel fine tune in cents (-200..+200 ct, added to Transpose and Pitch)");
   ImGui::SameLine(0, 0);
   std::snprintf(buf, sizeof buf, "%d st", c->bendRange);
   ui::SetNextKnobStep(1);
-  knob("bendrange", c->bendRange, desc("Bend range", "st", 1, kChannelBendRangeMax, 2), false,
+  knob("bendrange", c->bendRange, desc(i18n::N_("Bend range"), "st", 1, kChannelBendRangeMax, 2), false,
        [](Channel& ch, double v) { ch.bendRange = std::clamp(static_cast<int>(std::lround(v)), 1, kChannelBendRangeMax); }, buf);
   ui::Hint("Semitones a full pitch bend means to this instrument (the usual synth default is 2). Plugins without their "
            "own note tuning get the channel pitch and bend lines as pitch bend over this range: set the plugin to the same");
   ImGui::SameLine(0, 0);
   std::snprintf(buf, sizeof buf, "%d%%", static_cast<int>(std::lround(c->swingMix * 100)));
-  knob("swing", c->swingMix, desc("Swing", "", 0, 1, 1), false, [](Channel& ch, double v) { ch.swingMix = static_cast<float>(v); }, buf);
+  knob("swing", c->swingMix, desc(i18n::N_("Swing"), "", 0, 1, 1), false, [](Channel& ch, double v) { ch.swingMix = static_cast<float>(v); }, buf);
   ImGui::SameLine(0, 0);
-  std::snprintf(buf, sizeof buf, "%.3f beat", c->timeShift);
-  knob("shift", c->timeShift, desc("Shift", "", 0, 1, 0), false, [](Channel& ch, double v) { ch.timeShift = static_cast<float>(v); }, buf);
+  std::snprintf(buf, sizeof buf, i18n::tr("%.3f beat"), c->timeShift);
+  knob("shift", c->timeShift, desc(i18n::N_("Shift"), "", 0, 1, 0), false, [](Channel& ch, double v) { ch.timeShift = static_cast<float>(v); }, buf);
   ImGui::EndGroup();
   }
   if (all) ImGui::SameLine(0, theme::kS4);
@@ -397,16 +577,26 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
   if (on(1)) {
   ImGui::BeginGroup();
   heading("POLYPHONY");
-  std::snprintf(buf, sizeof buf, "%s", c->polyphony == 0 ? "all" : std::to_string(c->polyphony).c_str());
+  std::snprintf(buf, sizeof buf, "%s", c->polyphony == 0 ? i18n::tr(C_("voices", "all")) : std::to_string(c->polyphony).c_str());
   ui::SetNextKnobStep(1);
-  knob("voices", c->polyphony, desc("Voices", "", 0, 64, 0), false, [](Channel& ch, double v) { ch.polyphony = static_cast<int>(std::lround(v)); }, buf);
+  knob("voices", c->polyphony, desc(i18n::N_("Voices"), "", 0, 64, 0), false, [](Channel& ch, double v) { ch.polyphony = static_cast<int>(std::lround(v)); }, buf);
   ImGui::SameLine(0, 0);
   std::snprintf(buf, sizeof buf, "%.0f ms", c->portaTime * 1000.0);
-  knob("porta", c->portaTime, desc("Glide", "s", 0, 2, 0.1), false, [](Channel& ch, double v) { ch.portaTime = static_cast<float>(v); }, buf);
+  knob("porta", c->portaTime, desc(i18n::N_("Glide"), "s", 0, 2, 0.1), false, [](Channel& ch, double v) { ch.portaTime = static_cast<float>(v); }, buf);
   ImGui::SameLine(0, 4);
   ImGui::BeginGroup();
-  toggle("Mono", c->mono, "One note at a time: a new note replaces the sounding one (legato glide with Porta)",
-         [](Channel& ch) { ch.mono = !ch.mono; });
+  {  // K-544 (user 12-18: "everywhere there's a mono, poly... control should be that joined bar"): Poly | Mono, one joined bar
+    // in the Mono toggle's place, as wide as the toggles of its row (voiceModeW: both words whole)
+    float tw = voiceModeW();  // (off the page's cards; there the place gives its width)
+    if (grid) ImGui::SetCursorScreenPos(grid->place(1, gridToggle++, tw));
+    static const char* const vm[2] = {i18n::N_("Poly"), i18n::N_("Mono")};
+    static const char* const vmHints[2] = {i18n::N_("Every note its own voice"),
+                                           i18n::N_("One note at a time: a new note replaces the sounding one (legato glide with Porta)")};
+    int v = c->mono ? 1 : 0;
+    ui::SetNextSegmentedNames("voiceMode");
+    if (ui::Segmented("##voicemode", vm, 2, &v, std::floor((tw - 4) * 0.5f), 0, vmHints) && (v == 1) != c->mono)
+      a.doc.editChannel(id, "voice mode", [](Channel& ch) { ch.mono = !ch.mono; });
+  }
   toggle("Porta", c->porta, "Every note glides from the previous note's pitch over the glide time",
          [](Channel& ch) { ch.porta = !ch.porta; });
   ImGui::EndGroup();
@@ -421,14 +611,14 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
   if (on(2)) {
   ImGui::BeginGroup();
   heading("CUT GROUP");
-  std::snprintf(buf, sizeof buf, "%s", c->cutGroup ? std::to_string(c->cutGroup).c_str() : "off");
+  std::snprintf(buf, sizeof buf, "%s", c->cutGroup ? std::to_string(c->cutGroup).c_str() : i18n::tr("off"));
   ui::SetNextKnobStep(1);
-  knob("cut", c->cutGroup, desc("Cuts", "", 0, kMaxCutGroups, 0), false, [](Channel& ch, double v) { ch.cutGroup = static_cast<int>(std::lround(v)); }, buf);
+  knob("cut", c->cutGroup, desc(i18n::N_("Cuts"), "", 0, kMaxCutGroups, 0), false, [](Channel& ch, double v) { ch.cutGroup = static_cast<int>(std::lround(v)); }, buf);
   ui::Hint("Notes of this channel cut channels that are cut by this group");
   ImGui::SameLine(0, 0);
-  std::snprintf(buf, sizeof buf, "%s", c->cutBy ? std::to_string(c->cutBy).c_str() : "off");
+  std::snprintf(buf, sizeof buf, "%s", c->cutBy ? std::to_string(c->cutBy).c_str() : i18n::tr("off"));
   ui::SetNextKnobStep(1);
-  knob("cutby", c->cutBy, desc("Cut by", "", 0, kMaxCutGroups, 0), false, [](Channel& ch, double v) { ch.cutBy = static_cast<int>(std::lround(v)); }, buf);
+  knob("cutby", c->cutBy, desc(i18n::N_("Cut by"), "", 0, kMaxCutGroups, 0), false, [](Channel& ch, double v) { ch.cutBy = static_cast<int>(std::lround(v)); }, buf);
   ui::Hint("This channel is cut by notes of channels in this group (same number in both = cuts itself)");
   ImGui::EndGroup();
 
@@ -448,6 +638,7 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
         ImGui::SameLine(0, theme::kS1);
       }
       const std::string pv = listAt(name, i18n::tr(uses[static_cast<int>(cur)]), lw);
+      if (grid) ui::SetNextComboButtonBaseline();  // K-544: level with the buttons of the card beside it (Porta)
       if (ui::BeginCombo(key, pv.c_str(), lw)) {
         for (int k = 0; k < 4; ++k)
           if (ImGui::Selectable(i18n::tr(uses[k]), k == static_cast<int>(cur)) && k != static_cast<int>(cur))
@@ -475,32 +666,32 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
   ImGui::EndGroup();
   ImGui::SameLine(0, theme::kS2);
   std::snprintf(buf, sizeof buf, "%d%%", static_cast<int>(std::lround(c->expr.amount * 100)));
-  knob("xamount", c->expr.amount, desc("Amount", "", 0, 1, 1), false, [](Channel& ch, double v) { ch.expr.amount = static_cast<float>(v); }, buf);
+  knob("xamount", c->expr.amount, desc(i18n::N_("Amount"), "", 0, 1, 1), false, [](Channel& ch, double v) { ch.expr.amount = static_cast<float>(v); }, buf);
   }
   if (all) ImGui::Dummy(ImVec2(0, theme::kS1));
   // Echo.
   if (on(4)) {
   ImGui::BeginGroup();
   heading("ECHO");
-  std::snprintf(buf, sizeof buf, "%s", c->echo.count ? std::to_string(c->echo.count).c_str() : "off");
+  std::snprintf(buf, sizeof buf, "%s", c->echo.count ? std::to_string(c->echo.count).c_str() : i18n::tr("off"));
   ui::SetNextKnobStep(1);
-  knob("ecount", c->echo.count, desc("Echoes", "", 0, 10, 0), false, [](Channel& ch, double v) { ch.echo.count = static_cast<int>(std::lround(v)); }, buf);
+  knob("ecount", c->echo.count, desc(i18n::N_("Echoes"), "", 0, 10, 0), false, [](Channel& ch, double v) { ch.echo.count = static_cast<int>(std::lround(v)); }, buf);
   ImGui::SameLine(0, 0);
   std::snprintf(buf, sizeof buf, "%d%%", static_cast<int>(std::lround(c->echo.feedback * 100)));
-  knob("efb", c->echo.feedback, desc("Feedback", "", 0, 1, 0.5), false, [](Channel& ch, double v) { ch.echo.feedback = static_cast<float>(v); }, buf);
+  knob("efb", c->echo.feedback, desc(i18n::N_("Feedback"), "", 0, 1, 0.5), false, [](Channel& ch, double v) { ch.echo.feedback = static_cast<float>(v); }, buf);
   ImGui::SameLine(0, 0);
-  std::snprintf(buf, sizeof buf, "%.2f beat", c->echo.time);
+  std::snprintf(buf, sizeof buf, i18n::tr("%.3f beat"), c->echo.time);
   knob("etime", c->echo.time, desc("Time", "", 0.0625, 4, 0.375), false, [](Channel& ch, double v) { ch.echo.time = static_cast<float>(v); }, buf);
   ImGui::SameLine(0, 0);
-  knob("epan", c->echo.pan, desc("Pan", "pan", -1, 1, 0), true, [](Channel& ch, double v) { ch.echo.pan = static_cast<float>(v); });
+  knob("epan", c->echo.pan, desc(i18n::N_("Pan"), "pan", -1, 1, 0), true, [](Channel& ch, double v) { ch.echo.pan = static_cast<float>(v); });
   ImGui::SameLine(0, 0);
   ui::SetNextKnobStep(1);
-  knob("epitch", c->echo.pitch, desc("Pitch", "ct", -1200, 1200, 0), true, [](Channel& ch, double v) { ch.echo.pitch = static_cast<int>(std::lround(v)); });
+  knob("epitch", c->echo.pitch, desc(i18n::N_("Pitch"), "ct", -1200, 1200, 0), true, [](Channel& ch, double v) { ch.echo.pitch = static_cast<int>(std::lround(v)); });
   ImGui::SameLine(0, 8);  // (the two long names, "Mod X per echo" and "Mod Y per echo": their short forms where they do not fit)
-  knob("emodx", c->echo.modX, desc("Mod X per echo", "%", -1, 1, 0), true, [](Channel& ch, double v) { ch.echo.modX = static_cast<float>(v); }, nullptr,
+  knob("emodx", c->echo.modX, desc(i18n::N_("Mod X per echo"), "%", -1, 1, 0), true, [](Channel& ch, double v) { ch.echo.modX = static_cast<float>(v); }, nullptr,
        i18n::N_("Mod X/echo"));
   ImGui::SameLine(0, 8);
-  knob("emody", c->echo.modY, desc("Mod Y per echo", "%", -1, 1, 0), true, [](Channel& ch, double v) { ch.echo.modY = static_cast<float>(v); }, nullptr,
+  knob("emody", c->echo.modY, desc(i18n::N_("Mod Y per echo"), "%", -1, 1, 0), true, [](Channel& ch, double v) { ch.echo.modY = static_cast<float>(v); }, nullptr,
        i18n::N_("Mod Y/echo"));
   ImGui::SameLine(0, 4);
   toggle("Ping-pong", c->echo.pingPong, "Echoes alternate between the pan position and its mirror",
@@ -516,9 +707,12 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
   // Layer + display group.
   if (on(5)) {
   ImGui::BeginGroup();
-  if (!grid) ui::Label("LAYER");
+  if (!grid) {
+    ui::Label("LAYER");
+    miscProbeHead();
+  }
   float lw = 150;
-  const std::string preview = listAt(i18n::tr("Layer"), c->layer.empty() ? "No children" : (std::to_string(c->layer.size()) + " children").c_str(), lw);
+  const std::string preview = listAt(i18n::tr("Layer"), c->layer.empty() ? i18n::tr("No children") : i18n::plural(static_cast<long>(c->layer.size()), "%d child", "%d children").c_str(), lw);
   if (ui::BeginCombo("##layer", preview.c_str(), lw)) {
     for (const auto& o : s.channels) {
       if (o.id == id) continue;
@@ -553,8 +747,9 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
   if (!grid) {
     ImGui::Dummy(ImVec2(0, 2));
     ui::Label("DISPLAY GROUP");
+    miscProbeHead();
   }
-  const char* gname = c->group >= 0 && static_cast<size_t>(c->group) < s.channelGroups.size() ? s.channelGroups[static_cast<size_t>(c->group)].c_str() : "None";
+  const char* gname = c->group >= 0 && static_cast<size_t>(c->group) < s.channelGroups.size() ? s.channelGroups[static_cast<size_t>(c->group)].c_str() : i18n::tr("None");
   float gw = 150;
   const std::string gpv = listAt(i18n::tr("Group"), gname, gw);
   if (ui::BeginCombo("##dgroup", gpv.c_str(), gw)) {
@@ -572,13 +767,16 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
   if (on(5)) {
   ImGui::BeginGroup();
   const PluginInfo* outInfo = findPlugin(c->plugin.type);
-  const bool sendsMidi = !grid && outInfo && outInfo->midiOutput;  // K-438: and its MIDI output port
-  if (!grid) ui::Label(sendsMidi ? i18n::tr("MIDI") : i18n::tr("MIDI INPUT"));
+  const bool sendsMidi = (!grid || grid->midiOut) && outInfo && outInfo->midiOutput;  // K-438: and its MIDI output port
+  if (!grid) {
+    ui::Label(sendsMidi ? i18n::tr("MIDI") : i18n::tr("MIDI INPUT"));
+    miscProbeHead();
+  }
   {
     auto portName = [](int p) { return p < 0 ? std::string(i18n::tr("None")) : i18n::tr("Port") + std::string(" ") + std::to_string(p); };
     float pw = 150;
-    const std::string ppv = sendsMidi ? i18n::tr("In") + std::string(": ") + portName(c->midiInPort)
-                                      : listAt(i18n::tr("MIDI in"), portName(c->midiInPort).c_str(), pw);
+    const std::string ppv = sendsMidi && !grid ? i18n::tr("In") + std::string(": ") + portName(c->midiInPort)
+                                               : listAt(i18n::tr("MIDI in"), portName(c->midiInPort).c_str(), pw);
     if (ui::BeginCombo("##midiin", ppv.c_str(), pw)) {
       for (int p = -1; p < 64; ++p)
         if (ImGui::Selectable(portName(p).c_str(), p == c->midiInPort) && p != c->midiInPort)
@@ -617,7 +815,8 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
     // K-438: a built-in instrument that sends MIDI (its own sequencer): the port it sends on.
     if (sendsMidi) {
       float ow = 150;
-      const std::string opv = i18n::tr("Out") + std::string(": ") + portName(c->midiOutPort);
+      const std::string opv = grid ? (gridList = 4, listAt(i18n::tr("MIDI out"), portName(c->midiOutPort).c_str(), ow))
+                                   : i18n::tr("Out") + std::string(": ") + portName(c->midiOutPort);
       if (ui::BeginCombo("##midiout", opv.c_str(), ow)) {
         for (int p = -1; p < 64; ++p)
           if (ImGui::Selectable(portName(p).c_str(), p == c->midiOutPort) && p != c->midiOutPort)
@@ -625,7 +824,12 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
         ImGui::EndCombo();
       }
       ui::Hint(i18n::tr("MIDI out: the notes this instrument's own sequencer plays go to every channel listening on this port"));
-      ImGui::SameLine(0, theme::kS2);
+      if (grid) {  // (in the second note text's place)
+        float tw = 200;
+        ImGui::SetCursorScreenPos(grid->place(3, 1, tw));
+      } else {
+        ImGui::SameLine(0, theme::kS2);
+      }
       ImGui::AlignTextToFramePadding();
       if (c->midiOutPort < 0) {
         ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Its sequence plays here only"));
@@ -634,12 +838,187 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
         for (const auto& o : s.channels) listeners += o.id != c->id && o.midiInPort == c->midiOutPort;
         if (listeners == 0) ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("No channel listens on this port yet"));
         else if (listeners == 1) ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("To 1 listening channel"));
-        else ImGui::TextColored(theme::vec(P.textDim), i18n::tr("To %d listening channels"), listeners);
+        else ImGui::TextColored(theme::vec(P.textDim), i18n::tr("To %d listening channels"), listeners);  // count-ok: 2 or more (1 has its own line)
       }
     }
   }
   ImGui::EndGroup();
   }
+}
+
+// K-522: the channel window's Misc page. Its sections in the order a producer works through them (pitch,
+// time, voices, cut groups, expression, echo, routing), each a card on one grid: 64 px knob cells (the
+// name over the knob, its value under it), toggles in a row under the knobs, lists on rows of their own
+// (their name in their preview), 8 px between cards and rows, every header on one baseline per row and
+// the last card of each row reaching the page's right edge. The controls are the note settings' own
+// (drawNoteSettingsPart on a NoteGrid), so each edits the same channel field, with its undo and menus.
+namespace {
+bool& miscOldStyle() {  // (dev "plugwin miscstyle old|new": the page as it was, for before / after shots)
+  static bool v = false;
+  return v;
+}
+}  // namespace
+
+static float drawMiscSettings(App& a, ObjectId id, float width) {
+  const Channel* c = a.doc.song().channel(id);
+  if (!c) return 0;
+  const PluginInfo* info = findPlugin(c->plugin.type);
+  const bool midiOut = info && info->midiOutput;
+  const bool mpeOut = c->plugin.type == "gl.midiout";
+  using cards::kCell, cards::kGap, cards::kKnobBlock, cards::kListW;
+  const cards::Metrics M = cards::metrics(a);
+  const float fh = M.fh;
+  const float W = cards::pageWidth(width, 7 * kCell);  // (at least the echo's seven cells)
+  const ImVec2 o(std::round(ImGui::GetCursorScreenPos().x), std::round(ImGui::GetCursorScreenPos().y));
+
+  // The sections: knob cells, then their toggles and lists (`ctl`, toggles first) flowing left to right
+  // in rows under the knobs, wrapping at the card's edge, the lists from a row of their own; the routing
+  // card has rows of its own.
+  struct Sec {
+    int knobs = 0;
+    std::vector<float> ctl;     // widths
+    int fixedRows = 0;          // (routing) list rows
+    std::vector<ImVec2> ctlAt;  // from the content's top-left
+  };
+  std::vector<Sec> secs(7);
+  std::vector<cards::Card> cs(7);
+  auto mk = [&](size_t k, const char* title, int knobs, std::vector<float> ctl, int fixedRows = 0, float minW = 0) {
+    secs[k].knobs = knobs, secs[k].ctl = std::move(ctl), secs[k].fixedRows = fixedRows;
+    cs[k].title = title, cs[k].minW = minW, cs[k].ownRow = fixedRows > 0;  // (routing, lists only, starts a row of its own)
+  };
+  mk(0, i18n::N_("PITCH"), 3, {});
+  mk(1, i18n::N_("TIME"), 2, {});
+  // K-544: the Poly | Mono bar and Porta in one row. The card stays beside Pitch and Time: where the roomy row is too wide
+  // for that (a 600 px window), the tight one. (Where neither goes there, the card starts the next row, with room.)
+  const float besidePitchTime = W - 5 * kCell - 6 * cards::kPadX - 2 * kGap;
+  VoiceRow vr = voiceRow(false);
+  if (const VoiceRow t = voiceRow(true); vr.width() > besidePitchTime && t.width() <= besidePitchTime)
+    vr = {std::min(vr.bar, besidePitchTime - cards::kGap - t.porta), t.porta};  // (the bar takes what is left, up to its roomy width)
+  mk(2, i18n::N_("VOICES"), 2, {vr.bar, vr.porta});
+  mk(3, i18n::N_("CUT GROUPS"), 2, {});
+  const float exprW = mpeOut ? cards::toggleRowWidth({"Note bend", "MPE out"}) : cards::toggleWidth("Note bend");
+  mk(4, i18n::N_("EXPRESSION"), 1, {exprW});
+  if (mpeOut) secs[4].ctl.push_back(exprW);
+  const int exprToggles = static_cast<int>(secs[4].ctl.size());
+  secs[4].ctl.push_back(kListW);  // pressure
+  secs[4].ctl.push_back(kListW);  // timbre
+  mk(5, i18n::N_("ECHO"), 7, {cards::toggleWidth("Ping-pong")});
+  mk(6, i18n::N_("ROUTING"), 0, {}, midiOut ? 4 : 3, 2 * kListW + kGap);
+  for (size_t k = 0; k < secs.size(); ++k) {
+    Sec& sc = secs[k];
+    float& minW = cs[k].minW;
+    minW = std::max(minW, kCell * static_cast<float>(sc.knobs));
+    float tw = 0;  // (the toggles side by side: no section is narrower than its toggles)
+    for (size_t i = 0; i < sc.ctl.size() && sc.ctl[i] < kListW; ++i) tw += sc.ctl[i] + (tw > 0 ? kGap : 0);
+    for (float w : sc.ctl) minW = std::max(minW, w);
+    minW = std::max(minW, tw);
+    // Its content at a width: the knobs, then the toggles and lists flowed (the lists from a row of their own).
+    cs[k].contentH = [&sc, fh](float iw) {
+      if (sc.fixedRows) return sc.fixedRows * fh + (sc.fixedRows - 1) * kGap;
+      const float top = sc.knobs ? kKnobBlock + kGap : 0;
+      float cx = 0, cy = top;
+      bool lists = false;
+      sc.ctlAt.clear();
+      for (float w : sc.ctl) {
+        const bool isList = w >= kListW;
+        if (cx > 0 && (cx + w > iw + 0.5f || (isList && !lists))) cx = 0, cy += fh + kGap;
+        lists = lists || isList;
+        sc.ctlAt.push_back(ImVec2(cx, cy));
+        cx += w + kGap;
+      }
+      return sc.ctl.empty() ? (sc.knobs ? kKnobBlock : 0.0f) : cy + fh;
+    };
+  }
+  const float yEnd = cards::layout(cs, o, W, M);
+  for (size_t k = 0; k < cs.size(); ++k) cs[k].contentH(cs[k].w - 2 * cards::kPadX);  // (each section's own flow at its card's width)
+  cards::draw(cs);
+
+  // Each part of the note settings on its cards: knob cells from the content's left, then the flowed
+  // toggles and lists.
+  auto knobAt = [&](size_t k, int i) { return ImVec2(cs[k].c0.x + kCell * static_cast<float>(i), cs[k].c0.y); };
+  auto ctlAt = [&](size_t k, int i, float& w) {
+    const Sec& sc = secs[k];
+    const size_t j = static_cast<size_t>(gl::clampSafe(i, 0, static_cast<int>(sc.ctl.size()) - 1));
+    w = sc.ctl[j];
+    // K-544: on whole pixels (a row of controls lies at a fraction where the frame height has one, and the
+    // buttons' and the lists' text round apart there: Porta was 1 px off the lists beside it)
+    return ImVec2(std::round(cs[k].c0.x + sc.ctlAt[j].x), std::round(cs[k].c0.y + sc.ctlAt[j].y));
+  };
+  auto toggleAt = ctlAt;
+  auto listRowY = [&](size_t k, int r) { return cs[k].c0.y + static_cast<float>(r) * (fh + kGap); };
+  auto gridFor = [&](std::function<ImVec2(int, int, float&)> fn) {
+    NoteGrid g;
+    g.place = std::move(fn);
+    g.knobRadius = cards::kKnobR;
+    g.knobOff = cards::kKnobOff;
+    g.valueOff = cards::kValueOff;
+    g.midiOut = true;
+    return g;
+  };
+  constexpr size_t pitch = 0, time = 1, voices = 2, cut = 3, expr = 4, echo = 5, route = 6;
+  {
+    const NoteGrid g = gridFor([&](int, int i, float& w) {
+      w = kCell;
+      return i < 3 ? knobAt(pitch, i) : knobAt(time, i - 3);
+    });
+    drawNoteSettingsPart(a, id, 0, &g);
+  }
+  {
+    const NoteGrid g = gridFor([&](int kind, int i, float& w) {
+      if (kind == 1) return toggleAt(voices, i, w);
+      w = kCell;
+      return knobAt(voices, i);
+    });
+    drawNoteSettingsPart(a, id, 1, &g);
+  }
+  {
+    const NoteGrid g = gridFor([&](int, int i, float& w) {
+      w = kCell;
+      return knobAt(cut, i);
+    });
+    drawNoteSettingsPart(a, id, 2, &g);
+  }
+  {
+    const NoteGrid g = gridFor([&](int kind, int i, float& w) {
+      if (kind == 1) return toggleAt(expr, i, w);
+      if (kind == 2) return ctlAt(expr, exprToggles + i, w);
+      w = kCell;
+      return knobAt(expr, i);
+    });
+    drawNoteSettingsPart(a, id, 3, &g);
+  }
+  {
+    const NoteGrid g = gridFor([&](int kind, int i, float& w) {
+      if (kind == 1) return toggleAt(echo, i, w);
+      w = kCell;
+      return knobAt(echo, i);
+    });
+    drawNoteSettingsPart(a, id, 4, &g);
+  }
+  {
+    // Rows: layer and its mode; the MIDI input port (what sends on it beside it); the MIDI output port of
+    // an instrument that sends MIDI; the display group.
+    const float x0 = cs[route].c0.x, x1 = x0 + kListW + kGap, right = cs[route].at.x + cs[route].w - cards::kPadX;
+    const int midiRow = 1, outRow = 2, groupRow = midiOut ? 3 : 2;
+    const NoteGrid g = gridFor([&](int kind, int i, float& w) {
+      if (kind == 3) {  // the ports' notes, on their lists' rows (the input's text is set without frame padding)
+        w = std::max(40.0f, right - x1);
+        return ImVec2(x1, listRowY(route, i == 0 ? midiRow : outRow) + (i == 0 ? ImGui::GetStyle().FramePadding.y : 0.0f));
+      }
+      w = kListW;
+      switch (i) {
+        case 0: return ImVec2(x0, listRowY(route, 0));         // layer children
+        case 1: return ImVec2(x1, listRowY(route, 0));         // layer mode
+        case 2: return ImVec2(x0, listRowY(route, groupRow));  // display group
+        case 3: return ImVec2(x0, listRowY(route, midiRow));   // MIDI in
+        default: return ImVec2(x0, listRowY(route, outRow));   // MIDI out
+      }
+    });
+    drawNoteSettingsPart(a, id, 5, &g);
+  }
+  ImGui::SetCursorScreenPos(ImVec2(o.x, yEnd));
+  ImGui::Dummy(ImVec2(W, 0));
+  return W;
 }
 
 // The strip's content: volume / pan / pitch knobs and a two-octave preview
@@ -649,13 +1028,16 @@ static void drawStripContent(App& a, ObjectId id, StripDev& sd) {
   ImGui::BeginGroup();
   ImGui::BeginGroup();
   ui::Label("CHANNEL");
+  ui::SetNextKnobKind(ui::KnobKind::Flat);  // K-634
   ui::ParamKnob("vol", channelParam(id, ChannelParam::Volume), 16.0f, "Volume");
   sd.volMin = ImGui::GetItemRectMin();
   sd.volMax = ImGui::GetItemRectMax();
   ImGui::SameLine(0, theme::kS4);
+  ui::SetNextKnobKind(ui::KnobKind::Flat);  // K-634
   ui::ParamKnob("pan", channelParam(id, ChannelParam::Pan), 16.0f, "Pan", true);
   ImGui::SameLine(0, theme::kS4);
   ui::SetNextKnobStep(1);  // whole cents (Shift: fine drag; double-click: 0, then type a value)
+  ui::SetNextKnobKind(ui::KnobKind::Flat);  // K-634
   ui::ParamKnob("pitch", channelParam(id, ChannelParam::Pitch), 16.0f, "Pitch", true);
   ui::Hint("Channel pitch in cents (100 = a semitone). Shift-drag for fine steps, double-click to reset or type a value. "
            "Plugins without their own note tuning follow it through pitch bend: set their bend range to the channel's "
@@ -731,6 +1113,7 @@ static void drawStripContent(App& a, ObjectId id, StripDev& sd) {
 }
 
 bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<std::string>& args, int frame) {
+  if (cmd == "pluginsafety") return pluginsafetyui::devCommand(a, args, frame);  // K-473: the start's plugin notices
   if (cmd == "plugwin") {
     // plugwin chan <index> | fx <mixer index> <slot> | close: opens a channel's
     // window or an insert's editor, or closes every plugin window.
@@ -764,6 +1147,12 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
       for (const PluginInfo& p : pluginCatalog())
         std::printf("plugwin type %s %s\n", p.kind == PluginKind::Generator ? "gen" : p.kind == PluginKind::Effect ? "fx" : "notefx", p.type.c_str());
       std::fflush(stdout);
+    } else if (what == "miscstyle" && args.size() > 1) {  // K-522: miscstyle old|new: the Misc page as it was / as it is (before / after shots)
+      miscOldStyle() = args[1] == "old";
+    } else if (what == "envstyle" && args.size() > 1) {  // K-522: envstyle old|new: the Envelope page as it was / as proposed
+      channelEnvelopeOldStyle() = args[1] == "old";
+    } else if (what == "miscgeo") {  // K-522: the next drawn Misc page's geometry and layout findings ("miscgeo ..." lines)
+      miscProbe().pending = true;
     } else if (what == "tab" && args.size() > 1) {  // K-459: tab <0 plugin | 1 misc | 2 envelope>: the channel window's page
       a.channelTab = std::clamp(std::atoi(args[1].c_str()), 0, 2);
     } else if (what == "notefx" && args.size() > 2) {  // K-459: notefx <channel index> <type>: only that note processor on the channel
@@ -799,6 +1188,10 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
       for (const std::string& d : devTakeHostedDraws()) line += " [" + d + "]";
       std::printf("plugwin frame %d: drawn%s\n", frame, line.c_str());
       std::fflush(stdout);
+    } else if (what == "reads") {  // K-688: how often Junctions were compared and read for their devices since the last "reads"
+      std::printf("plugwin frame %d: junctions compared %llu read %llu\n", frame, static_cast<unsigned long long>(junctionReads().compared), static_cast<unsigned long long>(junctionReads().parsed));
+      std::fflush(stdout);
+      junctionReads() = {};
     } else if (what == "scan" && args.size() > 2) {  // 0.7.8: scan <format> <bundle>: one plugin bundle known this run (in every layout)
       std::string bundle = args[2];  // (a path with spaces arrives in pieces)
       for (size_t k = 3; k < args.size(); ++k) bundle += " " + args[k];
@@ -812,6 +1205,7 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
       if (ci < s.channels.size()) {
         const ObjectId id = s.channels[ci].id;
         devRecordHostedDraws(true);
+        miscProbe().pending = false;  // (K-522: a probe the last instrument's page never drew is dropped)
         if (a.doc.setChannelPlugin(id, args[2])) pui::pluginReplaced(PluginTarget{id, -1});
         a.settingsChannel = id;
         a.fxEditor = {kNoId, -1};
@@ -833,6 +1227,15 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
       std::fflush(stdout);
     } else if (what == "bar" && args.size() > 1) {  // 0.7.8: bar <button>: a button of an installed plugin's own window's bar pressed
       pluginbar::devPress(args[1]);
+    } else if (what == "compare" && args.size() > 3) {  // K-506: compare <mixer index> <slot> flip|store: the header's A/B, as its buttons do
+      const size_t mi = static_cast<size_t>(std::max(0, std::atoi(args[1].c_str())));
+      if (mi < s.mixer.size()) {
+        const PluginTarget t{s.mixer[mi].id, std::atoi(args[2].c_str())};
+        if (args[3] == "store") pui::compareStore(a, t);
+        else pui::compareFlip(a, t);
+      }
+      std::printf("plugwin frame %d: compare %s\n", frame, mi < s.mixer.size() ? args[3].c_str() : "no such slot");
+      std::fflush(stdout);
     } else if (what == "cover" && args.size() > 1) {  // 0.7.8: cover <frames>: a tooltip over the interface inside Gridline
       hostedui::devCoverDocked(std::atoi(args[1].c_str()));
     } else if (what == "playing") {  // 0.7.8: the transport
@@ -855,8 +1258,16 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
       if (hi) hi->backend()->setParamNormalized(static_cast<uint32_t>(std::strtoul(args[3].c_str(), nullptr, 10)), std::atof(args[4].c_str()));
       std::printf("plugwin frame %d: hostset %s\n", frame, hi ? "done" : "no plugin");
       std::fflush(stdout);
+    } else if (what == "ownedit" && args.size() > 4) {  // K-476 M3: ownedit <mixer index> <slot> <param index> <value>: an edit from the
+      // plugin's own interface, as the frame's pump takes it into the song (Document::setParam, touched)
+      const size_t mi = static_cast<size_t>(std::max(0, std::atoi(args[1].c_str())));
+      if (mi < s.mixer.size()) a.doc.setParam(PluginTarget{s.mixer[mi].id, std::atoi(args[2].c_str())}.pid(std::atoi(args[3].c_str())), std::atof(args[4].c_str()), true);
+      std::printf("plugwin frame %d: ownedit %s\n", frame, mi < s.mixer.size() ? "done" : "no track");
+      std::fflush(stdout);
     } else if (what == "close") {
       a.closePluginWindows();
+    } else if (what == "sandbox" && args.size() > 1) {  // K-562: sandbox <type>: that plugin runs in its own process from now on
+      setHostedSandbox(a, args[1], true);
     } else if (what == "info") {  // K-9: open plugin windows and their native windows to stdout
       devPrintPluginWindows(frame);
     } else if (what == "panel" && args.size() > 2) {  // panel <mixer index> <slot>: an installed effect's Gridline panel, as its menu's "Parameters and settings..."
@@ -895,7 +1306,7 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
     } else if (!isChan && args.size() >= 3 && i < s.mixer.size()) {
       const int slot = std::atoi(args[2].c_str());
       t = {s.mixer[i].id, slot};
-      if (slot >= 0 && slot < kEffectSlots) vals = &s.mixer[i].slots[static_cast<size_t>(slot)].plugin.params;
+      if (slot >= 0 && slot < static_cast<int>(s.mixer[i].slots.size())) vals = &s.mixer[i].slots[static_cast<size_t>(slot)].plugin.params;
     }
     if (!vals) {
       std::printf("hostedparam frame %d: no such target\n", frame);
@@ -952,6 +1363,11 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
     for (size_t k = 0; k < d.lanes.size(); ++k)
       std::printf("  lane %zu %.0f %.0f %.0f %.0f zone %.0f %.0f\n", k, d.lanes[k].x0, d.lanes[k].y0, d.lanes[k].x1, d.lanes[k].y1, d.lanes[k].zx0,
                   d.lanes[k].zx1);
+    for (size_t k = 0; k < d.lanes.size(); ++k) {
+      std::printf("  row %zu mid %.1f centres", k, static_cast<double>(d.lanes[k].mid));
+      for (float y : d.lanes[k].centres) std::printf(" %.1f", static_cast<double>(y));
+      std::printf("\n");
+    }
     for (int k = 0; k < 8; ++k) std::printf("  macro %d %.0f %.0f\n", k, d.macroX[k], d.macroY[k]);
     const Song& s = a.doc.song();
     for (const auto& c : s.channels)
@@ -1021,6 +1437,63 @@ bool pluginWindowDevCommand(App& a, const std::string& cmd, const std::vector<st
   return true;
 }
 
+// ---- the channel's pages (Plugin, Envelope, Misc), in its window and on its Device chain card (K-568)
+ChannelPages channelPages(const Channel& c) {
+  static const char* const kTabs3[] = {"Plugin", "Envelope", "Misc"};
+  static const char* const kHints3[] = {"The instrument's editor, its sample and note processors",
+                                        "Envelopes, LFOs and the filter this channel applies to every note",
+                                        "Tuning, timing, polyphony, cut groups, echo, layering and display group of this channel"};
+  static const char* const kTabs2[] = {kTabs3[0], kTabs3[2]};
+  static const char* const kHints2[] = {kHints3[0], kHints3[2]};
+  const PluginInfo* info = findPlugin(c.plugin.type);
+  if (info && insSupported(info->type)) return {kTabs3, kHints3, 3};
+  return {kTabs2, kHints2, 2};
+}
+int ChannelPages::at(int page) const {
+  if (count == 3) return page == 2 ? 1 : page == 1 ? 2 : 0;
+  return page == 1 ? 1 : 0;
+}
+int ChannelPages::page(int at) const {
+  if (count == 3) return at == 1 ? 2 : at == 2 ? 1 : 0;
+  return at == 1 ? 1 : 0;
+}
+
+void drawChannelPage(App& a, ObjectId id, int page, float width) {
+  const Channel* c = a.doc.song().channel(id);
+  if (!c) return;
+  const PluginInfo* info = findPlugin(c->plugin.type);
+  const std::string probeType = info ? info->type : c->plugin.type.empty() || c->isLayer() ? std::string("(layer)") : c->plugin.type;
+  if (page == 2) {
+    const bool probe = miscProbeBegin();
+    drawChannelEnvelope(a, id);
+    if (probe) miscProbeEnd(probeType, width, "env");
+    return;
+  }
+  if (page == 1) {
+    const bool probe = miscProbeBegin();
+    float pageW = std::min(width, 600.0f);
+    if (miscOldStyle()) {
+      drawNoteSettingsPart(a, id, -1);
+      ImGui::Dummy(ImVec2(0, theme::kS2));  // K-245: the channel's macro knobs
+    } else {
+      pageW = drawMiscSettings(a, id, std::min(width, ImGui::GetContentRegionAvail().x - 4));
+      ImGui::Dummy(ImVec2(0, theme::kS4 - ImGui::GetStyle().ItemSpacing.y));
+    }
+    miscProbeNoteEnd();
+    if (probe && macro::hasMacros(a.doc.song(), id)) miscProbeHeadAt(ImGui::GetCursorScreenPos(), 40, theme::kFontLabel);
+    macroui::drawPanel(a, id, pageW);
+    lfoui::homeRow(a, id, pageW);  // K-476 M4: the sources made from this channel
+    // K-279: the note processors (arpeggiator, chords, ...) live on the Misc page; J-151: not for
+    // instruments that leave them out (while none is set)
+    if (const Channel* cc = a.doc.song().channel(id); !info || info->noteFxPanel || (cc && !cc->noteFx.empty())) {
+      ImGui::Dummy(ImVec2(0, theme::kS1));
+      packs::modulation::drawChannelNoteFx(a, id, miscOldStyle() ? 648.0f : pageW);  // K-630: as wide as the cards above (the editor in it at its design width)
+    }
+    if (probe) miscProbeEnd(probeType, width, "misc");
+    return;
+  }
+}
+
 // K-112 (R3): the channel settings' content, drawn by its window or by a layout part's own frame.
 void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
   const layoutui::BaseBorderScope border;  // K-112b: plugin windows keep their outlined controls
@@ -1064,7 +1537,7 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
     ImGui::SameLine(0, theme::kS2);
     if (ui::BeginCombo("##inst", info ? info->name.c_str() : (c->isLayer() ? "Layer" : "None"), 170)) {
       for (const CatalogGroup& g : catalogGroups(PluginKind::Generator)) {  // each category once
-        ui::Label(g.category.c_str());
+        ui::Label(i18n::tr(g.category.c_str()));
         for (const PluginInfo* p : g.items)
           if (ImGui::Selectable(p->name.c_str(), p->type == c->plugin.type) && a.doc.setChannelPlugin(id, p->type))
             pui::pluginReplaced(PluginTarget{id, -1}), a.showNewInstrument(id);  // J-213: the preset selector starts over; K-125
@@ -1088,7 +1561,7 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
       strip.shown = !stripOn;
     sd.eyeMin = ImGui::GetItemRectMin();
     sd.eyeMax = ImGui::GetItemRectMax();
-    if (info && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+    if (info && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
         ImGui::IsMouseHoveringRect(ImVec2(ImGui::GetWindowPos().x, sd.eyeMin.y), ImVec2(sd.eyeMax.x + 4, sd.eyeMax.y)))
       ImGui::OpenPopup("##chheadermenu");
     if (ImGui::BeginPopup("##chheadermenu")) {
@@ -1150,46 +1623,27 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
   int& tab = a.channelTab;
   // J-72: instruments that run the channel envelopes get the envelope page
   // (tab 2, shown between the instrument and the misc page).
-  const bool envPage = info && insSupported(info->type);
-  if (!envPage && tab == 2) tab = 0;
-  static const char* const kTabs3[] = {"Plugin", "Envelope", "Misc"};
-  static const char* const kHints3[] = {"The instrument's editor, its sample and note processors",
-                                        "Envelopes, LFOs and the filter this channel applies to every note",
-                                        "Tuning, timing, polyphony, cut groups, echo, layering and display group of this channel"};
-  static const char* const kTabs2[] = {kTabs3[0], kTabs3[2]};
-  static const char* const kHints2[] = {kHints3[0], kHints3[2]};
-  static const int kOf[3] = {0, 2, 1}, kAt[3] = {0, 2, 1};  // visual position <-> tab id (with the envelope page)
-  int vis = envPage ? kAt[std::clamp(tab, 0, 2)] : std::clamp(tab, 0, 1);
+  const ChannelPages pages = channelPages(*c);
+  if (tab == 2 && pages.count < 3) tab = 0;
+  int vis = pages.at(tab);
   const bool missingHosted = !info && (isHostedType(c->plugin.type) || (!c->plugin.type.empty() && !c->isLayer()));
   const PluginTarget target{id, -1};
   if (info || missingHosted) {
     PluginHeaderOptions ho;
     ho.menuHint = "Instrument menu: presets, state, channel";
     ho.menu = [&a, id]() { pluginWindowMenu(a, id, -1); };
-    ho.pages = envPage ? kTabs3 : kTabs2;
-    ho.pageHints = envPage ? kHints3 : kHints2;
-    ho.pageCount = envPage ? 3 : 2;
+    ho.pages = pages.labels;
+    ho.pageHints = pages.hints;
+    ho.pageCount = pages.count;
     ho.page = &vis;
     ho.stripTabs = tab == 0;  // the editor's page tabs only on its own page
     drawPluginHeader(a, target, ho);
   } else {  // K-169: a layer channel (no plugin of its own): the page tabs alone
-    ui::TabStrip("##chtabs", kTabs2, 2, &vis, kHints2);
+    ui::TabStrip("##chtabs", pages.labels, pages.count, &vis, pages.hints);
   }
-  tab = envPage ? kOf[std::clamp(vis, 0, 2)] : std::clamp(vis, 0, 1);
-  if (tab == 2) {
-    drawChannelEnvelope(a, id);
-    return;
-  }
-  if (tab == 1) {
-    drawNoteSettingsPart(a, id, -1);
-    ImGui::Dummy(ImVec2(0, theme::kS2));  // K-245: the channel's macro knobs
-    macroui::drawPanel(a, id, std::min(editorW, 600.0f));
-    // K-279: the note processors (arpeggiator, chords, ...) live on the Misc page; J-151: not for
-    // instruments that leave them out (while none is set)
-    if (const Channel* cc = a.doc.song().channel(id); !info || info->noteFxPanel || (cc && !cc->noteFx.empty())) {
-      ImGui::Dummy(ImVec2(0, theme::kS1));
-      packs::modulation::drawChannelNoteFx(a, id, 600.0f);
-    }
+  tab = pages.page(vis);
+  if (tab != 0) {
+    drawChannelPage(a, id, tab, editorW);
     return;
   }
 
@@ -1236,13 +1690,9 @@ void drawChannelSettingsBody(App& a, ObjectId channel, const BodyFrame& f) {
   // Instrument editor (the header row above names it).
   // (also a built-in type this version does not offer, e.g. a held plugin: its placeholder, never the Layer editor)
   if (info) {
-    if (logicplug::controlsView(a, info->type)) {  // K-112b: the plain controls list
-      logicplug::drawControls(a, target, editorW);
-    } else {
-      if (f.zoom) edzoomui::begin(a, "channelsettings");  // K-210b: the editor's region (the only part the editor size zooms)
-      drawPluginBody(a, target, editorW);
-      if (f.zoom) edzoomui::end(a, "channelsettings");
-    }
+    if (f.zoom) edzoomui::begin(a, "channelsettings");  // K-210b: the editor's region (the only part the editor size zooms)
+    drawPluginBody(a, target, editorW);
+    if (f.zoom) edzoomui::end(a, "channelsettings");
   } else if (missingHosted) {
     // Q-14: missing or unscanned hosted instrument: show its placeholder card, never the Layer editor.
     drawPluginBody(a, target, editorW);
@@ -1288,7 +1738,6 @@ void drawChannelSettings(App& a) {
   // frame, or later in this one).
   if (trackereditors::ownsChannelWindow(a)) return;
   if (hostbody::claimed(hostbody::Body::ChannelSettings)) return;  // K-112: a layout part draws it in its own frame
-  if (logicplug::hidden()) return;  // K-112b: hidden (V), still open
   // 0.7.8: a sampler channel's settings live in the Audio clip window (its Sample, Playback,
   // Envelope, Sample FX and Channel tabs), with or without a clip of it: the window opens there,
   // and the channel's settings count as open while it shows the channel (closed with it).
@@ -1336,13 +1785,8 @@ void drawChannelSettings(App& a) {
   const float regionW = editorW;
   {
     ImGuiViewport* vp = ImGui::GetMainViewport();
-    if (ImVec2 r0, r1; ui::EditorRoom(r0, r1)) {  // clips-audit (P6): above Clips' band, never over its title row and window button
-      ImGui::SetNextWindowPos(ImVec2((r0.x + r1.x) * 0.5f, r0.y + 8.0f), ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
-    } else {
-      ImVec2 at(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.42f);
-      layoutui::smoothFloatCentre(a, &at);  // c080 (L10): in Smooth, over the tracks (not the Library and inspector)
-      ImGui::SetNextWindowPos(at, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    }
+    const ImVec2 at(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.42f);
+    ImGui::SetNextWindowPos(at, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (devPlaceFrames > 0) {  // (dev) plugwin at <x> <y>: the top-left corner held there for a few frames
       ImGui::SetNextWindowPos(devPlace, ImGuiCond_Always);
       --devPlaceFrames;
@@ -1354,20 +1798,17 @@ void drawChannelSettings(App& a) {
   edzoomui::prepare(a, "channelsettings", info ? info->type : (missingHosted ? c->plugin.type : std::string("(layer)")), zoomable ? regionW : winW, zoomable, kChannelMinW);
   // K-79: the performance preset docks the channel settings in its bottom panel (they scroll there).
   // K-199: a Game mode session shows one window: built-in editors dock with the main view there.
-  const bool gameDock = layoutui::active() != layout::Preset::Live && zoomable && gamepadui::dockPlugins(a);
-  // N53-06 (checkpoint 54): in Clips the window docks only where it is docked; floating (the device's
-  // window button) it sizes to its editor as everywhere, capped to the work area, the rest scrolling.
-  const ImGuiWindow* was = ImGui::FindWindowByName(title.c_str());
-  const bool docks = (layoutui::active() == layout::Preset::Live && was && was->DockIsActive) || gameDock;
+  const bool gameDock = zoomable && gamepadui::dockPlugins(a);
   if (gameDock) gamepadui::nextPluginWindowDocked(a);
   const int fitFlags =  // J-158: capped to the work area, the rest scrolls
-      docks ? 0 : zoomable ? edzoomui::nextWindowSize("channelsettings") : ui::NextFloatingWindowSize(winW);
+      gameDock ? 0 : zoomable ? edzoomui::nextWindowSize("channelsettings") : ui::NextFloatingWindowSize(winW);
   viewports::openAttached(title.c_str());  // opens inside the main window, never popped out by itself
   // K-112b: the title bar's underline (drawn by Begin from the frame outline) stays as in every layout
   bool vis = false;
   {
     const layoutui::BaseBorderScope border;
-    vis = ImGui::Begin(title.c_str(), &open, docks ? ImGuiWindowFlags_HorizontalScrollbar : (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | fitFlags));
+    // K-537: never folds to its title bar (a double-click did, and layout.ini kept every channel's settings folded)
+    vis = ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse | (gameDock ? ImGuiWindowFlags_HorizontalScrollbar : (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | fitFlags)));
   }
   ui::KeepWindowInViewport();
   ui::MarkDetachable();  // J-114: pops out / docks back like the panels
@@ -1377,10 +1818,13 @@ void drawChannelSettings(App& a) {
     if (!open) a.settingsChannel = kNoId;
     return;
   }
-  drawChannelSettingsBody(a, c->id, BodyFrame{editorW, true, ""});
+  {
+    gsf::live::Scope gsfCs("channelSettings", "#channel:" + std::to_string(c->id));  // K-482 H1: channelSettings[#channel:id]/…
+    drawChannelSettingsBody(a, c->id, BodyFrame{editorW, true, ""});
+  }
   if (ImU32 fc = 0; const float fl = collabui::flash(a, collabchat::pluginFlashKey(c->id, -1), &fc)) {
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    ImGui::GetForegroundDrawList()->AddRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), theme::withAlpha(fc, 0.90f * fl), theme::kRadius, 0, 3.0f);
+    ImGui::GetForegroundDrawList()->AddRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), theme::withAlpha(fc, 0.90f * fl), theme::radius(), 0, 3.0f);
   }
   ImGui::End();
   if (!open) a.settingsChannel = kNoId;

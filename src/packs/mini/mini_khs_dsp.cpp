@@ -6,6 +6,7 @@
 #include <cstring>
 #include "../Packs.h"
 #include "mini_khs.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::mini::khs {
 
@@ -76,7 +77,7 @@ double miniValue(const Map& m, double n, const ParamDesc& d) {
   double v = plainOf(m, n);
   if (v <= kKeepDefault * 0.5) return kKeepDefault;
   if (m.read != Read::Index) v = v * m.mul + m.add;
-  return std::clamp(v, d.min, d.max);
+  return gl::clampSafe(v, d.min, d.max);
 }
 
 // Beats of "steps" (1..64) and "Delay Denominator" (4, 4t, 8, 8t, 16, 16t, 32).

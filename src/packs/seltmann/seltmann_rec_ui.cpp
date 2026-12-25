@@ -22,7 +22,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include "../../app/ColourKeep.h"  // K-598
 #include "../../app/AudioRecordUi.h"
+#include "../../app/A11yTree.h"
 #include "../../app/BrowserUi.h"
 #include "../../app/DevSignal.h"
 #include "../../app/EditorZoomUi.h"
@@ -174,10 +176,14 @@ bool recButton(Session& s, const char* trace, const char* id, ImVec2 p0, ImVec2 
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton(id, size);
+  if (a11ytree::collecting()) {  // K-475
+    a11ytree::node(a11y::Role::Button, i18n::tr(text));
+    a11ytree::states(a11y::state::Disabled);
+  }
   if (ImGui::IsItemHovered() && hint) ui::Tooltip(i18n::tr(hint));
   const ImVec2 p1(p0.x + size.x, p0.y + size.y);
-  dl->AddRectFilled(p0, p1, P.surface800, theme::kRadius);
-  dl->AddRect(p0, p1, theme::withAlpha(P.line, 0.6f), theme::kRadius);
+  dl->AddRectFilled(p0, p1, P.surface800, theme::kRadiusBase);
+  dl->AddRect(p0, p1, theme::withAlpha(P.line, 0.6f), theme::kRadiusBase);
   const ImU32 fg = theme::withAlpha(P.textFaint, 0.7f);
   const char* str = i18n::tr(text);
   const float isz = icon >= 0 ? std::min(14.0f, size.y * 0.55f) : -5.0f;  // no icon: the text alone, centred
@@ -190,6 +196,7 @@ bool recButton(Session& s, const char* trace, const char* id, ImVec2 p0, ImVec2 
 
 // Level meter: two bars (-60..0 dBFS), peak hold, a clip light.
 void drawMeter(App& a, Session& s, ImVec2 p0, float w, float h) {
+  colourlog::keep(p0, ImVec2(p0.x + w, p0.y + h), "meter");
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const int rows = s.stereo ? 2 : 1;
@@ -239,7 +246,7 @@ void traceTake(const Session& s, float width, double span, float headX) {
 void drawTake(App& a, Session& s, ImVec2 p0, ImVec2 p1) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::insetField(dl, p0, p1, P.well, theme::kRadius);
+  skin::insetField(dl, p0, p1, P.well, theme::kRadiusBase);
   const float cy = std::round((p0.y + p1.y) * 0.5f), half = (p1.y - p0.y) * 0.5f - 10;
   const float x0 = p0.x + 12, x1 = p1.x - 12, w = x1 - x0;
   const double rate = std::max(1.0, s.take.rate());
@@ -517,7 +524,7 @@ void drawRecorder(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
       a.focusWindow = "Settings";
     }
   }
-  bool back = recButton(s, "back", "##selrecback", ImVec2(R - 96, y), ImVec2(96, ctl), i18n::N_("Back"), static_cast<int>(ui::Icon::Left), false,
+  bool back = recButton(s, "back", "##selrecback", ImVec2(R - 96, y), ImVec2(96, ctl), C_("go back", "Back"), static_cast<int>(ui::Icon::Left), false,
                         !s.askBack, i18n::N_("Back to the start screen (an unloaded recording is discarded)"));
   // ---- the take
   const float waveTop = y + ctl + 14, waveBot = p1.y - 16 - 40 - 16 - 30;

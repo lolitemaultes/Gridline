@@ -1,11 +1,11 @@
 // Gridline - where every part of the app lives in each layout (K-112, rule R2).
 //
 // One table, generated from the layout plan, holds every inventory item (windows, bars,
-// dialogs, menus, every built-in plugin editor and the new parts) with its home in Studio,
-// Live, Logic and Tracker: a region of that layout's shell (core/LayoutShell.h), floating,
+// dialogs, menus, every built-in plugin editor and the new parts) with its home in Studio
+// and the Tracker: a region of that layout's shell (core/LayoutShell.h), floating,
 // a dialog, hosted inside another part (a plugin editor in a device band), inside another
 // window, a menu, a bar or an overlay. Nothing exists in only one layout: every row has a
-// home in all four. The app reads it to dock windows (app/LayoutShellUi.cpp) and the
+// home in both. The app reads it to dock windows (app/LayoutShellUi.cpp) and the
 // inventory tests read it to open each item in each layout.
 //
 // Pure data, no UI. Per person: a layout is never part of a project, so collaborators on

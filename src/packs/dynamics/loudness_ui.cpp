@@ -10,6 +10,7 @@
 #include "dyn_dusk_ui.h"
 #include "emphasis_ref.h"
 #include "hb2_parts.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::dynamics {
 
@@ -78,9 +79,9 @@ void historyWell(App& a, const PluginTarget& t, const dk::Canvas& cv, const Plug
     const float v[3] = {in, out, gr};
     hs.push(v, 3);
   }
-  const float axisW = cv.d(26.0f), x0 = p0.x + axisW, x1 = p1.x - cv.d(6.0f), top = p0.y + cv.d(8.0f), bot = p1.y - cv.d(8.0f);
+  const float axisW = cv.d(26.0f), x0 = p0.x + axisW, x1 = p1.x - cv.d(6.0f), top = p0.y + cv.d(24.0f), bot = p1.y - cv.d(8.0f);  // (the legend's line stays free above)
   const float lo = -36.0f, hi = 3.0f;
-  auto Y = [&](float db) { return bot - (std::clamp(db, lo, hi) - lo) / (hi - lo) * (bot - top); };
+  auto Y = [&](float db) { return bot - (gl::clampSafe(db, lo, hi) - lo) / (hi - lo) * (bot - top); };
   ImGui::PushFont(app().fontMono, cv.font(9.0f));
   for (float db = -30.0f; db <= 0.0f; db += 6.0f) {
     cv.dl->AddLine(ImVec2(x0, Y(db)), ImVec2(x1, Y(db)), db == 0.0f ? cv.c.gridLine : cv.c.gridSub, 1.0f);
@@ -292,8 +293,8 @@ void editorLoudnessFl(App& a, const PluginTarget& t, float width) {
     dk::tag(cv, 310, y2 + 124, tr("OVERSAMPLING"), cv.c.textDim);
     static const char* os5[5] = {"Off", "2x", "4x", "8x", "16x"};
     dk::segTone(a, t, cv, EmOs5, 310, y2 + 140, 280, 26, os5, 5, K.stereo);
-    dk::toggleTone(a, t, cv, EmInstant, 310, y2 + h2 - 36, 136, 26, tr("Instant recovery"), true, cv.c.led);
-    dk::toggleTone(a, t, cv, EmLowLatency, 454, y2 + h2 - 36, 136, 26, tr("Low latency"), true, cv.c.led);
+    dk::toggleTone(a, t, cv, EmInstant, 310, y2 + h2 - 36, 136, 26, tr("Instant recovery"), true, cv.c.led, false, false, 9.6f);
+    dk::toggleTone(a, t, cv, EmLowLatency, 454, y2 + h2 - 36, 136, 26, tr("Low latency"), true, cv.c.led, false, false, 9.6f);
 
     char cc[32];
     std::snprintf(cc, sizeof cc, "%s", fmtCeilKnob(ui::val(st, EmCeilKnob)).c_str());

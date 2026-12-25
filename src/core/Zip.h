@@ -55,6 +55,8 @@ struct ZipEntry {
   uint32_t crc = 0;
   uint16_t method = 0;  // 0 stored, 8 deflated
   bool encrypted = false;
+  uint8_t madeBy = 0;  // the system that wrote it (3 = Unix: `attr` >> 16 is the file's mode)
+  uint32_t attr = 0;   // external attributes
   bool dir() const { return !name.empty() && name.back() == '/'; }
 };
 
@@ -64,6 +66,9 @@ struct ZipEntry {
 //
 // Lists a ZIP file's central directory (only the end of the file is read).
 bool readZipDirectory(remotefs::ByteSource& src, std::vector<ZipEntry>& out, std::string* err = nullptr);
+// `tailFirst`: try the last 22 bytes first (an archive without a comment needs no more of its end;
+// K-484 reads release zips over the network with it), else the last 64 KB as above.
+bool readZipDirectory(remotefs::ByteSource& src, std::vector<ZipEntry>& out, std::string* err, bool tailFirst);
 bool readZipDirectory(const std::string& path, std::vector<ZipEntry>& out, std::string* err = nullptr);
 // Extracts one entry (CRC checked).
 bool readZipEntry(const std::string& path, const ZipEntry& e, std::vector<uint8_t>& out, std::string* err = nullptr);

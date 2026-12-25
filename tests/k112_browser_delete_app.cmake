@@ -1,9 +1,7 @@
-# Gridline - K-112c: the Delete key in the Live layout's browser, in the real app (hidden, isolated
-# config and HOME, a folder of samples added to the browser, a trash folder of the test's own):
-#   1. Live: Delete on a file row asks "Move to the trash?" for that file, and the dialog's action
-#      moves it there;
-#   2. Live: Delete on a folder row asks about that folder;
-#   3. Studio: Delete in the browser does nothing (its browser keys are unchanged).
+# Gridline - K-112c: the Delete key in Studio's browser, in the real app (hidden, isolated config and
+# HOME, a folder of samples added to the browser, a trash folder of the test's own): Delete on a file
+# row or a folder row does nothing (Studio's browser keys are unchanged; the Clips layout's browser,
+# which asked to move a row to the trash, left with the layout).
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P k112_browser_delete_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -29,11 +27,7 @@ function(run tag layout script)
   file(WRITE "${cfg}/gridline/settings.json"
        "{\"format\": \"gridline-settings\", \"values\": {\"ui.layoutChosen\": true, \"ui.layoutDev\": true, \"ui.layout\": \"${layout}\", \"keys.profile\": \"${layout}\", \"ui.menuStyle\": \"${layout}\"}}\n")
   set(ENV{GRIDLINE_CONFIG_HOME} "${cfg}")
-  if("${layout}" STREQUAL "live")  # c080-clips-c: Clips' browser is a drawer, closed on a new start: these checks open it first.
-    file(WRITE "${OUT}/${tag}.txt" "2 layout show live.browser\n${script}")
-  else()
-    file(WRITE "${OUT}/${tag}.txt" "${script}")
-  endif()
+  file(WRITE "${OUT}/${tag}.txt" "${script}")
   execute_process(COMMAND "${APP}" "${OUT}/fixture.gridline.json" --hidden --no-ui-sounds --fixed-dt 16 --size 1440x900
                           --frames 60 --screenshot "${OUT}/${tag}.ppm" --dev-input "${OUT}/${tag}.txt"
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
@@ -67,43 +61,23 @@ function(trash_at var frame)
   set(${var} "${CMAKE_MATCH_1}" PARENT_SCOPE)
 endfunction()
 
-foreach(layout live studio)
+foreach(layout studio)
   configure_file("${wav}" "${L}/A.wav" COPYONLY)
-  if(layout STREQUAL "live")
-    set(pick "8 browser cat folders")  # Live: the Folders category
-  else()
-    set(pick "8 browser tab 3")   # Studio: the Sounds tab
-  endif()
+  set(pick "8 browser tab 3")   # Studio: the Sounds tab
   # ---- where the rows are drawn in this layout
   run(geo_${layout} ${layout} "6 browser rows on\n${pick}\n14 browser rows\n")
   row_at(file "${L}/A.wav")
   row_at(folder "${L}/sub")
 
-  # ---- Delete on a file row, then the dialog's action
-  set(ok "")
-  if(layout STREQUAL "live")
-    set(ok "26 browser trashok\n")
-  endif()
-  run(file_${layout} ${layout} "6 browser rows on\n${pick}\n12 move ${file}\n14 down 0\n15 up 0\n20 key delete\n24 browser state\n${ok}")
+  # ---- Delete on a file row
+  run(file_${layout} ${layout} "6 browser rows on\n${pick}\n12 move ${file}\n14 down 0\n15 up 0\n20 key delete\n24 browser state\n")
   trash_at(asked 24)
-  if(layout STREQUAL "live")
-    check("live: Delete on a file asks about it (${asked})" asked STREQUAL "${L}/A.wav")
-    check("live: the dialog's action moved it" NOT EXISTS "${L}/A.wav")
-    file(GLOB_RECURSE trashed "${OUT}/trash/*A.wav")
-    list(LENGTH trashed n)
-    check("... into the test's trash" n EQUAL 1)
-  else()
-    check("studio: Delete in the browser asks nothing (${asked})" NOT asked)
-    check("studio: the file stays" EXISTS "${L}/A.wav")
-  endif()
+  check("studio: Delete in the browser asks nothing (${asked})" NOT asked)
+  check("studio: the file stays" EXISTS "${L}/A.wav")
 
   # ---- Delete on a folder row
   run(folder_${layout} ${layout} "6 browser rows on\n${pick}\n12 move ${folder}\n14 down 0\n15 up 0\n20 key delete\n24 browser state\n")
   trash_at(asked 24)
-  if(layout STREQUAL "live")
-    check("live: Delete on a folder asks about it (${asked})" asked STREQUAL "${L}/sub")
-  else()
-    check("studio: Delete on a folder asks nothing (${asked})" NOT asked)
-  endif()
+  check("studio: Delete on a folder asks nothing (${asked})" NOT asked)
   check("the folder stays until the dialog's action" EXISTS "${L}/sub/D.wav")
 endforeach()

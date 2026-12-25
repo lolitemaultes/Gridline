@@ -9,6 +9,7 @@
 #include <vector>
 #include "Check.h"
 #include "Hermetic.h"
+#include "core/EffectSlots.h"
 #include "core/Document.h"
 #include "core/Mastering.h"
 #include "core/MenuOps.h"
@@ -523,11 +524,19 @@ void testMasterChain() {
   Song back;
   std::string err;
   expect(songFromJson(songToJson(s), back, &err) && ms::readMasterChain(back, r) && std::fabs(r.drive - 6) < 1e-5, "master chain: saved and loaded");
-  // A full master refuses; removal frees the slots.
+  // K-525 (user approval 2026-12-10): a master without five free slots after its last effect grows its
+  // list for the chain (up to kMaxEffectSlots); only a master that would pass slot 50 refuses.
   Song full = chainSong();
   for (int k = 0; k < 8; ++k) full.mixer[0].slots[static_cast<size_t>(k)].plugin = defaultPluginState("gl.delay");
   std::string why;
-  expect(!ms::installMasterChain(full, m, &why) && !why.empty(), "master chain: needs five free slots");
+  expect(ms::installMasterChain(full, m, &why) && ms::chainSlot(full) == 8 && full.mixer[0].slots.size() == 13,
+         "master chain: a full master grows, the chain in slots 9..13 after its last effect");
+  Song capped = chainSong();
+  fxslots::reach(capped.mixer[0], kMaxEffectSlots - 1);
+  for (int k = 0; k < kMaxEffectSlots - 4; ++k) capped.mixer[0].slots[static_cast<size_t>(k)].plugin = defaultPluginState("gl.delay");
+  why.clear();
+  expect(!ms::installMasterChain(capped, m, &why) && !why.empty() && capped.mixer[0].slots.size() == static_cast<size_t>(kMaxEffectSlots),
+         "master chain: refused when it would pass slot 50 (46 effects), nothing added");
   expect(ms::removeMasterChain(s) && ms::chainSlot(s) < 0, "master chain: removed");
   // Presets: original names, sane values.
   bool sane = ms::presets().size() >= 3;

@@ -10,6 +10,7 @@
 #include "KeyGlide.h"
 #include "PluginUI.h"
 #include "Theme.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::kerf {
 
@@ -90,8 +91,8 @@ void drawWave(ImDrawList* dl, const Sample* smp, ImVec2 p0, ImVec2 p1, double f0
   std::vector<ImVec2> top(static_cast<size_t>(w)), bot(static_cast<size_t>(w));
   const ImU32 core = ws.peak, rim = theme::withAlpha(ws.peak, 0.45f);
   for (int x = 0; x < w; ++x) {
-    const int64_t a0 = std::clamp<int64_t>(static_cast<int64_t>(f0 + perPx * x), 0, n - 1);
-    const int64_t a1 = std::clamp<int64_t>(static_cast<int64_t>(f0 + perPx * (x + 1)), a0 + 1, n);
+    const int64_t a0 = gl::clampSafe<int64_t>(static_cast<int64_t>(f0 + perPx * x), 0, n - 1);
+    const int64_t a1 = gl::clampSafe<int64_t>(static_cast<int64_t>(f0 + perPx * (x + 1)), a0 + 1, n);
     float lo = 0, hi = 0, sq = 0;
     int64_t cnt = 0;
     if (a1 - a0 >= 2 * Peaks::kBlock) {
@@ -453,25 +454,6 @@ bool ledToggle(App& a, const iskin::Skin& k, const char* id, float x, float y, f
   return hit;
 }
 
-bool iconSwitch(App& a, const iskin::Skin& k, const char* id, float x, float y, float w, float h, ui::Icon icon, const char* hint, bool on) {
-  ImDrawList* dl = k.dl();
-  const ImVec2 p = k.at(x, y), q = k.at(x + w, y + h);
-  ImGui::SetCursorScreenPos(p);
-  const bool hit = ImGui::InvisibleButton(id, ImVec2(q.x - p.x, q.y - p.y));
-  const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-  const bool dis = ImGui::GetStyle().Alpha < 0.99f;
-  if (hov && hint) a.setHint(i18n::tr(hint));
-  const ImU32 accent = rgb(0xFFA830);
-  dl->AddRectFilled(p, q, on ? lerp(rgb(0x262D33), accent, 0.20f) : hov ? rgb(0x2E363D) : rgb(0x232A30), k.px(3));
-  dl->AddRect(p, q, on ? lerp(accent, IM_COL32_BLACK, 0.3f) : rgb(0x12171B), k.px(3));
-  const float s = std::min(q.x - p.x, q.y - p.y) * 0.66f;
-  const ImVec2 c((p.x + q.x) * 0.5f, (p.y + q.y) * 0.5f);
-  ui::drawIconFit(dl, icon, ImVec2(c.x - s * 0.5f, c.y - s * 0.5f), ImVec2(c.x + s * 0.5f, c.y + s * 0.5f),
-                  dis ? rgb(0x5C666E) : on ? accent : hov ? rgb(0xF2F5F8) : rgb(0x98A3AC));
-  auditBox(id, k, x, y, w, h, 9000 + static_cast<int>(y));
-  return hit;
-}
-
 int segmented(App& a, const iskin::Skin& k, const char* id, float x, float y, float w, float h, const char* const* labels, const ui::Icon* icons, int n,
               int cur, const char* const* hints, bool dark) {
   ImDrawList* dl = k.dl();
@@ -540,7 +522,7 @@ int padKeyboard(App& a, const PluginTarget& t, const iskin::Skin& k, float x, fl
       blackRect(i, a0, a1);
       if (m.x >= a0.x && m.x < a1.x && m.y < a1.y + gapY * 0.5f) hv = whiteNote(i) + 1;
     }
-    if (hv < 0 && m.y >= p.y + rowB) hv = whiteNote(std::clamp(static_cast<int>((m.x - p.x) / pitch), 0, whites - 1));
+    if (hv < 0 && m.y >= p.y + rowB) hv = whiteNote(gl::clampSafe(static_cast<int>((m.x - p.x) / pitch), 0, whites - 1));
   }
   int clicked = -1;
   if (ImGui::IsItemActivated() && hv >= 0) clicked = hv;
@@ -600,7 +582,7 @@ int padKeyboard(App& a, const PluginTarget& t, const iskin::Skin& k, float x, fl
   }
   if (hov && hv >= 0) {
     static const char* nn[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    a.setHint(std::string(nn[hv % 12]) + std::to_string(hv / 12 - 1) + "   " + i18n::tr("click: play, right-click: assign"));
+    a.setHint(std::string(nn[hv % 12]) + std::to_string(hv / 12 - 1) + "   " + i18n::tr("click: play, right-click: assign"));  // count-ok: an octave number (a note name)
   }
   ImGui::PopID();
   auditBox("##pads", k, x, y, w, h);

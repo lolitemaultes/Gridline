@@ -8,6 +8,7 @@
 #include "../../engine/pitch/Kernel.h"
 #include "../Packs.h"
 #include "edison.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -55,8 +56,8 @@ void Recorder::arm(const Config& c) {
   if (histL_.size() != std::max<size_t>(1, pre)) {
     histL_.assign(std::max<size_t>(1, pre), 0.f);
     histR_.assign(histL_.size(), 0.f);
-    histPos_ = histFill_ = 0;
   }
+  histPos_ = histFill_ = 0;  // K-535: a new arming's pre-roll starts empty (it kept the earlier arming's audio)
   if (c.mode == RecNow) start(pre);
 }
 
@@ -251,14 +252,14 @@ void EdisonFx::run(const PluginState& state, const Sample* src, const ProcessCon
   }
   const double step = src->sampleRate / std::max(1.0, ctx.sampleRate);
   int64_t to = to_.load();
-  const int64_t from = std::clamp<int64_t>(from_.load(), 0, frames - 1);
+  const int64_t from = gl::clampSafe<int64_t>(from_.load(), 0, frames - 1);
   if (to <= from || to > frames) to = frames;
   const bool loop = loop_.load() || P(EdLoop, 0) >= 0.5f;
   double vTarget = 0;
   if (scrub) {
     // Scrubbing: move towards the mouse position within ~40 ms, at most 4x speed.
     const double target = scrubTarget_.load();
-    if (scrubJump_.exchange(false)) rpos_ = std::clamp(target, 0.0, static_cast<double>(frames - 1)), scrubVel_ = 0;
+    if (scrubJump_.exchange(false)) rpos_ = gl::clampSafe(target, 0.0, static_cast<double>(frames - 1)), scrubVel_ = 0;
     vTarget = std::clamp((target - rpos_) / (0.04 * src->sampleRate), -4.0, 4.0) * step;
   }
   float op = 0;
@@ -284,7 +285,7 @@ void EdisonFx::run(const PluginState& state, const Sample* src, const ProcessCon
       }
       if (scrub) {
         scrubVel_ += (vTarget - scrubVel_) * 0.002;
-        rpos_ = std::clamp(rpos_ + scrubVel_, 0.0, static_cast<double>(frames - 1));
+        rpos_ = gl::clampSafe(rpos_ + scrubVel_, 0.0, static_cast<double>(frames - 1));
       } else {
         rpos_ += step;
         if (rpos_ >= static_cast<double>(to)) {

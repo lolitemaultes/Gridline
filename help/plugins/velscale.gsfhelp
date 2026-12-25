@@ -1,0 +1,574 @@
+--- topic
+id: plugin[gl.velscale]
+kind: window
+title: Velocity Scale
+summary: Reshapes each note's velocity or other values along a curve, with humanize.
+keywords: [velocity, notes, curve, humanize]
+tags: [plugins, effects]
+status: draft
+---
+A note effect. The Legacy engine reshapes velocity or fine pitch. The Reference engine reshapes velocity, release, pitch, pan and mod X and Y. Each value has a centre, multiply, offset, tension and a random amount.
+
+--- topic
+id: plugin[gl.velscale]/params/engine
+kind: pluginParam
+param: 9
+title: Engine
+summary: Legacy reshapes one value; Reference reshapes velocity, release, pitch, pan and mod X/Y.
+keywords: [engine, legacy, reference]
+tags: [plugins, instruments]
+status: draft
+---
+Imported projects use Reference. It is a note effect: it changes each note before the instrument plays it.
+
+--- topic
+id: plugin[gl.velscale]/params/target
+kind: pluginParam
+param: 0
+title: Target
+summary: Whether the curve reshapes each note's velocity or its pitch.
+keywords: [target, velocity, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only. Fine pitch scales the whole note number from 0 to 127, and resets each note's fine tuning.
+
+--- topic
+id: plugin[gl.velscale]/params/centre
+kind: pluginParam
+param: 1
+title: Centre
+summary: The point the curve is scaled around.
+keywords: [centre, pivot]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/multiply
+kind: pluginParam
+param: 2
+title: Multiply
+summary: Stretches or squeezes values around the centre; negative turns them around.
+keywords: [multiply, scale]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/offset
+kind: pluginParam
+param: 3
+title: Offset
+summary: Raises or lowers every value.
+keywords: [offset]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/tension
+kind: pluginParam
+param: 4
+title: Tension
+summary: Bends the curve: positive starts slowly, negative starts quickly.
+keywords: [tension, curve]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/humanize
+kind: pluginParam
+param: 5
+title: Humanize
+summary: Moves each note's value by a random amount.
+keywords: [humanize, random]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/humanizeMode
+kind: pluginParam
+param: 6
+title: Humanize mode
+summary: Whether the random amount only lowers, only raises, or moves values both ways.
+keywords: [humanize, mode]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/minimum
+kind: pluginParam
+param: 7
+title: Minimum
+summary: The lowest value a note can come out with.
+keywords: [minimum, clamp]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/maximum
+kind: pluginParam
+param: 8
+title: Maximum
+summary: The highest value a note can come out with.
+keywords: [maximum, clamp]
+tags: [plugins, instruments]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/shownTarget
+kind: pluginParam
+param: 10
+title: Shown target
+summary: Which of the six targets the editor shows.
+keywords: [editor, target]
+tags: [plugins, instruments]
+status: draft
+---
+It does not change the sound.
+
+--- topic
+id: plugin[gl.velscale]/params/velocityCentre
+kind: pluginParam
+param: 11
+title: Velocity centre
+summary: The point each note's velocity is scaled around.
+keywords: [velocity, centre]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/velocityMultiply
+kind: pluginParam
+param: 12
+title: Velocity multiply
+summary: Stretches or squeezes each note's velocity around its centre.
+keywords: [velocity, multiply]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/velocityOffset
+kind: pluginParam
+param: 13
+title: Velocity offset
+summary: Raises or lowers each note's velocity.
+keywords: [velocity, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/velocityTension
+kind: pluginParam
+param: 14
+title: Velocity tension
+summary: Bends the velocity curve: positive starts quickly, negative slowly.
+keywords: [velocity, tension]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/velocityHumanize
+kind: pluginParam
+param: 15
+title: Velocity humanize
+summary: Moves each note's velocity by a random amount.
+keywords: [velocity, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/velocityHumanizeMode
+kind: pluginParam
+param: 16
+title: Velocity humanize mode
+summary: Whether velocity's random amount lowers, raises or moves both ways.
+keywords: [velocity, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/releaseCentre
+kind: pluginParam
+param: 17
+title: Release centre
+summary: The point each note's release velocity is scaled around.
+keywords: [release, centre]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/releaseMultiply
+kind: pluginParam
+param: 18
+title: Release multiply
+summary: Stretches or squeezes each note's release velocity around its centre.
+keywords: [release, multiply]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/releaseOffset
+kind: pluginParam
+param: 19
+title: Release offset
+summary: Raises or lowers each note's release velocity.
+keywords: [release, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/releaseTension
+kind: pluginParam
+param: 20
+title: Release tension
+summary: Bends the release velocity curve: positive starts quickly, negative slowly.
+keywords: [release, tension]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/releaseHumanize
+kind: pluginParam
+param: 21
+title: Release humanize
+summary: Moves each note's release velocity by a random amount.
+keywords: [release, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/releaseHumanizeMode
+kind: pluginParam
+param: 22
+title: Release humanize mode
+summary: Whether release velocity's random amount lowers, raises or moves both ways.
+keywords: [release, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/pitchCentre
+kind: pluginParam
+param: 23
+title: Pitch centre
+summary: The point each note's fine pitch, up to 12 semitones either way is scaled around.
+keywords: [pitch, centre]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/pitchMultiply
+kind: pluginParam
+param: 24
+title: Pitch multiply
+summary: Stretches or squeezes each note's fine pitch around its centre.
+keywords: [pitch, multiply]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/pitchOffset
+kind: pluginParam
+param: 25
+title: Pitch offset
+summary: Raises or lowers each note's fine pitch.
+keywords: [pitch, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/pitchTension
+kind: pluginParam
+param: 26
+title: Pitch tension
+summary: Bends the fine pitch curve: positive starts quickly, negative slowly.
+keywords: [pitch, tension]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/pitchHumanize
+kind: pluginParam
+param: 27
+title: Pitch humanize
+summary: Moves each note's fine pitch by a random amount.
+keywords: [pitch, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/pitchHumanizeMode
+kind: pluginParam
+param: 28
+title: Pitch humanize mode
+summary: Whether fine pitch's random amount lowers, raises or moves both ways.
+keywords: [pitch, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/panCentre
+kind: pluginParam
+param: 29
+title: Pan centre
+summary: The point each note's pan is scaled around.
+keywords: [pan, centre]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/panMultiply
+kind: pluginParam
+param: 30
+title: Pan multiply
+summary: Stretches or squeezes each note's pan around its centre.
+keywords: [pan, multiply]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/panOffset
+kind: pluginParam
+param: 31
+title: Pan offset
+summary: Raises or lowers each note's pan.
+keywords: [pan, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/panTension
+kind: pluginParam
+param: 32
+title: Pan tension
+summary: Bends the pan curve: positive starts quickly, negative slowly.
+keywords: [pan, tension]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/panHumanize
+kind: pluginParam
+param: 33
+title: Pan humanize
+summary: Moves each note's pan by a random amount.
+keywords: [pan, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/panHumanizeMode
+kind: pluginParam
+param: 34
+title: Pan humanize mode
+summary: Whether pan's random amount lowers, raises or moves both ways.
+keywords: [pan, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modXCentre
+kind: pluginParam
+param: 35
+title: Mod X centre
+summary: The point each note's mod X is scaled around.
+keywords: [modx, centre]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modXMultiply
+kind: pluginParam
+param: 36
+title: Mod X multiply
+summary: Stretches or squeezes each note's mod X around its centre.
+keywords: [modx, multiply]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modXOffset
+kind: pluginParam
+param: 37
+title: Mod X offset
+summary: Raises or lowers each note's mod X.
+keywords: [modx, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modXTension
+kind: pluginParam
+param: 38
+title: Mod X tension
+summary: Bends the mod X curve: positive starts quickly, negative slowly.
+keywords: [modx, tension]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modXHumanize
+kind: pluginParam
+param: 39
+title: Mod X humanize
+summary: Moves each note's mod X by a random amount.
+keywords: [modx, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modXHumanizeMode
+kind: pluginParam
+param: 40
+title: Mod X humanize mode
+summary: Whether mod X's random amount lowers, raises or moves both ways.
+keywords: [modx, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modYCentre
+kind: pluginParam
+param: 41
+title: Mod Y centre
+summary: The point each note's mod Y is scaled around.
+keywords: [mody, centre]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modYMultiply
+kind: pluginParam
+param: 42
+title: Mod Y multiply
+summary: Stretches or squeezes each note's mod Y around its centre.
+keywords: [mody, multiply]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modYOffset
+kind: pluginParam
+param: 43
+title: Mod Y offset
+summary: Raises or lowers each note's mod Y.
+keywords: [mody, offset]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modYTension
+kind: pluginParam
+param: 44
+title: Mod Y tension
+summary: Bends the mod Y curve: positive starts quickly, negative slowly.
+keywords: [mody, tension]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modYHumanize
+kind: pluginParam
+param: 45
+title: Mod Y humanize
+summary: Moves each note's mod Y by a random amount.
+keywords: [mody, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.velscale]/params/modYHumanizeMode
+kind: pluginParam
+param: 46
+title: Mod Y humanize mode
+summary: Whether mod Y's random amount lowers, raises or moves both ways.
+keywords: [mody, humanize]
+tags: [plugins, instruments]
+status: draft
+---
+Reference engine only.

@@ -57,6 +57,7 @@
 #include "TrackerLook.h"
 #include "TrackerView.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::trackereditors {
 
@@ -218,7 +219,7 @@ std::string fmtInt(long long v) { return std::to_string(v); }
 void stopPreview(App& a) {
   St& s = st();
   if (s.pvSample) {  // K-391: a Sampler's
-    if (a.engine.previewingSample(s.pvSample.get())) a.engine.preview(nullptr);
+    a.engine.stopPreviewOf(s.pvSample.get());
     s.pvSample.reset();
   }
   if (s.serial == 0) return;
@@ -236,9 +237,9 @@ void samplerPreview(App& a, const tp::InstrumentAux& inst, const tp::Edit& e, in
   const SamplePtr src = inst.files[static_cast<size_t>(k)];
   if (!src || src->frames() == 0) return;
   const auto frames = static_cast<int32_t>(std::min<size_t>(src->frames(), 0x3FFFFFFF));
-  const int32_t c0 = std::clamp(e.cuts.start[static_cast<size_t>(k)], 0, frames - 1);
-  const int32_t c1 = e.cuts.end[static_cast<size_t>(k)] > 0 ? std::clamp(e.cuts.end[static_cast<size_t>(k)], c0 + 1, frames) : frames;
-  const int32_t f0 = std::clamp(std::max(from, c0), 0, frames), f1 = std::clamp(to > 0 ? to : c1, f0, frames);
+  const int32_t c0 = gl::clampSafe(e.cuts.start[static_cast<size_t>(k)], 0, frames - 1);
+  const int32_t c1 = e.cuts.end[static_cast<size_t>(k)] > 0 ? gl::clampSafe(e.cuts.end[static_cast<size_t>(k)], c0 + 1, frames) : frames;
+  const int32_t f0 = gl::clampSafe(std::max(from, c0), 0, frames), f1 = gl::clampSafe(to > 0 ? to : c1, f0, frames);
   if (f1 <= f0) return;
   auto pv = std::make_shared<Sample>();
   const trk::SampleDef& sd = e.text.def.samples[static_cast<size_t>(k)];
@@ -267,8 +268,8 @@ void startPreview(App& a, ObjectId ch, const tp::InstrumentAux& inst, const tp::
   // The played part starts at the sample's start: the request counts from there.
   const int32_t c0 = std::max(0, e.cuts.start[static_cast<size_t>(k)]);
   const int32_t len = inst.text.def.samples[static_cast<size_t>(k)].length;
-  const int32_t f = std::clamp(from - c0, 0, std::max(0, len - 1));
-  const int32_t t = to > 0 ? std::clamp(to - c0, 0, len) : 0;
+  const int32_t f = gl::clampSafe(from - c0, 0, std::max(0, len - 1));
+  const int32_t t = to > 0 ? gl::clampSafe(to - c0, 0, len) : 0;
   if (to > 0 && t <= f) return;
   const int pitch = std::clamp(note + trk::kPitchOffset, 0, 127);
   St& s = st();
@@ -341,8 +342,8 @@ Ctx context(App& a, ObjectId ch) {
   if (!c.sp || c.sp->frames() == 0) return c;
   c.frames = static_cast<int32_t>(std::min<size_t>(c.sp->frames(), 0x3FFFFFFF));
   c.rate = c.sp->sampleRate > 0 ? c.sp->sampleRate : 44100.0;
-  c.s0 = std::clamp(e.cuts.start[i], 0, c.frames - 1);
-  c.s1 = e.cuts.end[i] > 0 ? std::clamp(e.cuts.end[i], c.s0 + 1, c.frames) : c.frames;
+  c.s0 = gl::clampSafe(e.cuts.start[i], 0, c.frames - 1);
+  c.s1 = e.cuts.end[i] > 0 ? gl::clampSafe(e.cuts.end[i], c.s0 + 1, c.frames) : c.frames;
   const trk::SampleDef& sd = e.text.def.samples[i];
   c.looping = sd.loop != trk::kLoopOff && sd.loopLength > 0;
   c.ls = sd.loopStart, c.le = sd.loopStart + sd.loopLength;
@@ -353,7 +354,7 @@ Ctx context(App& a, ObjectId ch) {
     c.m->viewStart = 0;
     c.m->viewLen = c.frames;
   }
-  c.m->viewStart = std::clamp(c.m->viewStart, 0.0, std::max(0.0, c.frames - c.m->viewLen));
+  c.m->viewStart = gl::clampSafe(c.m->viewStart, 0.0, std::max(0.0, c.frames - c.m->viewLen));
   return c;
 }
 
@@ -362,8 +363,8 @@ tp::Span rangeOf(const Ctx& c) { return c.m ? tp::rangeOf(*c.m, c.k) : tp::Span{
 // The view, zoomed about `centre` (file frames) by `f` (< 1 in), at least 64 frames (or the file).
 void zoomAbout(Ctx& c, double f, double centre) {
   tp::Memory& m = *c.m;
-  const double len = std::clamp(m.viewLen * f, std::min<double>(c.frames, 64.0), static_cast<double>(c.frames));
-  m.viewStart = std::clamp(centre - (centre - m.viewStart) * len / m.viewLen, 0.0, c.frames - len);
+  const double len = gl::clampSafe(m.viewLen * f, std::min<double>(c.frames, 64.0), static_cast<double>(c.frames));
+  m.viewStart = gl::clampSafe(centre - (centre - m.viewStart) * len / m.viewLen, 0.0, c.frames - len);
   m.viewLen = len;
 }
 void zoomToRange(Ctx& c) {
@@ -371,13 +372,13 @@ void zoomToRange(Ctx& c) {
   if (r.empty()) return;
   tp::Memory& m = *c.m;
   m.viewLen = std::max<double>(std::min<double>(c.frames, 64.0), r.b - r.a);
-  m.viewStart = std::clamp(static_cast<double>(r.a), 0.0, c.frames - m.viewLen);
+  m.viewStart = gl::clampSafe(static_cast<double>(r.a), 0.0, c.frames - m.viewLen);
 }
 void wholeView(Ctx& c) {
   c.m->viewStart = 0;
   c.m->viewLen = c.frames;
 }
-void scrollBy(Ctx& c, double d) { c.m->viewStart = std::clamp(c.m->viewStart + d, 0.0, std::max(0.0, c.frames - c.m->viewLen)); }
+void scrollBy(Ctx& c, double d) { c.m->viewStart = gl::clampSafe(c.m->viewStart + d, 0.0, std::max(0.0, c.frames - c.m->viewLen)); }
 
 // Alt held while a pin is dragged: the nearest frame where the sound crosses zero (within 1024).
 int32_t zeroCrossing(const Ctx& c, int32_t f) {
@@ -418,8 +419,8 @@ bool pencilCommit(App& a, Ctx& c, const std::vector<std::pair<double, float>>& p
     lo = std::min(lo, p.first);
     hi = std::max(hi, p.first);
   }
-  const auto fa = static_cast<int32_t>(std::clamp(std::floor(lo), 0.0, static_cast<double>(c.frames - 1)));
-  const auto fb = static_cast<int32_t>(std::clamp(std::ceil(hi), 0.0, static_cast<double>(c.frames - 1)));
+  const auto fa = static_cast<int32_t>(gl::clampSafe(std::floor(lo), 0.0, static_cast<double>(c.frames - 1)));
+  const auto fb = static_cast<int32_t>(gl::clampSafe(std::ceil(hi), 0.0, static_cast<double>(c.frames - 1)));
   std::vector<float> vals(static_cast<size_t>(fb - fa + 1), std::numeric_limits<float>::quiet_NaN());
   for (size_t i = 1; i < pts.size(); ++i) {
     const auto& p = pts[i - 1];
@@ -565,7 +566,7 @@ void fxPicker(App& a) {
     if (p->category != cat) {
       if (open) ImGui::EndMenu();
       cat = p->category;
-      open = ImGui::BeginMenu(cat.c_str());
+      open = ImGui::BeginMenu(i18n::tr(cat.c_str()));
     }
     if (!open) continue;
     if (ImGui::MenuItem(p->name.c_str())) {
@@ -592,6 +593,7 @@ struct FxGrid {
   bool scroll = false;
   float labW = 0, valW = 0, colW = 0, sbW = 0;
   bool fits = true;  // every name and value has its room (false only past one per row)
+  std::vector<int> idx;  // K-535: the parameters it shows, in order (hidden slots left out)
 };
 FxGrid fxGrid(App& a, const PluginInfo& info, const PluginState& st, float width) {
   FxGrid g;
@@ -600,7 +602,9 @@ FxGrid fxGrid(App& a, const PluginInfo& info, const PluginState& st, float width
   float nameW = 0, valNeed = mono->CalcTextSizeA(fs, FLT_MAX, 0, "000.0").x, choiceNeed = 0;
   for (size_t k = 0; k < info.params.size(); ++k) {
     const ParamDesc& d = info.params[k];
-    nameW = std::max(nameW, a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr(d.name.c_str())).x);
+    if (!d.listed()) continue;  // K-535: no control (A10: nor the editor's own view)
+    g.idx.push_back(static_cast<int>(k));
+    nameW = std::max(nameW, a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::trParam(d.name)).x);
     const float cur = k < st.params.size() ? st.params[k] : static_cast<float>(d.def);
     if (d.kind == ParamKind::Continuous) {
       for (double x : {d.min, d.max, d.def, static_cast<double>(cur)}) valNeed = std::max(valNeed, mono->CalcTextSizeA(fs, FLT_MAX, 0, d.format(x).c_str()).x);
@@ -613,7 +617,7 @@ FxGrid fxGrid(App& a, const PluginInfo& info, const PluginState& st, float width
   g.valW = std::ceil(valNeed) + space::kPad;
   const float barMin = std::round(fs * 4), buttons = std::round(fs * 3.6f) + space::kPad;
   const float need = g.labW + std::max(barMin + space::kPad + g.valW, std::ceil(choiceNeed) + 12 + buttons);
-  const int n = static_cast<int>(info.params.size());
+  const int n = static_cast<int>(g.idx.size());
   for (int cols : {2, 1}) {
     g.cols = cols;
     g.rowsAll = (n + cols - 1) / cols;
@@ -684,7 +688,7 @@ void effectsModal(App& a, Ctx& c) {
   }
   if (remove >= 0) {
     s.fx.erase(s.fx.begin() + remove);
-    s.fxSel = std::clamp(s.fxSel - (s.fxSel >= remove ? 1 : 0), 0, std::max(0, static_cast<int>(s.fx.size()) - 1));
+    s.fxSel = gl::clampSafe(s.fxSel - (s.fxSel >= remove ? 1 : 0), 0, std::max(0, static_cast<int>(s.fx.size()) - 1));
     s.fxScroll = 0;
   }
   if (s.fx.empty()) {
@@ -721,22 +725,23 @@ void effectsModal(App& a, Ctx& c) {
   const float gridY = y;
   if (ci) {
     normalizePluginState(cur->st);
-    const int n = static_cast<int>(ci->params.size());
     const FxGrid g = fxGrid(a, *ci, cur->st, x1 - x0);
+    const int n = static_cast<int>(g.idx.size());
     const int rowsAll = g.rowsAll;
     const bool scroll = g.scroll;
     const float sbW = g.sbW, colW = g.colW, labW = g.labW, valW = g.valW;
-    const int first = std::clamp(static_cast<int>(s.fxScroll), 0, std::max(0, rowsAll - kFxParamRows));
+    const int first = gl::clampSafe(static_cast<int>(s.fxScroll), 0, std::max(0, rowsAll - kFxParamRows));
     for (int rr = 0; rr < kFxParamRows; ++rr)
       for (int col = 0; col < g.cols; ++col) {
-        const int k = (first + rr) * g.cols + col;
-        if (k >= n) continue;
+        const int slot = (first + rr) * g.cols + col;
+        if (slot >= n) continue;
+        const int k = g.idx[static_cast<size_t>(slot)];
         const ParamDesc& d = ci->params[static_cast<size_t>(k)];
         float& v = cur->st.params[static_cast<size_t>(k)];
         const float cx = x0 + col * (colW + space::kGroup * 2), cy = gridY + rr * (rh + gap);
         ImGui::PushID(1000 + k);
         if (d.kind == ParamKind::Continuous) {
-          dl->AddText(a.fontRegular, fs, ImVec2(cx, std::round(cy + (rh - fs) * 0.5f)), P.textDim, i18n::tr(d.name.c_str()));
+          dl->AddText(a.fontRegular, fs, ImVec2(cx, std::round(cy + (rh - fs) * 0.5f)), P.textDim, i18n::trParam(d.name));
           double out = 0;
           const ImVec2 b0(cx + labW, cy), b1(cx + colW - valW - space::kPad, cy + rh);
           if (valueBar("##fxv", b0, b1, d.toNormalized(v), 0.0, 1.0, false, &out, nullptr)) v = static_cast<float>(d.clamp(d.fromNormalized(out)));
@@ -762,7 +767,7 @@ void effectsModal(App& a, Ctx& c) {
         s.fxScroll = st0;
       if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0 && ImGui::GetIO().MousePos.y >= gridY &&
           ImGui::GetIO().MousePos.y < gridY + kFxParamRows * (rh + gap))
-        s.fxScroll = std::clamp(s.fxScroll - ImGui::GetIO().MouseWheel, 0.0, static_cast<double>(rowsAll - kFxParamRows));
+        s.fxScroll = gl::clampSafe(s.fxScroll - ImGui::GetIO().MouseWheel, 0.0, static_cast<double>(rowsAll - kFxParamRows));
     }
   } else {
     dl->AddText(a.fontRegular, fs, ImVec2(x0, std::round(gridY + (rh - fs) * 0.5f)), P.textFaint, i18n::tr("The settings of the effect picked in the chain show here"));
@@ -848,7 +853,7 @@ void modals(App& a, Ctx& c) {
     char b[48];
     std::snprintf(b, sizeof b, fmt, *v);
     const int d = stepper(a, id, label, b, ImVec2(x0, y), x1 - x0, rh, nullptr, std::round(fs * 9), true);
-    if (d) *v = std::clamp(*v + d * (ImGui::GetIO().KeyShift ? big : 1), lo, hi);
+    if (d) *v = gl::clampSafe(*v + d * (ImGui::GetIO().KeyShift ? big : 1), lo, hi);
     y += rh + 3;
   };
   bool apply = false;
@@ -856,7 +861,7 @@ void modals(App& a, Ctx& c) {
   switch (s.modal) {
     case Modal::Volume:
       caption(sel.empty() ? "Volume from the start to the end of the sample" : "Volume from the start to the end of the range");
-      row("##vs", "Start", &pv.rampStart, 0, 400, "%d %%", 10);
+      row("##vs", C_("start position", "Start"), &pv.rampStart, 0, 400, "%d %%", 10);
       row("##ve", "End", &pv.rampEnd, 0, 400, "%d %%", 10);
       if (bevelButton(a, "##vmax", "Loudest without clipping", ImVec2(x0, y), ImVec2(x1, y + rh), false, "Both ends to the gain that brings the loudest point to full scale")) {
         tp::Wave wv;
@@ -990,7 +995,7 @@ void editMenuItems(App& a, Ctx& c, bool all) {
   const bool part = canPart(c), hasClip = !tp::clipboard().L.empty();
   const tp::Span r = rangeOf(c);
   if (all) {
-    if (ImGui::MenuItem(i18n::tr("Cut"), keys::namedText("Alt+X"), false, part)) edit(a, c, tp::HeaderEdit::Cut);
+    if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), keys::namedText("Alt+X"), false, part)) edit(a, c, tp::HeaderEdit::Cut);
     if (ImGui::MenuItem(i18n::tr("Copy"), keys::namedText("Alt+C"), false, c.have())) edit(a, c, tp::HeaderEdit::Copy);
     if (ImGui::MenuItem(i18n::tr("Paste"), keys::namedText("Alt+V"), false, c.have() && hasClip)) edit(a, c, tp::HeaderEdit::Paste);
     if (ImGui::MenuItem(i18n::tr("Crop"), keys::namedText("Alt+R"), false, part)) edit(a, c, tp::HeaderEdit::Crop);
@@ -1226,7 +1231,7 @@ void sampleScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
       char rate[32];
       std::snprintf(rate, sizeof rate, "%.1f kHz", c.rate / 1000.0);
       info += std::string("   ") + i18n::tr("Sample") + " " + hex2(c.k + 1) + " " + tp::editName(c.snap->e, c.k) + "   " + rate + "   " +
-              (c.eight ? "8-bit" : "16-bit") + "   " + (c.sp->mono() ? i18n::tr("mono") : i18n::tr("stereo")) + "   " + std::to_string(c.frames) + " " +
+              (c.eight ? "8-bit" : "16-bit") + "   " + (c.sp->monoFile() ? i18n::tr("mono") : i18n::tr("stereo")) + "   " + std::to_string(c.frames) + " " +
               i18n::tr("frames");
     } else if (c.ok() && c.entry >= 0 && c.k < 0) {
       info += std::string("   ") + i18n::tr("Entry") + " " + hex2(c.entry + 1) + "   " + i18n::tr("empty");
@@ -1308,7 +1313,7 @@ void sampleScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
     tp::Memory& m = *c.m;
     auto xOf = [&](double f) { return x0 + static_cast<float>((f - m.viewStart) / m.viewLen * Wd); };
     auto fOf = [&](float x) { return m.viewStart + static_cast<double>(x - x0) / Wd * m.viewLen; };
-    auto frameAt = [&](float x) { return static_cast<int32_t>(std::lround(std::clamp(fOf(x), 0.0, static_cast<double>(c.frames)))); };
+    auto frameAt = [&](float x) { return static_cast<int32_t>(std::lround(gl::clampSafe(fOf(x), 0.0, static_cast<double>(c.frames)))); };
     dl->PushClipRect(ImVec2(x0, y0), ImVec2(x1, y1), true);
     // The loop's area, tinted; the range, inverted (a light band the wave shows dark on).
     if (c.looping) dl->AddRectFilled(ImVec2(std::max(x0, xOf(c.ls)), y0), ImVec2(std::min(x1, xOf(c.le)), y1), theme::withAlpha(P.hot, 0.13f));
@@ -1414,7 +1419,7 @@ void sampleScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
     // Readouts over the well: the range at the top right, the pointer's frame at the top left.
     char b[160];
     if (!r.empty()) {
-      std::snprintf(b, sizeof b, i18n::tr("Range %d to %d   %d frames   %.1f ms"), r.a, r.b, r.b - r.a, (r.b - r.a) * 1000.0 / c.rate);
+      std::snprintf(b, sizeof b, "%s", i18n::pluralf(r.b - r.a, "Range %d to %d   %d frame   %.1f ms", "Range %d to %d   %d frames   %.1f ms", r.a, r.b, r.b - r.a, (r.b - r.a) * 1000.0 / c.rate).c_str());
       const float tw = mono->CalcTextSizeA(fs, FLT_MAX, 0, b).x;
       dl->AddText(mono, fs, ImVec2(x1 - tw - 8, y0 + 4), P.text, b);
     }
@@ -1475,11 +1480,11 @@ void sampleScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
     if (s.drag == 3) {
       if (ImGui::IsItemActive() && io.MouseDown[ImGuiMouseButton_Right]) {
         if (io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] >= 16) {
-          const double f = std::clamp(fOf(std::clamp(mouse.x, x0, x1)), 0.0, static_cast<double>(c.frames - 1));
+          const double f = gl::clampSafe(fOf(gl::clampSafe(mouse.x, x0, x1)), 0.0, static_cast<double>(c.frames - 1));
           const float v = std::clamp((mid - mouse.y) / std::max(1.0f, amp), -1.0f, 1.0f);
           if (s.pencil.empty()) {
             const ImVec2 cp = io.MouseClickedPos[ImGuiMouseButton_Right];
-            s.pencil.emplace_back(std::clamp(fOf(std::clamp(cp.x, x0, x1)), 0.0, static_cast<double>(c.frames - 1)),
+            s.pencil.emplace_back(gl::clampSafe(fOf(gl::clampSafe(cp.x, x0, x1)), 0.0, static_cast<double>(c.frames - 1)),
                                   std::clamp((mid - cp.y) / std::max(1.0f, amp), -1.0f, 1.0f));
           }
           if (s.pencil.back().first != f || s.pencil.back().second != v) {
@@ -1587,7 +1592,7 @@ void sampleScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
       case 10: return radiosW({"No loop", "Forward", "Ping-pong"});
       case 16: return std::ceil(textW("Backwards") + std::max(8.0f, std::round(fs * 0.8f)) + 11 + 2 * space::kPad);  // 0.7.8 (checkRow's box and gaps)
       case 11: return std::max(radiosW({"16-bit", "8-bit"}), buttonsW({"Load..."}));  // (URL... joins Load... when the column has room)
-      case 12: return labelColumn(a, {"Length", "Start", "End"}, space::kGroup) + monoW("00000000") + 6;
+      case 12: return labelColumn(a, {"Length", C_("start position", "Start"), "End"}, space::kGroup) + monoW("00000000") + 6;
       case 13:
         return std::max(labelColumn(a, {"Loop start", "Loop length"}, space::kPad) + monoW(digits.c_str()) + 8 + arrowsW,
                         labelColumn(a, {narrowCols ? "Length" : "View"}, space::kGroup) + monoW(narrowCols ? "00000000" : "0 - 00000000") + 6);
@@ -1730,7 +1735,7 @@ void sampleScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
     if (btn(23, 2, "##tedit", "Edit...", have, false, "Cut, copy, paste, crop, delete, silence, clear range")) ImGui::OpenPopup("##teditmenu");
     if (colOf(21) || colOf(23)) devMenuRow("Edit button", ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y);
     if (ImGui::BeginPopup("##teditmenu")) {
-      if (ImGui::MenuItem(i18n::tr("Cut"), keys::namedText("Alt+X"), false, part)) edit(a, c, tp::HeaderEdit::Cut);
+      if (ImGui::MenuItem(i18n::tr(C_("clipboard", "Cut")), keys::namedText("Alt+X"), false, part)) edit(a, c, tp::HeaderEdit::Cut);
       if (ImGui::MenuItem(i18n::tr("Copy"), keys::namedText("Alt+C"), false, have)) edit(a, c, tp::HeaderEdit::Copy);
       if (ImGui::MenuItem(i18n::tr("Paste"), keys::namedText("Alt+V"), false, have && hasClip)) edit(a, c, tp::HeaderEdit::Paste);
       if (ImGui::MenuItem(i18n::tr("Crop"), keys::namedText("Alt+R"), false, part)) edit(a, c, tp::HeaderEdit::Crop);
@@ -1881,7 +1886,7 @@ void sampleScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
   // Readouts and steppers.
   if (const Col* cl = colOf(12)) {
     readout(a, "Length", have ? fmtInt(c.s1 - c.s0) : "-", ImVec2(cl->x, rowY(0)), cl->w, rowH);
-    readout(a, "Start", have ? fmtInt(c.s0) : "-", ImVec2(cl->x, rowY(1)), cl->w, rowH);
+    readout(a, C_("start position", "Start"), have ? fmtInt(c.s0) : "-", ImVec2(cl->x, rowY(1)), cl->w, rowH);
     readout(a, "End", have ? fmtInt(c.s1) : "-", ImVec2(cl->x, rowY(2)), cl->w, rowH);
   }
   if (const Col* cl = colOf(13)) {
@@ -1979,8 +1984,8 @@ KeyBox keyBox(ImVec2 p0, ImVec2 p1, int n, KeyView kv = KeyView{}) {
 }
 // The key under `m` (clamped into the strip: a drag that leaves it keeps the nearest key).
 int keyUnder(ImVec2 p0, ImVec2 p1, ImVec2 m, KeyView kv = KeyView{}) {
-  m.x = std::clamp(m.x, p0.x, p1.x - 1);
-  m.y = std::clamp(m.y, p0.y, p1.y - 1);
+  m.x = gl::clampSafe(m.x, p0.x, p1.x - 1);
+  m.y = gl::clampSafe(m.y, p0.y, p1.y - 1);
   for (int pass = 0; pass < 2; ++pass) {  // the black keys lie over the white ones
     for (int n = kv.first * 12; n < (kv.first + kv.octs) * 12; ++n) {
       const KeyBox k = keyBox(p0, p1, n, kv);
@@ -2030,7 +2035,7 @@ bool sideArrow(App& a, const char* id, ImVec2 p0, ImVec2 p1, bool left, const ch
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float cx = std::round((p0.x + p1.x) * 0.5f) + (held ? 1 : 0), cy = std::round((p0.y + p1.y) * 0.5f) + (held ? 1 : 0);
   const float r = std::max(2.0f, std::floor(std::min(p1.x - p0.x, p1.y - p0.y) * 0.22f));
-  const ImU32 ink = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) ? pal().textFaint : pal().text;
+  const ImU32 ink = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) ? theme::disabledInk(pal(), pal().surface700) : pal().text;
   if (left) {
     dl->AddTriangleFilled(ImVec2(cx + r * 0.6f, cy - r - 1), ImVec2(cx + r * 0.6f, cy + r + 1), ImVec2(cx - r * 0.8f, cy), ink);
   } else {
@@ -2105,7 +2110,7 @@ void runInsKey(App& a, Ctx& c, const KeyEv& k) {
       if (shift) {
         envNudge(a, c, pan, d, 0);
       } else {
-        s.envSel[w] = std::clamp(s.envSel[w] + d, 0, std::max(0, count - 1));
+        s.envSel[w] = gl::clampSafe(s.envSel[w] + d, 0, std::max(0, count - 1));
       }
       break;
     }
@@ -2163,7 +2168,7 @@ void envBox(App& a, Ctx& c, bool pan, ImVec2 p0, ImVec2 p1, float sideW, bool ta
   }
   const float bx0 = p0.x + 5, gEdge = p1.x - sideW - 4;
   const float hy = p0.y + 3;
-  s.envSel[w] = std::clamp(s.envSel[w], 0, std::max(0, env.count - 1));
+  s.envSel[w] = gl::clampSafe(s.envSel[w], 0, std::max(0, env.count - 1));
   const int sel = s.envSel[w];
   ImGui::PushID(w);
   if (checkRow(a, "##ion", pan ? "Panning envelope" : "Volume envelope", ImVec2(bx0, hy), ImVec2(bx0 + std::round(fs * 9.5f), hy + rh), on,
@@ -2197,7 +2202,7 @@ void envBox(App& a, Ctx& c, bool pan, ImVec2 p0, ImVec2 p1, float sideW, bool ta
       }
       x += bw + 2;
     }
-    const std::string cnt = std::to_string(env.count) + " " + i18n::tr("of") + " " + std::to_string(trk::kEnvPoints) + " " + i18n::tr("points");
+    const std::string cnt = i18n::pluralf(trk::kEnvPoints, "%d of %d point", "%d of %d points", static_cast<int>(env.count), trk::kEnvPoints);
     const float cfs = std::round(fs * 0.9f);
     const float tw = a.fontRegular->CalcTextSizeA(cfs, FLT_MAX, 0, cnt.c_str()).x;
     if (gEdge - tw - 4 > x) {
@@ -2216,7 +2221,7 @@ void envBox(App& a, Ctx& c, bool pan, ImVec2 p0, ImVec2 p1, float sideW, bool ta
         a.notify(i18n::tr("The envelope slots could not be saved"), true);
       }
     }
-    std::snprintf(it, sizeof it, i18n::tr("Give preset %d its starting shape again"), k + 1);
+    std::snprintf(it, sizeof it, i18n::tr("Give preset %d its starting shape again"), k + 1);  // count-ok: a preset's number
     if (ImGui::MenuItem(it)) {
       const tp::EnvSlots f = tp::factoryEnvSlots();
       row[static_cast<size_t>(k)] = (s.slotMenuPan ? f.pan : f.vol)[static_cast<size_t>(k)];
@@ -2385,7 +2390,7 @@ void envBox(App& a, Ctx& c, bool pan, ImVec2 p0, ImVec2 p1, float sideW, bool ta
       s.hover = std::string(i18n::tr("Point")) + " " + twoDigits(i + 1) + ": " + i18n::tr("tick") + " " + std::to_string(env.x[static_cast<size_t>(i)]) + ", " +
                 i18n::tr("level") + " " + std::to_string(env.y[static_cast<size_t>(i)]) + "  ·  " + i18n::tr("drag: move · double-click: delete · right-click: sustain, loop");
     } else {
-      s.hover = std::string(i18n::tr("Tick")) + " " + std::to_string(std::max(0, toTicks(m.x))) + ", " + i18n::tr("level") + " " + std::to_string(toLevel(m.y)) + "  ·  " +
+      s.hover = std::string(i18n::tr(C_("tracker time", "Tick"))) + " " + std::to_string(std::max(0, toTicks(m.x))) + ", " + i18n::tr("level") + " " + std::to_string(toLevel(m.y)) + "  ·  " +
                 i18n::tr("click: add a point here (12 at most)");
     }
   }
@@ -2398,7 +2403,7 @@ void envBox(App& a, Ctx& c, bool pan, ImVec2 p0, ImVec2 p1, float sideW, bool ta
     const float bw = std::floor((half - space::kGap) * 0.5f);  // cp23: Add and Delete 2 px apart, as the preset buttons (were 3)
     // cp23: Point, Start and End share one label column: their fields and arrows line up (Start's and
     // End's arrows were 4 px apart at 1024x640, their fields 5 px).
-    const float slw = labelColumn(a, {"Point", "Start", "End"}, space::kPad);
+    const float slw = labelColumn(a, {"Point", C_("start position", "Start"), "End"}, space::kPad);
     const bool full = env.count >= trk::kEnvPoints;
     if (full) {
       ImGui::BeginDisabled();
@@ -2433,7 +2438,7 @@ void envBox(App& a, Ctx& c, bool pan, ImVec2 p0, ImVec2 p1, float sideW, bool ta
     }
     if (const int dd = stepper(a, "##isusp", "Point", susOn ? twoDigits(env.sustain + 1) : std::string("--"), ImVec2(A, rowY(2)), half, rh, "The sustain point", slw, true);
         dd && susOn) {
-      tp::opEnvSustain(a, c.t, pan, std::clamp(env.sustain + dd, 0, env.count - 1));
+      tp::opEnvSustain(a, c.t, pan, gl::clampSafe(env.sustain + dd, 0, env.count - 1));
     }
     if (!susOn) {
       ImGui::EndDisabled();
@@ -2444,15 +2449,15 @@ void envBox(App& a, Ctx& c, bool pan, ImVec2 p0, ImVec2 p1, float sideW, bool ta
     if (!loopOn) {
       ImGui::BeginDisabled();
     }
-    if (const int dd = stepper(a, "##ils", "Start", loopOn ? twoDigits(env.loopStart + 1) : std::string("--"), ImVec2(B, rowY(1)), half, rh,
+    if (const int dd = stepper(a, "##ils", C_("start position", "Start"), loopOn ? twoDigits(env.loopStart + 1) : std::string("--"), ImVec2(B, rowY(1)), half, rh,
                                "The loop's first point (up to its end)", slw, true);
         dd && loopOn) {
-      tp::opEnvLoopStart(a, c.t, pan, std::clamp(env.loopStart + dd, 0, static_cast<int>(env.loopEnd)));
+      tp::opEnvLoopStart(a, c.t, pan, gl::clampSafe(env.loopStart + dd, 0, static_cast<int>(env.loopEnd)));
     }
     if (const int dd = stepper(a, "##ile", "End", loopOn ? twoDigits(env.loopEnd + 1) : std::string("--"), ImVec2(B, rowY(2)), half, rh,
                                "The loop's last point (from its start)", slw, true);
         dd && loopOn) {
-      tp::opEnvLoopEnd(a, c.t, pan, std::clamp(env.loopEnd + dd, static_cast<int>(env.loopStart), env.count - 1));
+      tp::opEnvLoopEnd(a, c.t, pan, gl::clampSafe(env.loopEnd + dd, static_cast<int>(env.loopStart), env.count - 1));
     }
     if (!loopOn) {
       ImGui::EndDisabled();
@@ -2567,7 +2572,7 @@ void insExtraColumn(App& a, Ctx& c, ImVec2 r0, ImVec2 r1, int rows, float rrh, b
   auto choiceRow = [&](int row, float x, float w, const char* id, const char* label, int k, int n, const char* hint2, float labelW) {
     const int v = static_cast<int>(std::lround(par(k)));
     if (const int d = stepper(a, id, label, choiceOf(k, v), ImVec2(x, rowY(row)), w, rrh, hint2, labelW, true)) {
-      setPar(k, std::clamp(v + d, 0, n - 1));
+      setPar(k, gl::clampSafe(v + d, 0, n - 1));
     }
   };
   choiceRow(r++, rx0, rx1 - rx0, "##xint", "Interpolation", trk::PInterp, 4,
@@ -2632,7 +2637,7 @@ void insColumn(App& a, Ctx& c, ImVec2 r0, ImVec2 r1) {
   // Short bands (1024x640): the octave and semitone buttons share one row.
   const bool compact = r1.y - r0.y - 6 < 13.0f * std::round(fs + 3);
   const int rows = compact ? 12 : 13;
-  const float rrh = std::clamp(std::floor((r1.y - r0.y - 6) / static_cast<float>(rows)) - 2, std::round(fs + 1), std::round(fs + 7));
+  const float rrh = gl::clampSafe(std::floor((r1.y - r0.y - 6) / static_cast<float>(rows)) - 2, std::round(fs + 1), std::round(fs + 7));
   const float rp = rrh + 2;
   auto rowY = [&](int r) { return std::round(r0.y + 3 + static_cast<float>(r) * rp); };
   auto mid = [&](float y) { return std::round(y + (rrh - fs) * 0.5f); };
@@ -2666,7 +2671,7 @@ void insColumn(App& a, Ctx& c, ImVec2 r0, ImVec2 r1) {
     const long step = io.KeyShift ? 8 : 1;
     const float bx0 = rx0 + lw, bx1 = rx1 - vw;
     auto put = [&](long nv) {
-      nv = std::clamp(nv, lo, hi);
+      nv = gl::clampSafe(nv, lo, hi);
       if (enabled && nv != v) {
         set(nv);
       }
@@ -2846,7 +2851,7 @@ void insPiano(App& a, Ctx& c, ImVec2 k0, ImVec2 k1) {
       if (ImGui::IsMouseHoveringRect(k0, k1) && io.MouseWheel != 0 && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
         s.pianoFirst += io.MouseWheel > 0 ? -1 : 1;
       }
-      s.pianoFirst = std::clamp(s.pianoFirst, 0, maxFirst);
+      s.pianoFirst = gl::clampSafe(s.pianoFirst, 0, maxFirst);
       if (s.pianoFirst <= 0) {
         ImGui::BeginDisabled();
       }
@@ -2918,7 +2923,7 @@ void insPiano(App& a, Ctx& c, ImVec2 k0, ImVec2 k1) {
   }
   const int lo = std::min(s.keyFrom, s.keyTo), hi = std::max(s.keyFrom, s.keyTo);
   const bool builtin = c.snap->sound > 0 && tp::sampleCountOf(e) == 0;
-  const float dfs = std::round(std::clamp(fs * 0.78f, 8.0f, std::max(8.0f, (q1.x - q0.x) / static_cast<float>(kv.octs * 7) * 0.75f)));
+  const float dfs = std::round(gl::clampSafe(fs * 0.78f, 8.0f, std::max(8.0f, (q1.x - q0.x) / static_cast<float>(kv.octs * 7) * 0.75f)));
   const ImU32 whiteFace = theme::mix(P.text, P.surface600, 0.12f), blackFace = P.surface950;
   for (int pass = 0; pass < 2; ++pass) {
     for (int n = kv.first * 12; n < (kv.first + kv.octs) * 12; ++n) {
@@ -3023,11 +3028,11 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
   const bool have = c.k >= 0;
   const float W = p1.x - p0.x;
   const float titleH = std::round(fs + 8), statusH = std::round(fs + 6);
-  const float pianoH = std::round(std::clamp((p1.y - p0.y) * 0.15f, fs * 2.4f, fs * 3.6f));
+  const float pianoH = std::round(gl::clampSafe((p1.y - p0.y) * 0.15f, fs * 2.4f, fs * 3.6f));
   const float bodyY0 = p0.y + titleH + 2, bodyY1 = std::max(bodyY0 + 80, p1.y - statusH - pianoH - 4);
-  const float rightW = std::round(std::clamp(W * 0.32f, fs * 21.0f, fs * 36.0f));
+  const float rightW = std::round(gl::clampSafe(W * 0.32f, fs * 21.0f, fs * 36.0f));
   const float envX1 = p1.x - rightW - 2;
-  const float sideW = std::round(std::clamp((envX1 - p0.x) * 0.3f, fs * 15.0f, fs * 22.0f));
+  const float sideW = std::round(gl::clampSafe((envX1 - p0.x) * 0.3f, fs * 15.0f, fs * 22.0f));
   // ---- the title ----
   {
     bevelBox(dl, p0, ImVec2(p1.x, p0.y + titleH), false);
@@ -3036,7 +3041,7 @@ void instrumentScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
     const float x = p0.x + 16 + bold->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr("Instrument editor")).x;
     const int ci = chan ? a.doc.song().channelIndex(ch) : -1;
     std::string info = hex2(ci + trackBase(a)) + " " + (chan ? chan->name : std::string());
-    info += "   " + std::to_string(tp::sampleCountOf(e)) + " " + i18n::tr("samples");
+    info += "   " + i18n::plural(static_cast<long>(tp::sampleCountOf(e)), "%d sample", "%d samples");
     info += "   " + std::string(i18n::tr("fadeout")) + " " + std::to_string(d.fadeout);
     if (d.vibDepth > 0 && d.vibRate > 0) {
       static const char* shapes[] = {"sine", "square", "ramp up", "ramp down"};
@@ -3319,7 +3324,7 @@ void channelFrame(App& a, ObjectId id, ImVec2 p0, ImVec2 p1) {
     const std::string out = mi == 0 ? std::string(i18n::tr("Master")) : hex2(mi) + " " + song.mixer[static_cast<size_t>(mi)].name;
     if (const int d = stepper(a, "##cfout", "Output", out, ImVec2(cx1, rowY(2)), cw[1], rowH, "The mixer track the channel plays into", -1, true);
         d && !song.mixer.empty()) {
-      const int n = std::clamp(mi + d, 0, static_cast<int>(song.mixer.size()) - 1);
+      const int n = gl::clampSafe(mi + d, 0, static_cast<int>(song.mixer.size()) - 1);
       if (n != mi) a.doc.routeChannel(id, song.mixer[static_cast<size_t>(n)].id);
     }
   }
@@ -3447,15 +3452,15 @@ void clipScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
     if (in.clip != kNoId) info += std::string("   ") + i18n::tr("Clip") + " " + in.name;
     info += "   " + (in.file.empty() ? std::string(i18n::tr("No sample")) : in.file);
     if (!in.meta.empty()) info += "   " + in.meta;
-    if (in.warpMarkers > 0) info += std::string("   ") + std::to_string(in.warpMarkers) + " " + i18n::tr("warp markers");
+    if (in.warpMarkers > 0) info += std::string("   ") + i18n::plural(in.warpMarkers, "%d warp marker", "%d warp markers");
     if (in.shared > 1) {
       char b[64];
-      std::snprintf(b, sizeof b, i18n::tr("shared by %d clips"), in.shared);
+      std::snprintf(b, sizeof b, "%s", i18n::plural(in.shared, "shared by %d clip", "shared by %d clips").c_str());
       info += std::string("   ") + b;
     }
     if (in.moreSelected > 0) {
       char b[64];
-      std::snprintf(b, sizeof b, i18n::tr("and %d more selected"), in.moreSelected);
+      std::snprintf(b, sizeof b, "%s", i18n::plural(in.moreSelected, "and %d more selected", "and %d more selected").c_str());
       info += std::string("   ") + b;
     }
     theme::textEllipsis(dl, mono, fs, ImVec2(x, ty), std::max(0.0f, infoEnd - x), valueInk(), info.c_str());
@@ -3514,7 +3519,7 @@ void clipScreen(App& a, ObjectId ch, ImVec2 p0, ImVec2 p1) {
     y += grp;
     if (!s.clipWave) {
       if (in.clip != kNoId) {
-        if (bevelButton(a, "##cpplay", a.engine.previewing() ? "Stop" : "Play", ImVec2(rx0, y), ImVec2(rx1, y + rh), a.engine.previewing(),
+        if (bevelButton(a, "##cpplay", tpg::plays(a) ? "Stop" : "Play", ImVec2(rx0, y), ImVec2(rx1, y + rh), tpg::plays(a),
                         "Preview: the clip alone (its channel and effects), from its start (Alt+P)"))
           tpg::preview(a);
         clipPart("play", ImVec2(rx0, y), ImVec2(rx1, y + rh));
@@ -4154,9 +4159,9 @@ void insDev(App& a, Ctx& c, const std::vector<std::string>& args, int frame) {
       const int n = std::clamp(static_cast<int>(num(4, 48)), 0, 95);
       KeyView kv;
       kv.octs = s.pianoOcts;
-      kv.first = kv.octs < 8 ? std::clamp(s.pianoFirst, 0, 8 - kv.octs) : 0;
+      kv.first = kv.octs < 8 ? gl::clampSafe(s.pianoFirst, 0, 8 - kv.octs) : 0;
       if (!kv.has(n)) {  // (a short band: the octaves move to the key, as the arrows would)
-        kv.first = std::clamp(n / 12 - kv.octs / 2, 0, 8 - kv.octs);
+        kv.first = gl::clampSafe(n / 12 - kv.octs / 2, 0, 8 - kv.octs);
         s.pianoFirst = kv.first;
       }
       const KeyBox kb = keyBox(s.pk0, s.pk1, n, kv);
@@ -4491,8 +4496,8 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     tp::opSampleMarker(a, c.t, c.k, static_cast<int>(arg(2, 0)), static_cast<int32_t>(arg(3, 0)), c.frames);
     a.doc.endGesture();
   } else if (cmd == "view" && c.have()) {
-    c.m->viewLen = std::clamp(static_cast<double>(arg(3, c.frames)), std::min<double>(c.frames, 64.0), static_cast<double>(c.frames));
-    c.m->viewStart = std::clamp(static_cast<double>(arg(2, 0)), 0.0, c.frames - c.m->viewLen);
+    c.m->viewLen = gl::clampSafe(static_cast<double>(arg(3, c.frames)), std::min<double>(c.frames, 64.0), static_cast<double>(c.frames));
+    c.m->viewStart = gl::clampSafe(static_cast<double>(arg(2, 0)), 0.0, c.frames - c.m->viewLen);
   } else if (cmd == "zoom" && c.have()) {
     const std::string w = args.size() > 2 ? args[2] : "";
     if (w == "in") zoomAbout(c, 0.5, c.m->viewStart + c.m->viewLen * 0.5);
@@ -4581,7 +4586,7 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
       normalizePluginState(row.st);
       if (arg(4, -1) >= 0 && arg(4, -1) < static_cast<long long>(row.st.params.size())) row.st.params[static_cast<size_t>(arg(4, 0))] = static_cast<float>(std::atof(args[5].c_str()));
     } else if (w == "sel") {
-      s.fxSel = static_cast<int>(std::clamp<long long>(arg(3, 0), 0, std::max<long long>(0, static_cast<long long>(s.fx.size()) - 1)));
+      s.fxSel = static_cast<int>(gl::clampSafe<long long>(arg(3, 0), 0, std::max<long long>(0, static_cast<long long>(s.fx.size()) - 1)));
     } else if (w == "tail") {
       s.fxTail = static_cast<int>(std::clamp<long long>(arg(3, 0), 0, static_cast<long long>(tp::kMaxEffectTail * 10)));
     } else if (w == "clear") {

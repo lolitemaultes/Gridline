@@ -1,6 +1,5 @@
 // K-86 part 2 (0.7.9): Collaboration chat panel, "Send to chat" prompt, and "View" + element flash.
 #include "CollabChatUi.h"
-#include "LiveLook.h"
 
 #include "App.h"
 #include "CollabUi.h"
@@ -15,8 +14,10 @@
 #include "core/PluginInfo.h"
 #include "core/SemanticAnchor.h"
 #include "core/Song.h"
+#include "core/StepNotes.h"
 
 #include "imgui_internal.h"
+#include "../core/ClampSafe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -136,9 +137,9 @@ bool drawAttachmentCard(App& a, const ChatAttachment& att, float width, bool sho
   // Card background and subtle border strictly from Theme palette roles.
   const ImU32 bgCol = P.dark ? P.surface800 : P.paper;
   const ImU32 borderCol = res.exists ? (P.dark ? P.line : P.lineStrong) : theme::withAlpha(P.line, 0.55f);
-  dl->AddRectFilled(p0, p1, bgCol, theme::kRadius);
-  dl->AddRect(p0, p1, borderCol, theme::kRadius, 0, 1.0f);
-  dl->AddRectFilled(ImVec2(p0.x, p0.y), ImVec2(p0.x + accentBarW, p1.y), badgeCol, theme::kRadius, ImDrawFlags_RoundCornersLeft);
+  dl->AddRectFilled(p0, p1, bgCol, theme::radius());
+  dl->AddRect(p0, p1, borderCol, theme::radius(), 0, 1.0f);
+  dl->AddRectFilled(ImVec2(p0.x, p0.y), ImVec2(p0.x + accentBarW, p1.y), badgeCol, theme::radius(), ImDrawFlags_RoundCornersLeft);
 
   const float contentX = p0.x + accentBarW + padX;
   const float contentRight = p1.x - padX;
@@ -149,8 +150,8 @@ bool drawAttachmentCard(App& a, const ChatAttachment& att, float width, bool sho
   const float pillW = std::min(contentRight - contentX - (showViewButton ? 58.0f : 0.0f), badgeSz.x + 12.0f);
   const ImVec2 b0(contentX, topY + 1.0f);
   const ImVec2 b1(contentX + std::max(28.0f, pillW), topY + topRowH - 1.0f);
-  dl->AddRectFilled(b0, b1, theme::withAlpha(badgeCol, P.dark ? 0.22f : 0.16f), theme::kRadiusSm);
-  dl->AddRect(b0, b1, theme::withAlpha(badgeCol, P.dark ? 0.45f : 0.55f), theme::kRadiusSm, 0, 1.0f);
+  dl->AddRectFilled(b0, b1, theme::withAlpha(badgeCol, P.dark ? 0.22f : 0.16f), theme::radiusSm());
+  dl->AddRect(b0, b1, theme::withAlpha(badgeCol, P.dark ? 0.45f : 0.55f), theme::radiusSm(), 0, 1.0f);
   const ImU32 badgeInk = res.exists ? theme::mix(P.text, badgeCol, P.dark ? 0.35f : 0.25f) : P.textFaint;
   theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption,
                       ImVec2(b0.x + 6.0f, theme::textTop(a.fontRegular, theme::kFontCaption, b0.y, b1.y - b0.y)),
@@ -175,8 +176,8 @@ bool drawAttachmentCard(App& a, const ChatAttachment& att, float width, bool sho
                                     : theme::withAlpha(P.accent, P.dark ? 0.24f : 0.16f);
     const ImU32 btnBorder = res.exists ? theme::withAlpha(P.accent, hov ? 0.95f : 0.55f) : P.line;
     const ImU32 btnInk = !res.exists ? P.textFaint : (hov || act ? theme::contrastText(P.accent) : P.text);
-    dl->AddRectFilled(v0, v1, btnBg, theme::kRadiusSm);
-    dl->AddRect(v0, v1, btnBorder, theme::kRadiusSm, 0, 1.0f);
+    dl->AddRectFilled(v0, v1, btnBg, theme::radiusSm());
+    dl->AddRect(v0, v1, btnBorder, theme::radiusSm(), 0, 1.0f);
     dl->AddText(a.fontRegular, theme::kFontCaption,
                 ImVec2(std::round(v0.x + (btnW - vSz.x) * 0.5f), theme::textTop(a.fontRegular, theme::kFontCaption, v0.y, btnH)),
                 btnInk, viewLbl);
@@ -311,7 +312,7 @@ void drawChatWindow(App& a) {
   ImGui::SetNextWindowSize(ImVec2(280.0f, 520.0f), ImGuiCond_FirstUseEver);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS2, theme::kS2));
   const bool vis = ImGui::Begin(title.c_str(), &a.showChat,
-                                layoutui::dockFlags(title.c_str(), ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse));
+                                layoutui::dockFlags(title.c_str(), ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse));  // K-537
   ImGui::PopStyleVar();
 
   if (vis) {
@@ -339,7 +340,7 @@ void drawChatWindow(App& a) {
       dl->AddCircleFilled(ImVec2(hp0.x + 5.0f, hp0.y + headH * 0.5f), 3.5f, dotCol, 12);
 
       char onlineBuf[48];
-      std::snprintf(onlineBuf, sizeof onlineBuf, tr("%d online"), online);
+      std::snprintf(onlineBuf, sizeof onlineBuf, "%s", i18n::plural(online, "%d online", "%d online").c_str());
       const ImVec2 onSz = a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, onlineBuf);
       const float onX = hp0.x + availW - onSz.x;
       const std::string hdr = tr("Project chat");
@@ -621,9 +622,9 @@ bool viewAttachment(App& a, const ChatAttachment& att) {
         st.lastViewOk = true;
         return true;
       }
-      if (att.sub >= 0 && att.sub < kEffectSlots) {
+      if (att.sub >= 0 && att.sub < kMaxEffectSlots) {
         const MixerTrack* mt = s.mixerTrack(att.id);
-        if (!mt || mt->slots[static_cast<size_t>(att.sub)].plugin.type.empty()) {
+        if (!mt || static_cast<size_t>(att.sub) >= mt->slots.size() || mt->slots[static_cast<size_t>(att.sub)].plugin.type.empty()) {
           a.notify(tr("This item is no longer in the project."), false);
           return false;
         }
@@ -655,13 +656,11 @@ bool viewAttachment(App& a, const ChatAttachment& att) {
         // Song parameters live in the Top Bar (always visible).
       } else if (s.channel(pid.owner)) {
         a.selectChannel(pid.owner);
-        if (pid.index >= kChannelPluginBase) {
+        if (pid.index >= kChannelPluginBase && !isChannelCc(pid.index)) {
           a.settingsChannel = pid.owner;
           a.channelTab = 0;
           a.focusWindow = "###channelsettings";
           collabui::triggerFlash(a, pluginFlashKey(pid.owner, -1), kFlashRgb, kViewFlashSec);
-        } else if (livelook::active(a)) {  // clips-audit (F1): Clips has no rack: the track's device band
-          livelook::showDetailView(a, false, true);
         } else {
           a.showRack = true;
           a.focusWindow = "Channel rack";
@@ -673,7 +672,7 @@ bool viewAttachment(App& a, const ChatAttachment& att) {
         if (pid.index >= kSlotBase) {
           const int slot = static_cast<int>((pid.index - kSlotBase) / kSlotStride);
           const uint32_t subIdx = (pid.index - kSlotBase) % kSlotStride;
-          if (slot >= 0 && slot < kEffectSlots) {
+          if (slot >= 0 && slot < kMaxEffectSlots) {
             if (subIdx == kSlotMix || subIdx == kSlotEnable) {
               a.focusWindow = "Mixer";
               collabui::triggerFlash(a, slotFlashKey(pid.owner, slot), kFlashRgb, kViewFlashSec);
@@ -719,18 +718,9 @@ bool viewAttachment(App& a, const ChatAttachment& att) {
       a.selectChannel(ch->id);
       a.showPiano = true;
       a.focusWindow = "Piano roll";
-      a.piano.selected.clear();
       a.piano.selPattern = p->id;
       a.piano.selChannel = ch->id;
-      if (auto it = p->notes.find(ch->id); it != p->notes.end()) {
-        for (size_t i = 0; i < it->second.size(); ++i) {
-          const Note& n = it->second[i];
-          const Tick nEnd = n.start + std::max<Tick>(1, n.length);
-          const bool timeHit = att.tick1 > att.tick0 ? (n.start < att.tick1 && nEnd > att.tick0) : (n.start == att.tick0);
-          const bool pitchHit = att.pitchHi >= att.pitchLo ? (n.pitch >= att.pitchLo && n.pitch <= att.pitchHi) : true;
-          if (timeHit && pitchHit) a.piano.selected.insert(i);
-        }
-      }
+      a.piano.selected = stepnotes::placesWhere(stepnotes::view(s, *p, ch->id), [&](const Note& n) { return chatNoteHit(att, n); });
       a.piano.scrollX = std::max(0.0f, static_cast<float>(att.tick0) * a.piano.pxPerTick - 96.0f);
       const float midPitch = 0.5f * static_cast<float>(att.pitchLo + att.pitchHi);
       a.piano.scrollY = std::max(0.0f, (127.0f - midPitch) * a.piano.rowHeight - 160.0f);
@@ -824,8 +814,8 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame) {
         return makeParamAttachment(s, channelParam(s.channels[static_cast<size_t>(idx)].id, ChannelParam::Volume));
     }
     if (kindStr == "notes" && !s.patterns.empty() && !s.channels.empty()) {
-      const size_t pi = static_cast<size_t>(std::clamp(idx, 0, static_cast<int>(s.patterns.size()) - 1));
-      const size_t ci = static_cast<size_t>(std::clamp(sub, 0, static_cast<int>(s.channels.size()) - 1));
+      const size_t pi = static_cast<size_t>(gl::clampSafe(idx, 0, static_cast<int>(s.patterns.size()) - 1));
+      const size_t ci = static_cast<size_t>(gl::clampSafe(sub, 0, static_cast<int>(s.channels.size()) - 1));
       return makeNotesAttachment(s, s.patterns[pi].id, s.channels[ci].id, {});
     }
     if (kindStr == "marker" && idx >= 0 && static_cast<size_t>(idx) < s.markers.size())

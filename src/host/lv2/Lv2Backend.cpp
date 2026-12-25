@@ -59,6 +59,7 @@
 #include "lv2/worker/worker.h"
 #include "../../core/ThreadJoin.h"
 #include "../../engine/WorkerPool.h"  // gl::Semaphore
+#include "../../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -700,7 +701,7 @@ class Lv2Backend final : public Backend {
         const bool on = n.type == NoteEvent::NoteOn;
         e.data[0] = static_cast<uint8_t>((on ? 0x90 : 0x80) | (n.channel & 0x0F));
         e.data[1] = static_cast<uint8_t>(std::clamp<int>(n.key, 0, 127));
-        e.data[2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(n.velocity * 127)), on ? 1 : 0, 127));
+        e.data[2] = static_cast<uint8_t>(gl::clampSafe(static_cast<int>(std::lround(n.velocity * 127)), on ? 1 : 0, 127));
         e.size = 3;
         break;
       }
@@ -712,7 +713,8 @@ class Lv2Backend final : public Backend {
         break;
       }
       case NoteEvent::Tuning:
-      case NoteEvent::Expression: return;
+      case NoteEvent::Expression:
+      case NoteEvent::Choke: return;
     }
     int i = eventCount_++;
     while (i > 0 && events2_[i - 1].offset > e.offset) {
@@ -900,7 +902,7 @@ class Lv2Backend final : public Backend {
       if (toggle) return n >= 0.5 ? max : min;
       double v = log ? min * std::pow(static_cast<double>(max) / min, n) : min + n * (static_cast<double>(max) - min);
       if (integer) v = std::round(v);
-      return static_cast<float>(std::clamp(v, static_cast<double>(min), static_cast<double>(max)));
+      return static_cast<float>(gl::clampSafe(v, static_cast<double>(min), static_cast<double>(max)));
     }
   };
   struct MidiEv {
@@ -998,7 +1000,7 @@ class Lv2Backend final : public Backend {
       c->min = p.hasMin ? p.min * scale : 0.0f;
       c->max = p.hasMax ? p.max * scale : (p.toggled ? 1.0f : c->min + 1.0f);
       if (c->max <= c->min) c->max = c->min + 1.0f;
-      c->def = std::clamp(p.hasDef ? p.def * scale : c->min, c->min, c->max);
+      c->def = gl::clampSafe(p.hasDef ? p.def * scale : c->min, c->min, c->max);
       c->integer = p.integer || p.enumeration;
       c->log = p.logarithmic && c->min > 0 && c->max > c->min;
       if (p.enumeration && p.points.size() >= 2)

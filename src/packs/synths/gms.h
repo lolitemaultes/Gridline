@@ -61,8 +61,10 @@ inline constexpr int osc(int k, int f) { return GOsc1 + k * OsStride + f; }
 inline constexpr int fx(int k, int f) { return GFx1 + k * FfStride + f; }
 
 inline const char* const kFxNames[kFxSlots] = {"DIST", "CRUSH", "FLANGE", "PHASE", "LOW PASS", "HIGH PASS", "DELAY", "REVERB", "PAN", "GATE"};
-inline const char* const kFxX[kFxSlots] = {"Drive", "Crush", "Time", "Depth", "Freq", "Freq", "Feedback", "Decay", "Width", "Release"};
-inline const char* const kFxY[kFxSlots] = {"Tone", "Tone", "Fdbk", "Fdbk", "Q", "Q", "Tone", "Damp", "Spread", "Depth"};
+// (K-535, user decision 2026-12-15: names that say which way the controls go, laws unchanged: Bit crush "Resolution"
+// (higher is finer), Flanger "Pitch" (higher is a shorter delay), Gate "Floor" (the top lets everything through))
+inline const char* const kFxX[kFxSlots] = {"Drive", "Resolution", "Pitch", "Depth", "Freq", "Freq", "Feedback", "Decay", "Width", "Release"};
+inline const char* const kFxY[kFxSlots] = {"Tone", "Tone", "Fdbk", "Fdbk", "Q", "Q", "Tone", "Damp", "Spread", "Floor"};
 inline constexpr double kEqHz[kEqBands] = {80, 220, 1200, 6000, 12000};
 
 // Wave-file data.

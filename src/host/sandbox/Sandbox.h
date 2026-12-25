@@ -23,7 +23,8 @@ namespace gl::host {
 namespace shm {
 
 inline constexpr uint32_t kShmMagic = 0x474C5342u;  // "GLSB"
-inline constexpr uint32_t kShmVersion = 4u;         // 3: K-323 bitness-independent fixed-width ABI; 4: editorInUse
+inline constexpr uint32_t kShmVersion = 5u;         // 3: K-323 bitness-independent fixed-width ABI; 4: editorInUse;
+                                                    // 5: K-546 messages OpSetValues, OpRestTail (the block's layout as in 4)
 inline constexpr int32_t kBlock = 1024;             // AudioEngine::kMaxBlock
 inline constexpr int32_t kOutBuses = 16;            // main + 15 extra outputs
 inline constexpr int32_t kMaxParams = 2048;
@@ -301,6 +302,16 @@ enum SandboxInUse : uint32_t {
 std::unique_ptr<Backend> createSandboxBackend(const std::string& exe, const std::string& format, const std::string& entry,
                                               const std::string& uid, std::string* err, const std::string& name = {},
                                               bool blockNetwork = false);
+// TEST-ONLY (never called by Gridline itself): a real-time block past its budget is waited for (up to
+// 30 s, as offline) instead of being dropped as silent, so a test about what the engine does with the
+// answers is not made late by the machine's other load (the late-block behaviour itself has its own
+// tests: k473_sandbox_timing). Its cost in the product: one relaxed atomic load, only on the path where a
+// block would be dropped. Any thread.
+void sandboxTestWaitForAnswers(bool on);
+// Tests: every block waits as before K-546 (spins 50 us before it sleeps), for a comparison in one run.
+void sandboxTestSpinAlways(bool on);
+// ... and how often the audio threads looked whether an answer was there (all sandboxed plugins, ever).
+uint64_t sandboxTestLooks();
 // Child process entry point (`--plugin-sandbox <shm name>`); returns the exit code.
 int sandboxChildMain(const std::string& shmName);
 

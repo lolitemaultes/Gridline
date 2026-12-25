@@ -16,6 +16,7 @@
 #include "J59Ui.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::j59 {
 
@@ -54,7 +55,13 @@ struct State {
   Song preview;
 } L;
 
-void formLabel(const char* label, float x = 112.0f) { ui::FormLabelFit(i18n::tr(label), x, pal().textDim); }
+// The SONG rows' label column: 112 px, wider when a translated label needs it (K-545).
+void formLabel(const char* label) {
+  float x = 112.0f;
+  for (const char* l : {i18n::N_("Tempo (BPM)"), i18n::N_("Key"), i18n::N_("Mood"), i18n::N_("Energy"), i18n::N_("Length")})
+    x = std::max(x, std::ceil(ImGui::CalcTextSize(i18n::tr(l)).x) + 20);
+  ui::FormLabelFit(i18n::tr(label), x, pal().textDim);
+}
 
 bool live(const App& a) { return L.applied && a.doc.revision() == L.revision; }
 
@@ -154,7 +161,7 @@ void partStrip(const Song& song, int part, ImVec2 size) {
 
 bool combo(const char* id, int* idx, const std::vector<std::string>& items, float w) {
   bool changed = false;
-  if (ui::BeginCombo(id, items[static_cast<size_t>(std::clamp(*idx, 0, static_cast<int>(items.size()) - 1))].c_str(), w)) {
+  if (ui::BeginCombo(id, items[static_cast<size_t>(gl::clampSafe(*idx, 0, static_cast<int>(items.size()) - 1))].c_str(), w)) {
     for (int k = 0; k < static_cast<int>(items.size()); ++k)
       if (ImGui::Selectable(items[static_cast<size_t>(k)].c_str(), k == *idx)) *idx = k, changed = true;
     ImGui::EndCombo();
@@ -202,7 +209,7 @@ void window(App& a) {
 
   // ---- settings and parts
   ImGui::BeginChild("##main", ImVec2(0, h));
-  const ls::StyleInfo& st = ls::styles()[static_cast<size_t>(std::clamp(s.style, 0, static_cast<int>(ls::styles().size()) - 1))];
+  const ls::StyleInfo& st = ls::styles()[static_cast<size_t>(gl::clampSafe(s.style, 0, static_cast<int>(ls::styles().size()) - 1))];
   ImGui::PushFont(a.fontBold, theme::kFontTitle);
   ImGui::TextUnformatted(i18n::tr(st.name));
   ImGui::PopFont();
@@ -252,7 +259,9 @@ void window(App& a) {
     formLabel("Length");
     static const char* const forms[] = {i18n::N_("4-bar loop"), i18n::N_("8-bar loop"), i18n::N_("Short arrangement")};
     int form = static_cast<int>(s.form);
-    if (ui::Segmented("form", forms, 3, &form, 112)) s.form = static_cast<ls::Form>(form), commit = true, undoLabel = "loop starter: length";
+    float formW = 112;
+    for (const char* f : forms) formW = std::max(formW, std::ceil(ImGui::CalcTextSize(i18n::tr(f)).x) + 12);
+    if (ui::Segmented("form", forms, 3, &form, formW)) s.form = static_cast<ls::Form>(form), commit = true, undoLabel = "loop starter: length";
   }
   ui::EndSection();
 
@@ -276,20 +285,23 @@ void window(App& a) {
       std::string snd;
       const auto sounds = ls::chosenSounds(s, p);
       if (p == ls::kDrums) {
-        for (size_t k = 0; k < sounds.size() && k < 3; ++k) snd += (k ? ", " : "") + (sounds[k].preset.empty() ? soundText(sounds[k]) : sounds[k].preset);
-        snd += ", …";
+        for (size_t k = 0; k < sounds.size(); ++k) snd += (k ? ", " : "") + (sounds[k].preset.empty() ? soundText(sounds[k]) : sounds[k].preset);
       } else if (!sounds.empty()) {
         snd = soundText(sounds[0]);
       }
-      ui::TextFit(snd.c_str(), ImGui::GetContentRegionAvail().x - 100, P.text);
+      const float rerollW = std::max(84.0f, std::ceil(ui::TextButtonWidth("Re-roll")));  // K-545: room for a translated name
+      // K-677: every sound's name, on more lines when they need them (the row grows).
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(80.0f, ImGui::GetContentRegionAvail().x - rerollW - 16));
+      ImGui::TextColored(theme::vec(P.text), "%s", snd.c_str());
+      ImGui::PopTextWrapPos();
       ImGui::PushFont(a.fontMono, theme::kFontLabel);
       ImGui::TextColored(theme::vec(P.textFaint), "#%08X", s.seeds[static_cast<size_t>(p)]);
       ImGui::PopFont();
       ImGui::EndGroup();
       ImGui::SameLine(0, 0);
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 84);
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - rerollW);
       ImGui::BeginDisabled(locked);
-      if (ui::TextButton("Re-roll", false, 84, "New notes (and maybe a new sound) for this part")) {
+      if (ui::TextButton("Re-roll", false, rerollW, "New notes (and maybe a new sound) for this part")) {
         ls::reroll(s, p, ++L.entropy * 2654435761u + static_cast<uint32_t>(a.now * 1000.0));
         commit = true;
         undoLabel = std::string("loop starter: re-roll ") + ls::partName(p);
@@ -308,15 +320,15 @@ void window(App& a) {
 
   // ---- footer
   ui::DialogFooter(ImGui::GetContentRegionAvail().x);
-  ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x);
-  if (ui::TextButton("Re-roll all", false, 96, "New seeds for every unlocked part")) {
+  ImGui::SetCursorPosX(ImGui::GetCursorStartPos().x);  // (K-677: the window's own margin, not the style's)
+  if (ui::TextButton("Re-roll all", false, std::max(96.0f, std::ceil(ui::TextButtonWidth("Re-roll all"))), "New seeds for every unlocked part")) {
     ls::reroll(s, -1, ++L.entropy * 2246822519u + static_cast<uint32_t>(a.now * 1000.0));
     commit = true, undoLabel = "loop starter: re-roll";
   }
   ImGui::SameLine(0, theme::kS2);
   ImGui::BeginDisabled(!L.applied);
   const bool playing = a.engine.playing();
-  if (ui::TextButton(playing ? "Stop" : "Play", playing, 72, "Hear the project the loop starter made")) {
+  if (ui::TextButton(playing ? "Stop" : "Play", playing, std::max({72.0f, std::ceil(ui::TextButtonWidth("Play")), std::ceil(ui::TextButtonWidth("Stop"))}), "Hear the project the loop starter made")) {
     if (playing) a.engine.stop();
     else a.engine.setMode(PlayMode::Song), a.engine.play();
   }

@@ -14,6 +14,7 @@ namespace {
 std::string lastRaised;  // dev: the window the last press brought forward
 int lastRaisedFrame = -1;
 ImGuiID pendingRaise = 0;  // a window pressed while a menu or popup was open: raised the frame after
+const ImGuiContext* pendingIn = nullptr;  // K-621: the plugin window it is in (a host can hold several)
 
 void focusAndNote(ImGuiWindow* hw) {
   ImGuiContext& g = *GImGui;
@@ -113,8 +114,8 @@ void drawKeyFocusFrame(unsigned int colour) {
     if ((w->RootWindowDockTree ? w->RootWindowDockTree : w->RootWindow) == root) {
       continue;
     }
-    if (w->Flags & (ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoBackground)) {
-      continue;  // (a tooltip or an overlay's input window hides nothing)
+    if (w->Flags & ImGuiWindowFlags_NoBackground) {
+      continue;  // (an overlay's input window hides nothing; a tooltip does, K-646: the frame ran across its text)
     }
     front.push_back(w->Rect());
   }
@@ -169,7 +170,7 @@ void raiseOnPress() {
   // focusing the window under it in the same frame would let that window's button take the press
   // too (one click both closing the Tools menu and tapping the tempo). The raise waits a frame,
   // when the press is no longer new.
-  if (pendingRaise) {
+  if (pendingRaise && pendingIn == &g) {
     ImGuiWindow* w = ImGui::FindWindowByID(pendingRaise);
     pendingRaise = 0;
     if (w && w->WasActive && g.OpenPopupStack.Size == 0 && g.NavWindow != w) focusAndNote(w);
@@ -186,7 +187,7 @@ void raiseOnPress() {
   if (hw->RootWindow->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip)) return;  // menus handle their own presses
   ImGuiWindow* front = hw->RootWindowDockTree;
   if (g.OpenPopupStack.Size > 0) {  // the press closes the open menu or popup; raise next frame
-    pendingRaise = hw->ID;
+    pendingRaise = hw->ID, pendingIn = &g;
     return;
   }
   if (g.NavWindow == hw) {  // already focused: only make sure it is drawn in front

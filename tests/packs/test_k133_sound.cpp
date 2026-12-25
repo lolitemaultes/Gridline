@@ -174,6 +174,29 @@ void testStartPhase() {
   }
 }
 
+// K-535: Retro Phaser Legacy applies its start phase once (it set the LFO to it and added it again, so the sweep
+// started at twice the setting: 0.5 came out as 0 and 0.25 as 0.75's 0.5).
+void testVphaserLegacyStart() {
+  const int n = 44100;
+  std::vector<float> L(n), R(n);
+  for (int i = 0; i < n; ++i) L[static_cast<size_t>(i)] = R[static_cast<size_t>(i)] = static_cast<float>(0.3 * std::sin(i * 0.05) + 0.1 * std::sin(i * 0.31));
+  auto run = [&](float start) {
+    PluginState s = defaultPluginState("gl.vphaser");
+    s.params[static_cast<size_t>(sx::VpModel)] = 0;
+    s.params[static_cast<size_t>(sx::VpStartPhase)] = start;
+    return render(s, L, R, 512, 0);
+  };
+  auto diff = [&](const Run& x, const Run& y) {
+    double e = 0;
+    for (int i = 0; i < n; ++i) e = std::max(e, static_cast<double>(std::fabs(x.L[static_cast<size_t>(i)] - y.L[static_cast<size_t>(i)])));
+    return e;
+  };
+  const Run s0 = run(0), s25 = run(0.25f), s50 = run(0.5f), s75 = run(0.75f);
+  std::printf("# K-535 vphaser legacy start: 0 vs 0.5 %.3g, 0.25 vs 0.75 %.3g\n", diff(s0, s50), diff(s25, s75));
+  expect(diff(s0, s50) > 1e-3, "vphaser legacy: start 0.5 is not start 0 (applied twice it wrapped to 0)");
+  expect(diff(s25, s75) > 1e-3, "vphaser legacy: start 0.25 is not start 0.75 (applied twice both came out at 0.5)");
+}
+
 // Vocodex imports: the enhancer program keeps its level whatever the enhancer amount (the amount used to be
 // the program's band mix: at 100 % the output came out 2.4 times as loud as at 15 %).
 void testVocoderEnhancer() {
@@ -229,5 +252,6 @@ int main() {
   testPitchMusic();
   testVocoderEnhancer();
   testStartPhase();
+  testVphaserLegacyStart();
   return finish();
 }

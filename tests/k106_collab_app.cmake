@@ -12,7 +12,7 @@
 #      sample (reversed in the Sample editor) and the volume envelope (a point added in the Instrument editor)
 #      while the other side has the instrument's plugin window open: the other side reads the same
 #      envelope, the same sample length and the edited file, and the songs are equal.
-#   Pairs: Tracker with Studio, Clips with Tracker, Tracker with Smooth (development layouts).
+#   Pairs: the Tracker hosting with Studio joining, and Studio hosting with the Tracker joining (cp16).
 #   Each side reads its report of a round before the other starts the next round's edits (the two
 #   windows count their own frames: on a slow runner one side's report came after the other's next
 #   edit), and neither starts round 3 (or quits) before the other has read the cursors.
@@ -29,11 +29,14 @@ macro(fail msg)
 endmacro()
 
 # The tracker side's edits at frames 40 and 70; the other side's.
+# K-535: the Tracker's state just before and after the typed key (printed when round 1 misses that note).
 set(TRK1 "40 tracker focus
+41 tracker dump
 42 tracker cursor Lead 0 0 0
 43 tracker edit on
 44 sdlkey z down
 45 sdlkey z up
+46 tracker dump
 ")
 set(OTH1 "44 collab note Lead 55 30 67
 ")
@@ -79,7 +82,7 @@ set(OTH3 "86 waitfor never 3
 103 waitfor never 2
 ")
 
-foreach(pair "tracker;studio" "live;tracker" "tracker;logic")
+foreach(pair "tracker;studio" "studio;tracker")
   list(GET pair 0 LA)
   list(GET pair 1 LB)
   set(D "${OUT}/${LA}-${LB}")
@@ -191,7 +194,12 @@ ${B3}110 quit
       fail("${LA}/${LB} round ${round}: the songs differ: '${na}' / '${nb}'")
     endif()
     if(NOT na MATCHES "(^| )0:[0-9]+:60( |$)" OR NOT na MATCHES "(^| )55:30:67( |$)")
-      fail("${LA}/${LB} round ${round}: the typed C-4 at tick 0 and the off-grid note 55:30:67 are not both there: '${na}'")
+      # K-535: the joining side's Tracker dumps (frames 41 and 46) say where the key went.
+      set(dumps "")
+      if(LB STREQUAL "tracker")
+        file(STRINGS "${D}/run.out" dumps REGEX "^tracker dump frame 4[16]:")
+      endif()
+      fail("${LA}/${LB} round ${round}: the typed C-4 at tick 0 and the off-grid note 55:30:67 are not both there: '${na}' ${dumps}")
     endif()
     set(round_${round} "${na}")
   endforeach()

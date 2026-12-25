@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include "NanoSvg.h"
+#include "Prewarm.h"
 
 namespace gl::icons {
 
@@ -280,7 +281,15 @@ const Atlas::Rect* Atlas::get(int svgIndex, float logicalPx, float strokeDeviceP
   std::vector<uint8_t> a;
   ++rasterCount_;
   const float stroke = q ? static_cast<float>(q) * 0.25f : strokePx(static_cast<float>(px) / density_, density_);
-  if (rasterize(src[svgIndex].svg, px, stroke, a) &&
+  // K-471 P6: a worker's raster of the same SVG, size and stroke when it is finished (the same bytes:
+  // the same rasterize()), else made here as before; noted for the next start's list.
+  bool made = prewarm::take(svgIndex, px, stroke, a);
+  if (!made) {
+    prewarm::countInterfaceRaster();
+    made = rasterize(src[svgIndex].svg, px, stroke, a);
+  }
+  prewarm::note(svgIndex, px, stroke);
+  if (made &&
       place(px + 2 * kPad, px + 2 * kPad, r)) {
     r.x += kPad;
     r.y += kPad;

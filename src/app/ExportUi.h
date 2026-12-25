@@ -47,16 +47,22 @@ struct DevRender {
 void devStart(App& a, const DevRender& r);
 void devCancel();
 std::string devState();
+// Dev (K-581): the render dialog's "Replace the pattern's clips" into `folder`.
+void devReplacePattern(App& a, const std::string& folder);
 // Dev (Export marker areas): markerareas open | dump | start <folder> | tick <row> on|off | pattern <text>.
 // dump prints the areas, the rows the dialog drew last and the file names a start would write.
 void devMarkerAreas(App& a, const std::vector<std::string>& args, int frame);
 // Dev (the Export audio dialog): exportdlg open [preset] | scope song|selection|markers|areas|pattern |
 // tail cut|ring <s>|fixed <s>|wrap | name file|area|part add <letter>|remove <i>|text <text>|set <pattern> |
-// split none|mixer|playlist|groups | dest files|clip|editor | format <0..5> on|off | folder <path> | dump.
+// split none|mixer|playlist|groups | dest files|clip|editor | format <0..5> on|off | folder <path> |
+// surround speakers|headphones|fold (K-480) | dump.
 // dump prints the choices, each name's pieces, the example, the footer's line and the folder as shown.
 void devExportDialog(App& a, const std::vector<std::string>& args, int frame);
 // Per frame (from drawDialogs): render dialog, progress, MIDI import, missing samples.
 void draw(App& a);
+// K-484: the missing-samples dialog alone (Patch Player's editor opens it; a single-plugin file
+// draws only that one).
+void drawMissingSamples(App& a);
 // Body of a progress window (status line, bar, Cancel): the render progress
 // window and assistant renders (J-61) share it. True when Cancel was pressed.
 // 0.7.8: every row is kProgressW wide whatever the status and the percent; `stalled` (when given)
@@ -77,6 +83,7 @@ void exportZipDialog(App& a);
 // package (.zip: the .flp and the files it uses, J-52).
 void exportFlpDialog(App& a);
 // K-89: DAWproject export (a file dialog, then the approximation report) and import (a new project).
+bool writeDawProject(App& a, const std::string& path);  // a background job, as the zipped project's; false: another one runs
 void exportDawProjectDialog(App& a);
 void importDawProject(App& a, const std::string& path);
 void exportFlpZipDialog(App& a);

@@ -1,0 +1,46 @@
+--- topic
+id: plugin[gl.fingerbass]
+kind: window
+title: Finger Bass
+summary: A modelled finger-plucked bass guitar with bass, mid and treble controls.
+keywords: [bass, guitar, modelled, plucked]
+tags: [plugins, instruments]
+status: draft
+---
+Each note is a modelled string, plucked by a fingertip and heard through a pickup. The only controls are three tone knobs: a low shelf, a mid peak and a high shelf, each ±12 dB.
+
+--- topic
+id: plugin[gl.fingerbass]/params/bass
+kind: pluginParam
+param: 0
+title: Bass
+summary: Boosts or cuts the lows by up to 12 dB.
+keywords: [bass, eq, tone]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is flat.
+
+--- topic
+id: plugin[gl.fingerbass]/params/mid
+kind: pluginParam
+param: 1
+title: Mid
+summary: Boosts or cuts the mids by up to 12 dB.
+keywords: [mid, eq, tone]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is flat.
+
+--- topic
+id: plugin[gl.fingerbass]/params/treble
+kind: pluginParam
+param: 2
+title: Treble
+summary: Boosts or cuts the highs by up to 12 dB.
+keywords: [treble, eq, tone]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is flat.

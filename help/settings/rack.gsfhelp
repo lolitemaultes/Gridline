@@ -1,0 +1,20 @@
+--- topic
+id: settings/rack/laneColumn
+kind: setting
+title: Row grids and lengths
+summary: The channel rack shows each row's grid and length.
+keywords: [channel rack, grid, length]
+tags: [settings]
+status: draft
+---
+A row with its own grid or length always shows it.
+
+--- topic
+id: settings/rack/selectionFollows
+kind: setting
+title: Selection follows the mixer
+summary: Channel rack and mixer selections follow each other.
+keywords: [channel rack, mixer, selection]
+tags: [settings]
+status: draft
+---

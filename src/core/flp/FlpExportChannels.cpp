@@ -709,8 +709,12 @@ void Exporter::writeChannel(int fl) {
   // Arpeggiator (gl.arp) → 215 @40 direction, @44 range, @52 time, @56 gate, @92 repeat.
   if (RawEvent* e = ce.get(215); e && e->data.size() >= 96) {
     const PluginState* arp = nullptr;
-    for (const auto& n : ch.noteFx)
-      if (n.type == "gl.arp" && !arp) arp = &n;
+    size_t playing = 0;  // K-630: a switched-off note effect does not play: nothing of it is written
+    for (size_t k = 0; k < ch.noteFx.size(); ++k) {
+      if (!ch.noteFxOn(k)) continue;
+      ++playing;
+      if (ch.noteFx[k].type == "gl.arp" && !arp) arp = &ch.noteFx[k];
+    }
     if (!arp) {
       putU32(e->data, 40, 0);
     } else {
@@ -734,7 +738,7 @@ void Exporter::writeChannel(int fl) {
       if (static_cast<float>(gate) != prm(3)) putU32(e->data, 56, static_cast<uint32_t>(std::lround(prm(3) * 100.0)));
       putU32(e->data, 92, static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(prm(4))), 1, 8)));
     }
-    if (ch.noteFx.size() > (arp ? 1u : 0u)) rep.warn("channel '" + ch.name + "': note processors other than one arpeggiator have no FL channel equivalent");
+    if (playing > (arp ? 1u : 0u)) rep.warn("channel '" + ch.name + "': note effects other than one arpeggiator have no FL channel equivalent");
   }
   if (ch.plugin.type == "gl.sampler") {
     using namespace gl::pp;

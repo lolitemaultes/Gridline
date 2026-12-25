@@ -1,10 +1,14 @@
 // Gridline - K-105: Interactive non-blocking Guided Tour inside a real project.
+#include "A11yKeys.h"
+#include "A11yTree.h"
+#include "GsfLive.h"
 #include "GuidedTourUi.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
@@ -20,6 +24,7 @@
 #include "Theme.h"
 #include "TrackerView.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::guidedtour {
 
@@ -37,8 +42,10 @@ struct TourState {
   bool askEmpty = false;  // Help > Guided tour... on an empty song: offer demo vs current project
   int step = 0;
   int appliedStep = -1;
+  int saidStep = -1;  // a screen reader heard this step's card
   layout::Preset appliedLayout = layout::Preset::Count;
   bool hasSmooth = false;
+  bool focusElsewhere = false;  // last frame: control focus was in another window
   Rect smoothSpot{};
   Rect lastTarget{};
   Rect lastCard{};
@@ -105,65 +112,6 @@ void revealTarget(App& a, TourTarget target, layout::Preset preset) {
     return;
   }
 
-  if (preset == layout::Preset::Live) {
-    switch (target) {
-      case TourTarget::Browser:
-        a.showBrowser = true;
-        layoutui::setRegionVisible(a, "live.browser", true);
-        break;
-      case TourTarget::Playlist:
-        a.showPlaylist = true;
-        layoutui::showPlaylist(a);
-        break;
-      case TourTarget::PianoRoll:
-        a.showPiano = true;
-        layoutui::setRegionVisible(a, "live.clip", true);
-        a.focusWindow = "Piano roll";
-        break;
-      case TourTarget::DeviceChain:
-        layoutui::setRegionVisible(a, "live.device", true);
-        a.focusWindow = "Device chain";
-        break;
-      case TourTarget::Mixer:
-        a.showMixer = true;
-        layoutui::setRegionVisible(a, "live.mixer", true);
-        a.focusWindow = "Mixer";
-        break;
-      default: break;
-    }
-    return;
-  }
-
-  if (preset == layout::Preset::Logic) {
-    switch (target) {
-      case TourTarget::Inspector:
-        layoutui::setRegionVisible(a, "logic.inspector", true);
-        a.focusWindow = "Inspector";
-        break;
-      case TourTarget::Browser:
-        a.showBrowser = true;
-        layoutui::setRegionVisible(a, "logic.library", true);
-        a.focusWindow = "Browser";
-        break;
-      case TourTarget::Playlist:
-        a.showPlaylist = true;
-        a.focusWindow = "Playlist";
-        break;
-      case TourTarget::PianoRoll:
-        a.showPiano = true;
-        layoutui::showPaneWindow(a, "Piano roll");
-        a.focusWindow = "Piano roll";
-        break;
-      case TourTarget::Mixer:
-        a.showMixer = true;
-        layoutui::showPaneWindow(a, "Mixer");
-        a.focusWindow = "Mixer";
-        break;
-      default: break;
-    }
-    return;
-  }
-
   // Studio layout
   switch (target) {
     case TourTarget::Browser:
@@ -190,6 +138,27 @@ void revealTarget(App& a, TourTarget target, layout::Preset preset) {
   }
 }
 
+// The window a step talks about: Ctrl+F6 goes there from the card.
+const ImGuiWindow* targetWindow(TourTarget target, layout::Preset preset) {
+  const char* name = nullptr;
+  switch (target) {
+    case TourTarget::Transport: name = "##topbar"; break;
+    case TourTarget::Browser: name = "Browser"; break;
+    case TourTarget::ChannelRack: name = "Channel rack"; break;
+    case TourTarget::PianoRoll: name = "Piano roll"; break;
+    case TourTarget::Playlist: name = "Playlist"; break;
+    case TourTarget::Mixer: name = "Mixer"; break;
+    case TourTarget::DeviceChain: name = "Device chain"; break;
+    case TourTarget::Inspector: name = "Inspector"; break;
+    case TourTarget::PatternEditor: name = "Pattern editor"; break;
+    case TourTarget::TrackerHeader: break;
+  }
+  if (const ImGuiWindow* w = name ? findLiveWindow(name) : nullptr) return w;
+  const ImGuiID id = preset != layout::Preset::Tracker ? 0 : layoutui::regionNode(target == TourTarget::TrackerHeader ? "tracker.header" : "tracker.pages");
+  const ImGuiDockNode* node = id ? ImGui::DockBuilderGetNode(id) : nullptr;
+  return node ? node->VisibleWindow : nullptr;
+}
+
 Rect resolveTargetRect(TourTarget target, layout::Preset preset, const Rect& vp) {
   Rect r{};
   switch (target) {
@@ -198,38 +167,27 @@ Rect resolveTargetRect(TourTarget target, layout::Preset preset, const Rect& vp)
       return {vp.x, vp.y, vp.w, theme::kTopBarH};
     case TourTarget::Browser:
       if (rectFromWindow("Browser", r)) return r;
-      if (preset == layout::Preset::Logic && rectFromRegion("logic.library", r)) return r;
-      if (preset == layout::Preset::Live && rectFromRegion("live.browser", r)) return r;
       return {vp.x + 8.0f, vp.y + theme::kTopBarH + 8.0f, std::min(260.0f, vp.w * 0.22f), vp.h - theme::kTopBarH - 42.0f};
     case TourTarget::ChannelRack:
       if (rectFromWindow("Channel rack", r)) return r;
       return {vp.x + vp.w * 0.24f, vp.y + vp.h * 0.24f, vp.w * 0.48f, vp.h * 0.34f};
     case TourTarget::PianoRoll:
       if (rectFromWindow("Piano roll", r)) return r;
-      if (preset == layout::Preset::Live && rectFromRegion("live.clip", r)) return r;
-      if (preset == layout::Preset::Logic && rectFromRegion("logic.lower", r)) return r;
       if (preset == layout::Preset::Tracker && rectFromRegion("tracker.pages", r)) return r;
       return {vp.x + vp.w * 0.22f, vp.y + theme::kTopBarH + 8.0f, vp.w * 0.54f, vp.h * 0.6f};
     case TourTarget::Playlist:
-      if (preset == layout::Preset::Live && rectFromWindow("Live pads", r)) return r;
       if (rectFromWindow("Playlist", r)) return r;
-      if (preset == layout::Preset::Live && rectFromRegion("live.main", r)) return r;
-      if (preset == layout::Preset::Logic && rectFromRegion("logic.tracks", r)) return r;
       if (preset == layout::Preset::Tracker && rectFromRegion("tracker.pages", r)) return r;
       return {vp.x + vp.w * 0.22f, vp.y + theme::kTopBarH + 8.0f, vp.w * 0.54f, vp.h * 0.72f};
     case TourTarget::Mixer:
       if (rectFromWindow("Mixer", r)) return r;
-      if (preset == layout::Preset::Live && rectFromRegion("live.mixer", r)) return r;
-      if (preset == layout::Preset::Logic && rectFromRegion("logic.lower", r)) return r;
       if (preset == layout::Preset::Tracker && rectFromRegion("tracker.pages", r)) return r;
       return {vp.x + vp.w * 0.75f, vp.y + theme::kTopBarH + 8.0f, vp.w * 0.24f, vp.h - theme::kTopBarH - 42.0f};
     case TourTarget::DeviceChain:
       if (rectFromWindow("Device chain", r)) return r;
-      if (rectFromRegion("live.device", r)) return r;
       return {vp.x + 12.0f, vp.y + vp.h - 240.0f, vp.w - 24.0f, 200.0f};
     case TourTarget::Inspector:
       if (rectFromWindow("Inspector", r)) return r;
-      if (rectFromRegion("logic.inspector", r)) return r;
       return {vp.x + 8.0f, vp.y + theme::kTopBarH + 8.0f, 230.0f, vp.h - theme::kTopBarH - 42.0f};
     case TourTarget::TrackerHeader:
       if (rectFromRegion("tracker.header", r)) return r;
@@ -256,7 +214,7 @@ void drawSpotlightScrim(ImDrawList* dl, const Rect& vp, const Rect& spot, double
 
   // Crisp glowing accent cutout ring around the highlighted panel.
   const float pulse = scrollui::animations() ? (0.5f + 0.5f * std::sin(static_cast<float>(now) * 3.2f)) : 0.6f;
-  const float rad = theme::kRadiusLg + 2.0f;
+  const float rad = theme::radiusLg() + 2.0f;
   dl->AddRect(ImVec2(sx0 - 3.0f, sy0 - 3.0f), ImVec2(sx1 + 3.0f, sy1 + 3.0f),
               theme::withAlpha(P.accent, 0.22f + 0.14f * pulse), rad + 3.0f, 0, 5.0f);
   dl->AddRect(ImVec2(sx0, sy0), ImVec2(sx1, sy1), P.accent, rad, 0, 2.5f);
@@ -268,22 +226,22 @@ void drawConnectorPointer(ImDrawList* dl, const CardPlacement& pl, ImU32 fillCol
   const float sz = 8.0f;
   ImVec2 a, b, tip;
   if (pl.side == CardSide::Right) {
-    const float y = std::clamp(pl.anchorY, cy0 + 20.0f, cy1 - 20.0f);
+    const float y = gl::clampSafe(pl.anchorY, cy0 + 20.0f, cy1 - 20.0f);
     a = ImVec2(cx0, y - sz);
     b = ImVec2(cx0, y + sz);
     tip = ImVec2(cx0 - sz, y);
   } else if (pl.side == CardSide::Left) {
-    const float y = std::clamp(pl.anchorY, cy0 + 20.0f, cy1 - 20.0f);
+    const float y = gl::clampSafe(pl.anchorY, cy0 + 20.0f, cy1 - 20.0f);
     a = ImVec2(cx1, y - sz);
     b = ImVec2(cx1, y + sz);
     tip = ImVec2(cx1 + sz, y);
   } else if (pl.side == CardSide::Bottom) {
-    const float x = std::clamp(pl.anchorX, cx0 + 24.0f, cx1 - 24.0f);
+    const float x = gl::clampSafe(pl.anchorX, cx0 + 24.0f, cx1 - 24.0f);
     a = ImVec2(x - sz, cy0);
     b = ImVec2(x + sz, cy0);
     tip = ImVec2(x, cy0 - sz);
   } else {
-    const float x = std::clamp(pl.anchorX, cx0 + 24.0f, cx1 - 24.0f);
+    const float x = gl::clampSafe(pl.anchorX, cx0 + 24.0f, cx1 - 24.0f);
     a = ImVec2(x - sz, cy1);
     b = ImVec2(x + sz, cy1);
     tip = ImVec2(x, cy1 + sz);
@@ -323,7 +281,7 @@ void drawEmptySongChoice(App& a) {
   ImGui::SetNextWindowViewport(vp->ID);
 
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 18.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme::kRadiusLg + 4.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme::radiusLg() + 4.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::vec(P.surface900));
   ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(P.accent));
@@ -332,6 +290,8 @@ void drawEmptySongChoice(App& a) {
                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) {
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    a11ykeys::overlay(true);
+    a11ytree::windowTitle(tr("Start the guided tour"));
     ImGui::PushFont(a.fontBold, theme::kFontTitle);
     ImGui::TextColored(theme::vec(P.text), "%s", tr("Start the guided tour"));
     ImGui::PopFont();
@@ -342,7 +302,9 @@ void drawEmptySongChoice(App& a) {
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, theme::kS4));
 
-    if (ui::PrimaryButton("Load demo & start tour", 0.0f)) {
+    const bool demo = ui::PrimaryButton("Load demo & start tour", 0.0f);
+    a11ykeys::firstStop();
+    if (demo) {
       st().askEmpty = false;
       a.guardUnsaved([&a]() { start(a, true); });
     }
@@ -376,7 +338,7 @@ void start(App& a, bool loadDemoFirst) {
   s.askEmpty = false;
   s.running = true;
   s.step = 0;
-  s.appliedStep = -1;
+  s.appliedStep = s.saidStep = -1;
   s.appliedLayout = layout::Preset::Count;
   s.hasSmooth = false;
 }
@@ -396,7 +358,7 @@ void stop() {
   TourState& s = st();
   s.running = false;
   s.askEmpty = false;
-  s.appliedStep = -1;
+  s.appliedStep = s.saidStep = -1;
   s.hasSmooth = false;
 }
 
@@ -423,7 +385,7 @@ void setStep(App& a, int stepIndex) {
   if (!st().running) start(a, false);
   const auto& steps = setuptour::tourStepsFor(layoutui::active());
   if (steps.empty()) return;
-  st().step = std::clamp(stepIndex, 0, static_cast<int>(steps.size()) - 1);
+  st().step = gl::clampSafe(stepIndex, 0, static_cast<int>(steps.size()) - 1);
 }
 
 bool active() { return st().running || st().askEmpty; }
@@ -446,12 +408,13 @@ void draw(App& a) {
     return;
   }
   const int count = static_cast<int>(steps.size());
-  s.step = std::clamp(s.step, 0, count - 1);
+  s.step = gl::clampSafe(s.step, 0, count - 1);
   const TourStep& cur = steps[static_cast<size_t>(s.step)];
 
   // Ensure the target panel is visible whenever the step or layout changes.
   if (s.appliedStep != s.step || s.appliedLayout != preset) {
     revealTarget(a, cur.target, preset);
+    a11ykeys::holdOverlay();
     s.appliedStep = s.step;
     s.appliedLayout = preset;
   }
@@ -516,7 +479,7 @@ void draw(App& a) {
   ImGui::SetNextWindowViewport(vp->ID);
 
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(cardPadX, 16.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme::kRadiusLg + 5.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme::radiusLg() + 5.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::vec(P.surface900));
   ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(P.accent));
@@ -526,6 +489,8 @@ void draw(App& a) {
                                      ImGuiWindowFlags_NoFocusOnAppearing;
   if (ImGui::Begin("##guided_tour_card", nullptr, cardFlags)) {
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    a11ykeys::overlay(false, targetWindow(cur.target, preset));
+    a11ytree::windowTitle(tr("Guided tour"));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 winPos = ImGui::GetWindowPos();
     const float wAvail = ImGui::GetContentRegionAvail().x;
@@ -533,6 +498,10 @@ void draw(App& a) {
     // Top row: "Step X of N · Layout" badge + close X button
     char badge[64];
     std::snprintf(badge, sizeof badge, tr("Step %d of %d"), s.step + 1, count);
+    if (s.saidStep != s.step) {  // a screen reader hears the card: its text is no control
+      s.saidStep = s.step;
+      a11y::announcer().push(std::string(badge) + ": " + tr(cur.title) + ". " + bodyTxt + " " + tipTxt, a.now);
+    }
     const ImVec2 topCur = ImGui::GetCursorScreenPos();
     const ImVec2 bSz = a.fontMono->CalcTextSizeA(theme::kFontLabel, FLT_MAX, 0.0f, badge);
     const float pillW = bSz.x + 14.0f;
@@ -577,9 +546,9 @@ void draw(App& a) {
       const ImVec2 t0 = ImGui::GetCursorScreenPos();
       const float boxH = std::round(tipH + 18.0f);
       const ImVec2 t1(t0.x + wAvail, t0.y + boxH);
-      dl->AddRectFilled(t0, t1, P.surface800, theme::kRadiusLg);
-      dl->AddRectFilled(t0, ImVec2(t0.x + 3.0f, t1.y), P.hot, theme::kRadiusLg, ImDrawFlags_RoundCornersLeft);
-      dl->AddRect(t0, t1, P.line, theme::kRadiusLg);
+      dl->AddRectFilled(t0, t1, P.surface800, theme::radiusLg());
+      dl->AddRectFilled(t0, ImVec2(t0.x + 3.0f, t1.y), P.hot, theme::radiusLg(), ImDrawFlags_RoundCornersLeft);
+      dl->AddRect(t0, t1, P.line, theme::radiusLg());
       dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(std::round(t0.x + 12.0f), std::round(t0.y + 9.0f)),
                   P.text, tipTxt, nullptr, wAvail - 20.0f);
       ImGui::Dummy(ImVec2(wAvail, boxH));
@@ -598,7 +567,16 @@ void draw(App& a) {
         const float dh = 7.0f;
         ImGui::SetCursorScreenPos(ImVec2(dx, dy - 4.0f));
         ImGui::PushID(500 + i);
-        if (ImGui::InvisibleButton("##tdot", ImVec2(dw + 2.0f, 14.0f))) s.step = i;
+        const bool dotHit = ImGui::InvisibleButton("##tdot", ImVec2(dw + 2.0f, 14.0f));
+        gsf::live::item(("steps/step[#step:" + std::to_string(i + 1) + "]").c_str());  // K-482 H1
+        if (a11ytree::collecting()) {
+          char at[64];
+          std::snprintf(at, sizeof at, tr("Step %d of %d"), i + 1, count);  // count-ok
+          a11ytree::node(a11y::Role::Button, std::string(at) + ": " + tr(steps[static_cast<size_t>(i)].title),
+                         isPast ? tr(C_("step", "done")) : isCur ? tr(C_("step", "current")) : "");
+          if (isCur) a11ytree::states(a11y::state::Selected);
+        }
+        if (dotHit) s.step = i;
         ImGui::PopID();
         const ImU32 col = isCur ? P.accent : (isPast ? theme::withAlpha(P.accent, 0.55f) : P.lineStrong);
         dl->AddRectFilled(ImVec2(dx, dy), ImVec2(dx + dw, dy + dh), col, dh * 0.5f);
@@ -621,22 +599,26 @@ void draw(App& a) {
     const bool isLast = (s.step + 1 >= count);
     const char* nextLbl = isLast ? i18n::N_("Done") : i18n::N_("Next");
     const float nextW = std::max(72.0f, ui::TextButtonWidth(nextLbl));
-    const float backW = s.step > 0 ? std::max(64.0f, ui::TextButtonWidth("Back")) : 0.0f;
+    const float backW = s.step > 0 ? std::max(64.0f, ui::TextButtonWidth(C_("go back", "Back"))) : 0.0f;
     float rx = topCur.x + wAvail - nextW;
     if (s.step > 0) {
       ImGui::SetCursorScreenPos(ImVec2(rx - theme::kS2 - backW, footY));
-      if (ui::TextButton("Back", false, backW)) back(a);
+      if (ui::TextButton(C_("go back", "Back"), false, backW)) back(a);
     }
     ImGui::SetCursorScreenPos(ImVec2(rx, footY));
-    if (ui::PrimaryButton(nextLbl, nextW)) next(a);
+    const bool nextHit = ui::PrimaryButton(nextLbl, nextW);
+    a11ykeys::firstStop();
+    if (nextHit) next(a);
   }
   ImGui::End();
   ImGui::PopStyleColor(2);
   ImGui::PopStyleVar(3);
 
-  // Esc exits the tour when no popup or text input owns it.
-  if (s.running && !ImGui::GetIO().WantTextInput &&
-      !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) && keys::escapePressed()) {
+  // Esc exits the tour when no popup or text input owns it, and control focus is not elsewhere (it ends that first).
+  const ImGuiWindow* card = ImGui::FindWindowByName("##guided_tour_card");
+  const bool wasElsewhere = std::exchange(s.focusElsewhere, a11ykeys::controlFocus() && card && a11ykeys::focusedPane() != card->ID);
+  if (s.running && !ImGui::GetIO().WantTextInput && !wasElsewhere &&
+      !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) && !keys::escapeBusy() && keys::escapePressed()) {
     stop();
   }
 }
@@ -660,7 +642,7 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
   }
   const TourState& s = st();
   const auto& steps = setuptour::tourStepsFor(layoutui::active());
-  const int idx = std::clamp(s.step, 0, std::max(0, static_cast<int>(steps.size()) - 1));
+  const int idx = gl::clampSafe(s.step, 0, std::max(0, static_cast<int>(steps.size()) - 1));
   const char* tid = steps.empty() ? "-" : steps[static_cast<size_t>(idx)].id;
   std::printf("tour frame %d: active %d askEmpty %d step %d/%zu target %s layout %s spot %.0f,%.0f,%.0f,%.0f card %.0f,%.0f,%.0f,%.0f\n",
               frame, s.running ? 1 : 0, s.askEmpty ? 1 : 0, s.step + 1, steps.size(), tid,

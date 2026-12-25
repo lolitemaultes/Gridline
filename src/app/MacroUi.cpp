@@ -1,4 +1,5 @@
 // Gridline - K-245: macro knobs in the plugin windows (see MacroUi.h).
+#include "GsfLive.h"
 #include "MacroUi.h"
 #include <algorithm>
 #include <cctype>
@@ -12,6 +13,10 @@
 #include "../core/Macros.h"
 #include "App.h"
 #include "CurveUi.h"
+#include "ModLearn.h"
+#include "CountBadge.h"
+#include "ModRing.h"
+#include "PluginUI.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -24,11 +29,13 @@ namespace {
 DevState gDev;
 
 struct Learn {
+  const App* app = nullptr;  // K-621: the window that learns (a host can hold several, their songs with the same ids)
   ObjectId owner = kNoId;
   int k = -1;
   uint64_t serial = 0;
 };
 Learn gLearn;
+bool learns(const App& a, ObjectId owner) { return gLearn.k >= 0 && gLearn.app == &a && gLearn.owner == owner; }
 
 struct PanelUi {
   int selected = 0;
@@ -95,11 +102,10 @@ void ownerItems(App& a, ParamId pid, ObjectId owner, const char* heading) {
 }
 
 bool learnStep(App& a) {
-  if (gLearn.k < 0) return false;
-  if (a.doc.touchSerial() == gLearn.serial) return false;
-  const ParamId t = a.doc.lastTouchedParam();
-  gLearn.serial = a.doc.touchSerial();
-  if (t.owner == kNoId || t.owner == kSongId || (macro::isMacroParam(t) && t.owner == gLearn.owner)) return false;  // its own knobs: keep waiting
+  if (gLearn.k < 0 || gLearn.app != &a) return false;
+  ParamId t;
+  if (!modlearn::nextTouched(a, gLearn.serial, t)) return false;  // K-476 M3: the step touch to link shares
+  if (macro::isMacroParam(t) && t.owner == gLearn.owner) return false;  // its own knobs: keep waiting
   linkTo(a, t, gLearn.owner, gLearn.k);
   gLearn = {};
   return true;
@@ -178,7 +184,7 @@ void targetRows(App& a, ObjectId owner, int k, float width) {
   std::vector<ParamId> remove;
   for (const ModLink& ml : rows) {
     const ParamId t{ml.owner, ml.index};
-    ImGui::PushID(static_cast<int>(t.packed() & 0x7FFFFFFF));
+    const pui::ParamIds ids(t);  // K-680
     const ImVec2 q = ImGui::GetCursorScreenPos();
     const std::string nm = t.owner == owner ? shortName(s, t) : paramDisplayName(s, t);
     theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(q.x + 4, q.y + std::round((h - 13) * 0.5f)), nameW - 8, P.text, nm.c_str());
@@ -209,7 +215,6 @@ void targetRows(App& a, ObjectId owner, int k, float width) {
     if (ui::IconButton("##rm", ui::Icon::Close, false, h, "Unlink this control from the macro")) remove.push_back(t);
     ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + h + 4));
     ImGui::Dummy(ImVec2(width, 0));
-    ImGui::PopID();
   }
   for (const ParamId& t : remove) macro::unlink(a.doc, t);
 }
@@ -223,7 +228,7 @@ void devLearn(App& a, ObjectId owner, int k) {
     gLearn = {};
     return;
   }
-  gLearn = {owner, k, a.doc.touchSerial()};
+  gLearn = {&a, owner, k, a.doc.touchSerial()};
 }
 
 void frame(App& a) { learnStep(a); }
@@ -327,17 +332,17 @@ void drawPanel(App& a, ObjectId owner, float width) {
     ImGui::PushID(k);
     const float cx = std::round(row.x + k * cellW + cellW * 0.5f);
     const bool sel = ui.selected == k;
-    if (sel) dl->AddRectFilled(ImVec2(row.x + k * cellW + 2, row.y), ImVec2(row.x + (k + 1) * cellW - 2, row.y + 92), P.surface800, theme::kRadiusLg);
+    if (sel) dl->AddRectFilled(ImVec2(row.x + k * cellW + 2, row.y), ImVec2(row.x + (k + 1) * cellW - 2, row.y + 92), P.surface800, theme::radiusLg());
     ImGui::SetCursorScreenPos(ImVec2(cx - r, row.y + 6));
     ui::ParamKnob("##macro", layerMacroParam(owner, k), r);
+    gsf::live::item(("macros/macro[#macro:" + std::to_string(k + 1) + "]/value").c_str(), layerMacroParam(owner, k));  // K-482 H1
     if (ImGui::IsItemClicked()) ui.selected = k, ui.picked = true;
     gDev.knobX[k] = cx, gDev.knobY[k] = row.y + 6 + r;
     const int n = static_cast<int>(macro::links(s, owner, k).size());
-    if (n > 0) {  // the count of targets
-      const std::string cnt = std::to_string(n);
-      dl->AddCircleFilled(ImVec2(cx + r + 5, row.y + 8), 7, P.accent);
-      const ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, cnt.c_str());
-      dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(std::round(cx + r + 5 - ts.x * 0.5f), std::round(row.y + 8 - ts.y * 0.5f)), P.paper, cnt.c_str());
+    if (n > 0) {  // the count of targets (K-476: clear of the knob's ring, which keeps clear of it)
+      const ImVec2 bc(std::round(cx + r + 11), std::round(row.y + 10));
+      ui::CountBadge(dl, a.fontMono, bc, n);
+      modring::keepClear(bc, ui::kCountBadgeR);
     }
     // Name (double-click renames).
     const float maxW = cellW - 10;
@@ -358,6 +363,17 @@ void drawPanel(App& a, ObjectId owner, float width) {
                           nm.c_str());
       ImGui::SetCursorScreenPos(np);
       ImGui::InvisibleButton("##mnamebtn", ImVec2(maxW, ImGui::GetFontSize() + 4));
+      gsf::live::item(("macros/macro[#macro:" + std::to_string(k + 1) + "]/name").c_str());  // K-482 H1
+      // K-476 M1: drag the macro's name onto any control to link it; hovering it shows what it moves.
+      if (ImGui::IsItemHovered()) {
+        modring::hoverSource(mod::macroSource(owner, k));
+        ui::Hint("Drag onto any control: this macro moves it (from where it is, 25 percent up). Double-click renames.");
+      }
+      if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoDisableHover)) {
+        modring::sourcePayload(mod::macroSource(owner, k));
+        ImGui::TextUnformatted(nm.c_str());
+        ImGui::EndDragDropSource();
+      }
       if (ImGui::IsItemClicked()) ui.selected = k, ui.picked = true;
       if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         ui.renaming = k;
@@ -376,13 +392,13 @@ void drawPanel(App& a, ObjectId owner, float width) {
       ui::Hint("Click: show the macro's targets below. Double-click: rename. Right-click: menu");
     }
     // Map: learn from the next moved control, or pick one from the list.
-    const bool learning = gLearn.owner == owner && gLearn.k == k;
-    const char* mapLabel = learning ? "Move a control##map" : "Map##map";
-    const float bw = std::min(maxW, ui::TextButtonWidth(learning ? "Move a control" : "Map"));
+    const bool learning = learns(a, owner) && gLearn.k == k;
+    // K-619: where "Move a control" has no room in the macro's tile the lit button stays "Map" (the next one covered it).
+    const bool words = learning && ui::TextButtonWidth("Move a control") <= maxW;
+    const char* mapLabel = words ? i18n::N_("Move a control##map") : i18n::N_("Map##map");
+    const float bw = std::min(maxW, ui::TextButtonWidth(words ? "Move a control" : "Map"));
     ImGui::SetCursorScreenPos(ImVec2(std::round(cx - bw * 0.5f), np.y + ImGui::GetFontSize() + 8));
-    if (ui::TextButton(mapLabel, learning, bw,
-                       learning ? "Move any control now, here or in a plugin's own interface; click again to stop"
-                                : "Link a control: move it, or pick it from the list")) {
+    const bool mapHit = ui::TextButton(mapLabel, learning, bw, learning ? "Move any control now, here or in a plugin's own interface; click again to stop" : "Link a control: move it, or pick it from the list"); gsf::live::item(("macros/macro[#macro:" + std::to_string(k + 1) + "]/map").c_str()); if (mapHit) {
       ui.selected = k, ui.picked = true;
       if (learning) gLearn = {};
       else ImGui::OpenPopup("##mapmenu");
@@ -399,7 +415,7 @@ void drawPanel(App& a, ObjectId owner, float width) {
   gDev.owner = owner;
   gDev.frame = ImGui::GetFrameCount();
   gDev.selected = ui.selected;
-  gDev.learning = gLearn.owner == owner ? gLearn.k : -1;
+  gDev.learning = learns(a, owner) ? gLearn.k : -1;
   gDev.x0 = p0.x, gDev.y0 = p0.y, gDev.x1 = p0.x + width, gDev.y1 = p1.y;
   ImGui::PopID();
   ImGui::PopID();
@@ -419,6 +435,7 @@ void drawEffectStrip(App& a, ObjectId mixerTrack, float width) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float h = 20;
   ImGui::InvisibleButton("##fold", ImVec2(width, h));
+  gsf::live::item("macros/fold");  // K-482 H1
   const bool hov = ImGui::IsItemHovered();
   if (ImGui::IsItemClicked()) open = !open;
   ImDrawList* dl = ImGui::GetWindowDrawList();

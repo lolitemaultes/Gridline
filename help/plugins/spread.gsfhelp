@@ -1,0 +1,218 @@
+--- topic
+id: plugin[gl.spread]
+kind: window
+title: Stereo Spread
+summary: Widens the sound by complement, Haas delay, chorus or mid/side, with mono bass.
+keywords: [stereo, width, haas, spread]
+tags: [plugins, effects]
+status: draft
+---
+It also has separation, a left/right offset, polarity, pan and a mono check. The Reference engine adds low bypass and a cleaner widener.
+
+--- topic
+id: plugin[gl.spread]/params/method
+kind: pluginParam
+param: 0
+title: Method
+summary: How the sound is widened: complement, Haas delay, chorus or mid/side.
+keywords: [method, width, haas]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spread]/params/spread
+kind: pluginParam
+param: 1
+title: Spread
+summary: How much the chosen method widens the sound.
+keywords: [spread, width]
+tags: [plugins, effects]
+status: draft
+---
+In Reference with complement, it sets the delay of the widening copy rather than its level.
+
+--- topic
+id: plugin[gl.spread]/params/separation
+kind: pluginParam
+param: 2
+title: Separation
+summary: Narrows or widens the stereo image; −100% is mono.
+keywords: [separation, width, side]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spread]/params/monoBass
+kind: pluginParam
+param: 3
+title: Mono bass
+summary: Keeps the lows in mono.
+keywords: [mono, bass]
+tags: [plugins, effects]
+status: draft
+---
+In Legacy the lows end below bass freq; in Reference below the split.
+
+--- topic
+id: plugin[gl.spread]/params/bassFreq
+kind: pluginParam
+param: 4
+title: Bass freq
+summary: Where mono bass ends.
+keywords: [bass, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.spread]/params/lROffset
+kind: pluginParam
+param: 5
+title: L/R offset
+summary: Delays the left or right side by up to 20 ms.
+keywords: [offset, delay, haas]
+tags: [plugins, effects]
+status: draft
+---
+Negative delays the left side; positive the right.
+
+--- topic
+id: plugin[gl.spread]/params/polarity
+kind: pluginParam
+param: 6
+title: Polarity
+summary: Flips the left side, the right side or both.
+keywords: [polarity, invert, phase]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spread]/params/separation[#param:7]
+kind: pluginParam
+param: 7
+title: Separation position
+summary: Whether separation acts before or after the widening.
+keywords: [separation, position]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spread]/params/pan
+kind: pluginParam
+param: 8
+title: Pan
+summary: Moves the sound left or right.
+keywords: [pan, balance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spread]/params/volume
+kind: pluginParam
+param: 9
+title: Volume
+summary: Boosts or cuts the output.
+keywords: [volume, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spread]/params/monoCheck
+kind: pluginParam
+param: 10
+title: Mono check
+summary: Plays the output in mono to check how it holds up.
+keywords: [mono, check]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spread]/params/removeDc
+kind: pluginParam
+param: 11
+title: Remove DC
+summary: Removes any offset that pushes the wave off centre.
+keywords: [dc offset]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.spread]/params/engine
+kind: pluginParam
+param: 12
+title: Engine
+summary: Legacy or Reference: Reference adds low bypass and a cleaner widener.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.spread]/params/lowBypass
+kind: pluginParam
+param: 13
+title: Low bypass
+summary: Lets the lows below the split pass untouched.
+keywords: [low bypass, bass]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.spread]/params/lowBypassFreq
+kind: pluginParam
+param: 14
+title: Low bypass freq
+summary: Where the lows are split off for low bypass and mono bass.
+keywords: [split, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Split. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.spread]/params/enabled
+kind: pluginParam
+param: 15
+title: Enabled
+summary: Turns the effect on; off, the sound passes unchanged.
+keywords: [enabled, bypass]
+tags: [plugins, effects]
+status: draft
+---
+Off also skips volume, pan, mono check and remove DC. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.spread]/params/showInput
+kind: pluginParam
+param: 16
+title: Show input
+summary: Shows the input on the display.
+keywords: [display, input]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.spread]/params/showOutput
+kind: pluginParam
+param: 17
+title: Show output
+summary: Shows the output on the display.
+keywords: [display, output]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display. Only the Reference engine uses it.

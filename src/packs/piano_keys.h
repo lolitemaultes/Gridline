@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include "../../third_party/imgui/imgui.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::packs::vkeys {
 
@@ -132,7 +133,7 @@ inline int hKeyAt(const HLayout& L, float x, float y) {
   if (!(x >= L.x0 && x < L.x1 && y >= L.y0 && y < L.y1)) return -1;
   for (int m = L.lo; m <= L.hi; ++m)
     if (isBlack(pcOf(m)) && hKeyRect(L, m).contains(x, y)) return m;
-  const int wi = std::clamp(static_cast<int>((x - L.x0) / L.wk), 0, whiteKeysIn(L.lo, L.hi) - 1);
+  const int wi = gl::clampSafe(static_cast<int>((x - L.x0) / L.wk), 0, whiteKeysIn(L.lo, L.hi) - 1);
   for (int m = L.lo, i = 0; m <= L.hi; ++m)
     if (!isBlack(pcOf(m)) && i++ == wi) return m;
   return -1;

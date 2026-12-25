@@ -16,6 +16,7 @@
 #include "../src/app/Widgets.h"
 #include "../src/app/icons/IconAtlas.h"
 #include "../src/app/icons/IconTexture.h"
+#include "../src/app/icons/Wordmark.h"
 #include "../third_party/imgui/imgui_internal.h"
 #include "Check.h"
 
@@ -104,6 +105,15 @@ int main() {
       files = files && text == svgs[i].svg;
     }
     expect(files, "embedded SVGs match assets/icons/ui");
+    {  // K-600 (user 12-22): the Arpeggiator's seven directions are SVG files, none is drawn from lines and triangles
+      std::ifstream f("src/packs/modulation/notefx_arp_ui.cpp");
+      const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      expect(!text.empty() && !std::regex_search(text, std::regex("->Add(Line|Triangle|Polyline|Circle|Rect)")), "Arpeggiator: no icon drawn in code");
+      std::set<std::string> dirs;
+      for (const char* k : {"arp-up", "arp-down", "arp-up-down", "arp-down-up", "arp-random", "arp-played", "arp-chord"})
+        if (icons::findSvg(k)) dirs.insert(k);
+      expect(dirs.size() == 7, "Arpeggiator: seven directions, seven SVG icons");
+    }
     // Tool strip family: distinct glyphs (the playback tool is not the transport play).
     std::set<std::string> tools;
     for (ui::Icon t : {ui::Icon::ToolDraw, ui::Icon::ToolPaint, ui::Icon::ToolDelete, ui::Icon::ToolMute, ui::Icon::ToolSlip,
@@ -339,6 +349,72 @@ int main() {
              "K-291: serviceDeferred makes the put-off size once");
     }
     ImGui::DestroyContext();
+  }
+
+  // ---- a window that closes takes its icons and wordmarks with it (each plugin window has a context of its own) ----
+  {
+    static long long live = 0;  // bytes ImGui holds now
+    ImGuiMemAllocFunc oldAlloc;
+    ImGuiMemFreeFunc oldFree;
+    void* oldUser;
+    ImGui::GetAllocatorFunctions(&oldAlloc, &oldFree, &oldUser);
+    ImGui::SetAllocatorFunctions(
+        [](size_t size, void*) -> void* {
+          auto* p = static_cast<size_t*>(std::malloc(size + 16));
+          if (!p) return nullptr;
+          *p = size;
+          live += static_cast<long long>(size);
+          return reinterpret_cast<char*>(p) + 16;
+        },
+        [](void* p, void*) {
+          if (!p) return;
+          auto* q = reinterpret_cast<size_t*>(static_cast<char*>(p) - 16);
+          live -= static_cast<long long>(*q);
+          std::free(q);
+        });
+    auto window = [&](bool draws, std::vector<ImGuiContext*>* keep) {
+      ImGuiContext* c = ImGui::CreateContext();
+      ImGui::SetCurrentContext(c);
+      ImGuiIO& io = ImGui::GetIO();
+      io.IniFilename = nullptr;
+      io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+      io.DisplaySize = ImVec2(400, 300);
+      io.DeltaTime = 1.0f / 60.0f;
+      bool drew = true;
+      for (float density : {1.0f, 2.0f}) {  // (a density change retires the wordmarks made before it)
+        io.DisplayFramebufferScale = ImVec2(density, density);
+        ImGui::NewFrame();
+        if (draws) {
+          icons::draw(ImGui::GetForegroundDrawList(), svgs[0].name, ImVec2(20, 20), 20.0f, IM_COL32_WHITE);
+          drew = icons::wordmark::draw(ImGui::GetForegroundDrawList(), "suite", ImVec2(40, 20), 24.0f, {IM_COL32_WHITE, IM_COL32_WHITE, IM_COL32_WHITE}) && drew;
+          drew = drew && icons::textureCount() >= 1 && icons::wordmark::cachedCount() == 1;
+        }
+        ImGui::Render();
+      }
+      if (keep) keep->push_back(c);
+      else ImGui::DestroyContext(c);
+      return drew;
+    };
+    window(false, nullptr);
+    const long long before = live;
+    window(false, nullptr);
+    expect(live == before, "a window that drew nothing leaves nothing behind");
+    std::vector<ImGuiContext*> open;
+    bool drew = true;
+    for (int i = 0; i < 5; ++i) drew = window(true, &open) && drew;
+    expect(drew, "five open windows each draw icons and a wordmark of their own");
+    ImGui::SetCurrentContext(open[4]);
+    const long long all = live;
+    ImGui::DestroyContext(open[0]);  // not the current one: the other four keep theirs
+    ImGui::SetCurrentContext(open[4]);
+    expect(icons::textureCount() >= 1 && icons::wordmark::cachedCount() == 1, "closing one window leaves another's icons and wordmarks");
+    expect(all - live > 4LL * icons::Atlas::kPage * icons::Atlas::kPage, "a closed window's icon page is freed at once");
+    for (int i = 1; i < 5; ++i) ImGui::DestroyContext(open[static_cast<size_t>(i)]);
+    std::printf("# held after closing five windows: %lld bytes\n", live - before);
+    expect(live == before, "closed windows leave no icon or wordmark textures behind");
+    expect(window(true, nullptr) && live == before, "a new window draws them again, and leaves nothing either");
+    ImGui::SetCurrentContext(nullptr);
+    ImGui::SetAllocatorFunctions(oldAlloc, oldFree, oldUser);
   }
   return finish();
 }

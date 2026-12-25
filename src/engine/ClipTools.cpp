@@ -1,5 +1,6 @@
 // Gridline: Loupe's audio tools on playlist audio clips. See ClipTools.h.
 #include "ClipTools.h"
+#include "../core/ClipLock.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include "ClipAudioEdit.h"
 #include "ClipOps.h"
 #include "ClipSource.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::cliptools {
 
@@ -35,10 +37,10 @@ void scaleTo(const Target& t, double rate, int64_t n, int64_t& a, int64_t& b, ed
     b = static_cast<int64_t>(std::llround(static_cast<double>(t.b) * k));
     part = {static_cast<int64_t>(std::llround(static_cast<double>(t.part.a) * k)), static_cast<int64_t>(std::llround(static_cast<double>(t.part.b) * k))};
   }
-  a = std::clamp<int64_t>(a, 0, n);
-  b = std::clamp<int64_t>(b, a, n);
-  part.a = std::clamp<int64_t>(part.a, 0, b - a);
-  part.b = std::clamp<int64_t>(part.b, part.a, b - a);
+  a = gl::clampSafe<int64_t>(a, 0, n);
+  b = gl::clampSafe<int64_t>(b, a, n);
+  part.a = gl::clampSafe<int64_t>(part.a, 0, b - a);
+  part.b = gl::clampSafe<int64_t>(part.b, part.a, b - a);
 }
 
 bool isSamplerChannel(const Channel& ch) { return ch.plugin.type == "gl.sampler"; }
@@ -91,11 +93,12 @@ bool target(const Song& s, ObjectId clip, double t0, double t1, Target& t, std::
   t.name = ch->name.empty() ? fs::u8path(file).stem().u8string() : uneditedName(ch->name);
   t.a = a, t.b = b;
   t.rate = src.sample->sampleRate;
+  t.frames = static_cast<int64_t>(src.sample->frames());
   t.reversed = clipPlaysReversed(*ch, *c);
   if (t1 > t0) {
     int64_t sa = 0, sb = 0;
     if (!clipedit::clipRangeFrames(s, clip, std::max(t0, c0), std::min(t1, c1), sa, sb)) return fail("The selection holds none of the clip's audio");
-    sa = std::clamp(sa, a, b), sb = std::clamp(sb, a, b);
+    sa = gl::clampSafe(sa, a, b), sb = gl::clampSafe(sb, a, b);
     if (sb <= sa) return fail("The selection holds none of the clip's audio");
     t.part = t.reversed ? ed::Range{b - sb, b - sa} : ed::Range{sa - a, sb - a};
     if (t.part.a == 0 && t.part.b == b - a) t.part = {};
@@ -118,6 +121,63 @@ ed::AudioPtr windowAudio(const Target& t, std::string* why) {
   ed::Audio w = ed::extract(full.a(), {a, b});
   if (t.reversed) turn(w);
   return std::make_shared<const ed::Audio>(std::move(w));
+}
+
+std::string clipFilePath(const Target& t, const std::string& dir) {
+  if (!t.reversed && t.a <= 0 && t.frames > 0 && t.b >= t.frames) return t.file;
+  uint64_t h = 1469598103934665603ull;
+  const auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+  for (const char c : t.file) mix(static_cast<unsigned char>(c));
+  std::error_code ec;
+  const fs::path src = fs::u8path(t.file);
+  mix(static_cast<uint64_t>(fs::file_size(src, ec)));  // (a file recorded again is another file)
+  mix(static_cast<uint64_t>(fs::last_write_time(src, ec).time_since_epoch().count()));
+  mix(static_cast<uint64_t>(t.a)), mix(static_cast<uint64_t>(t.b)), mix(t.reversed ? 1 : 0);
+  return ed::renderPath(dir, cleanFileName(t.name + " clip"), h);
+}
+
+bool writeClipFile(const Target& t, const std::string& path, bool* made, std::string* why) {
+  if (made) *made = false;
+  std::error_code ec;
+  if (path == t.file || fs::is_regular_file(fs::u8path(path), ec)) return true;
+  std::string err;
+  ed::Content full;
+  if (!ed::loadContent(t.file, full, &err) || full.frames() < 1) {
+    if (why) *why = err.empty() ? std::string("The audio could not be read") : err;
+    return false;
+  }
+  int64_t a = 0, b = 0;
+  ed::Range part;
+  scaleTo(t, full.rate(), full.frames(), a, b, part);
+  if (b - a < 1) {
+    if (why) *why = "The clip plays none of its audio";
+    return false;
+  }
+  ed::Audio w = ed::extract(full.a(), {a, b});
+  if (t.reversed) turn(w);
+  const fs::path to = fs::u8path(path), tmp = fs::u8path(path + ".part");
+  fs::create_directories(to.parent_path(), ec);
+  // origin: map (the sidecar below names the part of the source)
+  if (!ed::writeWavFile(tmp.u8string(), ed::makeContent(std::move(w)), 32, &err)) {
+    fs::remove(tmp, ec);
+    if (why) *why = err.empty() ? std::string("The new file could not be written") : err;
+    return false;
+  }
+  fs::rename(tmp, to, ec);
+  if (ec) {
+    if (why) *why = ec.message();
+    fs::remove(tmp, ec);
+    return false;
+  }
+  receipt::Origin og;
+  og.source = t.file;
+  og.kind = "edit";
+  og.start = static_cast<double>(a) / full.rate();
+  og.end = static_cast<double>(b) / full.rate();
+  og.reverse = t.reversed;
+  receipt::writeOrigin(path, og);
+  if (made) *made = true;
+  return true;
 }
 
 ed::ToolParams paramsFor(const ed::ToolParams& p, const Target& first, const Target& t) {
@@ -185,6 +245,7 @@ Result render(const Target& t, const ed::ToolParams& p, const std::string& dir, 
   std::error_code ec;
   fs::create_directories(fs::u8path(dir), ec);
   r.path = ed::renderPath(dir, cleanFileName(t.name + " " + ed::toolName(p.kind)), ed::audioHash(file.a()));
+  // origin: map (the v1 sidecar below names the edited part of the source; stage d maps it exactly)
   if (!fs::is_regular_file(fs::u8path(r.path), ec) && !ed::writeWavFile(r.path, file, 32, &err)) {
     r.error = err.empty() ? std::string("The new file could not be written") : err;
     r.path.clear();
@@ -281,7 +342,9 @@ std::string undoLabel(ed::ToolKind k, int clips) {
   return std::string(ed::toolName(k)) + (clips == 1 ? std::string(" clip") : " " + std::to_string(clips) + " clips");
 }
 
-int processClips(Document& d, const std::set<ObjectId>& clips, const ed::ToolParams& p, const std::string& dir, double t0, double t1, std::string* why) {
+int processClips(Document& d, const std::set<ObjectId>& all, const ed::ToolParams& p, const std::string& dir, double t0, double t1, std::string* why) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(d, clips)) return 0;  // K-581: before a file is written
   std::vector<Target> ts;
   for (const Clip& c : d.song().playlist) {
     if (!clips.count(c.id) || c.kind != ClipKind::Audio) continue;

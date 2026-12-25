@@ -1,0 +1,130 @@
+--- topic
+id: plugin[gl.fastdist]
+kind: window
+title: Clip Dist
+summary: A light distortion that clips or folds the sound above a threshold.
+keywords: [distortion, clip, fold, drive]
+tags: [plugins, effects]
+status: draft
+---
+Pre amp drives the sound in, Type picks curve A or B, and Mix and Post gain set the output. There are two engines, each with its own controls.
+
+--- topic
+id: plugin[gl.fastdist]/params/preAmp
+kind: pluginParam
+param: 0
+title: Pre amp
+summary: Drives the sound into the distortion, from −12 to +24 dB.
+keywords: [gain, drive, input]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.fastdist]/params/threshold
+kind: pluginParam
+param: 1
+title: Threshold
+summary: The level where clipping or folding starts.
+keywords: [threshold, ceiling]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.fastdist]/params/type
+kind: pluginParam
+param: 2
+title: Type
+summary: The distortion's curve: A or B.
+keywords: [type, curve]
+tags: [plugins, effects]
+status: draft
+---
+In Legacy, A clips and B folds back. In Reference, A squashes like a compressor and B bends the level curve.
+
+--- topic
+id: plugin[gl.fastdist]/params/mix
+kind: pluginParam
+param: 3
+title: Mix
+summary: How much of the distorted sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.fastdist]/params/postGain
+kind: pluginParam
+param: 4
+title: Post gain
+summary: Boosts or cuts the output.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.fastdist]/params/preAmp[#param:5]
+kind: pluginParam
+param: 5
+title: Pre amp
+summary: Drives the sound into the distortion, from about −13 to +11 dB.
+keywords: [gain, drive, input]
+tags: [plugins, effects]
+status: draft
+---
+It also changes the dry level. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.fastdist]/params/threshold[#param:6]
+kind: pluginParam
+param: 6
+title: Threshold
+summary: How hard the distortion works, from 1 (clean) to 10.
+keywords: [threshold, drive, amount]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.fastdist]/params/mix[#param:7]
+kind: pluginParam
+param: 7
+title: Mix
+summary: How much of the distorted sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.fastdist]/params/postGain[#param:8]
+kind: pluginParam
+param: 8
+title: Post gain
+summary: Turns the output down; at the top it is unchanged.
+keywords: [gain, output]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.fastdist]/params/referenceEngine
+kind: pluginParam
+param: 9
+title: Reference engine
+summary: Chooses the Reference or Legacy engine; each uses its own controls.
+keywords: [engine, reference, legacy]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.

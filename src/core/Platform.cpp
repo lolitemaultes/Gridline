@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <thread>
 #include <type_traits>
 #if defined(__linux__)
@@ -22,6 +23,7 @@
 #include <ole2.h>
 #include <process.h>
 #include <psapi.h>
+#include <io.h>
 #else
 #include <fcntl.h>
 #include <signal.h>
@@ -274,8 +276,13 @@ ThreadLift::ThreadLift(std::thread& t) {
   lifted_ = override_ != nullptr;
 #elif defined(_WIN32)
   // (the system's own threads: a HANDLE; a pthreads layer's handle is left alone)
-  if constexpr (std::is_pointer_v<std::thread::native_handle_type>)
-    lifted_ = SetThreadPriority(static_cast<HANDLE>(t.native_handle()), THREAD_PRIORITY_NORMAL) != 0;
+  // (a generic lambda: the branch for the other handle type is never compiled, e.g. MinGW's pthreads)
+  lifted_ = [](auto h) {
+    if constexpr (std::is_pointer_v<decltype(h)>)
+      return SetThreadPriority(static_cast<HANDLE>(h), THREAD_PRIORITY_NORMAL) != 0;
+    else
+      return false;
+  }(t.native_handle());
 #endif
 }
 
@@ -519,6 +526,131 @@ bool replaceFile(const std::string& from, const std::string& to, std::string* er
   if (std::rename(from.c_str(), to.c_str()) == 0) return true;
   if (err) *err = "cannot replace " + to + ": " + std::strerror(errno);
   return false;
+#endif
+}
+
+// ---- K-472 V9: durable files --------------------------------------------------------------------
+
+namespace {
+std::mutex& syncHookMutex() {
+  static std::mutex m;
+  return m;
+}
+std::function<int(const std::string&, bool)>& syncHook() {
+  static std::function<int(const std::string&, bool)> h;
+  return h;
+}
+// The errno a test makes this sync report (0: none).
+int syncFaultFor(const std::string& path, bool folder) {
+  std::lock_guard<std::mutex> lk(syncHookMutex());
+  return syncHook() ? syncHook()(path, folder) : 0;
+}
+// A failed sync lost data (false: the drive just cannot sync, which counts as synced).
+bool syncLost(int e) {
+  return e == EIO || e == ENOSPC
+#ifdef EDQUOT
+         || e == EDQUOT
+#endif
+      ;
+}
+}  // namespace
+
+void setSyncHookForTests(std::function<int(const std::string& path, bool folder)> hook) {
+  std::lock_guard<std::mutex> lk(syncHookMutex());
+  syncHook() = std::move(hook);
+}
+
+std::FILE* openFile(const std::string& path, const char* mode) {
+#if defined(_WIN32)
+  return _wfopen(widen(path).c_str(), widen(mode ? mode : "rb").c_str());
+#else
+  return std::fopen(path.c_str(), mode);
+#endif
+}
+
+bool syncOpenFile(std::FILE* f) {
+  if (!f) {
+    errno = EBADF;
+    return false;
+  }
+  if (const int e = syncFaultFor("", false)) {
+    errno = e;
+    return !syncLost(e);
+  }
+#if defined(_WIN32)
+  if (FlushFileBuffers(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(f))))) return true;
+  const DWORD code = GetLastError();
+  errno = code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL ? ENOSPC : code == ERROR_INVALID_FUNCTION ? EINVAL : EIO;
+  return !syncLost(errno);
+#else
+  const int fd = fileno(f);
+#if defined(__APPLE__)
+  if (::fcntl(fd, F_FULLFSYNC) == 0) return true;  // plain fsync leaves the bytes in the drive's cache
+#endif
+  if (::fsync(fd) == 0) return true;
+  return !syncLost(errno);
+#endif
+}
+
+bool syncFile(const std::string& path) {
+  if (const int e = syncFaultFor(path, false)) {
+    errno = e;
+    return !syncLost(e);
+  }
+#if defined(_WIN32)
+  HANDLE h = CreateFileW(widen(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    errno = GetLastError() == ERROR_ACCESS_DENIED ? EACCES : ENOENT;
+    return false;
+  }
+  const bool ok = FlushFileBuffers(h) != 0;
+  const DWORD code = ok ? 0 : GetLastError();
+  CloseHandle(h);
+  if (ok) return true;
+  errno = code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL ? ENOSPC : code == ERROR_INVALID_FUNCTION ? EINVAL : EIO;
+  return !syncLost(errno);
+#else
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+#if defined(__APPLE__)
+  bool ok = ::fcntl(fd, F_FULLFSYNC) == 0;
+  if (!ok) ok = ::fsync(fd) == 0;
+#else
+  const bool ok = ::fsync(fd) == 0;
+#endif
+  const int e = errno;
+  ::close(fd);
+  if (ok) return true;
+  errno = e;
+  return !syncLost(e);
+#endif
+}
+
+void syncFolder(const std::string& dir) {
+  (void)syncFaultFor(dir, true);  // (tests watch which folders are synced)
+#if !defined(_WIN32)
+  const int fd = ::open(dir.empty() ? "." : dir.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd >= 0) {
+    ::fsync(fd);
+    ::close(fd);
+  }
+#endif
+}
+
+bool longPathsOn() {
+#if defined(_WIN32)
+  // RtlAreLongPathsEnabled answers for this process (the manifest and the system setting together).
+  using Fn = BOOLEAN(WINAPI*)();
+  static const bool on = [] {
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    if (!nt) return false;
+    const auto fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(nt, "RtlAreLongPathsEnabled")));
+    return fn != nullptr && fn() != 0;
+  }();
+  return on;
+#else
+  return true;
 #endif
 }
 

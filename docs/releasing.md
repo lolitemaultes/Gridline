@@ -117,9 +117,10 @@ cannot be found or fetched, `crostini_image.py` uses the pinned milestone `FALLB
 instead, so a broken new index does not stop a release. There is no separate Chromebook package:
 Chromebook users install the Linux `.deb` (docs/chromeos.md).
 
-The **ChromeOS** workflow (`.github/workflows/chromeos.yml`) also builds Gridline and runs every
-test inside both images, then installs the `.deb` made there. It takes up to 2.5 hours per job, so
-it runs every Monday, on each version tag and on "Run workflow", not on every change.
+The **ChromeOS** workflow (`.github/workflows/chromeos.yml`) also builds Gridline and tests it
+inside both images (four jobs share the tests; the whole-catalogue audits are left out, as in the
+main CI), then installs the `.deb` made there. It takes hours, so it runs every Monday, on each
+version tag and on "Run workflow", not on every change.
 
 To check a release by hand on a Linux computer with Docker:
 
@@ -139,15 +140,22 @@ AUR, Homebrew, winget, Scoop, Chocolatey, FreeBSD port, COPR and snap files fill
 release. Submitting them is a manual step per channel.
 
 Each release also carries the plugin downloads of Gridline Suite and Suite Mini
-([gridline-suite.md](gridline-suite.md)), per suite: a pick-your-plugins installer per system
+([gridline-suite.md](gridline-suite.md)), every plugin a file of its own per format (built by the
+`gridline_singles` target), per suite: a pick-your-plugins installer per system
 (`Gridline-Suite[-Mini]-<version>-macos-universal.pkg`, `-windows-setup.exe` for x64 and ARM64,
-`-linux-<x86_64|aarch64>-setup.run`, `-<freebsd|openbsd|netbsd>-x86_64-setup.run`) and an
-all-plugins zip per system family (`-<macos|windows|linux|bsd>-all.zip`). The macOS job makes its
-own; `windows-plugins`, `linux-plugins` and `bsd-plugins` put together the suite bundles of each
-family's builds. All of them use `tools/release/suite-release.py` (stage, build, check): every
-bundle in a zip lists every plugin and keeps its execute bits, the .pkg shows one choice per
-plugin, the Windows setup installs for the current user and uninstalls, and one .run installs
-into a scratch folder. The Packaging workflow runs the same steps (without BSD) on its build
+`-linux-<x86_64|aarch64>-setup.run`, `-<freebsd|openbsd|netbsd>-x86_64-setup.run`) and the
+all-plugins zips (Gridline Suite: one per format and processor or system, `-linux-x86_64-vst3.zip`,
+macOS one per format; Suite Mini: one per family, `-<macos|windows|linux|bsd>-all.zip`; the split is
+`ZIPS` in `tools/release/package-plugins.py`). `downloads.json` lists every plugin file in the zips
+with its size and SHA-256; Gridline reads it (checked against `SHA256SUMS`) to download only the
+plugins a person ticks, with HTTP range requests. The app downloads carry no suite. The macOS job
+makes its own; `windows-plugins` puts together the plugin files of both Windows builds, and
+`linux-plugins` and `bsd-plugins` build in parts on separate runners (`suite-release.py build
+--only`; each Suite `.run` is about 18 minutes of xz), put together and checked by
+`linux-plugins-check` and `bsd-plugins-check`. All of them use `tools/release/suite-release.py`
+(stage, build, check): every zip holds every plugin of its suite once and keeps execute bits, the
+.pkg shows one choice per plugin, the Windows setup installs for the current user and uninstalls,
+and one .run installs into a scratch folder. The Packaging workflow runs the same steps (without BSD) on its build
 runs, as workflow artifacts only. The plugin bundles are signed ad hoc on macOS; the .pkg and
 the Windows setup are not signed.
 

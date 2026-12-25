@@ -1,0 +1,517 @@
+--- topic
+id: plugin[gl.vphaser]
+kind: window
+title: Retro Phaser
+summary: A vintage-style phaser with drive, noise, a colour shelf and an echo after it.
+keywords: [phaser, vintage, analog, sweep]
+tags: [plugins, effects]
+status: draft
+---
+The sweep can be tempo-synced, with six LFO shapes, or held still at a manual frequency. Feedback can be inverted.
+
+--- topic
+id: plugin[gl.vphaser]/params/stages
+kind: pluginParam
+param: 0
+title: Stages
+summary: How many phaser stages: more stages make more notches.
+keywords: [stages, notches, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only; the Reference model always uses four.
+
+--- topic
+id: plugin[gl.vphaser]/params/minFrequency
+kind: pluginParam
+param: 1
+title: Min frequency
+summary: The lowest point of the notches' sweep.
+keywords: [frequency, sweep, range, phaser]
+tags: [plugins, effects]
+status: draft
+---
+The shaded span in the graph is the sweep.
+
+--- topic
+id: plugin[gl.vphaser]/params/maxFrequency
+kind: pluginParam
+param: 2
+title: Max frequency
+summary: The highest point of the notches' sweep.
+keywords: [frequency, sweep, range, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/manual
+kind: pluginParam
+param: 3
+title: Manual
+summary: Holds the notches still at the manual frequency instead of sweeping.
+keywords: [manual, hold, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/manualFrequency
+kind: pluginParam
+param: 4
+title: Manual frequency
+summary: Where the notches sit while Manual is on.
+keywords: [manual, frequency, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/feedback
+kind: pluginParam
+param: 5
+title: Feedback
+summary: Feeds the phaser back into itself, for sharper, more resonant notches.
+keywords: [feedback, resonance, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/invertFeedback
+kind: pluginParam
+param: 6
+title: Invert feedback
+summary: Flips the feedback, which moves the notches and peaks.
+keywords: [invert, feedback, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/lfoShape
+kind: pluginParam
+param: 7
+title: LFO shape
+summary: The shape of the sweep: sine, triangle, square, ramps or random.
+keywords: [lfo, shape, sweep, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/speed
+kind: pluginParam
+param: 8
+title: Speed
+summary: How fast the notches sweep, from 0.02 to 150 Hz.
+keywords: [speed, rate, lfo, phaser]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model it stays within the speed range.
+
+--- topic
+id: plugin[gl.vphaser]/params/tempoSync
+kind: pluginParam
+param: 9
+title: Tempo sync
+summary: Locks the sweep to the song tempo.
+keywords: [sync, tempo, lfo, phaser]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model the sweep also follows the song position while it plays.
+
+--- topic
+id: plugin[gl.vphaser]/params/syncedSpeed
+kind: pluginParam
+param: 10
+title: Synced speed
+summary: How long one sweep is when synced, from 1/64 to 4 bars.
+keywords: [sync, speed, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/tension
+kind: pluginParam
+param: 11
+title: Tension
+summary: Bends the sweep so it lingers lower or higher.
+keywords: [tension, curve, sweep, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/lRPhase
+kind: pluginParam
+param: 12
+title: L/R phase
+summary: How far apart the left and right sweeps are.
+keywords: [stereo, phase, lfo, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/startPhase
+kind: pluginParam
+param: 13
+title: Start phase
+summary: Where the sweep starts.
+keywords: [start, phase, lfo, phaser]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model it applies when the song starts playing.
+
+--- topic
+id: plugin[gl.vphaser]/params/colorGain
+kind: pluginParam
+param: 14
+title: Color gain
+summary: Raises or lowers the lows with a shelf, from −12 to +30 dB.
+keywords: [color, shelf, bass, phaser]
+tags: [plugins, effects]
+status: draft
+---
+In the Legacy model it acts on the phased signal only; in Reference on the input, so the dry signal too.
+
+--- topic
+id: plugin[gl.vphaser]/params/colorFrequency
+kind: pluginParam
+param: 15
+title: Color frequency
+summary: Where the color shelf starts, from 40 to 1200 Hz.
+keywords: [color, frequency, shelf, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/inputHighPass
+kind: pluginParam
+param: 16
+title: Input high pass
+summary: Thins the lows going into the phaser.
+keywords: [high pass, input, filter, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/feedbackHighPass
+kind: pluginParam
+param: 17
+title: Feedback high pass
+summary: Thins the lows in the feedback.
+keywords: [high pass, feedback, filter, phaser]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference model's Classic engine it filters the input and feedback together, so it thins the phased sound even without feedback.
+
+--- topic
+id: plugin[gl.vphaser]/params/drive
+kind: pluginParam
+param: 18
+title: Drive
+summary: Saturates the phaser stages, for a warmer, analog sound.
+keywords: [drive, saturation, analog, phaser]
+tags: [plugins, effects]
+status: draft
+---
+The Reference model drives only its Analog engine and stops at +15 dB, keeping the level the same; the Legacy model only drives above 0 dB.
+
+--- topic
+id: plugin[gl.vphaser]/params/noise
+kind: pluginParam
+param: 19
+title: Noise
+summary: Adds a little noise, like old hardware.
+keywords: [noise, hiss, vintage, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/noiseGate
+kind: pluginParam
+param: 20
+title: Noise gate
+summary: Silences the added noise when nothing is playing.
+keywords: [gate, noise, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/monoInput
+kind: pluginParam
+param: 21
+title: Mono input
+summary: Sums the input to mono before the phaser.
+keywords: [mono, input, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/mix
+kind: pluginParam
+param: 22
+title: Mix
+summary: Blends the dry signal with the phased one; 50 % gives the deepest notches.
+keywords: [mix, dry, wet, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/echoOn
+kind: pluginParam
+param: 23
+title: Echo
+summary: Turns on the echo after the phaser.
+keywords: [echo, delay, phaser]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/echoTime
+kind: pluginParam
+param: 24
+title: Echo time
+summary: The echo's time when not synced, up to 1.5 s.
+keywords: [echo, time, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/echoSync
+kind: pluginParam
+param: 25
+title: Echo sync
+summary: Sets the echo time as a note length of the song tempo.
+keywords: [echo, sync, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/echoSynced
+kind: pluginParam
+param: 26
+title: Echo synced
+summary: The synced echo time as a note value.
+keywords: [echo, sync, note]
+tags: [plugins, effects]
+status: draft
+---
+Legacy model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/echoFeedback
+kind: pluginParam
+param: 27
+title: Echo feedback
+summary: How many repeats the echo makes.
+keywords: [echo, feedback, repeats]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/echoMix
+kind: pluginParam
+param: 28
+title: Echo mix
+summary: How loud the echo is.
+keywords: [echo, mix, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/echoStereo
+kind: pluginParam
+param: 29
+title: Echo stereo
+summary: How the echo spreads across left and right; the models differ.
+keywords: [echo, stereo, ping pong]
+tags: [plugins, effects]
+status: draft
+---
+In the Legacy model it lengthens the right side and moves towards ping-pong. In the Reference model 50 % is neutral, and the ends lean the echo to one side.
+
+--- topic
+id: plugin[gl.vphaser]/params/echoLowPass
+kind: pluginParam
+param: 30
+title: Echo low pass
+summary: Darkens the echo's repeats.
+keywords: [echo, low pass, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/echoHighPass
+kind: pluginParam
+param: 31
+title: Echo high pass
+summary: Thins the echo's repeats.
+keywords: [echo, high pass, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.vphaser]/params/phaserModel
+kind: pluginParam
+param: 32
+title: Phaser model
+summary: Which engine plays: Reference (new) or Legacy (older projects).
+keywords: [model, engine, legacy, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Projects saved before the choice existed load on Legacy.
+
+--- topic
+id: plugin[gl.vphaser]/params/highQuality
+kind: pluginParam
+param: 33
+title: High quality
+summary: Runs the phaser at 8 times the sample rate instead of 4; adds a little latency.
+keywords: [quality, oversampling, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/engine
+kind: pluginParam
+param: 34
+title: Engine
+summary: Classic (clean stages) or Analog (saturating stages, where Drive works).
+keywords: [engine, classic, analog, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/speedRangeLow
+kind: pluginParam
+param: 35
+title: Speed range low
+summary: The slowest the speed can go.
+keywords: [speed, range, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/speedRangeHigh
+kind: pluginParam
+param: 36
+title: Speed range high
+summary: The fastest the speed can go.
+keywords: [speed, range, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/depthAtSpeed
+kind: pluginParam
+param: 37
+title: Depth at speed
+summary: How wide the sweep stays at high speeds; lower narrows it as the speed rises.
+keywords: [depth, speed, sweep, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/depthPullDown
+kind: pluginParam
+param: 38
+title: Depth pull-down
+summary: Lowers the sweep further as the speed rises.
+keywords: [depth, speed, sweep, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/syncedPeriod
+kind: pluginParam
+param: 39
+title: Synced period
+summary: How long one sweep is when synced, in beats.
+keywords: [sync, period, phaser]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/echoKeepPitch
+kind: pluginParam
+param: 40
+title: Echo keep pitch
+summary: Off, changing the echo time bends its pitch; on, it crossfades instead.
+keywords: [echo, pitch, time]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/echoSyncedTime
+kind: pluginParam
+param: 41
+title: Echo synced time
+summary: The synced echo time, in steps and ticks.
+keywords: [echo, sync, time]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.
+
+--- topic
+id: plugin[gl.vphaser]/params/echoLaw
+kind: pluginParam
+param: 42
+title: Echo law
+summary: Which version of the echo plays; set by the project, not in the editor.
+keywords: [echo, version]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only. New phasers use version 2, which filters only the repeats.
+
+--- topic
+id: plugin[gl.vphaser]/params/latencyLaw
+kind: pluginParam
+param: 43
+title: Latency law
+summary: A fixed latency for imported projects; not in the editor.
+keywords: [latency, import]
+tags: [plugins, effects]
+status: draft
+---
+Reference model only.

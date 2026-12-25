@@ -1,6 +1,8 @@
 // Gridline - J-192: Import from URL popup, settings and hooks (see UrlImportUi.h).
 #include "UrlImportUi.h"
+#include "../core/Motion.h"  // K-475 A1
 #include "GridlineVersion.h"
+#include "../core/ClipLock.h"
 #include "../core/HeldFeatures.h"
 #include "../core/ThreadName.h"
 #include "Keys.h"
@@ -304,17 +306,18 @@ constexpr double kToolsTimeout = 15 * 60.0;
 
 // The copies Gridline keeps current, from where the tools are found (no macOS unblock copies here:
 // that waits for an import).
-mt::ToolsPlan toolsPlan() {
+// K-498: `setupMissing` (the start-up check) also sets up a tool that is not there yet.
+mt::ToolsPlan toolsPlan(bool setupMissing = false) {
   const mt::Search se = search();
-  return mt::planToolsUpdate(mt::locateYtdlp(se), mt::locateFfmpeg(se), mt::installDir(), GRIDLINE_VERSION, update::currentTarget());
+  return mt::planToolsUpdate(mt::locateYtdlp(se), mt::locateFfmpeg(se), mt::installDir(), GRIDLINE_VERSION, update::currentTarget(), setupMissing);
 }
 
 // Starts updating yt-dlp and ffmpeg in the background. False when nothing is Gridline's to update
 // or a job is running.
-bool launchToolsUpdate(double timeout) {
+bool launchToolsUpdate(double timeout, bool setupMissing = false) {
   State& s = S();
   if (s.upd || s.reinstall) return false;
-  const mt::ToolsPlan plan = toolsPlan();
+  const mt::ToolsPlan plan = toolsPlan(setupMissing);
   if (!plan.ytdlp && !plan.ffmpeg) return false;
   s.upd = std::make_unique<mt::ToolsUpdater>();
   s.upd->start(net(), plan, timeout);
@@ -471,7 +474,7 @@ void startImport(App& a) {
 
 int freeTrack(const Song& x, const std::vector<int>& taken) {
   for (int t = 0; t < kMaxPlaylistTracks; ++t) {
-    bool used = std::find(taken.begin(), taken.end(), t) != taken.end();
+    bool used = cliplock::locked(x, t) || std::find(taken.begin(), taken.end(), t) != taken.end();  // K-581
     for (const auto& c : x.playlist) used = used || c.track == t;
     if (!used) return t;
   }
@@ -537,7 +540,7 @@ void finishImport(App& a, const std::vector<ul::Result>& results) {
     if (placed.size() == 1 || !st.target.multiFile)
       a.notify("Imported " + first + " into " + tgt, false, placed.front().path);
     else
-      a.notify("Imported " + std::to_string(placed.size()) + " files into " + tgt, false, dir);
+      a.notify("Imported " + std::to_string(placed.size()) + " files into " + tgt, false, dir);  // count-ok: 2 or more (one file is named)
     a.uiSound(uisound::Event::Import);
     return;
   }
@@ -548,7 +551,7 @@ void finishImport(App& a, const std::vector<ul::Result>& results) {
   if (channels) {
     for (const auto& p : placed) sampleCache().get(p.path);  // decoded before the edit (clip lengths)
     const Tick at = static_cast<Tick>(std::max(0.0, a.engine.mode() == PlayMode::Song ? a.engine.position() : 0.0));
-    a.doc.editSong(placed.size() == 1 ? "import from URL" : "import from URL (" + std::to_string(placed.size()) + " items)", [&](Song& x) {
+    if (!a.doc.editSong(placed.size() == 1 ? "import from URL" : "import from URL (" + std::to_string(placed.size()) + " items)", [&](Song& x) {
       std::vector<int> taken;
       for (const auto& p : placed) {
         Channel c;
@@ -571,7 +574,7 @@ void finishImport(App& a, const std::vector<ul::Result>& results) {
         x.playlist.push_back(k);
         x.playlist.back().length = audioClipNaturalLength(x, x.playlist.back());
       }
-    });
+    })) return;
     if (clips) a.showPlaylist = true;
     a.syncEngine();
   }
@@ -582,7 +585,7 @@ void finishImport(App& a, const std::vector<ul::Result>& results) {
   if (placed.size() == 1)
     a.notify("Imported " + first + where, false, placed.front().path);
   else
-    a.notify("Imported " + std::to_string(placed.size()) + " files" + wheres, false, dir);
+    a.notify("Imported " + std::to_string(placed.size()) + " files" + wheres, false, dir);  // count-ok: 2 or more (one file is named)
   a.uiSound(uisound::Event::Import);
 }
 
@@ -694,7 +697,7 @@ void bar(float f, bool indeterminate) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(q, ImVec2(q.x + kW, q.y + 4), P.surface950, 2);
   if (indeterminate) {  // a moving segment
-    const float t = static_cast<float>(std::fmod(ImGui::GetTime() * 0.6, 1.0));
+    const float t = motion::sweep(ImGui::GetTime(), 0.6, 0.35f);  // K-475 A1
     const float x0 = q.x + (kW + 120) * t - 120;
     dl->AddRectFilled(ImVec2(std::max(q.x, x0), q.y), ImVec2(std::min(q.x + kW, x0 + 120), q.y + 4), P.accent, 2);
   } else {
@@ -791,7 +794,7 @@ void drawFetching(App& a) {
   ImGui::Dummy(ImVec2(0, theme::kS2));
   urlRow(a, false);
   ImGui::Dummy(ImVec2(0, theme::kS2));
-  const int dots = static_cast<int>(ImGui::GetTime() * 3.0) % 4;
+  const int dots = motion::dots(ImGui::GetTime(), 3.0, 4);  // K-475 A1
   ImGui::TextColored(theme::vec(P.textDim), "%s%s", tr("Reading the link"), std::string(static_cast<size_t>(dots), '.').c_str());
   bar(0, true);
   rightsNote();
@@ -823,7 +826,7 @@ void infoCard(App& a) {
   add(in.site.empty() ? ul::hostOf(in.url) : in.site);
   if (in.playlist) {
     char b[64];
-    std::snprintf(b, sizeof b, tr("Playlist, %d items"), static_cast<int>(in.entries.size()));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(in.entries.size()), "Playlist, %d item", "Playlist, %d items").c_str());
     add(b);
   } else if (in.duration > 0) {
     add(ul::formatTime(in.duration));
@@ -915,7 +918,7 @@ void drawPreview(App& a) {
       int n = 0;
       for (char c : s.picked) n += c ? 1 : 0;
       char b[64];
-      std::snprintf(b, sizeof b, tr("%d of %d chosen"), n, static_cast<int>(s.picked.size()));
+      std::snprintf(b, sizeof b, "%s", i18n::pluralf(static_cast<long>(s.picked.size()), "%d of %d chosen", "%d of %d chosen", n, static_cast<int>(s.picked.size())).c_str());
       ImGui::AlignTextToFramePadding();
       ImGui::TextColored(theme::vec(P.textFaint), "%s", b);
       ImGui::SameLine();
@@ -1036,7 +1039,7 @@ void drawError(App& a) {
   if (S().errorBack == Screen::Entry && (!s.yt.found() || !s.ff.found()) && s.lead.find("yourself") == std::string::npos)
     wrapped(mt::systemPackagesHint(), P.textDim);
   ImGui::Dummy(ImVec2(kW, theme::kS2));
-  const float wd = buttonW("Copy details"), wb = buttonW("Back"), wc = buttonW("Close");
+  const float wd = buttonW("Copy details"), wb = buttonW(C_("go back", "Back")), wc = buttonW("Close");
   const float x0 = ImGui::GetCursorPosX();
   if (ui::TextButton("Copy details", false, wd, "Copy the link, the programs used and their error output, for a bug report")) {
     ImGui::SetClipboardText(errorDetails().c_str());
@@ -1049,7 +1052,7 @@ void drawError(App& a) {
   }
   ImGui::SameLine();
   ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), x0 + kW - (wb + wc + theme::kS2)));
-  const bool back = ui::TextButton("Back", false, wb);
+  const bool back = ui::TextButton(C_("go back", "Back"), false, wb);
   ImGui::SameLine(0, theme::kS2);
   const bool cl = ui::PrimaryButton("Close", wc) || ::gl::keys::escapePressed();
   if (back) {
@@ -1243,7 +1246,7 @@ void draw(App& a) {
       s.shownAt = ImGui::GetTime();
     }
   }
-  const float appear = std::clamp(static_cast<float>((ImGui::GetTime() - s.shownAt) / 0.18), 0.0f, 1.0f);
+  const float appear = motion::ease(ImGui::GetTime(), s.shownAt, 0.18);  // K-475 A1
   const float ease = 1.0f - (1.0f - appear) * (1.0f - appear);
   // Centred every frame: the popup changes height between its screens.
   ui::PlaceNextDialog(ImVec2(kW + 2 * theme::kS6, 0), ImGuiCond_Always);
@@ -1420,10 +1423,15 @@ bool startupUpdate(App& a, bool automated, bool disabled) {
   readEnv();
   if (disabled || s.upd || update::disabledByEnvironment()) return false;
   if (automated && !usingFake()) return false;  // scripted runs never touch the network (the offline stand-in may run)
+  // K-498: test runs (GRIDLINE_NO_PLUGIN_SCAN) never download either; the offline stand-in may run.
+  if (const char* t = std::getenv("GRIDLINE_NO_PLUGIN_SCAN"); t && *t && !usingFake()) return false;
   const Settings& st = a.settings;
   const int64_t last = static_cast<int64_t>(st.getNumber("import.urlLastUpdateCheck"));
-  if (!mt::startupDue(st.getBool("update.auto"), st.getBool("import.urlAutoUpdate"), last, wallNow(), false)) return false;
-  return launchToolsUpdate(kToolsTimeout);
+  // K-498: the packages no longer carry yt-dlp and ffmpeg: a missing one is set up here, behind the
+  // splash and in the background like the daily update, under the same two switches.
+  const bool setsUp = toolsPlan(true).setsUp();
+  if (!mt::startupDue(st.getBool("update.auto"), st.getBool("import.urlAutoUpdate"), last, wallNow(), false, setsUp)) return false;
+  return launchToolsUpdate(kToolsTimeout, true);
 }
 
 bool toolsUpdateRunning() { return S().upd != nullptr; }

@@ -99,6 +99,22 @@ struct NoteVibrato {
 };
 
 // One piano-roll note.
+// K-603: how a word is sung in this song, as the user corrected it. `split`: its syllables ("riv-er"), empty = worked out. `sounds`:
+// how it is said ("R IH1 V ER0"), empty = worked out.
+struct OwnWord {
+  std::string word;  // in small letters, without signs around it
+  std::string split, sounds;
+  bool operator==(const OwnWord& o) const { return word == o.word && split == o.split && sounds == o.sounds; }
+};
+// K-603: what a note sings (core/SingWords.h). "-" holds the vowel of the note before.
+struct NoteWord {
+  std::string text;     // its word, or its part of one ("ri" of "river"); empty = none
+  std::string sounds;   // how it is sung ("R IH1"), empty = as the word is said
+  bool goesOn = false;  // the word goes on in the next note that has one
+  bool empty() const { return text.empty() && sounds.empty(); }
+  bool operator==(const NoteWord& o) const { return text == o.text && sounds == o.sounds && goesOn == o.goesOn; }
+};
+
 struct Note {
   Tick start = 0;               // ticks from pattern/clip start
   Tick length = kDefaultPpq;    // ticks
@@ -144,6 +160,10 @@ struct Note {
   // edit treats the note as an ordinary one (moves, copies and transposes carry the data). Empty
   // for every other note.
   std::vector<uint8_t> tracker;
+  // K-657: the name a person chose for it in the Score ("Db", not "C#"), 0 = none (core/NoteSpelling.h). For reading only; it
+  // counts while the note has that pitch class.
+  uint8_t writtenAs = 0;
+  NoteWord word;  // K-603: what it sings; every instrument that does not sing leaves it alone
 
   // {start, length, pitch, velocity} keeps working everywhere (without
   // missing-initializer warnings for the property fields).
@@ -151,16 +171,17 @@ struct Note {
   Note(Tick start_, Tick length_, int pitch_, int velocity_)
       : start(start_), length(length_), pitch(pitch_), velocity(velocity_) {}
 
+  // (writtenAs is none: it does not play)
   bool hasProps() const {
     return pan != 0 || fine != 0 || release != kNoteReleaseDefault || modX != kNoteModCentre || modY != kNoteModCentre ||
            color != 0 || slide || porta || muted || group != 0 || program >= 0 || !bend.empty() || step || !tracker.empty() ||
-           !pressure.empty() || !timbre.empty() || vib.active();
+           !pressure.empty() || !timbre.empty() || vib.active() || !word.empty();
   }
   bool operator==(const Note& o) const {
     return start == o.start && length == o.length && pitch == o.pitch && velocity == o.velocity && pan == o.pan &&
            fine == o.fine && release == o.release && modX == o.modX && modY == o.modY && color == o.color &&
            slide == o.slide && porta == o.porta && muted == o.muted && group == o.group && program == o.program && frac == o.frac && endFrac == o.endFrac &&
-           bend == o.bend && step == o.step && tracker == o.tracker && pressure == o.pressure && timbre == o.timbre && vib == o.vib;
+           bend == o.bend && step == o.step && tracker == o.tracker && pressure == o.pressure && timbre == o.timbre && vib == o.vib && writtenAs == o.writtenAs && word == o.word;
   }
 };
 
@@ -286,6 +307,11 @@ struct Clip {
   // and, when its channel resamples, its pitch follows its speed (a record
   // played faster or slower). Synced clips without it keep their pitch.
   bool tempoLock = false;
+  // K-94: an audio clip separated from the song's video keeps to its picture: its start follows from the video's place
+  // and `audioStart` when the tempo or the video moves (its sample's time 0 is the video's). Moved by hand: no longer.
+  bool withVideo = false;
+  // ... where its sound is to begin (its sample's seconds). `audioStart` can lie up to a tick later: clips begin on ticks.
+  double videoEdge = 0;
   bool reverse = false;
   // Recording takes (J-8): clips recorded in the same loop-recording session
   // share a take group; `take` is the pass number (0 = first). kNoId = none.
@@ -334,7 +360,7 @@ struct Clip {
            loopLength == o.loopLength && muted == o.muted && audioStart == o.audioStart &&
            audioEnd == o.audioEnd && fadeIn == o.fadeIn && fadeOut == o.fadeOut && gain == o.gain && pan == o.pan && pitch == o.pitch &&
            speedPitch == o.speedPitch && rateFit == o.rateFit &&
-           stretch == o.stretch && syncBpm == o.syncBpm && tempoLock == o.tempoLock && reverse == o.reverse && takeGroup == o.takeGroup &&
+           stretch == o.stretch && syncBpm == o.syncBpm && tempoLock == o.tempoLock && withVideo == o.withVideo && videoEdge == o.videoEdge && reverse == o.reverse && takeGroup == o.takeGroup &&
            take == o.take && takeRating == o.takeRating && launched == o.launched && launchOnce == o.launchOnce && launchSet == o.launchSet && group == o.group && fadeInShape == o.fadeInShape &&
            fadeOutShape == o.fadeOutShape && fadeInTension == o.fadeInTension && fadeOutTension == o.fadeOutTension &&
            fadeInManual == o.fadeInManual && fadeOutManual == o.fadeOutManual &&

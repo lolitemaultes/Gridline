@@ -1065,7 +1065,9 @@ struct TwinRef::Engine {
     if (revOn) rev.process(outL, outR, n);
     if (dly.on) delay(outL, outR, n);
     const float g = std::max(level, 0.0f);
-    for (int i = 0; i < n; ++i) outL[i] = outL[i] * g, outR[i] = outR[i] * g;
+    // K-535 F1: the Level law spans -36..+60 dB (kept as measured); the output is clipped to ±1 like the
+    // drum reference, so high Level settings cannot put +50 dBFS into the mix. Below full scale: unchanged.
+    for (int i = 0; i < n; ++i) outL[i] = std::clamp(outL[i] * g, -1.0f, 1.0f), outR[i] = std::clamp(outR[i] * g, -1.0f, 1.0f);
   }
 
   void applyEvents() {

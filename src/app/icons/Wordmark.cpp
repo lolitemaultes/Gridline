@@ -101,11 +101,31 @@ void registerTexture(ImTextureData* t) {
   ImGui::RegisterUserTexture(t);
 }
 
+// The context goes (a plugin window closed): its wordmarks go with it (see IconTexture.cpp).
+void contextGone(ImGuiContext* ctx, ImGuiContextHook*) {
+  auto it = states().find(ctx);
+  if (it == states().end()) return;
+  auto drop = [&](ImTextureData* t) {
+    if (!t) return;
+    if (ctx->UserTextures.contains(t)) ImGui::UnregisterUserTexture(t);
+    IM_DELETE(t);
+  };
+  for (auto& [k, e] : it->second->entries) drop(e.tex);
+  for (ImTextureData* t : it->second->retired) drop(t);
+  states().erase(it);
+}
+
 // Frees the textures the backend has destroyed; on a density change retires
 // every cached wordmark (they are rasterised again at the new device height).
 State& state() {
   auto& p = states()[ImGui::GetCurrentContext()];
-  if (!p) p = std::make_unique<State>();
+  if (!p) {
+    p = std::make_unique<State>();
+    ImGuiContextHook gone;
+    gone.Type = ImGuiContextHookType_Shutdown;
+    gone.Callback = contextGone;
+    ImGui::AddContextHook(ImGui::GetCurrentContext(), &gone);
+  }
   State& st = *p;
   ImGuiContext& g = *ImGui::GetCurrentContext();
   for (size_t i = 0; i < st.retired.size();) {
@@ -161,7 +181,7 @@ const Entry* entry(const std::string& key, float height) {
     it = st.entries.emplace(std::make_pair(idx, devH), e).first;
   }
   Entry& e = it->second;
-  if (e.ok && !ImGui::GetCurrentContext()->UserTextures.contains(e.tex)) registerTexture(e.tex);  // a new context at this address
+  if (e.ok && !ImGui::GetCurrentContext()->UserTextures.contains(e.tex)) registerTexture(e.tex);
   return e.ok ? &e : nullptr;
 }
 

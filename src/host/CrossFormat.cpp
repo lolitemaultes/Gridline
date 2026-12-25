@@ -1,6 +1,7 @@
 // Gridline: a project's third-party plugin opening in another installed format (K-78). See CrossFormat.h.
 #include "CrossFormat.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -149,6 +150,11 @@ void setLoad(Json& plugin, const ident::Identity& id, const LoadNote& n) {
   ij->object["load"] = toJson(n);
 }
 
+// A record with a name and nothing else the plugin itself would have told.
+bool bare(const ident::Identity& id) {
+  return id.vendor.empty() && id.version.empty() && id.instrument < 0 && id.inputs < 0 && id.outputs < 0 && id.aliases.empty() && id.paramNames.empty();
+}
+
 // Converts one saved state in place (`p` a plugin object). True when it was replaced.
 bool resolvePlugin(Json& project, const Slot* s, Json& p, std::vector<std::string>* report, bool remap) {
   PluginState st = pluginStateFromJson(p);
@@ -160,16 +166,23 @@ bool resolvePlugin(Json& project, const Slot* s, Json& p, std::vector<std::strin
     // A stand-in's record of its plugin stays exactly as saved, and so does a plugin the stand-in step
     // is about to replace (its record becomes that stand-in's original).
     if (!remap || standin::familyOf(st.type, id.name, id.vendor) != standin::Family::None) return false;
+    // The channel's or track's name helped to find a match; it is not the plugin's name and stays out of the record. An
+    // earlier version wrote a track's name there: a record that knows nothing but that name loses it again.
+    ident::Identity known = savedIdentity(st);
+    if (s && s->base >= kSlotBase && bare(known) && known.name == s->name) {
+      known.name.clear();
+      if (auto it = p.object.find("ident"); it != p.object.end() && it->second.is(Json::Type::Object)) it->second.object.erase("name");
+    }
     LoadNote n;
     n.from = st.type;
-    n.name = id.name.empty() ? (s ? s->name : std::string()) : id.name;
+    n.name = known.name;
     n.via = "missing";
     for (const auto& c : ranked) {
       if (n.suggest.size() >= 6) break;
       n.suggest.push_back(c.cls->type);
     }
     if (!ranked.empty()) n.confidence = ident::confidenceName(ranked.front().confidence);
-    setLoad(p, id, n);
+    setLoad(p, known, n);
     if (report && !ranked.empty()) report->push_back(describe(n));
     return false;
   }
@@ -298,6 +311,23 @@ ident::Identity savedIdentity(const PluginState& st, const std::string& hintName
   return id;
 }
 
+std::string storedName(const PluginState& st) {
+  if (const std::string name = savedIdentity(st).name; !name.empty()) return name;
+  const size_t c = st.type.find(':');
+  if (c == std::string::npos || st.type.compare(0, 3, "au:") == 0) return {};  // (an AU's id is four letter codes)
+  const size_t at = st.type.find_last_of("./#:");
+  const std::string part = st.type.substr(at + 1);
+  int letters = 0, others = 0;
+  bool hex = part.size() >= 8;
+  for (char ch : part) {
+    const unsigned char u = static_cast<unsigned char>(ch);
+    if (std::isalpha(u) || u >= 0x80) ++letters;
+    else ++others;
+    hex = hex && (std::isxdigit(u) || ch == '-' || ch == '{' || ch == '}');
+  }
+  return !hex && letters >= 3 && letters > others ? part : std::string();
+}
+
 std::vector<ident::Candidate> candidatesFor(const ident::Identity& id) {
   return ident::rank(id, hostedClasses(), formatOrder(pluginPrefs().preferredFormat), skipClass);
 }
@@ -374,15 +404,19 @@ void resolveProjectJson(Json& project, std::vector<std::string>* report) {
 }
 
 std::string describe(const LoadNote& n) {
-  const std::string name = n.name.empty() ? n.from : n.name;
+  PluginState from;
+  from.type = n.from;
+  const std::string known = n.name.empty() ? storedName(from) : n.name;
+  const std::string name = known.empty() ? n.from : known;
   if (n.via == "missing") {
+    const std::string which = known.empty() ? "Unknown plugin (" + n.from + ")" : name + " (" + formatLabelOf(n.from) + ")";
     const MissingStatus ms = missingStatus(n.from);
     std::string reason = "is not installed";
     if (ms == MissingStatus::NotScannedYet) reason = "has not been scanned yet";
     else if (ms == MissingStatus::Scanning) reason = "is waiting for the plugin scan";
     else if (ms == MissingStatus::FormatDisabled) reason = "format is disabled in Plugin Manager";
-    if (n.suggest.empty()) return name + " (" + formatLabelOf(n.from) + ") " + reason;
-    return name + " (" + formatLabelOf(n.from) + ") " + reason + "; a possible match needs your confirmation in its plugin window";
+    if (n.suggest.empty()) return which + " " + reason;
+    return which + " " + reason + "; a possible match needs your confirmation in its plugin window";
   }
   if (n.via == "upgrade" || n.how.find("Serum -> Serum 2") != std::string::npos) {
     std::string s = std::string("Serum (") + formatLabelOf(n.from) + ") is not installed: opened installed " + name + " (" + formatLabelOf(n.to) + ")";

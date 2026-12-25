@@ -1,20 +1,20 @@
 # Gridline: K-456, the playlist clip menus are short and hold no value fields or parameter names.
 # Runs the app hidden (isolated config and HOME, SDL's dummy audio driver, off-screen 1440x900) with
 # a clip's whole menu pinned open (--menu patclip / arrclip / autoclip: the pattern, audio and
-# automation clip menus as the playlist opens them, ContextMenus.cpp drawDevMenu), in each layout
-# (Studio, Clips, Smooth, Tracker). The menu writes its top level (MENUDUMP: one row per line, a
+# automation clip menus as the playlist opens them, ContextMenus.cpp drawDevMenu), in Studio and the
+# Tracker. The menu writes its top level (MENUDUMP: one row per line, a
 # value field as "{ value } Label", "--- Name" for a heading, a dashed line for a separator) and its
 # whole tree (MENUTREE: "Parent > Item"). For every menu:
 #   1. at most kMaxTop rows at the top level (separators not counted);
 #   2. no value field at the top level (the audio clip's gain, pitch and fades were inline) and no
 #      parameter name ("Drives: <parameter>" on the automation clip, the fields' labels);
-#   3. Studio, Smooth and Tracker open with the clip's name as the title (the pattern clip's came
+#   3. Studio and Tracker open with the clip's name as the title (the pattern clip's came
 #      after five rows) and end with Delete; no separator first or last and never two in a row;
 #   4. every row each menu had before (tests/k456_clip_menu_rows_before.txt) is still in its tree,
 #      and the audio clip's fields are in its "Gain, pan, pitch and fades" submenu (--menu cliplevels
 #      draws that submenu's body: the four fields are there);
-#   5. the layout's own words: the mute row is "Mute clip" in Studio and Tracker, "Mute region" in
-#      Smooth and "Deactivate" in Clips, in every clip kind's menu, and no other layout's word.
+#   5. the layout's own words: the mute row is "Mute clip" in Studio and Tracker, in every clip kind's
+#      menu, and never another layout's word ("Mute region", "Deactivate").
 # Then (6) the new Delete row in a collaboration session (two hidden Gridline windows over real ICE,
 # Studio): Alex clicks Delete in an audio clip's menu; the clip goes on both computers; Alex's undo
 # brings it back on both.
@@ -93,13 +93,13 @@ endfunction()
 # The value fields' labels: never a row of their own at the top level.
 set(paramNames "Gain;Pitch;Fade in;Fade out")
 
-set(kLayouts "studio;live;logic;tracker")
-set(kNames "Studio;Clips;Smooth;Tracker")
+set(kLayouts "studio;tracker")
+set(kNames "Studio;Tracker")
 set(kMenus "patclip;arrclip;autoclip")
 set(kTitles "Beat;Take;Perc cutoff")
 file(STRINGS "${BEFORE}" before)
 set(checkedRows 0)
-foreach(li RANGE 3)
+foreach(li RANGE 1)
   list(GET kLayouts ${li} lay)
   list(GET kNames ${li} layName)
   foreach(mi RANGE 2)
@@ -159,23 +159,15 @@ foreach(li RANGE 3)
     if(rows GREATER kMaxTop)
       fail("${layName} ${menu}: ${rows} rows at the top level (at most ${kMaxTop})")
     endif()
-    # 3. the title first and Delete last (Studio, Smooth and Tracker; Clips leads with its edit block)
-    if(NOT lay STREQUAL "live" AND NOT last MATCHES "^Delete( |$)")
+    # 3. the title first and Delete last
+    if(NOT last MATCHES "^Delete( |$)")
       fail("${layName} ${menu}: the menu ends with \"${last}\", not Delete")
     endif()
-    if(NOT lay STREQUAL "live")
-      if(NOT first STREQUAL "--- ${title}")
-        fail("${layName} ${menu}: the menu opens with \"${first}\", not its title \"${title}\"")
-      endif()
+    if(NOT first STREQUAL "--- ${title}")
+      fail("${layName} ${menu}: the menu opens with \"${first}\", not its title \"${title}\"")
     endif()
     # 5. the layout's word for the mute row (the top level), and no other layout's word anywhere
-    if(lay STREQUAL "live")
-      set(mute "Deactivate")
-    elseif(lay STREQUAL "logic")
-      set(mute "Mute region")
-    else()
-      set(mute "Mute clip")
-    endif()
+    set(mute "Mute clip")
     set(hasMute 0)
     foreach(l IN LISTS lines)
       if(l MATCHES "^${mute}( \\(|$)")
@@ -213,7 +205,7 @@ foreach(li RANGE 3)
         math(EXPR missing "${missing} + 1")
       endif()
     endforeach()
-    if(menu STREQUAL "arrclip" AND NOT lay STREQUAL "live")
+    if(menu STREQUAL "arrclip")
       string(FIND "${segs}" "\nGain, pan, pitch and fades\n" at)
       if(at LESS 0)
         fail("${layName} arrclip: no \"Gain, pan, pitch and fades\" submenu")

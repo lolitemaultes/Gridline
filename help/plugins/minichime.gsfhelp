@@ -1,0 +1,65 @@
+--- topic
+id: plugin[gl.minichime]
+kind: window
+title: Chime
+summary: A bank of tuned resonators that makes the sound ring at a chosen pitch.
+keywords: [resonator, chime, bell, pitch]
+tags: [plugins, effects]
+status: draft
+---
+Note sets the pitch, and Decay and Bright set the length and tone of the ringing. Partials picks all overtones, odd ones only, or a hollow bell-like set.
+
+--- topic
+id: plugin[gl.minichime]/params/note
+kind: pluginParam
+param: 0
+title: Note
+summary: The pitch the chime rings at.
+keywords: [note, pitch]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minichime]/params/decay
+kind: pluginParam
+param: 1
+title: Decay
+summary: How long the chime rings.
+keywords: [decay, ring]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minichime]/params/bright
+kind: pluginParam
+param: 2
+title: Bright
+summary: How bright the chime is.
+keywords: [bright, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minichime]/params/partials
+kind: pluginParam
+param: 3
+title: Partials
+summary: The chime's overtones: all, odd only, or a hollow bell-like set.
+keywords: [partials, overtones]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minichime]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

@@ -1,0 +1,627 @@
+# Gridline help topics in de: written by tools/help/help_po.py (sparse: translated texts only).
+# msgctxt is the topic id, as in assets/i18n/help.pot. Missing texts fall back to the interface catalogue,
+# then to English. "#, fuzzy" marks a text still waiting for a native speaker's review (shown meanwhile).
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+
+msgctxt "settings/score/allChannels"
+msgid "All channels in the Score"
+msgstr "Alle Kanäle in der Partitur"
+
+msgctxt "settings/score/allChannels"
+msgid "The Score shows every channel with notes in the pattern, one under the other."
+msgstr "Die Partitur zeigt jeden Kanal, der im Pattern Noten hat, untereinander."
+
+msgctxt "settings/score/allChannels"
+msgid "score, channels, parts, notation"
+msgstr "Partitur, Kanäle, Stimmen, Notation"
+
+msgctxt "settings/score/allChannels"
+msgid "Set with All channels in the Score's menu. Click a channel's staff to edit that channel."
+msgstr "Einstellbar mit „Alle Kanäle“ im Menü der Partitur. Klicken Sie auf das Notensystem eines Kanals, um diesen Kanal zu bearbeiten."
+
+msgctxt "type:button.icon"
+msgid "Icon button"
+msgstr "Symbolschaltfläche"
+
+msgctxt "type:button.icon"
+msgid "Click the icon to do what it shows; point at it to read its name."
+msgstr "Auf das Symbol klicken, um auszuführen, was es zeigt; darauf zeigen, um seinen Namen zu lesen."
+
+msgctxt "type:button.icon"
+msgid "icon, button"
+msgstr "Symbol, Schaltfläche"
+
+msgctxt "type:button.icon"
+msgid "Its name and, where it has one, its key show in the status line and in a tooltip after a moment."
+msgstr "Der Name der Schaltfläche und, falls vorhanden, ihr Tastenkürzel erscheinen in der Statuszeile und nach einem Moment in einem Tooltip."
+
+msgctxt "type:button.push"
+msgid "Button"
+msgstr "Schaltfläche"
+
+msgctxt "type:button.push"
+msgid "Click to do what it says."
+msgstr "Klicken, um auszuführen, was darauf steht."
+
+msgctxt "type:button.push"
+msgid "button, click"
+msgstr "Schaltfläche, klicken"
+
+msgctxt "type:button.push"
+msgid "A button acts when you let go of the mouse; a few act at once when pressed. Point at it to read what it does in the\nstatus line."
+msgstr "Eine Schaltfläche löst aus, wenn Sie die Maustaste loslassen; einige wenige schon beim Drücken. Darauf zeigen, um in der Statuszeile zu lesen, was sie tut."
+
+msgctxt "type:button.toggle"
+msgid "Switch"
+msgstr "Schalter"
+
+msgctxt "type:button.toggle"
+msgid "Click to turn it on or off."
+msgstr "Klicken, um ihn ein- oder auszuschalten."
+
+msgctxt "type:button.toggle"
+msgid "switch, toggle, on, off"
+msgstr "Schalter, umschalten, ein, aus"
+
+msgctxt "type:button.toggle"
+msgid "A switch shows its state: lit when on. Each click changes it."
+msgstr "Ein Schalter zeigt seinen Zustand: Er leuchtet, wenn er eingeschaltet ist. Jeder Klick schaltet ihn um."
+
+msgctxt "type:choice.dropdown"
+msgid "List box"
+msgstr "Listenfeld"
+
+msgctxt "type:choice.dropdown"
+msgid "Click to open the list, then click an item to choose it."
+msgstr "Klicken, um die Liste zu öffnen, dann auf einen Eintrag klicken, um ihn zu wählen."
+
+msgctxt "type:choice.dropdown"
+msgid "list, dropdown, choose"
+msgstr "Liste, Dropdown, Aufklappliste, wählen"
+
+msgctxt "type:choice.dropdown"
+msgid "The box shows what is chosen now. The list closes when you choose an item or click elsewhere."
+msgstr "Das Feld zeigt, was gerade gewählt ist. Die Liste schließt sich, wenn Sie einen Eintrag wählen oder woanders klicken."
+
+msgctxt "type:choice.segmented"
+msgid "Choice buttons"
+msgstr "Auswahlschaltflächen"
+
+msgctxt "type:choice.segmented"
+msgid "Click one of the buttons to choose it."
+msgstr "Auf eine der Schaltflächen klicken, um sie zu wählen."
+
+msgctxt "type:choice.segmented"
+msgid "choice, segments, option"
+msgstr "Auswahl, Segmente, Option"
+
+msgctxt "type:choice.segmented"
+msgid "One button of the row is chosen at a time. A label too long for its button is shortened; point at it to read it\nin full."
+msgstr "In der Reihe ist immer genau eine Schaltfläche gewählt. Eine Beschriftung, die zu lang für ihre Schaltfläche ist, wird gekürzt; darauf zeigen, um sie vollständig zu lesen."
+
+msgctxt "type:fader.volume"
+msgid "Volume fader"
+msgstr "Lautstärke-Fader"
+
+msgctxt "type:fader.volume"
+msgid "Drag the handle to set the level; double-click returns it to its default."
+msgstr "Den Griff ziehen, um den Pegel einzustellen; ein Doppelklick setzt ihn auf seinen Standardwert zurück."
+
+msgctxt "type:fader.volume"
+msgid "fader, volume, level, gain"
+msgstr "Fader, Lautstärke, Pegel, Verstärkung"
+
+msgctxt "type:fader.volume"
+msgid "Drag the handle; the whole travel covers the whole range, and **Shift** gives fine steps. The mouse wheel moves it\nin small steps. A tick marks the default. Double-click returns it to its default; at its default, double-click to\ntype a value. Right-click for its menu."
+msgstr "Den Griff ziehen; der ganze Weg deckt den ganzen Bereich ab, mit **Shift** in feinen Schritten. Das Mausrad bewegt ihn in kleinen Schritten. Ein Strich markiert den Standardwert. Ein Doppelklick setzt ihn auf seinen Standardwert zurück; steht er dort, öffnet ein Doppelklick die Werteingabe. Ein Rechtsklick öffnet sein Menü."
+
+msgctxt "type:fader.volume"
+msgid "A whole drag is one undo step."
+msgstr "Ein ganzer Ziehvorgang ist ein Rückgängig-Schritt."
+
+msgctxt "type:field.number"
+msgid "Number field"
+msgstr "Zahlenfeld"
+
+msgctxt "type:field.number"
+msgid "Drag sideways to change the number, or double-click to type one."
+msgstr "Seitwärts ziehen, um die Zahl zu ändern, oder doppelklicken, um eine einzugeben."
+
+msgctxt "type:field.number"
+msgid "number, value, field, type"
+msgstr "Zahl, Wert, Feld, eingeben"
+
+msgctxt "type:field.number"
+msgid "Drag left or right; hold **Alt** for slower steps or **Shift** for faster ones. Double-click, or Ctrl-click, turns\nit into a text box: type the number and press Enter."
+msgstr "Nach links oder rechts ziehen; mit gehaltener **Alt**-Taste in langsameren, mit **Shift** in schnelleren Schritten. Ein Doppelklick oder Ctrl-Klick macht daraus ein Textfeld: die Zahl eingeben und Enter drücken."
+
+msgctxt "type:knob.bipolar"
+msgid "Knob with a centre"
+msgstr "Drehregler mit Mitte"
+
+msgctxt "type:knob.bipolar"
+msgid "Drag up or down to turn it either way; double-click returns it to its default."
+msgstr "Nach oben oder unten ziehen, um ihn in beide Richtungen zu drehen; ein Doppelklick setzt ihn auf seinen Standardwert zurück."
+
+msgctxt "type:knob.bipolar"
+msgid "knob, centre, drag, fine"
+msgstr "Drehregler, Mitte, ziehen, fein"
+
+msgctxt "type:knob.bipolar"
+msgid "It works like any knob; its value is shown from the centre, the neutral position, so you can see which way it is\nturned. Drag up or down, with **Shift** for fine steps, or use the mouse wheel. Double-click returns it to its\ndefault; at its default, double-click to type a value."
+msgstr "Er funktioniert wie jeder Drehregler; sein Wert wird von der Mitte aus angezeigt, der neutralen Stellung, sodass Sie sehen, in welche Richtung er gedreht ist. Nach oben oder unten ziehen, mit **Shift** in feinen Schritten, oder das Mausrad benutzen. Ein Doppelklick setzt ihn auf seinen Standardwert zurück; steht er dort, öffnet ein Doppelklick die Werteingabe."
+
+msgctxt "type:knob.stepped"
+msgid "Stepped knob"
+msgstr "Stufenregler"
+
+msgctxt "type:knob.stepped"
+msgid "Drag up or down to step through its values."
+msgstr "Nach oben oder unten ziehen, um seine Werte durchzugehen."
+
+msgctxt "type:knob.stepped"
+msgid "knob, step, choice"
+msgstr "Drehregler, Stufe, Auswahl"
+
+msgctxt "type:knob.stepped"
+msgid "It moves in fixed steps, or through a list of choices; the mouse wheel moves one step at a time. Double-click\nreturns it to its default; at its default, double-click to type a value. Right-click for its menu."
+msgstr "Er bewegt sich in festen Stufen oder durch eine Liste von Möglichkeiten; das Mausrad bewegt ihn jeweils um eine Stufe. Ein Doppelklick setzt ihn auf seinen Standardwert zurück; steht er dort, öffnet ein Doppelklick die Werteingabe. Ein Rechtsklick öffnet sein Menü."
+
+msgctxt "type:knob.unipolar"
+msgid "Knob"
+msgstr "Drehregler"
+
+msgctxt "type:knob.unipolar"
+msgid "Drag up or down to turn it; double-click returns it to its default."
+msgstr "Nach oben oder unten ziehen, um ihn zu drehen; ein Doppelklick setzt ihn auf seinen Standardwert zurück."
+
+msgctxt "type:knob.unipolar"
+msgid "knob, drag, default, fine"
+msgstr "Drehregler, ziehen, Standardwert, fein"
+
+msgctxt "type:knob.unipolar"
+msgid "Drag up to raise it and down to lower it; hold **Shift** for fine steps. The mouse wheel turns it too. Double-click\nreturns it to its default; double-click it at its default to type a value."
+msgstr "Nach oben ziehen hebt ihn an, nach unten ziehen senkt ihn; mit gehaltener **Shift**-Taste geht es in feinen Schritten. Auch das Mausrad dreht ihn. Ein Doppelklick setzt ihn auf seinen Standardwert zurück; steht er schon dort, öffnet ein Doppelklick die Werteingabe."
+
+msgctxt "type:knob.unipolar"
+msgid "Right-click for its menu: reset, type a value, and for most knobs automation, controller links and modulation. The\nstatus line shows the value while you point at it or drag."
+msgstr "Ein Rechtsklick öffnet sein Menü: zurücksetzen, einen Wert eingeben und bei den meisten Reglern Automation, Controller-Verknüpfungen und Modulation. Die Statuszeile zeigt den Wert, solange Sie auf ihn zeigen oder ziehen."
+
+msgctxt "type:lamp.led"
+msgid "Lamp"
+msgstr "Leuchte"
+
+msgctxt "type:lamp.led"
+msgid "A small light that shows a state, such as a signal or a switch being on."
+msgstr "Eine kleine Leuchte, die einen Zustand zeigt, etwa ein anliegendes Signal oder einen eingeschalteten Schalter."
+
+msgctxt "type:lamp.led"
+msgid "lamp, led, light"
+msgstr "Leuchte, LED, Lämpchen, Licht"
+
+msgctxt "type:lamp.led"
+msgid "A lamp only shows; where it can be clicked, its own help says what the click does."
+msgstr "Eine Leuchte zeigt nur an; wo sie anklickbar ist, erklärt ihre eigene Hilfe, was der Klick bewirkt."
+
+msgctxt "type:meter.peak"
+msgid "Level meter"
+msgstr "Pegelanzeige"
+
+msgctxt "type:meter.peak"
+msgid "Shows how loud the sound is right now."
+msgstr "Zeigt, wie laut der Klang gerade ist."
+
+msgctxt "type:meter.peak"
+msgid "meter, level, peak, clip"
+msgstr "Anzeige, Pegel, Meter, Spitze, Übersteuerung"
+
+msgctxt "type:meter.peak"
+msgid "Most meters run from -60 to +6 dB and change colour near the top. A thin line holds the highest level for a\nmoment; it turns red above 0 dB, where the sound clips."
+msgstr "Die meisten Anzeigen reichen von -60 bis +6 dB und wechseln oben die Farbe. Eine dünne Linie hält den höchsten Pegel einen Moment fest; über 0 dB, wo der Klang übersteuert, wird sie rot."
+
+msgctxt "statusBar"
+msgid "Status bar"
+msgstr "Statusleiste"
+
+msgctxt "statusBar"
+msgid "The line along the bottom that names what the pointer is over."
+msgstr "Die Zeile am unteren Rand, die nennt, was sich unter dem Mauszeiger befindet."
+
+msgctxt "statusBar/status"
+msgid "Status line"
+msgstr "Statuszeile"
+
+msgctxt "statusBar/status"
+msgid "Names the control under the pointer and what it does."
+msgstr "Nennt das Bedienelement unter dem Mauszeiger und was es tut."
+
+msgctxt "statusBar/status"
+msgid "It shows the same text as the control's tooltip, and the key that does the same thing where there is one."
+msgstr "Sie zeigt denselben Text wie der Tooltip des Bedienelements und, wo es eines gibt, das Tastenkürzel, das dasselbe tut."
+
+msgctxt "topBar"
+msgid "Top bar"
+msgstr "Obere Leiste"
+
+msgctxt "topBar"
+msgid "The bar along the top: menus, transport, tempo and window buttons."
+msgstr "Die Leiste am oberen Rand: Menüs, Transport, Tempo und Fensterschaltflächen."
+
+msgctxt "topBar/capture"
+msgid "Capture"
+msgstr "Erfassen"
+
+msgctxt "topBar/capture"
+msgid "Turns what you just played into notes, even when nothing was recording."
+msgstr "Macht aus dem gerade Gespielten Noten, auch wenn keine Aufnahme lief."
+
+msgctxt "topBar/capture"
+msgid "right-click: options"
+msgstr "Rechtsklick: Optionen"
+
+msgctxt "topBar/capture"
+msgid "Capture what you just played · {key} · {actions}"
+msgstr "Das gerade Gespielte erfassen · {key} · {actions}"
+
+msgctxt "topBar/capture"
+msgid "capture, played, phrase, recover"
+msgstr "erfassen, capture, gespielt, Phrase, wiederherstellen"
+
+msgctxt "topBar/capture"
+msgid "Click to capture the last phrase you played on your MIDI keyboard or the typing keyboard, in one undo step. While\nthere is something new to take, the button is lit and shows a dot; pointing at it says how many notes and the tempo\nyou seem to have played at. Right-click, or click the arrow beside it, for the options. See the command's help for\nwhere the notes go."
+msgstr "Klicken erfasst in einem Rückgängig-Schritt die letzte Phrase, die Sie auf dem MIDI-Keyboard oder der Computertastatur gespielt haben. Solange es etwas Neues zu erfassen gibt, leuchtet die Schaltfläche und zeigt einen Punkt; zeigen Sie darauf, nennt sie die Zahl der Noten und das Tempo, in dem Sie offenbar gespielt haben. Ein Rechtsklick oder ein Klick auf den Pfeil daneben öffnet die Optionen. Wohin die Noten kommen, steht in der Hilfe des Befehls."
+
+msgctxt "topBar/captureOptions"
+msgid "Capture options"
+msgstr "Erfassen-Optionen"
+
+msgctxt "topBar/captureOptions"
+msgid "Capture's options: what to take, the tempo it was played at, how long to keep"
+msgstr "Optionen für das Erfassen: was übernommen wird, in welchem Tempo es gespielt wurde, wie lange es aufbewahrt wird"
+
+msgctxt "topBar/captureOptions"
+msgid "capture, options, passes, quantise, keep"
+msgstr "erfassen, Optionen, Durchgänge, quantisieren, aufbewahren"
+
+msgctxt "topBar/captureOptions"
+msgid "Opens Capture's options: how much to take (the last phrase, the last 4, 8 or 16 bars, or everything kept), from which\ninput, whether to keep the last pass, merge the passes or make a take of each, the tempo, the beat the notes start on\nand whether their starts snap, the punch range only, recordings you undid, whether Gridline listens to what you play,\nand for how many minutes it keeps it."
+msgstr "Öffnet die Optionen für das Erfassen: wie viel übernommen wird (die letzte Phrase, die letzten 4, 8 oder 16 Takte oder alles Aufbewahrte), von welchem Eingang, ob nur der letzte Durchgang bleibt, die Durchgänge zusammengeführt werden oder jeder einen eigenen Take bekommt, das Tempo, der Schlag, auf dem die Noten beginnen, und ob ihre Anfänge einrasten, ob nur der Punch-Bereich zählt, rückgängig gemachte Aufnahmen, ob Gridline mithört, was Sie spielen, und wie viele Minuten lang es das aufbewahrt."
+
+msgctxt "topBar/home"
+msgid "Home"
+msgstr "Start"
+
+msgctxt "topBar/home"
+msgid "Recent projects and templates (right-click: main menu)"
+msgstr "Zuletzt verwendete Projekte und Vorlagen (Rechtsklick: Hauptmenü)"
+
+msgctxt "topBar/home"
+msgid "Click to show the start screen with your recent projects and templates; the open project stays behind it.\nRight-click for the main menu."
+msgstr "Klicken, um den Startbildschirm mit Ihren zuletzt verwendeten Projekten und Vorlagen anzuzeigen; das offene Projekt bleibt dahinter. Ein Rechtsklick öffnet das Hauptmenü."
+
+msgctxt "topBar/masterPitch"
+msgid "Master pitch"
+msgstr "Master-Tonhöhe"
+
+msgctxt "topBar/masterPitch"
+msgid "Transposes the whole song in semitones."
+msgstr "Transponiert den ganzen Song in Halbtönen."
+
+msgctxt "topBar/masterPitch"
+msgid "pitch, transpose"
+msgstr "Tonhöhe, transponieren"
+
+msgctxt "topBar/masterPitch"
+msgid "Drag to change it; double-click puts it back to 0. Right-click for the knob menu, such as linking it to a controller."
+msgstr "Ziehen ändert sie; ein Doppelklick setzt sie auf 0 zurück. Ein Rechtsklick öffnet das Reglermenü, etwa zum Verknüpfen mit einem Controller."
+
+msgctxt "topBar/masterVolume"
+msgid "Master volume"
+msgstr "Master-Lautstärke"
+
+msgctxt "topBar/masterVolume"
+msgid "The level of the whole song at the output."
+msgstr "Der Pegel des ganzen Songs am Ausgang."
+
+msgctxt "topBar/masterVolume"
+msgid "volume, master"
+msgstr "Lautstärke, Master"
+
+msgctxt "topBar/masterVolume"
+msgid "Drag to change it; double-click puts it back to the default. Right-click for the knob menu."
+msgstr "Ziehen ändert sie; ein Doppelklick setzt sie auf den Standardwert zurück. Ein Rechtsklick öffnet das Reglermenü."
+
+msgctxt "topBar/metronome"
+msgid "Metronome"
+msgstr "Metronom"
+
+msgctxt "topBar/metronome"
+msgid "Turns the metronome click on or off."
+msgstr "Schaltet den Metronomklick ein oder aus."
+
+msgctxt "topBar/metronome"
+msgid "Metronome ({key})"
+msgstr "Metronom ({key})"
+
+msgctxt "topBar/metronome"
+msgid "click, metronome, beat"
+msgstr "Klick, Metronom, Schlag"
+
+msgctxt "topBar/metronome"
+msgid "Plays a click on every beat while the song plays, higher on the first beat of each bar. In pattern mode it\nfollows the pattern's meter, in song mode the song's."
+msgstr "Spielt während der Wiedergabe auf jedem Schlag einen Klick, auf dem ersten Schlag jedes Takts höher. Im Pattern-Modus folgt er der Taktart des Patterns, im Song-Modus der des Songs."
+
+msgctxt "topBar/metronome"
+msgid "The click is added after the master, so the mixer and the OUT meter do not hear it. A count-in clicks whether the\nmetronome is on or not. Right-click to link the button to a controller."
+msgstr "Der Klick kommt nach dem Master hinzu, sodass ihn weder der Mixer noch die OUT-Anzeige hören. Ein Vorzähler klickt auch bei ausgeschaltetem Metronom. Ein Rechtsklick verknüpft die Schaltfläche mit einem Controller."
+
+msgctxt "topBar/mode[#option:*]"
+msgid "Play mode choice"
+msgstr "Wahl des Wiedergabemodus"
+
+msgctxt "topBar/mode[#option:*]"
+msgid "Chooses how the song plays: pattern, song or live."
+msgstr "Wählt, wie der Song abgespielt wird: Pattern, Song oder Live."
+
+msgctxt "topBar/mode[#option:*]"
+msgid "mode, pattern, song, live"
+msgstr "Modus, Pattern, Song, Live"
+
+msgctxt "topBar/mode[#option:*]"
+msgid "Live launches the clips of the playlist's live area by hand, from the playlist or the pads."
+msgstr "Live startet die Clips im Live-Bereich der Playlist von Hand, aus der Playlist oder von den Pads."
+
+msgctxt "topBar/more"
+msgid "More controls"
+msgstr "Weitere Regler"
+
+msgctxt "topBar/more"
+msgid "Shows the controls the bar has no room for."
+msgstr "Zeigt die Bedienelemente, für die in der Leiste kein Platz ist."
+
+msgctxt "topBar/more"
+msgid "more, overflow, hidden"
+msgstr "mehr, Überlauf, ausgeblendet"
+
+msgctxt "topBar/more"
+msgid "When the window is too narrow for the whole bar, the panels that do not fit (such as the master volume, the level and\nload monitor or the window buttons) move into this menu. Widen the window and they come back onto the bar."
+msgstr "Ist das Fenster zu schmal für die ganze Leiste, wandern die Bereiche, die nicht passen (etwa die Master-Lautstärke, die Pegel- und Lastanzeige oder die Fensterschaltflächen), in dieses Menü. Wird das Fenster breiter, kehren sie in die Leiste zurück."
+
+msgctxt "topBar/newPattern"
+msgid "New pattern"
+msgstr "Neues Pattern"
+
+msgctxt "topBar/newPattern"
+msgid "Adds a new pattern."
+msgstr "Fügt ein neues Pattern hinzu."
+
+msgctxt "topBar/newPattern"
+msgid "New pattern ({key})"
+msgstr "Neues Pattern ({key})"
+
+msgctxt "topBar/newPattern"
+msgid "pattern, new, add"
+msgstr "Pattern, Muster, neu, hinzufügen"
+
+msgctxt "topBar/newPattern"
+msgid "Adds a pattern of one bar with 16 steps per bar at the end of the pattern list, names it Pattern and a\nnumber, and selects it so the channel rack and piano roll edit it. It is not placed in the playlist."
+msgstr "Fügt am Ende der Pattern-Liste ein Pattern von einem Takt mit 16 Schritten pro Takt hinzu, benennt es mit „Pattern“ und einer Nummer und wählt es aus, sodass Kanal-Rack und Pianorolle es bearbeiten. In die Playlist wird es nicht gesetzt."
+
+msgctxt "topBar/newPattern"
+msgid "One undo step. A project holds up to 999 patterns."
+msgstr "Ein Rückgängig-Schritt. Ein Projekt fasst bis zu 999 Patterns."
+
+msgctxt "topBar/pattern"
+msgid "Selected pattern"
+msgstr "Ausgewähltes Pattern"
+
+msgctxt "topBar/pattern"
+msgid "The pattern the channel rack and the piano roll edit."
+msgstr "Das Pattern, das Kanal-Rack und Pianorolle bearbeiten."
+
+msgctxt "topBar/pattern"
+msgid "click to choose, scroll to step, right-click: rename & options"
+msgstr "Klicken zum Wählen, Mausrad zum Weiterschalten, Rechtsklick: Umbenennen und Optionen"
+
+msgctxt "topBar/pattern"
+msgid "Selected pattern: {actions} (edited by the channel rack and piano roll)"
+msgstr "Ausgewähltes Pattern: {actions} (bearbeitet von Kanal-Rack und Pianorolle)"
+
+msgctxt "topBar/pattern"
+msgid "pattern, select, rename"
+msgstr "Pattern, Muster, auswählen, umbenennen"
+
+msgctxt "topBar/pattern"
+msgid "Shows the pattern being edited. Click to choose another from the list; right-click a row there for that\npattern's menu. The mouse wheel steps to the previous or next pattern."
+msgstr "Zeigt das Pattern, das bearbeitet wird. Klicken, um ein anderes aus der Liste zu wählen; ein Rechtsklick auf eine Zeile dort öffnet das Menü dieses Patterns. Das Mausrad schaltet zum vorigen oder nächsten Pattern."
+
+msgctxt "topBar/pattern"
+msgid "Right-click the box for the pattern's menu: insert one before, clone, rename, colour, length, meter, transpose,\nsplit by channel, select in the playlist, move up or down, or delete. A pattern the arrangement uses asks before\nit is deleted."
+msgstr "Ein Rechtsklick auf das Feld öffnet das Menü des Patterns: eines davor einfügen, klonen, umbenennen, Farbe, Länge, Taktart, transponieren, nach Kanal teilen, in der Playlist auswählen, nach oben oder unten verschieben oder löschen. Bei einem Pattern, das im Arrangement verwendet wird, fragt Gridline vor dem Löschen nach."
+
+msgctxt "topBar/performance"
+msgid "Performance"
+msgstr "Leistung"
+
+msgctxt "topBar/performance"
+msgid "Master output level and audio processing load (click: Performance window)"
+msgstr "Ausgangspegel des Masters und Last der Audioverarbeitung (Klick: Fenster „Leistung“)"
+
+msgctxt "topBar/performance"
+msgid "OUT shows the master's level, CPU how busy the audio processing is (its bar changes colour above 80 %). Click to open\nthe Performance window."
+msgstr "OUT zeigt den Pegel des Masters, CPU, wie ausgelastet die Audioverarbeitung ist (ihr Balken wechselt die Farbe, sobald 80 % überschritten sind). Klicken öffnet das Fenster „Leistung“."
+
+msgctxt "topBar/play"
+msgid "Play"
+msgstr "Abspielen"
+
+msgctxt "topBar/play"
+msgid "Play / pause (Space)"
+msgstr "Wiedergabe / Pause (Space)"
+
+msgctxt "topBar/play"
+msgid "Starts playback, or pauses it while playing. Space does the same. Right-click to link the button to a\ncontroller."
+msgstr "Startet die Wiedergabe oder hält sie während der Wiedergabe an. Die Leertaste (Space) bewirkt dasselbe. Ein Rechtsklick verknüpft die Schaltfläche mit einem Controller."
+
+msgctxt "topBar/position"
+msgid "Song position"
+msgstr "Song-Position"
+
+msgctxt "topBar/position"
+msgid "right-click for the time format"
+msgstr "Rechtsklick für das Zeitformat"
+
+msgctxt "topBar/position"
+msgid "position, time"
+msgstr "Position, Zeit"
+
+msgctxt "topBar/position"
+msgid "Shows where the song is playing. Right-click to choose how the time is shown."
+msgstr "Zeigt, wo der Song gerade spielt. Rechtsklick wählt, wie die Zeit angezeigt wird."
+
+msgctxt "topBar/record"
+msgid "Record"
+msgstr "Aufnahme"
+
+msgctxt "topBar/record"
+msgid "Records notes, controller moves and the armed mixer inputs."
+msgstr "Nimmt Noten, Controller-Bewegungen und die scharfgeschalteten Mixer-Eingänge auf."
+
+msgctxt "topBar/record"
+msgid "right-click: what to record, punch, count-in"
+msgstr "Rechtsklick: was aufgenommen wird, Punch, Vorzähler"
+
+msgctxt "topBar/record"
+msgid "Record: notes, controller moves and armed mixer inputs ({actions})"
+msgstr "Aufnahme: Noten, Controller-Bewegungen und scharfgeschaltete Mixer-Eingänge ({actions})"
+
+msgctxt "topBar/record"
+msgid "record, punch, count-in"
+msgstr "Aufnahme, Punch, Vorzähler"
+
+msgctxt "topBar/record"
+msgid "Arms recording; it does not start playback. Armed while stopped, the next Play records, after a count-in\nwhen one is set. Armed while playing, recording starts at once. Shift-click arms without opening the record\ncontrols."
+msgstr "Schaltet die Aufnahme scharf; die Wiedergabe startet dadurch nicht. Im Stillstand scharfgeschaltet, nimmt das nächste Abspielen auf, nach einem Vorzähler, wenn einer eingestellt ist. Während der Wiedergabe scharfgeschaltet, beginnt die Aufnahme sofort. Shift-Klick schaltet scharf, ohne die Aufnahme-Einstellungen zu öffnen."
+
+msgctxt "topBar/record"
+msgid "Right-click for what to record (audio, notes, automation, other messages), punch and count-in, takes, note\noptions and more. These options belong to you on this computer, not to the project."
+msgstr "Ein Rechtsklick wählt, was aufgenommen wird (Audio, Noten, Automation, andere Nachrichten), Punch und Vorzähler, Takes, Noten-Optionen und mehr. Diese Optionen gehören Ihnen auf diesem Computer, nicht dem Projekt."
+
+msgctxt "topBar/stop"
+msgid "Stop"
+msgstr "Stopp"
+
+msgctxt "topBar/stop"
+msgid "Stops playback and returns to the set song position."
+msgstr "Hält die Wiedergabe an und kehrt zur gesetzten Song-Position zurück."
+
+msgctxt "topBar/stop"
+msgid "right-click: options"
+msgstr "Rechtsklick: Optionen"
+
+msgctxt "topBar/stop"
+msgid "Stop and return to the set song position; press again (or double-click) to go back to the beginning and silence everything ({actions})"
+msgstr "Anhalten und zur gesetzten Song-Position zurückkehren; erneut drücken (oder doppelklicken), um zum Anfang zu gehen und alles verstummen zu lassen ({actions})"
+
+msgctxt "topBar/stop"
+msgid "stop, silence, position"
+msgstr "Stopp, Stille, Position"
+
+msgctxt "topBar/stop"
+msgid "The first press stops playback, releases every sounding note and, by default, returns to the song position\nyou last set. Pressed again while stopped, it goes back to the beginning; if nothing played in between, it\nalso silences everything still ringing."
+msgstr "Der erste Druck hält die Wiedergabe an, beendet jede klingende Note und kehrt standardmäßig zur zuletzt gesetzten Song-Position zurück. Im Stillstand erneut gedrückt, springt er zum Anfang; hat dazwischen nichts gespielt, verstummt auch alles, was noch nachklingt."
+
+msgctxt "topBar/stop"
+msgid "Right-click to choose whether Stop returns to the set position, whether the song stops at its end instead of\nlooping, or to stop all sound at once."
+msgstr "Ein Rechtsklick öffnet die Optionen: ob Stopp zur gesetzten Position zurückkehrt, ob der Song an seinem Ende anhält, statt in Schleife zu spielen, oder alle Klänge sofort stoppen."
+
+msgctxt "topBar/tap"
+msgid "Tap tempo"
+msgstr "Tempo tippen"
+
+msgctxt "topBar/tap"
+msgid "Sets the tempo from your clicks, one on every beat."
+msgstr "Stellt das Tempo nach Ihren Klicks ein, einer auf jedem Schlag."
+
+msgctxt "topBar/tap"
+msgid "Tap tempo: click on every beat. The tempo follows from the second tap, and a pause of over 2 seconds starts over. Right-click to link a controller. ({key})"
+msgstr "Tempo tippen: auf jeden Schlag klicken. Das Tempo folgt ab dem zweiten Tippen, eine Pause von über 2 Sekunden beginnt von vorn. Ein Rechtsklick verknüpft einen Controller. ({key})"
+
+msgctxt "topBar/tap"
+msgid "tap, tempo, bpm"
+msgstr "tippen, Tempo, BPM"
+
+msgctxt "topBar/tap"
+msgid "Click on every beat: from the second click the tempo follows the average of the last eight. A pause of more\nthan two seconds starts a new run. The tempo stays between 10 and 522 BPM, rounded to 0.1."
+msgstr "Auf jeden Schlag klicken: Ab dem zweiten Klick folgt das Tempo dem Mittel der letzten acht. Eine Pause von mehr als zwei Sekunden beginnt eine neue Reihe. Das Tempo bleibt zwischen 10 und 522 BPM, auf 0,1 gerundet."
+
+msgctxt "topBar/tap"
+msgid "A whole run of taps is one undo step. Right-click to link the button to a controller."
+msgstr "Eine ganze Tipp-Reihe ist ein Rückgängig-Schritt. Ein Rechtsklick verknüpft die Schaltfläche mit einem Controller."
+
+msgctxt "topBar/tempo"
+msgid "Tempo"
+msgstr "Tempo"
+
+msgctxt "topBar/tempo"
+msgid "The song tempo in beats per minute."
+msgstr "Das Songtempo in Schlägen pro Minute."
+
+msgctxt "topBar/tempo"
+msgid "Tempo (BPM): drag or scroll the decimals to fine-tune (scroll: 0.1, Shift: 0.01), double-click or right-click to type"
+msgstr "Tempo (BPM): zum Feineinstellen die Nachkommastellen ziehen oder scrollen (Scrollen: 0,1, Shift: 0,01), Doppel- oder Rechtsklick zum Eintippen"
+
+msgctxt "topBar/tempo"
+msgid "tempo, bpm"
+msgstr "Tempo, BPM"
+
+msgctxt "topBar/tempo"
+msgid "Drag or scroll to change it; over the decimals, scrolling changes it in steps of 0.1, or 0.01 with Shift held. Double-click or right-click to type a value."
+msgstr "Ziehen oder Scrollen ändert es; über den Nachkommastellen ändert Scrollen es in Schritten von 0,1, mit gehaltener Shift-Taste von 0,01. Doppel- oder Rechtsklick, um einen Wert einzutippen."
+
+msgctxt "topBar/typing"
+msgid "Typing keyboard"
+msgstr "Computertastatur"
+
+msgctxt "topBar/typing"
+msgid "Plays notes from the computer keyboard."
+msgstr "Spielt Noten über die Computertastatur."
+
+msgctxt "topBar/typing"
+msgid "right-click: options"
+msgstr "Rechtsklick: Optionen"
+
+msgctxt "topBar/typing"
+msgid "Typing keyboard to piano ({key}, {actions})"
+msgstr "Computertastatur als Klaviatur ({key}, {actions})"
+
+msgctxt "topBar/typing"
+msgid "typing, keyboard, notes, computer"
+msgstr "tippen, Tastatur, Noten, Computer"
+
+msgctxt "topBar/typing"
+msgid "Plays the selected channel from the computer keyboard. The bottom row plays from C, with the row above it\nfor the black keys; the next row up plays an octave higher. [ and ] change the octave, - and = the velocity,\nand \\ turns chord mode on."
+msgstr "Spielt den ausgewählten Kanal über die Computertastatur. Die unterste Reihe spielt ab C, die Reihe darüber die schwarzen Tasten; die nächste Reihe darüber spielt eine Oktave höher. [ und ] ändern die Oktave, - und = die Velocity, und \\ schaltet den Akkordmodus ein."
+
+msgctxt "topBar/typing"
+msgid "Keys type text instead while a text field has the focus. Right-click to pick the octave, velocity and chord, or\nhow keys are named."
+msgstr "Solange ein Textfeld den Fokus hat, schreiben die Tasten Text. Ein Rechtsklick wählt Oktave, Velocity und Akkord oder wie die Tasten benannt werden."
+
+msgctxt "topBar/window[#window:*]"
+msgid "Window button"
+msgstr "Fensterschaltfläche"
+
+msgctxt "topBar/window[#window:*]"
+msgid "Shows or hides one of the main windows."
+msgstr "Zeigt oder verbirgt eines der Hauptfenster."
+
+msgctxt "topBar/window[#window:*]"
+msgid "window, show"
+msgstr "Fenster, anzeigen"
+
+msgctxt "topBar/window[#window:*]"
+msgid "One button for each main window, such as the playlist, the piano roll and the mixer. It is lit while its window is open."
+msgstr "Eine Schaltfläche für jedes Hauptfenster, etwa Playlist, Pianorolle und Mixer. Sie leuchtet, solange ihr Fenster offen ist."

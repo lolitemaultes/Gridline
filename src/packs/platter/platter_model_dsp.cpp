@@ -11,6 +11,7 @@
 #include <fstream>
 #include <sstream>
 #include "platter.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::platter {
 
@@ -1120,7 +1121,7 @@ bool deckLine(const std::string& key, std::istringstream& ls, DeckModel& m) {
       std::sort(m.grid.beats.begin(), m.grid.beats.end());
     }
     if (!(m.grid.bpm > 1 && m.grid.bpm < 1000)) m.grid.bpm = 120;
-    m.grid.bar1 = std::clamp(m.grid.bar1, 0, std::max(0, static_cast<int>(m.grid.beats.size()) - 1));
+    m.grid.bar1 = gl::clampSafe(m.grid.bar1, 0, std::max(0, static_cast<int>(m.grid.beats.size()) - 1));
   } else if (key == "key") {
     int k = -1, mi = 0;
     ls >> k >> mi;
@@ -1386,7 +1387,7 @@ DeckModel deckModel(const Sample& s, const seltmann::Analysis& a, bool analysed)
   m.grid.bpm = a.bpm > 1 ? a.bpm : 120;
   m.grid.beats = a.beats;
   m.grid.beatsPerBar = std::clamp(a.beatsPerBar, 1, 16);
-  m.grid.bar1 = std::clamp(a.bar1, 0, std::max(0, static_cast<int>(a.beats.size()) - 1));
+  m.grid.bar1 = gl::clampSafe(a.bar1, 0, std::max(0, static_cast<int>(a.beats.size()) - 1));
   m.grid.key = analysed ? a.key : -1;
   m.grid.minor = analysed && a.minor;
   if (m.grid.beats.empty()) m.grid.beats.push_back(0);
@@ -1399,7 +1400,7 @@ DeckModel deckModel(const Sample& s, const seltmann::Analysis& a, bool analysed)
         break;
       }
   }
-  m.cue = std::clamp(cue, 0.0, static_cast<double>(std::max<int64_t>(0, m.srcFrames - 1)));
+  m.cue = gl::clampSafe(cue, 0.0, static_cast<double>(std::max<int64_t>(0, m.srcFrames - 1)));
   return m;
 }
 

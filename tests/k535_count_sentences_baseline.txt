@@ -1,0 +1,1 @@
+# K-535: counted sentences not yet through i18n::plural (tests/k535_count_sentences.py). Only ever shrinks.

@@ -127,7 +127,8 @@ class DropTarget final : public IDropTarget {
     return r;
   }
   HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* d, DWORD, POINTL pt, DWORD* effect) override {
-    items_ = readData(d);
+    items_.clear();
+    if (!ownDrag()) items_ = readData(d);  // (K-559: Gridline's own drag goes on in Gridline by itself)
     setCancelled(false);
     if (items_.empty()) {
       *effect = DROPEFFECT_NONE;

@@ -1,0 +1,288 @@
+--- topic
+id: plugin[gl.bankeq]
+kind: window
+title: Morph EQ
+summary: An EQ of 31 bands, with eight drawn curves to morph between.
+keywords: [eq, morph, bands, curve]
+tags: [plugins, effects]
+status: draft
+---
+The bands sit a third of an octave apart, from 20 Hz to 20.5 kHz. Each of the eight banks holds three curves across them: level, pan and send. Morph moves between the banks, and a master curve of each kind is applied on top.
+
+Every point of a curve is a setting of its own, named by its bank, curve and band (for example "Bank 2 send 2.0 kHz"). A level or send point at the middle leaves its band unchanged; at the top it is four times louder (+12 dB) and at the bottom silent. A pan point at the middle is centred. The mode of a band can be on, off (silent) or locked (it keeps the edited bank's value and ignores morph, shift, mix and the master curve).
+
+--- topic
+id: plugin[gl.bankeq]/params/shift
+kind: pluginParam
+param: 0
+title: Shift
+summary: Slides every curve up or down in frequency, by up to 10 octaves.
+keywords: [shift, octave, frequency]
+tags: [plugins, effects]
+status: draft
+---
+Bands locked in place do not move.
+
+--- topic
+id: plugin[gl.bankeq]/params/mix
+kind: pluginParam
+param: 1
+title: Mix
+summary: How much of the drawn curves is used: 100% as drawn, 0 flat, negative inverted.
+keywords: [mix, depth, invert]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/morph
+kind: pluginParam
+param: 2
+title: Morph
+summary: Moves between the eight banks' curves, blending neighbouring banks.
+keywords: [morph, bank, blend]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/smoothing
+kind: pluginParam
+param: 3
+title: Smoothing
+summary: How gently the bands follow changes to morph, shift and the curves.
+keywords: [smoothing, glide]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/output
+kind: pluginParam
+param: 4
+title: Output
+summary: The output level, from silence to about +21.6 dB.
+keywords: [output, gain, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/bandwidth
+kind: pluginParam
+param: 5
+title: Bandwidth
+summary: How wide each band is, from about a quarter to 1.7 octaves.
+keywords: [bandwidth, width, q]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/oversample
+kind: pluginParam
+param: 6
+title: Oversample
+summary: Runs the bands at twice the rate, adding a little delay.
+keywords: [oversample, quality, latency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/addMode
+kind: pluginParam
+param: 7
+title: Add mode
+summary: Adds the bands' boosts and cuts to the dry sound instead of rebuilding it from the bands.
+keywords: [add, mode]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/sendOnly
+kind: pluginParam
+param: 8
+title: Send only
+summary: Leaves the main output unchanged; the bands feed only the send.
+keywords: [send, only]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/sendTarget
+kind: pluginParam
+param: 9
+title: Send target
+summary: The mixer track the send curve sends to, or none.
+keywords: [send, target, mixer, route]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/sendNumbering
+kind: pluginParam
+param: 944
+title: Send numbering
+summary: Whether the send target counts mixer tracks or the track's routes.
+keywords: [send, route, numbering]
+tags: [plugins, effects]
+status: draft
+---
+Imported projects use route numbering.
+
+--- topic
+id: plugin[gl.bankeq]/params/editCurve
+kind: pluginParam
+param: 10
+title: Edit curve
+summary: Which curve the editor draws: level, pan or send.
+keywords: [edit, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/editBank
+kind: pluginParam
+param: 11
+title: Edit bank
+summary: Which bank's curve the editor draws.
+keywords: [edit, bank]
+tags: [plugins, effects]
+status: draft
+---
+Locked bands use this bank's values.
+
+--- topic
+id: plugin[gl.bankeq]/params/editMaster
+kind: pluginParam
+param: 12
+title: Edit master
+summary: Draws the master curve instead of a bank's.
+keywords: [edit, master]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/drawTool
+kind: pluginParam
+param: 13
+title: Draw tool
+summary: How the mouse draws a curve: freehand, straight lines or smooth curves.
+keywords: [draw, tool, line, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bankeq]/params/bank{n}Level{m}Hz
+kind: pluginParam
+param: 14
+title: Bank {n} level at {m} Hz
+summary: How loud band {m} Hz of bank {n} is.
+keywords: [bank, level, band]
+tags: [plugins, effects]
+status: draft
+---
+At the middle the band is unchanged; the top is four times louder (+12 dB), the bottom silent. Points from 1 kHz up are covered by the Morph EQ topic.
+
+--- topic
+id: plugin[gl.bankeq]/params/masterLevel{n}Hz
+kind: pluginParam
+param: 758
+title: Master level at {n} Hz
+summary: How loud band {n} Hz of the master curve is.
+keywords: [master, level, band]
+tags: [plugins, effects]
+status: draft
+---
+It applies on top of whichever banks morph is between. At the middle the band is unchanged; the top is four times louder (+12 dB), the bottom silent.
+
+--- topic
+id: plugin[gl.bankeq]/params/modeLevel{n}Hz
+kind: pluginParam
+param: 851
+title: Mode of level at {n} Hz
+summary: Whether the level curve at {n} Hz is on, off or locked.
+keywords: [mode, lock, level]
+tags: [plugins, effects]
+status: draft
+---
+Off turns the band off in this curve: silent for level and send, centred for pan. Locked keeps the edited bank's value and ignores morph, shift, mix and the master curve.
+
+--- topic
+id: plugin[gl.bankeq]/params/bank{n}Pan{m}Hz
+kind: pluginParam
+param: 45
+title: Bank {n} pan at {m} Hz
+summary: Places band {m} Hz of bank {n} left or right.
+keywords: [bank, pan, band]
+tags: [plugins, effects]
+status: draft
+---
+At the middle it is centred. Points from 1 kHz up are covered by the Morph EQ topic.
+
+--- topic
+id: plugin[gl.bankeq]/params/masterPan{n}Hz
+kind: pluginParam
+param: 789
+title: Master pan at {n} Hz
+summary: Places band {n} Hz of the master curve left or right.
+keywords: [master, pan, band]
+tags: [plugins, effects]
+status: draft
+---
+It applies on top of whichever banks morph is between.
+
+--- topic
+id: plugin[gl.bankeq]/params/modePan{n}Hz
+kind: pluginParam
+param: 882
+title: Mode of pan at {n} Hz
+summary: Whether the pan curve at {n} Hz is on, off or locked.
+keywords: [mode, lock, pan]
+tags: [plugins, effects]
+status: draft
+---
+Off turns the band off in this curve: silent for level and send, centred for pan. Locked keeps the edited bank's value and ignores morph, shift, mix and the master curve.
+
+--- topic
+id: plugin[gl.bankeq]/params/bank{n}Send{m}Hz
+kind: pluginParam
+param: 76
+title: Bank {n} send at {m} Hz
+summary: How much of band {m} Hz of bank {n} goes to the send.
+keywords: [bank, send, band]
+tags: [plugins, effects]
+status: draft
+---
+At the middle the band is unchanged; the top is four times louder (+12 dB), the bottom silent. Points from 1 kHz up are covered by the Morph EQ topic.
+
+--- topic
+id: plugin[gl.bankeq]/params/masterSend{n}Hz
+kind: pluginParam
+param: 820
+title: Master send at {n} Hz
+summary: How much of band {n} Hz of the master curve goes to the send.
+keywords: [master, send, band]
+tags: [plugins, effects]
+status: draft
+---
+It applies on top of whichever banks morph is between. At the middle the band is unchanged; the top is four times louder (+12 dB), the bottom silent.
+
+--- topic
+id: plugin[gl.bankeq]/params/modeSend{n}Hz
+kind: pluginParam
+param: 913
+title: Mode of send at {n} Hz
+summary: Whether the send curve at {n} Hz is on, off or locked.
+keywords: [mode, lock, send]
+tags: [plugins, effects]
+status: draft
+---
+Off turns the band off in this curve: silent for level and send, centred for pan. Locked keeps the edited bank's value and ignores morph, shift, mix and the master curve.

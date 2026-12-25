@@ -199,7 +199,80 @@ PluginInfo harmorInfo() {
       {"Swept band", Ov{{flt(0, 0, PfF1Type), 1}, {flt(0, 0, PfF1Cut), 0.55f}, {flt(0, 0, PfF1Res), 0.6f}, {flt(0, 0, PfF1Width), 0.3f},
                         {pf(0, PfVibrato), 15}, {pf(0, PfUniOrder), 3}, {FxRvOn, 1}, {FxRvMix, 0.3f}}},
   };
+  {  // K-481 bank (2026-12-14): the rest of the 48. Volume is fitted to -13 LUFS on the category phrase.
+    auto A = [&](const char* name, Ov v) { p.presets.push_back({name, std::move(v)}); };
+    auto cut = [](float v) { return std::make_pair(flt(0, 0, PfF1Cut), v); };
+    auto res = [](float v) { return std::make_pair(flt(0, 0, PfF1Res), v); };
+    auto a0 = [](int f, float v) { return std::make_pair(pf(0, f), v); };
+    auto b1 = [](int f, float v) { return std::make_pair(pf(1, f), v); };
+    // Bass
+    A("Sub Saw Bass", Ov{cut(0.35f), a0(PfSub1, 0.8f), {GmPitch, -1200}, {GmMono, 2}, {GmPorta, 1}, {GmVolume, 1.598f}});
+    A("Plucked Low", Ov{cut(0.45f), a0(PfPluck, 0.3f), a0(PfBlend, 5), {GmPitch, -1200}, {GmMono, 2}, {GmVolume, 1.793f}});
+    A("Resonant Low", Ov{cut(0.3f), res(0.6f), {GmPitch, -1200}, {GmMono, 2}, {GmPorta, 1}, {GmVolume, 1.624f}});
+    A("Driven Bass", Ov{cut(0.4f), a0(PfSub1, 0.5f), {FxDistType, 6}, {FxDistDrive, 0.6f}, {GmPitch, -1200}, {GmMono, 2}, {GmVolume, 0.261f}});
+    A("Hollow Low", Ov{cut(0.5f), a0(PfPrism, -0.3f), {GmPitch, -1200}, {GmMono, 2}, {GmVolume, 1.632f}});
+    A("Unison Bass", Ov{cut(0.38f), a0(PfUniOrder, 3), a0(PfUniPitch, 9), {GmPitch, -1200}, {GmMono, 2}, {GmVolume, 1.606f}});
+    A("Octave Bass", Ov{cut(0.4f), b1(PfEnabled, 1), b1(PfFreqMul, 2), {GmPartMix, 0.5f}, {GmPitch, -1200}, {GmMono, 2}, {GmVolume, 0.798f}});
+    A("Rubber Glide", Ov{cut(0.32f), res(0.45f), a0(PfPortaTime, 0.15f), {GmPorta, 1}, {GmLegato, 1}, {GmPitch, -1200}, {GmMono, 2}, {GmVolume, 1.697f}});
+    // Lead
+    A("Prism Lead", Ov{cut(0.8f), a0(PfPrism, 0.25f), a0(PfVibrato, 12), {GmMono, 2}, {GmPorta, 1}, {FxDlOn, 1}, {FxDlVol, 0.3f}, {GmVolume, 0.95f}});
+    A("Harmonized Lead", Ov{cut(0.75f), a0(PfHzMix, 0.6f), a0(PfHzStrength, 0.5f), {GmMono, 2}, {GmPorta, 1}, {GmVolume, 1.067f}});
+    A("Unison Lead", Ov{cut(0.8f), a0(PfUniOrder, 5), a0(PfUniPitch, 15), {GmMono, 2}, {FxDlOn, 1}, {FxDlVol, 0.25f}, {GmVolume, 1.196f}});
+    A("Driven Lead", Ov{cut(0.7f), res(0.3f), {FxDistType, 2}, {FxDistDrive, 0.5f}, {GmMono, 2}, {GmPorta, 1}, {GmVolume, 0.418f}});
+    // Pad
+    A("Blur Pad", Ov{cut(0.65f), a0(PfHBlur, 6), a0(PfTBlurAtt, 1.f), a0(PfTBlurDec, 2.f), a0(PfUniOrder, 3), {FxRvOn, 1}, {FxChOrder, 3}, {GmVolume, 2.012f}});
+    A("Formant Pad", Ov{cut(0.7f), a0(PfImgFormant, 3), a0(PfUniOrder, 4), a0(PfUniPitch, 14), a0(PfTBlurAtt, 0.8f), {FxRvOn, 1}, {GmVolume, 1.236f}});
+    A("Tremolo Pad", Ov{cut(0.6f), a0(PfTremolo, 0.5f), a0(PfTremHz, 3), a0(PfUniOrder, 3), a0(PfTBlurAtt, 0.6f), {FxRvOn, 1}, {GmVolume, 1.436f}});
+    A("Wide Stack Pad", Ov{cut(0.7f), b1(PfEnabled, 1), b1(PfFreqMul, 2), b1(PfUniOrder, 5), a0(PfUniOrder, 5), {GmPartMix, 0.4f},
+                           a0(PfTBlurAtt, 0.8f), {FxRvOn, 1}, {FxChOrder, 4}, {GmVolume, 0.563f}});
+    A("Dark Phase Pad", Ov{cut(0.45f), a0(PfPhMix, 0.7f), a0(PfPhMotion, 0.8f), a0(PfTBlurAtt, 1.f), {FxRvOn, 1}, {FxRvMix, 0.6f}, {GmVolume, 1.347f}});
+    A("Harmonic Choir", Ov{cut(0.75f), a0(PfHzMix, 0.8f), a0(PfHzStrength, 0.7f), a0(PfUniOrder, 4), a0(PfTBlurAtt, 0.8f), {FxRvOn, 1}, {FxChOrder, 3}, {GmVolume, 1.546f}});
+    // Keys
+    A("Soft Keys", Ov{cut(0.6f), a0(PfPluck, 0.6f), a0(PfBlend, 5), {FxChOrder, 2}, {GmVolume, 0.809f}});
+    A("Prism Piano", Ov{cut(0.75f), a0(PfPrism, 0.15f), a0(PfPluck, 0.55f), a0(PfBlend, 5), {FxRvOn, 1}, {FxRvMix, 0.25f}, {GmVolume, 0.706f}});
+    A("Organ Tone", Ov{cut(0.65f), a0(PfSub1, 0.6f), a0(PfSub3, 0.4f), a0(PfTremolo, 0.15f), {FxChOrder, 3}, {GmVolume, 0.762f}});
+    // Pluck
+    A("Short Pluck", Ov{cut(0.7f), a0(PfPluck, 0.25f), a0(PfBlend, 5), {GmVolume, 1.208f}});
+    A("Harp Pick", Ov{cut(0.8f), a0(PfPluck, 0.4f), a0(PfBlend, 5), {FxRvOn, 1}, {FxRvMix, 0.3f}, {GmVolume, 1.022f}});
+    A("Echo Pick", Ov{cut(0.7f), a0(PfPluck, 0.3f), a0(PfBlend, 5), {FxDlOn, 1}, {FxDlVol, 0.45f}, {GmVolume, 1.05f}});
+    A("Resonant Pick", Ov{cut(0.5f), res(0.5f), a0(PfPluck, 0.3f), a0(PfBlend, 5), {GmVolume, 1.191f}});
+    A("Wide Pick", Ov{cut(0.75f), a0(PfUniOrder, 3), a0(PfUniPitch, 10), a0(PfPluck, 0.3f), a0(PfBlend, 5), {FxChOrder, 3}, {GmVolume, 1.298f}});
+    A("Prism Pick", Ov{cut(0.8f), a0(PfPrism, 0.4f), a0(PfPluck, 0.3f), a0(PfBlend, 5), {GmVolume, 1.117f}});
+    A("Muted Pick", Ov{cut(0.4f), a0(PfPluck, 0.2f), a0(PfBlend, 5), {GmVolume, 1.675f}});
+    // Bell
+    A("Prism Bell", Ov{cut(0.9f), a0(PfPrism, 0.7f), a0(PfPluck, 0.7f), a0(PfBlend, 5), {FxRvOn, 1}, {GmVolume, 0.914f}});
+    A("Bright Chime", Ov{cut(0.95f), a0(PfPrism, 0.5f), a0(PfFreqMul, 2), a0(PfPluck, 0.6f), a0(PfBlend, 5), {FxDlOn, 1}, {FxDlVol, 0.3f}, {GmVolume, 0.835f}});
+    A("Low Bell", Ov{cut(0.7f), a0(PfPrism, -0.5f), a0(PfPluck, 0.75f), a0(PfBlend, 5), {FxRvOn, 1}, {FxRvMix, 0.4f}, {GmVolume, 0.949f}});
+    A("Glass Tines", Ov{cut(0.9f), a0(PfPrism, 0.3f), a0(PfHzMix, 0.5f), a0(PfPluck, 0.6f), a0(PfBlend, 5), {FxChOrder, 3}, {GmVolume, 1.062f}});
+    // Brass & Strings
+    A("Brass Swell", Ov{cut(0.45f), res(0.2f), a0(PfTBlurAtt, 0.3f), a0(PfUniOrder, 2), {FxRvOn, 1}, {FxRvMix, 0.25f}, {GmVolume, 1.165f}});
+    A("Section Strings", Ov{cut(0.65f), a0(PfUniOrder, 5), a0(PfUniPitch, 16), a0(PfTBlurAtt, 0.4f), a0(PfVibrato, 8), {FxChOrder, 3}, {FxRvOn, 1}, {GmVolume, 1.122f}});
+    A("Solo Bow", Ov{cut(0.6f), a0(PfVibrato, 18), a0(PfVibHz, 5), a0(PfTBlurAtt, 0.2f), {GmMono, 2}, {FxRvOn, 1}, {FxRvMix, 0.3f}, {GmVolume, 1.533f}});
+    // Sequence
+    A("Seq Pluck", Ov{cut(0.6f), a0(PfPluck, 0.2f), a0(PfBlend, 5), {FxDlOn, 1}, {FxDlVol, 0.3f}, {GmVolume, 1.288f}});
+    A("Seq Resonant", Ov{cut(0.45f), res(0.6f), a0(PfPluck, 0.25f), a0(PfBlend, 5), {GmVolume, 1.184f}});
+    A("Seq Gate", Ov{cut(0.65f), a0(PfTremolo, 1.f), a0(PfTremHz, 8), a0(PfTremGap, 0.6f), {GmVolume, 1.675f}});
+    // Texture
+    A("Smeared Air", Ov{cut(0.8f), a0(PfHBlur, 16), a0(PfTBlurAtt, 2.f), a0(PfTBlurDec, 3.f), a0(PfPhaseRand, 1), {FxRvOn, 1}, {FxRvMix, 0.6f}, {GmVolume, 2.691f}});
+    A("Moving Comb", Ov{{flt(0, 0, PfF1Type), 14}, cut(0.5f), a0(PfPhMix, 0.6f), a0(PfPhMotion, 2), {FxDlOn, 1}, {FxRvOn, 1}, {GmVolume, 1.106f}});
+    A("Harmonic Drift", Ov{cut(0.7f), a0(PfHzMix, 0.7f), a0(PfHzShift, 2), a0(PfUniOrder, 4), a0(PfTBlurAtt, 1.f), {FxChOrder, 4}, {FxRvOn, 1}, {GmVolume, 1.842f}});
+    // FX
+    A("Pitch Fall", Ov{cut(0.7f), a0(PfPitchArt, -2400), {FxDlOn, 1}, {FxDlVol, 0.4f}, {GmVolume, 0.963f}});
+    A("Crushed Sweep", Ov{cut(0.6f), res(0.5f), {FxDistType, 10}, {FxDistDrive, 0.6f}, a0(PfPhMix, 0.6f), a0(PfPhMotion, 4), {GmVolume, 0.158f}});
+  }
   p.editorWidth = 1020;
+  // K-481 batch 3 (2026-12-12): each failing preset's level, fitted to -13 LUFS on its category phrase (true
+  // peak at most -0.5 dBTP): replaces the preset's own value, or adds one.
+  for (const auto& [name, level] : std::initializer_list<std::pair<const char*, float>>{
+      {"Two-part stack", 0.3632f},
+      {"Swept band", 2.7773f}})
+    for (auto& pr : p.presets)
+      if (pr.name == name) {
+        bool set = false;
+        for (auto& kv : pr.values)
+          if (kv.first == GmVolume) kv.second = level, set = true;
+        if (!set) pr.values.push_back({GmVolume, level});
+      }
   return p;
 }
 

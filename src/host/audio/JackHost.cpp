@@ -7,6 +7,9 @@
 #include <cstring>
 
 #include "../../core/ThreadName.h"
+#if !defined(_WIN32)
+#include <pthread.h>
+#endif
 
 namespace gl::jack {
 
@@ -440,7 +443,23 @@ void Host::updateInputAliases(const std::vector<TrackInputRef>& tracks) {
 
 // ---- realtime & server notification callbacks (no allocations, no locks, no I/O) ----
 
+namespace {
+// pw-jack cancels its thread to stop it: not inside a block, where a catch (...) around a plugin would end the program.
+struct NoCancelScope {
+#if !defined(_WIN32)
+  NoCancelScope() { pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old_); }
+  ~NoCancelScope() { pthread_setcancelstate(old_, nullptr); }
+  int old_ = 0;
+#else
+  NoCancelScope() {}
+#endif
+  NoCancelScope(const NoCancelScope&) = delete;
+  NoCancelScope& operator=(const NoCancelScope&) = delete;
+};
+}  // namespace
+
 int Host::onProcess(Nframes nframes, void* arg) {
+  const NoCancelScope noCancel;
   auto* h = static_cast<Host*>(arg);
   if (!h || !h->live_.load(std::memory_order_acquire) || !h->api_ || !h->fn_) return 0;
 

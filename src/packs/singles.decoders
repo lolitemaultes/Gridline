@@ -1,0 +1,165 @@
+# K-484: the FL preset decoders each single-plugin file keeps (src/core/flp/FlpSingles.h).
+# type <TAB> decoder families ("all": the whole table) <TAB> FL plugin names kept, "|" between.
+# Written with `gridline suite-info --flp src/packs/singles.manifest`; the k484_singles_flp test
+# checks it. A new FL decoder or a new suite member: write it again.
+gl.synth	Generators,Wrapper	3x Osc|Fruity Wrapper
+gl.sampler	Wrapper	Fruity Wrapper
+gl.kick	J22,Wrapper	Bassdrum|Fruit kick|Fruity Wrapper
+gl.snare	Wrapper	Fruity Wrapper
+gl.hat	Wrapper	Fruity Wrapper
+gl.clap	Wrapper	Fruity Wrapper
+gl.pluck	Wrapper	Fruity Wrapper
+gl.pads	Generators2,Wrapper	FPC|Fruity Wrapper
+gl.fm	Wrapper	Fruity Wrapper
+gl.acid	Wrapper	Fruity Wrapper
+gl.keys	Wrapper	Fruity Wrapper
+gl.slicer	Generators2,Decoders3,Wrapper	Fruity Slicer|Fruity Slicer 2|Fruity Wrapper|Fruity slicer|Slicex
+gl.granular	J22,Wrapper	Fruity Wrapper|Fruity granulizer
+gl.analog	Decoders4,Wrapper	Fruity Wrapper|Wasp|Wasp XT
+gl.wavetable	Wrapper	Fruity Wrapper
+gl.matrixfm	Generators,Wrapper	Fruity Wrapper|Sytrus
+gl.gms	Generators,Wrapper	Fruity Wrapper|GMS
+gl.twinva	J22,Wrapper	Fruity Wrapper|PoiZone
+gl.sawswarm	J22,Wrapper	Fruity Wrapper|Sawer
+gl.fingerbass	J22,Wrapper	BooBass|Fruity Wrapper
+gl.dcosynth	J22,Wrapper	Fruity Wrapper|Kepler|Kepler Exo
+gl.warmsynth	J22,Wrapper	Fruity Wrapper|SimSynth
+gl.fmduo	J22,Wrapper	Fruity DX10|Fruity Wrapper
+gl.hexsynth	J33,Wrapper	Fruity Wrapper|Toxic Biohazard
+gl.pocketsynth	J33,Wrapper	Fruity Wrapper|MiniSynth
+gl.pixeltone	J33,Wrapper	BeepMap|Fruity Wrapper
+gl.samplekeys	J33,Wrapper	FL Keys|Fruity Wrapper
+gl.multisampler	Decoders4,Wrapper	Fruity Wrapper|Soundfont Player
+gl.waveprogram	J33,Wrapper	DirectWave|Fruity Wrapper
+gl.scratch	Wrapper	Fruity Wrapper
+gl.patchplayer	Decoders4,Wrapper	Fruity Wrapper|Soundfont Player
+gl.turntable	Effects2,Wrapper	Fruity Scratcher|Fruity Wrapper
+gl.patcher	all	-
+gl.additive	Generators,Wrapper	Fruity Wrapper|Harmless
+gl.harmor	Generators,Wrapper	Fruity Wrapper|Harmor
+gl.imagesynth	Wrapper	Fruity Wrapper
+gl.string	Decoders4,Wrapper	FL Slayer|Fruity Wrapper
+gl.drumkit	Generators2,J22,Wrapper	DrumPad|Fruity DrumSynth Live|Fruity Wrapper
+gl.membranepad	J22,Wrapper	Drumpad|Fruity Wrapper
+gl.membranekit	J22,Wrapper	Drumaxx|Fruity Wrapper
+gl.kicksculpt	J22,Wrapper	BassDrum|Fruity Wrapper
+gl.sweepkick	J22,Wrapper	Fruit Kick|Fruity Wrapper
+gl.twinstring	J22,Wrapper	Fruity Wrapper|Sakura
+gl.plucker	J22,Wrapper	Fruity Wrapper|Plucked!
+gl.stepbass	J22,Wrapper	Fruity Wrapper|Transistor Bass
+gl.alloy	J22,Wrapper	Autogun|Fruity Wrapper|Ogun
+gl.spectramorph	J22,Wrapper	Fruity Wrapper|Morphine
+gl.grainscan	J22,Wrapper	Fruity Granulizer|Fruity Wrapper|Fruity granulizer
+gl.splinescratch	J22,Wrapper	Fruity Wrapper|Wave Traveller
+gl.seltmann	Wrapper	Fruity Wrapper
+gl.plasma	Wrapper	Fruity Wrapper
+gl.platter	Wrapper	Fruity Wrapper
+gl.tracker	all	-
+gl.scribe	Wrapper	Fruity Wrapper
+gl.eq	Effects,Effects2,Wrapper	Fruity Parametric EQ|Fruity Parametric EQ 2|Fruity Wrapper
+gl.filter	Effects,Wrapper	Fruity Filter|Fruity Wrapper
+gl.comp	Effects,Wrapper	Fruity Compressor|Fruity Wrapper
+gl.limiter	Effects,Wrapper	Fruity Limiter|Fruity Wrapper
+gl.gate	Wrapper	Fruity Wrapper
+gl.delay	Effects,Effects2,Wrapper	Fruity Delay|Fruity Delay 2|Fruity Delay 3|Fruity Wrapper
+gl.reverb	Effects,Effects2,Wrapper	Fruity Reeverb|Fruity Reeverb 2|Fruity Wrapper
+gl.chorus	Effects,Wrapper	Fruity Chorus|Fruity Wrapper
+gl.flanger	Effects,Wrapper	Fruity Flanger|Fruity Wrapper
+gl.phaser	Effects2,Wrapper	Fruity Phaser|Fruity Wrapper
+gl.dist	Wrapper	Fruity Wrapper
+gl.bitcrush	Wrapper	Fruity Wrapper
+gl.clipper	Effects,Wrapper	Fruity Soft Clipper|Fruity Wrapper
+gl.stereo	Effects,Wrapper	Fruity Stereo Enhancer|Fruity Wrapper
+gl.transient	Effects,Wrapper	Fruity Wrapper|Transient Processor
+gl.multiband	Effects,Wrapper	Fruity Multiband Compressor|Fruity Wrapper
+gl.analyzer	Wrapper	Fruity Wrapper
+gl.geq	Decoders3,Wrapper	Fruity 7 Band EQ|Fruity 7 Band Equalizer|Fruity Wrapper
+gl.waveshaper	Effects,Wrapper	Fruity WaveShaper|Fruity Wrapper
+gl.autopan	Effects,Wrapper	Fruity PanOMatic|Fruity Wrapper
+gl.shaper	Wrapper	Fruity Wrapper
+gl.timegate	Effects,Wrapper	Fruity Wrapper|Gross Beat
+gl.maximizer	Wrapper	Fruity Wrapper
+gl.freqshift	Effects2,Wrapper	Frequency Shifter|Fruity Wrapper
+gl.lowlift	Effects2,Wrapper	Fruity Wrapper|Low Lifter
+gl.tuner	Decoders3,Wrapper	Fruity Wrapper|Tuner
+gl.utility	Effects,Decoders3,Decoders4,Wrapper	Fruity Balance|Fruity Center|Fruity Phase Inverter|Fruity Wrapper
+gl.convolver	Effects2,Wrapper	Fruity Convolver|Fruity Wrapper
+gl.multidelay	Effects,Wrapper	Fruity Delay Bank|Fruity Wrapper
+gl.banddelay	Decoders3,Wrapper	Fruity Wrapper|Multiband Delay
+gl.hall	Effects2,Wrapper	Fruity Wrapper|LuxeVerb
+gl.ensemble	Effects,Wrapper	Fruity Wrapper|Hyper Chorus
+gl.bbdchorus	Effects2,Wrapper	Fruity Wrapper|Vintage Chorus
+gl.swirl	Effects,Wrapper	Fruity Flangus|Fruity Wrapper
+gl.vphaser	Effects2,Wrapper	Fruity Wrapper|Vintage Phaser
+gl.vocoder	Effects,Generators,Effects2,Wrapper	Fruity Vocoder|Fruity Wrapper|Sytrus|Vocodex
+gl.pitch	Effects2,Wrapper	Fruity Wrapper|Pitch Shifter
+gl.pitcher	Effects2,Wrapper	Fruity Wrapper|Pitcher
+gl.scratcher	Wrapper	Fruity Wrapper
+gl.turntablefx	Effects2,Wrapper	Fruity Scratcher|Fruity Wrapper
+gl.spread	Effects2,Wrapper	Fruity Wrapper|Spreader
+gl.hitloop	Effects2,Wrapper	Fruity Wrapper|Transporter
+gl.master	Effects,Wrapper	Fruity Wrapper|Maximus
+gl.emphasis	Effects2,Wrapper	Emphasis|Fruity Wrapper
+gl.enhance	Effects,Effects2,Wrapper	Emphasizer|Fruity Wrapper|Soundgoodizer
+gl.amprack	Effects2,Wrapper	Distructor|Fruity Wrapper|Hardcore
+gl.overdrive	Effects2,Wrapper	Fruity Blood Overdrive|Fruity Wrapper
+gl.fastdist	Effects,Wrapper	Fruity Fast Dist|Fruity Wrapper
+gl.squeeze	Effects2,Wrapper	Fruity Squeeze|Fruity Wrapper
+gl.effector	Effects,Wrapper	Effector|Fruity Wrapper
+gl.transplit	Decoders3,Wrapper	Fruity 7 Band Equalizer|Fruity Wrapper|Transmitter
+gl.pocketrack	Decoders4,Wrapper	FL Studio Mobile Rack FX|Fruity Wrapper
+gl.patcherfx	all	-
+gl.scduck	Wrapper	Fruity Wrapper
+gl.drawneq	Wrapper	Fruity Wrapper
+gl.bankeq	Effects2,Wrapper	EQUO|Fruity Wrapper
+gl.freefilter	Effects,Wrapper	Fruity Free Filter|Fruity Wrapper
+gl.fastlp	Effects2,Wrapper	Fruity Fast LP|Fruity Wrapper
+gl.bassboost	Effects2,Wrapper	Fruity Bass Boost|Fruity Wrapper
+gl.scope	Effects,Wrapper	Fruity Wrapper|Wave Candy
+gl.spectro	Decoders3,Wrapper	Fruity Spectroman|Fruity Wrapper
+gl.meter	Effects2,Wrapper	Fruity Wrapper|Fruity dB Meter
+gl.clock	Decoders4,Wrapper	Fruity Big Clock|Fruity Wrapper
+gl.notes	Effects,Effects2,Wrapper	Fruity HTML NoteBook|Fruity NoteBook|Fruity NoteBook 2|Fruity Wrapper
+gl.mute	Decoders4,Wrapper	Fruity Mute 2|Fruity Wrapper
+gl.stereomatrix	Effects,Wrapper	Fruity Stereo Shaper|Fruity Wrapper
+gl.octafilter	Effects,Wrapper	Fruity Love Philter|Fruity Wrapper
+gl.edison	Effects2,Wrapper	Edison|Fruity Wrapper
+gl.tideline	Wrapper	Fruity Wrapper
+gl.terrace	Wrapper	Fruity Wrapper
+gl.autox	Wrapper	Fruity Wrapper
+gl.furrow	Wrapper	Fruity Wrapper
+gl.minitrim	Wrapper	Fruity Wrapper
+gl.minibreadth	Wrapper	Fruity Wrapper
+gl.miniskew	Wrapper	Fruity Wrapper
+gl.miniweave	Wrapper	Fruity Wrapper
+gl.minibands	Wrapper	Fruity Wrapper
+gl.minisieve	Wrapper	Fruity Wrapper
+gl.minirungs	Wrapper	Fruity Wrapper
+gl.miniscorch	Wrapper	Fruity Wrapper
+gl.minivowel	Wrapper	Fruity Wrapper
+gl.minitines	Wrapper	Fruity Wrapper
+gl.minichime	Wrapper	Fruity Wrapper
+gl.minipress	Wrapper	Fruity Wrapper
+gl.miniceiling	Wrapper	Fruity Wrapper
+gl.minishear	Wrapper	Fruity Wrapper
+gl.minipack	Wrapper	Fruity Wrapper
+gl.minispan	Wrapper	Fruity Wrapper
+gl.minilatch	Wrapper	Fruity Wrapper
+gl.minipunch	Wrapper	Fruity Wrapper
+gl.miniburn	Wrapper	Fruity Wrapper
+gl.minibend	Wrapper	Fruity Wrapper
+gl.miniwarp	Wrapper	Fruity Wrapper
+gl.minicrumble	Wrapper	Fruity Wrapper
+gl.miniclang	Wrapper	Fruity Wrapper
+gl.minislide	Wrapper	Fruity Wrapper
+gl.miniinterval	Wrapper	Fruity Wrapper
+gl.minidouble	Wrapper	Fruity Wrapper
+gl.minicrowd	Wrapper	Fruity Wrapper
+gl.minijet	Wrapper	Fruity Wrapper
+gl.miniorbit	Wrapper	Fruity Wrapper
+gl.miniecho	Wrapper	Fruity Wrapper
+gl.minivolley	Wrapper	Fruity Wrapper
+gl.minivault	Wrapper	Fruity Wrapper
+gl.minirewind	Wrapper	Fruity Wrapper
+gl.minihalt	Wrapper	Fruity Wrapper
+gl.minipulse	Wrapper	Fruity Wrapper

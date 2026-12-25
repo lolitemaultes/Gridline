@@ -18,6 +18,8 @@
 #include "b16_ui.h"
 #include "va.h"
 #include "va_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::synths {
 
@@ -38,7 +40,7 @@ bool bv(const PluginState& st, int k) { return pv(st, k) >= 0.5; }
 // Laws (twinva_dsp.cpp, va_voice.h).
 double quartS(double v, double span, double lo, double hi) {
   v = std::clamp(v, 0.0, 1.0);
-  return std::clamp(v * v * v * v * span + lo, lo, hi) / 1000.0;
+  return gl::clampSafe(v * v * v * v * span + lo, lo, hi) / 1000.0;
 }
 double egTime(double v) { return quartS(v, 49995, 5, 50000); }
 double ampA(double v) { return quartS(v, 4999, 1, 5000); }
@@ -71,7 +73,8 @@ std::string fmtHz(double hz) {
 void envCurve(const dusk::Canvas& cv, ImVec2 p0, ImVec2 p1, double a, double d, double s, double r, ImU32 col) {
   const auto& C = cv.c;
   const double hold = std::max(0.05, (a + d) * 0.35), relAt = a + d + hold, span = std::max(0.02, relAt + r);
-  const float padX = cv.d(6.0f), padT = cv.d(6.0f), padB = cv.d(5.0f);
+  // K-539: the curve's peak under the time tag's line (a held sustain ran through "27.82 s")
+  const float padX = cv.d(6.0f), padT = cv.d(3.0f) + cv.font(9.0f) + cv.d(3.0f), padB = cv.d(5.0f);
   const float x0 = p0.x + padX, x1 = p1.x - padX, y0 = p0.y + padT, y1 = p1.y - padB;
   constexpr int N = 140;
   ImVec2 pts[N + 1];
@@ -199,8 +202,7 @@ static void drawTwinVaEditorB16(App& a, const PluginTarget& t, float width) {
   dusk::card(cv, 12, 44, kW - 24, 56);
   {
     auto [w0, w1] = dusk::well(cv, 20, 50, kW - 40, 44);
-    duskx::outputScope(a, t, cv, w0, w1, colVoice);
-    duskx::tag(cv, 28, 54, "OUTPUT", C.textFaint, false, true);
+    duskx::outputScope(a, t, cv, w0, w1, colVoice, true);
   }
 
   // ---- voice (y 108..228): six columns for the switch row and the knob row
@@ -210,9 +212,9 @@ static void drawTwinVaEditorB16(App& a, const PluginTarget& t, float width) {
     const float col = (w - 20.0f) / 6.0f;
     auto cx = [&](int i) { return x + 10.0f + col * static_cast<float>(i); };
     duskx::valueBarCompact(a, t, cv, TwUnison, cx(0) + 4, y + 26, col - 8, 24, "Unison", colVoice, 10.0f, fmtInt1);
-    duskx::valueBarCompact(a, t, cv, TwPoly, cx(1) + 4, y + 26, col - 8, 24, "Poly", colVoice, 10.0f, fmtInt1);
+    duskx::valueBarCompact(a, t, cv, TwPoly, cx(1) + 4, y + 26, col - 8, 24, "Voices", colVoice, 10.0f, fmtInt1);  // K-570 f: not "Poly" beside Poly | Mono
     duskx::toggleTone(a, t, cv, TwOctaver, cx(2) + 4, y + 26, col - 8, 24, "Octaver", true, colVoice, 10.0f);
-    duskx::toggleTone(a, t, cv, TwMono, cx(3) + 4, y + 26, col - 8, 24, "Mono", true, colVoice, 10.0f);
+    dusk::voiceModeBar(a, t, cv, TwMono, -1, cx(3) + 4, y + 26, col - 8, 24, colVoice, 10.0f);  // K-544 (user 12-18): Poly | Mono, one joined bar
     duskx::toggleTone(a, t, cv, TwGlideHeld, cx(4) + 4, y + 26, col - 8, 24, "Glide held notes", true, colVoice, 10.0f);
     duskx::toggleTone(a, t, cv, TwGlideStatic, cx(5) + 4, y + 26, col - 8, 24, "Glide fixed time", true, colVoice, 10.0f);
     static const int ps[6] = {TwUniDetune, TwUniPan, TwGlide, TwTranspose, TwFine, TwGain};
@@ -235,10 +237,10 @@ static void drawTwinVaEditorB16(App& a, const PluginTarget& t, float width) {
     {  // LFO
       const float x = 230, w = 238;
       b16::block(cv, x, y, w, h, colLfo, "LFO");
-      const float third = (w - 20.0f - 8.0f) / 3.0f;
+      const float third = (w - 20.0f - 12.0f) / 3.0f;  // K-544: the two boxes 4 px apart (a field grid), Retrig 8 px after
       duskx::comboFieldCompact(a, t, cv, TwLfoDest, x + 10, y + 26, third, 24, nullptr, 0, 10.0f);
       duskx::comboFieldCompact(a, t, cv, TwLfoShape, x + 14 + third, y + 26, third, 24, nullptr, 0, 10.0f);
-      duskx::toggleTone(a, t, cv, TwLfoRetrig, x + 18 + 2 * third, y + 26, third, 24, "Retrig", true, colLfo, 10.0f);
+      duskx::toggleTone(a, t, cv, TwLfoRetrig, x + 22 + 2 * third, y + 26, third, 24, "Retrig", false, colLfo, 10.0f);  // K-542: worded face (cut beside a pair)
       auto [w0, w1] = dusk::well(cv, x + 10, y + 58, w - 20, 44);
       lfoCurve(cv, w0, w1, std::clamp(static_cast<int>(std::lround(pv(st, TwLfoShape, 2))), 0, TlShapeCount - 1), colLfo);
       static const int ps[3] = {TwLfoAmt, TwLfoRate, TwLfoSync};
@@ -295,7 +297,9 @@ static void drawTwinVaEditorB16(App& a, const PluginTarget& t, float width) {
         const double da = std::clamp(0.5 * p01(st, TwAPw, 1), 0.02, 0.5), db = std::clamp(0.5 * p01(st, TwBPw, 1), 0.02, 0.5);
         const double ratio = std::pow(2.0, (static_cast<double>(static_cast<int>(pv(st, TwBPitch))) + pv(st, TwBDetune) / 100.0) / 12.0);
         const double bal = p01(st, TwBalance);
-        const float padX = cv.d(8.0f), cy = (w0.y + w1.y) * 0.5f, amp = (w1.y - w0.y) * 0.34f;
+        // K-539: the waves under the A / B legend's line (their crests ran through its letters)
+        const float legendB = w0.y + cv.d(3.0f) + cv.font(9.0f) + cv.d(2.0f), waveB = w1.y - cv.d(3.0f);
+        const float padX = cv.d(8.0f), cy = (legendB + waveB) * 0.5f, amp = (waveB - legendB) * 0.5f;
         dusk::dashedLine(cv.dl, ImVec2(w0.x + padX, cy), ImVec2(w1.x - padX, cy), C.gridLine, cv.d(2.0f), cv.d(3.0f));
         constexpr int N = 240;
         ImVec2 A[N + 1], B[N + 1];
@@ -328,7 +332,7 @@ static void drawTwinVaEditorB16(App& a, const PluginTarget& t, float width) {
       {
         const double fc = cutHz(p01(st, TwCutoff, 1)), reso = p01(st, TwReso);
         const float padX = cv.d(6.0f), top = w0.y + cv.d(4.0f), bot = w1.y - cv.d(4.0f);
-        auto dbY = [&](double db) { return std::clamp(top + static_cast<float>((12.0 - db) / 60.0) * (bot - top), top, bot); };
+        auto dbY = [&](double db) { return gl::clampSafe(top + static_cast<float>((12.0 - db) / 60.0) * (bot - top), top, bot); };
         for (double hz : {100.0, 1000.0, 10000.0}) {
           const float gx = w0.x + padX + static_cast<float>(std::log(hz / 20.0) / std::log(1000.0)) * (w1.x - w0.x - 2 * padX);
           dusk::dashedLine(cv.dl, ImVec2(gx, top), ImVec2(gx, bot), C.gridSub, cv.d(2.0f), cv.d(3.5f));
@@ -390,28 +394,29 @@ static void drawTwinVaEditorB16(App& a, const PluginTarget& t, float width) {
     {  // delay
       const float x = 12, w = 420;
       const bool on = bv(st, TwDlyOn);
-      b16::block(cv, x, y, w, h, on ? colDly : 0, "DELAY", on ? "on" : "off", on ? colDly : C.textDim);
-      duskx::toggleTone(a, t, cv, TwDlyOn, x + 10, y + 26, w - 20, 24, "On", true, colDly, 10.0f);
+      // (coordinator review: the section's switch is a compact pair at the right of its title row, no "on / off" caption)
+      b16::block(cv, x, y, w, h, on ? colDly : 0, "DELAY");
+      duskx::sectionPower(a, t, cv, TwDlyOn, x + w - 10 - 20, y + 5, 20, "Delay", colDly);  // K-542: the section's power switch
       static const int ps[7] = {TwDlyL, TwDlyR, TwDlyFb, TwDlyDepth, TwDlyLoCut, TwDlyHiCut, TwDlyWet};
       static const char* ls[7] = {"Left", "Right", "Feedback", "Depth", "Low cut", "High cut", "Wet"};
       const float cell = (w - 20.0f) / 7.0f;
       for (int i = 0; i < 7; ++i) {
         const int p = ps[i];
-        duskx::knobCompact(a, t, cv, p, x + 10.0f + cell * (static_cast<float>(i) + 0.5f), y + 58, kd, ls[i], cell - 4.0f, colDly, false, !on,
+        duskx::knobCompact(a, t, cv, p, x + 10.0f + cell * (static_cast<float>(i) + 0.5f), y + 40, kd, ls[i], cell - 4.0f, colDly, false, !on,
                            [&rd, p](double v) { return rd(p, v); });
       }
     }
     {  // chorus
       const float x = 440, w = 220;
       const bool on = bv(st, TwChoOn);
-      b16::block(cv, x, y, w, h, on ? colCho : 0, "CHORUS", on ? "on" : "off", on ? colCho : C.textDim);
-      duskx::toggleTone(a, t, cv, TwChoOn, x + 10, y + 26, w - 20, 24, "On", true, colCho, 10.0f);
+      b16::block(cv, x, y, w, h, on ? colCho : 0, "CHORUS");
+      duskx::sectionPower(a, t, cv, TwChoOn, x + w - 10 - 20, y + 5, 20, "Chorus", colCho);  // K-542: the section's power switch
       static const int ps[3] = {TwChoRate, TwChoDepth, TwChoWet};
       static const char* ls[3] = {"Rate", "Depth", "Wet"};
       const float cell = (w - 20.0f) / 3.0f;
       for (int i = 0; i < 3; ++i) {
         const int p = ps[i];
-        duskx::knobCompact(a, t, cv, p, x + 10.0f + cell * (static_cast<float>(i) + 0.5f), y + 58, kd, ls[i], cell - 4.0f, colCho, false, !on,
+        duskx::knobCompact(a, t, cv, p, x + 10.0f + cell * (static_cast<float>(i) + 0.5f), y + 40, kd, ls[i], cell - 4.0f, colCho, false, !on,
                            [&rd, p](double v) { return rd(p, v); });
       }
     }
@@ -425,6 +430,7 @@ static void drawTwinVaEditorB16(App& a, const PluginTarget& t, float width) {
         const ParamId pid = t.pid(TwGate1 + s);
         const ImVec2 p0 = cv.p(x + 10 + sw * static_cast<float>(s) + 1.0f, y + 26), p1 = cv.p(x + 10 + sw * static_cast<float>(s + 1) - 1.0f, y + 50);
         ImGui::SetCursorScreenPos(p0);
+        audit::nextGridCell();  // K-544: the gate steps are a cell grid, not a button row
         const bool clicked = ImGui::InvisibleButton("##gs", ImVec2(p1.x - p0.x, p1.y - p0.y));
         const bool hov = ImGui::IsItemHovered();
         audit::bindControl(pid);
@@ -433,7 +439,7 @@ static void drawTwinVaEditorB16(App& a, const PluginTarget& t, float width) {
         if (auto desc = describeParam(a.doc.song(), pid)) pui::paramMenuItem(a, pid, *desc);
         if (on) b16::faceOn(cv, p0, p1, colGate);
         else b16::faceOff(cv, p0, p1, hov);
-        if (hov) a.setHint("Gate step " + std::to_string(s + 1) + (on ? ": open" : ": closed") + "   (click to switch)");
+        if (hov) a.setHint(keycaps::fill(on ? i18n::N_("Gate step %s: open   (click to switch)") : i18n::N_("Gate step %s: closed   (click to switch)"), {std::to_string(s + 1)}));
         ImGui::PopID();
       }
       static const int ps[3] = {TwGateSmooth, TwGateMix, TwGateSync};

@@ -1,0 +1,10 @@
+--- topic
+id: cmd:preview.toggle
+kind: command
+title: Play or stop the selected sound
+summary: Plays the selected sound of a list, or stops it while it plays.
+keywords: [preview, sound, play, stop]
+tags: [browser]
+status: draft
+---
+It works in the Browser and in the window that opens sounds. On a folder the same key opens it.

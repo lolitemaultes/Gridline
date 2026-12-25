@@ -107,7 +107,7 @@ int main() {
     expect(mixops::stepSlot(d, i1, 2, +1) == 3 && s.mixerTrack(i1)->slots[3].plugin.type == "gl.eq" && s.mixerTrack(i1)->slots[2].plugin.empty(),
            "wheel down into an empty slot");
     expect(mixops::stepSlot(d, i1, 5, +1) == 5, "empty slot does not move");
-    expect(mixops::stepSlot(d, i1, 3, +100) == kEffectSlots - 1, "clamped to the last slot");
+    expect(mixops::stepSlot(d, i1, 3, +100) == kDefaultEffectSlots - 1, "clamped to the last slot");
   }
 
   // ---- Q-9: reverb room view drives the room size ----

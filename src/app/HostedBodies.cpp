@@ -1,6 +1,9 @@
 // Gridline - window bodies any host can draw (K-112). See HostedBodies.h.
 #include "HostedBodies.h"
+#include <algorithm>
 #include <cstdio>
+#include <iterator>
+#include <map>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "Widgets.h"
@@ -89,6 +92,23 @@ const char* claimedBy(Body b) {
 }
 
 void frameBegin() {
+  // K-615: a host can hold several Gridline windows, each with its own Device chain: a window's claims
+  // are its own (told apart by its Dear ImGui context, which outlives its frames).
+  struct Claims {
+    const char* last[kCount] = {};
+    const char* now[kCount] = {};
+  };
+  static std::map<const ImGuiContext*, Claims> all;
+  static const ImGuiContext* window = nullptr;
+  if (const ImGuiContext* c = ImGui::GetCurrentContext(); c != window) {
+    if (window) {
+      Claims& was = all[window];
+      std::copy(std::begin(gLast), std::end(gLast), was.last), std::copy(std::begin(gNow), std::end(gNow), was.now);
+      const Claims& own = all[c];
+      std::copy(std::begin(own.last), std::end(own.last), gLast), std::copy(std::begin(own.now), std::end(own.now), gNow);
+    }
+    window = c;
+  }
   for (int k = 0; k < kCount; ++k) {
     gLast[k] = gNow[k];
     gNow[k] = nullptr;

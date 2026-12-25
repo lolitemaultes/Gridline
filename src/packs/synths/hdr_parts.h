@@ -11,6 +11,7 @@
 #include "../../app/PluginUI.h"
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::hdr {
 
@@ -54,9 +55,10 @@ inline void seg(App& a, const PluginTarget& t, int param, const char* caption, c
     ImGui::GetWindowDrawList()->AddText(ImVec2(x, theme::textTop(ImGui::GetFont(), ImGui::GetFontSize(), at.y, kCtl)), theme::pal().textDim, c);
     x += ImGui::CalcTextSize(c).x + 8;
   }
-  int idx = std::clamp(static_cast<int>(std::lround(pui::paramValue(a, t, param))), 0, n - 1);
+  int idx = gl::clampSafe(static_cast<int>(std::lround(pui::paramValue(a, t, param))), 0, n - 1);
   ImGui::SetCursorScreenPos(ImVec2(x, at.y));
   ImGui::PushID(param);
+  pui::nameNextSegmented(t.pid(param));  // GSF: …/params/x[#option:k], not hseg[#option:k]
   if (ui::Segmented("##hseg", labels, n, &idx, 0, kCtl)) pui::setParamValue(a, t, param, idx);
   ImGui::PopID();
   const ImVec2 r1 = ImGui::GetItemRectMax();
@@ -74,6 +76,24 @@ inline void text(const std::string& s, float w, bool lit, const char* hint = nul
   ImGui::GetWindowDrawList()->AddText(ImVec2(std::round(at.x + w - tw), theme::textTop(ImGui::GetFont(), ImGui::GetFontSize(), at.y, kCtl)),
                                       lit ? P.textDim : P.textFaint, s.c_str());
   if (hint && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + w, at.y + kCtl))) ui::Hint(hint);
+  ImGui::SetCursorScreenPos(ImVec2(at.x + w + kGap, at.y));
+}
+// K-518 (user approved 2026-12-11): a live value as a framed readout (a field: its label dim at the left, the value at the right),
+// `w` px wide, on the centre line. Not interactive. Reads as part of the header, where bare text floated.
+inline float readoutW(const std::string& label, const std::string& value) {
+  return std::ceil(ImGui::CalcTextSize(label.c_str()).x + ImGui::CalcTextSize(value.c_str()).x) + 22.0f;
+}
+inline void readout(const std::string& label, const std::string& value, float w, ImU32 valueCol = 0, const char* hint = nullptr) {
+  const ImVec2 at = ImGui::GetCursorScreenPos(), p1(at.x + w, at.y + kCtl);
+  const auto& P = theme::pal();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(at, p1, P.field, 4.0f);
+  dl->AddRect(at, p1, P.line, 4.0f, 0, 1.0f);
+  const float ty = theme::textTop(ImGui::GetFont(), ImGui::GetFontSize(), at.y, kCtl);
+  dl->AddText(ImVec2(std::round(at.x + 8.0f), ty), P.textDim, label.c_str());
+  const float vw = ImGui::CalcTextSize(value.c_str()).x;
+  dl->AddText(ImVec2(std::round(p1.x - 8.0f - vw), ty), valueCol ? valueCol : P.text, value.c_str());
+  if (hint && ImGui::IsMouseHoveringRect(at, p1)) ui::Hint(hint);
   ImGui::SetCursorScreenPos(ImVec2(at.x + w + kGap, at.y));
 }
 // The group's end: an empty item at the last control's right edge (the gap after it taken back), so the

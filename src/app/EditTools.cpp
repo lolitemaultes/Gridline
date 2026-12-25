@@ -16,6 +16,7 @@
 #include "J31Ui.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -73,6 +74,7 @@ struct ToolSettings {
   // Lengths (GitHub #74).
   int lenMode = 0;           // tools::LengthOpts::Mode
   double lenFactor = 1.0;    // Scale
+  double lenStretch = 1.0;   // Stretch (K-499: starts and lengths, around the first start)
   double lenSteps = 4;       // Set: steps
   double lenAddSteps = 1;    // Add: steps (negative: shorter)
   bool lenSnap = false;
@@ -187,7 +189,7 @@ bool knob(const char* id, double* v, const ParamDesc& desc0, const char* label, 
 bool knobInt(const char* id, int* v, int lo, int hi, int def, const char* label, const std::string& text) {
   double d = *v;
   bool ch = knob(id, &d, desc(lo, hi, def), label, text, false, 1);
-  *v = std::clamp(static_cast<int>(std::lround(d)), lo, hi);
+  *v = gl::clampSafe(static_cast<int>(std::lround(d)), lo, hi);
   return ch;
 }
 void same() { ImGui::SameLine(0, 2); }
@@ -209,9 +211,9 @@ void keyCombo(const char* id, int* root) {
 }
 void scaleCombo(const char* id, int* scale, bool allowNone) {
   const auto& sc = tools::scales();
-  combo(id, *scale == 0 && allowNone ? "Off" : sc[static_cast<size_t>(*scale)].name, 150, [&] {
+  combo(id, *scale == 0 && allowNone ? i18n::tr("Off") : i18n::tr(sc[static_cast<size_t>(*scale)].name), 150, [&] {
     for (size_t k = allowNone ? 0 : 1; k < sc.size(); ++k)
-      if (ImGui::Selectable(k == 0 ? i18n::tr("Off") : sc[k].name, *scale == static_cast<int>(k))) *scale = static_cast<int>(k);
+      if (ImGui::Selectable(k == 0 ? i18n::tr("Off") : i18n::tr(sc[k].name), *scale == static_cast<int>(k))) *scale = static_cast<int>(k);
   });
 }
 void seedButton(const char* id, uint32_t* seed) {
@@ -648,26 +650,31 @@ void lengthsBody(App& a) {
   const Pattern* p = s.pattern(T.pat);
   const Tick step = std::max<Tick>(1, p ? s.ticksPerStep(*p) : s.ppq / 4);
   section("MODE");
-  static const char* const m[] = {"Scale", "Set", "Lengthen"};
+  static const char* const m[] = {"Scale", "Set", "Lengthen", "Stretch"};
   static const char* const mh[] = {"Every length times the same amount (50%: half as long)", "Every note the same length",
-                                   "Every note longer (or shorter) by the same amount"};
-  ui::Segmented("##lnmode", m, 3, &S.lenMode, 80, 0.0f, mh);
+                                   "Every note longer (or shorter) by the same amount",
+                                   "Starts and lengths times the same amount, around the first note (x2: twice as slow)"};
+  ui::Segmented("##lnmode", m, 4, &S.lenMode, 80, 0.0f, mh);
   section("LENGTH");
   if (S.lenMode == tools::LengthOpts::Scale) {
     knob("##lnf", &S.lenFactor, desc(0.05, 4, 1, ParamScale::Log), "Scale", pct(S.lenFactor));
+  } else if (S.lenMode == tools::LengthOpts::Stretch) {
+    knob("##lnx", &S.lenStretch, desc(0.25, 4, 1, ParamScale::Log), "Stretch", fmt("x%.2f", S.lenStretch));
   } else if (S.lenMode == tools::LengthOpts::Set) {
-    knob("##lns", &S.lenSteps, desc(0.25, 64, 4, ParamScale::Log), "Length", fmt(S.lenSteps == 1 ? "%.2g step" : "%.2g steps", S.lenSteps));
+    knob("##lns", &S.lenSteps, desc(0.25, 64, 4, ParamScale::Log), "Length", fmt(i18n::pluralForm(S.lenSteps == 1 ? 1 : 2, "%.2g step", "%.2g steps"), S.lenSteps));
   } else {
     knob("##lna", &S.lenAddSteps, desc(-16, 16, 1), "By", fmt(S.lenAddSteps == 1 || S.lenAddSteps == -1 ? "%+.2g step" : "%+.2g steps", S.lenAddSteps), true, 0.25);
   }
-  ImGui::SameLine(0, theme::kS3);
-  ImGui::BeginGroup();
-  ui::Label("ENDS");
-  if (ui::TextButton("On the step grid", S.lenSnap, 0, "The new ends land on the pattern's steps")) S.lenSnap = !S.lenSnap;
-  ImGui::EndGroup();
+  if (S.lenMode != tools::LengthOpts::Stretch) {  // (Stretch keeps the notes' own timing: no grid for the ends)
+    ImGui::SameLine(0, theme::kS3);
+    ImGui::BeginGroup();
+    ui::Label("ENDS");
+    if (ui::TextButton("On the step grid", S.lenSnap, 0, "The new ends land on the pattern's steps")) S.lenSnap = !S.lenSnap;
+    ImGui::EndGroup();
+  }
   tools::LengthOpts o;
   o.mode = S.lenMode;
-  o.factor = S.lenFactor;
+  o.factor = S.lenMode == tools::LengthOpts::Stretch ? S.lenStretch : S.lenFactor;
   o.length = std::max<Tick>(1, static_cast<Tick>(std::llround(S.lenSteps * static_cast<double>(step))));
   o.delta = static_cast<Tick>(std::llround(S.lenAddSteps * static_cast<double>(step)));
   o.snapEnds = S.lenSnap;
@@ -675,7 +682,7 @@ void lengthsBody(App& a) {
   auto n = T.base;
   auto sel = T.baseSel;
   tools::setLengths(n, sel, o);
-  preview(a, "resize notes", n, sel);
+  preview(a, S.lenMode == tools::LengthOpts::Stretch ? "stretch notes" : "resize notes", n, sel);
 }
 
 void limitBody(App& a) {
@@ -987,7 +994,7 @@ void drawEditTools(App& a) {
         for (int k = 0; k < static_cast<int>(tools::NoteProp::Count); ++k) S.propsTouched[k] = false;
         S.propsColor = -1;
         break;
-      case NoteTool::Lengths: S.lenMode = 0, S.lenFactor = 1, S.lenSteps = 4, S.lenAddSteps = 1, S.lenSnap = false; break;
+      case NoteTool::Lengths: S.lenMode = 0, S.lenFactor = 1, S.lenStretch = 1, S.lenSteps = 4, S.lenAddSteps = 1, S.lenSnap = false; break;
       default:
         S.fillType = 0, S.fillEvery = 4, S.fillOffset = 0, S.fillHits = 5, S.fillLength = 16, S.fillRotation = 0, S.fillVel = 100;
         S.rndProb = 0.4, S.rndVelLo = 70, S.rndVelHi = 115;

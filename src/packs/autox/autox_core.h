@@ -21,6 +21,7 @@
 #include <vector>
 #include "../../engine/pitch/Psola.h"
 #include "../../engine/pitch/Yin.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::autox::core {
 
@@ -93,8 +94,8 @@ class LiveShifter {
     l_.at(w_) = xl, r_.at(w_) = xr, m_.at(w_) = 0.5f * (xl + xr);
     ++w_;
     const double s = sr_ / 48000.0;
-    P = std::clamp(P, 32.0 * s, 1600.0 * s);
-    const int Fl = std::clamp(static_cast<int>(P), static_cast<int>(96 * s), static_cast<int>(576 * s));
+    P = gl::clampSafe(P, 32.0 * s, 1600.0 * s);
+    const int Fl = gl::clampSafe(static_cast<int>(P), static_cast<int>(96 * s), static_cast<int>(576 * s));
     const double dmin = (smooth_ ? 10.0 : 6.0) + std::max(0.0, ratio - 1.0) * Fl;  // (the sinc reader needs 8 ahead)
     const double dmax = static_cast<double>((int64_t(1) << kBits) - 64);
     if (d_ <= 0) d_ = static_cast<double>(rest_);
@@ -235,6 +236,9 @@ struct Settings {
   int vibShape = 0;            // 0 sine, 1 triangle, 2 soft square
   double vibOnsetS = 0.15;     // the added vibrato's fade-in
   double vibVariation = 0;     // 0..1 random drift of its rate and depth
+  // K-477 H5: Song chords: these tones (a subset of tunePcs) win unless another is preferBias nearer
+  uint16_t preferPcs = 0;
+  double preferBias = 0;
   bool isHeld(int k) const { return k >= 0 && k < 128 && ((held[k >> 6] >> (k & 63)) & 1); }
 };
 
@@ -391,6 +395,18 @@ class Controller {
     if (nearest < 0) {
       target_ = -1;
       return;
+    }
+    if (s.preferPcs && !s.midiTargets && !((s.preferPcs >> (nearest % 12)) & 1)) {  // K-477 H5: a chord tone close enough wins
+      int best = -1;
+      for (int d = 0; d <= 12 && best < 0; ++d) {
+        const int lo = c - d, hi = c + d;
+        auto pref = [&](int k) { return allowed(k) && ((s.preferPcs >> (k % 12)) & 1); };
+        const bool pl = pref(lo), ph = pref(hi);
+        if (pl && ph) best = (m - lo <= hi - m) ? lo : hi;
+        else if (pl) best = lo;
+        else if (ph) best = hi;
+      }
+      if (best >= 0 && std::fabs(m - best) <= std::fabs(m - nearest) + s.preferBias) nearest = best;
     }
     if (target_ >= 0 && allowed(target_) && std::fabs(m - target_) <= std::fabs(m - nearest) + 0.15) return;  // hysteresis
     if (nearest != target_) age_ = 0;

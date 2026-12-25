@@ -93,7 +93,7 @@ std::vector<MarkerArea> markerAreas(const Song& song) {
       MarkerArea a;
       a.start = zone;
       a.end = b;
-      a.name = i18n::tr("Start");
+      a.name = i18n::tr(C_("start position", "Start"));
       a.marker = -1;
       a.hasContent = true;
       out.push_back(a);

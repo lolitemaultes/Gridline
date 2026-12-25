@@ -11,12 +11,14 @@
 //     delay, reverb).
 // Every display is computed from the parameters with the engine's own maths (tables, warp, filter
 // magnitude, envelope, LFO shape, drive curve) or is the instrument's real output.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>
 #include "synths_dusk_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -134,6 +136,7 @@ void contourDisplay(App& a, const PluginTarget& t, const dusk::Canvas& cv, const
   ImGui::PushID(k);
   dusk::graphDrag(a, t, "##scan", p0, p1, wtOsc(k, WoPos), wtOsc(k, WoWarpAmt),
                   std::string(k ? "Oscillator B" : "Oscillator A") + ": drag sideways to scan the table, up or down for the warp amount");
+  gsf::live::item(("oscillators/oscillator[#osc:" + std::to_string(k + 1) + "]/scanGraph").c_str());
   ImGui::PopID();
 }
 
@@ -147,7 +150,7 @@ void filterDisplay(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImV
   auto fx = [&](double hz) {
     return p0.x + padX + static_cast<float>(std::clamp(std::log(std::clamp(hz, 20.0, 20000.0) / 20.0) / std::log(1000.0), 0.0, 1.0)) * plotW;
   };
-  auto dbY = [&](double db) { return std::clamp(y0 - static_cast<float>(std::clamp(db, -36.0, 24.0)) * ((plotBot - plotTop) * 0.6f / 36.0f), plotTop, plotBot); };
+  auto dbY = [&](double db) { return gl::clampSafe(y0 - static_cast<float>(std::clamp(db, -36.0, 24.0)) * ((plotBot - plotTop) * 0.6f / 36.0f), plotTop, plotBot); };
   static const double kHz[3] = {100.0, 1000.0, 10000.0};
   static const char* kLbl[3] = {"100", "1k", "10k"};
   ImGui::PushFont(app().fontMono, cv.font(9.0f));
@@ -164,7 +167,7 @@ void filterDisplay(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImV
   for (int k = 1; k >= 0; --k) {
     const bool on = bv(st, wtFlt(k, WfOn));
     const int type = std::clamp(iv(st, wtFlt(k, WfType)), 0, FltModeCount - 1);
-    const double cut = std::clamp(static_cast<double>(pv(st, wtFlt(k, WfCutoff), 6000.0f)), 16.0, std::min(20000.0, sr * 0.45));
+    const double cut = gl::clampSafe(static_cast<double>(pv(st, wtFlt(k, WfCutoff), 6000.0f)), 16.0, std::min(20000.0, sr * 0.45));
     const double res = std::clamp(static_cast<double>(pv(st, wtFlt(k, WfReso))), 0.0, 1.0);
     for (int i = 0; i <= N; ++i) {
       const double u = static_cast<double>(i) / N, hz = 20.0 * std::pow(1000.0, u);
@@ -277,8 +280,7 @@ void drawWavetableEditor(App& a, const PluginTarget& t, float width) {
   }
   {
     auto [s0, s1] = dusk::well(cv, 776, 50, 262, 50);
-    duskx::outputScope(a, t, cv, s0, s1, colFx);
-    duskx::tag(cv, 782, 53, "OUTPUT", C.textDim, false, true);
+    duskx::outputScope(a, t, cv, s0, s1, colFx, true);
   }
 
   // ---- oscillators A and B (y 114..368)
@@ -289,7 +291,7 @@ void drawWavetableEditor(App& a, const PluginTarget& t, float width) {
     const bool on = bv(st, wtOsc(k, WoOn));
     dusk::card(cv, x, 114, 414, 254);
     dusk::cardStripe(cv, x, 114, 414, col);
-    duskx::powerTitleToggle(a, t, cv, wtOsc(k, WoOn), x + 10, 122, 84, 20, k ? "Osc B" : "Osc A", col);
+    duskx::powerTitleToggle(a, t, cv, wtOsc(k, WoOn), x + 10, 122, 82, 20, k ? "Osc B" : "Osc A", col);  // K-544: 8 px from the Table box
     duskx::comboFieldCompact(a, t, cv, wtOsc(k, WoTable), x + 100, 122, 148, 20, "Table", on ? col : C.textDim, 9.6f);
     duskx::comboFieldCompact(a, t, cv, wtOsc(k, WoWarp), x + 254, 122, 150, 20, "Warp", on ? col : C.textDim, 9.6f);
     {
@@ -309,7 +311,7 @@ void drawWavetableEditor(App& a, const PluginTarget& t, float width) {
                      {WoWidth, "Width", duskx::fmtPct01}, {WoPhase, "Phase", duskx::fmtPct01}};
     for (int i = 0; i < 5; ++i)
       duskx::knobCompact(a, t, cv, wtOsc(k, r2[i].f), x + 43.0f + 66.0f * static_cast<float>(i), 310, 26, r2[i].l, 64, col, false, !on, r2[i].fmt);
-    duskx::toggleTone(a, t, cv, wtOsc(k, WoRandPhase), x + 340, 316, 66, 22, "Random", true, col, 9.4f);
+    duskx::toggleTone(a, t, cv, wtOsc(k, WoRandPhase), x + 340, 316, 66, 22, "Random", false, col, 9.4f);  // K-542: a worded face (cut beside a pair)
     ImGui::PopID();
   }
 
@@ -370,7 +372,7 @@ void drawWavetableEditor(App& a, const PluginTarget& t, float width) {
       const float y = 522.0f + 30.0f * static_cast<float>(k);
       const bool on = bv(st, wtFlt(k, WfOn));
       duskx::toggleTone(a, t, cv, wtFlt(k, WfOn), x + 10, y, 50, 24, k ? "F2" : "F1", true, cols[k], 9.8f);
-      duskx::comboFieldCompact(a, t, cv, wtFlt(k, WfType), x + 66, y, 82, 24, nullptr, on ? cols[k] : C.textDim, 9.8f);
+      duskx::comboFieldCompact(a, t, cv, wtFlt(k, WfType), x + 68, y, 80, 24, nullptr, on ? cols[k] : C.textDim, 9.8f);  // K-544: 8 px from F1 / F2
       duskx::valueBarCompact(a, t, cv, wtFlt(k, WfCutoff), x + 154, y, 94, 24, "Cutoff", cols[k], 9.6f, duskx::fmtHzCompact, 0, !on);
       duskx::valueBarCompact(a, t, cv, wtFlt(k, WfReso), x + 254, y, 66, 24, "Res", cols[k], 9.6f, duskx::fmtPct01, 0, !on);
       duskx::valueBarCompact(a, t, cv, wtFlt(k, WfDrive), x + 326, y, 66, 24, "Drive", cols[k], 9.6f, duskx::fmtPct01, 0, !on);
@@ -398,7 +400,8 @@ void drawWavetableEditor(App& a, const PluginTarget& t, float width) {
     auto [e0, e1] = dusk::well(cv, x + 10, 410, 250, 92);
     const double A = pv(st, wtEnv(e, 0)), D = pv(st, wtEnv(e, 1)), S = pv(st, wtEnv(e, 2)), R = pv(st, wtEnv(e, 3));
     const double base = A + D * 1.25 + R * 1.25, hold = std::max(0.05, base * 0.3);
-    duskx::adsrRealCurve(cv, e0, e1, A, D, S, R, hold, base + hold, used[e] ? colA : C.textDim);
+    // K-539: the curve under the tags' line (its peak ran through "amp  1.14 s shown")
+    duskx::adsrRealCurve(cv, ImVec2(e0.x, e0.y + cv.d(3.0f) + cv.font(9.0f)), e1, A, D, S, R, hold, base + hold, used[e] ? colA : C.textDim);
     char b[48];
     std::snprintf(b, sizeof b, "%s  %.2f s shown", e == 0 ? "amp" : kEnv[e], base + hold);
     duskx::tag(cv, x + 252, 413, b, C.textDim, true);
@@ -431,9 +434,10 @@ void drawWavetableEditor(App& a, const PluginTarget& t, float width) {
     lfoDisplay(cv, st, l, l0, l1, colSub, routed[l] > 0);
     const bool sync = bv(st, wtLfo(l, WlSync));
     duskx::knobCompact(a, t, cv, wtLfo(l, WlRate), x + 40, 504, 26, "Rate", 60, colSub, false, sync, duskx::fmtRateHz);
-    duskx::comboFieldCompact(a, t, cv, wtLfo(l, WlDiv), x + 80, 506, 80, 22, nullptr, sync ? colSub : C.textDim, 9.6f);
-    duskx::toggleTone(a, t, cv, wtLfo(l, WlSync), x + 166, 506, 104, 22, "Tempo sync", true, colSub, 9.6f);
-    duskx::toggleTone(a, t, cv, wtLfo(l, WlRetrig), x + 166, 534, 104, 22, "Retrigger", true, colSub, 9.6f);
+    duskx::comboFieldCompact(a, t, cv, wtLfo(l, WlDiv), x + 80, 506, 78, 22, nullptr, sync ? colSub : C.textDim, 9.6f);  // K-544: 8 px from the switches
+    // K-542: worded switch faces (Tempo sync was cut beside its pair)
+    duskx::toggleTone(a, t, cv, wtLfo(l, WlSync), x + 166, 506, 104, 22, "Tempo sync", false, colSub, 9.6f);
+    duskx::toggleTone(a, t, cv, wtLfo(l, WlRetrig), x + 166, 534, 104, 22, "Retrigger", false, colSub, 9.6f);
     char b[40];
     if (routed[l]) std::snprintf(b, sizeof b, "in %d slot%s", routed[l], routed[l] == 1 ? "" : "s");
     else std::snprintf(b, sizeof b, "not routed");
@@ -498,7 +502,7 @@ void drawWavetableEditor(App& a, const PluginTarget& t, float width) {
       const float sx = x + 102.0f + 96.0f * static_cast<float>(g);
       const bool on = bv(st, WtFxDrive + fx[g].on);
       dusk::subCard(cv, sx, 624, 90, 120);
-      duskx::toggleTone(a, t, cv, WtFxDrive + fx[g].on, sx + 5, 629, 80, 22, fx[g].name, true, colFx, 9.6f);
+      duskx::toggleTone(a, t, cv, WtFxDrive + fx[g].on, sx + 5, 629, 80, 22, fx[g].name, false, colFx, 9.6f);  // K-542: worded face (names were cut)
       if (g == 1) duskx::comboFieldCompact(a, t, cv, WtFxDrive + fx[g].k1, sx + 5, 657, 80, 22, "Time", on ? colFx : C.textDim, 9.4f);
       else
         duskx::valueBarCompact(a, t, cv, WtFxDrive + fx[g].k1, sx + 5, 657, 80, 22, fx[g].l1, colFx, 9.4f,

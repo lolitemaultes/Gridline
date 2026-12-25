@@ -1,22 +1,26 @@
-// Gridline — "modulation" pack: Key Remap editor (gl.keymap), round 22 option B "Input to output", 600 x 440.
+// Gridline — "modulation" pack: Key Remap editor (gl.keymap), round 22 option B "Input to output", 600 x 474.
 //   Where each key lands: the input octave (C4..B4) over the output keys with the scale lit; a line from each
 //          input key to where the engine sends it (KeyMapper::process: key + offset + shift + 12 x octave, then the
 //          snap search: Nearest looks up first at each distance, Up only up, Down only down); a muted key has a
 //          cross. Click an input key to pick it (its offset stepper and Mute below, with where it lands), drag a
 //          line's end along the output keys to move it, scroll on a key to step its offset, double-click resets it.
-//   Key, scale and shift: Root, Scale, Output (mapped only / + original), Snap, Shift, Octave.
+//   Key, scale and shift: Root, Scale, Output (mapped only / + original), Snap, Shift, Octave, and Key from
+//          (K-477 H4: its own key, the song's key or the chord lane's tones, with what the song has now).
 // The picked key is per-person view state.
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include "../../core/Harmony.h"
+#include "../../core/SongTools.h"
 #include "modulation_ui.h"
 #include "notefx_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
 namespace {
 
-constexpr float kH = 440.0f;
+constexpr float kH = 474.0f;
 constexpr const char* kType = "gl.keymap";
 
 struct Mapping {
@@ -63,10 +67,32 @@ void keymapEditorB(EditTarget& e) {
   const auto& sc = scales();
   Mapping mp;
   mp.root = std::clamp(e.ip(KmRoot), 0, 11);
-  const int scaleIdx = std::clamp(e.ip(KmScale), 0, static_cast<int>(sc.size()) - 1);
+  const int scaleIdx = gl::clampSafe(e.ip(KmScale), 0, static_cast<int>(sc.size()) - 1);
   mp.mask = sc[static_cast<size_t>(scaleIdx)].mask;
   mp.snap = std::clamp(e.ip(KmSnap), 0, 3);
   mp.shift = e.ip(KmTranspose) + 12 * e.ip(KmOctave);
+  // K-477 H4: Key from the song: the map shows the song's key (or chord) at the playhead, as the engine plays it
+  // there (the chord's tones, else the key; a song source snaps to the nearest when Snap is Off).
+  const int src = std::clamp(e.ip(KmSource), 0, 2);
+  std::string follows;
+  bool fromChord = false;
+  if (src != KsOwn) {
+    const Song& song = a.doc.song();
+    const Tick at = static_cast<Tick>(a.engine.position());
+    if (const HarmonyChord* c = src == KsChordTones ? harmony::chordAt(song.harmony, at) : nullptr) {
+      const auto pc = harmony::pitchClasses(c->spell);
+      unsigned m = 0;
+      for (int k = 0; k < 12; ++k)
+        if (pc[static_cast<size_t>(k)]) m |= 1u << k;
+      mp.root = 0, mp.mask = m, fromChord = true;
+      follows = harmony::format(c->spell);
+    } else if (const ops::KeyAt k = ops::keyAt(song, at); k.found()) {
+      mp.root = std::clamp(k.root, 0, 11);
+      mp.mask = sc[static_cast<size_t>(gl::clampSafe(k.scale, 0, static_cast<int>(sc.size()) - 1))].mask;
+      follows = ops::keyName(k.root, k.scale);
+    }
+    if (!follows.empty() && mp.snap == 0) mp.snap = 1;
+  }
   for (int k = 0; k < 12; ++k) mp.ofs[k] = e.ip(KmMap + k);
   int& pick = picked(e.key);
   if (pick < 0 || pick > 11) {  // first look: the first key that does something, else C
@@ -88,8 +114,9 @@ void keymapEditorB(EditTarget& e) {
   {
     std::string note = std::string(nfx::noteNameOf(mp.root)) + " " + i18n::tr(sc[static_cast<size_t>(scaleIdx)].name);
     if (mp.mask == 0xFFF) note = i18n::tr("no scale (chromatic)");
+    if (!follows.empty()) note = std::string(i18n::tr(fromChord ? "the chord's tones:" : "the song's key:")) + " " + follows;
     nfx::card(cv, "lands", x0, y, W, 238, "Where each key lands", note.c_str());
-    const float kx = x0 + in + 40, kw = W - 2 * in - 40;
+    const float capW = nfx::captionColumn(cv, {"In", "Out"}, 40), kx = x0 + in + capW, kw = W - 2 * in - capW;
     int qlo = 55, qhi = 74;
     for (int p = 60; p < 72; ++p)
       if (const int q = mp.land(p); q >= 0) qlo = std::min(qlo, q - 2), qhi = std::max(qhi, q + 2);
@@ -109,10 +136,7 @@ void keymapEditorB(EditTarget& e) {
       const ImVec2 a0 = cv.p(gin.cx(p), y + 78);
       const int q = mp.land(p);
       if (q < 0) {
-        const float k = cv.d(4.0f);
-        const ImVec2 c(a0.x, a0.y + cv.d(10.0f));
-        cv.dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), cv.c.danger, cv.d(1.6f));
-        cv.dl->AddLine(ImVec2(c.x + k, c.y - k), ImVec2(c.x - k, c.y + k), cv.c.danger, cv.d(1.6f));
+        ui::drawIconBox(cv.dl, ui::Icon::Close, ImVec2(a0.x, a0.y + cv.d(10.0f)), cv.d(16.0f), cv.c.danger);  // K-600
         continue;
       }
       const ImVec2 a1 = cv.p(gout.cx(q), y + 148);
@@ -133,6 +157,7 @@ void keymapEditorB(EditTarget& e) {
     {
       ImGui::SetCursorScreenPos(cv.p(gin.x, gin.y));
       ImGui::InvisibleButton("##inkeys", cv.sz(gin.w, gin.h));
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Input keys"));  // K-475 A8c
       const bool hov = ImGui::IsItemHovered();
       if (hov && !ui::wheelPaneScrolls()) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);  // the wheel steps the key, the panel stays
       const int k = gin.keyAt(mx, my);
@@ -150,7 +175,7 @@ void keymapEditorB(EditTarget& e) {
         const std::string r = std::string(nfx::noteNameOf(pc)) + ": " +
                               (q < 0 ? std::string(i18n::tr("muted")) : nfx::fmt("%+.0f st", mp.ofs[pc]) + ", " + i18n::tr("lands on") + " " +
                                                                          nfx::noteName(q) + (snapped ? i18n::tr(" (snapped)") : ""));
-        nfx::readout(a, r, "click: pick, scroll: offset, double-click: reset");
+        nfx::readout(a, r, "click: pick, scroll: offset, double-click: reset", cv.p(gin.x, gin.y), cv.p(gin.x + gin.w, gin.y + gin.h));
       }
       pui::paramMenuItem(a, t.pid(KmMap + menuKey));
       for (int pc2 = 0; pc2 < 12; ++pc2) {
@@ -163,6 +188,7 @@ void keymapEditorB(EditTarget& e) {
     {
       ImGui::SetCursorScreenPos(cv.p(gout.x, y + 136));
       ImGui::InvisibleButton("##outkeys", cv.sz(gout.w, gout.y + gout.h - (y + 136)));
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Output keys"));  // K-475 A8c
       const bool act = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
       if (ImGui::IsItemActivated()) {  // grab the nearest line end
         float best = 1e9f;
@@ -173,7 +199,7 @@ void keymapEditorB(EditTarget& e) {
           }
       }
       if (act) {
-        const int k = gout.keyAt(mx, std::clamp(my, gout.y + 1.0f, gout.y + gout.h - 1.0f));
+        const int k = gout.keyAt(mx, gl::clampSafe(my, gout.y + 1.0f, gout.y + gout.h - 1.0f));
         if (k >= 0) {
           const int p = 60 + pick;
           const int ofs = std::clamp(k - p - mp.shift, -12, 12);
@@ -183,52 +209,44 @@ void keymapEditorB(EditTarget& e) {
       }
       if (ImGui::IsItemDeactivated()) a.doc.endGesture();
       if (hov && !act) {
-        const int k = gout.keyAt(mx, std::clamp(my, gout.y + 1.0f, gout.y + gout.h - 1.0f));
-        if (k >= 0) nfx::readout(a, nfx::noteName(k) + (mp.mask != 0xFFF && mp.inScale(k) ? i18n::tr(" (in the scale)") : ""), "drag a line's end to move that key");
+        const int k = gout.keyAt(mx, gl::clampSafe(my, gout.y + 1.0f, gout.y + gout.h - 1.0f));
+        if (k >= 0) nfx::readout(a, nfx::noteName(k) + (mp.mask != 0xFFF && mp.inScale(k) ? i18n::tr(" (in the scale)") : ""), "drag a line's end to move that key", cv.p(gout.x, y + 136), cv.p(gout.x + gout.w, gout.y + gout.h));
       }
     }
     // the picked key's offset, mute and landing
     const float fy = y + 200;
     {
       const std::string cap = std::string(i18n::tr("Key")) + " " + nfx::noteNameOf(pick);
-      nfx::caption(cv, x0 + in, fy + 7, cap.c_str());
+      nfx::rowText(cv, app().fontBold, lg::kFCap, x0 + in, fy, 24, cv.c.textDim, lg::upper(cap.c_str()).c_str());
       nfx::stepper(a, t, cv, KmMap + pick, x0 + in + 64, fy, 120, 24, [](double v) { return v <= -13 ? std::string("muted") : nfx::fmt("%+.0f st", std::round(v)); },
                    "offset");
       const ParamId pid = t.pid(KmMap + pick);
       const bool muted = mp.ofs[pick] <= -13;
       static std::map<uint64_t, int> before;  // the offset a key had before it was muted (this session)
       ImGui::PushID(pick + 0x6100);
-      const ImVec2 p0 = cv.p(x0 + in + 194, fy), p1 = cv.p(x0 + in + 278, fy + 24);
-      ImGui::SetCursorScreenPos(p0);
-      if (ImGui::InvisibleButton("##mute", ImVec2(p1.x - p0.x, p1.y - p0.y))) {
-        if (muted) a.doc.setParam(pid, before.count(e.key * 16 + static_cast<uint64_t>(pick)) ? before[e.key * 16 + static_cast<uint64_t>(pick)] : 0, false);
-        else before[e.key * 16 + static_cast<uint64_t>(pick)] = mp.ofs[pick], a.doc.setParam(pid, -13.0, false);
-      }
-      const bool hv = ImGui::IsItemHovered();
-      pui::paramMenuItem(a, pid);
-      if (hv) a.setHint(cap + ": " + (muted ? i18n::tr("muted (click to play it again)") : i18n::tr("plays (click to mute it)")));
-      lg::face(cv, p0, p1, muted, hv, cv.c.danger);
-      const ImVec2 lc(p0.x + cv.d(12.0f), (p0.y + p1.y) * 0.5f);
-      if (muted) cv.dl->AddCircleFilled(lc, cv.d(3.2f), cv.c.danger, 14);
-      else cv.dl->AddCircle(lc, cv.d(3.2f), cv.c.textFaint, 14, 1.0f);
-      ImGui::PushFont(muted ? app().fontBold : nullptr, cv.font(lg::kFBody));
-      cv.dl->AddText(ImVec2(p0.x + cv.d(22.0f), theme::textTop(ImGui::GetFont(), cv.font(lg::kFBody), p0.y, p1.y - p0.y)), muted ? cv.c.textHi : cv.c.textDim,
-                     i18n::tr("Mute"));
-      ImGui::PopFont();
+      // K-542: Mute is an [Off | On] pair in the danger colour beside its name (it was a face with a red dot)
+      dusk::OnOffOpts oo;
+      oo.accent = cv.c.danger, oo.fontPt = lg::kFBody, oo.markDev = false;
+      const int side = dusk::onOffDraw(cv, "##mute", x0 + in + 194, fy, 116, 24, "Mute", muted, oo, [&](int) {
+        pui::paramMenuItem(a, pid);
+        if (ImGui::IsItemHovered()) a.setHint(cap + ": " + (muted ? i18n::tr("muted (click Off to play it again)") : i18n::tr("plays (click On to mute it)")));
+      });
+      if (side == 0 && muted) a.doc.setParam(pid, before.count(e.key * 16 + static_cast<uint64_t>(pick)) ? before[e.key * 16 + static_cast<uint64_t>(pick)] : 0, false);
+      if (side == 1 && !muted) before[e.key * 16 + static_cast<uint64_t>(pick)] = mp.ofs[pick], a.doc.setParam(pid, -13.0, false);
       ImGui::PopID();
-      lg::geo("btn", "mute", x0 + in + 194, fy, 84, 24);
+      lg::geo("btn", "mute", x0 + in + 194, fy, 116, 24);
       bool snapped = false;
       const int q = mp.land(60 + pick, &snapped);
       const std::string r = q < 0 ? std::string(i18n::tr("muted: plays nothing"))
                                   : std::string(i18n::tr("lands on")) + " " + nfx::noteName(q) + (snapped ? i18n::tr(" (snapped)") : "");
-      lg::textRight(cv, app().fontMono, 10.5f, x0 + W - in, fy + 5, q < 0 ? cv.c.danger : hot, r.c_str());
+      nfx::rowTextRight(cv, app().fontMono, 10.5f, x0 + W - in, fy, 24, q < 0 ? cv.c.danger : hot, r.c_str());
     }
   }
 
   // ---- Key, scale and shift
   y += 238 + nfx::kG;
   {
-    nfx::card(cv, "keyscale", x0, y, W, 124, "Key  \xC2\xB7  Scale  \xC2\xB7  Shift");
+    nfx::card(cv, "keyscale", x0, y, W, 158, "Key  \xC2\xB7  Scale  \xC2\xB7  Shift");
     const float cw = (W - 2 * in - 3 * 10) / 4.0f;
     float xs[4];
     for (int i = 0; i < 4; ++i) xs[i] = x0 + in + i * (cw + 10);
@@ -240,8 +258,16 @@ void keymapEditorB(EditTarget& e) {
     lg::combo(a, t, cv, KmMulti, xs[3], y + 52, cw, nfx::kCtl, nullptr);
     static const char* const kSnap[4] = {"Off", "Nearest", "Up", "Down"};
     lg::seg(a, t, cv, KmSnap, xs[0], y + 86, cw * 2 + 10, nfx::kCtl, kSnap, 4, false, hot, false, "snap", lg::kFValue);
-    nfx::stepper(a, t, cv, KmTranspose, xs[2], y + 86, cw, nfx::kCtl, [](double v) { return nfx::fmt("Shift %+.0f st", std::round(v)); }, "shift");
-    nfx::stepper(a, t, cv, KmOctave, xs[3], y + 86, cw, nfx::kCtl, [](double v) { return nfx::fmt("Octave %+.0f", std::round(v)); }, "octave");
+    nfx::stepper(a, t, cv, KmTranspose, xs[2], y + 86, cw, nfx::kCtl, [](double v) { return nfx::fmt("Shift %+.0f st", std::round(v)); }, "shift", false, lg::kFValue);
+    nfx::stepper(a, t, cv, KmOctave, xs[3], y + 86, cw, nfx::kCtl, [](double v) { return nfx::fmt("Octave %+.0f", std::round(v)); }, "octave", false, lg::kFValue);
+    // K-477 H4: Key from, and what it follows here (the song's key or chord at the playhead, when it has them).
+    static const char* const kFrom[3] = {"Own key", "Song key", "Chord tones"};
+    lg::seg(a, t, cv, KmSource, xs[0], y + 120, cw * 2 + 10, nfx::kCtl, kFrom, 3, false, hot, false, "keyfrom", lg::kFValue);
+    std::string says;
+    if (src == KsOwn) says = i18n::tr("plays its own Root and Scale");
+    else if (follows.empty()) says = i18n::tr("the song has no key here: plays its own");
+    else says = std::string(i18n::tr(fromChord ? "snaps to the chord here:" : "snaps to the song's key here:")) + " " + follows;
+    nfx::rowTextRight(cv, app().fontMono, 10.5f, x0 + W - in, y + 120, nfx::kCtl, src == KsOwn ? cv.c.textDim : hot, says.c_str(), lg::kFValue);
   }
   dusk::end(cv);
   ImGui::PopID();

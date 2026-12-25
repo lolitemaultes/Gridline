@@ -1,0 +1,10 @@
+--- topic
+id: settings/suite/install
+kind: setting
+title: Install the Gridline Suite
+summary: Whether the Suite plugins are installed into the plugin folders: ask, yes or no.
+keywords: [suite, plugins, install]
+tags: [settings]
+status: draft
+---
+Copies already installed always update.

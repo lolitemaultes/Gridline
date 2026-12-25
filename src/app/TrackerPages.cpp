@@ -6,10 +6,16 @@
 // here, a clip placed or a volume dragged is one undo step and syncs to collaborators as anywhere.
 #include "PluginIcons.h"
 #include "TrackerPages.h"
+#include "LocationsUi.h"  // K-358 R1
+#include "../core/EffectSlots.h"
 #include "../core/Lanes.h"
+#include "../core/RackLayout.h"
 #include "SnapMenu.h"
 #include "ClipEditor.h"
 #include "Keys.h"
+#include "../core/SurroundOps.h"
+#include "../engine/Spatial.h"
+#include "Windows.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -44,10 +50,12 @@
 #include "PixelGrid.h"
 #include "Theme.h"
 #include "TrackerLook.h"
+#include "TrackerRow.h"
 #include "TrackerOrder.h"
 #include "TrackerView.h"
 #include "PadsView.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
+#include "TransportShared.h"
 #include "MidiUi.h"
 #include "../core/Perform.h"
 #include "../core/TrackModes.h"
@@ -55,6 +63,7 @@
 #include "Windows.h"
 #include "XmExportUi.h"
 #include "RenderSheetUi.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::trackerpages {
 
@@ -141,11 +150,11 @@ void nameField(App& a, ImVec2 p0, ImVec2 p1, int number, unsigned colour, const 
   const float fs = ImGui::GetFontSize();
   ImFont* mono = monoFont(a);
   bevelBox(dl, p0, p1, true);
-  if (selected) dl->AddRectFilled(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - 1, p1.y - 1), theme::withAlpha(P.surface600, 0.9f));
+  if (selected) dl->AddRectFilled(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - 1, p1.y - 1), trackerview::rowSelected(P, 0.9f));
   dl->AddRectFilled(ImVec2(p0.x + 2, p0.y + 3), ImVec2(p0.x + 5, p1.y - 3), theme::rgb(colour));
   const float ty = std::round(p0.y + (p1.y - p0.y - fs) * 0.5f);
   const std::string num = trk::hex2(number);
-  dl->AddText(mono, fs, ImVec2(p0.x + 9, ty), selected ? P.hot : P.textDim, num.c_str());
+  dl->AddText(mono, fs, ImVec2(p0.x + 9, ty), selected ? trackerview::valueInk() : P.textDim, num.c_str());
   const float nx = p0.x + 9 + mono->CalcTextSizeA(fs, FLT_MAX, 0, "00 ").x;
   theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(nx, ty), p1.x - nx - 4, dim ? P.textFaint : selected ? P.text : P.textDim, name.c_str());
 }
@@ -201,7 +210,7 @@ void endBody(App& a, float contentH) {
     double at = gBody.scroll;
     const ImVec2 s0(gBody.p1.x - 1 - gBody.sbW, gBody.p0.y + 1), s1(gBody.p1.x - 1, gBody.p1.y - 1);
     if (trackerview::vScrollBar(a, gBody.win->Name, s0, s1, &at, gBody.viewH, gBody.scrollMax + gBody.viewH, std::round(ImGui::GetFontSize() + 4) * 3)) {
-      ImGui::SetScrollY(gBody.win, static_cast<float>(std::clamp(at, 0.0, static_cast<double>(gBody.scrollMax))));
+      ImGui::SetScrollY(gBody.win, static_cast<float>(gl::clampSafe(at, 0.0, static_cast<double>(gBody.scrollMax))));
     }
   }
 }
@@ -333,7 +342,7 @@ GL_STEPS_FN void stepRow(App& a, const Pattern* pat, size_t ci, ImVec2 c0, float
 std::string stepsInfo(const Song& s, const Pattern* pat, int nSteps) {
   const std::string num = pat ? trk::hexNum(trk::patternNumber(s, pat->id)) : std::string("--");
   char info[96];
-  std::snprintf(info, sizeof info, "%s %s  %d %s", i18n::tr("Pattern"), num.c_str(), nSteps, i18n::tr("steps"));
+  std::snprintf(info, sizeof info, "%s %s  %s", i18n::tr("Pattern"), num.c_str(), i18n::plural(nSteps, "%d step", "%d steps").c_str());
   return info;
 }
 
@@ -496,6 +505,7 @@ std::string countText(App& a, int v) {
 }
 
 std::string timeText(const Song& s, Tick t) {
+  if (s.live.areaEnd > 0 && t >= s.live.areaEnd) t -= s.live.areaEnd;  // K-489: the song starts after the clip grid's storage
   const double secs = static_cast<double>(t) / std::max(1, s.ppq) * 60.0 / std::max(1.0, s.tempo);
   char b[32];
   std::snprintf(b, sizeof b, "%d:%02d", static_cast<int>(secs) / 60, static_cast<int>(secs) % 60);
@@ -534,7 +544,7 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
     auto colW = [&](const char* head) { return std::max(digitW, std::ceil(a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr(head)).x)); };
     const float cRows = xO + wOrder - pad - colW("Rows") - 14, cBars = cRows - colW("Bars") - 14;
     // cp22: the entry's start time where the box has room (the space between the name and the counts).
-    const float startW = std::max(mono->CalcTextSizeA(fs, FLT_MAX, 0, "00:00").x, a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr("Start")).x);
+    const float startW = std::max(mono->CalcTextSizeA(fs, FLT_MAX, 0, "00:00").x, a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, i18n::tr(C_("start position", "Start"))).x);
     const bool showStart = cBars - startW - 14 - cName >= fs * 9.0f;
     const float cStart = showStart ? cBars - startW - 14 : cBars;
     auto head = [&](float x, const char* t) { dl->AddText(a.fontRegular, fs, ImVec2(x, hy), P.textFaint, i18n::tr(t)); };
@@ -542,7 +552,7 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
     head(cPtn, "Ptn");
     head(cName, "Name");
     if (showStart) {
-      head(cStart, i18n::N_("Start"));
+      head(cStart, C_("start position", "Start"));
     }
     head(cBars, "Bars");
     head(cRows, "Rows");
@@ -571,7 +581,7 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
         ImGui::PopID();
         const int ii = static_cast<int>(i);
         const bool marked = ii >= mLo && ii <= mHi;
-        if (ii == cur) cl->AddRectFilled(ImVec2(c0.x, y), ImVec2(c0.x + cw, y + rh), theme::withAlpha(P.surface600, 0.95f));
+        if (ii == cur) cl->AddRectFilled(ImVec2(c0.x, y), ImVec2(c0.x + cw, y + rh), trackerview::rowSelected(P));
         else if (marked) cl->AddRectFilled(ImVec2(c0.x, y), ImVec2(c0.x + cw, y + rh), theme::withAlpha(P.hot, 0.16f));
         else if (hov) cl->AddRectFilled(ImVec2(c0.x, y), ImVec2(c0.x + cw, y + rh), theme::withAlpha(P.surface700, 0.6f));
         if (i % 4 == 0 && ii != cur && !marked) cl->AddRectFilled(ImVec2(c0.x, y), ImVec2(c0.x + cw, y + rh), theme::withAlpha(P.surface800, 0.35f));
@@ -580,7 +590,7 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
         const float ty = std::round(y + (rh - fs) * 0.5f);
         if (ii == loopAt) cl->AddText(mono, fs, ImVec2(c0.x + 2, ty), P.hot, "L");
         const std::string pos = trk::hexNum(static_cast<int>(i));
-        cl->AddText(mono, fs, ImVec2(cPos + dx, ty), static_cast<int>(i) == cur ? P.hot : P.textDim, pos.c_str());
+        cl->AddText(mono, fs, ImVec2(cPos + dx, ty), static_cast<int>(i) == cur ? trackerview::valueInk() : P.textDim, pos.c_str());
         const Pattern* p = s.pattern(e.pattern);
         if (p) {
           const std::string num = trk::hexNum(trk::patternNumber(s, p->id));
@@ -692,12 +702,12 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
         }
         ImGui::PopID();
         const bool sel = pid == a.curPattern;
-        if (sel) cl->AddRectFilled(ImVec2(c0.x, y), ImVec2(c0.x + cw, y + rh), theme::withAlpha(P.surface600, 0.95f));
+        if (sel) cl->AddRectFilled(ImVec2(c0.x, y), ImVec2(c0.x + cw, y + rh), trackerview::rowSelected(P));
         else if (hov) cl->AddRectFilled(ImVec2(c0.x, y), ImVec2(c0.x + cw, y + rh), theme::withAlpha(P.surface700, 0.6f));
         const float ty = std::round(y + (rh - fs) * 0.5f);
         cl->AddRectFilled(ImVec2(cNo + dx - 5, y + 3), ImVec2(cNo + dx - 2, y + rh - 3), theme::rgb(color));
         const std::string num = trk::hex2(static_cast<int>(i) + 1);
-        cl->AddText(mono, fs, ImVec2(cNo + dx, ty), sel ? P.hot : P.textDim, num.c_str());
+        cl->AddText(mono, fs, ImVec2(cNo + dx, ty), sel ? trackerview::valueInk() : P.textDim, num.c_str());
         theme::textEllipsis(cl, a.fontRegular, fs, ImVec2(cName + dx, ty), cBars - cName - 8, sel ? P.text : P.textDim, name.c_str());
         char u[16];
         const std::string bars = countText(a, barsCount);
@@ -792,7 +802,7 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
     const Tick len = ol.empty() ? 0 : ol.back().end;
     line("Entries", trk::hexNum(static_cast<int>(ol.size())));
     line("Bars", countText(a, static_cast<int>((len + bar - 1) / bar)));
-    line("Time", timeText(s, len));
+    line(C_("duration", "Time"), timeText(s, len));
     line("Position", cur >= 0 ? trk::hexNum(cur) : std::string("--"));
     y += tsp::kGap;
     char bpm[24];
@@ -823,7 +833,8 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
     {  // K-409: right-click > Type a value... on the Song page's Tempo stepper
       static bool openSgBpmType = false;
       const ImVec2 tp0(x, y), tp1(x + w, y + bh);
-      if (ImGui::IsMouseHoveringRect(tp0, tp1) && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+      if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(tp0, tp1) &&
+          ImGui::IsMouseClicked(ImGuiMouseButton_Right))
         ImGui::OpenPopup("##sgbpmmenu");
       if (ImGui::BeginPopup("##sgbpmmenu")) {
         if (ImGui::MenuItem(i18n::tr("Type a value..."))) openSgBpmType = true;
@@ -848,6 +859,15 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
         if (m.action == MarkerAction::SongLoop) loopPos = m.pos;
       if (to < 0 && loopAt >= 0) ops::addSongLoopMarker(a.doc, loopPos);  // placed where it is: removed
       else if (to >= 0 && to < static_cast<int>(ol.size())) ops::addSongLoopMarker(a.doc, ol[static_cast<size_t>(to)].start);
+    }
+    y += bh + tsp::kGap;
+    {  // K-358 R1: steps through the locations (numbered markers) and recalls each
+      const int cur = locui::lastRecalled(a);
+      if (const int d = stepper(a, "sgloc", "Location", cur > 0 ? (cur < 10 ? "0" : "") + std::to_string(cur) : std::string("--"), ImVec2(x, y), w, bh,
+                                "Recalls the next or previous location: the song position, and for a range its selection (the punch range)", w)) {
+        if (const int to = locui::stepFrom(a, cur, d)) locui::recall(a, to);
+      }
+      devNoteRectAt("locstepdn", x + w - std::round(bh * 0.8f), y, x + w, y + bh);  // (dev: inside its down arrow, "sdlat locstepdn")
     }
     y += bh + tsp::kGroup;
     const float hw = std::floor((w - kGap) / 2);
@@ -919,16 +939,15 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
           statusTxt = i18n::tr("Compatible (XM OK)");
         } else if (xmRep.errors > 0 && xmRep.warnings > 0) {
           char b[64];
-          std::snprintf(b, sizeof b, "%d %s, %d %s", xmRep.errors, xmRep.errors == 1 ? i18n::tr("error") : i18n::tr("errors"), xmRep.warnings,
-                        xmRep.warnings == 1 ? i18n::tr("warning") : i18n::tr("warnings"));
+          std::snprintf(b, sizeof b, "%s, %s", i18n::plural(xmRep.errors, "%d error", "%d errors").c_str(), i18n::plural(xmRep.warnings, "%d warning", "%d warnings").c_str());
           statusTxt = b;
         } else if (xmRep.errors > 0) {
           char b[64];
-          std::snprintf(b, sizeof b, "%d %s", xmRep.errors, xmRep.errors == 1 ? i18n::tr("error") : i18n::tr("errors"));
+          std::snprintf(b, sizeof b, "%s", i18n::plural(xmRep.errors, "%d error", "%d errors").c_str());
           statusTxt = b;
         } else {
           char b[64];
-          std::snprintf(b, sizeof b, "%d %s", xmRep.warnings, xmRep.warnings == 1 ? i18n::tr("warning") : i18n::tr("warnings"));
+          std::snprintf(b, sizeof b, "%s", i18n::plural(xmRep.warnings, "%d warning", "%d warnings").c_str());
           statusTxt = b;
         }
         const float tx = std::round(x + dotR * 2.0f + 8.0f);
@@ -957,7 +976,7 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
       line(i18n::N_("Bars"), countText(a, static_cast<int>((e.end - e.start + bar - 1) / bar)));
       line(i18n::N_("Rows"), ep ? countText(a, std::min(255, trk::gridOf(s, *ep).rows)) : std::string("--"));
       if (y + lineH * 2 < bottom) {
-        line(i18n::N_("Layers"), std::to_string(std::max(1, e.patterns)) + (e.audio.empty() ? std::string() : " + " + std::to_string(e.audio.size()) + " " + i18n::tr("audio")));
+        line(i18n::N_("Layers"), std::to_string(std::max(1, e.patterns)) + (e.audio.empty() ? std::string() : " + " + i18n::plural(static_cast<long>(e.audio.size()), "%d audio", "%d audio")));
       }
       y += tsp::kGroup;
     }
@@ -994,7 +1013,8 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
     const Tick len = ol.empty() ? 0 : ol.back().end;
     const float x0 = o.x + pad, x1 = o.x + W - pad, by0 = y0 + pad, by1 = y1 - pad;
     const double zoom = std::clamp(a.settings.getNumber("tracker.timelineZoom"), 1.0, 512.0);
-    const double span = len > 0 ? static_cast<double>(len) / zoom : 1.0;
+    const Tick org = gl::clampSafe<Tick>(s.live.areaEnd, 0, len);  // K-489: the song starts after the clip grid's storage
+    const double span = len > org ? static_cast<double>(len - org) / zoom : 1.0;
     gTlLen = static_cast<double>(len), gTlSpan = span;
     if (len > 0) {
       auto reveal = [&](double t0, double t1) {
@@ -1012,16 +1032,16 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
       if (ImGui::IsMouseHoveringRect(ImVec2(o.x, y0), ImVec2(o.x + W, y1 + tlSb)) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
         if ((io.KeyCtrl || io.KeySuper) && io.MouseWheel != 0) {
           // The tick under the pointer stays under it.
-          const float mx = std::clamp(io.MousePos.x, x0, x1);
+          const float mx = gl::clampSafe(io.MousePos.x, x0, x1);
           const double at = gTlStart + (mx - x0) / std::max(1.0f, x1 - x0) * span;
           const double nz = std::clamp(zoom * std::pow(1.25, static_cast<double>(io.MouseWheel)), 1.0, 512.0);
           a.settings.set("tracker.timelineZoom", nz);
-          gTlStart = at - (mx - x0) / std::max(1.0f, x1 - x0) * (static_cast<double>(len) / nz);
+          gTlStart = at - (mx - x0) / std::max(1.0f, x1 - x0) * (static_cast<double>(len - org) / nz);
         } else if (io.MouseWheel != 0 || io.MouseWheelH != 0) {
           gTlStart -= static_cast<double>(io.MouseWheelH != 0 ? io.MouseWheelH : io.MouseWheel) * span * 0.1;
         }
       }
-      gTlStart = std::clamp(gTlStart, 0.0, std::max(0.0, static_cast<double>(len) - span));
+      gTlStart = gl::clampSafe(gTlStart, static_cast<double>(org), std::max(static_cast<double>(org), static_cast<double>(len) - span));
       const double k = (x1 - x0) / span;
       const double t0v = gTlStart;
       dl->PushClipRect(ImVec2(x0, y0), ImVec2(x1, y1), true);
@@ -1059,8 +1079,10 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
       dl->PopClipRect();
       // The scroll bar (a bar's worth an arrow step; the whole song in view: the thumb fills it).
       const double barT = static_cast<double>(bar);
-      scrollBar(a, "##tlsb", ImVec2(o.x, y1), ImVec2(o.x + W, y1 + tlSb), &gTlStart, span, static_cast<double>(len), std::max(barT, span * 0.1),
+      double rel = gTlStart - static_cast<double>(org);  // (the bar scrolls the song from its start)
+      scrollBar(a, "##tlsb", ImVec2(o.x, y1), ImVec2(o.x + W, y1 + tlSb), &rel, span, static_cast<double>(len - org), std::max(barT, span * 0.1),
                 "The song's timeline: drag to scroll it (the wheel too) \xC2\xB7 Ctrl+wheel: zoom in or out at the pointer");
+      gTlStart = rel + static_cast<double>(org);
     }
   }
   // ---- keys (the page in front, no text typed) ----
@@ -1076,7 +1098,7 @@ void arranger(App& a, ImVec2 o, ImVec2 av, float th) {
       }
       if (shift && cur >= 0 && gMark < 0) gMark = cur;
       if (!shift) gMark = -1;
-      goEntry(a, ol, std::clamp(cur + d, 0, std::max(0, static_cast<int>(ol.size()) - 1)));
+      goEntry(a, ol, gl::clampSafe(cur + d, 0, std::max(0, static_cast<int>(ol.size()) - 1)));
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) gMark = -1;
     if (ImGui::IsKeyPressed(ImGuiKey_Home, false)) gMark = -1, goEntry(a, ol, 0);
@@ -1277,7 +1299,7 @@ void devOrder(App& a, const std::vector<std::string>& args, int frame) {
   } else if (c == "loop") {
     if (args.size() > 2 && args[2] == "off") setSongLoop(a, 0, 0);
     else {
-      const int i0 = std::clamp(num(2, 0), 0, std::max(0, static_cast<int>(ol.size()) - 1)), i1 = std::clamp(num(3, i0), i0, std::max(0, static_cast<int>(ol.size()) - 1));
+      const int i0 = gl::clampSafe(num(2, 0), 0, std::max(0, static_cast<int>(ol.size()) - 1)), i1 = gl::clampSafe(num(3, i0), i0, std::max(0, static_cast<int>(ol.size()) - 1));
       if (!ol.empty()) setSongLoop(a, ol[static_cast<size_t>(i0)].start, ol[static_cast<size_t>(i1)].end);
     }
   } else if (c == "play") {
@@ -1294,6 +1316,9 @@ void devOrder(App& a, const std::vector<std::string>& args, int frame) {
   loopedEntries(a, now, &lLo, &lHi);
   std::printf("order frame %d (%s): n %zu |%s | patterns %zu | loop %d-%d | pos %d | playing %d\n", frame, c.c_str(), now.size(), line.c_str(), s.patterns.size(), lLo,
               lHi, entryAt(a, now), a.engine.playing() ? 1 : 0);
+  // K-489: where the timeline starts (never inside the clip grid's storage) and the first entry's time.
+  std::printf("  timeline start %.0f origin %lld first %s\n", gTlStart, static_cast<long long>(std::max<Tick>(0, s.live.areaEnd)),
+              now.empty() ? "-" : timeText(s, now.front().start).c_str());
   std::fflush(stdout);
 }
 
@@ -1352,7 +1377,8 @@ GL_STEPS_FN void steps(App& a) {
   const ImVec2 o = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
   const int nSteps = pat ? std::max(1, pat->stepsPerBar * pat->bars) : 16;
   const float th = titleBar(a, o, av.x, i18n::tr("Steps"), stepsInfo(s, pat, nSteps));
-  const float rh0 = rowHeight(), y0 = o.y + th + kGap;
+  // GitHub #93 item 5: the rack's size (Channel rack menu > Rack size) grows the Steps page's rows too.
+  const float rh0 = racklayout::rowHeight(static_cast<int>(a.settings.getNumber("ui.rack.size")), rowHeight()), y0 = o.y + th + kGap;
   const ImVec2 b0(o.x, y0);
   ImVec2 b1(o.x + av.x, o.y + std::max(av.y, th + rh0 * 3));
   // cp24 (usability): a pattern with more steps than fit at the least step width (8 px) shows a part
@@ -1376,7 +1402,7 @@ GL_STEPS_FN void steps(App& a) {
       b1.y -= sbH + kGap;
     }
   }
-  int first = view < nSteps ? std::clamp(static_cast<int>(std::lround(stepFirst)), 0, nSteps - view) : 0;
+  int first = view < nSteps ? gl::clampSafe(static_cast<int>(std::lround(stepFirst)), 0, nSteps - view) : 0;
   // cp24 (usability): a few channels: the rows grow (up to half again) so the page has no empty lower
   // part, as the Mix page's.
   const float rh = std::max(rh0, std::min(std::round(rh0 * 1.5f), std::floor((b1.y - b0.y - 4) / static_cast<float>(std::max<size_t>(1, s.channels.size())))));
@@ -1535,7 +1561,7 @@ void clipBox(App& a, ImVec2 p0, ImVec2 p1) {
     return bevelButton(a, sid, label, at, ImVec2(at.x + std::min(cellW, std::round(fs * 6)), at.y + rh), on, hint);
   };
   // Start: the whole clip moves (its content with it).
-  if (const int d = field("start", "Start", menuparity::positionText(a, static_cast<double>(c->start)),
+  if (const int d = field("start", C_("start position", "Start"), menuparity::positionText(a, static_cast<double>(c->start)),
                           "Where the clip starts in the song (a row a step, Shift: a bar; drag the value for more)")) {
     const Tick to = std::max<Tick>(0, c->start + unit * d);
     if (to != c->start) a.doc.editClip(id, "move clip", [to](Clip& x) { x.start = to; }, key + 10);
@@ -1661,7 +1687,7 @@ void song(App& a) {
   const int bars = std::max(16, usedBars + 8);
   int usedTracks = 0;
   for (const Clip& c : s.playlist) usedTracks = std::max(usedTracks, c.track + 1);
-  const int tracks = std::clamp(usedTracks + 1, 4, static_cast<int>(s.tracks.size()));
+  const int tracks = gl::clampSafe(usedTracks + 1, 4, static_cast<int>(s.tracks.size()));
   char info[128];
   // T-27: the columns past the used tracks are free ones to put clips on; the count says so.
   std::snprintf(info, sizeof info, "%s %s  %s %s  %s %s", i18n::tr("Bars"), trk::hex2(usedBars).c_str(), i18n::tr("Tracks"), trk::hex2(usedTracks).c_str(),
@@ -1731,7 +1757,7 @@ void song(App& a) {
   const float laneView = std::max(1.0f, av.x - numW - 4);
   const bool hbar = lanesW > laneView + 1;
   const float sbH = hbar ? std::max(12.0f, std::round(fs * 0.95f)) : 0.0f;
-  double scroll = std::clamp(static_cast<double>(gLaneScroll), 0.0, std::max(0.0, static_cast<double>(lanesW - laneView)));
+  double scroll = gl::clampSafe(static_cast<double>(gLaneScroll), 0.0, std::max(0.0, static_cast<double>(lanesW - laneView)));
   const float hy = o.y + th + kGap;
   ImDrawList* wdl = ImGui::GetWindowDrawList();
   wdl->PushClipRect(ImVec2(o.x + numW + 2, hy), ImVec2(o.x + av.x, hy + rh), true);
@@ -1766,11 +1792,11 @@ void song(App& a) {
   }
   if (hbar) scrollBar(a, "##lanesb", ImVec2(o.x + numW + 2, b1.y), ImVec2(o.x + av.x, b1.y + sbH), &scroll, laneView, lanesW, colW + kGap,
                       "The lanes: drag to scroll them (Shift+wheel too) \xC2\xB7 Ctrl+wheel: wider or narrower lanes");
-  scroll = std::clamp(scroll, 0.0, std::max(0.0, static_cast<double>(lanesW - laneView)));
+  scroll = gl::clampSafe(scroll, 0.0, std::max(0.0, static_cast<double>(lanesW - laneView)));
   gLaneScroll = static_cast<float>(scroll);
   gLanesShown = tracks;
-  gLaneFirst = std::clamp(static_cast<int>(std::ceil(scroll / (colW + kGap) - 0.01)), 0, tracks - 1);
-  gLaneLast = std::clamp(static_cast<int>(std::floor((scroll + laneView + kGap) / (colW + kGap) + 0.01)) - 1, gLaneFirst, tracks - 1);
+  gLaneFirst = gl::clampSafe(static_cast<int>(std::ceil(scroll / (colW + kGap) - 0.01)), 0, tracks - 1);
+  gLaneLast = gl::clampSafe(static_cast<int>(std::floor((scroll + laneView + kGap) / (colW + kGap) + 0.01)) - 1, gLaneFirst, tracks - 1);
   const float contentH = static_cast<float>(bars) * rh + 2;
   const Tick pos = a.engine.playing() && a.engine.mode() == PlayMode::Pattern ? trackerview::songPosition(a) : static_cast<Tick>(a.engine.position());
   const int playBar = static_cast<int>(pos / bar);
@@ -1978,7 +2004,7 @@ void song(App& a) {
 void zoomSong(App& a, int d) {
   if (gSongLanes) {
     // The lane width: wider / narrower by a quarter from the width drawn, or every lane in view.
-    const double w = d == 0 ? -1.0 : std::clamp(static_cast<double>(gLaneW) * (d > 0 ? 1.25 : 0.8), static_cast<double>(std::min(kMinLaneW, gLaneFitW)), static_cast<double>(kMaxLaneW));
+    const double w = d == 0 ? -1.0 : gl::clampSafe(static_cast<double>(gLaneW) * (d > 0 ? 1.25 : 0.8), static_cast<double>(std::min(kMinLaneW, gLaneFitW)), static_cast<double>(kMaxLaneW));
     a.settings.set("tracker.songLaneWidth", d != 0 && std::fabs(w - static_cast<double>(gLaneFitW)) < 0.5 ? -1.0 : std::round(w));
   } else {
     // The timeline: half again as close / as far, or the whole song; the middle of the view stays.
@@ -2037,16 +2063,12 @@ bool addEffect(App& a, ObjectId track, const std::string& type) {
     }
   }
   const MixerTrack* mt = a.doc.song().mixerTrack(track);
-  for (int k = 0; mt && k < kEffectSlots; ++k) {
-    if (mt->slots[static_cast<size_t>(k)].plugin.empty()) {
-      if (!a.doc.setSlotPlugin(track, k, type)) {
-        return false;
-      }
-      openEffect(a, track, k);
-      return true;
-    }
+  const int k = mt ? fxslots::firstFree(*mt, true) : -1;  // K-525: a full track grows (up to 50)
+  if (k < 0 || !a.doc.setSlotPlugin(track, k, type)) {
+    return false;
   }
-  return false;
+  openEffect(a, track, k);
+  return true;
 }
 
 void replaceEffect(App& a, ObjectId track, int slot, const std::string& type) {
@@ -2077,7 +2099,7 @@ void effectMenu(App& a, ObjectId track) {
   }
   const bool xmBlock = a.doc.song().strictXm;
   int used = 0;
-  for (int k = 0; k < kEffectSlots; ++k) {
+  for (int k = 0; k < static_cast<int>(m->slots.size()); ++k) {
     const EffectSlot& sl = m->slots[static_cast<size_t>(k)];
     if (sl.plugin.empty()) {
       continue;
@@ -2129,7 +2151,7 @@ void effectMenu(App& a, ObjectId track) {
     ImGui::MenuItem(i18n::tr("Mixer effects disabled in Strict .xm mode"), nullptr, false, false);
     return;
   }
-  if (used >= kEffectSlots) {
+  if (used >= kMaxEffectSlots) {
     ImGui::BeginDisabled();
   }
   if (ImGui::BeginMenu(i18n::tr("Add effect"))) {
@@ -2142,7 +2164,7 @@ void effectMenu(App& a, ObjectId track) {
     });
     ImGui::EndMenu();
   }
-  if (used >= kEffectSlots) {
+  if (used >= kMaxEffectSlots) {
     ImGui::EndDisabled();
   }
 }
@@ -2154,7 +2176,7 @@ void devEffect(App& a, const std::vector<std::string>& args, int frame) {
   const int ti = args.size() > 2 ? std::atoi(args[2].c_str()) : 0;
   const MixerTrack* m = ti >= 0 && ti < static_cast<int>(s.mixer.size()) ? &s.mixer[static_cast<size_t>(ti)] : nullptr;
   const int slot = args.size() > 3 ? std::atoi(args[3].c_str()) : 0;
-  const bool slotOk = slot >= 0 && slot < kEffectSlots;
+  const bool slotOk = m && slot >= 0 && slot < static_cast<int>(m->slots.size());
   if (m && op == "add" && args.size() > 3) {
     addEffect(a, m->id, args[3]);
   } else if (m && op == "replace" && args.size() > 4 && slotOk) {
@@ -2169,7 +2191,7 @@ void devEffect(App& a, const std::vector<std::string>& args, int frame) {
   const Song& now = a.doc.song();
   const MixerTrack* t = ti >= 0 && ti < static_cast<int>(now.mixer.size()) ? &now.mixer[static_cast<size_t>(ti)] : nullptr;
   std::string slots;
-  for (int k = 0; t && k < kEffectSlots; ++k) {
+  for (int k = 0; t && k < static_cast<int>(t->slots.size()); ++k) {
     const EffectSlot& sl = t->slots[static_cast<size_t>(k)];
     if (!sl.plugin.empty()) {
       slots += " " + std::to_string(k) + ":" + sl.plugin.type + (sl.enabled ? "" : "(off)");
@@ -2179,6 +2201,48 @@ void devEffect(App& a, const std::vector<std::string>& args, int frame) {
   std::printf("tracker fx frame %d (%s): track %d slots%s | editor %d %d | undo %zu \"%s\"\n", frame, op.c_str(), ti, slots.empty() ? " -" : slots.c_str(), fxTrack,
               a.fxEditor.second, a.doc.history().position(), a.doc.history().canUndo() ? a.doc.history().undoLabel().c_str() : "");
   std::fflush(stdout);
+}
+
+// K-480 S5: in surround, a placed track's pan cell is its angle round the listener ("R110"), with its
+// distance as a thin line under it. Drag: turn it; Shift + drag: nearer / further; the arrow keys (over
+// the cell) turn it 5 degrees, with Shift its distance; double-click: back to its place from pan.
+void angleCell(App& a, const MixerTrack& m, size_t i, ImVec2 p0, ImVec2 p1, ImFont* mono, float fs) {
+  const auto& P = pal();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImGui::SetCursorScreenPos(p0);
+  ImGui::InvisibleButton("##angle", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+  const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  const ImGuiIO& io = ImGui::GetIO();
+  const float w = std::max(1.0f, p1.x - p0.x);
+  const ParamId azId = mixerParam(m.id, MixerParam::Azimuth), depId = mixerParam(m.id, MixerParam::Depth);
+  if (act && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0) && io.MouseDelta.x != 0) {
+    if (io.KeyShift)
+      a.doc.setParam(depId, gl::clampSafe(static_cast<double>(m.depth) + io.MouseDelta.x / w, 0.0, 1.0), true);
+    else
+      a.doc.setParam(azId, surround::wrapDeg(static_cast<double>(m.az) + io.MouseDelta.x * 360.0 / w), true);
+  }
+  if (hov && !act) {
+    const int dir = ImGui::IsKeyPressed(ImGuiKey_RightArrow) ? 1 : ImGui::IsKeyPressed(ImGuiKey_LeftArrow) ? -1 : 0;
+    if (dir && io.KeyShift)
+      a.doc.setParam(depId, gl::clampSafe(static_cast<double>(m.depth) + dir * 0.05, 0.0, 1.0), false);
+    else if (dir)
+      a.doc.setParam(azId, surround::wrapDeg(static_cast<double>(m.az) + dir * 5.0), false);
+  }
+  if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+    surround::place(a.doc, m.id, gl::clampSafe(static_cast<double>(m.pan), -1.0, 1.0) * surround::kSeedDegPerPan, m.depth);
+  bevelBox(dl, p0, p1, true);
+  const std::string code = surround::angleCode(m.az);
+  const float tw = mono->CalcTextSizeA(fs, FLT_MAX, 0, code.c_str()).x;
+  dl->AddText(mono, fs, ImVec2(std::round((p0.x + p1.x - tw) * 0.5f), std::round((p0.y + p1.y - fs) * 0.5f) - 1), act ? P.hot : hov ? P.text : P.textDim, code.c_str());
+  const float dw = (w - 6) * std::clamp(m.depth, 0.0f, 1.0f);
+  if (dw >= 1) dl->AddRectFilled(ImVec2(p0.x + 3, p1.y - 4), ImVec2(p0.x + 3 + dw, p1.y - 3), theme::withAlpha(P.led, 0.7f));
+  ui::Hint("Angle round the listener (drag; Shift + drag: distance; arrow keys: 5 degrees, with Shift the distance; double-click: back to its place from pan)");
+  if (hov && !act) ui::Tooltip(surround::directionWords(m.az).c_str());
+  char b[96];
+  const ImVec2 o = ImGui::GetMainViewport()->Pos;
+  std::snprintf(b, sizeof b, " %.0f %.0f %.0f %.0f", static_cast<double>(p0.x - o.x), static_cast<double>(p0.y - o.y), static_cast<double>(p1.x - o.x),
+                static_cast<double>(p1.y - o.y));
+  mixerSurroundDevRow("trkpan " + std::to_string(i) + " text " + code + b);  // count-ok: the dev report's row, never shown
 }
 
 void mixer(App& a) {
@@ -2244,7 +2308,7 @@ void mixer(App& a) {
       const float y = std::round(c0.y + 2 + static_cast<float>(row) * rh);
       ImGui::PushID(static_cast<int>(i));
       std::string name = m.name.empty() ? (i == 0 ? std::string(i18n::tr("Master")) : std::string(i18n::tr("Insert")) + " " + std::to_string(i)) : m.name;
-      if (group) name = "> " + e.group + "  (" + std::to_string(e.members) + " " + i18n::tr("tracks") + ")";  // a folded group
+      if (group) name = "> " + e.group + "  (" + i18n::plural(e.members, "%d track", "%d tracks") + ")";  // a folded group
       const bool muted = group ? mixhide::groupMuted(s, e.group) : m.muted;
       float x = c0.x + 2;
       nameField(a, ImVec2(x, y), ImVec2(x + nameW, y + rh - 1), static_cast<int>(i), m.color, name, a.selMixer == m.id, muted);
@@ -2303,7 +2367,9 @@ void mixer(App& a) {
       if (valueBar("##vol", ImVec2(x, y), ImVec2(x + volW, y + rh - 1), m.volume, 0.0, 1.25, false, &nv, "Volume (drag; double-click: the default)"))
         a.doc.setParam(mixerParam(m.id, MixerParam::Volume), nv, true);
       x += volW + trackerview::space::kGroup;
-      if (valueBar("##pan", ImVec2(x, y), ImVec2(x + panW, y + rh - 1), m.pan, -1.0, 1.0, true, &nv, "Pan (drag; double-click: centre)"))
+      if (s.surround.on() && i > 0 && m.placed)  // K-480 S5: the angle (R110)
+        angleCell(a, m, i, ImVec2(x, y), ImVec2(x + panW, y + rh - 1), mono, fs);
+      else if (valueBar("##pan", ImVec2(x, y), ImVec2(x + panW, y + rh - 1), m.pan, -1.0, 1.0, true, &nv, "Pan (drag; double-click: centre)"))
         a.doc.setParam(mixerParam(m.id, MixerParam::Pan), nv, true);
       x += panW + trackerview::space::kGroup;  // cp23: the parts 6 px apart (were 6, a space, 8 and 8)
       {
@@ -2350,11 +2416,29 @@ void mixer(App& a) {
       if (mx1 - x > 20) {
         bevelBox(dl, ImVec2(x, y), ImVec2(mx1, y + rh - 1), true);
         const int segs = std::max(4, static_cast<int>((mx1 - x - 4) / 5));
-        const int lit = static_cast<int>(std::round(lvl * static_cast<float>(segs)));
-        for (int k = 0; k < segs; ++k) {
-          const float sx = std::round(x + 2 + static_cast<float>(k) * 5);
-          const ImU32 col = k >= segs * 9 / 10 ? P.danger : k >= segs * 7 / 10 ? P.hot : P.led;
-          dl->AddRectFilled(ImVec2(sx, y + 3), ImVec2(sx + 3, y + rh - 4), k < lit ? col : theme::withAlpha(col, 0.12f));
+        // K-480 S5: the Master and a surround bus in surround: one thin lane per bed channel (L R C LFE ...).
+        const int nc = s.surround.on() && (i == 0 || m.sbus) ? (s.surround.layout == SurroundLayout::S71 ? 8 : 6) : 1;
+        float pk[8] = {lvl};
+        if (nc > 1) mixmeters::bedPeaks(a, m.id, pk);
+        const float lane = (rh - 7) / static_cast<float>(nc);
+        for (int ch = 0; ch < nc; ++ch) {
+          const int lit = static_cast<int>(std::round(std::clamp(pk[ch], 0.0f, 1.0f) * static_cast<float>(segs)));
+          const float y0 = nc > 1 ? std::round(y + 3 + lane * static_cast<float>(ch)) : y + 3;
+          const float y1 = nc > 1 ? std::max(y0 + 1, std::round(y + 3 + lane * static_cast<float>(ch + 1)) - 1) : y + rh - 4;
+          for (int k = 0; k < segs; ++k) {
+            const float sx = std::round(x + 2 + static_cast<float>(k) * 5);
+            const ImU32 col = k >= segs * 9 / 10 ? P.danger : k >= segs * 7 / 10 ? P.hot : P.led;
+            dl->AddRectFilled(ImVec2(sx, y0), ImVec2(sx + 3, y1), k < lit ? col : theme::withAlpha(col, 0.12f));
+          }
+        }
+        if (nc > 1) {
+          if (ImGui::IsMouseHoveringRect(ImVec2(x, y), ImVec2(mx1, y + rh - 1))) {
+            const spatial::Layout lay = nc == 8 ? spatial::Layout::S71 : spatial::Layout::S51;
+            std::string names;
+            for (int ch = 0; ch < nc; ++ch) names += std::string(ch ? " " : "") + spatial::channelName(lay, ch);
+            ui::Tooltip((std::string(i18n::tr("One lane per speaker, top to bottom:")) + " " + names).c_str());
+          }
+          mixerSurroundDevRow("trkmeter " + std::to_string(i) + " lanes " + std::to_string(nc));
         }
       }
       ImGui::PopID();
@@ -2429,14 +2513,14 @@ void pads(App& a) {
         const bool on = patPlaying && a.engine.pattern() == p.id;
         bevelBox(cl, q, q1, on || ImGui::IsItemActive());
         if (on) cl->AddRectFilled(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), theme::withAlpha(P.hot, 0.85f));
-        else if (p.id == a.curPattern) cl->AddRectFilled(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), theme::withAlpha(P.surface600, 0.7f));
+        else if (p.id == a.curPattern) cl->AddRectFilled(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), trackerview::rowSelected(P, 0.7f));
         else if (hov) cl->AddRectFilled(ImVec2(q.x + 1, q.y + 1), ImVec2(q1.x - 1, q1.y - 1), theme::withAlpha(P.surface600, 0.4f));
         cl->AddRectFilled(ImVec2(q.x + 2, q.y + 2), ImVec2(q1.x - 2, q.y + 5), theme::rgb(p.color));
         const ImU32 tc = on ? theme::contrastText(P.hot) : P.text;
         const std::string num = trk::hex2(static_cast<int>(i) + 1);
         cl->AddText(mono, fs, ImVec2(q.x + 6, q.y + 8), on ? tc : P.textDim, num.c_str());
         char bars[24];
-        std::snprintf(bars, sizeof bars, "%d %s", p.bars, p.bars == 1 ? i18n::tr("bar") : i18n::tr("bars"));
+        std::snprintf(bars, sizeof bars, "%s", i18n::plural(p.bars, "%d bar", "%d bars").c_str());
         const float bw = a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, bars).x;
         cl->AddText(a.fontRegular, fs, ImVec2(std::round(q1.x - 6 - bw), q.y + 8), on ? tc : P.textFaint, bars);
         theme::textEllipsis(cl, a.fontRegular, fs, ImVec2(q.x + 6, std::round(q.y + 8 + fs + 3)), pw - 12, tc, p.name.c_str());
@@ -2462,13 +2546,13 @@ void pads(App& a) {
     const float mw = std::ceil(a.fontRegular->CalcTextSizeA(fs, FLT_MAX, 0, makeL).x) + 24;
     const float my0 = std::round(b1.y - noteH + 2), my1 = b1.y - 2;
     if (bevelButton(a, "##makegrid", makeL, ImVec2(b1.x - 4 - mw, my0), ImVec2(b1.x - 4, my1), false,
-                    "Copies the song's parts into a clip grid as scenes (or makes an empty grid of four scenes). One undo step")) {
+                    "Copies the song's parts into a clip grid as scenes (or makes an empty grid of four scenes). The song stays as it is. One undo step")) {
       const int n = perform::makeClipGrid(a.doc);
       if (n > 0) a.notify(i18n::plural(n, "Clip grid made: %d scene", "Clip grid made: %d scenes"));
     }
     padsview::devTarget("pads.make", b1.x - 4 - mw, my0, b1.x - 4, my1);
     theme::textEllipsis(dl, a.fontRegular, fs, ImVec2(b0.x + 8, std::round(b1.y - noteH + (noteH - fs) * 0.5f)), b1.x - b0.x - 28 - mw, P.textFaint,
-                        i18n::tr("The song's patterns. Clips placed before the live area's end become launch pads here."));
+                        i18n::tr("The song's patterns. A clip grid made from the song plays its parts as pads here."));
     ImGui::SetCursorScreenPos(ImVec2(o.x, b1.y));
     ImGui::Dummy(ImVec2(1, 0));
     return;
@@ -2480,7 +2564,7 @@ void pads(App& a) {
   const float rh0 = rowHeight();
   const float cellH = std::round(rh0 * 2 + 4), numW = std::round(fs * 4), perfW = av.x >= 760 ? std::round(std::max(300.0f, fs * 22)) : 0.0f;
   const float gridW = b1.x - b0.x - perfW - (perfW > 0 ? kGap * 4 : 0);
-  const float colW = std::clamp(std::floor((gridW - numW - 8) / std::max<float>(1, static_cast<float>(cols.size()))) - kGap * 2, fs * 6, fs * 9);
+  const float colW = gl::clampSafe(std::floor((gridW - numW - 8) / std::max<float>(1, static_cast<float>(cols.size()))) - kGap * 2, fs * 6, fs * 9);
   const float contentH = rh0 + 6 + static_cast<float>(nScenes) * (cellH + kGap * 2) + (rh0 + 4) * 2 + 16;
   const float contentW = numW + 8 + static_cast<float>(cols.size()) * (colW + kGap * 2);
   if (perfW > 0) {
@@ -2529,6 +2613,8 @@ void pads(App& a) {
         if (ImGui::MenuItem(i18n::tr("Launch the scene"))) padsview::launchSceneRow(a, k);
         actionLinkMenuItems(a, RemoteAction::NextScene);
         actionLinkMenuItems(a, RemoteAction::PrevScene);
+        ImGui::Separator();
+        padsview::removeGridMenuItem(a);  // K-489
         ImGui::EndPopup();
       }
       ImGui::PopID();

@@ -8,10 +8,15 @@
 
 namespace gl {
 namespace {
+// Lists and objects inside each other: a damaged or hostile text of nothing but brackets must not use up the stack (a thread's may be
+// 512 KB). A song goes about 7 deep.
+constexpr int kMaxNesting = 512;
+
 struct P {
   const std::string& s;
   size_t i = 0;
   bool fail = false;
+  int depth = 0;
 
   void ws() { while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i; }
   bool lit(const char* w) {
@@ -23,8 +28,13 @@ struct P {
     ws();
     if (i >= s.size()) { fail = true; return false; }
     char c = s[i];
-    if (c == '{') return objectV(out);
-    if (c == '[') return arrayV(out);
+    if (c == '{' || c == '[') {
+      if (depth >= kMaxNesting) { fail = true; return false; }
+      ++depth;
+      const bool ok = c == '{' ? objectV(out) : arrayV(out);
+      --depth;
+      return ok;
+    }
     if (c == '"') { out.type = Json::Type::String; return stringV(out.str); }
     if (c == 't') { if (lit("true")) { out.type = Json::Type::Bool; out.boolean = true; return true; } fail = true; return false; }
     if (c == 'f') { if (lit("false")) { out.type = Json::Type::Bool; out.boolean = false; return true; } fail = true; return false; }

@@ -66,31 +66,31 @@ void keymapTests() {
   std::set<std::string> ids;
   bool unique = true, labelled = true;
   // K-112b: the Tracks layout's pane commands have keys only in its own key set.
-  const std::set<std::string> tracksPanes = {"view.library", "view.inspector", "view.quickHelp", "view.smartControls", "view.toolbar", "view.lists", "view.notes", "view.hidePlugins",
-                                            "track.newTracks", "track.duplicate", "track.delete", "track.mute", "track.solo", "transport.cycle",
+  // (K-538: its pane commands view.library, view.inspector, view.lists and view.notes are gone with its panes.)
+  const std::set<std::string> tracksPanes = {"view.hidePlugins",
+                                             "track.delete", "track.mute", "track.solo", "transport.cycle",
                                              "window.close",  // K-297: Cmd+W in the Tracks and Clips sets only (it replaced R02-08's view.closeWindow)
                                              // K-106: the Tracker's screens, keyed in its own set (Ctrl+Alt with the digits)
                                              "view.patternEditor", "view.pads", "view.channelSettings", "view.audioEditor", "view.files",
                                              "view.headerBand", "help.trackerKeys", "view.transposeBox", "view.cleanUp", "view.advancedEdit", "view.midiBox", "view.sampleTools",
                                              // K-106 cp17: the Sample editor and the tracks' zoom (Tracker set)
                                              "view.sampleEditor", "view.zoomTracksIn", "view.zoomTracksOut", "view.zoomTracksFit",
-                                             // K-112B checkpoint 42: the Tracks set's own keys (automation, windows, markers, cycle)
-                                             "view.automation", "view.globalTracks", "playlist.toolMenu", "transport.cycleSelection",
-                                             "transport.prevMarker", "transport.nextMarker", "transport.goToPosition", "playlist.cut",
-                                             "track.newAudio", "track.newMidi", "track.newReturn", "view.detail", "transport.sessionRecord",
-                                             "clips.insertMidiClip",  // K-112c: keys in the Clips set only (N49-07)
-                                             "track.group", "track.ungroup",  // K-112c checkpoint 51: Clips set only
-                                             "view.io",  // K-112c checkpoint 55: the In/Out section, Clips set only (Ctrl+Alt+I)
-                                             // K-112B checkpoint 47: the Tracks set's arrow, nudge and loop keys
-                                             "playlist.prevRegion", "playlist.nextRegion", "playlist.prevTrack", "playlist.nextTrack",
-                                             "playlist.nudgeLeft", "playlist.nudgeRight", "playlist.loopRegion",
+                                             // K-112B checkpoint 42: the Tracks set's own keys (markers, cycle)
+                                             "transport.cycleSelection", "transport.prevMarker", "transport.nextMarker", "transport.goToPosition", "playlist.cut",
+                                             "track.newAudio", "track.newMidi",
                                              "stage.rename",  // K-297 (round 9): F2 (edit.rename) renames on the Stage; Enter no longer does
                                              "stage.fromSelection", "stage.fromMarkers",
-                                             // the clip grid: keys in the Clips set only (scene capture, edit grid, launch quantisation)
-                                             "clips.captureScene", "clips.backToArrangement", "clips.gridNarrower", "clips.gridWider",
-                                             "clips.gridTriplet", "clips.gridSnap", "clips.gridFixed", "clips.quant16", "clips.quant8",
-                                             "clips.quant4", "clips.quantBar", "clips.quantNone",
-                                             "file.renderMarkerAreas"};  // (File > Export and the palette; bind a key if wanted)  // tracks from the playlist: the palette and menus open them
+                                             "file.renderMarkerAreas",
+                                             "file.versions",  // K-472 V4: File > Versions... and the palette (user approved 2026-12-16)
+                                             "piano.fitToChords",  // K-477 H3: piano roll Edit menu, Tracker block menu and the palette (user decision 2, 2026-12-18)
+                                             // K-358 R1 / R4: locations and comp versions run from the palette and their menus; no default key
+                                             // (user decision 2, 2026-12-18: commands with no default key listed in key_sets.tsv and here)
+                                             "location.recall1", "location.recall2", "location.recall3", "location.recall4", "location.recall5",
+                                             "location.recall6", "location.recall7", "location.recall8", "location.recall9", "location.store",
+                                             "comp.next", "comp.previous",
+                                             "view.score",  // K-560: View > Score and the palette, no default key (with the View menu row, user 12-22)
+                                             "help.window",
+                                             "a11y.menuBar"};  // K-475 A4 (coordinator, b15): a tap of Alt runs it; key_sets row approved by the user with no chord (2026-12-18)  // K-482 H6 (coordinator, 2026-12-13): Help menu, palette, card; Ctrl+F1 is the OS's  // (File > Export and the palette; bind a key if wanted)  // tracks from the playlist: the palette and menus open them
   for (const auto& c : keys::commands()) {
     unique &= ids.insert(c.id).second;
     // The Stage opens from the View menu; the typing octave commands have keys only in the
@@ -315,8 +315,9 @@ void coverageTests() {
   std::set<std::string> ids;
   {
     std::istringstream in(readFile("assets/i18n/gridline.pot"));
-    std::string line;
-    while (std::getline(in, line))
+    std::string line, ctx;  // ctx: the entry's msgctxt (a C_ sense): its key is "\x04" ctx "\x04" msgid
+    while (std::getline(in, line)) {
+      if (line.rfind("msgctxt \"", 0) == 0) ctx = line.substr(9, line.size() - 10);
       if (line.rfind("msgid \"", 0) == 0) {
         std::string body = line.substr(7, line.size() - 8), out;
         for (size_t i = 0; i < body.size(); ++i) {
@@ -327,8 +328,10 @@ void coverageTests() {
             out += body[i];
           }
         }
-        if (!out.empty()) ids.insert(out);
+        if (!out.empty()) ids.insert(ctx.empty() ? out : "\x04" + ctx + "\x04" + out);
+        ctx.clear();
       }
+    }
   }
   expect(ids.size() > 1500, "template holds the interface (menus, dialogs, settings, hints)");
   for (const char* must : {"File", "Save", "Open recent", "Keyboard shortcuts", "Follow system", "Reset all", "Piano roll", "Draw tool",

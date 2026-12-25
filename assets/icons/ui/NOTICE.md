@@ -10,7 +10,7 @@ Only the icons Gridline uses are included. Each file starts with a comment namin
 ## Lucide v1.60.0, ISC licence (`LICENSE.lucide.txt`)
 
 Unmodified geometry: audio-waveform, chart-gantt, chevron-down, chevron-right, circle-help, copy,
-chevrons-up-down, ellipsis, eraser, eye, eye-off, file, file-plus, folder, folder-open, folder-tree, grid-3x3,
+chevrons-up-down, ellipsis, eraser, eye, eye-off, file, file-plus, folder, folder-open, folder-plus, folder-tree, grid-3x3,
 keyboard, layout-grid, list-music, lock, menu, minus, move-horizontal, paintbrush-vertical, pencil, plug, plus,
 redo-2, repeat, save, scissors, search, settings, sliders-vertical, square-dashed-mouse-pointer,
 stamp, step-forward, trash-2, undo-2, volume-x, x, zoom-in.
@@ -25,7 +25,12 @@ Customised for Gridline (transport glyphs, filled and optically matched):
 - `pause-filled`: Lucide "pause", filled, bars shortened to 16 units.
 - `stop-filled`: Lucide "square", filled, 14-unit square.
 - `record-filled`: Lucide "circle", filled, radius 7.
+- `arp-up`, `arp-down`: Lucide v0.462.0 "move-up-right" and "move-down-right", unmodified (Arpeggiator directions).
+- `x-thin`: Lucide "x" v1.60.0, a thinner stroke, the ends 0.6 units further out (the x of the browser's filter chips).
+- `arp-random`: Lucide v0.462.0 "shuffle", ends and arrow heads shortened by one unit (Arpeggiator direction).
 - `move-vertical`: Lucide "move-vertical", shaft and heads shortened by one unit at each end.
+
+- `knob-pan`: redrawn for Gridline after Lucide "move-horizontal", wider and with a 2.4 stroke (a knob's symbol at 11 px).
 
 ## Tabler Icons v3.49.0, MIT licence (`LICENSE.tabler.txt`)
 
@@ -41,7 +46,7 @@ caret-up, caret-down, caret-left, caret-right (filled).
 - `slip`: clip edges with the content arrow sliding between them (slip tool).
 - `detune`: a note with fine-pitch up / down chevrons (detune tool).
 - `pitch-bend`: a pitch line holding, ramping up through two points and holding again (piano roll pitch bend tool).
-- `fade-handles`: a level rising, holding and falling over the volume line (fade / volume handles toggle).
+- `fade-handles`: a level rising, holding and falling (fade / volume handles toggle).
 - `zero-crossing`: one wave cycle crossing its centre line, the crossing marked (zero-crossing toggle).
 - `stairs`: a level climbing in flat steps (Shuttle envelope step editing).
 - `link-slots`: two open chain halves joined by a bar (Shuttle linked volume slot).
@@ -92,9 +97,11 @@ mirror the Lucide chevrons; the ImGui arrow, check, close and step glyphs draw t
 - `display-bar`: a single level bar (display option).
 - `display-bars`: three rising bars (display option).
 - `display-dots`: three dots (display option).
+- `order-up`, `order-down`, `order-both-ways`, `order-as-played`, `order-random`: six short steps, an arpeggiator order (Plasma).
 - `display-envelope`: an envelope line (display option).
 - `display-levels`: two level lines (display option).
 - `display-line`: a jagged level line (display option).
+- `view-page`: rows of music on a page (the Score's page view).
 - `display-peaks`: five short peak bars (display option).
 - `edison-loop`: a loop arrow (loop playback).
 - `edison-loop-set`: a loop arrow round a cross (set the loop from the selection).
@@ -103,6 +110,8 @@ mirror the Lucide chevrons; the ImGui arrow, check, close and step glyphs draw t
 - `fade-in`: a level ramp rising over its base line (fade in).
 - `fade-out`: a level ramp falling over its base line (fade out).
 - `flag`: a pennant on a pole (add a marker).
+- `shield`: a shield (K-472 V4: a version kept before a change; the project's protection glyph).
+- `warning`: an exclamation mark in a triangle (K-472 V4: a version found after a crash; a failed write).
 - `follow`: two linked rings (follow the playhead).
 - `grip-dots`: two columns of three dots (drag handle).
 - `groove`: two beats on a baseline with their off-beats pushed late, an arrow over the first push (swing presets, groove editor).
@@ -124,6 +133,8 @@ mirror the Lucide chevrons; the ImGui arrow, check, close and step glyphs draw t
 - `scrub`: bars under a pointer (scrub).
 - `send-out`: a box with an arrow leaving it (send to).
 - `sine`: one sine cycle over its centre line (phase invert).
+- `move-left`, `move-right`: a thin arrow, one filled shape (the small pictures of the Stage view's first-use help).
+- `move-left-long`, `move-right-long`: the same, longer and thinner (the Tracker's).
 - `slash`: a single diagonal stroke (none, default).
 - `slice-wave`: decaying hits between slice lines (slice).
 - `slide-arrow`: a dot sliding along a line to an arrow head (slide points).
@@ -178,8 +189,21 @@ mirror the Lucide chevrons; the ImGui arrow, check, close and step glyphs draw t
 - `follow-action`: vertical bar and filled right triangle (Clips follow-action indicator).
 - `clip-tiles`: two columns of three rounded clip tiles (Clips: the Grid view switch).
 - `arrangement-lanes`: three timeline lanes holding clips of different lengths (Clips: the Arrangement view switch).
+- `note-whole`: a whole note: an open head (Score window toolbar).
+- `note-half`: a half note: an open head on a stem (Score window toolbar).
+- `note-quarter`: a quarter note: a filled head on a stem (Score window toolbar).
+- `note-eighth`: an eighth note: a filled head on a stem with one flag (Score window toolbar).
+- `note-sixteenth`: a sixteenth note: a filled head on a stem with two flags (Score window toolbar).
+- `note-dotted`: a filled note head on a stem with a dot after it (Score window toolbar).
+- `note-triplet`: a triplet: the figure 3 in its bracket (Score window toolbar).
+- `note-sharp`, `note-flat`, `note-natural`: a sharp, a flat and a natural sign (Score window toolbar).
 - `view-pitch-graph`: a sung wave over the straight line it is tuned to (Autox: the Graph view switch).
+- `knob-width`: two overlapping circles, stereo width (a knob's symbol at 11 px).
 - `view-tuner-needle`: a dial arc with its pointer and hub (Autox: the Needle view switch).
+- `arp-up-down`: a line up, then down to an arrow head (Arpeggiator direction).
+- `arp-down-up`: a line down, then up to an arrow head (Arpeggiator direction).
+- `arp-played`: a line stepping low, high, middle to an arrow head (Arpeggiator direction).
+- `arp-chord`: three notes starting on one line (Arpeggiator direction).
 
 The stroke is drawn at least 1.5 logical pixels wide (2 units at 18 px and up) and every icon is
 grid fitted when rasterised: the glyph, then each of its paths, may shift by under half a pixel so

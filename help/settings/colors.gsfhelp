@@ -1,0 +1,39 @@
+--- topic
+id: settings/colors/newChannelColor
+kind: setting
+title: New channel colour
+summary: The colour new channels take when New channels is set to one colour.
+keywords: [colour, channels]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/colors/newChannels
+kind: setting
+title: New channels
+summary: New channels take varied colours, or one colour; existing channels keep theirs.
+keywords: [colour, channels]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/colors/newPatternColor
+kind: setting
+title: New pattern colour
+summary: The colour new patterns take when New patterns is set to one colour.
+keywords: [colour, patterns]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/colors/newPatterns
+kind: setting
+title: New patterns
+summary: New patterns take varied colours, one colour, or the selected channel's colour.
+keywords: [colour, patterns]
+tags: [settings]
+status: draft
+---

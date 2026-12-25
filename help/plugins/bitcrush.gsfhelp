@@ -1,0 +1,187 @@
+--- topic
+id: plugin[gl.bitcrush]
+kind: window
+title: Bitcrusher
+summary: Lowers the bit depth and sample rate of the sound for a lo-fi grit.
+keywords: [bitcrush, lo-fi, bits, decimate]
+tags: [plugins, effects]
+status: draft
+---
+A tone filter can sit before or after the crushing. Punch, preserve and impact let each hit play louder or uncrushed before the crushing fades in; squarize, anti-alias, smoothing and dither shape the result.
+
+--- topic
+id: plugin[gl.bitcrush]/params/bits
+kind: pluginParam
+param: 0
+title: Bits
+summary: How many bits the sound is crushed to, from 24 down to 1.
+keywords: [bits, bit depth, crush]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/rate
+kind: pluginParam
+param: 1
+title: Rate
+summary: The sample rate the sound is held at; at the top it is off.
+keywords: [rate, sample rate, decimate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/mix
+kind: pluginParam
+param: 2
+title: Mix
+summary: How much of the crushed sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/filter
+kind: pluginParam
+param: 3
+title: Filter
+summary: Turns the tone filter on.
+keywords: [filter, on]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/filterType
+kind: pluginParam
+param: 4
+title: Filter type
+summary: The tone filter's type: low-pass, high-pass, band-pass or notch.
+keywords: [filter, type]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/filterFreq
+kind: pluginParam
+param: 5
+title: Filter freq
+summary: The tone filter's frequency.
+keywords: [filter, frequency, cutoff]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/filterReso
+kind: pluginParam
+param: 6
+title: Filter reso
+summary: How sharply the tone filter rings at its frequency.
+keywords: [filter, resonance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/filterPosition
+kind: pluginParam
+param: 7
+title: Filter position
+summary: Whether the tone filter comes before or after the crushing.
+keywords: [filter, position]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/output
+kind: pluginParam
+param: 8
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/punch
+kind: pluginParam
+param: 9
+title: Punch
+summary: Boosts the crushed sound on each hit, up to 12 dB.
+keywords: [punch, transient]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/preserve
+kind: pluginParam
+param: 10
+title: Preserve
+summary: How long each hit plays uncrushed before the crushing fades in.
+keywords: [preserve, transient]
+tags: [plugins, effects]
+status: draft
+---
+Below about 1.5 ms it is off.
+
+--- topic
+id: plugin[gl.bitcrush]/params/impact
+kind: pluginParam
+param: 11
+title: Impact
+summary: How long the punch boost lasts.
+keywords: [impact, punch, length]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/squarize
+kind: pluginParam
+param: 12
+title: Squarize
+summary: Pushes the wave towards a square before crushing.
+keywords: [squarize, square, distortion]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/antiAlias
+kind: pluginParam
+param: 13
+title: Anti-alias
+summary: Filters the highs before the sample rate drop for a cleaner, darker sound.
+keywords: [anti-alias, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/smoothing
+kind: pluginParam
+param: 14
+title: Smoothing
+summary: Smooths the stepped sound after the sample rate drop.
+keywords: [smoothing, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.bitcrush]/params/dither
+kind: pluginParam
+param: 15
+title: Dither
+summary: Adds a little noise to soften the crushing.
+keywords: [dither, noise]
+tags: [plugins, effects]
+status: draft
+---

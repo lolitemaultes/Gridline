@@ -11,6 +11,8 @@
 #include "b21_ui.h"
 #include "drums.h"
 #include "../spacefx/hb2_row.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models {
 
@@ -59,15 +61,15 @@ void drawGraph(App& a, const Canvas& cv, const PluginState& st, float x, float y
   const ImU32 pitchCol = theme::litRole(theme::role::kDraw), levelCol = theme::litRole(theme::role::kGraph);
   const Kick k = kickOf(st, false), kf = kickOf(st, true);
   auto [w0, w1] = dusk::well(cv, x, y, w, h);
-  const std::string right = hzText(k.pitch(0)) + " \xE2\x86\x92 " + hzText(k.base * k.rate) + "  \xC2\xB7  " + secText(k.slideTau) +
-                            " slide  \xC2\xB7  " + secText(k.dur);
+  const std::string right = hzText(k.pitch(0)) + " \xE2\x86\x92 " + hzText(k.base * k.rate) + "  \xC2\xB7  " +
+                            keycaps::fill(i18n::N_("%s slide"), {secText(k.slideTau)}) + "  \xC2\xB7  " + secText(k.dur);
   k401fx::heading(cv, x + 10, y + 8, w - 20, "PITCH AND LEVEL \xC2\xB7 C5", right.c_str(), pitchCol);
   const ImVec2 g0(w0.x + cv.d(52.0f), w0.y + cv.d(42.0f)), g1(w1.x - cv.d(12.0f), w1.y - cv.d(22.0f));
   const double span = niceCeil(k.dur);
   const double fLo = std::min(k.base, kf.base) * k.rate, fHi = std::max(k.pitch(0), kf.pitch(0));
   const double lo = std::max(5.0, fLo / 1.3), hi = std::max(lo * 2.0, fHi * 1.3);
   auto yHz = [&](double f) {
-    const double u = std::log(std::clamp(f, lo, hi) / lo) / std::log(hi / lo);
+    const double u = std::log(gl::clampSafe(f, lo, hi) / lo) / std::log(hi / lo);
     return g1.y - static_cast<float>(u) * (g1.y - g0.y);
   };
   hzAxis(cv, g0.x, g1.x, yHz, lo, hi);
@@ -89,10 +91,14 @@ void drawGraph(App& a, const Canvas& cv, const PluginState& st, float x, float y
   {
     ImGui::PushFont(app().fontMono, cv.font(9.0f));
     const float ly = g0.y - cv.d(14.0f);
-    const float need = ui::TextSizeExact("pitch").x + ui::TextSizeExact("far variation").x + ui::TextSizeExact("level").x + cv.d(96.0f);
-    float lx = dusk::legendItem(cv, ImVec2(g1.x - need, ly), pitchCol, false, "pitch", C.textDim);
-    lx = dusk::legendItem(cv, ImVec2(lx + cv.d(6.0f), ly), theme::withAlpha(pitchCol, 0.55f), true, "far variation", C.textDim);
-    dusk::legendItem(cv, ImVec2(lx + cv.d(6.0f), ly), levelCol, false, "level", C.textDim);
+    // K-545h: the legend in the interface language (the hint names "far variation" as the graph shows it)
+    const char* const lPitch = i18n::tr("pitch");
+    const char* const lFar = i18n::tr("far variation");
+    const char* const lLevel = i18n::tr("level");
+    const float need = ui::TextSizeExact(lPitch).x + ui::TextSizeExact(lFar).x + ui::TextSizeExact(lLevel).x + cv.d(96.0f);
+    float lx = dusk::legendItem(cv, ImVec2(g1.x - need, ly), pitchCol, false, lPitch, C.textDim);
+    lx = dusk::legendItem(cv, ImVec2(lx + cv.d(6.0f), ly), theme::withAlpha(pitchCol, 0.55f), true, lFar, C.textDim);
+    dusk::legendItem(cv, ImVec2(lx + cv.d(6.0f), ly), levelCol, false, lLevel, C.textDim);
     ImGui::PopFont();
   }
   ImGui::SetCursorScreenPos(g0);
@@ -102,8 +108,8 @@ void drawGraph(App& a, const Canvas& cv, const PluginState& st, float x, float y
     const double tm = span * std::clamp((mx - g0.x) / std::max(1.0f, g1.x - g0.x), 0.0f, 1.0f);
     cv.dl->AddLine(ImVec2(mx, g0.y), ImVec2(mx, g1.y), theme::withAlpha(C.text, 0.35f), 1.0f);
     dusk::glowDot(cv.dl, ImVec2(mx, yHz(k.pitch(tm))), cv.d(3.0f), pitchCol, C.dark);
-    a.setHint(fmt("At %.0f ms", tm * 1000.0) + ": pitch " + hzText(k.pitch(tm)) + " (far variation " + hzText(kf.pitch(tm)) + "), level " +
-              pctText(k.level(tm)) + "   (a C5 hit; the click and noise layers are not drawn)");
+    a.setHint(keycaps::fill(i18n::N_("At %s ms: pitch %s (far variation %s), level %s   (a C5 hit; the click and noise layers are not drawn)"),
+                            {fmt("%.0f", tm * 1000.0), hzText(k.pitch(tm)), hzText(kf.pitch(tm)), pctText(k.level(tm))}));
   }
 }
 
@@ -148,7 +154,7 @@ void drawKickSculptB21(App& a, const PluginTarget& t, float width) {
        "the pitch the sweep ends on (before the sampling ratio)");
   knob(a, t, cv, KsPeak, cx(4), ky(r1), "Peak", cell, pitchCol, [](double v) { return fmt("%+.1f st", 100.0 * v * v * v); },
        "how far above the base the sweep starts");
-  knob(a, t, cv, KsSlide, cx(5), ky(r1), "Slide", cell, pitchCol, [](double v) { return secText((20.0 * v * v * v + 0.001) * 5000.0 / 44100.0); },
+  knob(a, t, cv, KsSlide, cx(5), ky(r1), C_("note glide", "Slide"), cell, pitchCol, [](double v) { return secText((20.0 * v * v * v + 0.001) * 5000.0 / 44100.0); },
        "time constant of the fall from the peak to the base");
   card(cv, colX(6), r1, cardW(3), rh, "BODY", bodyCol);
   knob(a, t, cv, KsDrive, cx(6), ky(r1), "Drive", cell, bodyCol, pct, "soft clipping of the whole kick");
@@ -162,13 +168,13 @@ void drawKickSculptB21(App& a, const PluginTarget& t, float width) {
        "each hit moves the base up to this far (50 % = no change)");
   knob(a, t, cv, KsVarPeak, cx(1), ky(r2), "Peak", cell, varyCol, [](double v) { return fmt("%+.0f%%", (2.0 * v - 1.0) * 50.0); },
        "each hit moves the peak up to this far (50 % = no change)");
-  knob(a, t, cv, KsVarSlide, cx(2), ky(r2), "Slide", cell, varyCol, [](double v) { return fmt("%+.0f%%", (2.0 * v - 1.0) * 50.0); },
+  knob(a, t, cv, KsVarSlide, cx(2), ky(r2), C_("note glide", "Slide"), cell, varyCol, [](double v) { return fmt("%+.0f%%", (2.0 * v - 1.0) * 50.0); },
        "each hit stretches the slide up to this far (50 % = no change)");
   knob(a, t, cv, KsVarPhase, cx(3), ky(r2), "Phase", cell, varyCol, [](double v) { return fmt("%.0f\xC2\xB0", v * 180.0); },
        "each hit starts the sine up to this far into its cycle");
   card(cv, colX(4), r2, cardW(3), rh, "CLICK", clickCol);
   knob(a, t, cv, KsClickLevel, cx(4), ky(r2), "Level", cell, clickCol, pct, "level of the band-passed noise click");
-  knob(a, t, cv, KsClickCut, cx(5), ky(r2), "Cut", cell, clickCol, [](double v) { return secText(0.0004 * std::exp2((1.0 - v) * 4.0)); },
+  knob(a, t, cv, KsClickCut, cx(5), ky(r2), C_("click length", "Cut"), cell, clickCol, [](double v) { return secText(0.0004 * std::exp2((1.0 - v) * 4.0)); },
        "how fast the click dies away");
   knob(a, t, cv, KsClickFreq, cx(6), ky(r2), "Tone", cell, clickCol, [](double v) { return hzText(200.0 * std::exp2(v * 6.5)); },
        "centre of the click's band pass");
@@ -178,6 +184,7 @@ void drawKickSculptB21(App& a, const PluginTarget& t, float width) {
     const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + bw, by + bh);
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##playkick", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Play kick"));  // K-475 A8c: plays the kick while held
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     lg::face(cv, p0, p1, act, hov, kickCol);
     if (t.isChannel()) keylight::drawFlash(cv.dl, p0, p1, theme::pal().hot, keylight::flashAny(a, t.owner) * (cv.c.dark ? 1.0f : 0.45f), cv.d(4.0f));
@@ -195,7 +202,7 @@ void drawKickSculptB21(App& a, const PluginTarget& t, float width) {
   knob(a, t, cv, KsNoiseD, cx(3), ky(r3), "Decay", cell, noiseCol, [](double v) { return secText(std::pow(v, 6.0) + 0.001); },
        "fall time from the peak toward the sustain");
   knob(a, t, cv, KsNoiseS, cx(4), ky(r3), "Sustain", cell, noiseCol, pct, "level the noise settles at");
-  knob(a, t, cv, KsNoiseStart, cx(5), ky(r3), "Start", cell, noiseCol, [](double v) { return pctText(v * 0.5); },
+  knob(a, t, cv, KsNoiseStart, cx(5), ky(r3), C_("start position", "Start"), cell, noiseCol, [](double v) { return pctText(v * 0.5); },
        "where in the noise sample playback starts");
   knob(a, t, cv, KsNoisePitch, cx(6), ky(r3), "Pitch", cell, noiseCol, [](double v) { return fmt("%+.0f st", (4.0 * v - 2.0) * 12.0); },
        "playback rate of the noise sample");

@@ -1,0 +1,306 @@
+--- topic
+id: plugin[gl.emphasis]
+kind: window
+title: Loudness
+summary: A loudness maximiser: a clipper and a limiter that keep the output under a ceiling.
+keywords: [limiter, loudness, clipper, mastering]
+tags: [plugins, effects]
+status: draft
+---
+In the legacy engine, a clipper with low and high emphasis shares the work with a limiter that has four characters. The reference engine is a limiter with four modes, true-peak detection and up to 16 times oversampling. Level match and Delta help you compare and hear what is removed.
+
+--- topic
+id: plugin[gl.emphasis]/params/inputGain
+kind: pluginParam
+param: 0
+title: Input gain
+summary: How hard the sound is pushed into the limiter, up to 24 dB.
+keywords: [input, gain, drive]
+tags: [plugins, effects]
+status: draft
+---
+More gain makes the sound louder and more limited.
+
+--- topic
+id: plugin[gl.emphasis]/params/ceiling
+kind: pluginParam
+param: 1
+title: Ceiling
+summary: The highest level the output reaches.
+keywords: [ceiling, output, limit]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/release
+kind: pluginParam
+param: 2
+title: Release
+summary: How fast the limiter lets go after a peak.
+keywords: [release, limiter]
+tags: [plugins, effects]
+status: draft
+---
+Character makes it faster or slower. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/character
+kind: pluginParam
+param: 3
+title: Character
+summary: The limiter's style: balanced, loud, punchy or smooth.
+keywords: [character, style]
+tags: [plugins, effects]
+status: draft
+---
+It sets the look-ahead, the clipper's softness and the release. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/lowEmphasis
+kind: pluginParam
+param: 4
+title: Low emphasis
+summary: Makes the clipper work harder or softer on the lows.
+keywords: [low, emphasis]
+tags: [plugins, effects]
+status: draft
+---
+The overall tone stays the same. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/highEmphasis
+kind: pluginParam
+param: 5
+title: High emphasis
+summary: Makes the clipper work harder or softer on the highs.
+keywords: [high, emphasis]
+tags: [plugins, effects]
+status: draft
+---
+The overall tone stays the same. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/clipperShare
+kind: pluginParam
+param: 6
+title: Clipper share
+summary: How much of the work the clipper does before the limiter.
+keywords: [clipper, share, clip]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/hardClip
+kind: pluginParam
+param: 7
+title: Hard clip
+summary: Clips peaks hard instead of rounding them off.
+keywords: [hard clip, clipper]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/stereoLink
+kind: pluginParam
+param: 8
+title: Stereo link
+summary: How much the left and right sides are limited together.
+keywords: [stereo, link]
+tags: [plugins, effects]
+status: draft
+---
+At 0 each side is limited on its own.
+
+--- topic
+id: plugin[gl.emphasis]/params/channels
+kind: pluginParam
+param: 9
+title: Channels
+summary: Limits left and right, or mid and side.
+keywords: [channels, mid side, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.emphasis]/params/dcBlock
+kind: pluginParam
+param: 10
+title: DC block
+summary: Removes any offset that pushes the wave off centre.
+keywords: [dc offset, block]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.emphasis]/params/oversampling
+kind: pluginParam
+param: 11
+title: Oversampling
+summary: Runs the clipper at a higher rate for a cleaner sound.
+keywords: [oversampling, quality]
+tags: [plugins, effects]
+status: draft
+---
+It adds a little latency. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/levelMatch
+kind: pluginParam
+param: 12
+title: Level match
+summary: Lowers the output to match the input, so you can compare fairly.
+keywords: [level match, compare]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.emphasis]/params/delta
+kind: pluginParam
+param: 13
+title: Delta
+summary: Plays only what the limiter removes.
+keywords: [delta, difference, listen]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.emphasis]/params/engine
+kind: pluginParam
+param: 14
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.emphasis]/params/bypass
+kind: pluginParam
+param: 15
+title: Bypass
+summary: Passes the sound unprocessed, keeping the same delay.
+keywords: [bypass]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/envelopeOrder
+kind: pluginParam
+param: 16
+title: Envelope order
+summary: How smoothly the limiter moves, from 1 to 4.
+keywords: [envelope, order, smooth]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/truePeak
+kind: pluginParam
+param: 17
+title: True peak
+summary: Catches peaks that fall between samples.
+keywords: [true peak, inter-sample]
+tags: [plugins, effects]
+status: draft
+---
+Changing it briefly silences the output while the limiter resets. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/mode
+kind: pluginParam
+param: 18
+title: Mode
+summary: The limiter's style: versatile, loud, transient or steady.
+keywords: [mode, style]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/amount
+kind: pluginParam
+param: 19
+title: Amount
+summary: How strongly the transient or steady mode acts.
+keywords: [amount]
+tags: [plugins, effects]
+status: draft
+---
+The versatile and loud modes currently ignore it. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/ceiling[#param:20]
+kind: pluginParam
+param: 20
+title: Ceiling
+summary: The highest level the output reaches.
+keywords: [ceiling, output, limit]
+tags: [plugins, effects]
+status: draft
+---
+At the bottom it is silent. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/hardness
+kind: pluginParam
+param: 21
+title: Hardness
+summary: How fast the limiter grabs peaks: higher is faster and harder.
+keywords: [hardness, look-ahead]
+tags: [plugins, effects]
+status: draft
+---
+The read-out shows the look-ahead time. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/oversampling[#param:22]
+kind: pluginParam
+param: 22
+title: Oversampling
+summary: Runs the limiter at a higher rate to catch more peaks, up to 16 times.
+keywords: [oversampling, quality]
+tags: [plugins, effects]
+status: draft
+---
+Changing it briefly silences the output while the limiter resets. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/lowLatency
+kind: pluginParam
+param: 23
+title: Low latency
+summary: Cuts the limiter's delay to a few ms.
+keywords: [latency, delay]
+tags: [plugins, effects]
+status: draft
+---
+It only acts with instant recovery off. Changing it briefly silences the output while the limiter resets. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.emphasis]/params/instantRecovery
+kind: pluginParam
+param: 24
+title: Instant recovery
+summary: Lets go after peaks at a fixed fast rate instead of adapting.
+keywords: [release, recovery]
+tags: [plugins, effects]
+status: draft
+---
+Changing it briefly silences the output while the limiter resets. Only the Reference engine uses it.

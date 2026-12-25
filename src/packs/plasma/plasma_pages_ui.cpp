@@ -10,6 +10,8 @@
 #include "../../core/I18n.h"
 #include "plasma_dsp.h"
 #include "plasma_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -48,7 +50,7 @@ void curvePopup(Ctx& c, int s, bool aux) {
     commit(c, "Edit link curve", 2000 + s);
   }
   ImGui::Dummy(F2.sz(220, 146));
-  if (ImGui::Button(i18n::tr("Straight"))) {
+  if (ImGui::Button(i18n::tr(C_("curve shape", "Straight")))) {
     cv.clear();
     commitParams(c, "Reset link curve", {{modP(s, aux ? M_AuxCurve : M_Curve), 0}});
   }
@@ -118,7 +120,25 @@ void routingView(Ctx& c) {
                              {"Texture", RtNoise, noiseP(N_Enable), noiseP(N_Level), noiseP(N_Pan)},
                              {"Filter 1", RtF1, filtP(0, F_Enable), filtP(0, F_Level), -1},
                              {"Filter 2", RtF2, filtP(1, F_Enable), filtP(1, F_Level), -1}};
-  const float cx[] = {16, 40, 124, 254, 364, 594, 712, 806, 900}, cw[] = {22, 80, 122, 102, 222, 110, 86, 86, 88};
+  // The Envelope 1 column holds a chip (its word and the [Off | On] pair), so it is as wide as chipW("Leaves out")
+  // says. The two sends (bars with room to spare) give up that room first, down to 56, then Filter 1 / 2 down to
+  // 100; Goes to only gives up what is left, so its segments keep their room and the row still ends at 988
+  // (j202 "Le..." cut, b15).
+  float cw[] = {22, 80, 122, 102, 222, 110, 86, 86, 88};
+  if (const float need = std::ceil(chipW(c, "Leaves out", 26)); need > cw[8]) {
+    float rest = std::min(need - cw[8], 90.0f);
+    cw[8] += rest;
+    const float share = std::ceil(rest / 2.0f);
+    for (int i : {6, 7}) {  // the sends first (their value reads at the right, 0% to 100%), down to 56
+      const float t = std::min({share, rest, cw[i] - 56.0f});
+      cw[i] -= t, rest -= t;
+    }
+    const float tf = std::min(rest, cw[5] - 100.0f);  // Filter 1 / 2 keeps -100% clear of its centre mark
+    cw[5] -= tf, rest -= tf;
+    cw[4] -= rest;
+  }
+  float cx[9] = {16, 40, 124};
+  for (int i = 3; i < 9; ++i) cx[i] = cx[i - 1] + cw[i - 1] + 8;
   const char* heads[] = {"", "Source", "Level", "Pan", "Goes to", "Filter 1 / 2", "Send A", "Send B", "Envelope 1"};
   const float y0 = kStageY + 10;
   for (int i = 1; i < 9; ++i) text(c, cx[i] + 2, y0, heads[i], c.P.label, 11.0f, true);
@@ -133,7 +153,7 @@ void routingView(Ctx& c) {
       const bool on = val(c, rw.on) >= 0.5;
       ImGui::SetCursorScreenPos(c.p(cx[0], y));
       if (ImGui::InvisibleButton("##on", c.F.sz(cw[0], 26))) setv(c, rw.on, on ? 0 : 1);
-      if (ImGui::IsItemHovered()) c.a.setHint(paramLongName(rw.on) + (on ? ": on (click: off)" : ": off (click: on)"));
+      if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(on ? i18n::N_("%s: on (click: off)") : i18n::N_("%s: off (click: on)"), {paramLongName(rw.on)}));
       const ImVec2 dc = c.p(cx[0] + 10, y + 13);
       if (on) c.dl->AddCircleFilled(dc, c.s(4), c.P.good, 14);
       else c.dl->AddCircle(dc, c.s(4), c.P.boxEdge, 14, std::max(1.0f, c.s(1.2f)));
@@ -144,7 +164,7 @@ void routingView(Ctx& c) {
     else bar(c, filtP(rw.r == RtF1 ? 0 : 1, F_Stereo), cx[3], y, cw[3], 26, "Stereo", BarCentre);
     segments(c, routeP(rw.r, R_Dest), cx[4], y, cw[4], 26, {"Filters", "Out", "Direct", "Off"});
     const bool toF = vali(c, routeP(rw.r, R_Dest)) == RouteFilter;
-    bar(c, routeP(rw.r, R_Balance), cx[5], y, cw[5], 26, "", BarNoLabel | BarCentre | (toF ? 0 : BarDim));
+    if (rw.r < RtF1) bar(c, routeP(rw.r, R_Balance), cx[5], y, cw[5], 26, "", BarNoLabel | BarCentre | (toF ? 0 : BarDim));  // (K-583: a filter has none)
     bar(c, routeP(rw.r, R_Bus1), cx[6], y, cw[6], 26, "", BarNoLabel);
     bar(c, routeP(rw.r, R_Bus2), cx[7], y, cw[7], 26, "", BarNoLabel);
     chip(c, tailP(T_RawA + rw.r), cx[8], y, cw[8], 26, "Leaves out");
@@ -154,25 +174,25 @@ void routingView(Ctx& c) {
   const float bh = kStageB - 12 - by;
   {
     const float y = card(c, 9, by, 244, bh, "Send A");
-    fieldGrid(c, 20, y, 222, 1, 34, {{G_Bus1Vol, "Level"}, {G_Bus1Dest, "Goes to"}}, 26);
-    text(c, 20, y + 74, "Its effects: the Send A chain", c.P.textDim, 11.0f, false);
+    fieldGrid(c, 21, y, 220, 1, 34, {{G_Bus1Vol, "Level"}, {G_Bus1Dest, "Goes to"}}, 26);
+    text(c, 21, y + 74, "Its effects: the Send A chain", c.P.textDim, 11.0f, false);
   }
   {
     const float y = card(c, 253, by, 244, bh, "Send B");
-    fieldGrid(c, 264, y, 222, 1, 34, {{G_Bus2Vol, "Level"}, {G_Bus2Dest, "Goes to"}}, 26);
-    text(c, 264, y + 74, "Its effects: the Send B chain", c.P.textDim, 11.0f, false);
+    fieldGrid(c, 265, y, 220, 1, 34, {{G_Bus2Vol, "Level"}, {G_Bus2Dest, "Goes to"}}, 26);
+    text(c, 265, y + 74, "Its effects: the Send B chain", c.P.textDim, 11.0f, false);
   }
   {
     const float y = card(c, 497, by, 244, bh, "Send chaining");
-    field(c, tailP(T_BusChain), 508, y, 222, 26, "Chain");
-    text(c, 508, y + 40, "One send can feed the other", c.P.textDim, 11.0f, false);
-    text(c, 508, y + 58, "instead of the output.", c.P.textDim, 11.0f, false);
+    field(c, tailP(T_BusChain), 509, y, 220, 26, "Chain");
+    text(c, 509, y + 40, "One send can feed the other", c.P.textDim, 11.0f, false);
+    text(c, 509, y + 58, "instead of the output.", c.P.textDim, 11.0f, false);
   }
   {
     const float y = card(c, 741, by, 250, bh, "Out");
-    fieldGrid(c, 752, y, 226, 1, 34, {{G_MasterVol, "Output"}, {G_DirectVol, "Direct out"}}, 26);
-    drawMeter(c, 752, y + 76, 26, bh - 116);
-    text(c, 786, y + 78, "Output meter", c.P.textDim, 11.0f, false);
+    fieldGrid(c, 753, y, 226, 1, 34, {{G_MasterVol, "Output"}, {G_DirectVol, "Direct out"}}, 26);
+    drawMeter(c, 753, y + 76, 26, bh - 116);
+    text(c, 787, y + 78, "Output meter", c.P.textDim, 11.0f, false);
   }
   ImGui::PopID();
 }
@@ -202,7 +222,7 @@ float linkEditor(Ctx& c, int s, float x, float y, float w) {
       cv = edit;
       commit(c, "Edit link curve", 2000 + s);
     }
-    if (button(c, "straight", gx + gw - 80, y - 4, 80, 20, "Straight", false, 10.5f)) {
+    if (button(c, "straight", gx + gw - 80, y - 4, 80, 20, C_("curve shape", "Straight"), false, 10.5f)) {
       cv.clear();
       commitParams(c, "Reset link curve", {{modP(s, M_Curve), 0}});
     }
@@ -264,6 +284,7 @@ std::pair<std::string, ImU32> targetInfo(const Ctx& c, int k) {
   return {"Sound", c.P.label};
 }
 
+std::string sourceShown(const Ctx& c, int src);
 // A source in a few words (an LFO's speed and start, a macro's name).
 std::string sourceSub(const Ctx& c, int src) {
   if (src >= SrcLfo1 && src <= SrcLfo10) {
@@ -272,7 +293,10 @@ std::string sourceSub(const Ctx& c, int src) {
            (mode == 0 ? ", keeps going" : mode == 1 ? ", restarts each note" : ", plays once");
   }
   if (src >= SrcEnv1 && src <= SrcEnv4) return src == SrcEnv1 ? "the Amp's envelope" : "an envelope";
-  if (src >= SrcMacro1 && src <= SrcMacro8) return "Macro " + std::to_string(src - SrcMacro1 + 1);
+  if (src >= SrcMacro1 && src <= SrcMacro8) {  // a macro with a name of its own: which one it is
+    const std::string nr = "Macro " + std::to_string(src - SrcMacro1 + 1);
+    return sourceShown(c, src) == nr ? std::string(i18n::N_("a macro")) : nr;
+  }
   if (src == SrcVelo || src == SrcModWheel || src == SrcNote || src == SrcAftertouch || src == SrcPitchBend) return "key and touch";
   return sourceGroup(src);
 }
@@ -284,6 +308,7 @@ std::string sourceShown(const Ctx& c, int src) {
   return sourceLabel(src);
 }
 
+float setupRow(const Ctx& c, float x, float y, float h, const char* name, const char* sub, float noteW = 0, float nameW = 0);
 // A little on / off switch.
 bool toggleLook(Ctx& c, const char* id, float x, float y, bool on, ImU32 col) {
   const float w = M(32), h = M(18);
@@ -292,7 +317,7 @@ bool toggleLook(Ctx& c, const char* id, float x, float y, bool on, ImU32 col) {
   const bool click = ImGui::InvisibleButton("##tg", c.F.sz(w, h));
   ImGui::PopID();
   c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), on ? theme::withAlpha(col, 0.3f) : c.P.field, c.s(h * 0.5f));
-  c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), on ? col : c.P.line, c.s(h * 0.5f));
+  if (!on) c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), c.P.line, c.s(h * 0.5f));
   c.dl->AddCircleFilled(c.p(on ? x + w - h * 0.5f : x + h * 0.5f, y + h * 0.5f), c.s(h * 0.5f - M(3)), on ? col : c.P.textFaint, 16);
   return click;
 }
@@ -310,8 +335,8 @@ void endChip(Ctx& c, const char* id, float x, float y, float w, const std::strin
   if (source) c.dl->AddCircleFilled(c.p(x + M(14), y + h * 0.5f), c.s(M(3.5f)), col, 12);
   else c.dl->AddRectFilled(c.p(x + M(11), y + h * 0.5f - M(3.5f)), c.p(x + M(18), y + h * 0.5f + M(3.5f)), col, c.s(M(1.5f)));
   std::string shown = name;
-  while (shown.size() > 3 && textW(c, shown.c_str(), T(12), false) > w - M(36)) shown.pop_back();
-  text(c, x + M(26), y + h * 0.5f - T(12) * 0.68f, shown.c_str(), c.P.text, T(12), false);
+  shown = fitCut(c, shown, w - M(36), T(12), false, 3);  // (translated, whole characters)
+  textL(c, x + M(26), y + h * 0.5f, shown.c_str(), c.P.text, T(12), false);
   if (ImGui::BeginPopup("##endmenu")) {
     int out = source ? -1 : -2;
     if (source) {
@@ -351,9 +376,10 @@ void linksView(Ctx& c) {
     }
     char fb[64];
     std::snprintf(fb, sizeof fb, "%s", u.linkFilter.c_str());
-    ImGui::SetCursorScreenPos(c.p(sx + M(26), top + M(2)));
+    const ImVec2 at = c.p(sx + M(26), top);
+    ImGui::SetCursorScreenPos(ImVec2(at.x, std::round(at.y)));
     ImGui::PushItemWidth(c.s(sw - M(32)));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(c.s(M(2)), (c.s(h - M(4)) - ImGui::GetFontSize()) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(c.s(M(2)), std::max(0.f, fieldPadY(c, top, h, T(11.5f), ImGui::GetFont(), ImGui::GetFontSize()))));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 0));
@@ -367,7 +393,9 @@ void linksView(Ctx& c) {
     {
       const float w = h;
       rx -= w;
-      if (btnLook(c, "more", rx, top, w, h, "...", false, false, T(12))) ImGui::OpenPopup("##linksmore");
+      if (btnLook(c, "more", rx, top, w, h, "", false, false, T(12))) ImGui::OpenPopup("##linksmore");
+      sgA11y(i18n::N_("More: remove every link"));
+      moreDots(c, rx + w * 0.5f - M(11), top + h * 0.5f - M(11), P.text);
       if (ImGui::IsItemHovered()) c.a.setHint("More: remove every link");
       if (ImGui::BeginPopup("##linksmore")) {
         if (ImGui::BeginMenu(i18n::tr("Remove every link"))) {
@@ -398,11 +426,11 @@ void linksView(Ctx& c) {
       rx -= M(10);
     }
     {
-      char b[32];
-      std::snprintf(b, sizeof b, "%d of %d used", used, kModSlots);
+      char b[64];
+      std::snprintf(b, sizeof b, "%s", i18n::pluralf(kModSlots, "%d of %d used", "%d of %d used", used, kModSlots).c_str());
       const float w = textW(c, b, T(11.5f), false);
       rx -= w;
-      text(c, rx, top + h * 0.5f - T(11.5f) * 0.68f, b, P.label, T(11.5f), false);
+      textL(c, rx, top + h * 0.5f, b, P.label, T(11.5f), false);
       rx -= M(10) + M(90);
       c.dl->AddRectFilled(c.p(rx, top + h * 0.5f - M(1)), c.p(rx + M(90), top + h * 0.5f + M(1)), P.field, c.s(M(1)));
       c.dl->AddRectFilled(c.p(rx, top + h * 0.5f - M(1)), c.p(rx + M(90) * used / kModSlots, top + h * 0.5f + M(1)), P.fam[FamLfo], c.s(M(1)));
@@ -485,7 +513,7 @@ void linksView(Ctx& c) {
     const float viewH = lb - lt;
     if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(c.p(x0, lt), c.p(x0 + lw, lb)) && ImGui::GetIO().MouseWheel != 0)
       u.mxScroll -= ImGui::GetIO().MouseWheel * 56;
-    u.mxScroll = std::clamp(u.mxScroll, 0.f, std::max(0.f, total - viewH));
+    u.mxScroll = gl::clampSafe(u.mxScroll, 0.f, std::max(0.f, total - viewH));
     ImGui::PushClipRect(c.p(x0 - M(2), lt), c.p(x0 + lw + M(2), lb), true);
     c.dl->PushClipRect(c.p(x0 - M(2), lt), c.p(x0 + lw + M(2), lb), true);
     layoutScroll(c);
@@ -500,14 +528,14 @@ void linksView(Ctx& c) {
       c.dl->AddRect(c.p(x0, y), c.p(x0 + lw, y + gh), P.line, c.s(M(6)));
       float ry = y;
       if (hasHead) {
-        const float cy = y + M(29);
+        const float cy = snapY(c, y + M(29));
         float tx = x0 + M(16);
         if (g.src > SrcNone) {
           sourceGrip(c, g.src, tx + M(8), cy, M(8));
           tx += M(30);
         }
-        text(c, tx, cy - M(8) - T(13) * 0.68f, g.head.c_str(), P.text, T(13), true);
-        if (!g.sub.empty()) text(c, tx, cy + M(9) - T(11.5f) * 0.68f, g.sub.c_str(), P.textFaint, T(11.5f), false);
+        textL(c, tx, cy - M(8), g.head.c_str(), P.text, T(13), true);
+        if (!g.sub.empty()) textL(c, tx, cy + M(9), g.sub.c_str(), P.textFaint, T(11.5f), false);
         if (g.src >= SrcLfo1 && g.src <= SrcLfo10) {
           const float mx = x0 + lw - M(16) - M(120);
           wellLook(c, mx, cy - M(17), M(120), M(34));
@@ -516,7 +544,7 @@ void linksView(Ctx& c) {
         ry += M(58);
       }
       for (int s : g.slots) {
-        const float rh = M(56), rc = ry + rh * 0.5f;
+        const float rh = M(56), rc = snapY(c, ry + rh * 0.5f);  // (on a pixel: every row's two lines are as far apart)
         hline(c, x0, x0 + lw, ry + 0.5f, P.line);
         ImGui::PushID(s + 4000);
         const int src = vali(c, modP(s, M_Source)), d = vali(c, modP(s, M_Dest));
@@ -532,15 +560,15 @@ void linksView(Ctx& c) {
           char num[16];
           std::snprintf(num, sizeof num, "%02d", s + 1);
           MonoText mono;
-          text(c, x0 + M(16), rc - T(10.5f) * 0.68f, num, P.textFaint, T(10.5f), false);
+          textL(c, x0 + M(16), rc, num, P.textFaint, T(10.5f), false);
         }
         const auto ti = d > 0 ? targetInfo(c, d - 1) : std::pair<std::string, ImU32>{"", P.textFaint};
         const std::string tn = d > 0 ? paramLongName(d - 1) : (isUsed ? "Choose a target" : "Empty");
         const std::string sn = u.linkGroup == 0 ? ti.first : (src > SrcNone ? "from " + sourceShown(c, src) : "");
         const float nx = x0 + M(56);
         c.dl->AddRectFilled(c.p(nx, rc - M(8) - M(3.5f)), c.p(nx + M(7), rc - M(8) + M(3.5f)), u.linkGroup == 0 ? ti.second : sc, c.s(M(1.5f)));
-        text(c, nx + M(16), rc - M(8) - T(12.5f) * 0.68f, tn.c_str(), isUsed ? P.text : P.textFaint, T(12.5f), false);
-        if (!sn.empty()) text(c, nx + M(16), rc + M(9) - T(11) * 0.68f, sn.c_str(), P.textFaint, T(11), false);
+        textL(c, nx + M(16), rc - M(8), tn.c_str(), isUsed ? P.text : P.textFaint, T(12.5f), false);
+        if (!sn.empty()) textL(c, nx + M(16), rc + M(9), sn.c_str(), P.textFaint, T(11), false);
         if (isUsed) {
           // the amount: drag the bar
           const float bx = x0 + M(432), bw = M(260);
@@ -548,7 +576,7 @@ void linksView(Ctx& c) {
           ImGui::InvisibleButton("##amt", c.F.sz(bw, M(18)));
           if (ImGui::IsItemActive() && ImGui::GetIO().MouseDelta.x != 0)
             setv(c, modP(s, M_Amount), std::clamp(val(c, modP(s, M_Amount)) + ImGui::GetIO().MouseDelta.x / c.s(bw) * 2.0, -1.0, 1.0));
-          if (ImGui::IsItemHovered()) c.a.setHint("Drag: how far it moves " + tn);
+          if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("Drag: how far it moves %s"), {tn}));
           reach(modP(s, M_Amount));
           const float a = std::clamp(valf(c, modP(s, M_Amount)), -1.f, 1.f), mid = bx + bw * 0.5f, ax = mid + a * bw * 0.5f;
           c.dl->AddRectFilled(c.p(bx, rc - M(3)), c.p(bx + bw, rc + M(3)), P.field, c.s(M(3)));
@@ -559,7 +587,7 @@ void linksView(Ctx& c) {
           std::snprintf(b, sizeof b, "%+d%%", static_cast<int>(std::lround(a * 100)));
           {
             MonoText mono;
-            textR(c, x0 + M(790), rc - T(11) * 0.68f, b, P.text, T(11), false);
+            textLR(c, x0 + M(790), rc, b, P.text, T(11), false);
           }
           // the response, the switch, remove
           const float cx = x0 + M(800);
@@ -596,8 +624,8 @@ void linksView(Ctx& c) {
   if (!ready.empty()) {  // Ready to link
     c.dl->AddRectFilled(c.p(x0, readyY), c.p(x0 + lw, readyY + readyH), barBg(c), c.s(M(6)));
     c.dl->AddRect(c.p(x0, readyY), c.p(x0 + lw, readyY + readyH), P.line, c.s(M(6)));
-    text(c, x0 + M(16), readyY + M(23) - T(13) * 0.68f, "Ready to link", P.text, T(13), true);
-    textR(c, x0 + lw - M(16), readyY + M(23) - T(11) * 0.68f, "movement with no links yet", P.textFaint, T(11), false);
+    textL(c, x0 + M(16), readyY + M(23), "Ready to link", P.text, T(13), true);
+    textLR(c, x0 + lw - M(16), readyY + M(23), "movement with no links yet", P.textFaint, T(11), false);
     for (size_t i = 0; i < ready.size(); ++i) {
       const int src = ready[i];
       const float cx = chipAt[i].first.x, cy = readyY + M(44) + chipAt[i].first.y, w = chipAt[i].second, h = M(30);
@@ -623,8 +651,8 @@ void linksView(Ctx& c) {
       glowDot(c, c.p(cx + M(14) + M(3.5f), cy + h * 0.5f), M(3.5f), P.fam[familyOf(src)]);
       const std::string nm = sourceShown(c, src), sb = sourceSub(c, src);
       const float tx = cx + M(14 + 7 + 8);
-      text(c, tx, cy + h * 0.5f - T(12) * 0.68f, nm.c_str(), P.text, T(12), false);
-      text(c, tx + textW(c, nm.c_str(), T(12), false) + M(8), cy + h * 0.5f - T(11) * 0.68f, sb.c_str(), P.textFaint, T(11), false);
+      textL(c, tx, cy + h * 0.5f, nm.c_str(), P.text, T(12), false);
+      textL(c, tx + textW(c, nm.c_str(), T(12), false) + M(8), cy + h * 0.5f, sb.c_str(), P.textFaint, T(11), false, T(12));
       ImGui::PopID();
     }
   }
@@ -648,7 +676,7 @@ void linksView(Ctx& c) {
     c.dl->AddCircle(b, c.s(M(14)), IM_COL32(0, 0, 0, 120), 24, std::max(1.f, c.s(M(1))));
     c.dl->AddLine(b, ImVec2(b.x - c.s(M(6)), b.y + c.s(M(6))), P.panel, std::max(1.5f, c.s(M(2))));
     const float tx = x0 + M(188);
-    text(c, tx, helpY + M(28) - T(13) * 0.68f, "Make a link", P.text, T(13), true);
+    textL(c, tx, helpY + M(28), "Make a link", P.text, T(13), true);
     const char* d =
         "Drag the dot on any movement block onto a knob. The knob gets a coloured ring that shows how far it will move. Or press New link and pick both ends here.";
     ImGui::PushClipRect(c.p(tx, helpY), c.p(x0 + lw - M(16), bottom), true);
@@ -663,7 +691,7 @@ void linksView(Ctx& c) {
     c.dl->AddRect(c.p(px, top), c.p(px + pw, bottom), P.line, c.s(M(6)));
     const float ix = px + M(18), iw = pw - M(36);
     float y = top + M(26);
-    text(c, ix, y - T(13) * 0.68f, "Selected link", P.text, T(13), true);
+    textL(c, ix, y, "Selected link", P.text, T(13), true);
     const int s = u.linkSel;
     if (s < 0 || s >= kModSlots) {
       text(c, ix, y + M(30), "Click a link at the left to change it here.", P.textFaint, T(11.5f), false);
@@ -673,7 +701,7 @@ void linksView(Ctx& c) {
       char b[16];
       std::snprintf(b, sizeof b, "slot %02d", s + 1);
       MonoText mono;
-      textR(c, ix + iw, y - T(11) * 0.68f, b, P.textFaint, T(11), false);
+      textLR(c, ix + iw, y, b, P.textFaint, T(11), false);
     }
     ImGui::PushID(s + 6000);
     const int src = vali(c, modP(s, M_Source)), d = vali(c, modP(s, M_Dest));
@@ -713,7 +741,7 @@ void linksView(Ctx& c) {
       y += gh + M(18);
     }
     auto row = [&](const char* label, float h) {
-      text(c, ix, y + h * 0.5f - T(12) * 0.68f, label, P.label, T(12), false);
+      textL(c, ix, y + h * 0.5f, label, P.label, T(12), false);
     };
     {  // how far
       row("How far it moves", M(28));
@@ -727,7 +755,7 @@ void linksView(Ctx& c) {
         const char* name;
         int kind;
       };
-      static const Rp rp[5] = {{"Straight", 0}, {"Ease in", 1}, {"Ease out", 2}, {"S curve", 3}, {"Steps", 4}};
+      static const Rp rp[5] = {{C_("curve shape", "Straight"), 0}, {"Ease in", 1}, {"Ease out", 2}, {"S curve", 3}, {"Steps", 4}};
       Curve& cv = c.m.modCurve[static_cast<size_t>(s)];
       reach(modP(s, M_Curve));
       const double bnd = val(c, modP(s, M_Curve));
@@ -767,8 +795,7 @@ void linksView(Ctx& c) {
     {  // centred
       reach(modP(s, M_Bipolar));
       const bool cen = val(c, modP(s, M_Bipolar)) >= 0.5;
-      text(c, ix, y, "Centred on the knob", P.label, T(12), false);
-      text(c, ix, y + M(17), "moves up and down from where the knob sits", P.textFaint, T(10.5f), false);
+      setupRow(c, ix, y, M(26), "Centred on the knob", "moves up and down from where the knob sits");  // (level with its switch)
       if (toggleLook(c, "cen", ix + iw - M(32), y + M(4), cen, sc)) setv(c, modP(s, M_Bipolar), cen ? 0 : 1);
       y += M(44);
     }
@@ -821,8 +848,8 @@ void selectLook(Ctx& c, int k, float x, float y, float w, float h) {
   c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), c.P.field, c.s(M(4)));
   c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), hv ? c.P.lineHi : c.P.line, c.s(M(4)));
   std::string shown = v;
-  while (shown.size() > 3 && textW(c, shown.c_str(), T(12), false) > w - M(36)) shown.pop_back();
-  text(c, x + M(10), y + h * 0.5f - T(12) * 0.68f, shown.c_str(), c.P.text, T(12), false);
+  shown = fitCut(c, shown, w - M(36), T(12), false, 3);  // (translated, whole characters)
+  textL(c, x + M(10), y + h * 0.5f, shown.c_str(), c.P.text, T(12), false);
   const ImVec2 m = c.p(x + w - M(14), y + h * 0.5f);
   const float a = c.s(M(3.5f));
   c.dl->AddLine(ImVec2(m.x - a, m.y - a * 0.5f), ImVec2(m.x, m.y + a * 0.5f), c.P.label, std::max(1.f, c.s(M(1.2f))));
@@ -831,7 +858,7 @@ void selectLook(Ctx& c, int k, float x, float y, float w, float h) {
     const std::vector<std::string> ch = d->kind == ParamKind::Toggle ? std::vector<std::string>{"Off", "On"} : d->choices;
     const int cur = vali(c, k);
     for (int i = 0; i < static_cast<int>(ch.size()); ++i)
-      if (ImGui::MenuItem(ch[static_cast<size_t>(i)].c_str(), nullptr, i == cur)) setv(c, k, i);
+      if (ImGui::MenuItem(i18n::tr(ch[static_cast<size_t>(i)].c_str()), nullptr, i == cur)) setv(c, k, i);
     ImGui::EndPopup();
   }
   ImGui::PopID();
@@ -885,17 +912,29 @@ float setupCard(Ctx& c, float x, float y, float w, float h, const char* title, i
       c.dl->AddLine(ImVec2(m.x + r, m.y), ImVec2(m.x + r * 0.4f, m.y + r * 0.6f), col, th);
       break;
   }
-  text(c, gx + gs + M(10), gy + gs * 0.5f - T(13.5f) * 0.68f, title, P.text, T(13.5f), true);
+  textL(c, gx + gs + M(10), gy + gs * 0.5f, title, P.text, T(13.5f), true);
   return y + M(58);
 }
 // A setting row: its name (and a line under it), the control at the right is the caller's.
-void setupRow(const Ctx& c, float x, float y, float h, const char* name, const char* sub) {
+// A row's name, and its note under it. K-545i: a note wider than `noteW` (> 0: the room before the row's control) in
+// the interface language wraps there (de "kurzen Übergang überspringen, wenn ein Regler bewegt wird"); returns the
+// height its extra lines take (0 when it fits on one line, as in English), for the rows under it. A row without a note
+// whose name is wider than `nameW` (> 0) takes two lines, centred on the row (es "Comportamiento de la tabla de ondas").
+float setupRow(const Ctx& c, float x, float y, float h, const char* name, const char* sub, float noteW, float nameW) {
+  const float mid = snapY(c, y + h * 0.5f);
   if (sub && *sub) {
-    text(c, x, y + h * 0.5f - M(8) - T(12) * 0.68f, name, c.P.label, T(12), false);
-    text(c, x, y + h * 0.5f + M(8) - T(10.5f) * 0.68f, sub, c.P.textFaint, T(10.5f), false);
+    textL(c, x, mid - M(8), name, c.P.label, T(12), false);
+    const float ny = lineTop(c, mid + M(8), T(10.5f));
+    if (noteW > 0 && textW(c, sub, T(10.5f), false) > noteW)
+      return textWrap(c, x, ny, noteW, sub, c.P.textFaint, T(10.5f), false) - ny - textH(c, T(10.5f), false);
+    text(c, x, ny, sub, c.P.textFaint, T(10.5f), false);
+  } else if (nameW > 0 && textW(c, name, T(12), false) > nameW) {
+    const float lh = textH(c, T(12), false);
+    textWrap(c, x, lineTop(c, mid - lh * 0.5f, T(12)), nameW, name, c.P.label, T(12), false);
   } else {
-    text(c, x, y + h * 0.5f - T(12) * 0.68f, name, c.P.label, T(12), false);
+    textL(c, x, mid, name, c.P.label, T(12), false);
   }
+  return 0;
 }
 // Wrapped text inside a width.
 void wrapped(const Ctx& c, float x, float y, float w, const char* s, ImU32 col, float px) {
@@ -918,10 +957,10 @@ void setupView(Ctx& c) {
     wrapped(c, ix, y - M(4), col, "Higher quality is cleaner on bright sounds and costs more processor time.", P.textFaint, T(11.5f));
     y += M(36);
     reach(G_Quality);
-    const int hit = segPick(c, "q", ix, y, M(168), M(28), {"Normal", "High", "Best"}, vali(c, G_Quality), false, T(11.5f));
+    const int hit = segPick(c, "q", ix, y, std::min(col, segWidth(c, M(168), {"Normal", C_("quality", "High"), C_("quality", "Best")}, false, T(11.5f))), M(28), {"Normal", C_("quality", "High"), C_("quality", "Best")}, vali(c, G_Quality), false, T(11.5f));
     if (hit >= 0) setv(c, G_Quality, hit);
     y += M(28) + M(10);
-    setupRow(c, ix, y, M(36), "Instant changes", "skip the short glide when a knob moves");
+    setupRow(c, ix, y, M(36), "Instant changes", "skip the short glide when a knob moves", col - M(44));
     reach(G_NoSmooth);
     const bool on = val(c, G_NoSmooth) >= 0.5;
     if (toggleLook(c, "ns", ix + col - M(32), y + M(9), on, P.hot)) setv(c, G_NoSmooth, on ? 0 : 1);
@@ -936,18 +975,18 @@ void setupView(Ctx& c) {
     {
       MonoText mono;
       bw = textW(c, b, T(24), false);
-      text(c, ix, y + M(10) - T(24) * 0.68f, b, ImGui::IsMouseHoveringRect(c.p(ix, y - M(6)), c.p(ix + bw, y + M(26))) ? P.accentText : P.text, T(24), false);
-      text(c, ix + bw + M(6), y + M(14) - T(10.5f) * 0.68f, "Hz", P.textFaint, T(10.5f), false);
+      textL(c, ix, y + M(10), b, ImGui::IsMouseHoveringRect(c.p(ix, y - M(6)), c.p(ix + bw, y + M(26))) ? P.accentText : P.text, T(24), false);
+      textL(c, ix + bw + M(6), y + M(10), "Hz", P.textFaint, T(10.5f), false, T(24));
     }
-    text(c, ix + bw + M(32), y + M(14) - T(11) * 0.68f, "pitch of the A above middle C", P.textFaint, T(11), false);
+    textL(c, ix + bw + M(32), y + M(10), "pitch of the A above middle C", P.textFaint, T(11), false, T(24));
     ImGui::SetCursorScreenPos(c.p(ix, y - M(6)));
     ImGui::InvisibleButton("##concert", c.F.sz(bw + M(24), M(32)));
     if (ImGui::IsItemHovered()) c.a.setHint("Concert A: drag up or down (double-click: 440)"), ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
     if (ImGui::IsItemActive() && ImGui::GetIO().MouseDelta.y != 0) setv(c, G_ConcertA, std::clamp(val(c, G_ConcertA) - ImGui::GetIO().MouseDelta.y * 0.25, 400.0, 480.0));
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) setv(c, G_ConcertA, 440);
     y += M(42);
-    setupRow(c, ix, y, M(28), "Scale", "");
-    const std::string tn = c.m.tuningName.empty() ? std::string("Equal temperament") : c.m.tuningName;
+    setupRow(c, ix, y, M(28), C_("musical scale", "Scale"), "", 0, col * 0.45f - M(8));
+    const std::string tn = c.m.tuningName.empty() ? std::string(i18n::tr("Equal temperament")) : c.m.tuningName;
     dropField(c, "tun", ix + col * 0.45f, y, col * 0.55f, M(28), tn.c_str(), [&] {
       if (ImGui::MenuItem(i18n::tr("Load tuning (.tun)...")))
         openFile(c, i18n::tr("Load tuning"), {".tun"}, [](App& a, const PluginTarget& t, const std::string& p) {
@@ -970,27 +1009,40 @@ void setupView(Ctx& c) {
     const float h = row1H + gap + row2H;
     float y = setupCard(c, c2, top, cw, h, "About this sound", 1);
     const float ix = c2 + M(18);
+    // a name over its field: the name where every card's first line starts, the field under it with a
+    // little air ("Name" sat right under the heading: the card's top was pulled up 10 units)
     auto fieldIn = [&](const char* id, float yy, float fh, std::string& s, const char* label, const char* hint, int flags) {
-      text(c, ix, yy - M(4), label, P.textFaint, T(11), false);
+      if (hint) hint = i18n::tr(hint);  // K-545i: the hint in the interface language (then fitted)
+      const float ly = snapY(c, yy - M(4)), fy = snapY(c, ly + textH(c, T(11)) + M(4));  // (on pixels: three equal fields, three equal distances)
+      text(c, ix, ly, label, P.textFaint, T(11), false);
       char buf[512];
       std::snprintf(buf, sizeof buf, "%s", s.c_str());
-      if (inputField(c, id, ix, yy + M(12), col, fh, buf, sizeof buf, hint, flags, T(12))) {
+      // a hint that fits the field whole (the Notes one was cut mid-word at its edge)
+      std::string fit = hint ? ellipsize(c, hint, col - M(16), T(12)) : std::string();
+      if (hint && fit != hint && std::strchr(hint, ','))
+        for (std::string h = hint; h.find(',') != std::string::npos;) {
+          h.resize(h.rfind(','));
+          if (textW(c, h.c_str(), T(12), false) <= col - M(16)) {
+            fit = h;
+            break;
+          }
+        }
+      if (inputField(c, id, ix, fy, col, fh, buf, sizeof buf, hint ? fit.c_str() : nullptr, flags, T(12))) {
         s = buf;
         commit(c, label, 900 + static_cast<int>(id[0]));
       }
     };
-    y -= M(10);
     fieldIn("n", y, M(30), c.m.presetName, "Name", "Name", 0);
-    fieldIn("a", y + M(65), M(30), c.m.author, "Made by", "Your name", 0);
-    fieldIn("d", y + M(130), M(30), c.m.description, "Notes", "How to play it, which macros matter, anything worth knowing", 0);
+    fieldIn("a", y + M(65), M(30), c.m.author, i18n::N_("Made by"), i18n::N_("Your name"), 0);
+    fieldIn("d", y + M(130), M(30), c.m.description, C_("text notes", "Notes"), i18n::N_("How to play it, which macros matter, anything worth knowing"), 0);
     int links = 0, fx = 0, layers = 0;
     for (int s = 0; s < kModSlots; ++s) links += vali(c, modP(s, M_Source)) > SrcNone && vali(c, modP(s, M_Dest)) > 0;
     for (int s = 0; s < kFxSlots; ++s) fx += vali(c, fxP(s, X_Type)) > FxNone;
     for (int o = 0; o < kOscs; ++o) layers += val(c, oscP(o, O_Enable)) >= 0.5;
-    char b1[32], b2[32], b3[32];
-    std::snprintf(b1, sizeof b1, "%d of %d links", links, kModSlots);
-    std::snprintf(b2, sizeof b2, fx == 1 ? "%d effect" : "%d effects", fx);
-    std::snprintf(b3, sizeof b3, layers == 1 ? "%d layer" : "%d layers", layers);
+    char b1[64], b2[32], b3[32];
+    std::snprintf(b1, sizeof b1, "%s", i18n::pluralf(kModSlots, "%d of %d link", "%d of %d links", links, kModSlots).c_str());
+    std::snprintf(b2, sizeof b2, "%s", i18n::plural(fx, "%d effect", "%d effects").c_str());
+    std::snprintf(b3, sizeof b3, "%s", i18n::plural(layers, "%d layer", "%d layers").c_str());
     float px = ix;
     const float py = top + h - M(18) - M(24);
     for (const char* b : {b1, b2, b3}) {
@@ -1005,13 +1057,13 @@ void setupView(Ctx& c) {
   {  // Timing
     float y = setupCard(c, c3, top, cw, row1H, "Timing", 2);
     const float ix = c3 + M(18);
-    setupRow(c, ix, y, M(28), "Envelope times", "");
+    setupRow(c, ix, y, M(28), "Envelope times", "", 0, col * 0.45f - M(8));
     bar(c, G_EnvScale, ix + col * 0.45f, y, col * 0.55f, M(28), "", 0);
     y += M(44);
-    setupRow(c, ix, y, M(28), "LFO rates", "");
+    setupRow(c, ix, y, M(28), "LFO rates", "", 0, col * 0.45f - M(8));
     bar(c, G_LfoScale, ix + col * 0.45f, y, col * 0.55f, M(28), "", 0);
     y += M(44);
-    setupRow(c, ix, y, M(28), "Scale rates, not times", "");
+    setupRow(c, ix, y, M(28), "Scale rates, not times", "", 0, col - M(44));
     reach(G_LfoScaleRate);
     const bool on = val(c, G_LfoScaleRate) >= 0.5;
     if (toggleLook(c, "sr", ix + col - M(32), y + M(5), on, P.hot)) setv(c, G_LfoScaleRate, on ? 0 : 1);
@@ -1019,10 +1071,10 @@ void setupView(Ctx& c) {
   {  // Send notes out
     float y = setupCard(c, c3, row2Y, cw, row2H, "Send notes out", 5);
     const float ix = c3 + M(18);
-    setupRow(c, ix, y, M(28), "Send to other plugins", "");
+    setupRow(c, ix, y, M(28), "Send to other plugins", "", 0, col * 0.55f - M(8));
     selectLook(c, G_MidiOut, ix + col * 0.55f, y, col * 0.45f, M(28));
     y += M(46);
-    setupRow(c, ix, y, M(36), "Hold notes", "keep notes on until the next one");
+    setupRow(c, ix, y, M(36), "Hold notes", "keep notes on until the next one", col - M(44));
     reach(G_NoteLatch);
     const bool on = val(c, G_NoteLatch) >= 0.5;
     if (toggleLook(c, "hold", ix + col - M(32), y + M(9), on, P.hot)) setv(c, G_NoteLatch, on ? 0 : 1);
@@ -1033,52 +1085,65 @@ void setupView(Ctx& c) {
     const float ix = c4 + M(18);
     wrapped(c, ix, y - M(4), col, "How this window looks and feels. These follow you to every sound.", P.textFaint, T(11.5f));
     y += M(40);
-    setupRow(c, ix, y, M(36), "Value bubbles", "show the value while you drag");
+    float more = setupRow(c, ix, y, M(36), "Value bubbles", "show the value while you drag", col - M(44));
     if (toggleLook(c, "bub", ix + col - M(32), y + M(9), c.u.prefBubbles, P.hot)) c.u.prefBubbles = !c.u.prefBubbles;
-    y += M(46);
-    setupRow(c, ix, y, M(36), "Live motion", "animate the pictures while it plays");
+    y += M(46) + more;
+    more = setupRow(c, ix, y, M(36), "Live motion", "animate the pictures while it plays", col - M(44));
     if (toggleLook(c, "live", ix + col - M(32), y + M(9), c.u.prefLive, P.hot)) c.u.prefLive = !c.u.prefLive;
-    y += M(46);
-    setupRow(c, ix, y, M(36), "Detail", "Simple folds the extra controls");
+    y += M(46) + more;
+    more = setupRow(c, ix, y, M(36), "Detail", "Simple folds the extra controls", col);
+    bool below = false;
+    const float noteW = textW(c, "Simple folds the extra controls", T(10.5f), false);  // (in the note's own face)
     {
       MonoText mono;
-      const int hit = segPick(c, "detail", ix + col - M(100), y + M(7), M(100), M(22), {"Simple", "Full"}, c.u.full ? 1 : 0, true, T(10.5f));
+      // K-545i: each half as wide as the longer label in the interface language needs (de "Vollständig"), 100 in all at
+      // least; a switch that would reach the row's note goes under it
+      const float dw = std::max(M(100), 2.f * std::ceil(std::max(textW(c, "Simple", T(10.5f), false), textW(c, "Full", T(10.5f), false)) + M(10)));
+      below = noteW + M(12) + dw > col;
+      const int hit = segPick(c, "detail", ix + col - dw, below ? y + M(40) + more : y + M(7), dw, M(22), {"Simple", "Full"}, c.u.full ? 1 : 0, true, T(10.5f));
       if (hit >= 0 && (hit == 1) != c.u.full) setFullView(c, hit == 1);
     }
-    y += M(46);
-    setupRow(c, ix, y, M(36), "Window size", "use the plugin window's size menu");
+    y += (below ? M(46) + M(30) : M(46)) + more;
+    setupRow(c, ix, y, M(36), "Window size", "use the plugin window's size menu", col);
   }
   {  // Compatibility
     const float y0 = row2Y + row2H + gap, h = bottom - y0;
     float y = setupCard(c, x0, y0, kW - M(40), h, "Compatibility", 6);
     const float ix = x0 + M(18), iw = kW - M(40) - M(36);
     static const std::pair<int, const char*> laws[12] = {
-        {G_S1Mode, "Older morph phase"},   {tailP(T_OscLaw), "Table law"},          {tailP(T_ModLaw), "Link law"},           {tailP(T_EnvLaw), "Envelope curves"},
-        {tailP(T_LfoLaw), "LFO law"},      {tailP(T_GranLaw), "Grains law"},        {tailP(T_MsLaw), "Multisample level"},   {tailP(T_NoiseLaw), "Texture pitch law"},
-        {tailP(T_DriveMode), "Filter drive"}, {tailP(T_KeyCentre), "Filter key centre"}, {tailP(T_UniMix), "Stack voice pan"}, {tailP(T_BusChain), "Send chaining"}};
+        {G_S1Mode, i18n::N_("Older morph phase")},   {tailP(T_OscLaw), i18n::N_("Table law")},          {tailP(T_ModLaw), i18n::N_("Link law")},           {tailP(T_EnvLaw), i18n::N_("Envelope curves")},
+        {tailP(T_LfoLaw), i18n::N_("LFO law")},      {tailP(T_GranLaw), i18n::N_("Grains law")},        {tailP(T_MsLaw), i18n::N_("Multisample level")},   {tailP(T_NoiseLaw), i18n::N_("Texture pitch law")},
+        {tailP(T_DriveMode), i18n::N_("Filter drive")}, {tailP(T_KeyCentre), i18n::N_("Filter key centre")}, {tailP(T_UniMix), i18n::N_("Stack voice pan")}, {tailP(T_BusChain), i18n::N_("Send chaining")}};
     bool allNew = true;
     for (const auto& [k, n] : laws)
       if (const ParamDesc* d = pdesc(k)) allNew = allNew && std::fabs(val(c, k) - d->def) < 1e-6;
     {  // a pill: how this sound is set
-      const char* pill = allNew ? "New-sound settings" : "Matches how this sound was made";
+      const char* pill = allNew ? i18n::N_("New-sound settings") : i18n::N_("Matches how this sound was made");
       const float tx = x0 + M(18 + 26 + 10) + textW(c, "Compatibility", T(13.5f), true) + M(18), pw = textW(c, pill, T(11), false) + M(30), py = y0 + M(17) + M(1);
       c.dl->AddRectFilled(c.p(tx, py), c.p(tx + pw, py + M(24)), theme::withAlpha(P.good, 0.14f), c.s(M(12)));
       c.dl->AddCircleFilled(c.p(tx + M(12), py + M(12)), c.s(M(2.5f)), P.good, 10);
-      text(c, tx + M(20), py + M(12) - T(11) * 0.68f, pill, P.text, T(11), false);
+      textL(c, tx + M(20), py + M(12), pill, P.text, T(11), false);
     }
-    textR(c, ix + iw, y0 + M(30) - T(11) * 0.68f, "only for imported sounds", P.textFaint, T(11), false);
-    text(c, ix, y - M(8), "Sounds brought in from other files can play slightly differently. These settings make them play the way they were made. New sounds leave them as they are.",
+    textLR(c, ix + iw, y0 + M(30), "only for imported sounds", P.textFaint, T(11), false);
+    text(c, ix, y - M(4), "Sounds brought in from other files can play slightly differently. These settings make them play the way they were made. New sounds leave them as they are.",
          P.textFaint, T(11.5f), false);
-    y += M(22);
+    y += M(24);
     const float lgap = M(28), lw = (iw - lgap * 3) / 4, rh = M(48);
+    // K-545i: the menus as wide as the longest choice in the interface language needs (de "Ausgeglichen"), 112 at least;
+    // all twelve the same
+    float sw = M(112);
+    for (const auto& [k, n] : laws)
+      if (const ParamDesc* d = pdesc(k))
+        for (const std::string& ch : d->choices) sw = std::max(sw, std::ceil(textW(c, ch.c_str(), T(12), false)) + M(38));
+    sw = std::min(sw, lw * 0.6f);
     for (int i = 0; i < 12; ++i) {
       const float lx = ix + (i % 4) * (lw + lgap), ly = y + (i / 4) * rh;
-      setupRow(c, lx, ly, M(30), laws[i].second, "");
-      selectLook(c, laws[i].first, lx + lw - M(112), ly + M(2), M(112), M(26));
+      setupRow(c, lx, ly, M(30), laws[i].second, "", 0, lw - sw - M(8));
+      selectLook(c, laws[i].first, lx + lw - sw, ly + M(2), sw, M(26));
       hline(c, lx, lx + lw, ly + rh - M(10), P.line);
     }
     const float fy = y0 + h - M(18) - M(30);
-    text(c, ix, fy + M(15) - T(11.5f) * 0.68f, "Changing these alters how this sound plays. Undo brings it back.", P.textFaint, T(11.5f), false);
+    textL(c, ix, fy + M(15), "Changing these alters how this sound plays. Undo brings it back.", P.textFaint, T(11.5f), false);
     const float bw = textW(c, "Use new-sound settings", T(12), false) + M(26);
     if (btnLook(c, "newlaws", ix + iw - bw, fy, bw, M(30), "Use new-sound settings", false, false, T(12)))
       later(c, [](App& a, const PluginTarget& t) {

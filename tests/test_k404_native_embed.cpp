@@ -188,11 +188,12 @@ void testSizeNegotiation() {
     const SizeProposal tol = negotiateNativeSize(360, 220, false, 218, 1200, noop);
     expect(tol.fits, "fixed-size honours kNativeFitTolerance rounding slack");
 
+    // Size alone never refuses an interface: a taller one embeds at its own size and its card scrolls.
     const SizeProposal tall = negotiateNativeSize(360, 220, false, 180, 1200, noop);
-    expect(!tall.fits, "fixed-size taller than panel cleanly rejects to compact card");
+    expect(tall.fits && tall.scrolls && tall.width == 360 && tall.height == 220, "fixed-size taller than panel embeds at its size and scrolls");
 
     const SizeProposal wide = negotiateNativeSize(1400, 220, false, 300, 1000, noop);
-    expect(!wide.fits, "fixed-size wider than maxW cleanly rejects");
+    expect(wide.fits && wide.width == 1400, "fixed-size wider than maxW embeds (the row scrolls)");
   }
 
   // Continuous resizable plugin (600 x 400, min 240 x 160, max 1200 x 800)
@@ -208,7 +209,7 @@ void testSizeNegotiation() {
     expect(tall.fits && tall.height == 420 && tall.width == 630, "panel resized taller -> smoothly grows to 630x420");
 
     const SizeProposal tooSmall = negotiateNativeSize(600, 400, true, 120, 1200, clampConstrain);
-    expect(!tooSmall.fits, "panel shorter than resizable minimum (160) -> cleanly falls back to compact card");
+    expect(tooSmall.fits && tooSmall.scrolls && tooSmall.height == 160, "panel shorter than resizable minimum (160) -> its minimum, scrolling");
   }
 
   // Discrete-step plugin that snaps upward when asked for intermediate height (heights 200, 320, 480)
@@ -223,9 +224,9 @@ void testSizeNegotiation() {
     const SizeProposal p = negotiateNativeSize(480, 320, true, 260, 1200, discreteUp);
     expect(p.fits && p.height == 200 && p.width == 300, "discrete snap-up plugin: smaller-probe retry finds nearest fitting size 300x200");
 
-    // Panel body is 150px: even minimum supported height (200) exceeds 150 -> falls back cleanly
+    // Panel body is 150px: even minimum supported height (200) exceeds 150 -> its smallest step, scrolling
     const SizeProposal fail = negotiateNativeSize(480, 320, true, 150, 1200, discreteUp);
-    expect(!fail.fits, "discrete plugin smaller than smallest step -> compact card");
+    expect(fail.fits && fail.scrolls && fail.height == 200 && fail.width == 300, "discrete plugin taller than the body -> smallest step, scrolling");
   }
 }
 
@@ -281,22 +282,28 @@ void testRowLayoutWithNativeEmbeds() {
   expect(std::fabs(pageL - 150.0f) < 1.0f, "rail click left of thumb pages backward by 85% viewport");
 
   // Narrow tall docked column (e.g. docked right with Mixer, 335x773): built-in cards cap width cleanly
-  const RowLayout narrowDock = computeRow(specs, 773.0f, 0.0f, 335.0f, true);
+  // (K-631: such a column stacks its cards; the cap is the stack's)
+  const RowLayout narrowDock = computeVerticalStack(specs, 335.0f, 0.0f, 773.0f, true);
   expect(narrowDock.boxes[0].w <= 335.0f, "narrow tall docked pane caps built-in card width to fit viewport cleanly");
 
-  // Fix #1: Built-in editors never upscale past 1.0x and tall Center dock caps cardH at natural height (zero dead voids)
-  expect(std::fabs(kMaxScale - 1.0f) < 0.001f, "kMaxScale hard-capped at 1.0x (never blurry upscaling)");
-  expect(fitScale(780.0f, 400.0f) <= 1.001f, "tall Center dock never scales built-ins above 1.0x");
-  const RowLayout centerDock = computeRow(specs, 780.0f, 0.0f, 876.0f, true);
+  // Natural size: built-in editors never upscale past 1.0x and a tall Center dock caps cardH at natural height
+  expect(std::fabs(kMaxScale - 1.0f) < 0.001f, "kMaxScale (natural size, vertical stack) capped at 1.0x");
+  expect(fitScale(780.0f, 400.0f) <= 1.001f, "fitScale (natural size) never scales built-ins above 1.0x");
+  // Natural size (100 %): the tall Center dock caps cardH at the tallest device's natural height.
+  const RowLayout centerDock = computeRow(specs, 780.0f, 0.0f, 876.0f, true, SizeMode::Natural);
   expect(centerDock.cardH < 500.0f && centerDock.cardH >= 400.0f,
-         "tall Center dock caps cardH at natural 100% height (no giant empty vertical voids)");
-  expect(centerDock.boxes[0].scale <= 1.001f, "Center dock built-in stays <= 1.0x native scale");
+         "natural size: tall Center dock caps cardH at natural 100% height");
+  expect(centerDock.boxes[0].scale <= 1.001f, "natural size: Center dock built-in stays <= 1.0x native scale");
+  // Fill (default): the cards take the panel's height instead of leaving it empty below.
+  const RowLayout centerFill = computeRow(specs, 780.0f, 0.0f, 876.0f, true);
+  expect(std::fabs(centerFill.cardH - 780.0f) < 0.5f, "fill: tall Center dock cards take the panel's full height");
 
   // Fix #2: Auto Vertical Stack orientation for narrow/portrait docks (e.g. 335x818 beside Mixer)
   expect(chooseOrientation(876.0f, 320.0f) == Orientation::Horizontal, "wide bottom dock chooses Horizontal row");
   expect(chooseOrientation(876.0f, 800.0f) == Orientation::Horizontal, "wide Center dock chooses Horizontal row");
   expect(chooseOrientation(335.0f, 780.0f) == Orientation::Vertical, "narrow portrait sidebar (335x780) chooses Vertical stack");
-  expect(chooseOrientation(335.0f, 300.0f) == Orientation::Horizontal, "short narrow dock stays Horizontal");
+  expect(chooseOrientation(335.0f, 230.0f) == Orientation::Horizontal, "short narrow dock stays Horizontal");
+  expect(chooseOrientation(335.0f, 240.0f) == Orientation::Vertical, "a narrow dock stacks from 240 px on (K-631)");
 
   const RowLayout vstack = computeVerticalStack(specs, 315.0f, 0.0f, 700.0f, true);
   expect(vstack.orientation == Orientation::Vertical, "vertical stack sets Vertical orientation");
@@ -381,7 +388,7 @@ void testRealPluginEditorLifecycles() {
         const SizeProposal fits = negotiateNativeSize(w, h, ed->canResize(), 300, 1200, [&](int& cw, int& ch) { ed->constrain(cw, ch); });
         const SizeProposal nofit = negotiateNativeSize(w, h, ed->canResize(), 160, 1200, [&](int& cw, int& ch) { ed->constrain(cw, ch); });
         expect(fits.fits && fits.width == 360 && fits.height == 220, "VST3 negotiates 360x220 for 300px panel");
-        expect(!nofit.fits, "VST3 rejects 160px panel cleanly -> compact card");
+        expect(nofit.fits && nofit.scrolls && nofit.height == 220, "VST3 in a 160px panel embeds at 360x220 and scrolls");
         void* parent = host::offscreenEditorParent(w, h);
         expect(parent != nullptr, "offscreen Cocoa parent created");
         expect(ed->attach(parent), "VST3 IPlugView::attached(NSView) succeeded");
@@ -413,7 +420,7 @@ void testRealPluginEditorLifecycles() {
         const SizeProposal pTall = negotiateNativeSize(w, h, ed->canResize(), 360, 1200, [&](int& cw, int& ch) { ed->constrain(cw, ch); });
         expect(pTall.fits && pTall.height == 360 && pTall.width >= 240, "CLAP adjust_size negotiates 360px height cleanly");
         const SizeProposal pSmall = negotiateNativeSize(w, h, ed->canResize(), 120, 1200, [&](int& cw, int& ch) { ed->constrain(cw, ch); });
-        expect(!pSmall.fits, "CLAP adjust_size rejects 120px height (< 160 min) -> compact card");
+        expect(pSmall.fits && pSmall.scrolls && pSmall.height == 160, "CLAP adjust_size: 120px body -> its 160px minimum, scrolling");
         void* parent = host::offscreenEditorParent(pTall.width, pTall.height);
         expect(ed->attach(parent), "CLAP GUI set_parent(COCOA) + show() succeeded");
         ed->setSize(pTall.width, pTall.height);

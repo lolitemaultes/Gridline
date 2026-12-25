@@ -12,6 +12,7 @@
 #pragma once
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -22,6 +23,10 @@ namespace gl {
 
 namespace receipt {
 struct Origin;
+struct OriginV2;
+}
+namespace tap {
+class Pass;
 }
 
 // The song reduced to one clip: the clip unmuted, every other clip but the
@@ -31,7 +36,11 @@ Song clipAloneSong(const Song& song, ObjectId clip);
 // Pattern, audio and any other clip kind but automation; an error in
 // RenderResult::error when there is nothing to render.
 RenderResult renderClipAlone(const Song& song, ObjectId clip, int sampleRate, std::function<void(double)> progress = {},
-                             const std::atomic<bool>* cancel = nullptr);
+                             const std::atomic<bool>* cancel = nullptr, const tap::Pass* tapPass = nullptr);
+// K-321 c: the same with its trail: `origin` gets which seconds of which file sound where in the
+// render (engine/ProvenanceRender.h; no maps when it reads no file).
+RenderResult renderClipAloneTraced(const Song& song, ObjectId clip, int sampleRate, receipt::OriginV2& origin,
+                                   std::function<void(double)> progress = {}, const std::atomic<bool>* cancel = nullptr);
 // The clips of `clips` a clip render takes (not automation), in playlist
 // order: by start, then track.
 std::vector<ObjectId> renderableClips(const Song& song, const std::set<ObjectId>& clips);
@@ -55,6 +64,18 @@ ObjectId renderClipInPlace(Song& song, ObjectId clip, const std::string& dir, in
 // K-251: every clip of `clips` replaced by its own render (renderClipInPlace
 // each). Returns the new clip ids in playlist order.
 std::vector<ObjectId> renderClipsInPlace(Song& song, const std::set<ObjectId>& clips, const std::string& dir, int sampleRate);
+
+// K-483: the same in two halves, for a render on a worker thread: the renders of `song`'s clips written into `dir` (fewer than asked
+// for: `err`, or cancelled), and their placing in the song, which may have gone on since.
+struct ClipRendered {
+  Clip was;             // the clip as it was rendered
+  Tick length = 0;      // its length then (a clip as long as its content says 0)
+  std::string name, path;
+  std::shared_ptr<const receipt::OriginV2> origin;
+};
+std::vector<ClipRendered> renderClipsForPlace(const Song& song, const std::set<ObjectId>& clips, const std::string& dir, int sampleRate,
+                                              std::string* err = nullptr, std::function<void(double)> progress = {}, const std::atomic<bool>* cancel = nullptr);
+std::vector<ObjectId> placeClipRenders(Song& song, const std::vector<ClipRendered>& renders);
 
 // K-251: one file per clip in folder `dir` (WAV, `bits` 16, 24 or 32 float),
 // named by batchFileNames (an existing file is never overwritten: the name

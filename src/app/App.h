@@ -7,11 +7,14 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <tuple>
 #include <vector>
 #include "RackReveal.h"
+#include "../core/SelectionFollow.h"
+#include "../core/I18n.h"
 #include "../core/Timeline.h"
 #include "../core/Backup.h"
 #include "../core/MenuOpsExtra.h"
@@ -20,6 +23,7 @@
 #include "../core/Launcher.h"
 #include "../core/Recents.h"
 #include "../core/MidiRecord.h"
+#include "../core/PlayedLog.h"
 #include "../core/MpeInput.h"
 #include "../engine/AudioRecord.h"
 #include "../core/MidiTemplates.h"
@@ -31,6 +35,7 @@
 #include "../core/Templates.h"
 #include "../core/ThreadJoin.h"
 #include "../engine/AudioEngine.h"
+#include "../engine/DeadlineCounter.h"
 #include "../engine/AudioWasapi.h"
 #include "../engine/MidiOutTake.h"
 #include "../engine/ProjectLoad.h"
@@ -44,6 +49,14 @@ struct ImFont;
 namespace gl {
 namespace collab {
 class Controller;
+// K-484: deletes App::collab (App.cpp); the plugin shell (GRIDLINE_PLUGIN_SHELL) never makes one, so
+// its build of App.cpp links no collaboration code.
+struct ControllerDeleter {
+  void operator()(Controller* c) const;
+};
+}
+namespace versionsui {
+struct SavedState;  // K-471 P2 (VersionsUi.h)
 }
 
 // Grid snap choices shared by the piano roll and playlist.
@@ -75,6 +88,10 @@ struct PianoRollState {
   double zoomSliderTick = 0;
   int zoomSliderFrame = -1;
   bool fitRequest = false;   // zoom to fit the pattern
+  // K-560: the Score is the notes' window in front (else the piano roll): the View menu zooms it.
+  bool scoreInFront = false, scoreFit = false;
+  float scoreZoom = 1.0f;
+  Tick scoreValue = 0;  // K-560: the length a note written in the Score gets: a step of step record while it is in front
   bool zoomInit = false;     // first frame: default zoom (16th notes ~20 px wide at any PPQ)
   std::set<size_t> selected;  // note indices in the current (pattern, channel) list
   ObjectId selPattern = kNoId, selChannel = kNoId;
@@ -82,12 +99,16 @@ struct PianoRollState {
   int lastVelocity = 100;
   bool lastSet = false;  // R02-17: a note was touched or the velocity set (else the layout's defaults)
   bool ghostNotes = true;
+  // K-532 (c): Smooth's own Ghost notes switch (off at the start, as its reference editor; Studio's
+  // stays on). ghosts(): the one the layout in front uses.
+  bool smoothGhostNotes = false;
+  bool& ghosts(bool smooth) { return smooth ? smoothGhostNotes : ghostNotes; }
   std::vector<Note> clipboard;
   // J-11 helpers.
   int stampChord = -1;        // tools::chords() index drawn by Draw / Paint (-1 = single notes)
   int stampInversion = 0;
   bool stampOnce = false;     // J-27: the stamp turns off after one chord
-  int stampAuto = 0;          // J-27: chord from the scale: 0 off, 1 bottom up, 2 top down
+  int stampAuto = 0;          // J-27: chord from the scale: 0 off, 1 bottom up, 2 top down; K-477 H2: 3 the chord lane's chord
   int scaleRoot = 0;          // 0..11 (C..B)
   int scale = 0;              // tools::scales() index; 0 = no scale highlighting
   bool snapToScale = false;   // drawn and moved notes land on the scale
@@ -144,6 +165,7 @@ struct PlaylistState {
   double zoomSliderTick = 0;
   int zoomSliderFrame = -1;
   bool fitRequest = false;       // zoom to fit the song
+  double farZoom = 0;            // K-519: how far out the zoom goes (px per tick; the whole song, last frame; 0: not known yet)
   Tick selStart = 0, selEnd = 0; // time selection (selEnd <= selStart: none)
   // R01-18 (Tracks layout): the tool held Cmd gives (the reference's Command-click tool), and the
   // Marquee tool's area: a time range on a run of tracks (mqB <= mqA: none).
@@ -153,6 +175,7 @@ struct PlaylistState {
   std::set<ObjectId> selected;  // clip ids
   std::set<int> selTracks;      // N48-05: Clips: the tracks a time selection drawn in the lanes covers (empty: every track)
   std::set<int> trackSel;       // GitHub #46: selected track headers (indexes; Ctrl / Shift+click), moved together
+  std::vector<std::vector<int>> trackMoves;  // K-94: tracks inserted or deleted since the last frame (Document::tracksMoved): the rename, menu or drag it holds goes along
   std::vector<Clip> clipboard;
   // K-112B (R10-03, Smooth): the R and I of the instrument tracks' headers, by the sound the track
   // plays: record enable (a take goes on the armed track, and what is played is heard on it) and
@@ -173,6 +196,7 @@ struct PlaylistState {
   // current tab; Delete deletes it while the picker has the focus.
   std::set<ObjectId> pickerSel;
   bool pickerFocus = false;              // last click landed in the picker
+  char pickerFind[64] = "";              // K-645: the picker's search text (every tab; cleared with the project)
   bool stretchResize = false;            // Shift+M: resizing audio clips stretches them
   bool showFades = true;                 // Shift+F: fade handles on audio clips
   int patternPreview = 0;                // J-173: pattern clips show 0 notes and automation, 1 notes, 2 automation
@@ -218,6 +242,10 @@ struct Toast {
     std::function<void()> run;
   };
   std::vector<Action> actions;
+  bool closable = true;  // K-532 (f): false, no × (a notice the user acknowledges with its button)
+  bool warning = false;  // K-532 (f): an orange lamp (P.hot): something needs the user's attention; error wins
+  bool lead = false;  // K-534: the first sentence on a line of its own in the semibold weight (toast::splitLead)
+  bool fullText = false;  // K-472 V6: every line shown, however many (a list the user must read whole); else up to four
 };
 
 class App {
@@ -230,6 +258,8 @@ class App {
   // project, audio and MIDI): no backups, autosave, devices or plugin scans,
   // one processing thread. Set right after construction.
   bool embedded = false;
+  // K-689: the host renders (offline): a program build waits for the sounds it plays instead of leaving them out until later.
+  bool waitForSounds = false;
   // PH-09: extra entries for a parameter's context menu (plugin build: host macros).
   std::function<void(ParamId)> extraParamMenu;
   // J-131: one built-in plugin on its own (Gridline Suite in another host):
@@ -237,7 +267,7 @@ class App {
   bool singlePlugin = false;
   Document doc;
   // J-111: collaborative projects (app/CollabUi.h); made on first use.
-  std::unique_ptr<collab::Controller> collab;
+  std::unique_ptr<collab::Controller, collab::ControllerDeleter> collab;
   bool showCollab = false, showJoin = false, showSyncReview = false, showChat = false;
   AudioEngine engine{44100.0};
   ProgramBuilder builder;
@@ -262,6 +292,7 @@ class App {
 
   // ---- selection ----
   ObjectId curPattern = kNoId;
+  ObjectId pianoFromClip = kNoId;  // K-477 H0 (A9): the playlist clip the piano roll was opened from (its chords and key)
   ObjectId selChannel = kNoId;
   std::set<ObjectId> selChannels;
   ObjectId selMixer = kNoId;
@@ -295,8 +326,10 @@ class App {
   bool showLivePads = false;    // live mode pads window
   bool showPerformance = false;  // "Performance" window (CPU per channel / insert / effect)
   bool showGroove = false;       // K-151: the Groove editor (swing presets, app/GrooveUi.h)
+  bool showScore = false;        // K-560: the Score window (app/ScorePanel.h)
   bool showLfoBoard = false;     // K-247: the LFO board (app/LfoUi.h)
   bool showLfoDetail = false;    // K-247: the selected LFO in a window of its own
+  int stageSeen = -1;            // stageui::sync: showStage as it last was (-1: not looked at yet)
   bool showStage = false;        // the mixer window shows the Stage view (app/StageView.h, setting ui.mixerView)
   bool showMaster = false;       // RN-09 "Master chain" quick panel
   // CPU use per channel, insert and effect slot, sampled from the engine's
@@ -314,6 +347,10 @@ class App {
     std::map<Key, float> load;       // fraction of one core's real time over the last period
     double lastT = -1;
     float cpuPeak = 0;  // worst block load during the last period
+    DropoutsSincePlay drops;  // K-474 I-1: dropouts (and JACK xruns) since playback last began
+    std::map<ObjectId, double> taskWeight;  // K-474 I-5: smoothed cost per channel / mixer track (the builder's task order)
+    std::map<ObjectId, double> taskWeightSent;  // ... as last handed to the builder
+    double taskWeightSentAt = -1;               // ... and when (ImGui time, s)
     float get(int kind, ObjectId id, int slot = -1) const {
       auto it = load.find({kind, id, slot});
       return it == load.end() ? 0.f : it->second;
@@ -362,6 +399,7 @@ class App {
   int audioSampleRate = 44100;
   int audioBuffer = 256;
   bool audioReopen = false;
+  bool audioDeviceOpen = false;  // K-547: a sound device runs the engine (openAudio; false once it is unplugged)
   std::string audioStatus;
   // K-95: cross-platform audio backend status, exact latency readout, and automatic fallback reason.
   wasapi::BackendStatus audioBackendStatus;
@@ -464,6 +502,17 @@ class App {
   void processAudioRecording();  // per frame (AudioRecordUi.cpp)
 
   // MIDI.
+  // K-479: everything played, kept a while (core/PlayedLog): the MIDI inputs' driver threads append to it (under
+  // MidiManager's lock), the interface adds the notes it plays itself and marks what it did with each. Declared
+  // before `midi`, so it outlives the driver threads. lockPlayed(): hold it around any use of the log.
+  std::unique_ptr<PlayedLog> playedLog;
+  // K-479 P6: the recording running now: the history position it began at and the clock then (its steps are noted
+  // with the clock window its notes were heard in, played::noteRecording).
+  size_t recNoteFrom = 0;
+  double recNoteT0 = 0;
+  std::unique_lock<std::mutex> lockPlayed();
+  std::vector<PlayedEvent> playedEvents(double seconds);  // the last `seconds` (oldest first; keepSeconds applies)
+  std::vector<PlayedNote> playedNotes(double seconds);    // their notes (unmarked: the selected channel)
   std::unique_ptr<MidiManager> midi;
   bool midiLearning = false;   // the remote control dialog waits for a control (midiLearnTarget)
   ParamId midiLearnTarget;
@@ -488,10 +537,6 @@ class App {
   bool multilink = false;
   std::vector<ParamId> multilinkQueue;
   uint64_t multilinkSerial_ = 0;
-  // K-112D (D5, R11-06): Smooth's Smart Controls learn in place: while set, the next hardware control
-  // moved that drives nothing yet links to this control (the pane keeps it current; ImGui frame stamp).
-  ParamId smartLearn;
-  int smartLearnFrame = -100;
   // Focused plugin window (template knobs drive its first parameters).
   ObjectId focusPluginOwner = kNoId;
   int focusPluginSlot = -1;
@@ -505,17 +550,21 @@ class App {
   bool outTakePlayed = false;  // the transport played since it started
   StepRecorder stepRecorder;
   MpeInput mpeIn;  // K-99: an MPE controller's per-note pitch, pressure and timbre (recorded into the notes' lanes)
-  NoteCapture capture;  // K-112c: notes played while nothing records (the Live bar's Capture)
   TypingKeyboard typing;
   // Starts playback (with the count-in when recording).
   void startPlayback();
   void runAction(RemoteAction action, bool fromMmc = false, uint32_t arg = 0);  // K-100: arg (ControllerLink::index)
   // Notes played by any source (MIDI, typing keyboard): recording and step record. `stamp`: when the
-  // key was played (MidiManager::clockNow seconds; < 0: now).
-  void playedNoteOn(ObjectId channel, int pitch, int velocity, double stamp = -1);
-  void playedNoteOff(ObjectId channel, int pitch, double stamp = -1);
+  // key was played (MidiManager::clockNow seconds; < 0: now). K-479: `playedSeq`, a MIDI input's note: the seq
+  // its driver thread logged it under (marked here); else the note is logged here (played inside Gridline).
+  void playedNoteOn(ObjectId channel, int pitch, int velocity, double stamp = -1, uint32_t playedSeq = PlayedLog::kNoSeq);
+  void playedNoteOff(ObjectId channel, int pitch, double stamp = -1, uint32_t playedSeq = PlayedLog::kNoSeq);
+  // K-499 (#93 item 6): the keys a person holds now (MIDI input, the typing keyboard, the on-screen keys):
+  // pitch -> how many presses hold it; the control bar's chord readout reads them.
+  std::map<int, int> heldKeys;
   // GitHub #71: a step record key: +1 Right, -1 Left, 0 Backspace (on the piano roll's grid).
   void stepRecordKey(int dir);
+  Tick stepRecordGrid() const;  // a step of step record: the piano roll's grid, or the length chosen in the Score while that is in front
   // K-226: the tick the performer heard at `stamp` (< 0: now): what a note played then records at.
   double recordTick(double stamp = -1) const;
   void followRecording();  // per frame, after the input: the recording follows the transport
@@ -593,6 +642,13 @@ class App {
   void openDialog();
   void exportAudio(const std::string& path, int bits, int sampleRate, bool patternOnly, bool normalize);
   void guardUnsaved(std::function<void()> action);  // runs now, or after the user confirms
+  // K-483: an assistant's command never closes Gridline and never opens, starts or replaces a project: those are the
+  // user's to do (decision 2026-11-15). While one runs (assistantFrames: a keyboard command acts some frames later)
+  // guardUnsaved, startProject, openProject and quitting do nothing and say so in assistantStopped. run_command also
+  // refuses the known ones by name before; this catches every other way there.
+  int assistantFrames = 0;
+  bool assistantStopped = false;
+  bool stopsAssistant() { return assistantFrames > 0 && (assistantStopped = true); }
 
   ObjectId addInstrument(const std::string& pluginType, const std::string& samplePath = "");
   // K-125: a channel the user just added (or whose instrument they replaced) opens its editor at
@@ -600,6 +656,10 @@ class App {
   // paths only: project loads, undo / redo, collaborators' edits, paste / clone, scripts and test
   // batches never open windows. K-289: whether it opens is decided by autoOpens below.
   void showNewInstrument(ObjectId channel);
+  // K-569: a channel shown by hand (its button in the Channel rack; showNewInstrument): in Studio's Device
+  // chain when "ui.pluginsInDeviceChain" is on and the chain in view can show it, else its window (a second
+  // click closes that). Commands that name a window (openChannelWindow) keep opening it.
+  void showChannel(ObjectId channel);
   // K-289: opens the channel's window now (a command that names opening, such as "Open in ...").
   void openChannelWindow(ObjectId channel);
   // K-289: the one rule for opening the window of something just added by hand. A plugin or
@@ -629,19 +689,26 @@ class App {
   // selected mixer track (core/SelectionFollow.h; setting rack.selectionFollows).
   void followSelection();
 
-  void previewSample(const std::string& path);
+  // `from` (who starts it) and `channel` go to the player with the sound (PreviewInfo, K-612).
+  void previewSample(const std::string& path, const char* from = "", ObjectId channel = kNoId);
   // K-42: a file on a web drive: decoded in the background, starts when it has arrived.
-  void previewWhenReady(const std::string& path);
+  // K-612: whether the preview `from` started of `path` plays or still loads; and stops what `from` started, nothing else.
+  bool previewsFrom(const char* from, const std::string& path) const;
+  void stopPreviewFrom(const char* from);
+  void previewWhenReady(const std::string& path, const char* from = "", ObjectId channel = kNoId);
   void pollPreview();
   void stopPreview();
   // A notification card; `details` (path, code) is not shown but is copied
   // with the message when the card is clicked (J-78).
   void notify(const std::string& text, bool error = false, const std::string& details = "");
+  void warn(const std::string& text);  // K-358: a notice with the orange light: what was asked for was not done
   // K-112c checkpoint 55: a notification with buttons (an offer), up for `seconds` (and while hovered).
   void notifyAction(const std::string& text, std::vector<Toast::Action> actions, double seconds = 15.0);
   // Dev: runs button `index` of the newest card with buttons (false: none).
   bool runToastAction(size_t index);
-  void setHint(const std::string& text) { hint = text; }
+  // K-545e: the hint bar speaks the interface language: a hint that is a catalogue text shows translated (a
+  // literal English hint); one already translated or built from translated parts shows as given.
+  void setHint(const std::string& text) { hint = i18n::tr(text.c_str()); }
   std::string windowTitle() const;
   std::string configDir() const;
   void addRecent(const std::string& path);
@@ -691,11 +758,12 @@ class App {
   int settingsTab = -1;  // settings tab to bring to front on next open (-1 = keep)
   // Saves next to the current file as "<name> 2", "<name> 3", … (or Save As if never saved).
   void saveNewVersion();
-  // Replaces the song with the newest automatic backup of this project (undoable).
-  bool revertToLastBackup();
-  // K-472 V0: a backup right before an edit that replaces much of the project (restoring a backup or
-  // a checkpoint, newly scanned plugins replacing the song), when the backup level asks for it.
-  void backupBeforeRiskyEdit();
+  // K-472 V2: replaces the song with the newest version that differs from it (undoable; a version of
+  // the current state is kept first), else with the newest backup written before versions.
+  bool revertToLastVersion();
+  // K-472: a version right before an edit that replaces much of the project (restoring a backup or a
+  // checkpoint, newly scanned plugins replacing the song): of unsaved work only, one per 30 s at most.
+  void backupBeforeRiskyEdit(const std::string& what = "a big change");
   // Templates: "" = empty project, "starter" = default kit, "demo" = demo song,
   // otherwise a template file path. The result is an unsaved project.
   void newFromTemplate(const std::string& which);
@@ -731,6 +799,8 @@ class App {
   uint64_t builtRevision_ = ~0ull;
   uint64_t builtSampleGen_ = 0;   // SampleCache::generation() of the last build (J-30)
   bool freshInstall_ = false;     // no settings file existed when the app started (J-135)
+  bool settingsDamageTold_ = false;  // K-532 (f): the damaged settings file's notice was put up
+  bool k534Told_ = false;  // K-534: the card about Clips and Smooth was put up this run
   std::map<std::string, int64_t> recentTimes_;  // J-141: last opened / saved per recent path
   std::set<std::string> recentFavourites_;       // J-148: favourite projects (listed paths)
   void saveRecents();
@@ -751,9 +821,10 @@ class App {
   void rememberSketch(const std::string& path);  // J-141: the open song's sketch for the launcher
   double trimSamplesAt_ = -1;     // drop the replaced project's samples from the cache at this time (J-30)
   int64_t lastBackupCheck_ = 0;
-  int64_t lastRiskyBackup_ = 0;  // K-472 V0: backupBeforeRiskyEdit's last write (Unix seconds)
   SamplePtr preview_;
-  std::string pendingPreview_;
+  selfollow::State selFollow_;  // K-234: what followSelection saw last
+  PreviewInfo pendingPreview_;  // (its path is empty: nothing waits)
+  uint64_t pendingAsk_ = 0;     // K-612: its request (AudioEngine::askPreview)
   double lastCcTime_ = -1;
   double lastRecPos_ = 0;
   ObjectId recTakeShown_ = kNoId;  // K-226: the take the editors were last moved to
@@ -762,6 +833,15 @@ class App {
   std::vector<TemplateInfo> templates_;
   bool templatesScanned_ = false;
   bool autosaving_ = false;      // J-48: autosave writes quietly
+  // K-471 P2: an autosave's text and synced write run on a worker from a copy of the song (never on the
+  // interface thread); tick finishes it (marks the project saved as of when it began, keeps its version).
+  std::future<std::string> autosaveJob_;  // empty text: written
+  std::function<void(const std::string& err)> autosaveDone_;
+  const versionsui::SavedState* autosavedAs_ = nullptr;  // (while finishAutosave runs `saved`)
+  public:
+  // Waits for an autosave still being written (`wait`; else only one already done) and finishes it.
+  void finishAutosave(bool wait);
+  private:
   bool wasRecording_ = false;    // J-48: record start / stop sounds
   bool wasScanning_ = false;     // J-48: plugin scan finished sound
   uint64_t lastHostedGen_ = 0;   // Q-14: resolves missing placeholders / stand-ins as scans register plugins

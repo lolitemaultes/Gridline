@@ -118,6 +118,10 @@ bool hoverAccepted();
 // layer refuses the drop until the next drag enters.
 void setCancelled(bool on);
 bool cancelled();
+// K-559: the system's drag under way is Gridline's own (app/DragOut.h): it is no outside file, the main window refuses it
+// and Gridline's own drag goes on there.
+void setOwnDrag(bool on);
+bool ownDrag();
 
 // ------------------------------------------------------------- formats
 // File name extension (".wav") for a uniform type identifier, "" if unknown.

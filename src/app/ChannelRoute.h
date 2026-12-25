@@ -41,5 +41,13 @@ std::string boxText(const App& a, ObjectId channel);
 // first item and the first four tracks as "sdlat" targets (`dev`, `dev`"list", `dev`"track"<i>).
 bool box(App& a, ObjectId channel, const char* id, float width, const char* dev = nullptr);
 
+// GitHub #93: the mouse wheel over a channel's mixer track number (the channel rack's box).
+// A turn of the wheel is one undo step ("route channel to mixer track"), as a drag of the number is.
+//
+// This frame's wheel over the number (up: towards the last track; a trackpad's small notches add
+// up to whole steps) moves the channel along, clamped to Master .. the last track, as part of the
+// run. True when the channel moved.
+bool wheel(App& a, ObjectId channel, float notches);
+
 }  // namespace chanroute
 }  // namespace gl

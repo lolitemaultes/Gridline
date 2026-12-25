@@ -7,6 +7,7 @@
 // play as a sine bank at the note's pitch, with an amp envelope, optional
 // noise layer, drive and chorus / delay / reverb.
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include "../../engine/Dsp.h"
 #include "metal.h"
@@ -153,7 +154,15 @@ class SpectraMorphGen final : public Generator {
     glide_ = prmf(s, SmGlide, 0);
     velSens_ = prmf(s, SmVelSens, 0.7f);
     mx_ = prmf(s, SmMorphX, 0), my_ = prmf(s, SmMorphY, 0);
-    rate_ = prmf(s, SmMorphRate, 0);
+    {  // K-535: a rate change carries the motion on from where it is (it was rate x time since the start)
+      const float r = prmf(s, SmMorphRate, 0);
+      if (r != rate_ && sr_ > 0) {
+        phBase_ += static_cast<double>(rate_) * (static_cast<double>(tN_ - tBase_) / sr_);
+        phBase_ -= std::floor(phBase_);
+        tBase_ = tN_;
+      }
+      rate_ = r;
+    }
     mode_ = prmi(s, SmMorphMode, 0);
     speed_ = prmf(s, SmSpeed, 1);
     loop_ = prmi(s, SmLoop, 1);
@@ -252,7 +261,7 @@ class SpectraMorphGen final : public Generator {
     // Morph position.
     float x = mx_, y = my_;
     if (mode_ > 0 && rate_ > 0) {
-      const double ph = dsp::kTwoPi * rate_ * (static_cast<double>(tN_) / sr_);  // J-30: the current sample, not the block start
+      const double ph = dsp::kTwoPi * phBase_ + dsp::kTwoPi * rate_ * (static_cast<double>(tN_ - tBase_) / sr_);  // J-30: the current sample
       if (mode_ == 1) x = 0.5f + 0.5f * static_cast<float>(std::cos(ph)), y = 0.5f + 0.5f * static_cast<float>(std::sin(ph));
       else if (mode_ == 2) x = 0.5f - 0.5f * static_cast<float>(std::cos(ph));
       else if (mode_ == 3) y = 0.5f - 0.5f * static_cast<float>(std::cos(ph));
@@ -352,9 +361,19 @@ class SpectraMorphGen final : public Generator {
       R[i] += out;
       ++tN_;
     }
+    // K-538: where the morph motion is (cycles, 0..1) at the block's end, for the editor's dot
+    if (sr_ > 0) {
+      const double c = phBase_ + static_cast<double>(rate_) * (static_cast<double>(tN_ - tBase_) / sr_);
+      morphPh_.store(static_cast<float>(c - std::floor(c)), std::memory_order_relaxed);
+    }
 
     fx_.process(L, R, n);
   }
+
+ public:
+  float morphPhase() const { return morphPh_.load(std::memory_order_relaxed); }
+
+ protected:
 
  private:
   Voice v_[kVoices];
@@ -364,6 +383,9 @@ class SpectraMorphGen final : public Generator {
   ModelFx fx_;
   double sr_ = 44100, inc0_ = 0, lastNote_ = -1;
   int64_t tN_ = 0;  // samples rendered (morph LFO clock)
+  int64_t tBase_ = 0;   // K-535: the sample of the last morph rate change
+  double phBase_ = 0;   // the motion's position (cycles, 0..1) at tBase_
+  std::atomic<float> morphPh_{0};  // K-538: the motion's phase at the last block's end (cycles), read by the editor
   float vol_ = 0.8f, trans_ = 0, glide_ = 0, velSens_ = 0.7f, mx_ = 0, my_ = 0, rate_ = 0, speed_ = 1;
   float att_ = 0.002f, dec_ = 0.5f, sus_ = 1, rel_ = 0.3f, noise_ = 0, noiseColor_ = 0.5f, drive_ = 0;
   int mode_ = 0, loop_ = 1, voices_ = 12;
@@ -373,5 +395,11 @@ class SpectraMorphGen final : public Generator {
 }  // namespace
 
 std::unique_ptr<Generator> makeSpectraMorph() { return std::make_unique<SpectraMorphGen>(); }
+bool spectraMorphPhase(const Generator* g, float& cycles) {
+  const auto* s = dynamic_cast<const SpectraMorphGen*>(g);
+  if (!s) return false;
+  cycles = s->morphPhase();
+  return true;
+}
 
 }  // namespace gl::packs::models::metal

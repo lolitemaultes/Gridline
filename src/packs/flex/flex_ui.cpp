@@ -10,6 +10,7 @@
 // (envelope times x 1/8 to x 8, cutoff in octaves, pitch in semitones, the delay's beat, the reverb's decay and
 // tone). Controls the current stand-in does not play (flex_reads.h, checked against the engines by
 // test_k401_batch14) are greyed: they are kept for the original preset only.
+#include "app/PluginUI.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -25,6 +26,7 @@
 #include "../samplers/sampler_dusk_ui.h"
 #include "../synths/synths.h"
 #include "flex_reads.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::flexpack {
 
@@ -103,7 +105,7 @@ void categoryGrid(App& a, const PluginTarget& t, const dusk::Canvas& cv, float x
     const ImVec2 p0 = cv.p(cx, cy), p1 = cv.p(cx + cw, cy + ch);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton((std::string(kShort[i]) + "##cat").c_str(), ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) a.doc.setParam(pid, static_cast<double>(i), false);
+    const bool catHit = ImGui::InvisibleButton((std::string(kShort[i]) + "##cat").c_str(), ImVec2(p1.x - p0.x, p1.y - p0.y)); pui::nameParamItem(pid, i); if (catHit && i != cur) a.doc.setParam(pid, static_cast<double>(i), false);
     const bool hov = ImGui::IsItemHovered();
     if (i == 0) {
       audit::bindControl(pid);
@@ -114,9 +116,9 @@ void categoryGrid(App& a, const PluginTarget& t, const dusk::Canvas& cv, float x
     samplerui::switchFace(cv, p0, p1, on, hov, kShort[i], cv.c.hot, false, 9.8f);
     if (!on && cur == 0 && i == detected) cv.dl->AddRect(p0, p1, theme::withAlpha(cv.c.hot, 0.55f), cv.d(3.0f), 0, 1.0f);
     if (hov) {
-      std::string h = i == 0 ? std::string("Stand-in: automatic (plays ") + catName(detected) + ", detected from the preset's names)"
-                             : std::string("Stand-in: ") + catName(i) + " on " + engineName(engineOf(i));
-      a.setHint(h + "   (click, right-click for the parameter menu)");
+      std::string h = i == 0 ? keycaps::fill(i18n::N_("Stand-in: automatic (plays %s, detected from the preset's names)   (click, right-click for the parameter menu)"), {catName(detected)})
+                             : keycaps::fill(i18n::N_("Stand-in: %s on %s   (click, right-click for the parameter menu)"), {catName(i), engineName(engineOf(i))});
+      a.setHint(h);
     }
     ImGui::PopID();
   }
@@ -352,8 +354,8 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
         return std::string(s);
       });
       knobAt(DlyFb, x, 3, "Feedback", colDly, false, !on, [](double v) { return fmtPct(std::clamp(v * 0.85, 0.0, 0.9)); });
-      knobAt(DlyMod, x, 4, "Mod", colDly, false, true, fmtPct);
-      knobAt(DlyColor, x, 5, "Tone", colDly, false, true, fmtOff);
+      knobAt(DlyMod, x, 4, "Mod", colDly, false, !on, fmtPct);  // K-535: played by the stand-in's delay
+      knobAt(DlyColor, x, 5, "Tone", colDly, false, !on, fmtOff);
     }
     // Reverb.
     {
@@ -369,8 +371,12 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
         std::snprintf(s, sizeof s, "%.2f s", 0.3 * std::pow(25.0, std::clamp(v, 0.0, 1.0)));
         return std::string(s);
       });
-      knobAt(RevMod, x, 3, "Mod", colRev, false, true, fmtPct);
-      knobAt(RevModSpeed, x, 4, "Rate", colRev, false, true, fmtPct);
+      knobAt(RevMod, x, 3, "Mod", colRev, false, !on && !m8, fmtPct);  // K-535: played by the stand-in's reverb
+      knobAt(RevModSpeed, x, 4, "Rate", colRev, false, (!on && !m8) || val(st, RevMod) <= 0.f, [](double v) {
+        char s[16];
+        std::snprintf(s, sizeof s, "%.2g Hz", 0.05 * std::pow(100.0, std::clamp(v, 0.0, 1.0)));
+        return std::string(s);
+      });
       knobAt(RevColor, x, 5, "Tone", colRev, false, !on && !m8, [](double v) {
         const double hz = 1500.0 * std::pow(10.0, std::clamp(v, 0.0, 1.0));
         char s[16];

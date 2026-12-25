@@ -1,5 +1,5 @@
 # Gridline - the redrawn synth flagship editors (Isoline, Warm Trio, Lattice, Hybrid Synth) in the real app
-# (hidden, isolated config and HOME, SDL's dummy audio), in each layout (Studio, Clips, Smooth, Tracker):
+# (hidden, isolated config and HOME, SDL's dummy audio), in Studio and Tracker:
 #   1. a right-click on one of the editor's switches and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it;
@@ -63,13 +63,15 @@ function(plugv frame k)
   endif()
 endfunction()
 
-# <type> <window name> <switch parameter> <knob parameter>
+# <type> <window name> <switch parameter> <knob parameter> [<px right of the switch's place to click>]
+# Hybrid Synth: its Mono switch is the Poly | Mono bar (K-544); "atparam" gives the Poly segment, on already, so the
+# click goes to Mono, one segment to the right.
 set(editors
   "gl.wavetable Isoline 21 23"
   "gl.warmsynth Warm 43 6"
   "gl.matrixfm Lattice 281 270"
-  "gl.gms Hybrid 13 14")
-set(layouts studio live logic tracker)
+  "gl.gms Hybrid 13 14 42")
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)
@@ -77,6 +79,11 @@ foreach(e IN LISTS editors)
   list(GET e 1 win)
   list(GET e 2 sw)
   list(GET e 3 kn)
+  set(swDx 0)
+  list(LENGTH e eFields)
+  if(eFields GREATER 4)
+    list(GET e 4 swDx)
+  endif()
   string(REPLACE "." "_" tname "${type}")
   foreach(layout IN LISTS layouts)
     set(tag "${tname}_${layout}")
@@ -101,7 +108,7 @@ foreach(e IN LISTS editors)
 100 sdlkey z down ${M}
 101 sdlkey z up
 106 plug ${kn} ${sw}
-110 atparam ${sw}
+110 atparam ${sw} ${swDx} 0
 112 down 0
 113 up 0
 118 plug ${kn} ${sw}

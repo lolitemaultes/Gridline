@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <fstream>
 #include <filesystem>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -154,6 +155,11 @@ std::string asWritten(const Sentence& st) {
   return t;
 }
 
+// K-534 D2: the Cmd-written sentence these checks used lived in the Clips control bar, which is gone;
+// the test keeps it (its text and key reference as the source had them) so the Cmd rules stay covered.
+const Sentence kLoopSentence{"(K-534: Clips' control bar)", "Loop start: the loop brace (drag it in the ruler, or %s on a time selection)",
+                             {KeyRef{"playlist.loopMarkers", "Cmd+L"}}, false};
+
 std::string shown(const Sentence& st) {
   std::vector<std::string> ks;
   for (const KeyRef& k : st.keys) ks.push_back(k.command.empty() ? keycaps::fixedKey(k.key.c_str()) : keycaps::cmdKey(k.command.c_str(), k.key.c_str()));
@@ -180,20 +186,50 @@ bool clipsOnly(const Sentence& st) {
     if (k.key.rfind("Cmd+", 0) == 0) return true;
   return false;
 }
-// The set a sentence shows with: Clips' for a Clips sentence, else Studio's.
-void ownSet(const Sentence& st) { keys::keymap().setProfile(clipsOnly(st) ? keys::Profile::Live : keys::Profile::Studio); }
+// The set a sentence shows with: Studio's (K-534: Clips' set, for a Clips sentence, went with the layout).
+void ownSet(const Sentence&) { keys::keymap().setProfile(keys::Profile::Studio); }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   Scan sc = scan();
   // The LFO page's tab (TrackerFrame's page table keeps its command and key beside the hint).
-  sc.sentences.push_back({"TrackerFrame.cpp (page table)", "The LFO board: the song's LFOs and the knobs they move (%s)", {{"view.lfoBoard", "Alt+F9"}}, false});
+  sc.sentences.push_back({"TrackerFrame.cpp (page table)", "Modulation: the song's LFOs, envelopes and other sources, and the knobs they move (%s)", {{"view.lfoBoard", "Alt+F9"}}, false});
   sc.refs.push_back({"view.lfoBoard", "Alt+F9"});
   for (const std::string& u : sc.unread) std::printf("# unread: %s\n", u.c_str());
   expect(sc.unread.size() == 1 && sc.unread[0].rfind("TrackerFrame.cpp", 0) == 0, "every sentence in the sources is read (but the page table's)");
   std::printf("# %zu sentences, %zu keys\n", sc.sentences.size(), sc.refs.size());
   expect(sc.sentences.size() >= 50, "the sources' sentences are found");
+  {  // K-535: no translatable sentence names a function key as a literal ("Plugin picker (F8)"): a command's key goes in
+     // with cmdKey, so the sentence follows the person's own keys and the shortcut set in use.
+    const std::regex lit(R"re(N_\("[^"]*\((Shift\+|Ctrl\+|Alt\+)?F[0-9]{1,2}\)[^"]*"\))re");
+    std::vector<std::string> found;
+    for (const char* dir : {"src/app", "src/packs"})
+      for (const auto& e : fs::recursive_directory_iterator(dir)) {
+        if (!e.is_regular_file() || (e.path().extension() != ".cpp" && e.path().extension() != ".h")) continue;
+        std::ifstream f(e.path());
+        std::string line;
+        for (int n = 1; std::getline(f, line); ++n)
+          if (std::regex_search(line, lit)) found.push_back(e.path().filename().string() + ":" + std::to_string(n));
+      }
+    for (const std::string& w : found) std::printf("# a function key written into a sentence: %s\n", w.c_str());
+    expect(found.empty(), "no sentence names a function key literally (cmdKey follows the keys in use)");
+  }
+  {  // K-545b: nor the play key ("Play / pause (Space)"): Space is the play command's key, which the person may move;
+     // a translation wrote it as its own word for it ("Leertaste"), which cmdKey's text then contradicted.
+    const std::regex lit(R"re((N_|tr)\("[^"]*\(Space\)[^"]*"\))re");
+    std::vector<std::string> found;
+    for (const char* dir : {"src/app", "src/packs"})
+      for (const auto& e : fs::recursive_directory_iterator(dir)) {
+        if (!e.is_regular_file() || (e.path().extension() != ".cpp" && e.path().extension() != ".h")) continue;
+        std::ifstream f(e.path());
+        std::string line;
+        for (int n = 1; std::getline(f, line); ++n)
+          if (std::regex_search(line, lit)) found.push_back(e.path().filename().string() + ":" + std::to_string(n));
+      }
+    for (const std::string& w : found) std::printf("# Space written into a sentence: %s\n", w.c_str());
+    expect(found.empty(), "no sentence names Space literally (cmdKey / fixedKey)");
+  }
   bool placeholders = true;
   for (const Sentence& st : sc.sentences) {
     size_t n = 0;
@@ -236,12 +272,12 @@ int main(int argc, char** argv) {
     for (int p = 0; p < static_cast<int>(keys::Profile::Count); ++p)
       for (bool sep : {false, true}) {
         const auto prof = static_cast<keys::Profile>(p);
-        if (sep && prof != keys::Profile::Logic) continue;
+        if (sep) continue;
         keys::keymap().setProfile(prof, sep);
         const std::string set = std::string(keys::profileId(prof)) + (sep ? "-cmd" : "");
         for (const Sentence& st : sc.sentences) {
           const std::string got = shown(st), want = asWritten(st);
-          if (prof == (clipsOnly(st) ? keys::Profile::Live : keys::Profile::Studio)) {  // its own set: as written
+          if (prof == keys::Profile::Studio && !clipsOnly(st)) {  // its own set: as written (a Clips sentence's set went)
             if (got != want) std::printf("# own set %s: \"%s\" for \"%s\"\n", st.where.c_str(), got.c_str(), want.c_str());
             studio = studio && got == want;
           }
@@ -255,7 +291,7 @@ int main(int argc, char** argv) {
             if (!ok) std::printf("# %s %s: %s shows \"%s\"\n", set.c_str(), st.where.c_str(), k.command.c_str(), named.c_str());
             ownKey = ownKey && ok;
           }
-          if (dump && sys == TypingLayout::Standard && got != want && (!clipsOnly(st) || prof == keys::Profile::Live)) dump << set << "\t" << st.where << "\t" << want << "\t->\t" << got << "\n";
+          if (dump && sys == TypingLayout::Standard && got != want && !clipsOnly(st)) dump << set << "\t" << st.where << "\t" << want << "\t->\t" << got << "\n";
         }
       }
     expect(studio, (std::string("default: every sentence as written in Studio's set (a Clips sentence in Clips'), ") + typingLayoutName(sys) + " computer").c_str());
@@ -292,12 +328,11 @@ int main(int argc, char** argv) {
       {"Wider tracks, fewer in view (%s or Ctrl+wheel up)", "Wider tracks, fewer in view (Ctrl+Alt+E or Ctrl+wheel up)"},
       {"Converted to a Tracker Sampler (%s: back)", "Converted to a Tracker Sampler (Ctrl+/: back)"},
       {"Stop: stops the track's clip (%s removes the button)", "Stop: stops the track's clip (Cmd+D removes the button)"},
-      {"Loop start: the loop brace (drag it in the ruler, or %s on a time selection)", "Loop start: the loop brace (drag it in the ruler, or Cmd+P on a time selection)"},
       {"Transpose tools in the scope box (%s)", "Transpose tools in the scope box (Ctrl+Alt+K)"},
   };
   int good = 0;
   for (const auto& e : kSample) {
-    const Sentence* st = find(sc, e.text);
+    const Sentence* st = kLoopSentence.text == e.text ? &kLoopSentence : find(sc, e.text);
     if (st) ownSet(*st);
     const std::string got = st ? shown(*st) : std::string("(not in the sources)");
     if (got != e.want) std::printf("# \"%s\": \"%s\"\n", e.text, got.c_str());
@@ -332,7 +367,17 @@ int main(int argc, char** argv) {
 
   // 4. The person's own keys.
   const Sentence* quant = find(sc, "Quantize note starts to the snap grid (%s)");
-  const Sentence* loop = find(sc, "Loop start: the loop brace (drag it in the ruler, or %s on a time selection)");
+  const Sentence* play = find(sc, "Play / pause (%s)");  // K-545b: the play button's tooltip
+  expect(play != nullptr, "the play button's sentence is in the sources");
+  if (play) {
+    keys::Keymap& km = keys::keymap();
+    expect(shown(*play) == "Play / pause (Space)", "play: as written by default");
+    km.set("transport.play", {keys::Chord{keys::Key::P, keys::kCtrl}});
+    expect(shown(*play) == "Play / pause (Ctrl+P)", "play rebound: the tooltip names the new key");
+    km.reset("transport.play");
+    expect(shown(*play) == "Play / pause (Space)", "play reset: as written");
+  }
+  const Sentence* loop = &kLoopSentence;
   expect(quant && loop, "the rebinding sentences are in the sources");
   if (quant && loop) {
     keys::Keymap& km = keys::keymap();

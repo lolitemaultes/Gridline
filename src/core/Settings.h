@@ -38,11 +38,23 @@ class Settings {
   std::vector<std::string> keys() const;
   const Json* defaultValue(const std::string& key) const;
   const Json* value(const std::string& key) const;
+  // K-532 (f): load() found the file damaged (not valid JSON). It keeps a copy beside it
+  // ("settings.json.damaged-<YYYYMMDD-HHMMSS>", byte for byte; damagedCopy(), "" when none could be
+  // written) and refuses to save over the file until damageNoticeShown() (the person has been told);
+  // with no copy the file is never saved over this session.
+  // K-533: the same for a file written by a newer Gridline ("settings.json.newer-<YYYYMMDD-HHMMSS>";
+  // damagedCopy() holds that copy).
+  bool damaged() const { return damaged_; }
+  bool newer() const { return newer_; }
+  const std::string& damagedCopy() const { return damagedCopy_; }
+  void damageNoticeShown();
 
  private:
   const Json* lookup(const std::string& key, Json::Type t) const;
   std::map<std::string, Json> defaults_;
   std::map<std::string, Json> values_;
+  bool damaged_ = false, newer_ = false;
+  std::string damagedCopy_, heldPath_;
 };
 
 }  // namespace gl

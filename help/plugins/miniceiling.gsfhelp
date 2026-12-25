@@ -1,0 +1,43 @@
+--- topic
+id: plugin[gl.miniceiling]
+kind: window
+title: Ceiling
+summary: A simple limiter that keeps peaks under a set ceiling.
+keywords: [limiter, ceiling, loudness, peaks]
+tags: [plugins, effects]
+status: draft
+---
+Input drives the sound into the limiter by up to 24 dB. Ceiling sets the highest output level, and Release sets how fast it lets go.
+
+--- topic
+id: plugin[gl.miniceiling]/params/input
+kind: pluginParam
+param: 0
+title: Input
+summary: Drives the sound into the limiter, up to 24 dB.
+keywords: [input, gain, drive]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniceiling]/params/ceiling
+kind: pluginParam
+param: 1
+title: Ceiling
+summary: The highest level the output reaches.
+keywords: [ceiling, limit, peak]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniceiling]/params/release
+kind: pluginParam
+param: 2
+title: Release
+summary: How fast the limiter lets go after a peak.
+keywords: [release, recovery]
+tags: [plugins, effects]
+status: draft
+---

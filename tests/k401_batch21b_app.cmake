@@ -1,6 +1,6 @@
 # Gridline - the redrawn Image Synth, Spectra Morph, Grain Scanner, Spline Scratch, Turntable FX (old), Level Meter,
 # Spectrogram and Clock editors in the real app (hidden, isolated config and HOME, SDL's dummy audio), in each layout
-# (Studio, Clips, Smooth, Tracker):
+# (Studio and the Tracker):
 #   1. a right-click on one of the editor's switches and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the switch flips it;
@@ -109,23 +109,21 @@ function(absdiff a b outv)
   set(${outv} ${d} PARENT_SCOPE)
 endfunction()
 
-# <type> <window> <switch parameter> <switch dx: logical px from its pointer spot (a segment switch: the selected segment) to the one clicked> <knob parameter, or - for none> <second switch for the menu, or ->
-# <scroll: a parameter whose control is at the top of the editor, to scroll a short window (Clips shows a tall
-# instrument in a scrolling window) down to the controls at the bottom, or ->. Every control is aimed at again just
-# before it is pressed (a busy machine may lay the window out a few frames late, or still be scrolling). The Clock has no knob: its second
+# <type> <window> <switch parameter> <switch dx: logical px from its pointer spot (a segment switch: the selected segment) to the one clicked> <knob parameter, or - for none> <second switch for the menu, or ->.
+# Every control is aimed at again just before it is pressed (a busy machine may lay the window out a few frames late, or still be scrolling). The Clock has no knob: its second
 # switch gets the menu, and the drag and Ctrl+Z steps are left out (there is nothing to drag).
 # (numbers checked by gridline_test_k401_batch21b and test_k401_collab_params). Effects open in the effect editor
 # window ("fxeditor" is in its name in every layout); instruments in the channel window named after the plugin.
 set(editors
-  "gl.imagesynth Image 0 74 2 - -"
-  "gl.spectramorph Spectra 17 0 18 - 0"
-  "gl.grainscan Grain 8 0 0 - -"
-  "gl.splinescratch Spline 7 0 0 - -"
-  "gl.scratcher fxeditor 2 0 3 - -"
-  "gl.meter fxeditor 4 0 2 - -"
-  "gl.spectro fxeditor 5 0 2 - -"
-  "gl.clock fxeditor 0 87 - 1 -")
-set(layouts studio live logic tracker)
+  "gl.imagesynth Image 0 74 2 -"
+  "gl.spectramorph Spectra 17 0 18 -"
+  "gl.grainscan Grain 8 0 0 -"
+  "gl.splinescratch Spline 7 0 0 -"
+  "gl.scratcher fxeditor 2 0 3 -"
+  "gl.meter fxeditor 4 0 2 -"
+  "gl.spectro fxeditor 5 0 2 -"
+  "gl.clock fxeditor 0 87 - 1")
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)
@@ -135,7 +133,6 @@ foreach(e IN LISTS editors)
   list(GET e 3 swdx)
   list(GET e 4 kn)
   list(GET e 5 sw2)
-  list(GET e 6 scroll)
   if(DEFINED ONLY AND NOT type STREQUAL ONLY)
     continue()
   endif()
@@ -160,19 +157,12 @@ foreach(e IN LISTS editors)
   endif()
   string(REPLACE "." "_" tname "${type}")
   foreach(layout IN LISTS layouts)
-    # (Clips also shows an effect's parameters as plain knobs in the device band under the grid; "atparam"
-    # prefers the control in the plugin's editor window, and scrolls a control out of its window's view into it.)
+    # ("atparam" prefers the control in the plugin's editor window, and scrolls a control out of its window's view into it.)
     set(tag "${tname}_${layout}")
     if(nodrag)
       set(drag "")
     endif()
-    set(pre "")
-    if(NOT scroll STREQUAL "-" AND layout STREQUAL "live")
-      set(pre "10 atparam ${scroll} 0 -40
-12 wheel -30
-")
-    endif()
-    run(${tag} ${layout} ${type} "${pre}20 atparam ${sw} ${swdx} 0
+    run(${tag} ${layout} ${type} "20 atparam ${sw} ${swdx} 0
 48 atparam ${sw} ${swdx} 0
 52 down 1
 53 up 1

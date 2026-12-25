@@ -1,0 +1,297 @@
+--- topic
+id: plugin[gl.banddelay]
+kind: window
+title: Band Delay
+summary: A spectral delay that gives each frequency its own drawn delay time and feedback.
+keywords: [delay, spectral, echo, bands, morph]
+tags: [plugins, effects]
+status: draft
+---
+Delay and feedback curves are drawn across frequency and kept in banks to morph between. There are two engines: Spectral delays each frequency on its own, and Band splits the sound into 16 bands. Keep pitch fades between delays instead of gliding, so redrawing does not bend the pitch.
+
+--- topic
+id: plugin[gl.banddelay]/params/maxTime
+kind: pluginParam
+param: 0
+title: Max time
+summary: The longest delay the drawn curve reaches.
+keywords: [delay, time, maximum]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/tempoSync
+kind: pluginParam
+param: 1
+title: Tempo sync
+summary: Sets the longest delay from the song tempo instead.
+keywords: [tempo, sync]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/syncedTime
+kind: pluginParam
+param: 2
+title: Synced time
+summary: The longest delay when synced, as a note value.
+keywords: [sync, time, note]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/feedback
+kind: pluginParam
+param: 3
+title: Feedback
+summary: How much of the drawn feedback curve is used.
+keywords: [feedback]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/smoothing
+kind: pluginParam
+param: 4
+title: Smoothing
+summary: How gently the delays change when you redraw them.
+keywords: [smoothing]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/keepPitch
+kind: pluginParam
+param: 5
+title: Keep pitch
+summary: Changes delays in steps so the pitch doesn't bend.
+keywords: [pitch, keep]
+tags: [plugins, effects]
+status: draft
+---
+Off, changes glide and bend the pitch. Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/morphAB
+kind: pluginParam
+param: 6
+title: Morph A/B
+summary: Blends from bank A to bank B.
+keywords: [morph, bank]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/wetLowCut
+kind: pluginParam
+param: 7
+title: Wet low cut
+summary: Cuts the echoes' lows below this frequency.
+keywords: [low cut, wet]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/saturation
+kind: pluginParam
+param: 8
+title: Saturation
+summary: Saturates the echoes: off, soft or hard.
+keywords: [saturation, drive]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/dry
+kind: pluginParam
+param: 9
+title: Dry
+summary: How loud the dry sound is.
+keywords: [dry, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/wet
+kind: pluginParam
+param: 10
+title: Wet
+summary: How loud the echoes are.
+keywords: [wet, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Spectral engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/engine
+kind: pluginParam
+param: 11
+title: Engine
+summary: Spectral delays each frequency on its own; Band delays splits into 16 bands.
+keywords: [engine, spectral, bands]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.banddelay]/params/timeScaleBands
+kind: pluginParam
+param: 12
+title: Time scale
+summary: How much of the drawn delay curve is used, up to a second.
+keywords: [time, scale]
+tags: [plugins, effects]
+status: draft
+---
+The middle is no delay; below it the curve is turned upside down. With harmonic on, it transposes instead, up to 48 semitones. Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/timeX01Bands
+kind: pluginParam
+param: 13
+title: Time x 0.1
+summary: Makes every delay ten times shorter.
+keywords: [time, short]
+tags: [plugins, effects]
+status: draft
+---
+Harmonic mode ignores it. Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/feedbackBands
+kind: pluginParam
+param: 14
+title: Feedback
+summary: How many echoes repeat.
+keywords: [feedback]
+tags: [plugins, effects]
+status: draft
+---
+With weighted feedback on, it sets how long the echoes ring instead. Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/smoothingBands
+kind: pluginParam
+param: 15
+title: Smoothing
+summary: How gently the delays change when you redraw them.
+keywords: [smoothing]
+tags: [plugins, effects]
+status: draft
+---
+Keep pitch ignores it. Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/filterBank
+kind: pluginParam
+param: 16
+title: Filter bank
+summary: How the bands are split: gentle, steep or linear phase.
+keywords: [filter, bands]
+tags: [plugins, effects]
+status: draft
+---
+Linear phase adds latency, which Gridline makes up for. Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/keepPitchBands
+kind: pluginParam
+param: 17
+title: Keep pitch
+summary: Fades over to new delays instead of gliding, so the pitch doesn't bend.
+keywords: [pitch, keep]
+tags: [plugins, effects]
+status: draft
+---
+Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/bankMorph
+kind: pluginParam
+param: 18
+title: Bank morph
+summary: Blends across the 8 banks.
+keywords: [bank, morph]
+tags: [plugins, effects]
+status: draft
+---
+Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/dryWet
+kind: pluginParam
+param: 19
+title: Dry / wet
+summary: How much of the echoes is heard against the dry sound.
+keywords: [dry, wet, mix]
+tags: [plugins, effects]
+status: draft
+---
+It starts fully wet. Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/harmonicScale
+kind: pluginParam
+param: 20
+title: Harmonic scale
+summary: Tunes each band's delay to a pitch, for a ringing, tonal echo.
+keywords: [harmonic, pitch, tuned]
+tags: [plugins, effects]
+status: draft
+---
+Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/weightedFeedback
+kind: pluginParam
+param: 21
+title: Weighted feedback
+summary: Sets the feedback as a ring time, up to about 8 seconds.
+keywords: [feedback, weighted, decay]
+tags: [plugins, effects]
+status: draft
+---
+Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/wetHighPass
+kind: pluginParam
+param: 22
+title: Wet high pass
+summary: Cuts the echoes' lows, from 10 Hz to 1 kHz.
+keywords: [high-pass, wet]
+tags: [plugins, effects]
+status: draft
+---
+Only the Band delays engine uses it.
+
+--- topic
+id: plugin[gl.banddelay]/params/wetSaturation
+kind: pluginParam
+param: 23
+title: Wet saturation
+summary: Keeps the echoes in check: a limiter, soft saturation or a hard clip.
+keywords: [saturation, limit]
+tags: [plugins, effects]
+status: draft
+---
+Only the Band delays engine uses it.

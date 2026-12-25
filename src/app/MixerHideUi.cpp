@@ -19,7 +19,7 @@ void trackItems(App& a, ObjectId id, const std::vector<ObjectId>& selIds) {
   std::vector<ObjectId> ids;
   for (ObjectId x : selIds)
     if (s.mixerIndex(x) > 0) ids.push_back(x);
-  if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids = {id};
+  if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.assign(1, id);
   const bool many = ids.size() > 1;
   const bool narrow = s.mixer[static_cast<size_t>(index)].narrow;
   const bool hide = ImGui::MenuItem(many ? i18n::tr("Hide selected tracks") : i18n::tr("Hide track"));
@@ -81,7 +81,7 @@ void groupMenu(App& a, const std::string& group) {
 std::string hiddenLabel(const Song& s) {
   const int n = mixhide::hiddenCount(s);
   if (n <= 0) return {};
-  return std::to_string(n) + " " + i18n::tr("hidden");
+  return i18n::plural(n, "%d hidden", "%d hidden");  // K-535 (A5): one sentence to translate
 }
 
 void hiddenMenu(App& a) {
@@ -139,9 +139,6 @@ namespace {
 std::vector<std::pair<size_t, float>> gCols, gColsLast;
 int gDevView = -1;
 }
-int devSmoothView() { const int v = gDevView; gDevView = -1; return v; }
-void beginColumns() { gColsLast.swap(gCols), gCols.clear(); }
-void noteColumn(size_t index, float x0, float x1) { gCols.push_back({index, x1 - x0}); }
 
 void devCommand(App& a, const std::vector<std::string>& args, int frame) {
   const std::string verb = args.empty() ? "state" : args[0];

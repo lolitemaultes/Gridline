@@ -24,6 +24,10 @@ namespace gl {
 class App;
 }
 
+namespace gl::receipt {
+struct OriginV2;
+}
+
 namespace gl::packs::trackerpack {
 
 namespace trk = gl::tracker;
@@ -175,6 +179,10 @@ struct Wave {
   int32_t cutA = 0, cutB = 0;  // sample start / end (end 0 = the end)
   int relNote = 0;              // the sample's transpose (resampling keeps the pitch with it)
   bool reverse = false;         // 0.7.8: the sample plays backwards (waveMinimise drops what precedes the loop)
+  // K-321d: where this audio came from, second for second (the Track Receipt's trail): waveOf
+  // starts it from the slot's file, every edit maps it, commitWave and writeWaveFile write it
+  // beside the new file. Null = not known.
+  std::shared_ptr<const receipt::OriginV2> prov;
   int32_t frames() const { return static_cast<int32_t>(L.size()); }
 };
 struct Span {

@@ -1,0 +1,28 @@
+# Status-line hints as the code gave them before their topics were written (default keymap): the top bar's at head
+# 46271bdef (H7 wave 3), the Mixer's at 121d3f1ec (F2), the channel rack's at a486b8926, the playlist's at dff89d5d2, the piano roll's and the browser's at 11cdb02e9 (F2). The topics compose these lines from summary, actions,
+# statusline and the bound key: they must stay byte-identical.
+topBar/metronome	Metronome (Ctrl+M)
+topBar/newPattern	New pattern (F4)
+topBar/pattern	Selected pattern: click to choose, scroll to step, right-click: rename & options (edited by the channel rack and piano roll)
+topBar/record	Record: notes, controller moves and armed mixer inputs (right-click: what to record, punch, count-in)
+topBar/stop	Stop and return to the set song position; press again (or double-click) to go back to the beginning and silence everything (right-click: options)
+topBar/tap	Tap tempo: click on every beat. The tempo follows from the second tap, and a pause of over 2 seconds starts over. Right-click to link a controller. (Ctrl+Shift+T)
+topBar/typing	Typing keyboard to piano (Ctrl+T, right-click: options)
+mixer/inspector/input/arm	Disk record: arm this track (the record button then records its input). Right-click: record safe
+mixer/toolbar/menu	Mixer menu: disk recording, delay compensation, view, tracks
+mixer/toolbar/waveforms	Waveforms on the strips (Alt+W)
+mixer/toolbar/inspector	Inspector: show or hide the selected track's effects, sends and EQ (Ctrl+I)
+channelRack/graph	Graph editor (Ctrl+K): step velocity, pan, release, fine pitch, mod X / Y, shift and keyboard (note) of the selected channel
+channelRack/menubtn	Channel rack menu: selected channels, sorting, colours
+channelRack/row[#channel:28]/select	Select: click adds or removes this channel · right-click: this one only · Shift+click: a run · the keyboard plays every selected channel
+playlist/toolbar/arrangement	Arrangement: switch, add, duplicate, rename or delete arrangements
+playlist/toolbar/menubtn	Playlist options: edit, select, snap, view, picker panel, tracks
+playlist/toolbar/snapicon	Snap: click for the grid menu, right-click turns snapping off / on (Alt while dragging bypasses it)
+playlist/toolbar/playlistToolDelete	Delete (D): click or drag over clips to delete them
+playlist/toolbar/playlistToolSlice	Slice (C): click a clip to cut it, drag up / down to cut every clip the line crosses, drag sideways to cut out a region (Shift: all tracks, Ctrl+Alt: snap to transients)
+playlist/picker/newPattern	New pattern: adds one after the last and selects it
+pianoRoll/menubtn	Piano roll menu: tools, selection, chords, snap, view
+pianoRoll/pianoToolDraw	Draw (P): click to add, Shift+click and drag to set the new note's length, drag to move, drag the end to resize, right-click deletes
+pianoRoll/zoomIn	Zoom in (PgUp, Ctrl+wheel)
+browser/toolbar/picker	Plugin picker (F8)
+browser/toolbar/search	Search plugins, presets and files · filters: type:audio|midi|preset|project|effect  tag:kick  bpm:120-130  key:Am  len:<2

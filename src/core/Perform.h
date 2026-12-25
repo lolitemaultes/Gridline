@@ -82,6 +82,15 @@ bool mergeMidiLayers(Song& s, ObjectId clip);
 
 // Document edits: one undo step each ("record layer", "undo layer", ...). False: nothing changed.
 bool addMidiLayer(Document& d, ObjectId clip, const std::map<ObjectId, std::vector<Note>>& notes);
+// K-581: the same notes for a clip that is on a locked track: a clip of their own at the clip's place, on the nearest free
+// track below (else a new one). Returns it (kNoId: nothing to place).
+ObjectId layerAsClip(Document& d, ObjectId clip, const std::map<ObjectId, std::vector<Note>>& notes);
+// K-581: how many times a loop of `len` ticks came round between two looks at it: `last` and `now` are the places in the loop,
+// `played` the ticks played in between (may be off by nearly half a loop: tempo changes).
+long passesEnded(double last, double played, double now, double len);
+// K-581: a pass recorded over `clip`: a layer of it; over a clip on a locked track: a layer of `into`, the clip an earlier
+// pass made (gone, locked or never made: a new one). Returns the clip the pass is in (kNoId: nothing recorded, or 16 layers).
+ObjectId recordPass(Document& d, ObjectId clip, ObjectId into, const std::map<ObjectId, std::vector<Note>>& notes);
 bool undoLayer(Document& d, ObjectId clip);
 bool clearLayers(Document& d, ObjectId clip);
 bool setLayerMuted(Document& d, ObjectId clip, size_t i, bool muted);
@@ -100,5 +109,10 @@ bool renameMacro(Document& d, int k, const std::string& name);
 // (ops::prepareClipGrid with the scene length); a song without clips gets an empty grid of four
 // scenes. One undo step. Returns the scenes the grid has after it (0: nothing changed).
 int makeClipGrid(Document& d);
+// K-489: "Remove the clip grid": the grid's clips (those before the live area's end) go and the song moves back
+// by the area (its clips and markers; for a grid only also the loop range, Project End and chord lane, which only
+// such a grid moved), so it is exactly as before the grid was made; the scenes' names, lengths and stop buttons go
+// with it. Also repairs a song a 0.7.9 grid moved. One undo step. False: no grid.
+bool removeClipGrid(Document& d);
 
 }  // namespace gl::perform

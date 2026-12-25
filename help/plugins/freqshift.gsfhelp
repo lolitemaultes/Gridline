@@ -1,0 +1,237 @@
+--- topic
+id: plugin[gl.freqshift]
+kind: window
+title: Freq Shifter
+summary: Shifts every frequency by a fixed amount in Hz, for metallic and spiralling sounds.
+keywords: [frequency, shifter, ring, modulation]
+tags: [plugins, effects]
+status: draft
+---
+The shift is set in fine or wide Hz, or in time with the tempo. Type offers a shifter, a cleaner shifter or a ring modulator, and Feedback makes rising or falling spirals. There are two engines, each with its own controls.
+
+--- topic
+id: plugin[gl.freqshift]/params/shift
+kind: pluginParam
+param: 0
+title: Shift
+summary: How far every frequency is shifted, up to 1000 Hz either way.
+keywords: [shift, frequency]
+tags: [plugins, effects]
+status: draft
+---
+A positive value shifts down, a negative one up. Only with range set to fine. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/feedback
+kind: pluginParam
+param: 1
+title: Feedback
+summary: Feeds the shifted sound back for rising or falling spirals.
+keywords: [feedback, spiral]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/stereo
+kind: pluginParam
+param: 2
+title: Stereo
+summary: Offsets the right side's shift for a wider sound.
+keywords: [stereo, phase]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/mix
+kind: pluginParam
+param: 3
+title: Mix
+summary: How much of the shifted sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/type
+kind: pluginParam
+param: 4
+title: Type
+summary: Shifter, a cleaner high-quality shifter, or ring modulator.
+keywords: [type, shifter, ring mod]
+tags: [plugins, effects]
+status: draft
+---
+Ring mod keeps both the upward and downward copies.
+
+--- topic
+id: plugin[gl.freqshift]/params/range
+kind: pluginParam
+param: 5
+title: Range
+summary: Sets the shift in fine Hz, wide Hz, or in time with the tempo.
+keywords: [range, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.freqshift]/params/shiftWide
+kind: pluginParam
+param: 6
+title: Shift wide
+summary: How far every frequency is shifted, up to 20 kHz either way.
+keywords: [shift, frequency, wide]
+tags: [plugins, effects]
+status: draft
+---
+A positive value shifts down, a negative one up. Only with range set to wide. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/shiftTempo
+kind: pluginParam
+param: 7
+title: Shift tempo
+summary: The shift in cycles per beat of the song tempo.
+keywords: [shift, tempo]
+tags: [plugins, effects]
+status: draft
+---
+A positive value shifts down, a negative one up. Only with range set to tempo. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/stereoWidth
+kind: pluginParam
+param: 8
+title: Stereo width
+summary: How wide the output is; 0 is mono.
+keywords: [stereo, width]
+tags: [plugins, effects]
+status: draft
+---
+In Legacy it only acts on the shifted sound; in Reference on the whole output.
+
+--- topic
+id: plugin[gl.freqshift]/params/startPhase
+kind: pluginParam
+param: 9
+title: Start phase
+summary: Where the shift's cycle starts when playback begins.
+keywords: [phase, start]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/shapeL
+kind: pluginParam
+param: 10
+title: Shape L
+summary: Shapes the left side's shift; what it does depends on the engine.
+keywords: [shape, sideband]
+tags: [plugins, effects]
+status: draft
+---
+In Legacy it bends the shift's wave; 1 is a pure shift. In Reference it blends up and down shifts; 0.5 mixes both, and ring mod ignores it.
+
+--- topic
+id: plugin[gl.freqshift]/params/shapeR
+kind: pluginParam
+param: 11
+title: Shape R
+summary: Shapes the right side's shift; what it does depends on the engine.
+keywords: [shape, sideband]
+tags: [plugins, effects]
+status: draft
+---
+In Legacy it bends the shift's wave; 1 is a pure shift. In Reference it blends up and down shifts; 0.5 mixes both, and ring mod ignores it.
+
+--- topic
+id: plugin[gl.freqshift]/params/engine
+kind: pluginParam
+param: 12
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.freqshift]/params/frequency
+kind: pluginParam
+param: 13
+title: Frequency
+summary: How far every frequency is shifted; the middle is none.
+keywords: [frequency, shift]
+tags: [plugins, effects]
+status: draft
+---
+Below the middle shifts down, above shifts up. The panel shows the shift in Hz. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/dryWet
+kind: pluginParam
+param: 14
+title: Dry / wet
+summary: How much of the shifted sound is heard; the middle plays both at full level.
+keywords: [dry, wet, mix]
+tags: [plugins, effects]
+status: draft
+---
+New instances start fully wet. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/lRPhase
+kind: pluginParam
+param: 15
+title: L/R phase
+summary: Offsets the right side's shift by up to 90°.
+keywords: [phase, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/feedback[#param:16]
+kind: pluginParam
+param: 16
+title: Feedback
+summary: Feeds the shifted sound back for rising or falling spirals; the middle is none.
+keywords: [feedback, spiral]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/startPhase[#param:17]
+kind: pluginParam
+param: 17
+title: Start phase
+summary: Where the shift's cycle starts when playback begins; the middle is 0°.
+keywords: [phase, start]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.freqshift]/params/shiftLaw
+kind: pluginParam
+param: 18
+title: Shift law
+summary: Law 1 or 2: two versions of the frequency curve that differ very slightly.
+keywords: [law, curve]
+tags: [plugins, effects]
+status: draft
+---
+New instances use law 2. Only the Reference engine uses it.

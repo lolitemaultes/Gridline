@@ -1,5 +1,6 @@
 // Gridline — K-91: ARA 2 in the interface (see AraUi.h).
 #include "AraUi.h"
+#include "ClipLockUi.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -119,18 +120,20 @@ std::string stateText(const ara::DocInfo& i) {
 
 uint64_t gLastGen = 0, gLastEpoch = ~0ull;
 ObjectId gOpenWhenReady = kNoId;
+bool gSeqRunning = false;  // dev checks: an "ara seq" is playing (its end signals ara-seq-done)
 int gOpenFrames = 0;
 
 // The clip menu's actions (also the dev checks' "ara print" / "ara remove").
 ObjectId printEdits(App& a, ObjectId clip) {
+  if (!cliplock::pick(a.doc, clip)) return kNoId;
   captureArchives(a);
   const std::string dir = renderedDir(a);
   const int sr = static_cast<int>(a.engine.sampleRate());
   ObjectId nid = kNoId;
-  a.doc.editSong("print ARA edits", [&](Song& x) {
+  if (!a.doc.editSong("print ARA edits", [&](Song& x) {
     nid = renderClipInPlace(x, clip, dir, sr);  // through the plug-in: its edits become the new clip's audio
     if (nid != kNoId) ara::unlinkClip(x, clip);
-  });
+  })) return kNoId;
   if (nid != kNoId) a.playlist.selected = {nid};
   else a.notify("Nothing to render", true);
   return nid;
@@ -153,8 +156,12 @@ void frame(App& a, double now) {
   (void)hooked;
   if (a.doc.projectEpoch() != gLastEpoch) {  // another project: none of the old documents apply
     gLastEpoch = a.doc.projectEpoch();
+    const bool had = gLastGen != se.generation() || !se.infos().empty();
     closeAll();
     se.reset();
+    // K-471 P2: with no document to drop, the reset changes nothing the program plays: no second build
+    // of every project opened (the swap built it already).
+    if (!had) gLastGen = se.generation();
   }
   if (!a.doc.song().ara.empty() || !se.infos().empty()) applyArchives(a, se.update(a.doc.song(), now));
   if (se.generation() != gLastGen) {
@@ -192,6 +199,7 @@ void frame(App& a, double now) {
       if (se.rendersClip(a.doc.song(), l.clip)) devsig::reach("ara-ready:" + std::to_string(l.clip));
   if (windows().empty()) devsig::forget("ara-window"), devsig::reach("ara-nowindow");
   else devsig::forget("ara-nowindow"), devsig::reach("ara-window");
+  if (gSeqRunning && hooks().sequenceBusy && !hooks().sequenceBusy()) gSeqRunning = false, devsig::reach("ara-seq-done");
 }
 
 void captureArchives(App& a) {
@@ -292,6 +300,7 @@ bool clipMenuItems(App& a, ObjectId clip) {
     if (!i.message.empty()) ui::Tooltip(i.message.c_str());
     if (ImGui::MenuItem((i18n::tr("Open") + std::string(" ") + name).c_str(), nullptr, false, ready)) openEditor(a, clip);
     ui::Hint("The plug-in's own window, with this clip selected");
+    const cliplockui::Rows lock(a, clip);  // K-581
     if (ImGui::MenuItem(i18n::tr("Print edits to audio"), nullptr, false, ready)) {
       printEdits(a, clip);
       return true;
@@ -304,6 +313,7 @@ bool clipMenuItems(App& a, ObjectId clip) {
     ui::Hint("The clip plays its own audio again (Undo brings the edits back)");
     return false;
   }
+  const cliplockui::Rows lock(a, clip);  // K-581
   if (ImGui::BeginMenu(i18n::tr("Edit in ARA plug-in"))) {
     const auto classes = ara::araClasses();
     const std::string clipWhy = ara::clipBlocker(s, clip);
@@ -461,6 +471,13 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
   } else if (what == "watch" && args.size() > 1) {  // ara watch <base> [ms]: pictures of every window, then Escape
     if (hooks().popupWatch) hooks().popupWatch(args[1], args.size() > 2 ? std::atoi(args[2].c_str()) : 600);
     std::printf("ara watch: %d\n", hooks().popupWatch ? 1 : 0);
+  } else if (what == "seq" && args.size() > 2) {  // ara seq <script> <base>: a timed gesture (see WindowHooks::sequence)
+    void* win = nullptr;
+    for (const auto& kv : windows())
+      if (!win && kv.second->win) win = kv.second->win;
+    const bool ok = win && hooks().sequence && hooks().sequence(win, args[1], args[2]);
+    if (ok) devsig::forget("ara-seq-done"), gSeqRunning = true;
+    std::printf("ara seq: %d\n", ok ? 1 : 0);
   } else if (what == "menudump") {  // ara menudump <file>: the menus a plug-in pops up, written there and closed
     if (hooks().menuDump) hooks().menuDump(args.size() > 1 ? args[1] : std::string());
     std::printf("ara menudump: %d\n", hooks().menuDump ? 1 : 0);

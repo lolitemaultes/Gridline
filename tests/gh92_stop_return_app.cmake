@@ -1,12 +1,8 @@
-# Gridline: GitHub #92, "Stop returns to the set position" does what its box says in every layout, in
-# the real app (hidden, isolated config and HOME, SDL's dummy audio driver: nothing reaches a speaker).
-# A set position (as a ruler click), Play with a real click, a moment of playback, then Stop with a
-# real click and with Space:
-#  - Studio, Clips and Tracker: the box is ticked at first and Stop goes back to the set position.
-#  - Smooth stops where the playhead is at first, and its box is unticked there (before, the box read
-#    ticked in Smooth and did nothing). Ticking it in Smooth's Stop menu (a real right-click on Stop
-#    and a click on the item) makes Stop and Space go back to the set position.
-#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> [-DSHOTS=<dir> -DTHEME=light|dark] -P gh92_stop_return_app.cmake
+# Gridline: GitHub #92, "Stop returns to the set position" does what its box says in Studio and the
+# Tracker, in the real app (hidden, isolated config and HOME, SDL's dummy audio driver: nothing reaches a
+# speaker). A set position (as a ruler click), Play with a real click, a moment of playback, then Stop with
+# a real click and with Space: the box is ticked at first and Stop goes back to the set position.
+#   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> [-DTHEME=light|dark] -P gh92_stop_return_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
 
@@ -57,7 +53,7 @@ set(theme "")
 if(DEFINED THEME)  # -DTHEME=light|dark: the shots in that theme
   set(theme ", \"theme.mode\": \"${THEME}\"")
 endif()
-foreach(lay studio live logic tracker)
+foreach(lay studio tracker)
   set(dir "${OUT}/${lay}")
   file(MAKE_DIRECTORY "${dir}/cfg/gridline" "${dir}/home")
   set(ENV{SDL_AUDIODRIVER} "dummy")
@@ -69,18 +65,7 @@ foreach(lay studio live logic tracker)
   configure_file("${DEMO}" "${dir}/song.gridline.json" COPYONLY)
   cycle(20 button c1)
   cycle(40 space c2)
-  # Smooth: the Stop menu's box (a right-click on Stop), ticked with a click, then the two cycles again.
-  set(menu "60 sdlat stop\n62 sdldown 1\n63 sdlup 1\n66 atitem \"Stop returns to the set position\"\n68 down 0\n69 up 0\n")
-  set(shot "")
-  if(DEFINED SHOTS)
-    set(shot "65 shot \"${SHOTS}/gh92_${lay}_stopmenu${THEME}.ppm\"\n")
-  endif()
-  cycle(80 button c3)
-  cycle(100 space c4)
   file(WRITE "${dir}/input.txt" "5 toasts clear\n8 playmode song\n${c1}${c2}")
-  if(lay STREQUAL "logic")
-    file(APPEND "${dir}/input.txt" "${shot}${menu}${c3}${c4}")
-  endif()
   file(APPEND "${dir}/input.txt" "130 quit discard\n")
   execute_process(COMMAND "${APP}" "${dir}/song.gridline.json" --hidden --no-ui-sounds --no-update-check --size 1440x900 --layout ${lay}
                           --dev-input "${dir}/input.txt" --fixed-dt 16 --frames 140
@@ -93,12 +78,6 @@ foreach(lay studio live logic tracker)
     fail("${lay}: the transport's Play or Stop button is not shown")
   endif()
   set(starts 20 40)
-  if(lay STREQUAL "logic")
-    list(APPEND starts 80 100)
-    if(out MATCHES "atitem frame 66: [^\n]*not shown")
-      fail("logic: Smooth's Stop menu shows no \"Stop returns to the set position\"")
-    endif()
-  endif()
   foreach(f ${starts})
     math(EXPR fp "${f} + 5")
     math(EXPR fs "${f} + 14")
@@ -115,12 +94,8 @@ foreach(lay studio live logic tracker)
     if(NOT still EQUAL 0)
       fail("${lay} frame ${f}: Stop did not stop (${after})")
     endif()
-    # Studio, Clips, Tracker always go back; Smooth once its box is ticked (from frame 80).
-    if(lay STREQUAL "logic" AND f LESS 80)
-      if(NOT pos GREATER seek)
-        fail("logic frame ${f}: with its box unticked Smooth stops in place, but it went back to ${pos} (set position ${seek})")
-      endif()
-    elseif(NOT pos EQUAL seek)
+    # Studio and the Tracker always go back.
+    if(NOT pos EQUAL seek)
       fail("${lay} frame ${f}: Stop did not return to the set position ${seek} (it stopped at ${pos})")
     endif()
   endforeach()

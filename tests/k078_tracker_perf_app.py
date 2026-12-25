@@ -8,7 +8,7 @@
 #   - closed and opened again it keeps its width; it never shrinks a wider panel;
 #   - with worker threads at normal priority (a Linux system without real-time limits; GRIDLINE_NO_REALTIME=1
 #     here) the Threads note shows on a line of its own, still nothing cut or wrapped;
-#   - the other three layouts keep their own window (the Tracker's panel is not drawn there).
+#   - Studio keeps its own window (the Tracker's panel is not drawn there).
 #   python3 k078_tracker_perf_app.py <gridline-app> <song.gridline.json> <out dir>
 import json
 import os
@@ -105,8 +105,8 @@ ok(r1 is not None and r1["drawn"] and r1["w"] + 1 >= r1["need"] and r1["clipped"
    "opened after the Browser the side panel widens for it")
 ok(r2 is not None and r2["drawn"] and r1 is not None and abs(r2["w"] - r1["w"]) <= 1, "closed and opened again it keeps its width")
 
-# ---- the other layouts keep their own window ----
-for lay in ("studio", "live", "logic"):
+# ---- Studio keeps its own window ----
+for lay in ("studio",):
     out = run("other_" + lay, lay, "5 toasts clear\n8 layout open Performance\n40 perfpanel\n50 quit discard\n", frames=60)
     r = report(out, 40)
     ok(r is not None and r["open"] and not r["tracker"] and not r["drawn"], "%s: its own Performance window (not the Tracker's)" % lay)

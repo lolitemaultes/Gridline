@@ -196,7 +196,7 @@ void testCatalogue() {
   if (!p) return;
   expect(p->kind == PluginKind::Generator && p->usesSample, "catalogue: an instrument that plays a sample");
   expect(static_cast<int>(p->params.size()) == pl::PCount, "catalogue: every deck parameter (automatable)");
-  expect(p->presets.size() >= 2 && p->presets.size() <= 6, "catalogue: 2 to 6 factory set-ups");
+  expect(p->presets.size() == 16, "catalogue: 16 factory set-ups (K-481 batch 20)");
   expect(createGenerator(pl::kType) != nullptr, "the deck is created");
   expect(xdrop::sampleSlot(pl::kType) == xdrop::SampleSlot::FirstLine, "dropped audio replaces the file and keeps the deck set-up");
   expect(xdrop::withSample(pl::kType, "/a.wav\nplatter 1", "/b.wav") == "/b.wav\nplatter 1", "a new file keeps the model text");
@@ -1944,6 +1944,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "../AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 // C080 console redesign: a setup as the editor before the redesign saved it (two decks, cues, the
 // DDJ-200 mapping with its LEDs, a take, armed, takes / clips recording) loads bit-identically: the

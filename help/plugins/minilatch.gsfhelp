@@ -1,0 +1,101 @@
+--- topic
+id: plugin[gl.minilatch]
+kind: window
+title: Latch
+summary: A noise gate that can also work as a ducker.
+keywords: [gate, noise gate, ducker, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+Threshold and Hysteresis set when it opens and closes, Attack, Hold and Release set its timing, and Floor sets how far it turns the sound down. Flip turns it into a ducker, and Sidechain lets another sound open it.
+
+--- topic
+id: plugin[gl.minilatch]/params/threshold
+kind: pluginParam
+param: 0
+title: Threshold
+summary: The level at which the gate opens.
+keywords: [threshold, gate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minilatch]/params/hysteresis
+kind: pluginParam
+param: 1
+title: Hysteresis
+summary: How far below the threshold the sound must fall to close the gate.
+keywords: [hysteresis]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minilatch]/params/attack
+kind: pluginParam
+param: 2
+title: Attack
+summary: How fast the gate opens.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+With flip on it sets how fast the sound comes back.
+
+--- topic
+id: plugin[gl.minilatch]/params/hold
+kind: pluginParam
+param: 3
+title: Hold
+summary: How long the gate stays open after the sound falls below the threshold.
+keywords: [hold]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minilatch]/params/release
+kind: pluginParam
+param: 4
+title: Release
+summary: How fast the gate closes.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+With flip on it sets how fast the sound is turned down.
+
+--- topic
+id: plugin[gl.minilatch]/params/floor
+kind: pluginParam
+param: 5
+title: Floor
+summary: How far the closed gate turns the sound down; at the bottom it is silent.
+keywords: [floor, range, depth]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minilatch]/params/flip
+kind: pluginParam
+param: 6
+title: Flip
+summary: Turns the gate into a ducker: loud sound turns the level down.
+keywords: [flip, duck, invert]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minilatch]/params/sidechain
+kind: pluginParam
+param: 7
+title: Sidechain
+summary: Opens the gate from the sidechain instead of this sound.
+keywords: [sidechain, key]
+tags: [plugins, effects]
+status: draft
+---
+Without a sidechain routed to the track, it listens to its own sound.

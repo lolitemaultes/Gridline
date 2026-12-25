@@ -11,6 +11,7 @@
 #include "../../app/UrlImportUi.h"
 #include "seltmann_ui.h"
 #include "../../core/ThreadJoin.h"
+#include "../../core/ClipLock.h"
 #include "../../core/ThreadName.h"
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,8 @@
 #include "../../app/EditorZoomUi.h"
 #include "../../app/Keys.h"
 #include "../../core/KeyCaps.h"
+#include "../../engine/ProvenanceRender.h"
+#include "../../engine/SampleTap.h"
 #include "../../core/Settings.h"
 #include "../../core/TrackReceipt.h"
 #include "../../app/DevSignal.h"
@@ -44,6 +47,7 @@
 #include "../../core/Song.h"
 #include "../../engine/Program.h"
 #include "../PacksUi.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::seltmann {
 
@@ -68,7 +72,8 @@ ImU32 slotColor(int slot, float alpha) {
   static const uint32_t kDark[8] = {0xE3A857, 0x4FB8A8, 0x958AE6, 0xE07C72, 0x9CC26A, 0x60A6DE, 0xD47FAE, 0xCDB65E};
   static const uint32_t kLight[8] = {0xC27F22, 0x23887A, 0x6A5CCB, 0xC4524A, 0x5F8C2E, 0x3479B5, 0xAE4F84, 0x977F22};
   if (slot < 0) return theme::withAlpha(pal().textFaint, alpha);
-  return theme::rgb((theme::isDark() ? kDark : kLight)[slot % 8], alpha);
+  const uint32_t* const hues = theme::isDark() ? kDark : kLight;
+  return theme::rgb(hues[static_cast<unsigned>(slot) % 8u], alpha);  // (slot >= 0 here)
 }
 
 ImU32 regionColor(int region, float alpha) { return slotColor(region, alpha); }
@@ -226,8 +231,8 @@ bool button(const char* id, ImVec2 p0, ImVec2 size, const char* text, bool on, c
   const ImVec2 p1(p0.x + size.x, p0.y + size.y);
   ImU32 bg = on ? accent() : primary ? theme::mix(accent(), P.surface700, hv ? 0.05f : 0.18f) : (ac ? P.surface600 : hv ? P.surface700 : P.surface800);
   if (on && hv) bg = theme::mix(accent(), P.paper, 0.12f);
-  skin::raisedFace(dl, p0, p1, bg, theme::kRadius);
-  dl->AddRect(p0, p1, on ? theme::mix(accent(), P.ink, 0.3f) : P.line, theme::kRadius);
+  skin::raisedFace(dl, p0, p1, bg, theme::kRadiusBase);
+  dl->AddRect(p0, p1, on ? theme::mix(accent(), P.ink, 0.3f) : P.line, theme::kRadiusBase);
   ImU32 fg = on || primary ? theme::contrastText(bg) : (hv ? P.text : P.textDim);
   // Smooth audit (L1): in Light the raised face is drawn light (K-457), so the white text picked for the
   // accent fill vanished; the label takes the accent (primary) or the theme's ink on that face.
@@ -265,7 +270,7 @@ bool fieldKnob(App& a, const char* id, ImVec2 tl, float& v, float mn, float mx, 
   const bool deactivated = ImGui::IsItemDeactivated();
   bool changed = false;
   const float span = mx - mn;
-  auto onStep = [&](float x) { return step > 0 ? std::clamp(mn + std::round((x - mn) / step) * step, mn, mx) : x; };
+  auto onStep = [&](float x) { return step > 0 ? gl::clampSafe(mn + std::round((x - mn) / step) * step, mn, mx) : x; };
   // The shared knob drag (Widgets.h): it runs on its own position, so a value the caller keeps
   // whole (the choke group) follows a slow drag too.
   ui::KnobDragPos(span > 0 ? static_cast<double>((v - mn) / span) : 0.0);
@@ -276,7 +281,7 @@ bool fieldKnob(App& a, const char* id, ImVec2 tl, float& v, float mn, float mx, 
   }
   if (hv && ImGui::GetIO().MouseWheel != 0) {
     const float wheel = ImGui::GetIO().MouseWheel;
-    v = step > 0 ? onStep(v + (wheel > 0 ? step : -step)) : std::clamp(v + wheel * span / 50.0f, mn, mx);
+    v = step > 0 ? onStep(v + (wheel > 0 ? step : -step)) : gl::clampSafe(v + wheel * span / 50.0f, mn, mx);
     changed = true;
     if (released) *released = true;
   }
@@ -389,7 +394,7 @@ void auditionStart(App& a, const PluginTarget& t, Ed& e, int slice, float vel) {
   } else {
     // not on a key: play a rendered copy
     const std::string f = renderItem(a, t, e, "slice:" + std::to_string(slice), "");
-    if (!f.empty()) a.previewSample(f);
+    if (!f.empty()) a.previewSample(f, "seltmann");
   }
 }
 
@@ -456,18 +461,30 @@ RenderOpts optsOf(App& a, const PluginState& st) {
 bool renderTo(const std::string& item, const Model& m, SamplePtr src, const RenderOpts& o, const std::string& file) {
   std::vector<float> L, R;
   bool ok = false;
-  if (item == "pattern") ok = renderPatternLoop(m, src, o, L, R);
-  else if (item.rfind("slice:", 0) == 0) ok = renderSlice(m, src, std::atoi(item.c_str() + 6), o, L, R);
-  else if (item.rfind("span:", 0) == 0) {
-    double b0 = 0, b1 = 0;
-    std::sscanf(item.c_str() + 5, "%lf:%lf", &b0, &b1);
-    ok = renderSpan(m, src, b0, b1, o, L, R);
+  // K-321 c: the reads of the render (exact seconds of the source; Seltmann renders on its own
+  // clock, so where in the file they sound is not kept).
+  prov::Options po;
+  po.rangesOnly = true;
+  const prov::Recorder rec(src && !src->path.empty() ? std::vector<std::string>{src->path} : std::vector<std::string>{}, po);
+  {
+    const tap::Bind bind(rec.pass());
+    const tap::OwnerScope own(1, 0.0);
+    if (item == "pattern") ok = renderPatternLoop(m, src, o, L, R);
+    else if (item.rfind("slice:", 0) == 0) ok = renderSlice(m, src, std::atoi(item.c_str() + 6), o, L, R);
+    else if (item.rfind("span:", 0) == 0) {
+      double b0 = 0, b1 = 0;
+      std::sscanf(item.c_str() + 5, "%lf:%lf", &b0, &b1);
+      ok = renderSpan(m, src, b0, b1, o, L, R);
+    }
   }
   if (!ok || L.empty()) return false;
   std::error_code ec;
   fs::create_directories(fs::path(file).parent_path(), ec);
-  if (!writeLoopWav(file, L, R, o.sampleRate)) return false;
-  if (src && !src->path.empty() && src->sampleRate > 0) {  // J-219: where the file comes from (Track Receipt)
+  if (!writeLoopWav(file, L, R, o.sampleRate)) return false;  // (writeLoopWav: origin written here)
+  const receipt::OriginV2 og = rec.origin(static_cast<double>(L.size()) / o.sampleRate, 0.0, "slice");
+  if (!og.maps.empty()) {
+    prov::write(file, og);
+  } else if (src && !src->path.empty() && src->sampleRate > 0) {  // J-219: where the file comes from (Track Receipt)
     receipt::Origin og;
     og.source = src->path;
     og.kind = "slice";
@@ -589,16 +606,24 @@ void sendToProject(App& a, const PluginTarget& t, Ed& e) {
   // the first playlist track that is free over [0, len)
   int track = 0;
   for (; track < kMaxPlaylistTracks; ++track) {
-    bool busy = false;
+    bool busy = cliplock::locked(song, track);  // K-581
     for (const auto& c : song.playlist)
       if (c.track == track && c.start < len && c.start + std::max<Tick>(c.length, 1) > 0) busy = true;
     if (!busy) break;
   }
-  a.doc.editSong(i18n::tr("Send pattern to project"), [&](Song& s) { pid = sendPatternToSong(s, t.owner, e.m, params, 1, track, 0, true); });
+  if (!a.doc.editSong(i18n::tr("Send pattern to project"), [&](Song& s) { pid = sendPatternToSong(s, t.owner, e.m, params, 1, track, 0, true); })) return;
   if (pid != kNoId) {
     a.selectPattern(pid);
     a.notify(std::string(i18n::tr("Added the pattern to the project: ")) + e.m.pattern.name);
   }
+}
+
+void devSendToProject(App& a) {
+  for (const Channel& c : a.doc.song().channels)
+    if (c.plugin.type == "gl.seltmann") {
+      const PluginTarget t{c.id, -1};
+      return sendToProject(a, t, ed(t));
+    }
 }
 
 void dragOut(App& a, const PluginTarget& t, Ed& e, const std::string& item, const std::string& label) {
@@ -712,7 +737,7 @@ namespace {
 void commitChop(App& a, const PluginTarget& t, Ed& e, Model nm, const char* label) {
   rechopKeepPattern(nm, sampleOf(e).get());
   commit(a, t, e, nm, label);
-  e.selSlice = std::clamp(e.selSlice, 0, std::max(0, static_cast<int>(nm.slices.size()) - 1));
+  e.selSlice = gl::clampSafe(e.selSlice, 0, std::max(0, static_cast<int>(nm.slices.size()) - 1));
 }
 
 const char* chopSummary(const Model& m) {
@@ -723,7 +748,7 @@ const char* chopSummary(const Model& m) {
       break;
     case ChopTransients: std::snprintf(b, sizeof b, "%s", i18n::tr("at the hits")); break;
     case ChopSections: std::snprintf(b, sizeof b, "%s", i18n::tr("by section")); break;
-    case ChopEqual: std::snprintf(b, sizeof b, "%d %s", m.chop.count, i18n::tr("equal parts")); break;
+    case ChopEqual: std::snprintf(b, sizeof b, "%s", i18n::plural(m.chop.count, "%d equal part", "%d equal parts").c_str()); break;
     case ChopGrains: std::snprintf(b, sizeof b, "%.0f ms %s", static_cast<double>(m.chop.grainMs), i18n::tr("grains")); break;
     default: std::snprintf(b, sizeof b, "%s", i18n::tr("by hand")); break;
   }
@@ -740,7 +765,7 @@ void drawEmpty(App& a, const PluginTarget& t, Ed& e, ImVec2 z0, ImVec2 z1) {
   const bool dragging = pl && (pl->IsDataType("GL_FILE") || pl->IsDataType("GL_FILES") || pl->IsDataType("GL_ITEM") ||
                                pl->IsDataType("GL_CLIPSRC"));  // J-110: recordings from the playlist picker
   const bool over = dragging && ImGui::IsMouseHoveringRect(z0, z1, false);
-  skin::insetField(dl, z0, z1, over ? theme::mix(P.well, accent(), 0.08f) : P.well, theme::kRadiusLg);
+  skin::insetField(dl, z0, z1, over ? theme::mix(P.well, accent(), 0.08f) : P.well, theme::kRadiusLgBase);
   // dashed outline
   const ImU32 dash = theme::withAlpha(accent(), over ? 0.95f : dragging ? 0.7f : 0.38f);
   const float in = 14, seg = 9, gap = 7;
@@ -805,7 +830,7 @@ void drawEmpty(App& a, const PluginTarget& t, Ed& e, ImVec2 z0, ImVec2 z1) {
 }  // namespace
 
 // ------------------------------------------------------------------ the tempo field
-// The BPM (double-click to type) with how sure the analysis is under the digits; kHeaderCtl tall
+// The BPM (double-click to type) with how sure the analysis is as a small meter beside the digits; kHeaderCtl tall
 // (the Library column form's control height). `fixes`: /2 and x2 beside it.
 constexpr float kHeaderCtl = 28;
 
@@ -814,7 +839,7 @@ void drawBpm(App& a, const PluginTarget& t, Ed& e, ImVec2 f0, bool fixes) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   Analysis& g = e.m.grid;
   const ImVec2 f1(f0.x + 104, f0.y + kHeaderCtl);
-  skin::insetField(dl, f0, f1, P.field, theme::kRadius);
+  skin::insetField(dl, f0, f1, P.field, theme::kRadiusBase);
   char b[16];
   std::snprintf(b, sizeof b, "%.2f", g.bpm);
   ImGui::SetCursorScreenPos(f0);
@@ -838,7 +863,7 @@ void drawBpm(App& a, const PluginTarget& t, Ed& e, ImVec2 f0, bool fixes) {
       const double v = std::atof(e.bpmText);
       if (v >= 30 && v <= 300 && !g.beats.empty()) {
         Model m = e.m;
-        gridSetBpm(m.grid, v, m.grid.beats[static_cast<size_t>(std::clamp(m.grid.bar1, 0, static_cast<int>(m.grid.beats.size()) - 1))]);
+        gridSetBpm(m.grid, v, m.grid.beats[static_cast<size_t>(gl::clampSafe(m.grid.bar1, 0, static_cast<int>(m.grid.beats.size()) - 1))]);
         m.grid.loopFit = false;
         rechopKeepPattern(m, sampleOf(e).get());
         commit(a, t, e, m, i18n::N_("Set the tempo"));
@@ -849,13 +874,14 @@ void drawBpm(App& a, const PluginTarget& t, Ed& e, ImVec2 f0, bool fixes) {
   } else {
     ImFont* f = a.fontMonoBold ? a.fontMonoBold : a.fontBold;
     const float fs = 16;
-    dl->AddText(f, fs, ImVec2(f0.x + 9, std::round(f0.y + (kHeaderCtl - fs) * 0.5f) - 1), hv ? P.paper : P.text, b);
+    dl->AddText(f, fs, ImVec2(f0.x + 14, std::round(f0.y + (kHeaderCtl - fs) * 0.5f) - 1), hv ? P.paper : P.text, b);
     textR(dl, a.fontMono, theme::kFontLabel - 1, ImVec2(f1.x - 8, f0.y + 9), P.textFaint, "BPM");
   }
-  // how sure the analysis is: a hairline under the digits
+  // how sure the analysis is: a small upright meter left of the digits (K-536: it was a line under them)
   const float c = e.m.analysed ? static_cast<float>(std::clamp(g.confidence, 0.0, 1.0)) : 0.0f;
-  dl->AddRectFilled(ImVec2(f0.x + 6, f1.y - 4), ImVec2(f1.x - 6, f1.y - 2), P.surface900, 1);
-  dl->AddRectFilled(ImVec2(f0.x + 6, f1.y - 4), ImVec2(f0.x + 6 + (f1.x - f0.x - 12) * c, f1.y - 2),
+  const ImVec2 m0(f0.x + 6, f0.y + 6), m1(f0.x + 9, f1.y - 6);
+  dl->AddRectFilled(m0, m1, theme::withAlpha(P.text, 0.18f), 1);
+  if (c > 0) dl->AddRectFilled(ImVec2(m0.x, m1.y - (m1.y - m0.y) * c), m1,
                     c > 0.6f ? P.meterLow : c > 0.3f ? P.meterMid : P.meterHigh, 1);
   if (!fixes) return;
   float x = f1.x + 4;
@@ -928,13 +954,13 @@ void drawCompactRow(App& a, const PluginTarget& t, Ed& e, ImVec2 o, float W, flo
     const float cy = top + ch * 0.5f;
     if (rx - x > tw + 60) {
       const ImVec2 c0(x, std::round(cy - 10)), c1(x + std::round(tw) + 14, std::round(cy + 10));
-      dl->AddRectFilled(c0, c1, theme::withAlpha(accent(), 0.14f), theme::kRadius);
-      dl->AddRect(c0, c1, theme::withAlpha(accent(), 0.5f), theme::kRadius);
+      dl->AddRectFilled(c0, c1, theme::withAlpha(accent(), 0.14f), theme::kRadiusBase);
+      dl->AddRect(c0, c1, theme::withAlpha(accent(), 0.5f), theme::kRadiusBase);
       textC(dl, a.fontBold, theme::kFontLabel, ImVec2((c0.x + c1.x) * 0.5f, cy), theme::isDark() ? accent() : P.text, k);
       x = c1.x + 8;
     }
     char facts[64];
-    std::snprintf(facts, sizeof facts, "  %d %s", static_cast<int>(e.m.slices.size()), i18n::tr("regions"));
+    std::snprintf(facts, sizeof facts, "  %s", i18n::plural(static_cast<long>(e.m.slices.size()), "%d region", "%d regions").c_str());
     const std::string s = fs::path(e.path).filename().string() + facts;
     theme::textEllipsis(dl, a.fontBold, theme::kFontCaption, ImVec2(x, std::round(cy - theme::kFontCaption * 0.6f)), rx - 10 - x, P.text, s.c_str());
   }
@@ -974,7 +1000,7 @@ void drawCompactRow(App& a, const PluginTarget& t, Ed& e, ImVec2 o, float W, flo
     if (ls != LinkNone && ImGui::MenuItem(i18n::tr("Unlink the sent pattern"))) unlink(a, t);
     ImGui::Separator();
     if (ImGui::BeginMenu(i18n::tr("Tool"))) {
-      static const char* const l[3] = {i18n::N_("Play"), i18n::N_("Cut"), i18n::N_("Grid")};
+      static const char* const l[3] = {i18n::N_("Play"), C_("slice", "Cut"), i18n::N_("Grid")};
       for (int i = 0; i < 3; ++i)
         if (ImGui::MenuItem(i18n::tr(l[i]), nullptr, e.tool == i)) e.tool = i;
       ImGui::EndMenu();
@@ -1242,7 +1268,7 @@ void previewStart(App& a, const PluginTarget& t, Ed& e, const Preset& p) {
 void previewStop(App& a, const PluginTarget& t, Ed& e) {
   if (e.previewName.empty()) return;
   tracePreview(e, "stop");
-  if (e.previewPlaying) a.engine.preview(nullptr);
+  if (e.previewPlaying && e.previewJob) a.engine.stopPreviewOf(e.previewJob->sample.get());
   e.previewPlaying = false;
   e.previewName.clear();
   e.previewJob.reset();
@@ -1400,7 +1426,7 @@ void editorAction(App& a, const PluginTarget& t, Ed& e, int key) {
   switch (key) {
     case KeyPrevRegion:
     case KeyNextRegion: {
-      e.selSlice = std::clamp(e.selSlice + (key == KeyNextRegion ? 1 : -1), 0, n - 1);
+      e.selSlice = gl::clampSafe(e.selSlice + (key == KeyNextRegion ? 1 : -1), 0, n - 1);
       if (e.card == CardRegion || e.card == CardStep) e.card = CardRegion, e.selStep = -1;
       auditionStart(a, t, e, e.selSlice);
       break;
@@ -1485,7 +1511,7 @@ void drawGridTools(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
     const double bpm = tapTempo(e.taps);
     if (bpm > 0 && e.taps.size() >= 4 && !g.beats.empty()) {
       Model m = e.m;
-      gridSetBpm(m.grid, bpm, m.grid.beats[static_cast<size_t>(std::clamp(m.grid.bar1, 0, static_cast<int>(m.grid.beats.size()) - 1))]);
+      gridSetBpm(m.grid, bpm, m.grid.beats[static_cast<size_t>(gl::clampSafe(m.grid.bar1, 0, static_cast<int>(m.grid.beats.size()) - 1))]);
       m.grid.loopFit = false;
       rechopKeepPattern(m, sampleOf(e).get());
       commit(a, t, e, m, i18n::N_("Tap tempo"), 0x5E17A9ull);
@@ -1521,7 +1547,7 @@ void drawGridTools(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
   }
   x += 4 * 42 + 18;
   // meter
-  groupLabel(dl, a, ImVec2(x, y), i18n::N_("METER"));
+  groupLabel(dl, a, ImVec2(x, y), C_("time signature", "METER"));
   {
     static const char* const ml[3] = {"3/4", "4/4", "6/8"};
     static const char* const mh[3] = {i18n::N_("Three beats per bar"), i18n::N_("Four beats per bar"), i18n::N_("Two dotted beats per bar (compound)")};
@@ -1546,7 +1572,7 @@ void drawGridTools(App& a, const PluginTarget& t, Ed& e, ImVec2 p0, ImVec2 p1) {
       const char* label;
       double v;
     };
-    const C cs[3] = {{i18n::N_("Tempo"), g.confidence}, {i18n::N_("Bar 1"), g.downbeatConfidence}, {i18n::N_("Meter"), g.meterConfidence}};
+    const C cs[3] = {{i18n::N_("Tempo"), g.confidence}, {i18n::N_("Bar 1"), g.downbeatConfidence}, {C_("time signature", "Meter"), g.meterConfidence}};
     for (int k = 0; k < 3; ++k) {
       const float yy = y + 16 + k * 14;
       dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(x, yy), P.textDim, i18n::tr(cs[k].label));
@@ -1616,7 +1642,7 @@ bool prepare(App& a, const PluginTarget& t) {
       closeCard(e);
     }
   }
-  if (!e.path.empty() && (!e.job || e.job->path != e.path)) e.job = requestAnalysis(e.path);
+  if (!e.path.empty() && (!e.job || e.job->path != e.path || e.job->folded != sampleCache().folded(e.path))) e.job = requestAnalysis(e.path);
   // a finished analysis makes the first model (or replaces the grid after "analyse again")
   if (e.job && e.job->state == 1 && e.job->sample && (!e.hasModel || e.reanalyse)) {
     Model m = defaultModel(*e.job->sample, e.job->result);
@@ -1649,7 +1675,7 @@ bool prepare(App& a, const PluginTarget& t) {
     // a button that opens it in the system's file manager.
     const std::string dir = loopsDir(a);
     char b[96];
-    std::snprintf(b, sizeof b, "%s %zu %s", i18n::tr("Made"), e.loopJob->files.size(), i18n::tr("loops in"));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(e.loopJob->files.size()), "Made %d loop in", "Made %d loops in").c_str());
     a.notifyAction(std::string(b) + " " + dir, {{browserui::revealText(), [&a, dir] { browserui::revealInFileManager(a, dir); }}}, 20.0);
     browserui::refreshIndex(a);
     e.loopJob.reset();
@@ -1775,7 +1801,7 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
     static bool devCardDone = false;
     if (!devCardDone) {
       devCardDone = true;
-      openCard(e, std::clamp(std::atoi(devCard), 1, static_cast<int>(CardTakes)), ImVec2(o.x + W * 0.4f, o.y + 80 + form.waveH + form.seqH), true);
+      openCard(e, gl::clampSafe(std::atoi(devCard), 1, static_cast<int>(CardTakes)), ImVec2(o.x + W * 0.4f, o.y + 80 + form.waveH + form.seqH), true);
     }
   }
   float y = o.y;

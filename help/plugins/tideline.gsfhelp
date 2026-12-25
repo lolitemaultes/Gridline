@@ -1,0 +1,316 @@
+--- topic
+id: plugin[gl.tideline]
+kind: window
+title: Tideline
+summary: A volume shaper that ducks the sound along a curve, triggered by tempo, hits or notes.
+keywords: [ducking, volume, sidechain, shape]
+tags: [plugins, effects]
+status: draft
+---
+You pick one of 16 built-in curves or draw your own, and the curve can loop or play once. It can duck only the lows or highs, or only the centre or sides. It can also open in place of a missing third-party plugin, keeping that plugin's saved state.
+
+--- topic
+id: plugin[gl.tideline]/params/amount
+kind: pluginParam
+param: 0
+title: Amount
+summary: How deeply the curve ducks the sound.
+keywords: [amount, depth, ducking]
+tags: [plugins, effects]
+status: draft
+---
+At 0 nothing is ducked.
+
+--- topic
+id: plugin[gl.tideline]/params/shape
+kind: pluginParam
+param: 1
+title: Shape
+summary: The ducking curve: one of 16 built-in shapes or your own custom curve.
+keywords: [shape, curve, pump]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tideline]/params/rate
+kind: pluginParam
+param: 2
+title: Rate
+summary: How long one ducking cycle lasts, as a note value.
+keywords: [rate, length, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tideline]/params/trigger
+kind: pluginParam
+param: 3
+title: Trigger
+summary: What starts each cycle: the tempo, hits in the sound, or notes.
+keywords: [trigger, tempo, audio, midi]
+tags: [plugins, effects]
+status: draft
+---
+With Tempo it only ducks while the song plays.
+
+--- topic
+id: plugin[gl.tideline]/params/loop
+kind: pluginParam
+param: 4
+title: Loop
+summary: Repeats the curve until the next trigger; off, it plays once.
+keywords: [loop, one-shot]
+tags: [plugins, effects]
+status: draft
+---
+The Tempo trigger always repeats.
+
+--- topic
+id: plugin[gl.tideline]/params/oneShotEnd
+kind: pluginParam
+param: 5
+title: One-shot end
+summary: Where a one-shot curve stops and holds until the next trigger.
+keywords: [one-shot, end]
+tags: [plugins, effects]
+status: draft
+---
+Drag the End marker on the curve. It needs loop off and the Audio or MIDI trigger.
+
+--- topic
+id: plugin[gl.tideline]/params/duration
+kind: pluginParam
+param: 6
+title: Duration
+summary: Makes the curve shorter or longer within the cycle.
+keywords: [duration, length]
+tags: [plugins, effects]
+status: draft
+---
+You can also drag the curve left or right.
+
+--- topic
+id: plugin[gl.tideline]/params/shift
+kind: pluginParam
+param: 7
+title: Shift
+summary: Moves the curve earlier or later in the cycle.
+keywords: [shift, offset, timing]
+tags: [plugins, effects]
+status: draft
+---
+With Audio or MIDI, a negative shift delays the duck; a positive one skips its start.
+
+--- topic
+id: plugin[gl.tideline]/params/smoothing
+kind: pluginParam
+param: 8
+title: Smoothing
+summary: Smooths the gain changes so they don't click.
+keywords: [smoothing, click]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tideline]/params/band
+kind: pluginParam
+param: 9
+title: Band
+summary: Ducks the whole sound, or only its lows or highs.
+keywords: [band, split, lows, highs]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tideline]/params/bandSplit
+kind: pluginParam
+param: 10
+title: Band split
+summary: Where the lows and highs are split.
+keywords: [band, crossover, split]
+tags: [plugins, effects]
+status: draft
+---
+It needs Band set to lows or highs.
+
+--- topic
+id: plugin[gl.tideline]/params/bandListen
+kind: pluginParam
+param: 11
+title: Band listen
+summary: Plays only the part that is being ducked.
+keywords: [listen, solo, band]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tideline]/params/stereo
+kind: pluginParam
+param: 12
+title: Stereo
+summary: Ducks both sides, only the centre, or only the sides.
+keywords: [stereo, mid, side]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tideline]/params/triggerInput
+kind: pluginParam
+param: 13
+title: Trigger input
+summary: Which sound the Audio trigger listens to.
+keywords: [trigger, sidechain, input]
+tags: [plugins, effects]
+status: draft
+---
+Choose it in the Source picker. Without a sidechain it listens to its own input.
+
+--- topic
+id: plugin[gl.tideline]/params/threshold
+kind: pluginParam
+param: 14
+title: Threshold
+summary: How loud a hit must be to start a cycle.
+keywords: [threshold, detect]
+tags: [plugins, effects]
+status: draft
+---
+Only the Audio trigger uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/retriggerGap
+kind: pluginParam
+param: 15
+title: Retrigger gap
+summary: The shortest time between two triggers.
+keywords: [retrigger, gap]
+tags: [plugins, effects]
+status: draft
+---
+Only the Audio trigger uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/detectLowCut
+kind: pluginParam
+param: 16
+title: Detect low cut
+summary: Ignores lows below this frequency when listening for hits.
+keywords: [detect, low cut]
+tags: [plugins, effects]
+status: draft
+---
+Only the Audio trigger uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/detectHighCut
+kind: pluginParam
+param: 17
+title: Detect high cut
+summary: Ignores highs above this frequency when listening for hits.
+keywords: [detect, high cut]
+tags: [plugins, effects]
+status: draft
+---
+The default listens to kick drums. Only the Audio trigger uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/midiPort
+kind: pluginParam
+param: 18
+title: MIDI port
+summary: Which MIDI out port's notes start a cycle, or any.
+keywords: [midi, port]
+tags: [plugins, effects]
+status: draft
+---
+Only with notes from MIDI out ports. Only the MIDI trigger uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/midiNote
+kind: pluginParam
+param: 19
+title: MIDI note
+summary: The lowest note that starts a cycle, or any note.
+keywords: [midi, note]
+tags: [plugins, effects]
+status: draft
+---
+Only the MIDI trigger uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/curveTension
+kind: pluginParam
+param: 20
+title: Curve tension
+summary: Bends the custom curve between its points.
+keywords: [tension, curve]
+tags: [plugins, effects]
+status: draft
+---
+Only the Custom shape uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/point{n}Time
+kind: pluginParam
+param: 21
+title: Point {n} time
+summary: Where point {n} of the custom curve sits in the cycle.
+keywords: [point, custom, time]
+tags: [plugins, effects]
+status: draft
+---
+Drag the points on the curve. Only the Custom shape uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/point{n}Level
+kind: pluginParam
+param: 29
+title: Point {n} level
+summary: How loud the sound is at point {n} of the custom curve.
+keywords: [point, custom, level]
+tags: [plugins, effects]
+status: draft
+---
+Drag the points on the curve. Only the Custom shape uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/noteSource
+kind: pluginParam
+param: 37
+title: Note source
+summary: Where the notes come from: MIDI out ports, a channel, or the MIDI input.
+keywords: [notes, source, midi]
+tags: [plugins, effects]
+status: draft
+---
+A channel also counts its audio clip starts. Only the MIDI trigger uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/midiNoteTo
+kind: pluginParam
+param: 38
+title: MIDI note to
+summary: The highest note that starts a cycle.
+keywords: [midi, note, range]
+tags: [plugins, effects]
+status: draft
+---
+Below MIDI note, only that one note counts. With MIDI note set to any, it is ignored. Only the MIDI trigger uses it.
+
+--- topic
+id: plugin[gl.tideline]/params/lookAhead
+kind: pluginParam
+param: 39
+title: Look-ahead
+summary: Delays the sound so the duck starts right on the hit.
+keywords: [look-ahead, latency]
+tags: [plugins, effects]
+status: draft
+---
+Gridline makes up for the delay. Only the Audio trigger uses it.

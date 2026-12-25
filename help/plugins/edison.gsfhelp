@@ -1,0 +1,114 @@
+--- topic
+id: plugin[gl.edison]
+kind: window
+title: Loupe
+summary: An audio editor and recorder that sits in a mixer slot.
+keywords: [editor, recorder, audio, waveform]
+tags: [plugins, effects]
+status: draft
+---
+It records the track's input and plays edited audio back. Recording can start on a signal, keep a pre-roll and stop at a set length. The editor shows the waveform and spectrum with editing tools, and its settings only act while recording or previewing, not on the sound passing through.
+
+--- topic
+id: plugin[gl.edison]/params/recordStart
+kind: pluginParam
+param: 0
+title: Record start
+summary: When recording starts: now, on a signal, while there is a signal, or with playback.
+keywords: [record, start, trigger]
+tags: [plugins, effects]
+status: draft
+---
+While signal pauses after half a second of quiet.
+
+--- topic
+id: plugin[gl.edison]/params/recordLimit
+kind: pluginParam
+param: 1
+title: Record limit
+summary: The longest a take can be, or unlimited.
+keywords: [record, limit, length]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Max.
+
+--- topic
+id: plugin[gl.edison]/params/triggerLevel
+kind: pluginParam
+param: 2
+title: Trigger level
+summary: How loud the input must be to start recording on a signal.
+keywords: [trigger, threshold]
+tags: [plugins, effects]
+status: draft
+---
+It has no control in the editor.
+
+--- topic
+id: plugin[gl.edison]/params/preRoll
+kind: pluginParam
+param: 3
+title: Pre-roll
+summary: How much audio from just before the trigger is kept.
+keywords: [pre-roll]
+tags: [plugins, effects]
+status: draft
+---
+It has no control in the editor.
+
+--- topic
+id: plugin[gl.edison]/params/muteInput
+kind: pluginParam
+param: 4
+title: Mute input
+summary: Silences the input so only playback is heard.
+keywords: [mute, input]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.edison]/params/appendTakes
+kind: pluginParam
+param: 5
+title: Append takes
+summary: Adds new takes after the existing audio instead of replacing it.
+keywords: [append, record]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.edison]/params/loopPlayback
+kind: pluginParam
+param: 6
+title: Loop playback
+summary: Starts again at the end of the range.
+keywords: [loop, playback]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.edison]/params/playbackLevel
+kind: pluginParam
+param: 7
+title: Playback level
+summary: Boosts or cuts the playback.
+keywords: [level, playback]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.edison]/params/followTransport
+kind: pluginParam
+param: 8
+title: Follow transport
+summary: Starts and stops playback with the song.
+keywords: [follow, song, transport]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Follow song.

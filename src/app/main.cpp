@@ -1,6 +1,16 @@
 // Gridline — application entry: SDL2 window + OpenGL 3 + Dear ImGui, audio
 // device, default layout, typing keyboard, file drops.
+#include "LayoutAudit.h"
+#include "AuditStill.h"
+#include "../core/SongLookup.h"
+#include "ModLearn.h"
+#include "../core/ClipLock.h"
+#include "../core/Motion.h"  // K-475 A1
+#include "../host/a11y/ScreenReader.h"  // K-475 A7
+#include "ModRing.h"
+#include "RecordSetupUi.h"
 #include "PluginIcons.h"
+#include "GraphDev.h"
 #include "ClipEditor.h"
 #include "../core/ThreadName.h"
 #include "imgui_hooks/ImGuiItemHook.h"
@@ -23,20 +33,28 @@
 #include "SysWm.h"
 #include "VideoDriver.h"
 #include "KeyFocus.h"
+#include "TextEvents.h"
 #include "KeyRepeatPairs.h"
 #include "EndlessDragUi.h"
 #include "AudioRecordUi.h"
 #include "MainWindowRole.h"
 #include "../core/VideoDriverChoice.h"
 #include "../core/ChromeOs.h"
+#include "../core/LibraryCheck.h"  // K-478 L6
 #include "../core/ClipWindow.h"
 #if defined(_WIN32)
 #include <shellapi.h>  // CommandLineToArgvW
+#else
+#include <fcntl.h>     // K-471 P6: the CJK fallback font mapped (open, mmap)
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 #include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <cstdio>
 #include <chrono>
@@ -69,6 +87,7 @@
 #include "CurveUi.h"
 #include "../core/Lfo.h"
 #include "../packs/modulation/modulation_ui.h"
+#include "../packs/seltmann/seltmann_ui.h"
 #include "StageView.h"
 #include "J59Ui.h"
 #include "FrameProfile.h"
@@ -82,10 +101,19 @@
 #include "Viewports.h"
 #include "DragLog.h"
 #include "../core/I18n.h"
+#include "../core/HistoryTimeline.h"
 #include "../core/KeyCaps.h"
 #include "../core/Platform.h"
 #include "../core/UiScale.h"
 #include "AlignAudit.h"
+#include "HeaderAudit.h"
+#include "GsfLive.h"
+#include "GsfControls.h"
+#include "GsfCanvas.h"
+#include "GsfParts.h"
+#include "HelpCard.h"
+#include "HelpWindow.h"
+#include "HelpDev.h"
 #include "IdSweep.h"
 #include "AppIcon.h"
 #include "AudioDriver.h"
@@ -95,6 +123,7 @@
 #include "HostedUi.h"
 #include "PluginFavsUi.h"
 #include "../host/HostedPlugins.h"
+#include "../host/SafeMode.h"
 #include "../host/audio/AsioHost.h"
 #include "../host/audio/DeviceRender.h"
 #include "../host/audio/JackApi.h"
@@ -115,6 +144,10 @@
 #include "../core/ClipSources.h"
 #include "../core/NoteBend.h"
 #include "../core/TrackModes.h"
+#include "../core/TrackOrder.h"
+#include "../core/MenuParity.h"
+#include "ClipGridShared.h"
+#include "SessionRecord.h"
 #include "../core/Project.h"
 #include "../core/Workspace.h"
 #include "../packs/PacksUi.h"
@@ -137,24 +170,32 @@
 #include "KeysSdl.h"
 #include "KeyGlide.h"
 #include "App.h"
+#include "CaptureUi.h"
 #include "FlkeyUi.h"
 #include "../core/RackSelect.h"
 #include "../core/RemoteFs.h"
 #include "../core/SetupTour.h"
 #include "../core/SingleInstance.h"
+#include "../core/SurroundOps.h"
 #include "SetupWizardUi.h"
 #include "GuidedTourUi.h"
 #include "WindowActivate.h"
 #include "WindowRaise.h"
 #include "ChordStampUi.h"
+#include "FitChordsUi.h"
 #include "HarmonyUi.h"
+#include "../core/SongTools.h"
 #include "MelodyUi.h"
 #include "../core/Meter.h"
 #include "LinuxGestures.h"
 #include "ForeignGl.h"
 #include "CollabUi.h"
 #include "PluginUI.h"
+#include "PreviewPanel.h"
+#include "PreviewPlayer.h"
 #include "EditorZoomUi.h"
+#include "ToggleLog.h"
+#include "InkAudit.h"
 #include "OpenDocuments.h"
 #include "../core/EditorZoom.h"
 #include "AutomationEditor.h"
@@ -169,53 +210,69 @@
 #include "ScriptUi.h"
 #include "Theme.h"
 #include "Widgets.h"
-#include "LogicNewTracks.h"
-#include "LogicPlugins.h"
+#include "KnobKinds.h"
 #include "MidiArm.h"
 #include "MidiBackend.h"
 #include "RecordRowsUi.h"
+#include "CompVersionsUi.h"
 #include "Windows.h"
 #include "RecordMoreUi.h"
 #include "TrackModeUi.h"
 #include "TrackPlusUi.h"
 #include "ChopUi.h"
+#include "RecordSpillUi.h"
 #include "CrashUi.h"
+#include "UndoUi.h"
+#include "VersionsUi.h"
+#include "../core/RecordSpill.h"
+#include "../core/Versions.h"
 #include "../core/Crash.h"
+#include "../core/HeldFeatures.h"
+#include "ScoreGlyphs.h"
+#include "SheetMusicUi.h"
+#include "TextSigns.h"
 #include "../core/Settings.h"
 #include "Shell.h"
 #include "LayoutPresets.h"
 #include "LayoutReport.h"
 #include "LayoutShellUi.h"
 #include "WorkspacesUi.h"
+#include "XmExportUi.h"
 #include "DockPlanUi.h"
 #include "ZoneKeysUi.h"
 #include "ToolbarUi.h"
 #include "../core/LayoutHomes.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
+#include "TransportShared.h"
 #include "PadsView.h"
 #include "icons/IconTexture.h"
+#include "icons/Prewarm.h"
 #include "LayoutStyleUi.h"
 #include "HostedBodies.h"
 #include "LayoutParts.h"
 #include "TrackerEditors.h"
 #include "TrackerView.h"
 #include "MenuTreeUi.h"
+#include "NoteRefs.h"
 #include "MixerHideUi.h"
 #include "SystemMenu.h"
 #include "LookChrome.h"
-#include "SmoothLibrary.h"
 #include "SmoothScrollUi.h"
 #include "TrackpadGestureUi.h"
+#include "DragOut.h"
 #include "ExternalDragUi.h"
 #include "SuiteUi.h"
 #include "LauncherUi.h"
 #include "IdlePace.h"
 #include "CpuReport.h"
+#include "PerfReport.h"
 #include "UiWake.h"
 #include "ChromeBanner.h"
 #include "ProjectLoadUi.h"
 #include "ProgressUi.h"
 #include "RecordCard.h"
+#include "LocationsUi.h"  // K-358 R1
+#include "RecordSetupsUi.h"  // K-358 R3
 #include "UpdateUi.h"
 #include "SplashUpdate.h"
 #include "Splash.h"
@@ -224,6 +281,13 @@
 #include "../core/SafeFs.h"
 #include "../host/ui/QuietWindows.h"
 #include "AraUi.h"
+#include "../core/ClampSafe.h"
+#include "A11yDev.h"
+#include "A11yUi.h"
+#include "A11yKeys.h"
+#include "A11yGraphUi.h"
+#include "A11yTree.h"  // K-475 A6
+#include "A11yEditors.h"  // K-475 A8b
 
 namespace fs = std::filesystem;
 using namespace gl;
@@ -258,6 +322,7 @@ bool systemMidiPorts(int argc, char** argv) {
 
 void initMidi(App& a, bool systemPorts) {
   a.midi = std::make_unique<MidiManager>(a.engine, systemPorts);
+  a.midi->setPlayedLog(a.playedLog.get());  // K-479: before any input opens
   a.midi->load((fs::path(a.configDir()) / "midi.json").string());
   // The system MIDI service is asked on a background thread: it can hang or refuse, and then
   // Gridline starts without MIDI devices and keeps trying (Settings > MIDI says so). A working
@@ -349,10 +414,14 @@ void feedTestInput(AudioEngine* eng, int frames) {
 // video frame of samples on this thread, and the interface by 1/fps, so footage and meters are frame exact
 // however long a frame takes to draw. With --video-out <file or fifo> each frame goes out as raw RGB
 // (top row first); --video-cursor draws a pointer, which an off-screen frame otherwise lacks.
+// K-480: --video-audio <file>: the main output's samples of the same frames, raw 32-bit float stereo at the engine's rate.
 int gVideoFps = 0;
 long long gVideoFrames = 0;
 long long gVideoRemainder = 0;
+bool gVideoKeepSound = false;     // --video-audio: gVideoSound has this frame's samples (written with its picture, by the frame loop)
+std::vector<float> gVideoSound;
 void videoClockStep(AudioEngine& eng) {
+  gVideoSound.clear();
   static float block[2 * 256];
   gVideoRemainder += static_cast<long long>(eng.sampleRate());
   long long samples = gVideoRemainder / gVideoFps;
@@ -360,6 +429,7 @@ void videoClockStep(AudioEngine& eng) {
   while (samples > 0) {
     const int k = static_cast<int>(std::min<long long>(samples, 256));
     eng.processInterleaved(block, k);
+    if (gVideoKeepSound) gVideoSound.insert(gVideoSound.end(), block, block + 2 * k);
     samples -= k;
   }
   ++gVideoFrames;
@@ -650,6 +720,7 @@ void deviceRender(void* user, const float* const* in, int nIn, float* const* out
   if (!named) gl::threads::setName("gl-audio"), uiwake::markRealtimeThread(), named = true;
   const cpureport::AudioCallbackScope cpuScope;  // K-142, K-142z
   const bool freewheel = r->freewheel && r->freewheel->load(std::memory_order_relaxed);
+  const AudioEngine::CallbackClock deadline(eng, freewheel ? 0 : frames);  // K-474: dropouts (freewheeling has no deadline)
   const bool stats = !freewheel && fstats::enabled();
   const Uint64 t0 = stats ? SDL_GetPerformanceCounter() : 0;
   const int inClamped = std::min(nIn, kMaxInputChannels);
@@ -886,6 +957,37 @@ struct WasapiRender {
   std::vector<float> mix;  // interleaved stereo scratch for UI sounds (sized on UI thread in openWasapi)
 };
 WasapiRender gWasapiRender;
+int gWasapiAsked = 2;  // K-585: the outputs it was opened for
+
+// K-585: the outputs Exclusive mode should have for the open project.
+int wasapiOutputs(App& a) {
+  return wasapi::exclusiveOutputs(a.doc.song().surround.layout != SurroundLayout::Off, static_cast<int>(a.settings.getNumber("audio.outputChannels")));
+}
+
+// K-585: more than two outputs, interleaved: as the shared device's callback.
+void wasapiRenderMulti(void* user, float* out, int frames, int channels) {
+  auto* r = static_cast<WasapiRender*>(user);
+  AudioEngine& eng = *r->eng;
+  crash::noteAudioThread();
+  static thread_local bool named = false;
+  if (!named) uiwake::markRealtimeThread(), named = true;
+  const cpureport::AudioCallbackScope cpuScope;
+  const bool stats = fstats::enabled();
+  const Uint64 t0 = stats ? SDL_GetPerformanceCounter() : 0;
+  if (gSynthInput) pushSynthInput(eng, frames);
+  else feedTestInput(&eng, frames);
+  eng.processInterleaved(out, frames, channels);  // (counts its own dropouts)
+  if (gUiSounds && static_cast<size_t>(frames) * 2 <= r->mix.size()) {  // the main pair only
+    float* m = r->mix.data();
+    const auto c = static_cast<size_t>(channels);
+    for (size_t i = 0; i < static_cast<size_t>(frames); ++i) m[2 * i] = out[i * c], m[2 * i + 1] = out[i * c + 1];
+    gUiSounds->mix(m, frames);
+    for (size_t i = 0; i < static_cast<size_t>(frames); ++i) out[i * c] = m[2 * i], out[i * c + 1] = m[2 * i + 1];
+  }
+  if (stats && eng.sampleRate() > 0)
+    fstats::audioBlock(static_cast<double>(SDL_GetPerformanceCounter() - t0) / static_cast<double>(SDL_GetPerformanceFrequency()),
+                       static_cast<double>(frames) / eng.sampleRate());
+}
 bool gWasapiActive = false;
 bool gWasapiSkip = false;  // set if the exclusive endpoint was invalidated until the user toggles/reopens
 
@@ -896,6 +998,7 @@ void wasapiRender(void* user, float* outL, float* outR, int frames) {
   static thread_local bool named = false;  // its pokes never wake (uiwake), as the SDL callback's
   if (!named) uiwake::markRealtimeThread(), named = true;
   const cpureport::AudioCallbackScope cpuScope;
+  const AudioEngine::CallbackClock deadline(eng, frames);  // K-474: dropouts
   const bool stats = fstats::enabled();
   const Uint64 t0 = stats ? SDL_GetPerformanceCounter() : 0;
   if (gSynthInput) pushSynthInput(eng, frames);
@@ -941,6 +1044,8 @@ void pollWasapi(App& a) {
   if (gWasapi.deviceLost()) {
     a.notify("WASAPI Exclusive device was disconnected or invalidated. Falling back to shared audio.", true);
     gWasapiSkip = true;
+    a.audioReopen = true;
+  } else if (wasapiOutputs(a) != gWasapiAsked && !a.engine.playing()) {  // K-585: surround switched on or off, or another project
     a.audioReopen = true;
   }
 }
@@ -1266,7 +1371,15 @@ void pollJack(App& a) {
   }
 }
 
+const char* gDevDeviceRate = nullptr;  // (tests) GRIDLINE_DEV_DEVICE_RATE or "audiodevice": the rate the device runs at, or none
+std::string gDevDeviceRateSet;
+
 void openAudio(App& a) {
+  a.audioDeviceOpen = false;
+  struct Opened {  // K-547: whichever way it opened
+    App& a;
+    ~Opened() { a.audioDeviceOpen = gDevice || gWasapiActive || gJackActive || a.asio.active || gVideoFps > 0; }
+  } opened{a};
   gTestInput.store(nullptr, std::memory_order_release);  // J-218: before the output callback stops
   if (gInDevice) {
     SDL_CloseAudioDevice(gInDevice);
@@ -1340,7 +1453,8 @@ void openAudio(App& a) {
     wcfg.deviceName = a.audioDevice;
     wcfg.sampleRate = a.audioSampleRate;
     wcfg.bufferFrames = a.audioBuffer;
-    wcfg.channels = 2;
+    wcfg.channels = gWasapiAsked = wasapiOutputs(a);
+    wcfg.multi = wasapiRenderMulti;
     gWasapiRender.eng = &a.engine;
     std::string werr;
     if (gWasapi.open(wcfg, wasapiRender, &gWasapiRender, &wasapiFail, &werr)) {
@@ -1364,9 +1478,21 @@ void openAudio(App& a) {
           a.audioBackendStatus.roundTripLatencyMs = lat.roundTripMs;
         }
         char wbuf[256];
-        std::snprintf(wbuf, sizeof wbuf, "Running on %s via WASAPI Exclusive: %d Hz, %d-frame buffer (%s, %.1f ms).",
-                      wst.deviceName.c_str(), wst.sampleRate, wst.bufferFrames, wst.sampleFormat.c_str(), wst.outputLatencyMs);
+        const int outs = gWasapi.outputs();
+        if (outs > 2)
+          std::snprintf(wbuf, sizeof wbuf, "Running on %s via WASAPI Exclusive: %d Hz, %d-frame buffer, %d outputs (%s, %.1f ms).",
+                        wst.deviceName.c_str(), wst.sampleRate, wst.bufferFrames, outs, wst.sampleFormat.c_str(), wst.outputLatencyMs);
+        else
+          std::snprintf(wbuf, sizeof wbuf, "Running on %s via WASAPI Exclusive: %d Hz, %d-frame buffer (%s, %.1f ms).",
+                        wst.deviceName.c_str(), wst.sampleRate, wst.bufferFrames, wst.sampleFormat.c_str(), wst.outputLatencyMs);
         a.audioStatus = wbuf;
+        a.audioOutputPairs = std::min(AudioEngine::kMaxDevicePairs, (outs - 2) / 2);
+        if (outs < gWasapiAsked) {  // K-585: the device refused them: stereo, and the reason where its state shows
+          char msg[160];
+          std::snprintf(msg, sizeof msg, i18n::tr("The audio device has no %d output channels: using 2."), gWasapiAsked);  // count-ok: more than 2
+          a.audioStatus += std::string(" ") + msg;
+          a.notify(msg, true);
+        }
         return;
       }
       gWasapi.close();
@@ -1394,10 +1520,14 @@ void openAudio(App& a) {
   gOutChannels = 2;
   a.audioOutputPairs = 0;
   audionames::applyStreamName(false);  // K-357: "Playback" in a PipeWire / PulseAudio patchbay
-  gDevice = SDL_OpenAudioDevice(name, 0, &want, &have, flags);
-  if (!gDevice && name) gDevice = SDL_OpenAudioDevice(nullptr, 0, &want, &have, flags);
-  if (!gDevice && wantCh > 2) {  // the device (or the driver) refuses that many: stereo, as before
-    a.notify("The audio device has no " + std::to_string(wantCh) + " output channels: using 2.", true);
+  if (!gDevDeviceRate) gDevDeviceRate = std::getenv("GRIDLINE_DEV_DEVICE_RATE");
+  const bool devNone = gDevDeviceRate && std::strcmp(gDevDeviceRate, "none") == 0;
+  gDevice = devNone ? 0 : SDL_OpenAudioDevice(name, 0, &want, &have, flags);
+  if (!gDevice && name && !devNone) gDevice = SDL_OpenAudioDevice(nullptr, 0, &want, &have, flags);
+  if (!gDevice && wantCh > 2 && !devNone) {  // the device (or the driver) refuses that many: stereo, as before
+    char msg[160];
+    std::snprintf(msg, sizeof msg, i18n::tr("The audio device has no %d output channels: using 2."), wantCh);  // count-ok: more than 2
+    a.notify(msg, true);
     want.channels = 2;
     gDevice = SDL_OpenAudioDevice(name, 0, &want, &have, flags);
     if (!gDevice && name) gDevice = SDL_OpenAudioDevice(nullptr, 0, &want, &have, flags);
@@ -1415,6 +1545,7 @@ void openAudio(App& a) {
     a.notify(a.audioStatus, true);
     return;
   }
+  if (const char* e = gDevDeviceRate; e && std::atoi(e) >= 8000) have.freq = std::atoi(e);  // tests: a device that runs at its own rate
   a.engine.setSampleRate(have.freq);
   if (const char* drv = SDL_GetCurrentAudioDriver(); drv && (std::strcmp(drv, "dummy") == 0 || std::strcmp(drv, "disk") == 0))
     a.audioClockRealtime = false;  // c080-hype-bugs: no deadline, so no load reading (hidden runs, tests)
@@ -1601,10 +1732,7 @@ void releaseTypedNotes(App& app, std::map<SDL_Scancode, HeldNote>& held) {
   for (const auto& [k, h] : held)
     for (int p : app.typing.keyUp(app.typing.keyAt(static_cast<int>(k)))) {
       app.engine.noteOff(h.channel, p);
-      for (ObjectId o : h.also) {
-        app.engine.noteOff(o, p);
-        logicplug::layerNote(app, o, p, 0, false, app.recordTick(-1));  // R11-03
-      }
+      for (ObjectId o : h.also) app.engine.noteOff(o, p);
       app.playedNoteOff(h.channel, p);
     }
   for (int p : app.typing.releaseAllKeys()) {  // (keys not in `held`; K-175: every key counts as up)
@@ -1660,6 +1788,7 @@ void releaseTypedNotes(App& app, std::map<SDL_Scancode, HeldNote>& held) {
 //   collab demo-cursor <same> (the simulated collaborator's pointer, --show collab-cursors) · collab cursors <file>
 //   (JSON: cursors shown and what each is over here) · collab pixel <file>; signals collab-cursor:<kind>:shown|hidden,
 //   collab-cursor-window:<window>:shown|hidden
+//   signals plugin-not-responding, plugin-responding-again (HostedUi.cpp: a plugin in its own process)
 //   J-111g: collab picture <file|#RRGGBB> · collab panel · collab pictures <file> (JSON: members' pictures announced,
 //   received, kept, drawn, a pixel) · collab open-editor chN · collab demo-cursor-plugin chN|none · collab trace-reset;
 //   signals collab-picture:<name> (drawn here), collab-picture-kept:<name> (kept on this computer, the one drawn),
@@ -1684,6 +1813,7 @@ void releaseTypedNotes(App& app, std::map<SDL_Scancode, HeldNote>& held) {
 //   K-9: save <file> (the project, plugin state included) · rmchan <index> (removes a channel, its plugin window open or not);
 //   K-148: knobs (every knob / plugin editor control drawn last frame: item, window, id, name, value, normalized value and default,
 //   centre, size, to stdout) · atknob <item hex> [dx dy] (the pointer to that knob's centre plus logical px) · closepopups
+//   K-499: scalehandle (the piano roll's time-scale handle: box, span, readout, undo position, to stdout)
 //   atitem "<label>" [dx dy]: the pointer to the centre of the item so labelled last frame (menu and popup rows first;
 //     a trailing * matches the start of a label), so scripts pick menu rows by name, not by a pixel offset
 //   GitHub #93: sdlrel dx dy (a motion of (dx, dy) window pixels: the place stops at the window's edge, the travel goes on) ·
@@ -1694,6 +1824,9 @@ std::string devShotPending;
 std::string devStackPending;  // 0.7.8: dev-input "stackshot"
 // Tests: GRIDLINE_NO_RAISE_ON_PRESS=1 runs without ui::raiseOnPress (the behaviour before it, for comparison).
 const bool noRaiseOnPress = std::getenv("GRIDLINE_NO_RAISE_ON_PRESS") != nullptr;
+int devFontGrow = 0;  // GSF A2: dev "fontgrow"
+bool devFitNote = false;    // ... of a note processor: its whole panel
+bool devFitHeader = false;  // the header check reads this frame (HeaderAudit.h)
 bool devFitNoDraw = false;  // K-147: a fitall sweep without screenshots only lays windows out (no GL drawing)
 bool devNoDraw = false;     // --no-draw: frames are laid out, not drawn (a slow software OpenGL spends most of a frame drawing);
                             // the frames a script's "shot" or --screenshot saves are drawn all the same
@@ -1707,6 +1840,7 @@ struct DevWait {
   Uint64 start = 0;
   bool on = false;
   double uiStart = 0;  // the interface's clock (ImGui::GetTime) when the wait began
+  int bar = -1;  // K-627: "waitfor bar": the bar the wait began in
 } devWait;
 // A --dev-input script counts frames, and two of its events a frame or two apart mean a quick
 // double-click or one wheel gesture. On a slow machine (software OpenGL on a shared runner) a frame
@@ -1746,13 +1880,14 @@ double devLoadAverage() {
 #endif
 }
 // J-108: true while a "waitfor" holds the script's frame count (checked once per frame).
-bool devWaitHolds() {
+bool devWaitHolds(const App& app) {
   if (!devWait.on) return false;
   const double t = static_cast<double>(SDL_GetPerformanceCounter() - devWait.start) / static_cast<double>(SDL_GetPerformanceFrequency());
   if (devWait.name.rfind("file:", 0) == 0 && !devsig::reached(devWait.name)) {  // K-B: "waitfor file:<path>": the file exists
     std::error_code ec;
     if (fs::exists(fs::u8path(devWait.name.substr(5)), ec)) devsig::reach(devWait.name);
   }
+  if (devWait.name.rfind("gridbar:", 0) == 0 && livelook::sessionRecordBars(app) >= std::atof(devWait.name.c_str() + 8)) devsig::reach(devWait.name);  // K-670: the clip being recorded has played that many bars
   const bool reached = devsig::reached(devWait.name);
   // A wait that times out gives the interface that much of its own clock too (kDevInputMaxStep):
   // animations a script waits for get their time on a slow machine as well.
@@ -1775,6 +1910,19 @@ bool gIdleFrame = false;       // K-142: this frame is one of the idle ones (Idl
 // 0.7.8: the mouse buttons the system holds in a scripted run (down / up / sdldown / sdlup set them,
 // "lostup" lets one go where Gridline never hears of it), in place of SDL_GetGlobalMouseState.
 unsigned gDevSystemButtons = 0;
+// K-516: SDL's button number as ImGui counts them (-1 for none).
+int imguiButtonOf(Uint8 b) {
+  switch (b) {
+    case SDL_BUTTON_LEFT: return 0;
+    case SDL_BUTTON_RIGHT: return 1;
+    case SDL_BUTTON_MIDDLE: return 2;
+    case SDL_BUTTON_X1: return 3;
+    case SDL_BUTTON_X2: return 4;
+    default: return -1;
+  }
+}
+// K-516: a wait this long for a plugin's interface (opening or closing it) drops the clicks made meanwhile.
+constexpr uint32_t kUiWaitDropMs = 250;
 struct DevInputLine {
   int frame = 0;
   std::string cmd, a0, a1, a2;
@@ -1786,6 +1934,7 @@ struct DevInputLine {
 //   atlane <tick> [dy]: the pointer over the chord lane at song tick <tick>
 //   harmonytype "<chords>" [bar]: types chords into the lane from that bar (1-based; one bar each), one undo step
 //   harmonykey <root 0..11> <scale index> [bar]: the key from that bar
+std::vector<gl::ObjectId> devPlacedClips;  // K-477 H0 (dev): the clips harmonyplace placed, in order (atclip pN)
 bool devHarmonyCommand(gl::App& app, const DevInputLine& l, int frame, ImVec2& pointer) {
   using namespace gl;
   ImGuiIO& io = ImGui::GetIO();
@@ -1826,6 +1975,41 @@ bool devHarmonyCommand(gl::App& app, const DevInputLine& l, int frame, ImVec2& p
     std::fflush(stdout);
     return true;
   }
+  if (l.cmd == "mem") {  // K-471: mem <label>: a memory snapshot (--mem-report)
+    perfreport::memory(app, l.a0.empty() ? std::string("mem") : l.a0);
+    return true;
+  }
+  // K-474 (shots): "dropouts realtime on|off" sets the real-time audio clock as a device would (hidden runs
+  // have none); "dropouts fake N" counts N device callbacks held past a 32-frame deadline.
+  if (l.cmd == "dropouts" && l.a0 == "realtime") {
+    app.audioClockRealtime = l.a1 != "off";
+    return true;
+  }
+  if (l.cmd == "dropouts" && l.a0 == "fake") {
+    for (int k = std::max(0, std::atoi(l.a1.c_str())); k > 0; --k) {
+      const AudioEngine::CallbackClock c(app.engine, 32);
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+  }
+  if (l.cmd == "dropouts") {  // K-474: device callbacks timed against their deadline (AudioEngine::CallbackClock)
+    std::printf("dropouts frame %d: callbacks %llu missed %llu near %llu realtime %d since-play %llu\n", frame,
+                static_cast<unsigned long long>(app.engine.deviceCallbacks()), static_cast<unsigned long long>(app.engine.deadlineMisses()),
+                static_cast<unsigned long long>(app.engine.deadlineNearMisses()), app.audioClockRealtime ? 1 : 0,
+                static_cast<unsigned long long>(app.perf.drops.dropouts(app.engine.deadlineMisses())));
+    std::fflush(stdout);
+    return true;
+  }
+  if (l.cmd == "frametimes") {  // K-471: the longest and second longest frame (work, wall and CPU) and the average since the last one; then reset
+    std::printf("frametimes frame %d: longest %.2f ms second %.2f ms average %.2f ms frames %d longest cpu %.2f ms second cpu %.2f ms\n", frame,
+                devLongestFrameMs, devSecondFrameMs, devFrameCount ? devFrameMsSum / devFrameCount : 0.0, devFrameCount, devLongestFrameCpuMs,
+                devSecondFrameCpuMs);
+    std::fflush(stdout);
+    devLongestFrameMs = devSecondFrameMs = devFrameMsSum = 0;
+    devLongestFrameCpuMs = devSecondFrameCpuMs = 0;
+    devFrameCount = 0;
+    return true;
+  }
   if (l.cmd == "cpu") {  // c080-hype-bugs: the audio load meter's reading (what the CPU readouts show)
     std::printf("cpu frame %d engine %.3f realtime %d shown %s\n", frame, static_cast<double>(app.engine.cpuLoad()), app.audioClockRealtime ? 1 : 0,
                 App::cpuNumber(app.cpuLoadShown()).c_str());
@@ -1844,6 +2028,17 @@ bool devHarmonyCommand(gl::App& app, const DevInputLine& l, int frame, ImVec2& p
       io.AddMousePosEvent(pointer.x, pointer.y);
     } else {
       std::printf("atchord frame %d: %s not shown\n", frame, l.a0.c_str());
+      std::fflush(stdout);
+    }
+    return true;
+  }
+  if (l.cmd == "atplus" || l.cmd == "atsuggest") {  // K-477 H6: the "+" after the last chord / suggestion <i>
+    ImVec2 c;
+    if (l.cmd == "atplus" ? harmonyui::plusCentre(c) : harmonyui::suggestRowCentre(std::atoi(l.a0.c_str()), c)) {
+      pointer = c;
+      io.AddMousePosEvent(pointer.x, pointer.y);
+    } else {
+      std::printf("%s frame %d: not shown\n", l.cmd.c_str(), frame);
       std::fflush(stdout);
     }
     return true;
@@ -1889,6 +2084,90 @@ bool devHarmonyCommand(gl::App& app, const DevInputLine& l, int frame, ImVec2& p
     app.doc.editHarmony("type chords", [&](Harmony& h, Song& ids) { harmony::typeChords(h, ids, at, mm.barLenAt(at), text); });
     return true;
   }
+  if (l.cmd == "harmonyplace") {  // K-477 H0: harmonyplace <track> <bar> [bars]: a clip of the current pattern there
+    const MeterMap mm(app.doc.song());
+    const Tick at = mm.barStart(std::max(0, std::atoi(l.a1.c_str()) - 1));
+    const int bars = l.a2.empty() ? 0 : std::max(1, std::atoi(l.a2.c_str()));
+    const ObjectId id = app.doc.addClip(app.curPattern, std::max(0, std::atoi(l.a0.c_str())), at, bars ? bars * mm.barLenAt(at) : 0);
+    devPlacedClips.push_back(id);  // (atclip p1, p2, ...)
+    std::printf("harmonyplace frame %d: clip %u start %lld\n", frame, static_cast<unsigned>(id), static_cast<long long>(at));
+    std::fflush(stdout);
+    return true;
+  }
+  if (l.cmd == "atclip") {  // K-477 H0: atclip <clip id | pN> [dx dy]: the pointer to the middle of that playlist clip (last frame;
+    // pN: the N-th clip harmonyplace placed)
+    ImVec2 p0, p1;
+    ObjectId cid = static_cast<ObjectId>(std::strtoul(l.a0.c_str(), nullptr, 10));
+    if (!l.a0.empty() && l.a0[0] == 'p') {
+      const size_t n = static_cast<size_t>(std::max(1, std::atoi(l.a0.c_str() + 1)));
+      cid = n <= devPlacedClips.size() ? devPlacedClips[n - 1] : kNoId;
+    }
+    if (devPlaylistClipRect(cid, p0, p1)) {
+      pointer = ImVec2((p0.x + p1.x) * 0.5f + std::strtof(l.a1.c_str(), nullptr), (p0.y + p1.y) * 0.5f + std::strtof(l.a2.c_str(), nullptr));
+      io.AddMousePosEvent(pointer.x, pointer.y);
+    } else {
+      std::printf("atclip frame %d: %s not shown\n", frame, l.a0.c_str());
+      std::fflush(stdout);
+    }
+    return true;
+  }
+  if (l.cmd == "atpiano") {  // K-477 H2: atpiano <tick> <pitch> [dx dy]: the pointer onto that piano roll cell (last frame)
+    ImVec2 at;
+    if (devPianoPoint(static_cast<Tick>(std::atoll(l.a0.c_str())), std::atoi(l.a1.c_str()), at)) {
+      pointer = ImVec2(at.x + std::strtof(l.a2.c_str(), nullptr), at.y);
+      io.AddMousePosEvent(pointer.x, pointer.y);
+    } else {
+      std::printf("atpiano frame %d: the piano roll is not shown\n", frame);
+      std::fflush(stdout);
+    }
+    return true;
+  }
+  if (l.cmd == "recsets") {  // K-358 R3: the record setups ("<name>:<armed tracks>")
+    std::string r;
+    for (const RecSet& x : app.doc.song().recordSetups) {
+      int n = 0;
+      for (const RecSet::Track& t : x.tracks) n += t.armed ? 1 : 0;
+      r += " [" + x.name + "]:" + std::to_string(n);
+    }
+    std::printf("recsets frame %d:%s recallx%s\n", frame, r.empty() ? " none" : r.c_str(), recsetsui::devRecallX().c_str());
+    std::fflush(stdout);
+    return true;
+  }
+  if (l.cmd == "locations") {  // K-358 R1: the locations, a waiting recall and the time selection (LocationsUi.h)
+    std::printf("locations frame %d: %s\n", frame, locui::devReport(app).c_str());
+    std::fflush(stdout);
+    return true;
+  }
+  if (l.cmd == "fitchords") {  // K-477 H3: the Fit to chords popover's state (FitChordsUi.h)
+    std::printf("fitchords frame %d: %s\n", frame, fitui::devReport(app).c_str());
+    std::fflush(stdout);
+    return true;
+  }
+  if (l.cmd == "harmonyctx") {  // K-477 H0 (A9): where the piano roll reads the chords and key, and the tones there
+    const Song& s = app.doc.song();
+    const Tick at = harmonyui::patternAt(app, app.curPattern);
+    bool tones[12] = {};
+    const bool has = harmonyui::chordTonesAt(s, at, tones);
+    std::string bits;
+    for (bool t : tones) bits += t ? '1' : '0';
+    Tick dotsAt = -1;
+    uint16_t dots = 0;
+    devPianoKeyDots(dotsAt, dots);
+    std::string dbits;
+    for (int k = 0; k < 12; ++k) dbits += (dots >> k) & 1u ? '1' : '0';
+    std::printf("harmonyctx frame %d: pattern %u from %u at %lld key %d tones %s chordTones %d snap %d dots %s dotsAt %lld stamp %d\n", frame,
+                static_cast<unsigned>(app.curPattern), static_cast<unsigned>(app.pianoFromClip), static_cast<long long>(at), ops::keyAt(s, at).root,
+                has ? bits.c_str() : "none", app.settings.getBool("piano.chordTones") ? 1 : 0, app.settings.getBool("piano.snapChordTones") ? 1 : 0,
+                dbits.c_str(), static_cast<long long>(dotsAt), app.piano.stampAuto);
+    {  // K-477 H6: the hollow dots of the next chord (pitch classes), none outside its last beat
+      const uint16_t nx = devPianoNextDots();
+      std::string nb;
+      for (int k = 0; k < 12; ++k) nb += (nx >> k) & 1u ? '1' : '0';
+      std::printf("harmonyctx frame %d: next %s\n", frame, nx ? nb.c_str() : "none");
+    }
+    std::fflush(stdout);
+    return true;
+  }
   if (l.cmd == "harmonykey") {
     const Song& s = app.doc.song();
     const MeterMap mm(s);
@@ -1910,6 +2189,7 @@ bool devHarmonyCommand(gl::App& app, const DevInputLine& l, int frame, ImVec2& p
 //     thread brings it, also while the interface sleeps drawing nothing)
 //   midiopen: the open inputs (their port numbers, the notes each holds), the selected output, the note-offs sent
 //     for inputs that closed, the listed inputs, the background rescans started
+//   played dump|summary [seconds] | clear: K-479: the played log (every event and note played; summary: the count line)
 bool devMidiCommand(App& app, const DevInputLine& l, int frame) {
   if (l.cmd == "midiretry") {
     if (app.midi) {
@@ -1924,6 +2204,11 @@ bool devMidiCommand(App& app, const DevInputLine& l, int frame) {
     if (l.args.size() >= 3 && (l.args[0] == "in" || l.args[0] == "out")) {
       midiFakeSetPort(l.args[0] == "out", l.args[2], l.args[1] == "add");
       std::printf("midifake frame %d: %s %s \"%s\"\n", frame, l.args[0].c_str(), l.args[1].c_str(), l.args[2].c_str());
+    } else if (l.args.size() >= 4 && l.args[0] == "ump" && app.midi) {  // K-479 P6b: ump <device> <word0> <word1> [<word2> <word3>] (hex)
+      midi2::UmpPacket pkt{};
+      for (size_t i = 2; i < l.args.size() && i < 6; ++i) pkt.words[i - 2] = static_cast<uint32_t>(std::strtoul(l.args[i].c_str(), nullptr, 16));
+      const bool sent = app.midi->deviceUmp(l.args[1], pkt);
+      std::printf("midifake frame %d: ump \"%s\" %08X %08X %s\n", frame, l.args[1].c_str(), pkt.words[0], pkt.words[1], sent ? "delivered" : "not-open");
     } else if (l.args.size() >= 3 && l.args[0] == "send" && app.midi) {
       std::vector<unsigned char> msg;
       for (size_t i = 2; i < l.args.size(); ++i) {
@@ -1943,6 +2228,23 @@ bool devMidiCommand(App& app, const DevInputLine& l, int frame) {
         std::fflush(stdout);
       }).detach();
       std::printf("midifake frame %d: later %d ms \"%s\"\n", frame, ms, l.args[2].c_str());
+    } else if (l.args.size() >= 3 && l.args[0] == "burst" && app.midi) {
+      // K-479 (R1): "midifake burst <pairs> "<input>"": from a thread of its own, <pairs> notes (on and off) with
+      // a pitch bend between them, as fast as it can, while the interface runs; prints "midifake burst-done" when sent.
+      const int pairs = std::max(0, std::atoi(l.args[1].c_str()));
+      MidiManager* m = app.midi.get();
+      std::thread([m, pairs, device = l.args[2]] {
+        int sent = 0;
+        for (int i = 0; i < pairs; ++i) {
+          const unsigned char key = static_cast<unsigned char>(36 + i % 48);
+          sent += m->deviceMessage(device, {0x90, key, 100}) ? 1 : 0;
+          sent += m->deviceMessage(device, {0xE0, 0, static_cast<unsigned char>(i % 128)}) ? 1 : 0;
+          sent += m->deviceMessage(device, {0x80, key, 0}) ? 1 : 0;
+        }
+        std::printf("midifake burst-done: %d sent\n", sent);
+        std::fflush(stdout);
+      }).detach();
+      std::printf("midifake frame %d: burst %d \"%s\"\n", frame, pairs, l.args[2].c_str());
     }
     std::fflush(stdout);
   } else if (l.cmd == "midifake" && l.args.size() >= 2 && l.args[0] == "sent" && app.midi) {
@@ -2023,6 +2325,39 @@ bool devMidiCommand(App& app, const DevInputLine& l, int frame) {
     }
     std::fflush(stdout);
   } else if (surfaceui::devCommand(app, l.cmd, l.args, frame)) {  // surface list | log | sent | clear
+  } else if (l.cmd == "capture") {  // K-479: capture [phrase|bars <n>|all] [merged|takes] [quantize] [punch] [recorded] | capture state | capture layout
+    capture::devCommand(app, l.args, frame);
+  } else if (l.cmd == "played" && app.playedLog) {
+    // K-479: "played dump|summary [seconds]": the played log (its last 600 s, or <seconds>): a summary line, each event
+    // ("  ev <input> <status> <d1> <d2> flags <f> mark <ch> <pitch> <consumed> <recording> | none") and each note
+    // ("  note <ch> <pitch> <vel> <length ms> marked <0|1> held <0|1> rec <0|1>"); "played clear".
+    if (!l.args.empty() && l.args[0] == "clear") {
+      auto lk = app.lockPlayed();
+      app.playedLog->clear();
+      std::printf("played frame %d: cleared\n", frame);
+    } else {
+      const bool summary = !l.args.empty() && l.args[0] == "summary";  // (the summary line only)
+      const double seconds = l.args.size() >= 2 ? std::atof(l.args[1].c_str()) : 600.0;
+      const double now = MidiManager::clockNow();
+      auto lk = app.lockPlayed();
+      PlayedLog& log = *app.playedLog;
+      const auto ev = log.events(now - seconds, now);
+      const auto notes = played::notesOf(log, ev, app.selChannel, now);
+      std::printf("played frame %d: events %zu notes %zu written %llu capacity %zu keep %.0f listening %d expression %d\n", frame, ev.size(),
+                  notes.size(), static_cast<unsigned long long>(log.written()), log.capacity(), log.keepSeconds, log.enabled ? 1 : 0,
+                  log.keepExpression ? 1 : 0);
+      for (const PlayedEvent& e : ev) {
+        if (summary) break;
+        const PlayedMark* m = log.markOf(e.seq);
+        char mk[96] = "none";
+        if (m) std::snprintf(mk, sizeof mk, "%u %d %d %d", static_cast<unsigned>(m->channel), m->pitch, m->consumed, m->recording);
+        std::printf("  ev \"%s\" %02X %d %d flags %d mark %s\n", e.port ? log.portName(e.port).c_str() : "(gridline)", e.status, e.d1, e.d2, e.flags, mk);
+      }
+      for (const PlayedNote& n : notes)
+        if (!summary) std::printf("  note %u %d %d %.0f marked %d held %d rec %d\n", static_cast<unsigned>(n.channel), n.pitch, n.velocity, (n.off - n.on) * 1000.0,
+                    n.marked ? 1 : 0, n.held ? 1 : 0, n.at.recording);
+    }
+    std::fflush(stdout);
   } else {
     return false;
   }
@@ -2094,18 +2429,35 @@ void devPianoCommand(App& app, const DevInputLine& l, int frame) {
     pianoToolbarState(vib, zoom);
     std::printf("pianobar frame %d: vibrato icon %d zoom buttons %d vibrato tool %d tool %d fold %s\n", frame, vib, zoom, app.piano.tool == Tool::Vibrato ? 1 : 0,
                 static_cast<int>(app.piano.tool), pianoToolbarFold().c_str());
+  } else if (l.cmd == "scalehandle") {  // K-499 (GitHub #93): the piano roll's time-scale handle last frame
+    const PianoScaleHandle& h = pianoScaleHandle();
+    std::printf("scalehandle frame %d: shown %d hover %d dragging %d box %.1f %.1f %.1f %.1f span %lld %lld count %d readout x%.2f undo %zu tag %.1f %.1f %.1f %.1f fill %08X popup %08X round %.1f ink %08X valueink %08X inkbg %08X marker %.1f rows %.1f %.1f keys %.1f drawn %.1f %.1f\n", frame,
+                h.shown ? 1 : 0, h.hover ? 1 : 0, h.dragging ? 1 : 0, static_cast<double>(h.x0), static_cast<double>(h.y0), static_cast<double>(h.x1),
+                static_cast<double>(h.y1), static_cast<long long>(h.first), static_cast<long long>(h.last), h.count, h.factor, app.doc.history().position(),
+                static_cast<double>(h.tx0), static_cast<double>(h.ty0), static_cast<double>(h.tx1), static_cast<double>(h.ty1), h.tagFill, h.popupFill,
+                static_cast<double>(h.tagRound), h.factorInk, h.valueInk, h.factorBg, static_cast<double>(h.markX), static_cast<double>(h.rowY0),
+                static_cast<double>(h.rowY1), static_cast<double>(h.keysX0), static_cast<double>(h.drawnY0), static_cast<double>(h.drawnY1));
   } else if (l.cmd == "lane") {
     const PianoLaneGeometry& g = pianoLaneGeometry();
     std::printf("lane frame %d: x0 %.3f pxPerTick %.6f yTop %.2f yBottom %.2f valid %d pitchY0 %.2f rowH %.3f preview %d live %d"
                 " view sx %.3f sy %.3f grid %.2f %.2f %.2f %.2f hthumb %.3f %.3f y %.2f vthumb %.3f %.3f x %.2f\n",
                 frame, g.x0, g.pxPerTick, g.yTop, g.yBottom, g.valid ? 1 : 0, g.pitchY0, g.rowH, g.preview, app.engine.liveHeld(), g.scrollX,
                 g.scrollY, g.gridX0, g.gridY0, g.gridX1, g.gridY1, g.hThumb0, g.hThumb1, g.hBarY, g.vThumb0, g.vThumb1, g.vBarX);
+  } else if (l.cmd == "pianolane") {  // K-655 (dev): pianolane <0..7>: the lower lane shows that property (0 velocity ... 7 note timbre)
+    devPianoLane(std::atoi(l.a0.c_str()));
+  } else if (l.cmd == "pianodrawn") {  // K-655 (dev): notes the lower lane and the ghost notes went through and drew last frame
+    const PianoDrawn& d = pianoDrawn();
+    std::printf("pianodrawn frame %d: lane %d of %d ghosts %d of %d\n", frame, d.lane, d.laneNotes, d.ghosts, d.ghostNotes);
   } else if (!pat || ch == kNoId) {
     std::printf("%s frame %d: no pattern / channel\n", l.cmd.c_str(), frame);
   } else if (l.cmd == "pianosnap") {  // K-28: pianosnap <mode name, e.g. Line, None, "1/4 step">: the piano roll's snap
     for (int i = 0; i < kSnapCount; ++i)
       if (l.args.size() >= 1 && l.args[0] == snapName(static_cast<Snap>(i))) app.piano.snap = static_cast<Snap>(i);
     std::printf("pianosnap frame %d: %s grid %lld\n", frame, snapName(app.piano.snap), static_cast<long long>(static_cast<Tick>(app.piano.effGrid)));
+  } else if (l.cmd == "pianozoom") {  // K-499 (dev): pianozoom <px per tick> [<tick>]: the piano roll's time zoom, scrolled to the start (or that tick)
+    app.piano.pxPerTick = static_cast<float>(std::clamp(std::atof(l.a0.c_str()), 0.01, 8.0));
+    app.piano.scrollX = static_cast<float>(std::max(0.0, std::atof(l.a1.c_str())) * static_cast<double>(app.piano.pxPerTick));
+    std::printf("pianozoom frame %d: %.4f\n", frame, static_cast<double>(app.piano.pxPerTick));
   } else if (l.cmd == "pianogridfirm") {  // pianogridfirm <0..3>: the piano roll grid's firmness (0 = as before)
     app.piano.gridFirm = static_cast<float>(std::clamp(std::atof(l.a0.c_str()), 0.0, 3.0));
     std::printf("pianogridfirm frame %d: %.2f\n", frame, static_cast<double>(app.piano.gridFirm));
@@ -2194,6 +2546,7 @@ struct DevLabelItem {
   std::string label;  // as shown: the text before any "##"
   ImVec2 min, max;
   bool popup = false;  // in a popup or menu window
+  bool disabled = false;  // K-581
   ImVec2 clipMin, clipMax;  // K-442: its window's clip rect then (a scrolled body's or the dialog's)
   ImGuiID root = 0;         // K-442: its root window
 };
@@ -2215,6 +2568,7 @@ void devLabelHook(ImGuiID, const char* label, int) {
   it.min = g.LastItemData.Rect.Min;
   it.max = g.LastItemData.Rect.Max;
   it.popup = (g.CurrentWindow->RootWindow->Flags & ImGuiWindowFlags_Popup) != 0;
+  it.disabled = (g.CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
   it.clipMin = g.CurrentWindow->ClipRect.Min;
   it.clipMax = g.CurrentWindow->ClipRect.Max;
   it.root = g.CurrentWindow->RootWindow->ID;
@@ -2291,7 +2645,9 @@ void devDialogFit(const std::vector<std::string>& labels, int frame) {
   std::fflush(stdout);
 }
 
+static bool gDevHelpTestWindow = false;  // K-482 H2: "helptestwindow": a hinted and an unhinted button (the coverage test)
 static std::string gDevLastHint;  // hunt-1119: the hint the last frame showed (the dev input runs after it is cleared)
+static bool gDevRectProbe = false;  // K-482 H5: the help test window's rectangle-hover probe (whatsthis)
 
 // K-459: dev input that opens the windows and menus --show / --menu open at the start, during a run
 // (one run checks them all): "devmenu <name> | off", "show <window> | none".
@@ -2315,6 +2671,8 @@ static bool windowDevCommand(App& app, const std::string& cmd, const std::string
   else if (w.rfind("settings:", 0) == 0) app.showSettings = true, app.settingsTab = std::atoi(w.c_str() + 9);
   return true;
 }
+
+static bool gDevCornerReport = false;  // K-499: "corners" (reported before the frame renders, with the layout's style in place)
 
 void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
   ImGuiIO& io = ImGui::GetIO();
@@ -2381,6 +2739,7 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
           fit.types.push_back(p.type);
     }
   devFitNoDraw = fit.on && fit.shots.empty();
+  devFitHeader = fit.on && hdraudit::on();
   if (fresh && fit.on) {
     if (fit.i >= fit.types.size()) {
       std::printf("edfit done %zu\n", fit.types.size());
@@ -2398,6 +2757,8 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         fit.last = ImVec2(0, 0);
         fit.t0 = SDL_GetTicks();
       }
+      devFitNote = info && info->kind == PluginKind::NoteFx;
+      if (hdraudit::on()) app.channelTab = devFitNote ? 1 : 0;  // (a note processor's panel stands on the Misc page)
       if (fit.f == 0 && info) {
         if (fit.chan != kNoId) app.doc.removeChannel(fit.chan);
         fit.chan = kNoId;
@@ -2410,8 +2771,8 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
           app.doc.addNoteFx(fit.chan, type);
         } else if (app.doc.song().mixer.size() > 1) {
           const ObjectId mt = app.doc.song().mixer[1].id;
-          app.doc.setSlotPlugin(mt, kEffectSlots - 1, type);
-          app.fxEditor = {mt, kEffectSlots - 1};
+          app.doc.setSlotPlugin(mt, kDefaultEffectSlots - 1, type);
+          app.fxEditor = {mt, kDefaultEffectSlots - 1};
         }
         app.syncEngine();
       }
@@ -2423,6 +2784,7 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         std::printf("edfit plugin %s kind %d frames %d settled %d ms %llu\n", type.c_str(), info ? static_cast<int>(info->kind) : -1, fit.f,
                     fit.stable >= 2 ? 1 : 0, static_cast<unsigned long long>(SDL_GetTicks() - fit.t0));
         edzoomui::devDump(key);
+        if (hdraudit::on()) hdraudit::print(type);
         if (!fit.shots.empty()) devShotPending = fit.shots + "/" + std::to_string(fit.i) + "_" + type + ".ppm";
         fit.f = 0;
         ++fit.i;
@@ -2435,7 +2797,8 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
   }
   if (fresh && devFlpAsk && frame == 3) {  // K-110 layout check: the FL export options window
     devFlpAsk = false;
-    flpexport::askAndStart(app, (std::filesystem::path(app.configDir()) / "dev-flp-export" / "check.flp").string(), false);
+    const char* name = std::getenv("GRIDLINE_DEV_FLP_NAME");  // K-538: tests give it a long file name
+    flpexport::askAndStart(app, (std::filesystem::path(app.configDir()) / "dev-flp-export" / (name && *name ? name : "check.flp")).string(), false);
   }
   for (const auto& l : script) {
     if (!fresh || l.frame != frame) continue;
@@ -2486,6 +2849,19 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     if (viewports::devCommand(app, l.cmd, l.args, frame)) continue;  // J-113
     if (chromebanner::devCommand(l.cmd, l.args, frame)) continue;  // K-315: banner time <s> | run | next | stats
     if (pluginWindowDevCommand(app, l.cmd, l.args, frame)) continue;  // plugin windows, their channel strip
+    if (l.cmd == "combofit") {  // K-547: combofit [all|clear]: every dropdown whose value did not fit its width so far (all: every one seen)
+      if (!l.args.empty() && l.args[0] == "clear") {
+        ui::combofit::clear();
+      } else if (!l.args.empty() && l.args[0] == "buttons") {  // K-545: worded buttons of a fixed width too, from here on
+        ui::combofit::watchButtons();
+      } else {
+        const bool all = !l.args.empty() && l.args[0] == "all";  // combofit all: every dropdown seen, with ok / MISS
+        const std::string r = ui::combofit::report(all);
+        std::printf("COMBOFIT %d\n%s", static_cast<int>(std::count(r.begin(), r.end(), '\n')), r.c_str());
+      }
+      std::fflush(stdout);
+      continue;
+    }
     if (renderui::devCommand(app, l.cmd, l.args, frame)) continue;  // K-254: render ...
     if (araui::devCommand(app, l.cmd, l.args)) continue;  // K-465: ara state | open | close | link | remove | print | capture
     if (packs::devCommand(app, l.cmd, l.args)) continue;  // K-15: loupe [pin <tab|below|left|right|float> | unpin]
@@ -2493,10 +2869,13 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     if (idsweep::devCommand(l.cmd, l.args, frame)) continue;
     if (windowDevCommand(app, l.cmd, l.a0)) continue;  // K-459: devmenu <name> | off · show <window> | none  // 0.7.8: idconflicts · idsweep <windows> [max] [dwell] | stop | demo (IdSweep.h)
     if (recordrows::devCommand(app, l.cmd, l.args, frame)) continue;  // K-123: takes, input filter, recover, arming
+    if (compui::devCommand(app, l.cmd, l.args, frame)) continue;  // K-358 R4: comp versions
+    if (recsetupui::devCommand(app, l.cmd, l.args, frame)) continue;  // K-524: the record set-up question
     if (recmore::devCommand(app, l.cmd, l.args, frame)) continue;  // K-123 (0.7.7): quick punch, capture, start, latency
     if (gestureui::devCommand(app, l.cmd, l.args, frame, pointer)) continue;  // K-410: pinch, smartzoom, pan, gestures
-    // Three chains of commands: one long else-if chain goes past MSVC's nesting limit (C1061).
-    bool middle = false, secondHalf = false;
+    // The commands in parts, each a chain of its own: an else-if counts as one more nested block, and MSVC allows 128 (C1061).
+    // tests/nesting_depth.py keeps every chain far from that: start a new part as below when one grows past about 30 commands.
+    bool nextPart = false;
     if (l.cmd == "move") {
       pointer = ImVec2(std::strtof(l.a0.c_str(), nullptr), std::strtof(l.a1.c_str(), nullptr));
       io.AddMousePosEvent(pointer.x, pointer.y);
@@ -2510,6 +2889,13 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       const int b = std::atoi(l.a0.c_str());
       if (b >= 0 && b < 8) gDevSystemButtons &= ~(1u << b);
     }
+    else if (l.cmd == "mousestate") {  // K-516: the buttons ImGui holds and the ones the system holds (bit per button)
+      unsigned held = 0;
+      for (int b = 0; b < ImGuiMouseButton_COUNT; ++b)
+        if (ImGui::IsMouseDown(b)) held |= 1u << b;
+      std::printf("mousestate frame %d: held %u system %u clips-offered %zu\n", frame, held, gDevSystemButtons, dragout::clipsOffered());
+      std::fflush(stdout);
+    }
     else if (l.cmd == "sdlrel") {
       // GitHub #93: "sdlrel dx dy": a pointer motion of (dx, dy) window pixels as the system reports it
       // at the window's edge: the place stops at the edge (clamped to the window), the travel goes on.
@@ -2517,7 +2903,7 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       int ww = 1, wh = 1;
       if (w) SDL_GetWindowSize(w, &ww, &wh);
       const int dx = std::atoi(l.a0.c_str()), dy = std::atoi(l.a1.c_str());
-      devSdlPointer = {std::clamp(devSdlPointer.first + dx, 0, std::max(0, ww - 1)), std::clamp(devSdlPointer.second + dy, 0, std::max(0, wh - 1))};
+      devSdlPointer = {gl::clampSafe(devSdlPointer.first + dx, 0, std::max(0, ww - 1)), gl::clampSafe(devSdlPointer.second + dy, 0, std::max(0, wh - 1))};
       SDL_Event e{};
       e.type = SDL_MOUSEMOTION;
       e.motion.windowID = w ? SDL_GetWindowID(w) : 0;
@@ -2645,6 +3031,75 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
                     app.doc.history().position());
         for (size_t i = 0; i < g.pts.size(); ++i)
           std::printf("  pt %zu x %.4f v %.4f k %.4f\n", i, g.pts[i][0] / std::max(1e-9, g.span), g.pts[i][1], g.pts[i][2]);
+        // K-539: the screen span the points map into (x 0..1 of pts runs x0..x1), after the points
+        std::printf("  area %.1f %.1f %.1f %.1f\n", static_cast<double>(g.x0), static_cast<double>(g.y0), static_cast<double>(g.x1),
+                    static_cast<double>(g.y1));
+      }
+      std::fflush(stdout);
+    }
+    else if (l.cmd == "ptat") {
+      // K-538: "ptat <name> <i>": where point i's handle is drawn against the scripted SDL pointer (logical px):
+      // a dragged point should sit under the pointer (within 1 px on each axis: the pointer
+      // lands on whole window pixels, so at 150 % a point can only be placed to two thirds of a design pixel).
+      pui::DevPoints g;
+      // ("ptat <name> drag": the point being dragged, whatever its index now: a point sorted past a neighbour)
+      const bool shown = pui::devPoints(l.a0, g);
+      const size_t i = static_cast<size_t>(std::max(0, l.a1 == "drag" ? g.drag : std::atoi(l.a1.c_str())));
+      if (!shown || (l.a1 == "drag" && g.drag < 0) || (g.at.empty() ? i >= g.pts.size() : i >= g.at.size())) {
+        std::printf("ptat frame %d: %s %zu not shown\n", frame, l.a0.c_str(), i);
+      } else {
+        const double ax = g.at.empty() ? g.x0 + g.pts[i][0] / std::max(1e-9, g.span) * (g.x1 - g.x0) : g.at[i].x;
+        const double ay = g.at.empty() ? g.y1 - g.pts[i][1] * (g.y1 - g.y0) : g.at[i].y;
+        const double px = devSdlPointer.first / static_cast<double>(devDragScale), py = devSdlPointer.second / static_cast<double>(devDragScale);
+        // the larger of the two axes' distance; "ptat <name> <i> x": across only (a point that rides a curve up and down)
+        const double off = l.a2 == "x" ? std::fabs(ax - px) : std::max(std::fabs(ax - px), std::fabs(ay - py));
+        std::printf("ptat frame %d: %s %zu at %.2f %.2f pointer %.2f %.2f drag %d off %.2f %s\n", frame, l.a0.c_str(), i, ax, ay, px, py, g.drag,
+                    off, off <= 1.0 ? "ok" : "MISS");
+      }
+      std::fflush(stdout);
+    }
+    else if (l.cmd == "setparam") {  // K-538: "setparam <owner id> <index> <value>": any parameter (a board LFO's Phase: index 2)
+      app.doc.setParam(ParamId{static_cast<ObjectId>(std::strtoul(l.a0.c_str(), nullptr, 10)), static_cast<uint32_t>(std::strtoul(l.a1.c_str(), nullptr, 10))},
+                       std::strtod(l.a2.c_str(), nullptr), false);
+      app.syncEngine();
+    }
+    else if (l.cmd == "chanparam") {  // K-544: "chanparam <channel id> <index>": a parameter of a channel's instrument (its index in the plugin), and the undo position
+      const ObjectId cid = static_cast<ObjectId>(std::strtoul(l.a0.c_str(), nullptr, 10));
+      const int k = std::atoi(l.a1.c_str());
+      const auto v = k >= 0 && app.doc.song().channel(cid) ? getParam(app.doc.song(), channelPluginParam(cid, k)) : std::nullopt;
+      if (v)
+        std::printf("chanparam frame %d: %d = %.4f undo %zu\n", frame, k, *v, app.doc.history().position());
+      else
+        std::printf("chanparam frame %d: %d not shown\n", frame, k);
+      std::fflush(stdout);
+    }
+    else if (l.cmd == "fxparam") {  // K-535: "fxparam <index>": a parameter of the effect in the effect window, and the undo position
+      const MixerTrack* mt = app.doc.song().mixerTrack(app.fxEditor.first);
+      const int slot = app.fxEditor.second, k = std::atoi(l.a0.c_str());
+      if (mt && slot >= 0 && slot < static_cast<int>(mt->slots.size()) && k >= 0 && k < static_cast<int>(mt->slots[static_cast<size_t>(slot)].plugin.params.size()))
+        std::printf("fxparam frame %d: %d = %.4f undo %zu\n", frame, k, static_cast<double>(mt->slots[static_cast<size_t>(slot)].plugin.params[static_cast<size_t>(k)]),
+                    app.doc.history().position());
+      else
+        std::printf("fxparam frame %d: %d not shown\n", frame, k);
+      std::fflush(stdout);
+    }
+    else if (l.cmd == "devview") {  // K-538: "devview <name> <a> <b>": a view for a graph to show (GraphDev.h)
+      pui::devViewRequest(l.a0, std::strtod(l.a1.c_str(), nullptr), std::strtod(l.a2.c_str(), nullptr));
+    }
+    else if (l.cmd == "dot") {
+      // K-538: "dot <name>": a graph's live dot against its drawn line (logical px): on the line within 1 px.
+      pui::DevDot d;
+      if (!pui::devDot(l.a0, d)) {
+        std::printf("dot frame %d: %s not shown\n", frame, l.a0.c_str());
+      } else {
+        // (the distance to the drawn line, not the y gap at the dot's x: that misleads where the line is steep)
+        double off = static_cast<double>(d.dist);
+        float want = 0;  // and, where the graph reports the engine's position, across at it
+        const bool hasWant = pui::devDotWanted(l.a0, want);
+        if (hasWant) off = std::max(off, std::fabs(static_cast<double>(d.x - want)));
+        std::printf("dot frame %d: %s at %.2f %.2f line %.2f%s run %d drawn %d dist %.2f off %.2f %s\n", frame, l.a0.c_str(), static_cast<double>(d.x),
+                    static_cast<double>(d.y), static_cast<double>(d.lineY), hasWant ? (" want " + std::to_string(want)).c_str() : "",
+                    d.run ? 1 : 0, d.frame, static_cast<double>(d.dist), off, off <= 1.0 ? "ok" : "MISS");
       }
       std::fflush(stdout);
     }
@@ -2723,9 +3178,14 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     else if (l.cmd == "scroll") io.AddMouseWheelEvent(std::strtof(l.a0.c_str(), nullptr), std::strtof(l.a1.c_str(), nullptr));
     else if (l.cmd == "momentum") devMomentum = {std::strtof(l.a0.c_str(), nullptr), std::strtof(l.a1.c_str(), nullptr), std::atoi(l.a2.c_str())};
     else if (l.cmd == "trace") devTrace = l.a0 != "off";
-    else if (l.cmd == "theme" && (l.a0 == "dark" || l.a0 == "light")) {  // "theme dark|light": as View > Dark theme does
+    else if (l.cmd == "theme" && (l.a0 == "dark" || l.a0 == "light" || l.a0 == "high-dark" || l.a0 == "high-light")) {
+      // "theme dark|light|high-dark|high-light": as View > Dark theme or Settings > Appearance does (K-475 A3)
       const dispconf::Snapshot before = dispconf::take(app.settings, dispconf::themeKeys());
-      theme::modeToSettings(l.a0 == "dark" ? theme::Mode::Dark : theme::Mode::Light, app.settings);
+      theme::modeToSettings(l.a0 == "dark"        ? theme::Mode::Dark
+                            : l.a0 == "light"     ? theme::Mode::Light
+                            : l.a0 == "high-dark" ? theme::Mode::HighDark
+                                                  : theme::Mode::HighLight,
+                            app.settings);
       theme::applyFromSettings(app.settings);
       ::gl::ui::confirmTheme(app, before, "Theme");
       std::fprintf(stderr, "DEV_THEME %s frame %d\n", l.a0.c_str(), ImGui::GetFrameCount());
@@ -2743,10 +3203,41 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     else if (l.cmd == "setting") {  // J-188: "setting <key> on|off": a switch changed as the Settings dialog does (live)
       if (l.a1 == "on" || l.a1 == "off") app.settings.set(l.a0, l.a1 == "on");
       else if (!l.a1.empty()) app.settings.set(l.a0, std::strtod(l.a1.c_str(), nullptr));  // K-136: "setting <key> <number>"
+    } else if (l.cmd == "toasts" && l.a0 == "list") {  // K-473 S6: "toasts list": the notification cards up now (English)
+      std::printf("toasts frame %d: %zu\n", frame, app.toasts.size());
+      for (const Toast& t : app.toasts) std::printf("  toast %s: %s\n", t.error ? "error" : t.warning ? "warning" : "info", t.english.c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "stall") {  // K-472 V9 (dev): stall <ms>: the UI thread waits, as on a loaded machine (timing checks)
+      std::this_thread::sleep_for(std::chrono::milliseconds(std::clamp(std::atoi(l.a0.c_str()), 0, 10000)));
     } else if (l.cmd == "toasts") app.toasts.clear();  // J-78: "toasts clear": no notification cards (control runs)
     else if (l.cmd == "toastaction") {  // K-112c checkpoint 55: "toastaction <n>": button n of the newest offer
       const bool ran = app.runToastAction(static_cast<size_t>(std::max(0, std::atoi(l.a0.c_str()))));
       std::printf("toastaction %s frame %d: %s\n", l.a0.c_str(), frame, ran ? "ran" : "none");
+      std::fflush(stdout);
+    } else {
+      nextPart = true;
+    }
+    if (nextPart) {
+    nextPart = false;
+    if (l.cmd == "notify" && !l.args.empty()) {  // K-534 (dev): notify plain|error|warning|offer "<text>": a notice as the app posts them
+      std::string text;
+      for (size_t i = 1; i < l.args.size(); ++i) text += (i > 1 ? " " : "") + l.args[i];
+      for (size_t at = text.find("\\n"); at != std::string::npos; at = text.find("\\n", at)) text.replace(at, 2, "\n");  // (\n: a line of its own)
+      if (l.a0 == "error") {
+        app.notify(text, true);
+      } else if (l.a0 == "offer") {  // two buttons, as an offer card has
+        app.notifyAction(text, {{"OK", [] {}}, {"Show", [] {}}}, 1e9);
+      } else {
+        app.notifyAction(text, {}, 1e9);  // (held up: a screenshot finds it)
+        if (l.a0 == "warning" && !app.toasts.empty()) app.toasts.back().warning = true;
+      }
+    } else if (l.cmd == "logtail") {  // #37 (dev): logtail [n]: the log's last n entries (1 by default), one line each
+      const std::vector<logging::Entry> all = logging::entries();
+      const size_t n = std::min(all.size(), static_cast<size_t>(std::max(1, l.a0.empty() ? 1 : std::atoi(l.a0.c_str()))));
+      for (size_t i = all.size() - n; i < all.size(); ++i) std::printf("logtail frame %d: %s\n", frame, logging::format(all[i]).c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "toastrects") {  // K-534: the cards' rectangles last frame (stacking checks)
+      std::printf("toastrects frame %d\n%s", frame, devToastRects().c_str());
       std::fflush(stdout);
     } else if (l.cmd == "toastlist") {  // checkpoint 55: the cards up now, with their buttons
       std::printf("toastlist frame %d: %zu\n", frame, app.toasts.size());
@@ -2755,7 +3246,11 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         for (const Toast::Action& ac : t.actions) {
           acts += " [" + ac.label + "]";
         }
-        std::printf("  toast \"%s\"%s\n", t.english.c_str(), acts.c_str());
+        if (t.warning) acts += " {warning}";  // K-532 (f)
+        if (!t.closable) acts += " {no-close}";
+        std::string text;  // (K-533: a line break shows as \n, one card to a line)
+        for (char ch : t.english) text += ch == '\n' ? std::string("\\n") : std::string(1, ch);
+        std::printf("  toast \"%s\"%s\n", text.c_str(), acts.c_str());
       }
       std::fflush(stdout);
     }
@@ -2793,16 +3288,22 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     } else if (l.cmd == "key" && l.a0 == "backslash") {  // K-270: the Stage's rooms column
       io.AddKeyEvent(ImGuiKey_Backslash, true);
       io.AddKeyEvent(ImGuiKey_Backslash, false);
-    } else if (l.cmd == "key" && (l.a0 == "left" || l.a0 == "right" || l.a0 == "up" || l.a0 == "down" || l.a0 == "enter" || l.a0 == "delete" || l.a0 == "tab")) {
+    } else if (l.cmd == "key" && (l.a0 == "left" || l.a0 == "right" || l.a0 == "up" || l.a0 == "down" || l.a0 == "enter" || l.a0 == "delete" || l.a0 == "insert" || l.a0 == "tab")) {
       // J-141: launcher keyboard checks
       const ImGuiKey k = l.a0 == "left" ? ImGuiKey_LeftArrow : l.a0 == "right" ? ImGuiKey_RightArrow : l.a0 == "up" ? ImGuiKey_UpArrow
-                       : l.a0 == "down" ? ImGuiKey_DownArrow : l.a0 == "enter" ? ImGuiKey_Enter : l.a0 == "tab" ? ImGuiKey_Tab : ImGuiKey_Delete;
+                       : l.a0 == "down" ? ImGuiKey_DownArrow : l.a0 == "enter" ? ImGuiKey_Enter : l.a0 == "tab" ? ImGuiKey_Tab : l.a0 == "insert" ? ImGuiKey_Insert : ImGuiKey_Delete;
       io.AddKeyEvent(k, true);
       io.AddKeyEvent(k, false);
     } else if (l.cmd == "text") {  // J-182: typed characters into the focused text field ("text 2:1:000", quotes group words)
       std::string typed;
       for (size_t i = 0; i < l.args.size(); ++i) typed += (i ? " " : "") + l.args[i];
       io.AddInputCharactersUTF8(typed.c_str());
+    } else if (l.cmd == "langnames") {  // K-545i: each language's name as Settings shows it, whole in its own script or English
+      for (const auto& lg : i18n::available(app.languageDir())) {
+        const std::string shown = ui::languageShown(lg.code, lg.name, app.fontRegular);
+        std::printf("langname %s %s %s %s\n", lg.code.c_str(), shown == lg.name ? "own" : "english", ui::drawsWhole(shown, app.fontRegular) ? "whole" : "missing",
+                    shown.c_str());
+      }
     } else if (l.cmd == "hint") {  // hunt-1119: the hint (status line, Quick help) the last frame showed
       std::printf("hint frame %d: %s\n", frame, gDevLastHint.c_str());
     } else if (l.cmd == "notes") {  // Q-3: the piano roll's notes (current pattern, selected channel) and selection
@@ -2820,12 +3321,23 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
             std::printf(" %.2f:%.2f:%d", static_cast<double>(b.tick), static_cast<double>(b.semis), b.curve);
             if (b.tension != 0.f) std::printf(":%.2f", static_cast<double>(b.tension));
           }
+          if (!n.timbre.empty() || !n.pressure.empty())  // K-479 P6b: the note's other expression lanes (points, the last value)
+            std::printf(" timbre %zu:%.2f pressure %zu:%.2f", n.timbre.size(), n.timbre.empty() ? 0.0 : static_cast<double>(n.timbre.back().semis),
+                        n.pressure.size(), n.pressure.empty() ? 0.0 : static_cast<double>(n.pressure.back().semis));
           if (n.vib.active())  // K-262: depth (cents), rate, sync, fade in, fade out, delay, shape
             std::printf(" vib %.0f %.2f %d %.2f %.2f %.2f %d", static_cast<double>(n.vib.depth), static_cast<double>(n.vib.rate), n.vib.sync ? 1 : 0,
                         static_cast<double>(n.vib.fadeIn), static_cast<double>(n.vib.fadeOut), static_cast<double>(n.vib.delay), n.vib.shape);
           std::printf("\n");
         }
       std::fflush(stdout);
+    } else if (l.cmd == "noteregion") {  // K-560: noteregion <tick> <tick>: opens a note's reference to that range (current pattern and channel)
+      noteref::open(app, noteref::regionRef(app, app.curPattern, app.selChannel, std::atoll(l.a0.c_str()), std::atoll(l.a1.c_str()), 1), 1);
+    } else if (l.cmd == "beside") {  // K-571: beside <rack row> <place>: that channel edited beside the piano roll's, with that note selected
+      const auto& chs = app.doc.song().channels;
+      if (const size_t r = static_cast<size_t>(std::max(0, std::atoi(l.a0.c_str()))); r < chs.size()) {
+        app.piano.editChannels.insert(chs[r].id);
+        app.piano.editSel[chs[r].id] = {static_cast<size_t>(std::max(0, std::atoi(l.a1.c_str())))};
+      }
     } else if (l.cmd == "rackrow") {  // K-22: the selected channel's rack steps in the current pattern (velocities, 0 = off)
       const Pattern* p = app.doc.song().pattern(app.curPattern);
       const auto* row = p && p->steps.count(app.selChannel) ? &p->steps.at(app.selChannel) : nullptr;
@@ -2928,7 +3440,13 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       std::printf("typing octave %d steps %d pattern %d notes %zu\n", app.typing.octave, app.typing.octaveSteps(),
                   app.doc.song().patternIndex(app.curPattern), app.typing.heldNotes().size());
       std::fflush(stdout);
-    } else if (l.cmd == "typing" && l.a0 == "layout") {  // K-113: typing layout <id> (standard, qwertz, azerty, dvorak, colemak, computer)
+    } else {
+      nextPart = true;
+    }
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
+    if (l.cmd == "typing" && l.a0 == "layout") {  // K-113: typing layout <id> (standard, qwertz, azerty, dvorak, colemak, computer)
       setTypingLayout(app, typingLayoutFromId(l.a1));
     } else if (l.cmd == "typing" && l.a0 == "labels") {  // K-113: the layout in use and every typing key's name
       std::printf("typing labels %s:", typingLayoutId(typingLayout));
@@ -3054,9 +3572,11 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       std::fflush(stdout);
     } else if (devMidiCommand(app, l, frame)) {  // midiretry, midirescan, midifake, midiopen
     } else {
-      middle = true;  // the next part of the commands, in a chain of its own
+      nextPart = true;
     }
-    if (middle) {
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
     if (l.cmd == "forget") {
       devsig::forget(l.args.empty() ? l.a0 : l.args[0]);  // (a quoted name may hold spaces)
     } else if (l.cmd == "epoch") {
@@ -3070,6 +3590,16 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       std::printf("sound frame %d: peak %.6f live %d previewing %d panics %u playing %d\n", frame, static_cast<double>(peak),
                   app.engine.liveHeld(), app.engine.previewing() ? 1 : 0, app.engine.panicsDone(), app.engine.playing() ? 1 : 0);
       std::fflush(stdout);
+    } else if (l.cmd == "audiodevice") {  // K-547: the sound device goes, or comes back at another rate: audiodevice <rate|none>
+      gDevDeviceRateSet = l.a0;
+      gDevDeviceRate = gDevDeviceRateSet.c_str();
+      app.audioReopen = true;
+    } else if (l.cmd == "surround") {  // K-585: surround <off|5.1|7.1>: as the Stage toolbar's switch
+      surround::setLayout(app.doc, surround::layoutOfKey(l.a0));
+    } else if (l.cmd == "audiodev") {  // K-585: the open output device
+      std::printf("audiodev frame %d: exclusive %d outputs %d asked %d pairs %d | %s\n", frame, gWasapiActive ? 1 : 0, gWasapi.outputs(), gWasapiAsked,
+                  app.audioOutputPairs, app.audioStatus.c_str());
+      std::fflush(stdout);
     } else if (l.cmd == "audio") {
       browserui::DropPlace place;
       // (J-110: a quoted path may hold spaces)
@@ -3077,6 +3607,14 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       place.track = std::atoi((q ? l.args[1] : l.a1).c_str());
       place.tick = MeterMap(app.doc.song()).barStart(std::atoi((q ? l.args[2] : l.a2).c_str()));  // K-193: a bar of the song's meters
       browserui::performDrop(app, q ? l.args[0] : l.a0, browse::DropTarget::Playlist, place);
+    } else if (l.cmd == "newclip" && !l.args.empty()) {  // K-581 (dev): commands that choose the track of their new clip:
+      // newclip import <file> | playlist <file> | automation <channel id> | sequence | replace <folder>
+      const std::string more = l.args.size() > 1 ? l.args[1] : std::string();
+      if (l.args[0] == "import") exportui::importAudioAsClip(app, more);
+      if (l.args[0] == "playlist") browserui::addFileToPlaylist(app, more);
+      if (l.args[0] == "automation") createAutomationClip(app, ParamId{static_cast<ObjectId>(std::strtoul(more.c_str(), nullptr, 10)), static_cast<uint32_t>(ChannelParam::Volume)});
+      if (l.args[0] == "sequence") packs::seltmann::sui::devSendToProject(app);
+      if (l.args[0] == "replace") exportui::devReplacePattern(app, more);
     } else if (l.cmd == "dragenter" && l.args.size() >= 3) {  // J-75
       std::vector<std::string> files(l.args.begin() + 2, l.args.end());
       xdragui::devEnter(std::strtof(l.a0.c_str(), nullptr) * devDragScale, std::strtof(l.a1.c_str(), nullptr) * devDragScale, files);
@@ -3106,6 +3644,15 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       devMenuRects();
       std::printf("  %s\n", mixerDragDev().c_str());
       std::fflush(stdout);
+    } else if (l.cmd == "mixsurround") {  // K-480 S5: the strips' surround parts and the Tracker angle cells (Windows.h)
+      if (l.args.size() >= 2 && l.args[0] == "sel") {  // K-480 S6a: "mixsurround sel <i>" selects mixer track i (rows next frame)
+        const int m = std::atoi(l.args[1].c_str());
+        if (m >= 0 && m < static_cast<int>(app.doc.song().mixer.size())) app.selMixer = app.doc.song().mixer[static_cast<size_t>(m)].id;
+        std::printf("mixsurround sel %d\n", m);
+      } else {
+        std::printf("%s", mixerSurroundDev(app, frame).c_str());
+      }
+      std::fflush(stdout);
     } else if (l.cmd == "mixhide") {  // hidden, narrow and folded mixer strips (MixerHideUi.h)
       mixhideui::devCommand(app, l.args, frame);
     } else if (l.cmd == "rackdrop") {  // audio dropped on the rack: the rack's drop state and each channel's sampler window
@@ -3120,6 +3667,10 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       curveui::devCommand(app, l.args, frame);
     } else if (l.cmd == "lfo") {  // K-247: the LFO board (cards, chips, handles; new, link, open, popovers)
       lfoui::devCommand(app, l.args, frame);
+    } else if (l.cmd == "modring") {  // K-476: the modulation rings drawn last frame (ModRing.h)
+      modring::devCommand(app, frame, l.args.empty() ? std::string() : l.args[0]);
+    } else if (l.cmd == "modlearn") {  // K-476 M3: touch to link (ModLearn.h)
+      modlearn::devCommand(app, frame, l.args);
     } else if (l.cmd == "quit") {  // J-103: the window's close request (SDL_QUIT), like the user quitting Gridline
       // "quit discard": unsaved changes dropped (as "Don't save"). Checkpoint 60 (N59-08): also an edit
       // landing before the quit is handled (a dropped file's clip is placed once its audio is read, a
@@ -3157,9 +3708,20 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       }
     } else if (l.cmd == "workspace") {  // K-237: workspaces (WorkspacesUi.h): add, select, close, undo, rename, starters, dump
       workspacesui::devCommand(app, l.args);
+    } else if (l.cmd == "barchord") {  // K-499: the chord readout's text
+      std::printf("barchord frame %d: %s\n", frame, devBarChord(app).c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "corners") {  // K-499: the corner factor and the style's roundings, reported at this frame's end
+      gDevCornerReport = true;
     } else if (l.cmd == "toolbar") {  // K-256: the control bars (ToolbarUi.h): dump, hide/show/always/move a part, pin, unpin, icon, run, reset, list, find
       toolbarui::devCommand(app, l.args);
-    } else if (l.cmd == "zones") {  // K-340: Studio's zone keys (ZoneKeysUi.h): on, off, jump, back, set, dump
+    } else {
+      nextPart = true;
+    }
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
+    if (l.cmd == "zones") {  // K-340: Studio's zone keys (ZoneKeysUi.h): on, off, jump, back, set, dump
       zonekeysui::devCommand(app, l.args);
     } else if (l.cmd == "layout") {  // K-112: the region shell (LayoutShellUi.h): dump, show/hide <region>, open/close <window>, state
       layoutui::devCommand(app, l.args, frame);
@@ -3194,10 +3756,6 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       gl::padsview::devCommand(app, l.args, frame);
     } else if (l.cmd == "livegrid") {  // K-287 (dev): the Live clip grid's slots (LiveLook.h)
       livelook::devGridAsk();
-    } else if (l.cmd == "liveband") {  // K-379 (dev): the Clips device band's cards (LiveLook.h)
-      livelook::devBandAsk(frame);
-    } else if (l.cmd == "livedetail") {  // 0.7.8 (dev): the Clips detail spot (LiveLook.h)
-      livelook::devDetailReport(app, frame);
     } else if (l.cmd == "livestate") {  // grid-1118 (dev): the launched clips per track, and which tracks the grid took
       std::printf("livestate frame %d: mode %d playing %d pos %.0f back %d\n", frame, static_cast<int>(app.engine.mode()), app.engine.playing() ? 1 : 0,
                   app.engine.position(), app.engine.anyArrangementOverridden() ? 1 : 0);
@@ -3205,9 +3763,27 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         std::printf("  live %d active %u queued %u off %d\n", t, static_cast<unsigned>(app.engine.liveActive(t)),
                     static_cast<unsigned>(app.engine.liveQueued(t)), app.engine.arrangementOverridden(t) ? 1 : 0);
       std::fflush(stdout);
-    } else if (l.cmd == "clipsmeters") {  // K-383 (dev): the Clips track meters drawn in the last frame
-      livelook::devClipsMeters(app, frame);
     } else if (l.cmd == "grid2state") {  // grid2-1118 (dev): scenes, launch settings, stop buttons, the edit grid, the selection
+      // K-94: grid2state grid - | slot <track> <scene> | arm <track> | record <track> <scene> | launch <track> <scene> |
+      // layer <track> <scene> (its layer recording on/off) |
+      // close - (the Pads window) | delete <track> |
+      // partner <track> (deleted without the menu, as by a partner) | insert <at> | move <from> <before>, then the state
+      if (l.args.size() > 1) {
+        const int x = std::atoi(l.args[1].c_str()), y = l.args.size() > 2 ? std::atoi(l.args[2].c_str()) : 0;
+        if (l.args[0] == "slot") livelook::selectSlot(app, x, y);
+        if (l.args[0] == "arm") livelook::gMidiArmed.insert(x);
+        if (l.args[0] == "grid") ops::prepareClipGrid(app.doc, trackmodes::sceneTicksOf(app.doc.song()));  // (as the Pads' button does)
+        if (l.args[0] == "record") livelook::startSessionRecord(app, x, y);
+        if (l.args[0] == "launch")
+          for (const Clip& c : app.doc.song().playlist)
+            if (c.track == x && c.start == static_cast<Tick>(y) * trackmodes::sceneTicksOf(app.doc.song())) livelook::surface::launchClip(app, c.id);
+        if (l.args[0] == "layer") padsview::toggleLayerRecord(app, livelook::surface::slotClip(app, x, y));
+        if (l.args[0] == "close") app.showLivePads = false;
+        if (l.args[0] == "delete") livelook::deleteTracks(app, x);
+        if (l.args[0] == "partner") app.doc.editSong("delete track", [&](Song& s) { trackmodes::deleteTracks(s, {x}); });  // (told by nobody here)
+        if (l.args[0] == "insert") app.doc.editSong("insert track", [&](Song& s) { trackmodes::insertTrackAt(s, x); });
+        if (l.args[0] == "move") trackorder::movePlaylistTracks(app.doc, {x}, y);
+      }
       livelook::devGrid2State(app, frame);
     } else if (l.cmd == "plrows") {  // K-112c (dev): the playlist's rows as drawn (Windows.h)
       devPlaylistRowsAsk();
@@ -3217,8 +3793,12 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       app.piano.fold = !l.args.empty() && l.args[0] == "on";
     } else if (l.cmd == "clipsel") {  // K-112 (dev): clipsel <clip id>: that clip alone selected (none: no clip); prints the audio clip the band is to show
       app.playlist.selected.clear();
-      if (!l.args.empty()) app.playlist.selected.insert(static_cast<ObjectId>(std::strtoul(l.args[0].c_str(), nullptr, 10)));
+      for (const std::string& id : l.args) app.playlist.selected.insert(static_cast<ObjectId>(std::strtoul(id.c_str(), nullptr, 10)));  // (K-581: several)
       std::printf("clipsel frame %d: audio clip %u\n", frame, static_cast<unsigned>(livelook::focusedAudioClip(app)));
+    } else if (l.cmd == "timerange" && l.args.size() >= 2) {  // K-581: timerange <a> <b> [position]: the time selection (song ticks), and the song position
+      app.playlist.selStart = static_cast<Tick>(std::atoll(l.args[0].c_str())), app.playlist.selEnd = static_cast<Tick>(std::atoll(l.args[1].c_str()));
+      app.playlist.selTracks.clear();
+      if (l.args.size() > 2) app.engine.setPosition(static_cast<Tick>(std::atoll(l.args[2].c_str())), true);
     } else if (l.cmd == "stemsopen") {  // (dev): stemsopen <clip id> [t0 t1]: the Split stems window for that clip (song ticks [t0, t1) of it)
       const ObjectId id = l.args.empty() ? kNoId : static_cast<ObjectId>(std::strtoul(l.args[0].c_str(), nullptr, 10));
       const Tick t0 = l.args.size() > 2 ? static_cast<Tick>(std::atoll(l.args[1].c_str())) : 0;
@@ -3226,8 +3806,10 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       stemsui::openForClip(app, id, t0, t1);
     } else if (l.cmd == "clipeditor") {  // K-249 (dev): the audio clip editor (ClipEditor.h)
       clipeditor::devCommand(app, l.cmd, l.args);
-    } else if (l.cmd == "cliptools") {  // (dev): the clip menus' Audio tools (ClipToolsUi.h)
-      cliptoolsui::devCommand(app, l.args, frame);
+    } else if (l.cmd == "cliptools" || l.cmd == "receipt") {  // (dev): the clip menus' Audio tools (ClipToolsUi.h);
+      // K-321m: receipt parts|jump|state|hover|geom (TrackReceiptUi.h; one branch: MSVC limits how deeply the chain nests)
+      if (l.cmd == "receipt") receiptui::devCommand(app, l.args, frame);
+      else cliptoolsui::devCommand(app, l.args, frame);
     } else if (l.cmd == "s2m") {  // K-259 (dev): Sample to MIDI dialog (SampleToMidiUi.h)
       s2mui::devCommand(app, l.args, frame);
     } else if (l.cmd == "warpwave") {  // K-248 (dev): the warp marker lanes drawn lately (WarpWave.h)
@@ -3238,11 +3820,23 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       app.newFromTemplate(l.a0 == "-" ? std::string() : l.a0);
     } else if (l.cmd == "menutree") {  // K-112: the menu tree (MenuTreeUi.h): dump [style]
       menutreeui::devCommand(app, l.args, frame);
+    } else if (l.cmd == "recspill") {  // K-472 V7 follow-up: recspill pending|recover <n>|discard <n>|confirm (RecordSpillUi.h)
+      recspillui::devCommand(app, l.args);
+    } else if (l.cmd == "versions") {  // K-472 V2: versions keep|list|restore <n>|open <n>|wait (VersionsUi.h)
+      versionsui::devCommand(app, l.args);
     } else if (l.cmd == "mcp") {  // K-281: mcp call <tool> <json arguments> (McpUi.h)
       mcpui::devCommand(app, l.args);
     } else if (l.cmd == "palette") {  // K-93: the command palette (CommandPaletteUi.h): open, close, dump, state, run <id>
       cmdpalette::devCommand(app, l.args, frame);
-    } else if (l.cmd == "freeze") {  // K-87: freeze / hibernate (FreezeUi.h): state, freeze, unfreeze, hibernate, wait
+    } else if (l.cmd == "keypoll") {  // K-534 D1b (GRIDLINE_DEV_KEYPOLL): keypoll [clear]: the palette commands a handler asked for
+      keys::devKeyPoll(l.args);
+    } else {
+      nextPart = true;
+    }
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
+    if (l.cmd == "freeze") {  // K-87: freeze / hibernate (FreezeUi.h): state, freeze, unfreeze, hibernate, wait
       freezeui::devCommand(app, l.args);
     } else if (l.cmd == "drumkit") {  // K-162: drumkit load <path> / report / close (DrumKitUi.h)
       drumkitui::devCommand(app, l.args);
@@ -3254,6 +3848,11 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         pointer = to;
         io.AddMousePosEvent(to.x, to.y);
       }
+    } else if (l.cmd == "appclock") {  // GSF A2: the app's clock on this frame, in seconds
+      std::printf("appclock frame %d: %.3f\n", frame, app.now);
+      std::fflush(stdout);
+    } else if (l.cmd == "fontgrow") {  // GSF A2: fontgrow [n]: the font texture is replaced in this frame (and the n - 1 after it)
+      devFontGrow = l.args.empty() ? 1 : std::max(1, std::atoi(l.args[0].c_str()));
     } else if (l.cmd == "cursor") {  // K-10
       devVideoCursor = l.a0 != "0";
     } else if (l.cmd == "save") {  // K-9: save <file>
@@ -3284,6 +3883,9 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     } else if (l.cmd == "slotpick") {  // a slot's effect picker popup drawn last (its rectangle, scrollbar, the room it had)
       std::printf("%s", devSlotPickReport().c_str());
       std::fflush(stdout);
+    } else if (l.cmd == "pickrows") {  // K-551: the plugin pickers' rows of the last frame: icons and rows their list cuts
+      std::printf("%s", favui::devRowsReport().c_str());
+      std::fflush(stdout);
     } else if (l.cmd == "plugsearch") {  // the plugin pickers' search field (rectangle, focus, first row below it)
       std::printf("%s", favui::devSearchReport().c_str());
       std::fflush(stdout);
@@ -3304,6 +3906,130 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         std::printf("atknob frame %d: %s not shown\n", frame, l.a0.c_str());
         std::fflush(stdout);
       }
+    } else if (l.cmd == "paths") {  // K-482 H1: paths [prefix]: every named element of the frame just drawn (GsfLive.h)
+      const std::string want = l.a0;
+      int n = 0;
+      for (const gsf::live::Rec& r : gsf::live::frame())
+        if (r.path.compare(0, want.size(), want) == 0) {
+          std::printf("path %s at %.0f,%.0f %.0fx%.0f%s%s\n", r.path.c_str(), static_cast<double>(r.min.x), static_cast<double>(r.min.y),
+                      static_cast<double>(r.max.x - r.min.x), static_cast<double>(r.max.y - r.min.y), r.pid.owner != kNoId ? " param" : "",
+                      r.hovered ? " hovered" : "");
+          ++n;
+        }
+      std::printf("paths frame %d: %d named, %d invalid\n", frame, n, gsf::live::invalidCount());
+      std::fflush(stdout);
+    } else if (l.cmd == "atpath") {  // K-482 H1: atpath <path> [dx dy]: the pointer to the centre of the element so named
+      if (const gsf::live::Rec* r = gsf::live::find(l.a0)) {
+        const float dx = l.args.size() > 1 ? std::strtof(l.args[1].c_str(), nullptr) : 0.0f;
+        const float dy = l.args.size() > 2 ? std::strtof(l.args[2].c_str(), nullptr) : 0.0f;
+        pointer = ImVec2((r->min.x + r->max.x) * 0.5f + dx, (r->min.y + r->max.y) * 0.5f + dy);
+        io.AddMousePosEvent(pointer.x, pointer.y);
+      } else {
+        std::printf("atpath frame %d: %s not shown\n", frame, l.a0.c_str());
+        std::fflush(stdout);
+      }
+    } else if (l.cmd == "rectprobe") {  // K-482 H5: did the help test window's rectangle-hover probe see the pointer
+      std::printf("rectprobe frame %d: hovered %d\n", frame, gDevRectProbe ? 1 : 0);
+      std::fflush(stdout);
+    } else if (l.cmd == "menugeom") {  // K-482 H5: the last control menu's geometry on its first visible frame and now
+      std::printf("menugeom frame %d: %s\n", frame, helpcard::menuGeometry().c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "whatsthis") {  // K-482 H5: whatsthis [on|off]: What's this?, and its state
+      if (l.a0 == "on" || l.a0 == "off") helpcard::setWhatsThis(l.a0 == "on");
+      else std::printf("whatsthis frame %d: %s\n", frame, helpcard::whatsThis() ? "on" : "off"), std::fflush(stdout);
+    } else if (l.cmd == "helpcard") {  // K-482 H5: the help card: "open <path> | <title> | <topic chain>", "pending" or "closed"
+      std::printf("helpcard frame %d: %s\n", frame, helpcard::describe().c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "tooltip") {  // K-482 H4: the text of the last ui::Tooltip shown
+      std::printf("tooltip frame %d: %s\n", frame, gsf::live::lastTooltip().c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "gsfrequest") {  // K-482 H4: gsfrequest [frames]: name the next frames (as F1 and hints ask)
+      gsf::live::request(l.a0.empty() ? 2 : std::max(1, std::atoi(l.a0.c_str())));
+    } else if (l.cmd == "helpwindow") {  // K-482 H6: helpwindow open [topic] | close | query "<text>" | size <w> <h> | tags | describe
+      if (l.a0 == "open") helpwindow::open(l.a1);
+      else if (l.a0 == "close") helpwindow::close();
+      else if (l.a0 == "tags") helpwindow::toggleTags();
+      else if (l.a0 == "size") helpwindow::setSize(static_cast<float>(std::atof(l.a1.c_str())), static_cast<float>(std::atof(l.a2.c_str())));
+      else if (l.a0 == "query") helpwindow::open(), helpwindow::setQuery(l.args.size() > 1 ? l.args[1] : std::string());
+      std::printf("helpwindow frame %d: %s\n", frame, helpwindow::describe().c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "helpdev") {  // K-482 H9 (GRIDLINE_DEV_HELP): helpdev [edit <path> | set <field> <text…> | save | editor]
+      std::string rest;
+      for (size_t i = 2; i < l.args.size(); ++i) rest += (i > 2 ? " " : "") + l.args[i];
+      if (l.a0 == "edit") helpdev::openEditor(app, l.a1), helpwindow::open(helpdev::kEditorPage);
+      else if (l.a0 == "set") helpdev::setField(l.a1, rest);
+      else if (l.a0 == "save") helpdev::save(app, nullptr);
+      if (l.a0.empty())
+        std::printf("helpdev frame %d: %s%s\n", frame, helpdev::enabled() ? "" : "off; ", helpdev::describeCoverage().c_str());
+      else
+        std::printf("helpdev frame %d: %s\n", frame, helpdev::describeEditor().c_str());
+      std::fflush(stdout);
+    } else {
+      nextPart = true;
+    }
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
+    if (l.cmd == "helptestwindow") {
+      gDevHelpTestWindow = true;
+    } else if (l.cmd == "helpcoverage") {  // K-482 H2: helpcoverage on | off | reset | all | <window>: path templates with and without a hint
+      if (l.a0 == "on" || l.a0 == "off") {
+        gsf::live::setHelpCoverage(l.a0 == "on");
+      } else if (l.a0 == "reset") {
+        gsf::live::helpCoverageReset();
+      } else if (l.a0 == "list") {  // every template: path, container flag, hint (tools/help_audit.py)
+        for (const gsf::live::HelpTemplate& h : gsf::live::helpTemplates())
+          std::printf("helpcov tpl %s\t%d\t%s\n", h.tpl.c_str(), h.container ? 1 : 0, h.hint.empty() ? "-" : h.hint.c_str());
+        for (const gsf::live::HelpTemplate& h : gsf::live::helpTemplates())  // H7: the control types (own lines: the tpl rows stay as they were)
+          if (h.type) std::printf("helpcov type %s\t%s\n", h.tpl.c_str(), h.type);
+        for (const auto& [path, text] : gsf::live::shownHints()) {  // H4: what the status line showed, per hovered path
+          std::string one;
+          for (char c : text) one += c == '\n' ? std::string("\\n") : c == '\t' ? std::string("\\t") : std::string(1, c);
+          std::printf("helpcov shown %s\t%s\n", path.c_str(), one.c_str());
+        }
+      } else {
+        int items = 0, hinted = 0;
+        for (const gsf::live::HelpCoverage& c : gsf::live::helpCoverage()) {
+          if (!l.a0.empty() && l.a0 != "all" && l.a0 != c.window) continue;
+          std::printf("helpcov window %s items %d hinted %d containers %d\n", c.window.c_str(), c.items, c.hinted, c.containers);
+          for (const std::string& gp : c.gaps) std::printf("helpcov gap %s\n", gp.c_str());
+          items += c.items, hinted += c.hinted;
+        }
+        const auto [hov, hovHinted] = gsf::live::hoveredCounts();
+        std::printf("helpcoverage frame %d: templates %d hinted %d hovered %d with a hint %d\n", frame, items, hinted, hov, hovHinted);
+      }
+      std::fflush(stdout);
+    } else if (l.cmd == "pathcoverage") {  // K-482 H1: pathcoverage on | [window]: items with and without a path, per window
+      if (l.a0 == "on") {
+        gsf::live::setCoverage(true);
+      } else {
+        int items = 0, named = 0, implicit = 0;
+        for (const gsf::live::WindowCoverage& c : gsf::live::coverage()) {
+          std::printf("pathcov window \"%s\" path %s items %d named %d implicit %d\n", c.window.c_str(), c.path.empty() ? "-" : c.path.c_str(), c.items, c.named,
+                      c.implicit);
+          if (!l.a0.empty() && (l.a0 == "all" || l.a0 == c.window))
+            for (const std::string& ip : c.implicitPaths) std::printf("pathcov implicit \"%s\" %s\n", c.window.c_str(), ip.c_str());
+          if (ImGuiWindow* w = ImGui::FindWindowByName(c.window.c_str()); w && l.a0 == c.window)
+            std::printf("pathcov ids tab 0x%08X node 0x%08X tabbar 0x%08X host %s\n", w->TabId, w->DockNode ? w->DockNode->ID : 0u,
+                        w->DockNode && w->DockNode->TabBar ? w->DockNode->TabBar->ID : 0u, w->DockNode && w->DockNode->HostWindow ? w->DockNode->HostWindow->Name : "-");
+          items += c.items, named += c.named, implicit += c.implicit;
+          if (!l.a0.empty() && (l.a0 == "all" || l.a0 == c.window))
+            for (const gsf::live::Unnamed& u : c.unnamed)
+              std::printf("pathcov unnamed \"%s\" \"%s\" at %.0f,%.0f %.0fx%.0f id 0x%08X\n", c.window.c_str(), u.label.c_str(), static_cast<double>(u.min.x),
+                          static_cast<double>(u.min.y), static_cast<double>(u.max.x - u.min.x), static_cast<double>(u.max.y - u.min.y), u.id);
+        }
+        const std::vector<std::string> dups = gsf::live::duplicates();
+        for (const std::string& d : dups) std::printf("pathcov duplicate %s\n", d.c_str());
+        std::printf("pathcoverage frame %d: items %d named %d implicit %d duplicates %zu\n", frame, items, named, implicit, dups.size());
+      }
+      std::fflush(stdout);
+    } else if (l.cmd == "hoverpath") {  // K-482 H1: the named element under the pointer in the frame just drawn
+      const std::string h = gsf::live::hovered();
+      std::printf("hoverpath frame %d: %s\n", frame, h.empty() ? "-" : h.c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "pointer") {  // K-358 R1: the pointer's logical position (crops around a menu it opened)
+      std::printf("pointer frame %d: %.1f %.1f\n", frame, static_cast<double>(io.MousePos.x), static_cast<double>(io.MousePos.y));
+      std::fflush(stdout);
     } else if (l.cmd == "atitem") {  // atitem "<label>" [dx dy]: the pointer to the centre of the item so labelled (last frame;
       // popup and menu rows first; "Create*" matches a label starting "Create"), plus logical px
       const std::string want = l.args.empty() ? std::string() : l.args[0];
@@ -3316,6 +4042,23 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         std::printf("atitem frame %d: \"%s\" not shown\n", frame, want.c_str());
         std::fflush(stdout);
       }
+    } else if (l.cmd == "fontdensity") {  // each font's pixel density as text is drawn with it now (no control has pushed it yet)
+      std::printf("fontdensity frame %d: %.2f fonts", frame, static_cast<double>(io.DisplayFramebufferScale.x));
+      for (const ImFont* f : io.Fonts->Fonts) std::printf(" %.2f", f ? static_cast<double>(f->CurrentRasterizerDensity) : 0.0);
+      std::printf("\n");
+      std::fflush(stdout);
+    } else if (l.cmd == "previewat") {  // previewat <browser | dialog> <part> [dx dy]: the pointer to a part of the preview's panel (PreviewPanel.h)
+      ImVec2 at;
+      if (preview::devPart(l.args.empty() || l.args[0] != "dialog" ? "browser" : "file dialog", l.args.size() > 1 ? l.args[1] : "", at)) {
+        pointer = ImVec2(at.x + (l.args.size() > 2 ? std::strtof(l.args[2].c_str(), nullptr) : 0.0f), at.y + (l.args.size() > 3 ? std::strtof(l.args[3].c_str(), nullptr) : 0.0f));
+        io.AddMousePosEvent(pointer.x, pointer.y);
+        std::printf("previewat frame %d: %s at %.1f %.1f\n", frame, l.args.size() > 1 ? l.args[1].c_str() : "", static_cast<double>(at.x), static_cast<double>(at.y));
+      } else {
+        std::printf("previewat frame %d: \"%s\" not shown\n", frame, l.args.size() > 1 ? l.args[1].c_str() : "");
+        std::fflush(stdout);
+      }
+    } else if (l.cmd == "preview") {  // preview play|stop|toggle [<key>] (core/PreviewSource.h)
+      preview::command(app, l.args.empty() ? "" : l.args[0], l.args.size() > 1 ? l.args[1] : "");
     } else if (l.cmd == "atpid") {  // atpid <owner> <index | pK>: the pointer to the centre of the control of that parameter
       // (pK: the channel's plugin parameter K) drawn last frame (any window: pui::devItem), else "not shown"
       const ObjectId owner = static_cast<ObjectId>(std::strtoul(l.a0.c_str(), nullptr, 10));
@@ -3336,6 +4079,20 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         if (it.popup) rows += " \"" + it.label + "\"";
       std::printf("popuplabels frame %d %s:%s\n", frame, l.a0.empty() ? "-" : l.a0.c_str(), rows.c_str());
       std::fflush(stdout);
+    } else if (l.cmd == "popuprows") {  // K-581: popuprows: the rows "popuplabels" names, one line each, with on or off
+      for (const DevLabelItem& it : gDevLabels.items)
+        if (it.popup) std::printf("popuprow frame %d %s \"%s\"\n", frame, it.disabled ? "off" : "on", it.label.c_str());
+      std::fflush(stdout);
+    } else if (l.cmd == "songsum") {  // K-581: songsum: a sum of the clips on locked playlist tracks, and of the song's clips and notes
+      const Song& s = app.doc.song();
+      size_t locked = 0, count = 0;
+      Song k;
+      for (const Clip& c : s.playlist)
+        if (cliplock::locked(s, c)) k.playlist.push_back(c), ++count;
+      locked = std::hash<std::string>{}(jsonCompact(songToJson(k)));
+      std::printf("songsum frame %d: locked %zu clips %016zx song %016zx undo %zu\n", frame, count, locked, std::hash<std::string>{}(jsonCompact(songToJson(s))),
+                  app.doc.history().position());
+      std::fflush(stdout);
     } else if (l.cmd == "scriptform") {  // the script window's knobs: value and where each one is
       std::printf("scriptform frame %d\n%s", frame, devScriptForm().c_str());
       std::fflush(stdout);
@@ -3344,6 +4101,9 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       std::fflush(stdout);
     } else if (l.cmd == "glreset") {  // K-47: glreset: the next frame finds the OpenGL context lost; all that follows is real
       glrecovery::simulateLoss();
+    } else if (l.cmd == "glforeign") {  // K-511: no context current behind SDL's back, as a plugin's own OpenGL may leave it
+      std::printf("glforeign frame %d: %s\n", frame, glrecovery::devLeaveContext() ? "left" : "cannot");
+      std::fflush(stdout);
     } else if (l.cmd == "filejob" || l.cmd == "progsize") {  // K-47: filejob data|bones|zip|clip|sample <target> · cancel · wait · state
       // 0.7.8: progsize show <popup> <frac> <stalled> "<text>" · off · trace on|off · rects (ProgressUi.h; one
       // branch with filejob: MSVC limits how deeply the command chain nests)
@@ -3381,7 +4141,7 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       if (const Pattern* p = s.pattern(app.curPattern))
         if (auto it = p->notes.find(app.selChannel); it != p->notes.end()) notes = it->second.size();
       std::printf("livebar frame %d: kept %d notes %zu undo \"%s\" armed %d pattern-mode %d playing %d recording %d draw %d tools %d %d\n", frame,
-                  app.capture.size(), notes, app.doc.history().undoLabel().c_str(), app.recordArmed ? 1 : 0,
+                  capture::keptNotes(app), notes, app.doc.history().undoLabel().c_str(), app.recordArmed ? 1 : 0,
                   app.engine.mode() == PlayMode::Pattern ? 1 : 0, app.engine.playing() ? 1 : 0, app.recorder.active() ? 1 : 0,
                   livelook::drawMode(app) ? 1 : 0, static_cast<int>(app.playlist.tool), static_cast<int>(app.piano.tool));
       std::fflush(stdout);
@@ -3464,10 +4224,11 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       const size_t ci = static_cast<size_t>(std::max(0, std::atoi(l.a0.c_str())));
       if (ci < chs.size()) app.doc.removeChannel(chs[ci].id);
     } else {
-      secondHalf = true;  // the rest of the commands, in a chain of their own
+      nextPart = true;
     }
-    }  // (end of the middle part)
-    if (secondHalf) {
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
     if (l.cmd == "rackzip") {  // K-136: rackzip <index> [off]: the rack row zipped (a thin strip) or unzipped
       const auto& chs = app.doc.song().channels;
       const size_t ci = static_cast<size_t>(std::max(0, std::atoi(l.a0.c_str())));
@@ -3505,9 +4266,16 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       const std::string& name = l.args.empty() ? l.a0 : l.args[0];
       const std::string& secs = l.args.size() > 1 ? l.args[1] : l.a1;
       devWait = {name, std::max(0.0, std::strtod(secs.c_str(), nullptr)), SDL_GetPerformanceCounter(), true, ImGui::GetTime()};
+    } else if (l.cmd == "gsfdemo") {  // GSF G1: "gsfdemo on|off" the controls window; "gsfdemo" its rects and values
+      if (l.a0 == "layout") gsf::devLayoutCommand(app, l.a1, frame);  // G5: "gsfdemo layout <px>" / "gsfdemo layout"
+      else gsf::devDemoCommand(app, l.a0, frame);
     } else if (l.cmd == "taptempo") {  // K-48: "taptempo": the shared tapper to stdout; "taptempo action": the controller action; "taptempo bar": where the top bar's groups sit
       if (l.a0 == "action") {
         app.runAction(RemoteAction::TapTempo);
+      } else if (l.a0 == "monitor") {  // K-48 review: "taptempo monitor <cpu %|off> [<out dB>]": what the bar's monitor shows
+        const float cpu = l.a1 == "off" ? -1.0f : static_cast<float>(std::strtod(l.a1.c_str(), nullptr));
+        const float db = l.args.size() > 2 ? static_cast<float>(std::strtod(l.args[2].c_str(), nullptr)) : std::numeric_limits<float>::quiet_NaN();
+        devTopBarMonitor(cpu, db);
       } else if (l.a0 == "fit") {  // K-132: "taptempo fit <px>": the bar fits into that width (the overflow popup)
         devTopBarFitWidth(static_cast<float>(std::strtod(l.a1.c_str(), nullptr)));
       } else if (l.a0 == "bar") {
@@ -3535,6 +4303,12 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     } else if (l.cmd == "tempo") {  // J-193: tempo <bpm>: the song tempo, as the tempo display sets it (one undo step)
       app.doc.setParam(songParam(SongParam::Tempo), std::strtod(l.a0.c_str(), nullptr), false);
       app.syncEngine();
+    } else if (l.cmd == "crashbox") {  // K-538 (dev): the crash code box's room and its widest line
+      crashui::devBox(frame);
+    } else if (l.cmd == "crashpick") {  // K-472 V3 (dev): crashpick <n>: a button of the crash pop-up (CrashUi.h devPick)
+      crashui::devPick(std::atoi(l.a0.c_str()));
+    } else if (l.cmd == "history") {  // K-472 V3 (dev): the undo history and the "Before the crash" list
+      undoui::devPrint(app, frame);
     } else if (l.cmd == "undo") {
       app.doc.undo();
       app.syncEngine();
@@ -3603,7 +4377,19 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
     } else if (l.cmd == "pickpreset") {  // J-213: pickpreset <index>: the open plugin header loads that entry of its preset list
       const bool slot = app.fxEditor.first != kNoId && app.fxEditor.second >= 0;
       pui::devPickPreset(slot ? PluginTarget{app.fxEditor.first, app.fxEditor.second} : PluginTarget{app.settingsChannel, -1}, std::atoi(l.a0.c_str()));
-    } else if (l.cmd == "renamechannel") {  // J-213: renamechannel <name>: the open channel, as its name field does
+    } else if (l.cmd == "savepreset") {  // K-562: savepreset <name>: the open plugin saved as a user preset, as its header does
+      const bool slot = app.fxEditor.first != kNoId && app.fxEditor.second >= 0;
+      const PluginTarget t = slot ? PluginTarget{app.fxEditor.first, app.fxEditor.second} : PluginTarget{app.settingsChannel, -1};
+      const bool ok = pui::devSavePreset(app, t, l.a0);
+      const PluginState* st = t.state(app.doc.song());
+      std::printf("savepreset %s sandboxed %d\n", ok ? "saved" : "failed", st && host::runsInSandbox(st->type) ? 1 : 0);
+    } else {
+      nextPart = true;
+    }
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
+    if (l.cmd == "renamechannel") {  // J-213: renamechannel <name>: the open channel, as its name field does
       app.doc.renameChannel(app.settingsChannel, l.args.empty() ? l.a0 : l.args[0]);
     } else if (l.cmd == "pluginview") {  // J-213: what the open plugin window shows: title, plugin, preset selector
       const bool slot = app.fxEditor.first != kNoId && app.fxEditor.second >= 0;
@@ -3650,7 +4436,7 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         const Song& s = app.doc.song();
         const Channel* ch = slot ? nullptr : s.channel(app.settingsChannel);
         const MixerTrack* mt = slot ? s.mixerTrack(app.fxEditor.first) : nullptr;
-        const PluginState* st = ch ? &ch->plugin : mt ? &mt->slots[static_cast<size_t>(app.fxEditor.second)].plugin : nullptr;
+        const PluginState* st = ch ? &ch->plugin : mt && app.fxEditor.second >= 0 && static_cast<size_t>(app.fxEditor.second) < mt->slots.size() ? &mt->slots[static_cast<size_t>(app.fxEditor.second)].plugin : nullptr;
         const UndoStack& h = app.doc.history();
         std::printf("plug frame %d: undo %zu of %zu undoLabel \"%s\" redoLabel \"%s\" data %016llx\n", frame, h.position(), h.size(),
                     h.undoLabel().c_str(), h.redoLabel().c_str(),
@@ -3702,6 +4488,12 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
                   static_cast<double>(m.min.y), static_cast<double>(m.max.x), static_cast<double>(m.max.y), static_cast<double>(m.contentRight),
                   static_cast<double>(m.contentRight - m.max.x));
       std::fflush(stdout);
+    } else if (l.cmd == "inkaudit") {  // K-492: inkaudit <window name part> [label]: text contrast against what lies under it, after this frame
+      inkaudit::request(l.a0, l.a1);
+    } else if (l.cmd == "togglelog") {  // K-542: togglelog [label]: how this frame's shared button faces were drawn (underlines, lit edges, tints)
+      togglelog::request(l.a0);
+    } else if (l.cmd == "flatknobs") {  // K-634: flatknobs 0|1
+      ui::devFlatKnobs(l.a0 == "1");
     } else if (l.cmd == "edzoomset") {  // K-19: edzoomset <plugin type> <zoom, 0 = automatic>: as the Editor size menu sets it
       app.settings.set("ui.editorZoom", edzoom::withZoom(app.settings.getString("ui.editorZoom"), l.a0, std::strtof(l.a1.c_str(), nullptr)));
     } else if (l.cmd == "dialogfit") {  // K-442: dialogfit ["<label>"...]: each dialog's rect against the work area, the labels' visibility
@@ -3722,13 +4514,19 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       devShotPending = l.args.empty() ? l.a0 : l.args[0];  // J-97: a quoted path may hold spaces
     } else if (l.cmd == "stackshot") {  // 0.7.8: stackshot <png>: the main window's frame with this app's windows over it as stacked (macOS)
       devStackPending = l.args.empty() ? l.a0 : l.args[0];
-    } else if (l.cmd == "mknotes" || l.cmd == "notes" || l.cmd == "selnotes" || l.cmd == "lane" || l.cmd == "pianosnap" || l.cmd == "pianogridfirm" || l.cmd == "bendline" ||
+    } else if (l.cmd == "mknotes" || l.cmd == "notes" || l.cmd == "selnotes" || l.cmd == "lane" || l.cmd == "scalehandle" || l.cmd == "pianozoom" || l.cmd == "pianolane" || l.cmd == "pianodrawn" || l.cmd == "pianosnap" || l.cmd == "pianogridfirm" || l.cmd == "bendline" ||
                l.cmd == "alane" || l.cmd == "alanetarget" || l.cmd == "alaneshape" || l.cmd == "alanesimplify" || l.cmd == "pianotool" || l.cmd == "pianobar") {
       devPianoCommand(app, l, frame);
     } else if (l.cmd == "perfpanel") {  // 0.7.8: the Performance panel's last layout (the Tracker's own look: its boxes, texts cut or wrapped)
-      performanceDevReport(app, frame);
-    } else if (l.cmd == "speech") {  // K-107: opens the Speech dialog (any layout); K-313: speech <style> "<text>" [preview]
+      if (l.args.size() > 1 && l.args[0] == "phase") performanceDevPhase(std::atoi(l.args[1].c_str()));  // K-475
+      else performanceDevReport(app, frame);
+    } else if (l.cmd == "speech") {  // K-107: opens the Speech dialog (any layout); K-313: speech <style> "<text>" [preview]; speech lit
       if (l.args.empty()) speechui::open(app);
+      else if (l.args[0] == "fit") speechui::devFit(frame);  // K-487
+      else if (l.args[0] == "clear") speechui::devClear();
+      else if (l.args[0] == "state") speechui::devState(frame);
+      else if (l.args[0] == "pick" && l.args.size() > 2) speechui::devPick(std::atoi(l.args[1].c_str()), std::atoi(l.args[2].c_str()));
+      else if (l.args[0] == "lit") std::printf("speech preview frame %d lit %d\n", frame, speechui::devPlaying(app) ? 1 : 0);
       else speechui::devSet(l.args[0], l.args.size() > 1 ? l.args[1] : std::string(), l.args.size() > 2 && l.args[2] == "preview",
                             l.args.size() > 2 && l.args[2] == "add");
     } else if (l.cmd == "gamepad") {  // K-199: gamepad button <name> [l1] | gamepad state
@@ -3738,11 +4536,25 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       else if (l.a0 == "back") app.home.back(app.now);
       else if (l.a0 == "close") app.closeProject();
       else launcherui::devReport(app);
+    } else if (l.cmd == "a11y" && l.a0 == "reader") {  // K-475 A7: SCREEN_READER platform=... listening=... sent=...
+      screenreader::printState();
+    } else if (l.cmd == "a11y" && l.a0 == "tree") {  // K-475 A6: a11y tree on|off|dump <file>|count|find <name or id>
+      std::string rest;
+      for (size_t k = 1; k < l.args.size(); ++k) rest += (k > 1 ? " " : "") + l.args[k];
+      a11ytree::devCommand(app, rest);
+    } else if (l.cmd == "a11y") {  // K-475 A4: a11y next|prev|tab|backtab|esc|state
+      a11ykeys::devCommand(app, l.a0.c_str(), std::atoi(l.a1.c_str()));
     } else if (l.cmd == "wizard") {  // K-105: wizard open|step <1..4>|next|back|close|look <id>|tone|state
       setupwizard::devCommand(app, l.args, frame);
     } else if (l.cmd == "tour") {  // K-105: tour start [demo]|menu|next|back|step <1..N>|stop|state
       guidedtour::devCommand(app, l.args, frame);
-    } else if (l.cmd == "dump") {
+    } else {
+      nextPart = true;
+    }
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
+    if (l.cmd == "dump") {
       const Song& s = app.doc.song();
       std::printf("dump frame %d: %zu clips, %zu selected, undo %zu\n", frame, s.playlist.size(), app.playlist.selected.size(),
                   app.doc.history().position());
@@ -3756,6 +4568,11 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
                     static_cast<unsigned>(c.source), c.audioEnd, c.fadeIn, c.fadeOut, static_cast<double>(c.gain),
                     static_cast<double>(c.pitch), c.stretch, c.reverse ? 1 : 0, c.syncBpm, c.tempoLock ? 1 : 0, c.loop ? 1 : 0,
                     static_cast<long long>(c.loopStart), static_cast<long long>(c.loopLength), c.warp.size());  // (K-114: loop; K-140: its own loop; K-85: warp markers)
+      // K-489: the live area (the clip grid's storage), whether it is a grid only, where this layout starts the song.
+      // The transport's position as its display writes it (from the song's start).
+      std::printf("  live area %lld gridonly %d origin %lld postext %s\n", static_cast<long long>(s.live.areaEnd), s.live.gridOnly ? 1 : 0,
+                  static_cast<long long>(livelook::arrangementOrigin(app)),
+                  menuparity::positionText(app, app.engine.position(), livelook::songOrigin(app)).c_str());
       // K-112b (R02-01 / R02-04): the tracks' automation lanes and the cycle area.
       // (no ";" in dumps: CMake tests split a captured output at it)
       std::printf("  cycle on %d start %lld end %lld, tracks %zu, channels %zu, automations %zu, position %lld\n", s.cycleOn ? 1 : 0,
@@ -3766,11 +4583,45 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
           std::printf("  track %zu name %s lane shown %d set %d owner %u index %u channel %u\n", t, s.tracks[t].name.c_str(), s.tracks[t].laneShown ? 1 : 0,
                       s.tracks[t].laneSet ? 1 : 0, static_cast<unsigned>(s.tracks[t].laneOwner), s.tracks[t].laneIndex, static_cast<unsigned>(s.tracks[t].channel));
       std::fflush(stdout);
+    } else if (l.cmd == "serials") {  // K-471 P2: whole-song serializations the interface thread has made so far
+      std::printf("serials frame %d: interface %llu timeline %llu\n", frame, static_cast<unsigned long long>(interfaceThreadSerializations()),
+                  static_cast<unsigned long long>(history::sessionTimelineBuilds()));  // (K-471 P3: history timeline builds)
+      std::fflush(stdout);
+    } else if (l.cmd == "atlashash") {  // K-471 P6: the icon atlas's bytes, hashed (pre-raster on and off give the same)
+      uint64_t h = 1469598103934665603ull;
+      const auto& pages = icons::atlas().pages();
+      for (const auto& pg : pages)
+        for (uint8_t b : pg.alpha) h = (h ^ b) * 1099511628211ull;
+      std::printf("atlashash %016llx pages %d entries %d ui_rasters %d taken %d\n", static_cast<unsigned long long>(h),
+                  static_cast<int>(pages.size()), icons::atlas().entryCount(), icons::prewarm::interfaceRasters(), icons::prewarm::taken());
+      std::fflush(stdout);
+    } else if (l.cmd == "glyphcheck") {  // K-471 P6: glyphcheck <utf-8 text>: the characters the interface font cannot draw
+      int total = 0, missing = 0;
+      ImFont* f = ImGui::GetIO().FontDefault ? ImGui::GetIO().FontDefault : ImGui::GetFont();
+      for (const char* t = l.a0.c_str(); *t;) {
+        unsigned int c = 0;
+        const int n = ImTextCharFromUtf8(&c, t, nullptr);
+        if (n <= 0) break;
+        t += n;
+        ++total;
+        if (!f || !f->IsGlyphInFont(static_cast<ImWchar>(c))) ++missing;
+      }
+      std::printf("glyphcheck frame %d: chars %d missing %d\n", frame, total, missing);
+      std::fflush(stdout);
+    } else if (l.cmd == "songlookups") {  // K-471 P4: the interface thread's song id look-ups since the last one; then reset
+      const SongLookupStats st = songLookupStats();
+      std::printf("songlookups frame %d: lookups %llu visits %llu rebuilds %llu misses %llu none %llu\n", frame,
+                  static_cast<unsigned long long>(st.lookups), static_cast<unsigned long long>(st.visits),
+                  static_cast<unsigned long long>(st.rebuilds), static_cast<unsigned long long>(st.misses),
+                  static_cast<unsigned long long>(st.noIdMisses));
+      std::fflush(stdout);
+      resetSongLookupStats();
     } else if (l.cmd == "builds") {  // J-196: program builds and clip level patches so far, renders waiting for an edit to end
-      std::printf("builds frame %d: builds %llu patches %llu deferred %d voices made %llu kept %llu\n", frame,
+      std::printf("builds frame %d: builds %llu patches %llu deferred %d voices made %llu kept %llu params %llu fxwarm %llu\n", frame,
                   static_cast<unsigned long long>(app.builder.builds()), static_cast<unsigned long long>(app.builder.patches()),
                   app.builder.deferredRenders() ? 1 : 0, static_cast<unsigned long long>(app.builder.voicesMade()),
-                  static_cast<unsigned long long>(app.builder.voicesReused()));
+                  static_cast<unsigned long long>(app.builder.voicesReused()), static_cast<unsigned long long>(app.builder.paramPatches()),
+                  static_cast<unsigned long long>(app.builder.buildFxWarmUps()));  // K-471 P2, P7
       std::fflush(stdout);
     } else if (l.cmd == "autoedit") {  // J-173: what the automation editor shows (a playlist clip or a pattern's clip)
       ObjectId aid = kNoId, pid = kNoId;
@@ -3905,9 +4756,15 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         std::printf("  pcurve %u %u %u x %.1f y %.1f\n", c.clip, c.owner, c.index, static_cast<double>(c.x), static_cast<double>(c.y));
       for (const auto& d : g.divots)  // K-388: Smooth's loop divots
         std::printf("  divot %u at %lld x %.3f cx %.3f top %d\n", d.clip, d.at, static_cast<double>(d.x), static_cast<double>(d.cx), d.top ? 1 : 0);
+      std::printf("  find %.1f %.1f clear %.1f text \"%s\" else %.1f %.1f / %.1f %.1f / %.1f %.1f sel %zu\n", static_cast<double>(g.findX), static_cast<double>(g.findY),
+                  static_cast<double>(g.findClearX), app.playlist.pickerFind, static_cast<double>(g.elseX[0]), static_cast<double>(g.elseY[0]),
+                  static_cast<double>(g.elseX[1]), static_cast<double>(g.elseY[1]), static_cast<double>(g.elseX[2]), static_cast<double>(g.elseY[2]),
+                  app.playlist.pickerSel.size());  // K-645
+      for (int k = 0; k < 7; ++k)  // K-647
+        std::printf("  corner %d %.1f %.1f %s\n", k, static_cast<double>(g.cornerX[k]), static_cast<double>(g.cornerY[k]), g.cornerOn[k] ? "on" : "off");
       std::fflush(stdout);
     }
-    }  // (end of the second half)
+    }  // (end of the last part)
   }
 }
 
@@ -4031,6 +4888,60 @@ static void devEarlyLoss(const char* where, int frame) {
   glrecovery::simulateLoss();
 }
 
+// J-91: what the system's interface scale is read from (core/UiScale.h): the desktop's own scale
+// setting, never the panel's physical pixel density. K-471: also asked before the splash's first frame
+// (`noteMenuWindow` false then: the Linux global menu learns its window once the main window is up).
+static uiscale::Inputs scaleInputs(SDL_Window* window, bool noteMenuWindow) {
+  uiscale::Inputs si;
+#if defined(__APPLE__)
+  si.desktop = uiscale::Desktop::MacOS;
+  (void)noteMenuWindow;
+#elif defined(_WIN32)
+  si.desktop = uiscale::Desktop::Windows;
+  SDL_GetDisplayDPI(SDL_GetWindowDisplayIndex(window), &si.displayDpi, nullptr, nullptr);
+  (void)noteMenuWindow;
+#else
+  const char* driver = SDL_GetCurrentVideoDriver();
+  si.desktop = driver && std::strcmp(driver, "wayland") == 0 ? uiscale::Desktop::Wayland
+               : driver && std::strcmp(driver, "x11") == 0  ? uiscale::Desktop::X11
+                                                              : uiscale::Desktop::Other;
+  si.gdkScale = std::getenv("GDK_SCALE");
+  si.gdkDpiScale = std::getenv("GDK_DPI_SCALE");
+  si.qtScaleFactor = std::getenv("QT_SCALE_FACTOR");
+#if defined(SDL_VIDEO_DRIVER_X11)
+  SDL_SysWMinfo wm;
+  SDL_VERSION(&wm.version);
+  if (SDL_GetWindowWMInfo(window, &wm) && wm.subsystem == SDL_SYSWM_X11) {
+    if (noteMenuWindow) sysmenu::setWindow(static_cast<unsigned long>(wm.info.x11.window));  // K-112: the Linux global menu's window
+    host::native::Window xw;
+    xw.display = static_cast<void*>(wm.info.x11.display);
+    xw.handle = reinterpret_cast<void*>(static_cast<uintptr_t>(wm.info.x11.window));
+    const std::string res = host::native::xResources(xw);
+    si.xftDpi = uiscale::parseXftDpi(res.c_str());
+  }
+#else
+  (void)noteMenuWindow;
+#endif
+#endif
+  int dh = 0, wh = 0;
+  SDL_GL_GetDrawableSize(window, &si.drawableW, &dh);
+  SDL_GetWindowSize(window, &si.windowW, &wh);
+  return si;
+}
+
+// K-475: the pace of a window with a loop of its own, where nothing moves by itself: at most 60 frames a second while somebody
+// uses it, else it sleeps until an event and looks once every `idle` ms. The buffer swap does not always wait for the display (a
+// software renderer, a window the desktop hides), and such a loop then drew without a pause and took a core or two.
+struct LonePace {
+  Uint32 start = SDL_GetTicks(), last = start;
+  void input() { last = SDL_GetTicks(); }
+  void wait(Uint32 idle) {  // before the frame's events are read
+    const Uint32 now = SDL_GetTicks(), spent = now - start, turn = now - last < 500 ? 16 : idle;
+    if (spent < turn) SDL_WaitEventTimeout(nullptr, static_cast<int>(turn - spent));
+    start = SDL_GetTicks();
+  }
+};
+
 // K-39: the pop-up as a small process of its own, right after a crash or during a freeze (see
 // core/Crash.h). Only SDL, OpenGL, ImGui and the theme: nothing that may be what failed.
 static int runCrashDialog(SDL_Window* window, SDL_GLContext gl, const std::string& report, const std::string& session, const std::string& shot,
@@ -4063,10 +4974,14 @@ static int runCrashDialog(SDL_Window* window, SDL_GLContext gl, const std::strin
   crashui::DialogState* state = crashui::dialogOpen(configDir, report, session);
   crashui::DialogFonts fonts{fBold, fMono};
   ImGuiIO& io = ImGui::GetIO();
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;  // K-475: Tab, Space and Enter (Esc: dialogFrame)
+  LonePace pace;
   for (int frameNo = 0;; ++frameNo) {
+    if (shot.empty() && frameNo > 2) pace.wait(250);
     SDL_Event e;
     bool closing = false;
     while (SDL_PollEvent(&e)) {
+      pace.input();
       ImGui_ImplSDL2_ProcessEvent(&e);
       if (e.type == SDL_QUIT || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) closing = true;
     }
@@ -4198,6 +5113,7 @@ int quietShown(void*, SDL_Event* e) {
 
 int main(int argc, char** argv) {
   gl::threads::setName("gl-main");  // K-142: the interface thread
+  perfreport::configure(argc, argv);  // K-471: --startup-report / --mem-report (off: nothing measured)
   devInstallBacktrace();
 #if !defined(_WIN32)
   // Output into a pipe whose reader has gone (gridline-app | less, then q; a launcher that
@@ -4230,6 +5146,9 @@ int main(int argc, char** argv) {
     std::printf("Gridline " GRIDLINE_VERSION "\n");
     return 0;
   }
+  // K-478 L6: the library's index run on its own for the user's read-only check (tools/k478/user_check.sh);
+  // no window, no audio, writes only into its --out folder.
+  if (argc >= 2 && std::string(argv[1]) == "--headless-index") return libcheck::headlessIndexMain(argc, argv);
   if (argc >= 2 && std::string(argv[1]) == "--check-updates")  // J-89: result on stdout, no window
     return http::checkCommand(argc >= 3 && std::string(argv[2]) == "--beta");
   // K-39: the separate process that outlives a crash; no window, no audio.
@@ -4249,6 +5168,15 @@ int main(int argc, char** argv) {
   }
   bool hiddenRun = false;
   for (int i = 1; i < argc; ++i) hiddenRun = hiddenRun || std::string(argv[i]) == "--hidden";
+  // K-471: what the splash needs of the interface scale before the arguments are read in full: --ui-scale,
+  // and whether this is a picture or profile run (those lay out at system scale 1, as the main window does).
+  float splashDevScale = 0.0f;
+  bool splashFixedSystem = false;
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    if (a == "--ui-scale" && i + 1 < argc) splashDevScale = static_cast<float>(std::atof(argv[i + 1]));
+    if (a == "--screenshot" || a == "--profile-frames") splashFixedSystem = true;
+  }
   gJackHiddenRun = hiddenRun;  // K-357: hidden runs never touch a real JACK server
   // Automated --hidden runs are silent: they use SDL's dummy audio driver, so tests and tools never
   // play through the speakers. A run that sets SDL_AUDIODRIVER itself, or GRIDLINE_HIDDEN_AUDIO=1,
@@ -4268,11 +5196,19 @@ int main(int argc, char** argv) {
   // Forced failures for the crash tests: a --hidden run with the variable set, and nothing else.
   std::string crashForce;
   int crashForceFrame = 5;
+  long long crashForceSpill = 0;  // K-472 V7: <kind>@spill:<n>
   if (const char* f = std::getenv("GRIDLINE_CRASH_TEST_FORCE"); f && *f && hiddenRun) {
     crashForce = f;
     if (const size_t c = crashForce.rfind('@'); c != std::string::npos) {
-      crashForceFrame = std::atoi(crashForce.c_str() + c + 1);
+      if (crashForce.compare(c + 1, 6, "spill:") == 0)  // K-472 V7: after the n-th whole recording spill
+        crashForceSpill = std::atoi(crashForce.c_str() + c + 7);
+      else
+        crashForceFrame = std::atoi(crashForce.c_str() + c + 1);
       crashForce.resize(c);
+    }
+    if (crashForce.rfind("kill-at:", 0) == 0) {  // K-495: killed outright when an export reaches that stage
+      gl::crash::killAtStageForTest(gl::crash::stageFromWord(crashForce.substr(8)));
+      crashForce.clear();
     }
   }
   // K-121: hand the files to the Gridline that is running, or become the one later launches find.
@@ -4321,17 +5257,25 @@ int main(int argc, char** argv) {
   // XSetErrorHandler before videodriver::prepare() (xServerAnswers -> XOpenDisplay) or SDL_Init().
   // On Wayland, SDL2 never initializes X11, leaving _XDefaultError active for XWayland plugins.
   host::native::installX11SafetyHandlers();
+  double splashUserScale = 1.0;  // K-471: the splash draws at the interface scale too (below)
+  bool splashFollowSystem = true;
   {  // X11 where an X server answers: what plugin interfaces can open on (K-153: unless the setting says Wayland)
     Settings early;
     early.load(Settings::defaultPath());
     videodriver::prepare(early.getString("ui.windowSystem"));
+    splashUserScale = early.getNumber("ui.scale");
+    splashFollowSystem = early.getBool("ui.scaleAuto");
   }
   audiodriver::prepare();  // K-430: prefer native PipeWire on Linux when compiled in and running
+  host::native::keepThreadDpiAwareness();  // K-516: (Windows) the interface thread's DPI awareness, kept from here on
   bool sdlStarted = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) == 0;
   if (!sdlStarted && audiodriver::dropRequest()) sdlStarted = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) == 0;
   if (!sdlStarted && videodriver::dropRequest()) sdlStarted = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) == 0;
   host::native::installX11SafetyHandlers();  // re-ensure after SDL_Init (never clobbers SDL's own handler)
-#if !defined(__APPLE__)
+  perfreport::mark("sdl_ready");
+#if defined(__APPLE__)
+  if (sdlStarted) textevents::install(host::native::keyboardElsewhere);  // K-552: a plugin's keys make no text of Gridline's
+#else
   if (sdlStarted && quiet::on()) SDL_AddEventWatch(quietShown, nullptr);  // quiet windows: each window shown fully transparent
 #endif
   videodriver::finish();
@@ -4387,12 +5331,15 @@ int main(int argc, char** argv) {
       ++i;
       continue;
     }
+    if (std::string(argv[i]) == "--safe-mode") continue;  // K-473: an ordinary start too
     devOptions = devOptions || std::string(argv[i]).rfind("--", 0) == 0;
   }
   // GitHub issue #33 / #52: on X11 and Wayland the program starts in the main window itself, at its
   // planned size, with the loading screen drawn inside it (MainWindowRole.h); elsewhere in the splash.
   const auto createSplashWindow = [&]() -> SDL_Window* {
-    if (!winrole::loadsInMainWindow()) return winrole::createSplash(startHidden);
+    // K-475 A7c: a build with the screen-reader bridge creates the splash hidden and shows it once the bridge has
+    // subclassed it (winrole::showCreated below); every other build exactly as before
+    if (!winrole::loadsInMainWindow()) return winrole::createSplash(startHidden || screenreader::kSplashWaitsForBridge);
     std::pair<int, int> size{0, 0};
     std::string layoutArg;
     for (int i = 1; i + 1 < argc; ++i) {
@@ -4425,6 +5372,15 @@ int main(int argc, char** argv) {
     crash::markCleanExit();
     return 1;
   }
+  // K-475 A7: screen readers listen from here (AccessKit; nothing without the bridge). With the bridge, Windows and macOS
+  // subclass the window, which must happen before it is first shown: the splash was created hidden and is shown now.
+  screenreader::start(window, startHidden);
+  if (screenreader::kSplashWaitsForBridge) winrole::showCreated(window, startHidden);
+  // K-473 S5: safe mode (third-party plugins off): --safe-mode, or Shift held while Gridline starts.
+  SDL_PumpEvents();
+  if (std::any_of(argv + 1, argv + argc, [](const char* v) { return std::string(v) == "--safe-mode"; }) ||
+      (!startHidden && host::safemode::shiftHeld(static_cast<uint16_t>(SDL_GetModState()))))
+    host::safemode::set(true);
   SDL_GLContext gl = glrecovery::createContext(window);  // K-47: robust where the driver offers it
   if (!gl) {
     std::fprintf(stderr, "No OpenGL context (3.0 core, 3.0 compatibility or 2.1): %s\n", SDL_GetError());
@@ -4438,6 +5394,7 @@ int main(int argc, char** argv) {
   SDL_GL_SetSwapInterval(startHidden && videoNow && std::strcmp(videoNow, "wayland") == 0 ? 0 : 1);
   glrecovery::attach();
   glsl = glrecovery::glsl();  // K-75: GLSL 1.20 on an OpenGL 2.x context
+  perfreport::mark("window_gl_ready");
   {
     // The window system goes with the driver line of a crash report.
     const char* glVersion = reinterpret_cast<const char*>(glGetString(GL_VERSION));
@@ -4464,6 +5421,7 @@ int main(int argc, char** argv) {
   if (assets.empty()) std::fprintf(stderr, "warning: assets folder not found; using the built-in font\n");
   appicon::apply(window);  // K-14: window / dock icon, built into the program (AppIcon.h)
   auto findCjkFallback = []() -> std::string {
+    if (std::getenv("GRIDLINE_NO_CJK_FONT")) return {};  // K-545i test aid: a computer without a CJK font
     std::error_code ec;
     static const char* const kCandidates[] = {
 #if defined(__APPLE__)
@@ -4482,6 +5440,10 @@ int main(int argc, char** argv) {
         "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/ipafont-gothic/ipag.ttf",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",  // K-471 P6: WenQuanYi (Debian, Ubuntu: fonts-wqy-*)
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",  // (Fedora, Arch)
+        "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
 #endif
     };
     for (const char* cand : kCandidates)
@@ -4489,43 +5451,108 @@ int main(int argc, char** argv) {
     return {};
   };
   // K-88: CJK glyphs for the Japanese catalogue come from a system font merged into the text
-  // fonts. Read once and shared by the three merges (the atlas does not own it; it lives as long
-  // as the program), so it costs one copy of the file, not three.
-  static std::vector<unsigned char> cjkFontData;
-  if (const std::string cjkPath = findCjkFallback(); !cjkPath.empty()) {
-    std::ifstream in(fs::u8path(cjkPath), std::ios::binary);
-    cjkFontData.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  // fonts, shared by the three merges (the atlas does not own it; it lives as long as the program).
+  // K-471 P6: the file is mapped, not read: the atlas looks glyphs up on demand, so only the parts a
+  // CJK glyph look-up touches are ever read from disk (an English session: next to nothing of its
+  // megabytes), while names in Chinese, Japanese or Korean still draw from the first frame. Where
+  // mapping fails it is read whole, as before. GRIDLINE_NO_CJK_FALLBACK (tests) leaves it out.
+  static const unsigned char* cjkFontPtr = nullptr;
+  static size_t cjkFontSize = 0;
+  static std::vector<unsigned char> cjkFontRead;
+  if (const std::string cjkPath = std::getenv("GRIDLINE_NO_CJK_FALLBACK") ? std::string() : findCjkFallback(); !cjkPath.empty()) {
+#if defined(_WIN32)
+    HANDLE f = CreateFileW(fs::u8path(cjkPath).wstring().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LARGE_INTEGER sz{};
+    if (f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &sz) && sz.QuadPart > 0) {
+      if (HANDLE m = CreateFileMappingW(f, nullptr, PAGE_READONLY, 0, 0, nullptr)) {
+        if (void* v = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0)) cjkFontPtr = static_cast<const unsigned char*>(v), cjkFontSize = static_cast<size_t>(sz.QuadPart);
+        CloseHandle(m);  // the view keeps the mapping
+      }
+    }
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+#else
+    const int fd = ::open(cjkPath.c_str(), O_RDONLY);
+    struct stat st{};
+    if (fd >= 0 && ::fstat(fd, &st) == 0 && st.st_size > 0) {
+      void* v = ::mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
+      if (v != MAP_FAILED) cjkFontPtr = static_cast<const unsigned char*>(v), cjkFontSize = static_cast<size_t>(st.st_size);
+    }
+    if (fd >= 0) ::close(fd);  // the mapping stays
+#endif
+    if (!cjkFontPtr) {
+      std::ifstream in(fs::u8path(cjkPath), std::ios::binary);
+      cjkFontRead.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+      if (!cjkFontRead.empty()) cjkFontPtr = cjkFontRead.data(), cjkFontSize = cjkFontRead.size();
+    }
   }
+  static std::vector<unsigned char> signFont[2];  // K-560: the flat and sharp signs of the text, regular and bold (read once, kept for the atlas)
+  for (int i = 0; i < 2 && held::score() && !assets.empty(); ++i)
+    if (std::ifstream in(fs::path(assets) / "fonts" / (i ? "JetBrainsMono-Bold.ttf" : "JetBrainsMono-Regular.ttf"), std::ios::binary); in)
+      signFont[i].assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   auto font = [&](const char* file, float size, bool mergeCjk = false) -> ImFont* {
     if (assets.empty()) return nullptr;
     std::string p = (fs::path(assets) / "fonts" / file).string();
     ImFontConfig cfg;
     cfg.OversampleH = 2;
     ImFont* base = io.Fonts->AddFontFromFileTTF(p.c_str(), size, &cfg);
-    if (base && mergeCjk && !cjkFontData.empty()) {
+    if (base && std::strncmp(file, "Inter", 5) == 0) textsigns::add(*io.Fonts, signFont[std::strstr(file, "Bold") ? 1 : 0], size);  // (before the CJK font: its signs are as wide as a kanji)
+    if (base && mergeCjk && cjkFontPtr) {
       ImFontConfig cjk;
       cjk.MergeMode = true;
       cjk.OversampleH = 1;
       cjk.OversampleV = 1;
       cjk.FontDataOwnedByAtlas = false;
-      io.Fonts->AddFontFromMemoryTTF(cjkFontData.data(), static_cast<int>(cjkFontData.size()), size, &cjk);
+      io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(cjkFontPtr), static_cast<int>(cjkFontSize), size, &cjk);  // (read only)
     }
     return base;
   };
   ImFont* fRegular = font("Inter-Regular.ttf", 14.0f, true);
   ImFont* fBold = font("Inter-SemiBold.ttf", 14.0f, true);
   ImFont* fLarge = font("Inter-Bold.ttf", 20.0f, true);
-  ImFont* fMono = font("JetBrainsMono-Regular.ttf", 13.0f, false);
-  ImFont* fMonoBold = font("JetBrainsMono-Bold.ttf", 13.0f, false);
+  ImFont* fMono = font("JetBrainsMono-Regular.ttf", 13.0f, true);  // K-545i: with the CJK fallback (translated words in mono)
+  ImFont* fMonoBold = font("JetBrainsMono-Bold.ttf", 13.0f, true);
   // c080: the Notes page's italic (an older assets folder may not have it: the page then shears).
   std::error_code italicEc;
   ImFont* fItalic = !assets.empty() && fs::exists(fs::path(assets) / "fonts" / "Inter-Italic.ttf", italicEc) ? font("Inter-Italic.ttf", 14.0f, true) : nullptr;
+  // K-560: the Score's music font (unmodified, under its own name; without the file the Score draws stand-in signs).
+  if (held::score() && !assets.empty()) scoreglyphs::loadFont((fs::path(assets) / "fonts" / "Bravura.otf").u8string());
+#ifndef GRIDLINE_PLUGIN_SHELL
+  sheetmusicui::setFonts(assets.empty() ? std::string() : (fs::path(assets) / "fonts").u8string(), cjkFontPtr, cjkFontSize);
+  if (SDL_Locale* const all = SDL_GetPreferredLocales()) {
+    if (all[0].language && all[0].country) sheetmusicui::setCountry(all[0].country);
+    SDL_free(all);
+  }
+#endif
   if (!fRegular) fRegular = io.Fonts->AddFontDefault();
   if (!fBold) fBold = fRegular;
   if (!fLarge) fLarge = fBold;
   if (!fMono) fMono = fRegular;
   if (!fMonoBold) fMonoBold = fMono;
   io.FontDefault = fRegular;
+  perfreport::note("cjk_font_bytes", static_cast<double>(cjkFontRead.size()));  // K-471 P6: read into memory (0 when mapped)
+  perfreport::note("cjk_font_mapped", static_cast<double>(cjkFontRead.empty() ? cjkFontSize : 0));
+  perfreport::mark("fonts_ready");
+  // K-471 P6: the icons the previous start's first frames rasterised are rasterised again by a few worker
+  // threads while the splash runs (icons/Prewarm.h); the interface takes the finished ones, never waits.
+  // This start's first frames are recorded for the next one (written when the list changed).
+  const std::string iconListPath = (fs::u8path(Settings::defaultPath()).parent_path() / "icon-prewarm.txt").u8string();
+  const std::string iconListBuild = icons::prewarm::buildTag(GRIDLINE_VERSION);
+  const std::vector<icons::prewarm::Key> iconList = icons::prewarm::readList(iconListPath, iconListBuild);
+  {
+    const unsigned hw = std::thread::hardware_concurrency();
+    const int threads = std::getenv("GRIDLINE_NO_ICON_PREWARM") ? 0 : std::min(3, hw > 1 ? static_cast<int>(hw) - 1 : 0);
+    icons::prewarm::setWait(std::getenv("GRIDLINE_ICON_PREWARM_WAIT") != nullptr);  // (tests only)
+    icons::prewarm::start(iconList, threads);
+    icons::prewarm::setRecording(true);
+    perfreport::note("icon_prewarm_jobs", threads > 0 ? static_cast<double>(iconList.size()) : 0.0);
+  }
+  auto finishIconPrewarm = [&]() {
+    if (!icons::prewarm::recording()) return;
+    icons::prewarm::setRecording(false);
+    if (icons::prewarm::noted() != iconList)
+      icons::prewarm::writeList(iconListPath, iconListBuild, ImGui::GetIO().DisplayFramebufferScale.x, icons::prewarm::noted());
+    icons::prewarm::stop();  // (the workers are long done: joined, their rasters freed)
+  };
   theme::apply(true);
   ImGui_ImplSDL2_InitForOpenGL(window, gl);
   ImGui_ImplOpenGL3_Init(glsl);
@@ -4546,6 +5573,7 @@ int main(int argc, char** argv) {
     // J-78: automated runs keep their own clipboard (a scripted click on a
     // notification must not replace what the user copied); stdout shows it.
     static std::string devClipboard;
+    if (const char* text = std::getenv("GRIDLINE_DEV_CLIPBOARD")) devClipboard = text;  // (what another program copied before)
     ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
     pio.Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) {
       devClipboard = text ? text : "";
@@ -4557,11 +5585,20 @@ int main(int argc, char** argv) {
   theme::setMarkTextureProvider(&markTexture);
 
   // ---- splash: each real start-up step advances the bar ----
+  // K-471: at the interface scale the main window will use (ui.scale, times the desktop's scale when it
+  // follows it; --ui-scale), so a HiDPI desktop Gridline scales itself (X11, Windows) shows it full size.
+  // A Retina or Wayland framebuffer already carries its density: the system scale is 1 there.
+  const float splashScale = splashDevScale > 0 ? uiscale::effectiveScale(splashDevScale, false, 1.0f, 0, 0)
+                                               : uiscale::effectiveScale(splashUserScale, splashFollowSystem,
+                                                                         splashFixedSystem ? 1.0f : uiscale::systemScale(scaleInputs(window, false)), 0, 0);
   Uint64 splashT0 = SDL_GetPerformanceCounter();
   float shown = 0.0f;
   int splashFrames = 0;
   auto splash = [&](float target, const char* status) {
-    // Render until the bar has caught up (min ~4 frames per step).
+    perfreport::mark(status);  // K-471: the step named on the splash begins
+    // K-471 P6: one frame per step, the bar at the step's value. It used to render until an eased bar had
+    // caught up (about 10 frames a step, ~790 ms of the start); the start-up's own work is what the bar shows.
+    // (The loop only repeats a frame the graphics driver lost.)
     for (int f = 0; f < 60; ++f) {
       SDL_Event e;
       while (SDL_PollEvent(&e))
@@ -4569,10 +5606,19 @@ int main(int argc, char** argv) {
           adoptUnfocusedKeys(e, window);  // GitHub issue #52
           ImGui_ImplSDL2_ProcessEvent(&e);
         }
-      shown += (target - shown) * 0.35f;
+      shown = target;
       double tt = static_cast<double>(SDL_GetPerformanceCounter() - splashT0) / static_cast<double>(SDL_GetPerformanceFrequency());
+      if (std::getenv("GRIDLINE_SPLASH_SHOT")) tt = std::max(tt, 1.0);  // (dev picture: fully faded in, whatever the machine's speed)
       ImGui_ImplOpenGL3_NewFrame();
       ImGui_ImplSDL2_NewFrame();
+      if (splashScale != 1.0f) {  // K-471: the logical size and density at the interface scale (uiscale::displayAt)
+        int sw = 0, sh = 0, fw = 0, fh = 0;
+        SDL_GetWindowSize(window, &sw, &sh);
+        SDL_GL_GetDrawableSize(window, &fw, &fh);
+        const uiscale::Display d = uiscale::displayAt(sw, sh, fw, fh, splashScale);
+        ImGui::GetIO().DisplaySize = ImVec2(d.w, d.h);
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(d.fbScaleX, d.fbScaleY);
+      }
       ImGui::NewFrame();
       drawSplash(fBold, fMono, shown, status, tt);
       ImGui::Render();
@@ -4583,7 +5629,7 @@ int main(int argc, char** argv) {
       glClearColor(0.043f, 0.043f, 0.043f, 1.0f);
       glClear(GL_COLOR_BUFFER_BIT);
       ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-      if (const char* shot = std::getenv("GRIDLINE_SPLASH_SHOT"); shot && target > 0.4f && target < 0.5f && f == 5)
+      if (const char* shot = std::getenv("GRIDLINE_SPLASH_SHOT"); shot && target > 0.4f && target < 0.5f && f == 0)
         writePpm(shot, w, h);
       devEarlyLoss("splash", splashFrames++);
       if (const char* lost = glrecovery::poll()) {  // K-133: as the main window does (K-47)
@@ -4594,7 +5640,7 @@ int main(int argc, char** argv) {
         continue;  // the frame again, on the new context
       }
       SDL_GL_SwapWindow(window);
-      if (f >= 4 && target - shown < 0.01f) break;
+      break;
     }
   };
   splash(0.12f, "Loading interface");
@@ -4634,7 +5680,9 @@ int main(int argc, char** argv) {
       if (a == "--no-update-check") noCheck = true;
       if (a == "--screenshot" || a == "--profile-frames" || a == "--dev-input") automated = true;
     }
+    LonePace pace;
     auto updateFrame = [&](const SplashUpdateView& view, bool* quit) {
+      pace.wait(16);  // K-475: its bar moves: 60 a second, also where the swap does not wait
       SDL_Event e;
       while (SDL_PollEvent(&e)) {
         if (gl::opendocs::take(e)) continue;  // K-119: kept for after the start
@@ -4656,7 +5704,6 @@ int main(int argc, char** argv) {
       glClear(GL_COLOR_BUFFER_BIT);
       ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
       SDL_GL_SwapWindow(window);
-      if (startHidden) SDL_Delay(8);  // no vsync wait for a window that is never shown
     };
     SplashUpdateView devView;
     if (!devState.empty() && splashupd::devView(devState, devView)) {
@@ -4721,6 +5768,8 @@ int main(int argc, char** argv) {
     if (arg == "--video-clock" && i + 1 < argc) gVideoFps = std::max(0, std::atoi(argv[i + 1]));  // K-10: before the audio device opens
   }
   app.assetsDir = assets;
+  if (const char* hf = std::getenv("GRIDLINE_HELP_FILE"); hf && *hf) gsf::live::setHelpFile(hf);  // K-482 H4 (tests): another help.json
+  else gsf::live::setHelpFile(assets + "/help/help.json");  // K-482 H4: hints from help topics (read on the first hovered hint)
   openAudio(app);
   splash(0.58f, "Scanning MIDI devices");
   initMidi(app, systemMidiPorts(argc, argv));
@@ -4744,6 +5793,14 @@ int main(int argc, char** argv) {
     else
       app.applyStartup(plainLaunch && !app.embedded);
   }
+  // (dev, tests) GRIDLINE_DEV_DISK_FREE_GB=<n>: the free space the versions' and the recording spill's floors read, so
+  // the tests that write them pass on a nearly full disk too (the floors themselves are tested with low readings).
+  if (const char* f = std::getenv("GRIDLINE_DEV_DISK_FREE_GB"); f && std::atof(f) > 0) {
+    const int64_t freeBytes = static_cast<int64_t>(std::atof(f) * static_cast<double>(versions::kGB));
+    versions::setFreeSpaceProbeForTests([freeBytes](const std::string&) { return freeBytes; });
+    recspill::setSpaceProbeForTests([freeBytes](const std::string&) { return recspill::Space{freeBytes, 2 * freeBytes}; });
+  }
+  versionsui::startup(app);  // K-472 V2: the versions worker (before the crash copies, which it writes)
   crashui::startup(app);  // K-39: reports from earlier runs, the recovery copies
   // Opened with files (file manager, "Open with", the Linux desktop entry's %F): no options,
   // only paths; the first project among them opens (J-167: in the loading window, over the
@@ -4775,6 +5832,8 @@ int main(int argc, char** argv) {
   bool framesGiven = false;  // K-327: --frames was given: the run ends after that many frames (non-interactive)
   std::string videoOutPath;  // K-10: raw RGB frames
   FILE* videoOut = nullptr;
+  std::string videoAudioPath;  // K-480: their sound
+  FILE* videoAudio = nullptr;
   std::pair<int, int> forcedSize{0, 0};  // --size WxH (window size for layout checks)
   std::pair<int, int> resizeTo{0, 0};    // --resize WxH (applied halfway through --frames)
   std::string devMenu;                    // --menu name: open a menu for screenshots
@@ -4784,6 +5843,7 @@ int main(int argc, char** argv) {
   bool devSwitchCheck = false;
   bool hasPluginArg = false;  // K-105: --plugin suppresses first-run setup wizard
   bool devShowWizard = false;
+  bool devA11yOffer = false;  // K-475 A3: --dev-a11y-offer
   bool devShowTour = false;
   std::string devStyleReport;             // K-112 --style-report <file>: the layout style report of the last frame
   int devSwitchFrame = -100;  // the frame a layout switch was applied on (for --switch-check)
@@ -4815,6 +5875,7 @@ int main(int argc, char** argv) {
   std::string profilePath;                // --profile-frames out.json: per-window UI CPU time per frame (J-25)
   int profileWarmup = 30;                 // --profile-warmup N: frames not recorded (layout, caches)
   double fixedDt = 0;                     // --fixed-dt ms: fixed UI frame time (J-37 animation frame sequences)
+  bool auditStillClock = false;           // --layout-audit / --light-audit: with --fixed-dt, the app clock counts frames
   std::vector<std::string> devHide;       // --hide rack|browser|mixer|playlist|piano: closed once the layout exists
   updui::Options updateOpts;              // J-89: --no-update-check, --fake-update <version>
   int devLauncher = -1;                   // J-141: --show launcher (0) / launcher-templates (1) / launcher-collab (2, J-146)
@@ -4823,16 +5884,25 @@ int main(int argc, char** argv) {
   cpureport::Options cpuReport;           // K-142: --cpu-report
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
+    bool nextPart = false;  // the options in parts, each a chain of its own (see runDevInput)
     if (arg == "--screenshot" && i + 1 < argc) shotPath = argv[++i];
     else if (arg == "--profile-frames" && i + 1 < argc) profilePath = argv[++i];
     else if (arg == "--profile-warmup" && i + 1 < argc) profileWarmup = std::max(0, std::atoi(argv[++i]));
+    else if ((arg == "--startup-report" || arg == "--mem-report") && i + 1 < argc) ++i;  // K-471: read at the start (PerfReport.h)
     else if (arg == "--frames" && i + 1 < argc) shotFrames = std::atoi(argv[++i]), framesGiven = true;
     else if (arg == "--video-clock" && i + 1 < argc) ++i;  // K-10: read before the audio device opens
     else if (arg == "--dev-os-open" && i + 1 < argc) ++i;  // K-119: posted after SDL_Init
     else if (arg == "--video-out" && i + 1 < argc) videoOutPath = argv[++i];
+    else if (arg == "--video-audio" && i + 1 < argc) videoAudioPath = argv[++i], gVideoKeepSound = true;
     else if (arg == "--video-cursor") devVideoCursor = true;
     else if (arg == "--menu" && i + 1 < argc) devMenu = argv[++i];
-    else if (arg == "--layout" && i + 1 < argc) devLayoutPreset = argv[++i];
+    else if (arg == "--layout" && i + 1 < argc) {
+      devLayoutPreset = argv[++i];
+      if (layout::retiredId(devLayoutPreset)) {
+        std::fprintf(stderr, "gridline: %s\n", layout::retiredNote());  // K-534: Studio this run
+        devLayoutPreset = "studio";
+      }
+    }
     else if (arg == "--system-menu") sysmenu::setDevForce(true);  // K-112: a hidden run fills the system menu bar too
     else if (arg == "--layout-dev") layoutui::setDevLayouts(true);  // K-112: developer commands this run (development builds)
     else if (arg == "--pane" && i + 1 < argc) devPanes.push_back(argv[++i]);
@@ -4841,11 +5911,16 @@ int main(int argc, char** argv) {
     else if (arg == "--switch-layout" && i + 1 < argc) {
       const std::string v = argv[++i];
       const size_t at = v.find('@');
-      devSwitches.push_back({at == std::string::npos ? 10 : std::atoi(v.c_str() + at + 1), v.substr(0, at)});
+      std::string to = v.substr(0, at);
+      if (layout::retiredId(to)) {
+        std::fprintf(stderr, "gridline: %s\n", layout::retiredNote());  // K-534: the switch goes to Studio
+        to = "studio";
+      }
+      devSwitches.push_back({at == std::string::npos ? 10 : std::atoi(v.c_str() + at + 1), to});
     }
     else if (arg == "--tool" && i + 1 < argc) devTool = argv[++i];
     else if (arg == "--script" && i + 1 < argc) devScript = argv[++i];
-    else if (arg == "--dev-input" && i + 1 < argc) devInput = loadDevInput(argv[++i]), ui::devKnobsEnable(true);  // K-148: "knobs"
+    else if (arg == "--dev-input" && i + 1 < argc) devInput = loadDevInput(argv[++i]), ui::devKnobsEnable(true), recsetupui::devHarness(true), gsf::live::setAlwaysOn(std::getenv("GRIDLINE_DEV_GSF_IDLE") == nullptr);  // K-482: idle = as in normal use (cost measurement)  // K-148: "knobs"; K-524
     else if (arg == "--dev-input-live" && i + 1 < argc) {  // K-9: see the command list above runDevInput
       devInputLive = argv[++i];
       devInput.push_back({0, "#", "", "", "", {}});  // the session counts frames from the start
@@ -4880,8 +5955,8 @@ int main(int argc, char** argv) {
           app.channelTab = 1;  // K-457: the Misc page, where the note processors' editors are
         } else if (app.doc.song().mixer.size() > 1) {
           ObjectId mt = app.doc.song().mixer[1].id;
-          app.doc.setSlotPlugin(mt, kEffectSlots - 1, type);
-          app.fxEditor = {mt, kEffectSlots - 1};
+          app.doc.setSlotPlugin(mt, kDefaultEffectSlots - 1, type);
+          app.fxEditor = {mt, kDefaultEffectSlots - 1};
         }
         app.syncEngine();
       } else {
@@ -4904,14 +5979,19 @@ int main(int argc, char** argv) {
       int idx = std::atoi(argv[++i]);
       if (app.fxEditor.first != kNoId) {
         const MixerTrack* m = app.doc.song().mixerTrack(app.fxEditor.first);
-        const PluginInfo* info = m ? findPlugin(m->slots[static_cast<size_t>(app.fxEditor.second)].plugin.type) : nullptr;
+        const PluginInfo* info = m && app.fxEditor.second >= 0 && static_cast<size_t>(app.fxEditor.second) < m->slots.size() ? findPlugin(m->slots[static_cast<size_t>(app.fxEditor.second)].plugin.type) : nullptr;
         if (info && idx >= 0 && static_cast<size_t>(idx) < info->presets.size()) {
           PluginState ps = presetState(*info, static_cast<size_t>(idx));
           app.doc.editMixerTrack(app.fxEditor.first, "preset", [&](MixerTrack& t) { t.slots[static_cast<size_t>(app.fxEditor.second)].plugin = ps; });
           app.syncEngine();
         }
       }
-    } else if (arg == "--zoom" && i + 1 < argc) {
+    } else {
+      nextPart = true;
+    }
+    if (nextPart) {
+    nextPart = false;
+    if (arg == "--zoom" && i + 1 < argc) {
       // Dev check: zoom factor applied to the playlist and piano roll (e.g. 50, or "max").
       std::string z = argv[++i];
       float f = z == "max" ? 1e9f : static_cast<float>(std::atof(z.c_str()));
@@ -4932,10 +6012,14 @@ int main(int argc, char** argv) {
       // Dev check for live resizing: switch to this size halfway through --frames.
       int w = 0, h = 0;
       if (std::sscanf(argv[++i], "%dx%d", &w, &h) == 2 && w > 0 && h > 0) resizeTo = {w, h};
+    } else if (arg == "--dev-a11y-offer") {  // K-475 A3: the high-contrast notice in a scripted run (GRIDLINE_HIGH_CONTRAST=1)
+      devA11yOffer = true;
     } else if (arg == "--show" && i + 1 < argc) {  // open a window for layout checks
       std::string w = argv[++i];
+      bool nextShow = false;  // (as nextPart, for the windows)
       if (w == "about") app.showAbout = true;
       else if (w == "wizard") devShowWizard = true;         // K-105: first-run setup wizard
+      else if (w == "motion-check") a11ydev::showMotionCheck(true);  // K-475 A1: decorative motion, for frame compares
       else if (w == "tour") devShowTour = true;             // K-105: interactive guided tour
       else if (w == "launcher") devLauncher = 0;            // J-141: the welcome launcher
       else if (w == "launcher-templates") devLauncher = 1;  // ... on its Templates view
@@ -4943,9 +6027,11 @@ int main(int argc, char** argv) {
       else if (w == "launcher-collab-demo") devLauncher = 2, devLauncherCollabDemo = true;  // ... with simulated collaborators
       else if (w == "settings") app.showSettings = true;
       else if (w.rfind("settings:", 0) == 0) app.showSettings = true, app.settingsTab = std::atoi(w.c_str() + 9);  // K-112c: on that page
+      else if (w == "suite-offer") suiteui::devShow(app, 0);   // K-484: the question about plugins for other programs
+      else if (w == "suite-picker") suiteui::devShow(app, 1);  // K-484: ... the plugin picker (made-up sizes)
+      else if (w == "suite-aside") suiteui::devShow(app, 2);   // K-577: Settings after an install that set files aside (made-up names)
       else if (w == "shortcuts") app.showShortcuts = true;
       else if (w == "export") app.showExport = true;
-      else if (w == "newtracks") newtracks::open();  // K-112b
       else if (w == "info") app.showInfo = true;
       else if (w == "history") app.showHistory = true, devFocus = "Undo history";  // docked behind the browser: bring its tab to the front
       else if (w == "history-timeline") app.showHistoryTimeline = true, devFocus = "Project history timeline";
@@ -4969,7 +6055,10 @@ int main(int argc, char** argv) {
       else if (w == "master") app.showMaster = true;  // RN-09 (GRIDLINE_MASTER_DEMO=1 adds the chain to the demo song)
       else if (w == "autoedit") devAutoEdit = 1;  // automation clip editor on a demo clip
       else if (w == "autolfo") devAutoEdit = 2;   // … with the LFO tool open
-      else if (w == "autolane") devAutoEdit = 3, devFocus = "Piano roll";  // pattern automation lane
+      else nextShow = true;
+      if (nextShow) {
+      nextShow = false;
+      if (w == "autolane") devAutoEdit = 3, devFocus = "Piano roll";  // pattern automation lane
       else if (w == "midi") app.showSettings = true, app.settingsTab = 1;
       else if (w == "midi-mpe") {  // K-99: visual proof of Settings > MIDI MPE controls
         app.showSettings = true, app.settingsTab = 1;
@@ -5011,7 +6100,11 @@ int main(int argc, char** argv) {
       else if (w == "rackkeys") app.rack.showGraph = true, app.rack.graphLane = 7;    // J-11 keyboard editor
       else if (w == "remote") devRemote = 1;
       else if (w == "remote-action") devRemote = 2;
-      else if (w == "stems") devExport = 1;         // J-20: render dialog with split mixer tracks
+      else nextShow = true;
+      }  // (end of this part)
+      if (nextShow) {
+      nextShow = false;
+      if (w == "stems") devExport = 1;         // J-20: render dialog with split mixer tracks
       else if (w == "renderclip") devExport = 2;    // render dialog → audio clip
       else if (w == "missing") devExport = 3;       // missing samples window (two references broken)
       else if (w == "midiimport") devExport = 4;    // MIDI import options (the demo song as MIDI)
@@ -5048,10 +6141,13 @@ int main(int argc, char** argv) {
       } else if (w == "chords") {  // J-36 QA: chord progression editor on the selected pattern / channel (frame 3)
         devChords = true;
       } else if (w == "flpexport") {  // J-80 layout check: FL export of the song into the config folder, then its report
-        const std::string out = (std::filesystem::path(app.configDir()) / "dev-flp-export" / "check.flp").string();
+        const char* name = std::getenv("GRIDLINE_DEV_FLP_NAME");  // K-538: tests give it a long file name
+        const std::string out = (std::filesystem::path(app.configDir()) / "dev-flp-export" / (name && *name ? name : "check.flp")).string();
         std::error_code ec;
         std::filesystem::create_directories(std::filesystem::path(out).parent_path(), ec);
         flpexport::start(app, out, false, [](bool) { flpexport::openReport(); });
+      } else if (w == "xmcheck") {  // K-538 layout check: the .xm compatibility check of the opened song
+        xmexportui::openCompatCheck(app);
       } else if (w == "toast") {  // layout check: notification toasts
         app.notify("Saved the project");
         app.notify("Cannot decode sample: missing.wav", true);
@@ -5060,6 +6156,7 @@ int main(int argc, char** argv) {
         app.notify(std::string("Long Plugin Name 2: ") + videodriver::blockMessage(videodriver::Block::WaylandByChoice), true);
         app.notify("Long Plugin Name 2: the plugin's bridge refused to open its interface. Check that it works in another host, and its logs", true);
       }
+      }  // (end of the last part)
     } else if (arg == "--rack" && i + 1 < argc) {  // J-84 dev check: rack pattern length / size / docking
       rackDevSpec(argv[++i]);
     } else if (arg == "--hide" && i + 1 < argc) {  // dev check (README shots): close a main window
@@ -5093,11 +6190,21 @@ int main(int argc, char** argv) {
       }
     } else if (arg == "--layout-audit" && i + 1 < argc) {  // Q-7: inset check of every editor + contact sheets
       browserui::beginAuditMode(app, argv[++i]);
+      auditStillClock = true;  // with --fixed-dt: the app's clock counts frames (G5: two runs give the same sheets)
+    } else if (arg == "--a11y-editors" && i + 1 < argc) {  // K-475 A8b: every editor's unnamed controls (TSV), then quit
+      a11yeditors::start(app, argv[++i]);
+    } else if (arg == "--a11y-graph-points") {  // K-475: a graph's points from the keyboard (off until its look is approved)
+      a11ygraph::setOn(true);
+    } else if (arg == "--a11y-editor-pages" && i + 1 < argc) {  // K-475: the same with every page, tab and mode opened
+      a11yeditors::start(app, argv[++i], true);
+    } else if (arg == "--a11y-dump" && i + 1 < argc) {  // K-475 A6: the accessibility tree of the last frame (TSV)
+      a11ytree::setDump(argv[++i]);
     } else if (arg == "--align-audit" && i + 1 < argc) {  // J-128: alignment check of every window on the last frame (TSV)
       devAlignAudit = argv[++i];
     } else if (arg == "--light-audit" && i + 2 < argc) {  // K-457: every editor and every page in Light, dark regions fail
       browserui::beginAuditMode(app, argv[++i]);
       browserui::setLightAudit(argv[++i]);
+      auditStillClock = true;
     } else if (arg == "--binding-crawl") {  // J-92: --layout-audit also clicks through every editor (param_bindings.tsv)
       browserui::setBindingCrawl(true);
     } else if (arg == "--make-thumbs") {  // render every built-in editor into <config>/thumbs (plugin picker)
@@ -5121,7 +6228,13 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--cpu-states: a list of visible, unfocused, minimised, hidden (recording visible)\n");
         cpuReport.states = {"visible"};
       }
-    } else if (arg == "--frame-stats") {  // J-66: frame rate, frame time parts, CPU, plugin interface draws (stderr, each second)
+    } else {
+      nextPart = true;
+    }
+    }  // (end of this part)
+    if (nextPart) {
+    nextPart = false;
+    if (arg == "--frame-stats") {  // J-66: frame rate, frame time parts, CPU, plugin interface draws (stderr, each second)
       fstats::enable(true);
       setPluginWindowDrawStats(true);
     } else if (arg == "--hosted-editor") {
@@ -5180,6 +6293,7 @@ int main(int argc, char** argv) {
       argProject = app.openProject(arg) || argProject;
       app.finishProjectLoad();
     }
+    }  // (end of the last part)
   }
   cpureport::configure(cpuReport);
   if (devLauncher >= 0) {  // J-141: with a project argument, that project stays open behind it
@@ -5200,9 +6314,10 @@ int main(int argc, char** argv) {
     SDL_GL_SetSwapInterval(0);
   }
   splash(1.0f, "Ready");
+  perfreport::note("splash_frames", static_cast<double>(splashFrames));  // K-471 P6
   // New or changed plugins are scanned in the background, each in a child
   // process (screenshot, profile, hidden/test runs and GRIDLINE_NO_PLUGIN_SCAN skip it).
-  if (shotPath.empty() && profilePath.empty() && !startHidden && !std::getenv("GRIDLINE_NO_PLUGIN_SCAN"))
+  if (shotPath.empty() && profilePath.empty() && !startHidden && !std::getenv("GRIDLINE_NO_PLUGIN_SCAN") && !host::safemode::on())  // K-473
     host::startScan(host::selfExecutablePath());
   const PluginTarget devEditorTarget = app.fxEditor.first != kNoId ? PluginTarget{app.fxEditor.first, app.fxEditor.second}
                                                                    : PluginTarget{app.settingsChannel, -1};
@@ -5243,36 +6358,7 @@ int main(int argc, char** argv) {
   // scale setting, never the panel's physical pixel density.
   float autoDpi = 1.0f;
   {
-    uiscale::Inputs si;
-#if defined(__APPLE__)
-    si.desktop = uiscale::Desktop::MacOS;
-#elif defined(_WIN32)
-    si.desktop = uiscale::Desktop::Windows;
-    SDL_GetDisplayDPI(SDL_GetWindowDisplayIndex(window), &si.displayDpi, nullptr, nullptr);
-#else
-    const char* driver = SDL_GetCurrentVideoDriver();
-    si.desktop = driver && std::strcmp(driver, "wayland") == 0 ? uiscale::Desktop::Wayland
-                 : driver && std::strcmp(driver, "x11") == 0  ? uiscale::Desktop::X11
-                                                                : uiscale::Desktop::Other;
-    si.gdkScale = std::getenv("GDK_SCALE");
-    si.gdkDpiScale = std::getenv("GDK_DPI_SCALE");
-    si.qtScaleFactor = std::getenv("QT_SCALE_FACTOR");
-#if defined(SDL_VIDEO_DRIVER_X11)
-    SDL_SysWMinfo wm;
-    SDL_VERSION(&wm.version);
-    if (SDL_GetWindowWMInfo(window, &wm) && wm.subsystem == SDL_SYSWM_X11) {
-      sysmenu::setWindow(static_cast<unsigned long>(wm.info.x11.window));  // K-112: the Linux global menu's window
-      host::native::Window xw;
-      xw.display = static_cast<void*>(wm.info.x11.display);
-      xw.handle = reinterpret_cast<void*>(static_cast<uintptr_t>(wm.info.x11.window));
-      const std::string res = host::native::xResources(xw);
-      si.xftDpi = uiscale::parseXftDpi(res.c_str());
-    }
-#endif
-#endif
-    int dh = 0, wh = 0;
-    SDL_GL_GetDrawableSize(window, &si.drawableW, &dh);
-    SDL_GetWindowSize(window, &si.windowW, &wh);
+    const uiscale::Inputs si = scaleInputs(window, true);
     // Off-screen runs (tests, screenshots at a given size) lay out the same on every machine.
     autoDpi = useOffscreen ? 1.0f : uiscale::systemScale(si);
     uiscale::setDetected(uiscale::systemScale(si));
@@ -5312,7 +6398,15 @@ int main(int argc, char** argv) {
   gGestureMainWindow = window;
   if (mainNative.valid() && !startHidden) gesture::native::install(mainNative.handle, &wakeUiLoop, &gestureWindowOffset);  // K-410
 #ifdef __linux__
-  if (!startHidden) linuxgestures::installNative(window, &wakeUiLoop);  // K-410 part 2: Wayland and X11 (XInput 2.4) pinch, into the gesture bus
+  // K-410 part 2: Wayland and X11 (XInput 2.4) pinch, into the gesture bus. Installed while Trackpad gestures is
+  // on (GitHub #97: with it off, the window's X input selection is never touched); turned on later, it installs then.
+  bool linuxGesturesInstalled = false;
+  auto installLinuxGestures = [&] {
+    if (linuxGesturesInstalled || startHidden || !app.settings.getBool("input.trackpadGestures")) return;
+    linuxGesturesInstalled = true;
+    linuxgestures::installNative(window, &wakeUiLoop);
+  };
+  installLinuxGestures();
 #endif
   {  // J-89: update check once the window is up; automated runs never touch the network
     updateOpts.hidden = startHidden;
@@ -5322,6 +6416,8 @@ int main(int argc, char** argv) {
     idsweep::setHighlight(idsweep::highlightFor(updateOpts.automated));
     ImGui::GetIO().ConfigDebugHighlightIdConflicts = idsweep::highlight();
     updateOpts.openUrl = [](const std::string& url) { return SDL_OpenURL(url.c_str()) == 0; };
+    if (startHidden)  // K-475: a hidden run (the walks press every button) says the address, as the update notice does
+      updateOpts.openUrl = [](const std::string& url) { return std::printf("open url: %s\n", url.c_str()) > 0 && std::fflush(stdout) == 0; };
     collabui::setOpenUrl(updateOpts.openUrl);  // J-111e: Show in Finder / Files
     updui::start(app, updateOpts);
     suiteui::start(app, updateOpts.automated);  // J-131: Gridline Suite into the plug-in folders
@@ -5347,10 +6443,18 @@ int main(int argc, char** argv) {
       if (setuptour::shouldShowFirstRunWizard(fri)) setupwizard::open(app, true);
     }
   }
+  // K-475 A3: the desktop asks for high contrast: offered once in a notice (--dev-a11y-offer: shown in a scripted run too).
+  a11yui::offerHighContrast(app, !devA11yOffer && (updateOpts.automated || !devMenu.empty() || devOptions));
   if (gVideoFps > 0) {
     fixedDt = 1.0 / gVideoFps;
     SDL_GL_SetSwapInterval(0);
   }
+  browserui::setAuditStillAtlas(auditStillClock && fixedDt > 0 && gVideoFps <= 0);  // G5 (b)
+  audit::stillPictures = auditStillClock && fixedDt > 0 && gVideoFps <= 0;
+  // GSF A2: a picture taken with --fixed-dt repeats pixel for pixel: the app's clock (notices fade by it) counts frames and
+  // no load measured in this run is shown. A video export is no picture run: it keeps its own clock and shows its loads.
+  const bool stillPicture = fixedDt > 0 && gVideoFps <= 0 && !shotPath.empty();
+  AudioEngine::setStillCpu(stillPicture);
   const bool frameClock = gVideoFps == 0 && profilePath.empty() && mainNative.valid() && !std::getenv("GRIDLINE_VSYNC_SWAP") && host::native::frameClockStart(mainNative);
   if (frameClock) SDL_GL_SetSwapInterval(0);
   // 0.7.8 (X11) + 0.7.9 (Wayland): SDL older than 2.0.16 (Debian 11, the Chromebook's Linux) has
@@ -5398,20 +6502,15 @@ int main(int argc, char** argv) {
     app.showAbout = false;
     trackerview::openAbout(app);
   }
-  // K-112c (round 43): the project made at start (before the layout was known) is made again in
-  // Clips, so it starts with Clips' tracks; one opened or already edited stays.
-  // GitHub #86: the welcome screen of a plain launch stays up: the project behind it is only the
-  // placeholder (a new project would make it give way, as one the user chose does).
-  if (layoutPreset == layout::Preset::Live && !argOpened && !argProject && app.projectFile().empty() && app.doc.history().position() == 0) {
-    const bool welcome = app.home.visible() && !app.home.projectOpen();
-    app.newProject();
-    if (welcome) app.home.showAtStartup(app.now);
-  }
   iniPath = (fs::path(app.configDir()) / layoutui::iniFile(app, layoutPreset)).string();
   firstRun = !gl::safefs::existsAt(iniPath);
   bool layoutRebuild = false;  // K-79: a preset switch found no saved layout file
   bool layoutRebuildKeep = false;  // ... and the windows open before the switch stay open
   ImGui::LoadIniSettingsFromDisk(iniPath.c_str());
+  // K-537: no Gridline window folds to its title bar; a layout saved by an older build with one folded (a double-click on
+  // its title did it: every channel's settings then opened as an unresizable bar) opens it whole.
+  for (ImGuiWindowSettings* ws = ImGui::GetCurrentContext()->SettingsWindows.begin(); ws; ws = ImGui::GetCurrentContext()->SettingsWindows.next_chunk(ws))
+    ws->Collapsed = false;
   // Automated runs and the dev options (--show mixer rebuilds the layout around one panel) read the
   // saved layout but never write it back: a test run must not leave its layout in the user's own.
   // (GRIDLINE_SAVE_LAYOUT=1: tests of the saved layout itself, in their own config folder.)
@@ -5440,6 +6539,8 @@ int main(int argc, char** argv) {
   // are driven from outside and never end on a frame count.
   bool framesEnded = false;
   int plainFrames = 0;
+  // A script's pointer is its own, not the system's (K-559: but for a scripted run whose pointer the test moves on its X server).
+  const bool realPointer = devInput.empty() || std::getenv("GRIDLINE_DEV_REAL_POINTER") != nullptr;
   int devInputLastFrame = 0;
   for (const DevInputLine& l : devInput) devInputLastFrame = std::max(devInputLastFrame, l.frame);
   // K-106: a hidden (development) run ends on SIGTERM at once, whatever it waits for (a script's
@@ -5456,8 +6557,11 @@ int main(int argc, char** argv) {
   const char* graphicsLost = nullptr;  // K-47: why, until it is dealt with
   long long reportGlCpu = 0;  // the CPU report's share of a turn's frame inside the OpenGL calls (drawing and presenting it)
   auto frame = [&](bool live) {
+    const Document::FrameScope keepReplaced(app.doc);  // an edit from inside a menu's loop leaves what the frame still reads
     const Uint64 frameStart = SDL_GetPerformanceCounter();  // K-71: "scan state"
     const long long frameCpu0 = devSwitchCheck ? prof::threadCpuNow() : 0;  // K-112: the switch frame's own CPU time
+    static const bool gsfCycle = std::getenv("GRIDLINE_DEV_GSF_CYCLE") != nullptr;  // K-482: naming on / idle / off, frame by frame
+    if (gsfCycle) gsf::live::devCycleMode(frameNo % 3);
     const double frameCpuStart = devThreadCpuMs();          // K-192
     liveresize::frameBegin(live);
     uint64_t statT = 0;
@@ -5482,6 +6586,8 @@ int main(int argc, char** argv) {
       termAsked = 0;
       running = false;
     }
+    if (app.quitRequested && app.stopsAssistant()) app.quitRequested = false;  // K-483: closing is the user's to do
+    if (app.assistantFrames > 0) --app.assistantFrames;
     if (app.quitRequested) {
       app.quitRequested = false;
       if (gDevQuitDiscard) app.doc.markSaved();  // N59-08 (see "quit discard")
@@ -5492,6 +6598,7 @@ int main(int argc, char** argv) {
     pollWasapi(app);  // K-95: endpoint invalidation -> automatic fallback
     pollJack(app);  // K-357: JACK / PipeWire server events, port aliases, links and retry worker
     armInputCheck(app);  // GitHub #89: a track just armed with no input device chosen opens the default one
+    if (gDevice && SDL_GetAudioDeviceStatus(gDevice) == SDL_AUDIO_STOPPED) app.audioDeviceOpen = false;  // K-547: unplugged
     if (app.audioReopen) {
       app.audioReopen = false;
       openAudio(app);
@@ -5500,6 +6607,12 @@ int main(int argc, char** argv) {
 
     double now = static_cast<double>(SDL_GetPerformanceCounter() - t0) / static_cast<double>(SDL_GetPerformanceFrequency());
     if (gVideoFps > 0) now = static_cast<double>(gVideoFrames) / gVideoFps;
+    // (K-534 dev: GRIDLINE_DEV_STILL with --fixed-dt: the app's clock counts frames too, as a video export's
+    // does, so time-driven animations and readouts repeat byte for byte in test pictures; GSF A2: and any --fixed-dt picture run)
+    if (static const bool stillClock = std::getenv("GRIDLINE_DEV_STILL") != nullptr; (stillClock || auditStillClock || stillPicture) && fixedDt > 0 && gVideoFps <= 0) {
+      static long long stillFrames = 0;
+      now = static_cast<double>(stillFrames++) * fixedDt;
+    }
     {
       prof::Scope ps("tick");
       fstats::Timer ft(fstats::Tick);
@@ -5508,6 +6621,7 @@ int main(int argc, char** argv) {
       araui::frame(app, now);  // K-91: ARA 2 documents, their archives, the plug-ins' windows
       pumpHostedPlugins(app);
       macroui::frame(app);  // K-245: a macro learning takes the next moved control
+      versionsui::frame(app);  // K-472 V2: versions while the project changes
       crashui::frame(app);  // K-39: the recovery copy
       app.processMidi();
       app.followSelection();        // K-234
@@ -5523,6 +6637,7 @@ int main(int argc, char** argv) {
     app.engine.setReturnToSeek(menuparity::returnsToSeek(app));  // J-49 (GitHub #92: Smooth's own choice too)
     app.engine.setStopAtEnd(app.settings.getBool("transport.stopAtEnd"));        // K-415
     gDevLastHint = app.hint;
+    gsf::live::noteHoverHint(app.hint);  // K-482 H2: a hover sweep records the hint by the hovered element's path
     app.hint.clear();
     statT = fstats::stamp();
     // Interface scale: the UI is laid out in logical pixels on a virtual display
@@ -5552,6 +6667,7 @@ int main(int argc, char** argv) {
     setPluginWindowUiScale(devUiScale > 0 ? uiscale::effectiveScale(devUiScale, false, 1.0f, 0, 0)
                                           : uiscale::effectiveScale(app.settings.getNumber("ui.scale"), app.settings.getBool("ui.scaleAuto"), autoDpi, 0, 0));
     viewports::setAllowed(app.settings.getBool("ui.detachWindows"));
+    glrecovery::ensureMainCurrent(window, gl);  // K-511: the frame is drawn in Gridline's own context
     ImGui_ImplOpenGL3_NewFrame();
     {
       ImGuiContext& gx = *ImGui::GetCurrentContext();
@@ -5560,12 +6676,13 @@ int main(int argc, char** argv) {
       // A scripted run (--dev-input): the pointer is only where the script or its SDL events put it. The
       // backend's fallback (the system pointer, when the window has focus but the pointer is not over it:
       // a hidden window under X11) would move it each frame to wherever the X server's pointer happens to be.
-      if (!devInput.empty() && !xdragui::active())
+      if ((!realPointer || a11yeditors::pages()) && !xdragui::active())
         for (int i = gx.InputEventsQueue.Size - 1; i >= queuedBefore; --i)
           if (gx.InputEventsQueue[i].Type == ImGuiInputEventType_MousePos) gx.InputEventsQueue.erase(gx.InputEventsQueue.Data + i);
     }
     if (winW > 0 && winH > 0) viewports::beginFrame(uiScale, ImVec2(static_cast<float>(winW) / uiScale, static_cast<float>(winH) / uiScale));
     xdragui::feedPointer();  // J-75: the drag position wins over the backend's pointer fallback
+    if (realPointer) dragout::pump(app);  // K-559: files dragged into a plugin's own interface or another program
     if (fixedDt > 0) io.DeltaTime = static_cast<float>(fixedDt);
     else if (!devInput.empty()) io.DeltaTime = std::min(io.DeltaTime, kDevInputMaxStep);
     if (winW > 0 && winH > 0) {
@@ -5603,6 +6720,10 @@ int main(int argc, char** argv) {
         idsweep::frame(io, frameNo);  // 0.7.8: the ID-conflict sweep's pointer (logical pixels, like the script's)
         lastScaledEvent = g.InputEventsNextEventId - 1;  // already in logical pixels
       }
+      if (a11yeditors::pages()) {  // K-475: the page walk's pointer and presses, in logical pixels too
+        a11yeditors::input();
+        lastScaledEvent = g.InputEventsNextEventId - 1;
+      }
     }
     if (gVideoFps > 0) videoClockStep(app.engine);  // K-10: after the frame's commands, so a seek holds for this frame
     if (pointerAt < 0 || now - pointerAt >= 3.0) {  // J-111g: the system pointer's size (Settings may change it)
@@ -5612,6 +6733,9 @@ int main(int argc, char** argv) {
     collabui::setPointerSize(static_cast<float>(pointerSize.arrowH) / uiScale, pointerSize.source);
     scrollui::configure(app.settings);  // J-67: smooth scrolling / elastic edges for every ImGui scroll region
     gestureui::beginFrame(app.settings, uiScale);  // K-410: trackpad pinch, smart-zoom, 2D pan
+#ifdef __linux__
+    installLinuxGestures();  // (Trackpad gestures turned on in Settings)
+#endif
     ui::SetWindowRubber(scrollui::params().elastic);  // J-117: the same switch for the windows' elastic boundary
     scrollui::beforeNewFrame();
     edzoomui::mapPointer();  // K-19: the pointer over a magnified plugin editor, in its design coordinates
@@ -5638,10 +6762,9 @@ int main(int argc, char** argv) {
           if (*it.window && it.home[static_cast<int>(to)].kind == layout::HomeKind::Part)
             if (bool* f = layoutui::windowOpenFlag(app, it.window)) *f = false;
       // The open project, its selection and playback stay as they are; the arrangement and the
-      // layout's windows are its default ones (the live layout adds its pads view behind the playlist).
+      // layout's windows are its default ones.
       layoutRebuild = true;
       layoutRebuildKeep = false;
-      layoutui::enterPreset(app, to);
       layoutui::noteSwitched(ImGui::GetTime());
       // K-112: icons the new layout shows at sizes not seen yet are drawn from a size already made
       // on this frame (it is covered by the snapshot) and made exactly over the next frames.
@@ -5664,11 +6787,23 @@ int main(int argc, char** argv) {
                    static_cast<unsigned>(fl.caption), winframe::applyCount());
     }
     layoutui::beginStyleFrame(app, app.home.visible());  // K-112: the layout's sizes (Studio: nothing)
+    browserui::auditAtlasBeforeFrame();  // G5 (b): a glyph atlas packed the same way every run
     {
       prof::Scope ps("newframe");
       ImGui::NewFrame();
+      // Every font starts at this frame's pixel density: ImGui sets it only for the font a control pushes, so text drawn straight into a
+      // draw list with another one (the Tracker's bold names) was made at 100 % and stretched at 200 %.
+      for (ImFont* f : io.Fonts->Fonts)
+        if (f) f->CurrentRasterizerDensity = ImGui::GetFontRasterizerDensity();
     }
+    edzoomui::restorePointer();  // K-538: the pointer's exact place over a magnified editor
     keys::escapeFrameBegin();  // K-124: what Esc may meet this frame (popups, drags, text fields)
+    a11ykeys::beginFrame(app);  // K-475 A4: pane keys, Tab in reading order, Esc and clicks end control focus
+    a11ytree::beginFrame(app);  // K-475 A6: collect this frame's tree when something reads it
+    screenreader::beginFrame();  // K-475 A7b: a screen reader's requests (focus, click, steps, values), before any window
+    a11ytree::watch(app);       // K-475 A9: the transport and the history, said when they change
+    helpwindow::frameBegin();  // K-482 H6: Esc in the Help window (Back, clear the search) before the dialogs' Esc
+    helpcard::frameBegin();  // K-482 H5: F1 asked: the element under the pointer, from the last frame named in full
     app.runLater();  // song edits picked in menus last frame (App::later)
     snapmenu::publishMain(app.playlist.snap);  // GitHub #58: the editors' "Main" snap follows the playlist's
     publishNewColors(app);  // GitHub #74: the colour new channels and patterns take
@@ -5676,7 +6811,8 @@ int main(int argc, char** argv) {
       crashTestDirty = false;
       app.doc.renameChannel(app.doc.song().channels[0].id, "k39-unsaved-marker");
     }
-    if (!crashForce.empty() && ++crashForceCount >= crashForceFrame) {  // K-39 tests only (see above)
+    if (!crashForce.empty() && ++crashForceCount >= crashForceFrame &&
+        (crashForceSpill <= 0 || gl::recspillui::spills() >= crashForceSpill)) {  // K-39 tests only (see above)
       if (crashForce == "exception-always") throw std::runtime_error("forced repeating failure");
       const std::string k = crashForce;
       crashForce.clear();
@@ -5684,8 +6820,10 @@ int main(int argc, char** argv) {
     }
     const bool alignFrame = !devAlignAudit.empty() && !shotPath.empty() && frameNo == shotFrames - 1;
     if (alignFrame) alignaudit::begin();  // J-128
+    if (devFitHeader) hdraudit::begin();
     pointerGestureFrame(app);  // one undo step per pointer gesture, in every editor
     viewports::afterNewFrame();
+    dragout::frame(app);  // K-559
     if (!noRaiseOnPress) ui::raiseOnPress();  // a press anywhere on a window brings it forward (WindowRaise.h)
     scrollui::afterNewFrame();
     collabui::beginFrame(app);  // J-111d: pointer anchors collected while the windows draw
@@ -5695,7 +6833,7 @@ int main(int argc, char** argv) {
     devTraceWheel = ImVec2(io.MouseWheelH, io.MouseWheel);
     {  // splash -> main window: the workspace fades in from the splash surface over the first frames
       static int introFrame = 0;
-      if (introFrame < 12) {
+      if (introFrame < 12 && motion::animationsOn()) {  // K-475 A1: no fade under reduced motion
         const float t = static_cast<float>(introFrame++) / 12.0f;
         ImGuiViewport* fvp = ImGui::GetMainViewport();
         ImGui::GetForegroundDrawList(fvp)->AddRectFilled(fvp->Pos, ImVec2(fvp->Pos.x + fvp->Size.x, fvp->Pos.y + fvp->Size.y),
@@ -5756,6 +6894,7 @@ int main(int argc, char** argv) {
     static ImGuiID rebuildHeldId = 0;
     static int rebuildHeldFrames = 0;
     static ImGuiWindow* rebuildHeldWindow = nullptr;
+    bool builtNow = false;
     if (firstRun || migrate || app.resetLayout || devLayout || layoutRebuild || !ImGui::DockBuilderGetNode(dockId)) {
       prof::Scope ps("dockbuild");
       if (ImGui::GetActiveID() != 0 && ImGui::IsAnyMouseDown()) {
@@ -5765,23 +6904,17 @@ int main(int argc, char** argv) {
         rebuildHeldFrames = 3;
         g.ActiveIdNoClearOnFocusLoss = true;  // (the redocked windows are focused in turn as they dock)
       }
+      builtNow = true;
       devLayout = false;
       layoutRebuild = false;
       const ImVec2 inner(dsize.x - 2 * dockPad, dsize.y - 2 * dockPad);  // dock host padding
       if (app.resetLayout) viewports::gatherAll();  // J-113: detached windows come back too
-      // K-112c (round 45): Clips' reset (and its one-time move to the new default) gives back the regions
-      // as designed, with one detail band; a reset also opens the clip grid, as a new set does.
-      const bool clipsReset = preset == layout::Preset::Live && app.resetLayout;
-      if (preset == layout::Preset::Live && (app.resetLayout || migrate) && !layoutui::hasDevOverride())
-        layoutui::setRegionState(app, preset, layout::State{});
       const bool shellLayout = layoutui::shellBuilt(app, preset);  // K-112: built from the layout's region tree
       workspace::Rect r;
       // R02-05: Reset layout brings a region layout back to its default regions (and so its windows).
       if (shellLayout && app.resetLayout) {
         layoutui::setRegionState(app, preset, layout::State{});
         layoutRebuildKeep = false;  // its default windows open, the others close (an open one would reopen its pane)
-        layoutui::forgetLogicWindows();
-        if (preset == layout::Preset::Logic) app.settings.set("ui.logicQuickHelp", false);
       }
       // K-256: a Studio workspace's own dock plan (its panes and floating windows) instead of the default.
       const bool fromPlan = !shellLayout && preset == layout::Preset::Studio && dockplanui::buildPending(app, dockId, inner);
@@ -5797,7 +6930,6 @@ int main(int argc, char** argv) {
         if (shellLayout) layoutui::showShellWindows(app, preset);
         else layoutui::showPresetWindows(app, preset);
       }
-      if (clipsReset) livelook::showView(app, true);
       if (restorePanesAtStart && shellLayout && !migrate) layoutui::restorePanes(app, preset);
       restorePanesAtStart = false;
       layoutRebuildKeep = false;
@@ -5827,7 +6959,9 @@ int main(int argc, char** argv) {
     {  // window/scale changed since last frame: refit the docked panels
       static ImVec2 lastDock(0, 0);
       ImVec2 avail(dsize.x - 2 * dockPad, dsize.y - 2 * dockPad);  // dock host padding
-      if (lastDock.x > 0 && (std::fabs(avail.x - lastDock.x) > 0.5f || std::fabs(avail.y - lastDock.y) > 0.5f))
+      // (Not the panes built in this frame: they have the new size already. A switch from a layout with another margin made Studio's
+      // sidebar 212 px wide, 213 after a start.)
+      if (!builtNow && lastDock.x > 0 && (std::fabs(avail.x - lastDock.x) > 0.5f || std::fabs(avail.y - lastDock.y) > 0.5f))
         fitDockTree(ImGui::DockBuilderGetNode(dockId), ImVec2(avail.x / lastDock.x, avail.y / lastDock.y), avail);
       lastDock = avail;
     }
@@ -5877,13 +7011,10 @@ int main(int argc, char** argv) {
     // The Audio clip window (Studio's place for it; in every layout a channel's window opens there,
     // drawn whether or not the playlist is shown).
     clipeditor::drawWindow(app);
-    layoutui::paneGroupsFrame(app);  // K-79: the tracks preset's one-at-a-time panes
     {
       prof::Scope ps("shell");
       layoutui::shellFrame(app);  // K-112: the region shell's exclusive regions and fixed bands
-      if (livelook::active(app)) livelook::viewFrame(app);  // K-112c: the clip grid or the arrangement, one at a time
-      else livelook::leftFrame();
-      ui::SetEditorFloor(livelook::active(app) ? livelook::bandTop(app) : 0.0f);  // clips-audit (P6): editors open above Clips' band
+      livelook::leftFrame();
       trackerChannelFrame(app);  // K-314 (A-01): the instrument window open outside the Tracker, kept through a visit there
       cycleLayoutFrame(app);  // K-314 (A-06): Studio's time selection or the Tracker's Loop block back after Smooth
       livelook::transportFrame(app);  // K-112c (N55-02, N55-04): the engine's loop range and the Arrangement's start and end
@@ -5916,7 +7047,6 @@ int main(int argc, char** argv) {
       prof::Scope ps("rack");
       // J-77: choosing PAT shows the rack: a closed rack reopens where it was, an open one comes to the
       // front (not moved; the keyboard focus stays where it is, e.g. in a text field).
-      if (livelook::active(app)) app.showRack = false;  // clips-audit (F1, user decision): Clips has no channel rack
       const RackReveal::Action reveal = app.rackReveal.step(app.engine.mode(), app.showRack);
       if (reveal == RackReveal::Action::Show && !trackerview::shown()) app.showRack = true;  // K-106: not over the tracker's pattern page
       if (placeRack && app.showRack) ImGui::SetNextWindowDockID(0, ImGuiCond_Always);  // default layout: the rack floats
@@ -5951,6 +7081,8 @@ int main(int argc, char** argv) {
       drawChannelSettings(app);
       drawEffectEditor(app);
       packs::drawWindows(app);  // pack-owned windows (audio editor) and their background work
+      gsf::devDemoDraw(app);  // dev (GSF G1): the "gsfdemo" controls window
+      gsf::devLayoutDraw(app);  // dev (GSF G5): the "gsfdemo layout" window
     }
     }  // J-141: !homeShown
     {
@@ -5960,7 +7092,7 @@ int main(int argc, char** argv) {
       browserui::drawPluginPicker(app);
       cmdpalette::draw(app);  // K-93: over the windows and dialogs, under collaboration and load pop-ups
       {
-        static const bool gamepadStarted = (gamepadui::init(app), true);  // K-199: SDL's controllers, once
+        static const bool gamepadStarted = (gamepadui::init(app, startHidden), true);  // K-199: SDL's controllers, once
         (void)gamepadStarted;
       }
       gamepadui::draw(app);   // K-199: controller commands and the command pad (only while open)
@@ -6111,12 +7243,13 @@ int main(int argc, char** argv) {
       std::string h = "Typing keyboard: " + typingKeyName('z') + "…" + typingKeyName('/') + " and " + typingKeyName('q') + "…" + typingKeyName('p') +
                       " play from " + midiNoteName(app.typing.baseNote()) + " · " + typingKeyName('[') + " " + typingKeyName(']') + " octave · " +
                       typingKeyName('-') + " " + typingKeyName('=') + " velocity " + std::to_string(app.typing.velocity) + " · " + typingKeyName('\\') + " chord mode";
-      if (app.typing.chordMode) h += std::string(" (") + chordTypeName(app.typing.chord) + ", " + typingKeyName('\'') + " next)";
+      if (app.typing.chordMode) h += std::string(" (") + i18n::tr(chordTypeName(app.typing.chord)) + ", " + typingKeyName('\'') + " next)";
       if (app.stepRecord) h += " · step record: ← → step (held keys: length), ⌫ back";
       app.setHint(h);
     }
     if (!homeShown) {
       prof::Scope ps("statusbar");
+      a11ykeys::hintBar(app);  // K-475 A9: the focused control's keys (a11y.keyHints)
       drawStatusBar(app);
       if (!app.projectLoadBlocking()) handleGlobalShortcuts(app);  // J-167: no shortcut reaches the project behind
       else pointerGestureFrameEnd(app);
@@ -6134,7 +7267,9 @@ int main(int argc, char** argv) {
       const ImGuiContext& g = *ImGui::GetCurrentContext();
       const bool ours = g.DragDropActive && !xdragui::active() && !std::strncmp(g.DragDropPayload.DataType, "GL_", 3);
       if (ours && g.MouseCursor == ImGuiMouseCursor_Arrow)  // (a place that takes it: the hand, as the browser's file drops show)
-        ImGui::SetMouseCursor(g.DragDropAcceptIdCurr ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_NotAllowed);
+        ImGui::SetMouseCursor(g.DragDropAcceptIdCurr || dragout::accepted() ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_NotAllowed);
+      else if (dragout::outside())  // (clips moved out of the playlist)
+        ImGui::SetMouseCursor(dragout::accepted() ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_NotAllowed);
       // A drop taken by another window gives it the keys: a pattern dropped from the browser onto the
       // playlist is selected there, and Delete or the arrows act on it (the browser kept them). (The
       // target ends the drag as it takes it: the drag of the frame before was over a taker, the button
@@ -6146,21 +7281,48 @@ int main(int argc, char** argv) {
         ImGui::FocusWindow(to);
       overTaker = ours && g.DragDropAcceptIdCurr;
     }
-    // K-297 (round 7): the docked area with the keys gets a quiet frame in Clips, Smooth (round 8:
-    // its own copy went) and the Tracker. Studio marks it on the tab's top line (its look stays as it is).
-    // K-452: Smooth draws no focus frame, as Studio (Studio's styling all the way); Clips keeps its accent
-    // frame round the band in front (its inset bands are its own), the Tracker its own.
-    if (!homeShown && layoutui::active() != layout::Preset::Studio && layoutui::active() != layout::Preset::Logic) ui::drawKeyFocusFrame(0u);
+    // K-297 (round 7): the docked area with the keys gets a quiet frame in the Tracker. Studio marks it
+    // on the tab's top line (its look stays as it is).
+    if (!homeShown && layoutui::active() != layout::Preset::Studio) ui::drawKeyFocusFrame(0u);
     guidedtour::draw(app);   // K-105: interactive spotlight & floating coachmark card over real workspace
     setupwizard::draw(app);  // K-105: 4-step first-run setup wizard overlay
+    a11ydev::drawMotionCheck();  // K-475 A1: --show motion-check
+    if (a11yeditors::frame(app)) {  // K-475 A8b: --a11y-editors walked every editor: quit (nothing saved)
+      static bool asked = false;
+      if (!asked) {
+        asked = true;
+        app.doc.markSaved();
+        gDevQuitDiscard = true;
+        SDL_Event q{};
+        q.type = SDL_QUIT;
+        SDL_PushEvent(&q);
+      }
+    }
     ui::wheelFrameEnd();     // J-83
+    gsf::canvasFrameEnd(app.doc);  // GSF G4: a canvas gesture whose canvas was not drawn this frame is closed
     collabui::drawCursors(app);  // J-111: collaborators' cursors, last: on top of every window, popup and menu
     layoutui::devFrame(app, frameNo);  // K-112: "layout inventory" (dev), once every window of the frame is drawn
     idsweep::drawDemo();  // 0.7.8: "idsweep demo" (dev): the ID-conflict check's own conflicting pair
     {
     prof::Scope psRender("render");
     viewports::drawTitleButtons();  // J-114
-    if (alignFrame) alignaudit::finish(devAlignAudit);  // J-128
+    if (devFontGrow > 0) {  // GSF A2 (dev "fontgrow"): the font texture replaced in the middle of a frame, as new letters can do
+      --devFontGrow;
+      ImFontAtlasTextureGrow(io.Fonts);
+    }
+    if (devFitHeader) hdraudit::finish(devFitNote);
+    if (alignFrame) {  // J-128
+      // GSF A2: the font texture was replaced within the audited frame: what was drawn before can't be read back. One more
+      // frame, once, is the audited and the last one.
+      if (static bool again = false; !again && alignaudit::textureReplaced()) {
+        again = true;
+        ++shotFrames;
+        std::printf("align audit: the font texture was replaced in frame %d, the next one is audited\n", frameNo);
+        std::fflush(stdout);
+      } else {
+        alignaudit::finish(devAlignAudit);
+      }
+    }
     if (devGallery >= 0 && devGalleryPage == 3) look::chrome::drawGalleryPage(static_cast<look::Dir>(devGallery), ImGui::GetTime());  // K-112
     else if (devGallery >= 0) look::drawGallery(static_cast<look::Dir>(devGallery), ImGui::GetTime(), devGalleryPage);  // J-129
     // K-112: the last frame before a layout switch over the new layout while it settles, then
@@ -6185,6 +7347,22 @@ int main(int argc, char** argv) {
       if (frameNo == devSwitchFrame) devCheckTicks = SDL_GetPerformanceCounter() - check0, devCheckCpu = prof::threadCpuNow() - checkCpu0;
     }
     if (devVideoCursor) drawVideoCursor();  // K-10
+    if (gDevCornerReport) {  // K-499
+      gDevCornerReport = false;
+      const ImGuiStyle& cs = ImGui::GetStyle();
+      std::printf("corners frame %d layout %s setting %g factor %.2f radius %.2f %.2f %.2f window %.2f child %.2f popup %.2f frame %.2f grab %.2f tab %.2f scroll %.2f\n", frameNo,
+                  layout::id(layoutui::active()), app.settings.getNumber("ui.cornerScale"), static_cast<double>(theme::cornerFactor()),
+                  static_cast<double>(theme::radiusSm()), static_cast<double>(theme::radius()), static_cast<double>(theme::radiusLg()),
+                  static_cast<double>(cs.WindowRounding), static_cast<double>(cs.ChildRounding), static_cast<double>(cs.PopupRounding),
+                  static_cast<double>(cs.FrameRounding), static_cast<double>(cs.GrabRounding), static_cast<double>(cs.TabRounding),
+                  static_cast<double>(cs.ScrollbarRounding));
+      {  // a plugin editor's body keeps its own corners
+        const layoutui::BaseStyleScope body;
+        std::printf("corners editor factor %.2f radius %.2f frame %.2f\n", static_cast<double>(theme::cornerFactor()), static_cast<double>(theme::radius()),
+                    static_cast<double>(ImGui::GetStyle().FrameRounding));
+      }
+      std::fflush(stdout);
+    }
     if (!devStyleReport.empty() && !shotPath.empty() && frameNo == shotFrames - 1) {  // K-112: the Studio golden's text level
       if (FILE* rf = std::fopen(devStyleReport.c_str(), "wb")) {
         const std::string rep = layoutui::styleReport(app);
@@ -6192,14 +7370,61 @@ int main(int argc, char** argv) {
         std::fclose(rf);
       }
     }
+    if (gDevHelpTestWindow) {  // K-482 H2: the coverage test's window (dev input only)
+      // dev-only test window: its texts are constants so the translation template and the UI-text lint skip them
+      static const char* const kTitle = "Help test###helptest";
+      static const char* const kAlpha = "Alpha";
+      static const char* const kBeta = "Beta";
+      ImGui::SetNextWindowPos(ImVec2(200, 200), ImGuiCond_Always);
+      if (ImGui::Begin(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
+        gsf::live::Scope helpTest("helpTest");
+        ImGui::Button(kAlpha);
+        gsf::live::item("alpha");
+        static const char* const kAlphaHint = "Does alpha";
+        ui::Hint(kAlphaHint);
+        static const char* const kAlphaTip = "Alpha tooltip";
+        ui::Tooltip(kAlphaTip);  // H4: a tooltip on an item whose hint is its topic keeps its own text
+        ImGui::Button(kBeta);
+        gsf::live::item("beta");
+        static const char* const kGamma = "Gamma";
+        static const char* const kGammaTip = "Gamma tooltip";
+        ImGui::Button(kGamma);
+        gsf::live::item("gamma");
+        ui::Tooltip(kGammaTip);  // H4: a tooltip alone: its topic's summary
+        {  // H5: a drawn control that tests the pointer against its own rectangle (as ~20 of Gridline's do)
+          const ImVec2 p0 = ImGui::GetCursorScreenPos();
+          ImGui::Dummy(ImVec2(60, 20));
+          gsf::live::item("probe");
+          gDevRectProbe = ImGui::IsMouseHoveringRect(p0, ImVec2(p0.x + 60, p0.y + 20));
+        }
+        ImGui::BeginChild("##area", ImVec2(120, 40), ImGuiChildFlags_Borders);  // a scroll area: a container, never a gap
+        static const char* const kInside = "inside";
+        ImGui::TextUnformatted(kInside);
+        ImGui::EndChild();
+        gsf::live::item("area");
+      }
+      ImGui::End();
+    }
+    helpwindow::draw(app);  // K-482 H6: the Help window (under the card)
+    helpcard::draw(app);  // K-482 H5: the help card (F1) and What's this?, over every window (last before Render)
+    gsf::live::noteForCrash();  // #37: the element in play, by GSF path, for crash and error reports
+    gl::layoutAboveCards();  // K-472 V4: a tooltip is never under a notification card
+    modlearn::frame(app);  // K-476 M3: touch to link (a source dropped on a plugin window; its next moved control)
+    modring::flush();  // K-476: the modulation rings, each fitted to its control's cell
+    a11ykeys::endFrame();  // K-475 A4: the focused pane's and control's outlines
+    a11ytree::endFrame(app, frameNo == shotFrames - 1);  // K-475 A6: the tree (--a11y-dump writes the last frame's)
+    screenreader::frame();  // K-475 A7: the tree to a listening screen reader (what changed)
     {
       prof::Scope ps("imgui_render");
+      dragout::hideLabel();  // K-559
       ImGui::Render();
     }
     idsweep::afterRender(!devInput.empty(), frameNo);  // 0.7.8: Dear ImGui's conflicting-ID finding, counted for scripted runs
     hostedui::placeDockedInterfaces();  // 0.7.8: installed plugins' interfaces inside Gridline follow their panes
     layoutui::endStyleFrame();  // K-112: the base sizes back for the next frame
     edzoomui::afterRender();  // K-19: magnified plugin editors
+    inkaudit::afterRender();  // K-492: the ink audit (dev), on the vertices as drawn
+    togglelog::afterRender();  // K-542: the toggle draw-log (dev)
     if (useOffscreen) offscreen.use(true);
     long long reportGl0 = cpureport::on() ? prof::threadCpuNow() : 0;  // (reportGlCpu)
     glViewport(0, 0, fbW, fbH);
@@ -6208,11 +7433,12 @@ int main(int argc, char** argv) {
     glClear(GL_COLOR_BUFFER_BIT);
     const bool savedFrame = !devShotPending.empty() || (!shotPath.empty() && frameNo + 1 >= shotFrames);  // (--no-draw draws these)
     long long switchGlCpu = 0;  // K-112: the switch frame's CPU time inside the GL calls (a software renderer's work)
-    if (!devFitNoDraw && (!devNoDraw || savedFrame)) {
+    if (!devFitNoDraw && (!devNoDraw || savedFrame) && !(browserui::thumbMode() && browserui::thumbSkipDraw())) {  // (K-490: an audit frame nobody reads)
       prof::Scope ps("gl_draw");
       const bool timeGl = devSwitchCheck && frameNo == devSwitchFrame;
       const long long glCpu0 = timeGl ? prof::threadCpuNow() : 0;
       ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+      if (browserui::thumbMode()) browserui::thumbNoteDrawn();  // K-490
       if (timeGl) switchGlCpu = prof::threadCpuNow() - glCpu0;
       // Tests: GRIDLINE_DEV_SLOW_DRAW_MS=<ms> makes each drawn frame that much longer (a software
       // OpenGL on a shared runner), so a check can be run as slowly as it runs there.
@@ -6274,12 +7500,21 @@ int main(int argc, char** argv) {
       devFrameMsSum += frameMs;
       ++devFrameCount;
       const double frameCpuMs = frameCpuStart >= 0 ? devThreadCpuMs() - frameCpuStart : -1;
+      if (static const bool perFrame = std::getenv("GRIDLINE_DEV_FRAME_CPU") != nullptr; perFrame)  // K-482: per-frame CPU (medians, naming cost)
+        std::printf("framecpu %d %.4f %.4f %d\n", frameNo, frameCpuMs, frameMs, frameNo % 3);
       if (frameCpuMs > devLongestFrameCpuMs) devSecondFrameCpuMs = devLongestFrameCpuMs, devLongestFrameCpuMs = frameCpuMs;
       else devSecondFrameCpuMs = std::max(devSecondFrameCpuMs, frameCpuMs);
     }
     // J-108: "waitfor" keeps the script (and --frames) on this frame; J-167: so does a project load
     // (scripts and screenshots see the project loaded; "loadhold off" watches a load frame by frame).
-    const bool devHold = devWaitHolds() || (devLoadHold && app.projectLoading());
+    if (devWait.on && devWait.name == "bar" && app.engine.playing()) {  // K-627: "waitfor bar": just after a bar of the song (4/4) that began during the wait
+      const double beat = app.doc.song().ppq, at = app.engine.position();
+      const int bar = static_cast<int>(at / (4 * beat));
+      if (devWait.bar < 0) devWait.bar = bar;
+      else if (bar != devWait.bar && std::fmod(at, 4 * beat) < beat) devsig::reach("bar");
+    }
+    if (devWait.on && devWait.name == "preview-jumped" && !app.engine.previewQueue().queued) devsig::reach("preview-jumped");
+    const bool devHold = devWaitHolds(app) || (devLoadHold && app.projectLoading());
     // J-103: a --dev-input session without --screenshot counts its frames too (its script ends it with "quit").
     if (!devInput.empty() && shotPath.empty() && profilePath.empty() && frameNo < INT_MAX && !devHold) ++frameNo;
     if (devTrace) {  // J-67: the scroll positions this frame was drawn with
@@ -6293,6 +7528,10 @@ int main(int argc, char** argv) {
     if (!videoOutPath.empty() && !devHold) {  // K-10: frames the script counts, so its frame numbers are the video's
       if (!videoOut) videoOut = std::fopen(videoOutPath.c_str(), "wb");
       if (videoOut) writeVideoFrame(videoOut, fbW, fbH);
+    }
+    if (!videoAudioPath.empty() && !devHold) {  // K-480: the same frames
+      if (!videoAudio) videoAudio = std::fopen(videoAudioPath.c_str(), "wb");
+      if (videoAudio) std::fwrite(gVideoSound.data(), sizeof(float), gVideoSound.size(), videoAudio);
     }
     if (!devShotPending.empty()) {  // J-37: dev-input "shot" (frame sequences)
       writePpm(devShotPending.c_str(), fbW, fbH, window);
@@ -6325,6 +7564,7 @@ int main(int argc, char** argv) {
     }
     if (cpureport::on()) reportGl0 = prof::threadCpuNow();
     if (useOffscreen) offscreen.use(false);
+    glrecovery::ensureMainCurrent(window, gl);  // K-511: a plugin's own OpenGL may have left another context current
     if (const char* why = glrecovery::poll()) graphicsLost = why;  // K-47: seen on the main context, dealt with between frames
     fstats::since(fstats::Ui, statT);
     statT = fstats::stamp();
@@ -6335,6 +7575,13 @@ int main(int argc, char** argv) {
     statT = fstats::stamp();
     renderHostedEditors(app);  // control bars of open plugin windows
     fstats::since(fstats::PluginWindows, statT);
+    if (static bool noted = false; !noted) {  // K-471 P6: icons the interface thread rasterised for the first frame
+      noted = true;
+      perfreport::note("icon_ui_rasters", static_cast<double>(icons::prewarm::interfaceRasters()));
+      perfreport::note("icon_prewarm_taken", static_cast<double>(icons::prewarm::taken()));
+    }
+    if (static int iconFrames = 0; ++iconFrames == 120) finishIconPrewarm();  // K-471 P6: the first frames recorded
+    perfreport::frameDone(app);  // K-471: the first one ends the start-up report
     // K-142: an idle frame does not wait for a refresh (the display link is stopped meanwhile; the
     // loop's own wait spaces the idle frames).
     if (frameClock && !live && !gIdleFrame) {  // J-66: wait for the next refresh inside the run loop (plugin interfaces draw meanwhile; not from a blocked pump, J-116)
@@ -6381,10 +7628,12 @@ int main(int argc, char** argv) {
   };
   auto keepsFailing = [&]() {
     // Until the user decides. An automated run takes its picture and ends.
+    LonePace pace;
     for (int shown = 0;; ++shown) {
+      if (shotPath.empty() && shown > 2) pace.wait(250);
       crash::uiHeartbeat();
       SDL_Event e;
-      while (SDL_PollEvent(&e)) ImGui_ImplSDL2_ProcessEvent(&e);
+      while (SDL_PollEvent(&e)) pace.input(), ImGui_ImplSDL2_ProcessEvent(&e);
       int winW = 0, winH = 0, fbW = 0, fbH = 0;
       SDL_GetWindowSize(window, &winW, &winH);
       SDL_GL_GetDrawableSize(window, &fbW, &fbH);
@@ -6488,7 +7737,7 @@ int main(int argc, char** argv) {
       } catch (...) {
         crash::crumb("graphics: plugin state not read");
       }
-      crash::endAfterGraphicsLoss(why);
+      crash::endAfterGraphicsLoss(why, graphicsLosses.size() > 3 ? "the display was lost 4 times within a minute" : nullptr);
     }
     app.notify("The graphics driver restarted. Gridline rebuilt its display, and your project and the sound are as they were.");
   };
@@ -6527,14 +7776,10 @@ int main(int argc, char** argv) {
     // and the idle frames (never the deep idle while one is open, anythingShown below) take its edits
     // within a frame of the idle pace.
     if (host::scanStatus().running) return true;
+    if (gamepadui::busy()) return true;  // K-556: the right stick held scrolls on without events
     if (shown && chromebanner::wantsFrames()) return true;  // K-315: the Tracker About banner on screen
-#if !defined(__APPLE__) && !defined(_WIN32)
-    // Plugin interfaces here live on the frames' event pump: full rate while one is in use
-    // (GitHub #66: not merely open; an untouched one is pumped by the idle frames, and sound
-    // brings the full rate back for its meters).
-    for (const PluginTarget& t : openHostedEditorTargets())
-      if (hostedEditorEngaged(t)) return true;
-#endif
+    // (K-546: a plugin interface in use no longer makes Gridline draw at full rate: its timers and
+    // event pump get their own tick between frames, below.)
     bool changed = false;
     if (const uint64_t a = app.engine.audibleBlocks(); a != paceAudible) paceAudible = a, changed = true;  // sound: meters move
     if (const uint64_t r = app.doc.revision(); r != paceRevision) paceRevision = r, changed = true;
@@ -6565,6 +7810,17 @@ int main(int argc, char** argv) {
     return true;
   };
   double lastDrawn = paceNow();  // (the wait itself: idlepace::planWait)
+  // K-546: plugin interfaces' timers and event pump between frames (hostedui::pumpPluginTimers): at
+  // the full rate while one is in use (GitHub #66: the pointer over it or the keyboard in it), so it
+  // animates and answers as before, while Gridline's own window draws at its idle pace; and at a low
+  // rate while a plugin window is on screen but Gridline's main window is not (minimised, covered),
+  // so its interface does not stop. Gridline draws only for its own reasons (input, sound, changes).
+  double lastPluginTick = 0;
+  const auto pluginTickPeriod = [&](bool mainVisible) {
+    for (const PluginTarget& t : openHostedEditorTargets())
+      if (hostedEditorEngaged(t)) return idlepace::kPluginTickEngaged;
+    return !mainVisible && hostedui::hasVisibleHostedEditor() ? idlepace::kPluginTickShown : 0.0;
+  };
   while (running) {
     if (pace.enabled()) {  // K-277: idle: wait for input, sound or the next idle frame
       // K-142: the wait sleeps until then (no wake every refresh: the display link stops) and
@@ -6588,6 +7844,16 @@ int main(int argc, char** argv) {
         w.nap = std::min(w.nap, crash::frozenAfterSeconds() / 3.0);  // (the watchdog hears from a sleeping loop well within its limit)
         reportOnly = w.reportOnly;
         if (w.left <= 0) break;
+        if (const double tick = pluginTickPeriod(mainVis); tick > 0) {  // K-546
+          const double due = lastPluginTick + tick - waitNow;
+          if (due <= 0) {
+            lastPluginTick = waitNow;
+            ++loopCount.pluginTicks;
+            pumpPluginTimers(app);
+            continue;
+          }
+          w.nap = std::min(w.nap, std::max(0.001, due));
+        }
         if (frameClock) host::native::frameClockIdle(true);
         // Events already queued (this thread's own, such as a window state the CPU report gives, or
         // ones SDL read meanwhile) take their turn now: the sleeps below wake only for new ones.
@@ -6665,6 +7931,27 @@ int main(int argc, char** argv) {
     static bool focusLostHeld = false;  // 0.7.8: the keys went while a mouse button was held (below)
     static int focusLostUpFrames = 0;    // frames the system has reported no button held meanwhile
     static bool focusBack = false;       // a window of Gridline's has the keys again since then
+    // K-516: buttons pressed on Gridline's windows as the system reported them (ImGui's numbering), until
+    // their release comes. A release that goes elsewhere (to a plugin's own view or window, which took
+    // the pointer meanwhile) never comes here: ImGui held the button, and every move after it dragged
+    // whatever it was pressed on. Let go of below once the system holds no button for a few frames.
+    static unsigned sdlHeld = 0;
+    static int sdlHeldUpFrames = 0;
+    // K-516: clicks made while a plugin held the interface still (opening or closing its own interface
+    // takes seconds for some) wait in the queue and came all at once, on whatever was under them by then
+    // (closing a plugin added a pattern). Such a batch of clicks is dropped, with their releases.
+    static int dropClicks = 0;           // batches of events whose clicks are dropped
+    static unsigned droppedHeld = 0;     // buttons whose press was dropped: their releases go too
+    auto noteUiWait = [&](int batches) {
+      std::string who, what;
+      const uint32_t ms = takeHostedUiWait(who, what);
+      if (ms < kUiWaitDropMs) return;
+      dropClicks = std::max(dropClicks, batches);
+      logging::info("plugins", who + ": " + what + " its interface held Gridline for " + std::to_string(ms) + " ms; clicks made meanwhile are ignored");
+      std::fprintf(stderr, "[plugin-window] %s: %s its interface took %u ms; clicks made meanwhile are ignored\n", who.c_str(), what.c_str(), ms);
+      if (draglog::on()) draglog::note("plugin %s %s took %u ms: clicks queued meanwhile dropped", who.c_str(), what.c_str(), ms);
+    };
+    noteUiWait(1);  // a wait during the last frame: this batch holds the clicks made meanwhile
     static Uint32 pageCloseAt = 0;  // K-106: when a page took the window's close request (SDL's quit after it, below)  // K-106: when W went down with Command (the close request it brings, below)
     std::vector<SDL_Scancode> pendingUps;  // K-175: typed keys let go in this batch of events
     std::map<SDL_Scancode, double> upStamps;  // K-226: when they were let go
@@ -6689,6 +7976,8 @@ int main(int argc, char** argv) {
         app.playedNoteOff(chId, p, stamp);
       }
     };
+    if (host::native::keepThreadDpiAwareness() && draglog::on())  // K-516: (Windows) a plugin changed it meanwhile
+      draglog::note("the thread's DPI awareness was changed (a plugin): put back");
     keycaps::refresh();  // GitHub #79: the computer's layout may have changed (shortcut names, the / key)
     while (pollKeyEvent(ev)) {  // (GitHub #88: SDL_PollEvent, a held key's release-and-press repeats folded)
       ++paceEvents;  // K-277
@@ -6703,6 +7992,24 @@ int main(int argc, char** argv) {
           draglog::note("sdl window %u event %d data %d %d", ev.window.windowID, ev.window.event, ev.window.data1, ev.window.data2);
         else if (ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP)
           draglog::note("sdl key %s %d mod %04x win %u", ev.type == SDL_KEYDOWN ? "down" : "up", ev.key.keysym.scancode, ev.key.keysym.mod, ev.key.windowID);
+      }
+      if (ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP) {  // K-516 (above)
+        const int b = imguiButtonOf(ev.button.button);
+        const unsigned bit = b >= 0 ? 1u << b : 0u;
+        if (ev.type == SDL_MOUSEBUTTONDOWN && dropClicks > 0 && ev.button.which != SDL_TOUCH_MOUSEID) {
+          droppedHeld |= bit;
+          if (draglog::on()) draglog::note("click dropped: made while a plugin held the interface");
+          continue;
+        }
+        if (ev.type == SDL_MOUSEBUTTONUP && (droppedHeld & bit)) {
+          droppedHeld &= ~bit;
+          continue;
+        }
+        if (ev.button.which != SDL_TOUCH_MOUSEID && (ev.button.windowID == SDL_GetWindowID(window) || viewports::ownsWindow(ev.button.windowID))) {
+          if (ev.type == SDL_MOUSEBUTTONDOWN) sdlHeld |= bit;
+          else sdlHeld &= ~bit;
+          sdlHeldUpFrames = 0;
+        }
       }
       if (gl::opendocs::take(ev)) continue;  // K-119: a file macOS asks the running Gridline to open (below)
       if (endlessdrag::filterEvent(ev)) continue;  // GitHub #93: a held value's drag past the edge (its pointer stays put)
@@ -6766,7 +8073,10 @@ int main(int argc, char** argv) {
           endTypedKey(ev.key.keysym.scancode, upStamps[ev.key.keysym.scancode]);  // released and pressed again in one batch: both count
         }
       }
-      if (hostedEditorEvent(app, ev)) continue;  // plugin editor windows
+      if (hostedEditorEvent(app, ev)) {  // plugin editor windows
+        noteUiWait(2);  // K-516: closing one here: the rest of this batch and the next hold clicks made meanwhile
+        continue;
+      }
       if (ev.type == SDL_KEYDOWN && ev.key.keysym.scancode == SDL_SCANCODE_W && (ev.key.keysym.mod & KMOD_GUI) && !ev.key.repeat)
         cmdWDownAt = ev.key.timestamp ? ev.key.timestamp : 1;
       if (ev.type == SDL_QUIT || (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE &&
@@ -6788,6 +8098,7 @@ int main(int argc, char** argv) {
           if (startHidden) std::printf("close request: Command+W, a page closes\n"), std::fflush(stdout);
         } else {
           if (startHidden) std::printf("close request: %s, quit\n", ev.type == SDL_QUIT ? "SDL quit" : cmdClose ? "Command+W, no page in front" : "window"), std::fflush(stdout);
+          app.assistantFrames = 0;  // (the window's own close button: the user's)
           app.quitRequested = true;
         }
         cmdWDownAt = 0;
@@ -6818,7 +8129,9 @@ int main(int argc, char** argv) {
         xdragui::sdlDropComplete(static_cast<float>(ev.motion.x), static_cast<float>(ev.motion.y));
       // K-106: the tracker pattern editor takes its keys while it has the keyboard (notes, values, moves,
       // blocks); its key-ups end the notes it auditioned and go on as usual.
-      if ((ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP) && !io.WantTextInput && !app.projectLoadBlocking() &&
+      // K-475: while control focus is on, Tab is the focus's alone (it moves on; the cursor and the envelopes stay).
+      const bool focusTab = ev.type == SDL_KEYDOWN && ev.key.keysym.scancode == SDL_SCANCODE_TAB && a11ykeys::controlFocus();
+      if ((ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP) && !focusTab && !io.WantTextInput && !app.projectLoadBlocking() &&
           trackerview::sdlKey(app, ev.key.keysym.scancode, ev.key.keysym.sym, ev.key.keysym.mod, ev.type == SDL_KEYDOWN, ev.key.repeat != 0))
         continue;
       // GitHub #71: step record keys, with the typing keyboard on or the piano roll in front: Right and
@@ -6864,11 +8177,26 @@ int main(int argc, char** argv) {
       }
     }
     if (gesture::hasPending()) ++paceEvents;  // K-410: native trackpad gestures wake idle pacing
+    if (dropClicks > 0) --dropClicks;
+    if (sdlHeld) {  // K-516 (above): a press whose release went elsewhere
+      const bool systemUp = realPointer ? SDL_GetGlobalMouseState(nullptr, nullptr) == 0 : gDevSystemButtons == 0;
+      sdlHeldUpFrames = systemUp ? sdlHeldUpFrames + 1 : 0;
+      if (sdlHeldUpFrames >= 3) {
+        for (int b = 0; b < ImGuiMouseButton_COUNT; ++b)
+          if ((sdlHeld & (1u << b)) && ImGui::IsMouseDown(b)) {
+            io.AddMouseButtonEvent(b, false);
+            std::fprintf(stderr, "[input] mouse button %d: its release went elsewhere (a plugin's interface took it); let go\n", b);
+            if (draglog::on()) draglog::note("button %d held with the system's up: its release went elsewhere, let go", b);
+          }
+        sdlHeld = 0;
+        sdlHeldUpFrames = 0;
+      }
+    }
     if (focusLostHeld) {  // 0.7.8 (above): the focus loss reaches ImGui once the button is up
       // The release normally comes to the window the press went to. Should it go elsewhere (or the
       // keys come back with the button already up), the system's own button state lets go for it (a
       // few frames, as SDL's state lags; a scripted run's system buttons are its own, gDevSystemButtons).
-      const bool systemUp = devInput.empty() ? SDL_GetGlobalMouseState(nullptr, nullptr) == 0 : gDevSystemButtons == 0;
+      const bool systemUp = realPointer ? SDL_GetGlobalMouseState(nullptr, nullptr) == 0 : gDevSystemButtons == 0;
       focusLostUpFrames = systemUp ? focusLostUpFrames + 1 : 0;
       if (ImGui::IsAnyMouseDown() && focusLostUpFrames >= 3)
         for (int b = 0; b < ImGuiMouseButton_COUNT; ++b)
@@ -6886,10 +8214,10 @@ int main(int argc, char** argv) {
     app.typing.settle();  // K-175: keys pressed from the next batch of events on are presses again
     // K-175: while the typing keyboard plays, its keys run no other command (keypad - + also
     // switching the pattern, - = zooming, a single-key shortcut set's letters).
-    {  // R06-15 / N48-08: the A-row note keys, scoped by layout: Clips always, Smooth unless the
-       // person chose the two rows (keys.typingRows "auto" / "home" / "two"); Studio the two rows.
+    {  // R06-15 / N48-08: the A-row note keys only when the
+       // person chose the home row (keys.typingRows "auto" / "home" / "two"); else the two rows.
       const std::string rows = app.settings.getString("keys.typingRows");
-      const bool aRow = livelook::active(app) || rows == "home" || (rows != "two" && logicplug::active(app));
+      const bool aRow = rows == "home";
       // GitHub #42 (0.7.8): in the Tracker the note keys play the octave its pattern editor types,
       // wherever the keyboard is (an instrument, a preset or a plugin window picked meanwhile).
       const bool trackerOctaves = layoutui::active() == layout::Preset::Tracker;
@@ -6903,6 +8231,10 @@ int main(int argc, char** argv) {
     }
     keys::setTypingKeyboard(app.typingKeyboard && app.selChannel != kNoId, app.typing.aRow);
     host::setTypingKeysOn(app.typingKeyboard && app.selChannel != kNoId);  // GitHub #90: a plugin's interface copies them
+    // K-552: a text field of Gridline's opened (from a shortcut the interface passed on, say): typing goes into it.
+    static bool fieldOpen = false;
+    if (io.WantTextInput && !fieldOpen) hostedui::dockedKeyboardBack();
+    fieldOpen = io.WantTextInput;
     keys::setEditorKeys(trackerview::hasKeyboard());  // K-106: the pattern editor's own keys run no command
     keys::setSampleEditorKeys(trackereditors::hasKeys());  // K-106 cp18: the lower band's Sample editor's
     liveresize::pumpEnd();
@@ -6962,6 +8294,7 @@ int main(int argc, char** argv) {
     }
   }
   liveresize::uninstall();
+  perfreport::memory(app, "exit");  // K-471 (--mem-report; off: nothing)
   if (framesEnded && app.doc.modified()) {  // K-327: a --frames run never asks; it saves nothing
     std::printf("--frames run ended: unsaved changes discarded (nothing saved)\n");
     std::fflush(stdout);
@@ -6969,6 +8302,7 @@ int main(int argc, char** argv) {
   }
   instance.stop();          // K-121: the next launch starts a Gridline of its own (its socket goes)
   crashui::shutdown(app);   // K-39: the user answered "save changes?"; this run's copy goes
+  versionsui::shutdown(app);  // K-472 V2: what was posted is written
   crash::markCleanExit();   // what follows is teardown: a failure there still gets a report
   if (!profilePath.empty()) {
     std::string label = std::to_string(forcedSize.first) + "x" + std::to_string(forcedSize.second);
@@ -6991,7 +8325,6 @@ int main(int argc, char** argv) {
   s2mui::shutdown();           // K-259: a running Sample to MIDI job likewise
   receiptui::shutdown();       // J-219: a running Track Receipt measurement likewise
   j59::shutdownRenderSampler();
-  smoothlib::shutdown();       // a Library preview render in progress likewise
   browserui::shutdownIndex();  // J-46: no worker left running into static teardown
   updui::shutdown();           // J-89: a running installer download is cancelled
   splashupd::shutdown();       // an update download moved to the background stops (kept for the next start)
@@ -7007,6 +8340,7 @@ int main(int argc, char** argv) {
   closeAllHostedEditors(app);
   settleClosingHostedEditors();
   if (videoOut) std::fclose(videoOut);
+  if (videoAudio) std::fclose(videoAudio);
   if (frameClock) host::native::frameClockStop();
   if (gDevice) SDL_CloseAudioDevice(gDevice);
   if (gInDevice) SDL_CloseAudioDevice(gInDevice);  // (SDL_Quit would too; explicit, like the output)
@@ -7025,6 +8359,7 @@ int main(int argc, char** argv) {
   stretch::shutdownClipRenderer();
   layoutui::releaseSnapshot();  // K-112: the switch snapshot's texture, while the context is current
   endlessdrag::shutdown();      // GitHub #93: the pointer shown again, should a drag still hold it
+  finishIconPrewarm();          // K-471 P6: a session shorter than 120 frames; the icon workers joined
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplSDL2_Shutdown();
   ImGui::DestroyContext();
@@ -7032,9 +8367,12 @@ int main(int argc, char** argv) {
 #ifdef __linux__
   linuxgestures::uninstallNative();  // K-410 Part 2
 #endif
+  audit::modCoverWrite(app.doc.song());  // K-476 M0: GRIDLINE_DEV_MODCOVER (controls without a modulation overlay)
   gesture::native::uninstall();
   gGestureMainWindow = nullptr;
+  screenreader::stop();  // K-475 A7
   SDL_DestroyWindow(window);
+  dragout::shutdown();
   SDL_Quit();
   const int exitCode = browserui::auditIssueCount() > 0 ? 1 : 0;  // Q-7: --layout-audit fails on any inset issue
   if (!decodersDone || backgroundReadsRunning() > 0) {  // FRZ-1118 (0.7.8): a stuck reader would run into static destruction

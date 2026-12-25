@@ -9,6 +9,7 @@
 #include "../core/PluginParams.h"
 #include "Dsp.h"
 #include "EqDesign.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -35,7 +36,7 @@ struct DelayLine {
   // Sample written `d` samples ago (d >= 1).
   float read(double d) const {
     double len = static_cast<double>(buf.size());
-    d = std::clamp(d, 1.0, len - 2);
+    d = gl::clampSafe(d, 1.0, len - 2);
     double rp = static_cast<double>(w) - d;
     while (rp < 0) rp += len;
     size_t i0 = static_cast<size_t>(rp) % buf.size(), i1 = (i0 + 1) % buf.size();
@@ -377,16 +378,11 @@ bool analyzerReadStereo(const Effect* fx, float* outL, float* outR, size_t n, si
   return p && outL && outR && n > 0 ? p->readStereo(outL, outR, n, written) : false;
 }
 
-std::unique_ptr<Effect> createEffectW2(const std::string& type);  // Effects2.cpp
-std::unique_ptr<Effect> createEffectW3(const std::string& type);  // Effects3.cpp (dynamics)
-std::unique_ptr<Effect> createEffectW4(const std::string& type);  // Effects4.cpp
-std::unique_ptr<Effect> createEffectW5(const std::string& type);  // Effects5.cpp (delay, reverb, modulation, filter)
-std::unique_ptr<Effect> createEffectHw(const std::string& type);  // EffectsHw.cpp (K-101 Hardware Insert)
-
 namespace {
 std::atomic<EffectFactory> gTestFactory{nullptr};
 }
 void setTestEffectFactory(EffectFactory f) { gTestFactory.store(f); }
+EffectFactory testEffectFactory() { return gTestFactory.load(); }
 
 int effectLatency(const PluginState& state, double sampleRate) {
   if (state.type.empty() || isHostedType(state.type)) return 0;
@@ -394,17 +390,8 @@ int effectLatency(const PluginState& state, double sampleRate) {
   return fx ? std::max(0, fx->latencyFor(state, sampleRate)) : 0;
 }
 
-std::unique_ptr<Effect> createEffect(const std::string& type) {
-  if (EffectFactory f = gTestFactory.load())
-    if (auto fx = f(type)) return fx;
-  if (isHostedType(type)) return host::createHostedEffect(type);
-  if (auto fx = createEffectK3(type)) return fx;
-  if (auto fx = createEffectHw(type)) return fx;
-  if (auto fx = createEffectW3(type)) return fx;
-  if (auto fx = createEffectW4(type)) return fx;
-  if (auto fx = createEffectW5(type)) return fx;
-  if (auto fx = createEffectW2(type)) return fx;
-  if (auto fx = packs::createEffect(type)) return fx;
+// K-484: the effects of this file; gl::createEffect (src/packs/Registry.cpp) asks every group.
+std::unique_ptr<Effect> createEffectW1(const std::string& type) {
   if (type == "gl.eq") return std::make_unique<EqFx>();
   if (type == "gl.analyzer") return std::make_unique<PassFx>();
   return nullptr;

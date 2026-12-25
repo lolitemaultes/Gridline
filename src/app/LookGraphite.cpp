@@ -202,21 +202,21 @@ class Graphite : public Painter {
     const bool stereo = m.r >= 0;
     const int nch = stereo ? 2 : 1;
     const float gap = 2.0f;
-    const float W = m.vertical ? p1.x - p0.x : p1.y - p0.y;
-    const float cw = (W - gap * static_cast<float>(nch - 1)) / static_cast<float>(nch);
     for (int ch = 0; ch < nch; ++ch) {
       const float lv = std::clamp(ch ? m.r : m.l, 0.0f, 1.0f);
       const float rms = ch ? m.rmsR : m.rmsL;
       const float pk = ch ? m.peakR : m.peakL;
       ImVec2 a, b;
-      if (m.vertical) a = ImVec2(p0.x + (cw + gap) * static_cast<float>(ch), p0.y), b = ImVec2(a.x + cw, p1.y);
-      else a = ImVec2(p0.x, p0.y + (cw + gap) * static_cast<float>(ch)), b = ImVec2(p1.x, a.y + cw);
+      const MeterLane q = meterLane(m.vertical ? p0.x : p0.y, m.vertical ? p1.x : p1.y, ch, nch, gap);
+      if (m.vertical) a = ImVec2(q.p0, p0.y), b = ImVec2(q.p1, p1.y);
+      else a = ImVec2(p0.x, q.p0), b = ImVec2(p1.x, q.p1);
       sunken(dl, a, b, 2, tk.rail);
+      const float in = meterInset(q.p1 - q.p0);
       const float L = m.vertical ? b.y - a.y - 2 : b.x - a.x - 2;
       if (m.reduction) {
         const float e = L * lv;
-        if (m.vertical) gradRect(dl, ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, a.y + 1 + e), tk.danger, darken(tk.danger, 0.25f), 1);
-        else gradRect(dl, ImVec2(b.x - 1 - e, a.y + 1), ImVec2(b.x - 1, b.y - 1), tk.danger, darken(tk.danger, 0.25f), 1);
+        if (m.vertical) gradRect(dl, ImVec2(a.x + in, a.y + 1), ImVec2(b.x - in, a.y + 1 + e), tk.danger, darken(tk.danger, 0.25f), 1);
+        else gradRect(dl, ImVec2(b.x - 1 - e, a.y + in), ImVec2(b.x - 1, b.y - in), tk.danger, darken(tk.danger, 0.25f), 1);
         continue;
       }
       // Continuous Paper light; the top 22% warms to amber and red (fine 1 px segment lines engraved).
@@ -228,28 +228,24 @@ class Graphite : public Painter {
         for (int z = 0; z < 3; ++z) {
           const float e0 = zs[z], e1 = std::min(zs[z + 1], v);
           if (e1 <= e0) break;
-          if (m.vertical) gradRect(dl, ImVec2(a.x + 1, b.y - 1 - L * e1), ImVec2(b.x - 1, b.y - 1 - L * e0), alpha(zt[z], al), alpha(zb[z], al), 0);
-          else gradRect(dl, ImVec2(a.x + 1 + L * e0, a.y + 1), ImVec2(a.x + 1 + L * e1, b.y - 1), alpha(zt[z], al), alpha(zb[z], al), 0);
+          if (m.vertical) gradRect(dl, ImVec2(a.x + in, b.y - 1 - L * e1), ImVec2(b.x - in, b.y - 1 - L * e0), alpha(zt[z], al), alpha(zb[z], al), 0);
+          else gradRect(dl, ImVec2(a.x + 1 + L * e0, a.y + in), ImVec2(a.x + 1 + L * e1, b.y - in), alpha(zt[z], al), alpha(zb[z], al), 0);
         }
       };
       if (rms >= 0) bar(lv, 0.35f), bar(rms, 1.0f);
       else bar(lv, 1.0f);
       for (float t = 0.1f; t < 1.0f; t += 0.1f) {  // engraved ruler
-        if (m.vertical) dl->AddLine(ImVec2(a.x + 1, std::round(b.y - 1 - L * t) + 0.5f), ImVec2(b.x - 1, std::round(b.y - 1 - L * t) + 0.5f), IM_COL32(0, 0, 0, 110), 1.0f);
-        else dl->AddLine(ImVec2(std::round(a.x + 1 + L * t) + 0.5f, a.y + 1), ImVec2(std::round(a.x + 1 + L * t) + 0.5f, b.y - 1), IM_COL32(0, 0, 0, 110), 1.0f);
+        if (m.vertical) dl->AddLine(ImVec2(a.x + in, std::round(b.y - 1 - L * t) + 0.5f), ImVec2(b.x - in, std::round(b.y - 1 - L * t) + 0.5f), IM_COL32(0, 0, 0, 110), 1.0f);
+        else dl->AddLine(ImVec2(std::round(a.x + 1 + L * t) + 0.5f, a.y + in), ImVec2(std::round(a.x + 1 + L * t) + 0.5f, b.y - in), IM_COL32(0, 0, 0, 110), 1.0f);
       }
       if (pk >= 0) {
         const float pp = L * std::clamp(pk, 0.0f, 1.0f);
         const ImU32 pc = pk > 0.94f ? tk.danger : rgb(0xFFFFFF);
-        if (m.vertical) dl->AddRectFilled(ImVec2(a.x + 1, b.y - 2 - pp), ImVec2(b.x - 1, b.y - pp), pc);
-        else dl->AddRectFilled(ImVec2(a.x + pp, a.y + 1), ImVec2(a.x + pp + 2, b.y - 1), pc);
+        if (m.vertical) dl->AddRectFilled(ImVec2(a.x + in, b.y - 2 - pp), ImVec2(b.x - in, b.y - pp), pc);
+        else dl->AddRectFilled(ImVec2(a.x + pp, a.y + in), ImVec2(a.x + pp + 2, b.y - in), pc);
       }
     }
-    if (m.clip) {
-      const ImVec2 c0 = m.vertical ? ImVec2(p0.x, p0.y - 6) : ImVec2(p1.x + 3, p0.y), c1 = m.vertical ? ImVec2(p1.x, p0.y - 2) : ImVec2(p1.x + 7, p1.y);
-      glowDot(dl, ImVec2((c0.x + c1.x) * 0.5f, (c0.y + c1.y) * 0.5f), 0.1f, tk.danger, 0);
-      dl->AddRectFilled(c0, c1, tk.danger, 1);
-    }
+    if (m.clip) clipMark(dl, p0, p1, m.vertical, tk.danger);  // K-475 A2 (it was a glowing bar)
   }
 
   void led(ImDrawList* dl, ImVec2 c, float r, bool on, float level, ImU32 role, int state) override {
@@ -369,7 +365,8 @@ class Graphite : public Painter {
     }
   }
   void field(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* txt, int state, int caret, bool lcd) override {
-    sunken(dl, p0, p1, tk.radiusSm, lcd ? rgb(0x0B0B0C) : tk.field);
+    if (lcd) readoutWell(dl, p0, p1, tk.radiusSm, rgb(0x0B0B0C), 3.0f, 1.0f);  // K-658
+    else sunken(dl, p0, p1, tk.radiusSm, tk.field);
     if (lcd) {  // faint engraved grid like the icon texture
       dl->PushClipRect(p0, p1, true);
       for (float x = p0.x + 6; x < p1.x; x += 6) dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), alpha(IM_COL32_WHITE, 0.018f), 1.0f);
@@ -435,7 +432,7 @@ class Graphite : public Painter {
     // A shallow tray milled into the panel.
     dl->AddRectFilled(ImVec2(p0.x, p0.y), ImVec2(p1.x, p1.y + 1), alpha(IM_COL32_WHITE, 0.05f), tk.radius);
     gradRect(dl, p0, p1, rgb(0x1E1E20), rgb(0x232325), tk.radius);
-    innerShadow(dl, p0, p1, tk.radius, 3.0f, 0.7f);
+    innerShadow(dl, p0, p1, tk.radius, 3.0f, 0.7f, true);
     if (title) {
       caps(dl, Font::MonoBold, 9.5f, ImVec2(p0.x + 10, p0.y + 5), ImVec2(p1.x, p0.y + 19), tk.sectionTitle, title, 1.2f, 0);
     }

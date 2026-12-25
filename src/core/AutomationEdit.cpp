@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include "Automation.h"
+#include "ClampSafe.h"
 
 namespace gl::autoedit {
 
@@ -125,7 +126,7 @@ Tick movePoints(const Points& base, const Selection& sel, Tick dt, double dv, Po
     lo = std::max(lo, left - base[static_cast<size_t>(i)].pos);
     if (r < n) hi = std::min(hi, base[static_cast<size_t>(r)].pos - base[static_cast<size_t>(i)].pos);
   }
-  dt = std::clamp(dt, std::min(lo, Tick{0}), std::max(hi, Tick{0}));
+  dt = gl::clampSafe(dt, std::min(lo, Tick{0}), std::max(hi, Tick{0}));
   for (int i : sel) {
     if (i < 0 || i >= n) continue;
     AutoPoint& p = out[static_cast<size_t>(i)];
@@ -368,7 +369,7 @@ Selection thinRange(Points& pts, const Selection& sel, double tolerance, AutoSha
 void mergeRecorded(Points& pts, Points recorded, Tick from, Tick to, double tolerance) {
   if (recorded.empty()) return;
   if (to < from) std::swap(from, to);
-  for (auto& p : recorded) p.pos = std::clamp(p.pos, from, to);
+  for (auto& p : recorded) p.pos = gl::clampSafe(p.pos, from, to);
   sortStable(recorded);
   recorded = thin(recorded, tolerance);
   eraseRange(pts, from, to);

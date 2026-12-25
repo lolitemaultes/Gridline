@@ -1,5 +1,7 @@
 // Gridline — project interop. See ProjectInterop.h.
 #include "ProjectInterop.h"
+#include "ReceiptHashes.h"
+#include "ReceiptOrigin.h"
 #include "I18n.h"
 #include "Platform.h"
 #include "ProjectArchive.h"
@@ -7,6 +9,7 @@
 #include "RemoteFs.h"
 #include "SfzText.h"
 #include <algorithm>
+#include <map>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -320,7 +323,30 @@ bool visitState(PluginState& st, const RefFn& fn) {
   return first == '{' || first == '[' ? visitJsonState(st, fn) : visitTextState(st, fn);
 }
 
-int visitSong(Song& song, const RefFn& fn) {
+int visitSong(Song& song, const RefFn& userFn) {
+  // K-480 Q6: a file the project plays folded keeps that choice when a reference to it moves (relink,
+  // collect, relative paths): the list follows the references' changes, and is never visited itself.
+  std::map<std::string, std::string> moved;
+  const bool tracking = !song.surround.foldFiles.empty();
+  const RefFn trackFn = [&](std::string& p, RefKind k) {
+    const std::string was = p;
+    userFn(p, k);
+    if (p != was && song.surround.folds(was)) moved.emplace(was, p);
+  };
+  const RefFn& fn = tracking ? trackFn : userFn;
+  struct Follow {  // applied however the walk below returns
+    Song& s;
+    std::map<std::string, std::string>& m;
+    ~Follow() {
+      if (m.empty()) return;
+      auto& v = s.surround.foldFiles;
+      for (auto& f : v)
+        if (auto it = m.find(f); it != m.end()) f = it->second;
+      v.erase(std::remove(v.begin(), v.end(), std::string()), v.end());
+      std::sort(v.begin(), v.end());
+      v.erase(std::unique(v.begin(), v.end()), v.end());
+    }
+  } follow{song, moved};
   int changed = 0;
   for (auto& c : song.channels) {
     changed += visitState(c.plugin, fn) ? 1 : 0;
@@ -438,27 +464,15 @@ std::vector<std::string> insidePluginFiles(const Song& song) {
   return out;
 }
 
-// The saved Track Receipt fields go by file: new names for moved files, a bare name for any other
-// (a project never keeps a path it no longer refers to; files match by name too).
+// The saved Track Receipt fields go by file: by "sha256:<hex>" when the file's hash is known (K-321e:
+// a collaborator's copy, named by its hash, finds them), else new names for moved files and a bare
+// name for any other (a project never keeps a path it no longer refers to; files match by name too).
 void relinkReceipt(Song& song, const std::map<std::string, std::string>& moved) {
-  if (song.trackReceipt.empty()) return;
-  Json j;
-  if (!jsonParse(song.trackReceipt, j)) return;
-  auto files = j.object.find("files");
-  if (files == j.object.end() || files->second.type != Json::Type::Object) return;
-  std::map<std::string, Json> next;
-  bool changed = false;
-  for (auto& [k, v] : files->second.object) {
-    std::string key = k;
-    if (auto it = moved.find(k); it != moved.end()) key = it->second;
-    else if (pathOf(k).is_absolute()) key = fileNameOf(k);
-    changed = changed || key != k;
-    next[key] = v;
-  }
-  if (!changed) return;
-  files->second.object = std::move(next);
-  song.trackReceipt = jsonStringify(j, 0);
-  while (!song.trackReceipt.empty() && song.trackReceipt.back() == '\n') song.trackReceipt.pop_back();
+  receipt::relinkSavedFiles(song, moved, [](const std::string& k) {
+    std::string h = receipt::hashFromName(k);
+    if (h.empty() && pathOf(k).is_absolute() && existsFile(k)) h = receipt::HashCache::shared().get(k);
+    return h;
+  });
 }
 
 void addAbsolutePaths(const std::string& s, std::set<std::string>& seen, std::vector<std::string>& out) {
@@ -979,6 +993,19 @@ std::vector<std::pair<std::string, std::string>> gridlineMadeFolders(Song& song,
   return out;
 }
 
+bool isFullPath(const std::string& p) {
+  if (p.empty()) return false;
+  if (p[0] == '/' || p[0] == '\\') return true;
+  return p.size() > 2 && std::isalpha(static_cast<unsigned char>(p[0])) && p[1] == ':' && (p[2] == '/' || p[2] == '\\');
+}
+
+std::string nameInPath(const std::string& path) {
+  size_t end = path.size();
+  while (end > 0 && (path[end - 1] == '/' || path[end - 1] == '\\')) --end;
+  const size_t at = end ? path.find_last_of("/\\", end - 1) : std::string::npos;
+  return path.substr(at == std::string::npos ? 0 : at + 1, end - (at == std::string::npos ? 0 : at + 1));
+}
+
 int forEachRef(Song& song, const std::function<void(std::string& path, bool folder)>& fn) {
   return visitSong(song, [&fn](std::string& p, RefKind k) { fn(p, k == RefKind::Folder); });
 }
@@ -1194,6 +1221,17 @@ std::vector<std::string> missingAmong(const std::vector<std::string>& refs) {
 
 int resolveRelativePaths(Song& song, const std::string& baseDir) {
   if (baseDir.empty()) return 0;
+  for (VideoSource& v : song.video.sources) {
+    // K-94: a video packed with the project; one whose place is not known here (made on another computer), when a file
+    // of its name and size lies beside the project. Nowhere else: the disk is never searched.
+    const fs::path rel = pathOf(v.path.empty() ? v.name : v.path);
+    std::error_code ec;
+    if (rel.empty() || fullPath(rel) || (v.path.empty() && rel.has_parent_path())) continue;
+    const fs::path abs = (pathOf(baseDir) / rel).lexically_normal();
+    if (!fs::is_regular_file(abs, ec)) continue;
+    if (v.path.empty() && fs::file_size(abs, ec) != static_cast<uintmax_t>(v.size)) continue;
+    v.path = abs.u8string();
+  }
   return visitSong(song, [&](std::string& p, RefKind kind) {
     const fs::path rel = pathOf(p);
     if (rel.empty()) return;
@@ -1391,6 +1429,7 @@ CollectReport writeDataFiles(const Song& song, const std::string& folder, const 
   std::map<std::string, std::string> keys;
   for (const auto& [from, to] : rep.moved) keys[from] = fs::u8path(to).lexically_relative(fs::u8path(folder)).generic_u8string();
   relinkReceipt(copy, keys);
+  video::dropFolders(copy.video);  // K-94: named, not where it is
   // Third-party plugins' own references: copied too, and named in the report.
   rep.insidePlugins = insidePluginFiles(copy);
   ExportMeter meter(control, kCopyingStatus);
@@ -1565,7 +1604,7 @@ BonesReport exportProjectBones(const Song& song, const std::string& folder, cons
   return rep;
 }
 
-CollectReport exportZippedProject(const Song& song, const std::string& zipPath, const std::string& name, const ExportControl* control) {
+CollectReport exportZippedProject(const Song& song, const std::string& zipPath, const std::string& name, const ExportControl* control, bool withVideo) {
   CollectReport rep;
   Song copy = song;
   std::map<std::string, std::string> entry;  // source → archive name (a file, a folder or a map)
@@ -1616,6 +1655,19 @@ CollectReport exportZippedProject(const Song& song, const std::string& zipPath, 
     p = it->second;
   });
   relinkReceipt(copy, rep.moved);
+  for (VideoSource& v : copy.video.sources) {  // K-94: only when asked for (gigabytes); else named, not where it is
+    if (!withVideo || !existsFile(v.path)) {
+      v.path.clear();
+      continue;
+    }
+    std::string n;
+    for (int k = 1;; ++k) {
+      n = "Video/" + numberedName(fileNameOf(v.path), k);
+      if (names.insert(lower(n)).second) break;
+    }
+    extra.emplace_back(v.path, n);
+    v.path = n;
+  }
   // Third-party plugins' own references: packed too, and named in the report.
   rep.insidePlugins = insidePluginFiles(copy);
   for (const auto& p : rep.insidePlugins) {

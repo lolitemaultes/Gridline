@@ -95,7 +95,11 @@ void chip(App& a, const char* surface, ImVec2 p0, ImVec2 p1, int corner) {
   const bool on = enabled(a, surface);
   const ImVec2 m = ImGui::GetIO().MousePos;
   const bool hov = inRect(m, c0, c1) && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-  if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && inRect(ImGui::GetIO().MouseClickedPos[0], c0, c1)) setEnabled(a, surface, !on);
+  // K-542: the press must have been the chip's own too; one that only closed a menu does not count.
+  static double pressTime = -1;
+  if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) pressTime = ImGui::GetIO().MouseClickedTime[0];
+  if (hov && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && pressTime == ImGui::GetIO().MouseClickedTime[0] && inRect(ImGui::GetIO().MouseClickedPos[0], c0, c1))
+    setEnabled(a, surface, !on);
   const auto& P = theme::pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImU32 lit = theme::litRole(theme::role::kGraph, 1.0f);

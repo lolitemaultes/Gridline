@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include "../../core/SuiteDownload.h"
 #include "../../core/Update.h"
 
 namespace gl::http {
@@ -41,6 +42,13 @@ update::CondFetcher condFetcher();
 bool downloadContinue(const std::string& url, const std::string& path, const std::function<void(int64_t, int64_t)>& progress,
                       const std::atomic<bool>* cancel, int stallSeconds, std::string* err);
 
+// K-484: bytes [offset, offset + length) of `url` ("Range: bytes=a-b"), for downloading single
+// plugins out of the release's zips. Never takes in more than `length` bytes: an answer other than 206
+// (a server that ignores Range sends the whole file with 200) stops at once, with that status and no
+// body. Linux and BSD: needs the curl program. Blocking: call from a worker thread.
+suite::download::RangeAnswer getRange(const std::string& url, uint64_t offset, uint64_t length, int timeoutSeconds = 120);
+suite::download::RangeFetcher rangeFetcher();
+
 // The user's Downloads folder (created when missing; the home folder when there is none).
 std::string downloadsFolder();
 // Shows `path` selected in Finder / Explorer, or opens its folder in the file manager.
@@ -63,6 +71,8 @@ namespace detail {  // shared by the platform files
 bool httpsOnly(const std::string& url);
 bool loopbackTest(const std::string& url);
 void recordQuietReveal(const std::string& path);
+// "bytes 100-199/1000" -> first 100, total 1000 ("*" total: 0). False when it is not that form.
+bool parseContentRange(const std::string& value, uint64_t& first, uint64_t& total);
 }
 
 }  // namespace gl::http

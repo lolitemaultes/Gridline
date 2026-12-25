@@ -1,5 +1,6 @@
 // Gridline — playlist editing gestures (J-28). See PlaylistTools.h.
 #include "PlaylistTools.h"
+#include "CompVersions.h"
 #include "ClipSource.h"
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include "../core/PluginParams.h"
 #include "Sample.h"
 #include "Slicing.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::pltools {
 
@@ -42,7 +44,7 @@ double nearestZeroCrossing(const Song& s, const Clip& c, double sec, bool notAft
   if (!smp || smp->frames() < 2 || !(smp->sampleRate > 0)) return sec;
   const double sr = smp->sampleRate;
   const long n = static_cast<long>(smp->frames());
-  const long at = std::clamp(static_cast<long>(std::floor(sec * sr + (notAfter ? 1e-9 : 0.5))), 0L, n - 1);
+  const long at = gl::clampSafe(static_cast<long>(std::floor(sec * sr + (notAfter ? 1e-9 : 0.5))), 0L, n - 1);
   const long reach = static_cast<long>(sr * kZeroCrossReach);
   auto v = [&](long i) { return smp->left[static_cast<size_t>(i)] + smp->right[static_cast<size_t>(i)]; };
   for (long k = 0; k <= reach; ++k)
@@ -118,7 +120,7 @@ std::vector<Clip> moveClips(const std::vector<Clip>& base, const std::set<Object
   for (const auto& c : base)
     if (sel.count(c.id)) {
       dt = std::max<Tick>(dt, -c.start);
-      dtr = std::clamp(dtr, -c.track, std::max(0, trackCount - 1 - c.track));
+      dtr = gl::clampSafe(dtr, -c.track, std::max(0, trackCount - 1 - c.track));
     }
   auto isLocked = [&](int t) { return t >= 0 && t < static_cast<int>(locked.size()) && locked[static_cast<size_t>(t)]; };
   for (const auto& c : base)
@@ -289,7 +291,7 @@ Clip slipClip(const Song& s, const TempoMap& tm, const Clip& base, Tick d, bool 
   Tick hi = std::numeric_limits<Tick>::max() / 4;
   if (base.kind == ClipKind::Pattern)
     if (const Pattern* p = s.pattern(base.pattern)) hi = std::max<Tick>(0, s.patternContentLength(*p) - 1);
-  c.offset = std::clamp<Tick>(base.offset - d, 0, std::max(hi, base.offset));
+  c.offset = gl::clampSafe<Tick>(base.offset - d, 0, std::max(hi, base.offset));
   return c;
 }
 
@@ -394,6 +396,7 @@ void regroupCopies(Song& s, std::vector<Clip>& copies) {
     if (added) it->second = s.allocateId();
     c.group = it->second;
   }
+  comps::copyGroups(s, copies);  // K-358: copied takes are a take group of their own, with its comp versions
 }
 
 namespace {

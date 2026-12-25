@@ -1,0 +1,157 @@
+--- Kick
+Insert one
+Insert multiple...
+Rename, colour and icon >
+File >
+--------------------------------
+Mute
+Solo ( S )
+Solo alone (without the tracks feeding it)
+Disable track
+Arm for disk recording
+Record from >
+Stereo and polarity >
+Render selected tracks to wave files... ( Alt+Shift+R )
+Render selected tracks to audio clips
+--------------------------------
+Send to >
+Route only to >
+Routing >
+Group >
+--------------------------------
+Insert effect >
+Effect chain >
+--------------------------------
+Hide track
+Narrow strip
+Dock to >
+CPU >
+Move left ( Alt+Left )
+Move right ( Alt+Right )
+--------------------------------
+Reset track >
+Trim unused tracks at the end
+Delete
+==== tree ====
+Insert one
+Insert multiple...
+Rename, colour and icon >
+Rename, colour and icon > Rename... >
+Rename, colour and icon > Colour >
+Rename, colour and icon > Random colour
+Rename, colour and icon > Gradient colour
+Rename, colour and icon > Icon >
+File >
+File > Open mixer track state...
+File > Save mixer track state as...
+File > Insert from state...
+Mute
+Solo
+Solo alone (without the tracks feeding it)
+Disable track
+Arm for disk recording
+Record from >
+Record from > Audio input (before the effects)
+Record from > After the effects (before the fader)
+Record from > Track output (after the fader)
+Stereo and polarity >
+Stereo and polarity > Make mono
+Stereo and polarity > Swap left and right
+Stereo and polarity > Reverse polarity
+Stereo and polarity > Width >
+Render selected tracks to wave files...
+Render selected tracks to audio clips
+Send to >
+Send to > Master
+Send to > 2  Clap
+Send to > 3  Hat
+Send to > 4  Open hat
+Send to > 5  Snare
+Send to > 6  Bass
+Send to > 7  Chords
+Send to > 8  Perc
+Send to > 9  Insert 9
+Send to > 10  Insert 10
+Send to > 11  Insert 11
+Send to > 12  Insert 12
+Send to > 13  Insert 13
+Send to > 14  Insert 14
+Send to > 15  Insert 15
+Send to > 16  Insert 16
+Route only to >
+Route only to > Master
+Route only to > 1  Kick
+Route only to > 2  Clap
+Route only to > 3  Hat
+Route only to > 4  Open hat
+Route only to > 5  Snare
+Route only to > 6  Bass
+Route only to > 7  Chords
+Route only to > 8  Perc
+Route only to > 9  Insert 9
+Route only to > 10  Insert 10
+Route only to > 11  Insert 11
+Route only to > 12  Insert 12
+Route only to > 13  Insert 13
+Route only to > 14  Insert 14
+Route only to > 15  Insert 15
+Route only to > 16  Insert 16
+Routing >
+Routing > Channel routing >
+Routing > Track routing >
+Routing > Select >
+Routing > Make an audio track for it
+Routing > Unroute tracks routed to this track
+Routing > Reset routing to master
+Group >
+Group > Create group...
+Group > Add to group >
+Group > Remove from group
+Group > Link volume, pan, mute and solo
+Group > Arm together
+Group > Auto colour group
+Group > Collapse group
+Insert effect >
+Insert effect > Filter >
+Insert effect > Dynamics >
+Insert effect > Delay & reverb >
+Insert effect > Modulation >
+Insert effect > Distortion >
+Insert effect > Misc >
+Insert effect > Spectral >
+Insert effect > Multi FX >
+Insert effect > Controller >
+Insert effect > Utility >
+Insert effect > Routing >
+Insert effect > Visual >
+Insert effect > Gridline Suite Mini >
+Insert effect > Pitch >
+Effect chain >
+Effect chain > Copy effect chain
+Effect chain > Paste effect chain
+Effect chain > Clear all effects
+Effect chain > Load effect chain >
+Effect chain > Save effect chain >
+Hide track
+Narrow strip
+Dock to >
+Dock to > Left
+Dock to > Middle
+Dock to > Right
+CPU >
+CPU > Freeze
+CPU > Hibernate
+CPU > Allow threaded processing
+CPU > Track latency >
+Move left
+Move right
+Reset track >
+Reset track > Volume, pan and width
+Reset track > Volume
+Reset track > Pan
+Reset track > Width
+Reset track > Stage distance and focus
+Reset track > Strip EQ
+Reset track > Everything but name, effects and routing
+Trim unused tracks at the end
+Delete

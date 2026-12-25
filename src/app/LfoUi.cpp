@@ -1,5 +1,12 @@
 // Gridline - K-247: the LFO board (see LfoUi.h).
+#include "A11yGraphUi.h"  // K-475
+#include "PlotDot.h"
+#include "ButtonFace.h"
 #include "LfoUi.h"
+#include "EdgeFade.h"
+#include "LayoutAudit.h"
+#include "ModRing.h"
+#include "../packs/modulation/modulation_ui.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -12,17 +19,24 @@
 #include <set>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/A11yFocus.h"
+#include "../core/ClampSafe.h"
 #include "../core/I18n.h"
+#include "A11yTree.h"
+#include "imgui_hooks/ImGuiItemHook.h"
 #include "Keys.h"
 #include "../core/Lfo.h"
 #include "../core/Macros.h"
 #include "../core/Params.h"
 #include "App.h"
 #include "CurveUi.h"
+#include "PluginUI.h"
 #include "LayoutPresets.h"
 #include "TrackerView.h"
 #include "LayoutShellUi.h"
+#include "LayoutStyleUi.h"
 #include "../core/Presets.h"
+#include "ButtonFace.h"
 #include "Theme.h"
 #include "TrackerLook.h"
 #include "TrackerPages.h"
@@ -40,7 +54,38 @@ constexpr const char* kPayload = "GL_LFO";
 
 // ---- board state (this run) ----------------------------------------------
 ObjectId gSelected = kNoId;
-int gFilter = 0;        // 0 all, 1 moving now, 2 no targets
+int gFilter = 0;        // 0 all, 1 moving now, 2 no targets, 3 this channel (K-476 M4)
+// K-476 M4: the board shows its sources (cards) or the Links list; the list's filter (0 all, 1 this
+// channel, 2 installed plugins) and its chosen link.
+int gMode = 0;
+int gLinkFilter = 0;
+uint64_t gLinkSel = 0;
+struct DevLinkRow {
+  ParamId pid;
+  std::string owner, name;
+  float y = 0;
+  float nameEnd = 0, chip0 = 0;  // the name's right end, the first link button's left edge
+  std::vector<std::pair<uint64_t, ImVec2>> chips;  // link id, chip middle
+  std::vector<uint64_t> hidden;  // the links behind "+N"
+  int more = 0;
+  ImVec2 moreAt;
+  bool notInView = false;  // M4c: "Not in view · Show the knob" shown; its button's middle
+  ImVec2 showAt;
+  float end = 0, right = 0;  // the rightmost thing drawn on the row, and where the row ends
+  std::vector<float> labelOff;  // each link pill's label start, from the pill's left edge
+  std::vector<float> nameGap;   // each pill's ink gap between its name and its depth
+};
+std::vector<DevLinkRow> gDevLinks;
+float gDevLabelOff = 0;
+std::string gDevPageTitle;  // the Tracker page's title drawn last ("lfo page")
+bool gDevBoardLabel = false;  // the board's toolbar drew its own name last frame  // the last link pill's label start, from its left edge (TextButton centres it)
+// M4c: Show the knob, when the floating board itself covers the knob: the board moves aside (next frame), clear of it.
+bool gAside = false;
+ImVec2 gAsideC;
+float gAsideR = 0;
+std::vector<std::pair<uint64_t, ImVec2>> gDevMore;  // the "+N" list's items drawn last
+int gDevHeaderTargets = -1;  // the toolbar's target count drawn last
+std::vector<ParamId> linkRows(App& a);
 int gSort = 0;          // 0 board order, 1 name, 2 most targets
 int gView = 0;          // 0 cards, 1 compact
 bool gPopOut = false;   // Studio: undock to a floating full board next frame
@@ -65,13 +110,156 @@ struct DevCard {
   ImVec2 mn, mx, handle;
   std::vector<std::pair<ParamId, ImVec2>> chips;
   ImVec2 add, depth;
+  // A target row's parts, left to right on one line: name, amount bar, curve (or 0 wide), amount text.
+  struct Row { float lab0, lab1, bar0, bar1, crv0, crv1, amt0, amt1; };
+  std::vector<Row> rows;
 };
 std::vector<DevCard> gDevCards;
+DevCard gDevInsp{};  // the inspector's target rows (kept out of the card list)
+// K-476 M4: the Misc page's home row drawn last ("lfo home").
+ObjectId gDevHomeOwner = kNoId;
+std::vector<std::pair<ObjectId, ImVec2>> gDevHome;
+int gDevHomeFrame = -1;
 bool gDevCompact = false;
 int gDevCols = 0;
 ImVec2 gDevWin0, gDevWin1;
 ImVec2 gPopAt(-1, -1);  // where the next popover opens (a dev command: under its chip); else at the mouse
 ObjectId gPickLfo = kNoId;  // Pick on screen: the LFO whose next clicked knob becomes a target
+// K-476 M9(5): Pick on screen by keyboard. The controls that can take the picked source, as drawn since the last
+// board frame (their rectangles in reading order: a11y::targetOrder), and the current one (Tab / Shift+Tab move it,
+// Enter links it, the pointer moving over a control makes it current).
+struct PickItem {
+  a11y::FocusItem f;
+  ParamId pid;
+  ImGuiID root = 0;  // its window (root)
+  bool round = false;
+  ImVec2 c;          // round: the face's centre and radius; else f's rectangle is the face
+  float r = 0;
+  ImGuiID scroller = 0;  // the nearest window round it that scrolls vertically (0: none)
+  float contentY = 0;    // its top in that window's content (screen y + the window's scroll)
+  ImGuiID scrollerX = 0;  // the same, sideways (the Mixer's strips)
+  float contentX = 0;
+};
+std::vector<PickItem> gPickNow, gPickPrev;
+// K-476 M9(5): Tab past the last stop of a pane that scrolls on: the pane moves one row and the next frames' stops say
+// where the focus lands (the first below / the last above `contentY` in that pane).
+struct PickScroll {
+  ImGuiID win = 0;
+  float contentY = 0;
+  int dir = 0, frames = 0;
+  bool ends = false;  // to the pane's very first (dir > 0) or last stop
+};
+PickScroll gPickScroll;
+// The same sideways: strips scrolled out of a pane are not drawn, so its rows go on past its edge. `contentX`: the focus
+// lands on the first stop of the row at `y0` (its middle: `y1`) past it on the `dir` side; `ends`: a new row, from its very first
+// (dir > 0) or last stop.
+struct PickScrollX {
+  ImGuiID win = 0;
+  float contentX = 0, y0 = 0, y1 = 0;
+  int dir = 0, frames = 0;
+  bool ends = false;
+};
+PickScrollX gPickScrollX;
+PickItem gPickFrom;  // the stop such a scroll left from (it may be out of view when the scroll finds no other)
+bool gPickReveal = false;  // the focus just moved: show its stop whole (its pane scrolls the least it must)
+// Every item drawn while the pick waits (the ImGui item hook): the neighbours a pick ring keeps clear of.
+struct PickNeighbour {
+  ImGuiID id = 0, root = 0;
+  ImVec2 mn, mx;
+  ImRect clip;  // the part of its pane that shows
+};
+std::vector<PickNeighbour> gNbNow, gNbPrev;
+void onPickItem(ImGuiID id, ImVec2 mn, ImVec2 mx) {
+  const ImGuiWindow* w = GImGui->CurrentWindow;
+  if (!w || !(mx.x > mn.x) || !(mx.y > mn.y)) return;
+  gNbNow.push_back({id, w->RootWindow ? w->RootWindow->ID : w->ID, mn, mx, w->ClipRect});
+}
+// The rings drawn (the geometry check "lfo pickcheck"): a round one by its centre and outer radius, else its outer rectangle.
+struct PickRing {
+  ImGuiID id = 0, root = 0;
+  bool round = false;
+  bool linked = false;  // the control shows its own links' rings outside its face
+  ImVec2 c, mn, mx;
+  float rOut = 0, rFace = 0;
+  ImRect clip;  // the part of its pane that shows
+  ImU32 col = 0;
+  float out = 0;  // the ring's outer edge past the face (negative: inside it)
+  bool shows() const { return clip.Overlaps(round ? ImRect(c.x - rOut, c.y - rOut, c.x + rOut, c.y + rOut) : ImRect(mn, mx)); }
+  ImRect face() const { return round ? ImRect(c.x - rFace, c.y - rFace, c.x + rFace, c.y + rFace) : ImRect(mn.x + out, mn.y + out, mx.x - out, mx.y - out); }
+  float reach() const { return round ? 2.0f * rOut : std::max(mx.x - mn.x, mx.y - mn.y); }
+};
+std::vector<PickRing> gRingNow, gRingPrev;
+ImGuiID gPickCur = 0;
+ImGuiID gPickSaid = 0;  // the control last said to the screen reader (the keys' only: a pointer hover says nothing)
+ObjectId gPickSaidFor = kNoId;  // the pick whose start was said
+bool gPickKeyed = false;  // the current control came from the keys (its line goes to the status bar, not a tooltip)
+std::string gPickLine;  // the pick's tooltip (the accessibility tree's status beside the current control)
+// K-476 M9(5) review: a layout without a status line shows the pick's line in the board toolbar, in place of its left
+// group (the count, Sources | Links, + New LFO and its menu), which a pick does not use: its name part, and its keys part
+// whole or, when that does not fit the toolbar's two lines, the short form. gLeftW: the full toolbar's left group's width as drawn
+// last, and the frame the toolbar last showed the line.
+std::string gPickName, gPickKeys;
+float gLeftW = 0;
+float gPickBarArea = 0;
+int gPickBarFrame = -10;
+struct PickBar {
+  std::vector<std::string> lines;
+  bool shortKeys = false, overflow = false;
+};
+PickBar gPickBarLast;
+// Words of `text` into lines no wider than `w` (a word wider than it gets a line of its own: overflow).
+std::vector<std::string> wrapWords(const std::string& text, float w, bool& over) {
+  std::vector<std::string> lines;
+  std::string cur;
+  size_t i = 0;
+  while (i < text.size()) {
+    size_t j = text.find(' ', i);
+    if (j == std::string::npos) j = text.size();
+    const std::string word = text.substr(i, j - i);
+    i = j + 1;
+    if (word.empty()) continue;
+    const std::string tryLine = cur.empty() ? word : cur + " " + word;
+    if (cur.empty() || ImGui::CalcTextSize(tryLine.c_str()).x <= w) cur = tryLine;
+    else lines.push_back(cur), cur = word;
+    if (ImGui::CalcTextSize(word.c_str()).x > w) over = true;
+  }
+  if (!cur.empty()) lines.push_back(cur);
+  if (lines.size() == 2) {  // two lines: the break that makes them most even (no lone word on the second)
+    std::vector<std::string> words;
+    for (size_t a = 0, b2; a < text.size(); a = b2 + 1) {
+      b2 = text.find(' ', a);
+      if (b2 == std::string::npos) b2 = text.size();
+      if (b2 > a) words.push_back(text.substr(a, b2 - a));
+    }
+    float best = FLT_MAX;
+    for (size_t k = 1; k < words.size(); ++k) {
+      std::string l1, l2;
+      for (size_t q = 0; q < words.size(); ++q) (q < k ? l1 : l2) += ((q < k ? l1 : l2).empty() ? "" : " ") + words[q];
+      const float w1 = ImGui::CalcTextSize(l1.c_str()).x, w2 = ImGui::CalcTextSize(l2.c_str()).x;
+      if (w1 <= w && w2 <= w && std::max(w1, w2) < best) best = std::max(w1, w2), lines = {l1, l2};
+    }
+  }
+  return lines;
+}
+// The pick's line for the toolbar, in at most two lines of width `w` (coordinator 12-18): the name on the first line
+// and the keys on the second, the break at the separator between them (the short keys when the long ones do not fit
+// a line); only a name that needs two lines of its own is split, evenly, with the short keys after it.
+PickBar pickBarLines(const std::string& name, const std::string& keys, float w) {
+  PickBar b;
+  const std::string shortKeys = tr("Enter \xC2\xB7 Tab \xC2\xB7 Esc");
+  if (ImGui::CalcTextSize(name.c_str()).x <= w) {
+    const bool longFits = ImGui::CalcTextSize(keys.c_str()).x <= w;
+    b.shortKeys = !longFits;
+    b.lines = {name, longFits ? keys : shortKeys};
+    b.overflow = !longFits && ImGui::CalcTextSize(shortKeys.c_str()).x > w;
+    return b;
+  }
+  b.shortKeys = true;
+  b.lines = wrapWords(name + " \xC2\xB7 " + shortKeys, w, b.overflow);
+  if (b.lines.size() > 2) b.overflow = true;
+  return b;
+}
+constexpr ImGuiID kPickOwner = 0x4B343736u;  // the keys the pick takes (Tab, Enter) while it waits
 // Under the last item: where a chip's popover opens.
 ImVec2 underItem() { return ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 4); }
 
@@ -120,6 +308,13 @@ std::string restartNote(const Song& s, const SongLfo& l) {
     const Channel* ch = s.channel(l.noteChannel);
     if (!ch) return tr("a new value on every note");
     std::snprintf(b, sizeof b, tr("a new value on %s notes"), ch->name.c_str());
+    return b;
+  }
+  if (l.kind == LfoKind::Envelope) {  // K-476 M2
+    const Channel* ch = s.channel(l.noteChannel);
+    if (!ch) return tr("follows every note");
+    char b[160];
+    std::snprintf(b, sizeof b, tr("follows %s notes"), ch->name.c_str());
     return b;
   }
   if (l.restart == LfoRestart::EachBar) return tr("restarts every bar");
@@ -179,7 +374,13 @@ float sourceAt(const SongLfo& l, double x, double bpm) {
 // The wave picture in [mn, mx]: `cycles` cycles in the LFO's colour over an eighths grid, filled
 // under the line, the live dot at the engine's phase. (0.7.8: Chaos shows twice as many cycles of its
 // walk and Random four times as many steps, round where they are now.)
+constexpr float kDotR = 5.0f;  // K-535: the position dot (radius 4) and its outline, kept inside the plot
+void drawEnvelope(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, const SongLfo& l, bool grid, bool dot);
 void drawWave(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, const SongLfo& l, float cycles, bool grid, bool dot) {
+  if (l.kind == LfoKind::Envelope) {  // K-476 M2
+    drawEnvelope(a, dl, mn, mx, l, grid, dot);
+    return;
+  }
   if (l.kind != LfoKind::Lfo) {
     drawSourceTrace(a, dl, mn, mx, l, cycles * (l.kind == LfoKind::Chaos ? 2.0f : 4.0f), grid, dot);
     return;
@@ -216,15 +417,78 @@ void drawWave(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, const SongLfo& l, fl
   if (!dot) return;
   const auto rt = a.builder.lfoRuntime(l.id);
   if (!rt || !l.on) return;
-  const float ph = rt->phaseUi.load(std::memory_order_relaxed);
-  const float v = rt->display.load(std::memory_order_relaxed);
+  // K-538: the dot rides the drawn line. The engine's phase already holds the LFO's phase offset, and the line
+  // is drawn from x + offset (waveAt): the dot's x is the phase less the offset, its y the line's at that x (the
+  // engine's output also carries the smoothing and fade-in, which the line does not draw).
+  const double ph = static_cast<double>(rt->phaseUi.load(std::memory_order_relaxed));
   const bool run = rt->running.load(std::memory_order_relaxed);
-  const float dx = mn.x + w * (ph / std::max(1.0f, cycles));
-  const ImVec2 dc(dx, std::clamp(yOf(v), mn.y + 2, mx.y - 2));
+  double xd = ph - static_cast<double>(l.phase) / 360.0;
+  xd -= std::floor(xd);
+  // K-535: the dot's centre a radius (and its outline) inside the plot at the wrap; its y the line's at that x
+  const float dx = plotdot::x(mn.x, mx.x, xd / std::max(1.0f, cycles), kDotR);
+  xd = plotdot::fracAt(mn.x, mx.x, dx) * std::max(1.0f, cycles);
+  const ImVec2 dc(dx, yOf(waveAt(l, drawn ? &table : nullptr, xd)));
+  pui::devDotSet("lfo." + std::to_string(l.id), dc, pts.data(), static_cast<int>(pts.size()), run);
   if (run) dl->AddLine(ImVec2(dx, mn.y + 1), ImVec2(dx, mx.y - 1), theme::withAlpha(c, 0.35f));
   dl->AddCircleFilled(dc, 4.0f, run ? c : theme::withAlpha(c, 0.5f), 16);
   dl->AddCircle(dc, 4.0f, P.surface950, 16, 1.0f);
   (void)h;
+}
+
+// K-476 M2: an envelope's picture: one note held for its attack and decay plus a hold, then released, played
+// through the engine's own stage machine (lfo::envAdvance), so the line is what plays; the live dot on the
+// segment the engine is in, at its level now.
+void drawEnvelope(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, const SongLfo& l, bool grid, bool dot) {
+  const auto& P = pal();
+  const ImU32 c = colour(l.colour);
+  const float pad = 6.0f, w = mx.x - mn.x;
+  const float y0 = mn.y + pad, y1 = mx.y - pad;
+  auto yOf = [&](double v) { return y1 - static_cast<float>(std::clamp(v, 0.0, 1.0)) * (y1 - y0); };
+  lfo::EnvSettings es;
+  es.attackMs = l.attackMs, es.decayMs = l.decayMs, es.sustain = l.sustain, es.releaseMs = l.releaseMs;
+  // The time axis: attack and decay, a hold as long as both (at least a quarter of the whole), the release.
+  const double ad = std::max(1.0, static_cast<double>(l.attackMs + l.decayMs));
+  const double hold = std::max(ad, (ad + l.releaseMs) / 3.0);
+  const double total = ad + hold + std::max(1.0, static_cast<double>(l.releaseMs));
+  if (grid)
+    for (const double t : {static_cast<double>(l.attackMs), ad, ad + hold}) {
+      const float gx = std::round(mn.x + w * static_cast<float>(t / total)) + 0.5f;
+      dl->AddLine(ImVec2(gx, mn.y + 1), ImVec2(gx, mx.y - 1), theme::withAlpha(P.text, 0.07f));
+    }
+  const int n = std::max(16, static_cast<int>(w));
+  lfo::EnvState e;
+  std::vector<ImVec2> pts;
+  pts.reserve(static_cast<size_t>(n) + 1);
+  const double dt = total / n * 0.001;
+  pts.emplace_back(mn.x, yOf(l.offset));
+  for (int i = 1; i <= n; ++i) {
+    const double t = total * i / n;
+    const double v = lfo::envAdvance(e, es, t <= ad + hold, i == 1, 1.0f, dt);
+    pts.emplace_back(mn.x + w * static_cast<float>(i) / static_cast<float>(n), yOf(v * l.depth + l.offset));
+  }
+  const float base = yOf(0);
+  for (int i = 0; i + 1 < static_cast<int>(pts.size()); ++i) {
+    const ImVec2 p0 = pts[static_cast<size_t>(i)], p1 = pts[static_cast<size_t>(i) + 1];
+    dl->AddQuadFilled(ImVec2(p0.x, base), p0, p1, ImVec2(p1.x, base), theme::withAlpha(c, l.on ? 0.13f : 0.06f));
+  }
+  dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), l.on ? c : theme::withAlpha(c, 0.45f), ImDrawFlags_None, 1.6f);
+  if (!dot) return;
+  const auto rt = a.builder.lfoRuntime(l.id);
+  if (!rt || !l.on || !rt->running.load(std::memory_order_relaxed)) return;
+  const auto stage = static_cast<lfo::EnvStage>(static_cast<int>(rt->phaseUi.load(std::memory_order_relaxed)));
+  const double lv = rt->xUi.load(std::memory_order_relaxed);
+  if (stage == lfo::EnvStage::Idle) return;
+  double t = 0;  // where on the picture the engine is
+  const double sus = std::clamp(static_cast<double>(l.sustain), 0.0, 1.0);
+  switch (stage) {
+    case lfo::EnvStage::Attack: t = l.attackMs * lv; break;
+    case lfo::EnvStage::Decay: t = l.attackMs + (sus < 1 ? l.decayMs * (1.0 - lv) / (1.0 - sus) : 0.0); break;
+    case lfo::EnvStage::Sustain: t = ad + hold * 0.5; break;
+    default: t = ad + hold + (sus > 0 ? l.releaseMs * (1.0 - std::min(1.0, lv / sus)) : 0.0); break;
+  }
+  const ImVec2 dc(plotdot::x(mn.x, mx.x, std::clamp(t / total, 0.0, 1.0), kDotR), yOf(lv * l.depth + l.offset));  // K-535: inside the plot
+  dl->AddCircleFilled(dc, 4.0f, c, 16);
+  dl->AddCircle(dc, 4.0f, P.surface950, 16, 1.0f);
 }
 
 // 0.7.8: a Chaos source's trace or a Random source's steps over `cycles` (cycles of the walk, steps),
@@ -273,9 +537,11 @@ void drawSourceTrace(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, const SongLfo
   }
   dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), l.on ? c : theme::withAlpha(c, 0.45f), ImDrawFlags_None, 1.6f);
   if (!run) return;
-  const float v = rt->display.load(std::memory_order_relaxed);
-  const float dx = mn.x + w * static_cast<float>((now - x0) / cycles);
-  const ImVec2 dc(dx, std::clamp(yOf(v), mn.y + 2, mx.y - 2));
+  // K-538: on the drawn trace at the engine's position (its y the trace's, as drawWave's dot).
+  // K-535: the dot's centre a radius inside the plot; its y the trace's at that x
+  const float dx = plotdot::x(mn.x, mx.x, (now - x0) / cycles, kDotR);
+  const ImVec2 dc(dx, yOf(sourceAt(l, x0 + plotdot::fracAt(mn.x, mx.x, dx) * cycles, bpm)));
+  pui::devDotSet("lfo." + std::to_string(l.id), dc, pts.data(), static_cast<int>(pts.size()), true);
   dl->AddLine(ImVec2(dx, mn.y + 1), ImVec2(dx, mx.y - 1), theme::withAlpha(c, 0.35f));
   dl->AddCircleFilled(dc, 4.0f, c, 16);
   dl->AddCircle(dc, 4.0f, P.surface950, 16, 1.0f);
@@ -311,7 +577,6 @@ float miniSegWidth(App& a, const char* const* labels, int count) {
 // A small segmented control drawn on the draw list (mono labels), `on` lit in the accent.
 bool miniSeg(App& a, const char* id, const char* const* labels, int count, int* on, ImVec2 p, float h, float* outW = nullptr,
              const char* const* hints = nullptr) {
-  const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImFont* f = monoFont(a);
   const float fs = fsLabel();
@@ -320,8 +585,8 @@ bool miniSeg(App& a, const char* id, const char* const* labels, int count, int* 
   for (int i = 0; i < count; ++i) ws.push_back(std::ceil(textW(f, fs, tr(labels[i]))) + 12), total += ws.back() + 1;
   total += 1;
   if (outW) *outW = total;
-  dl->AddRectFilled(p, ImVec2(p.x + total, p.y + h), P.field, 4.0f);
-  dl->AddRect(p, ImVec2(p.x + total, p.y + h), P.line, 4.0f);
+  const float r = std::min(4.0f, ImGui::GetStyle().FrameRounding);  // K-628: the shared joined switch; square in the Tracker
+  ui::face::track(dl, p, ImVec2(p.x + total, p.y + h), r);
   float x = p.x + 2;
   bool changed = false;
   ImGui::PushID(id);
@@ -330,18 +595,13 @@ bool miniSeg(App& a, const char* id, const char* const* labels, int count, int* 
     ImGui::SetCursorScreenPos(s0);
     ImGui::PushID(i);
     if (ImGui::InvisibleButton("##s", ImVec2(s1.x - s0.x, s1.y - s0.y)) && *on != i) *on = i, changed = true;
-    const bool hov = ImGui::IsItemHovered();
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
     if (hov && hints && hints[i]) ui::Hint(hints[i]);
     ImGui::PopID();
     const bool lit = *on == i;
-    if (lit) {
-      dl->AddRectFilled(s0, s1, theme::withAlpha(P.accent, 0.13f), 3.0f);
-      dl->AddRect(s0, s1, P.accent, 3.0f);
-    } else if (hov) {
-      dl->AddRectFilled(s0, s1, theme::withAlpha(P.text, 0.06f), 3.0f);
-    }
+    const theme::FaceLook look = ui::face::segment(dl, s0, s1, std::max(0.0f, r - 1.0f), lit, hov, held, false, 0, "lfo.segment");
     const char* lb = tr(labels[i]);
-    text(dl, f, fs, ImVec2(s0.x + (s1.x - s0.x - textW(f, fs, lb)) * 0.5f, s0.y + (s1.y - s0.y - fs) * 0.5f), lit ? theme::lit(P.accent) : P.textDim, lb);
+    text(dl, f, fs, ImVec2(s0.x + (s1.x - s0.x - textW(f, fs, lb)) * 0.5f, s0.y + (s1.y - s0.y - fs) * 0.5f), look.text, lb);
     x += ws[static_cast<size_t>(i)] + 1;
   }
   ImGui::PopID();
@@ -399,6 +659,7 @@ void handle(App&, const SongLfo& l, ImVec2 p, ImVec2 size, ImVec2* devAt) {
   ImGui::SetCursorScreenPos(p);
   ImGui::InvisibleButton("##handle", size);
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  if (hov) modring::hoverSource(mod::boardSource(app().doc.song(), l.id));  // K-476: its knobs show their arcs
   if (hov) ui::Hint(l.kind == LfoKind::Lfo ? "Drag onto any knob: this LFO moves it (25 percent around the knob)"
                                             : "Drag onto any knob: this source moves it (25 percent around the knob)");
   const ImVec2 q(p.x + size.x, p.y + size.y), c(std::round(p.x + size.x * 0.5f), std::round(p.y + size.y * 0.5f));
@@ -415,19 +676,15 @@ void handle(App&, const SongLfo& l, ImVec2 p, ImVec2 size, ImVec2* devAt) {
   }
 }
 
-// The payload being dragged now (an LFO's handle), kNoId when none.
-ObjectId dragged() {
-  const ImGuiPayload* p = ImGui::GetDragDropPayload();
-  if (!p || !p->IsDataType(kPayload) || p->DataSize != static_cast<int>(sizeof(ObjectId))) return kNoId;
-  ObjectId id;
-  std::memcpy(&id, p->Data, sizeof id);
-  return id;
-}
-
-std::string paramShortName(const Song& s, ParamId pid) {
-  const std::string full = lfo::targetLabel(s, pid);
-  const size_t at = full.rfind(" \xC2\xB7 ");
-  return at == std::string::npos ? full : full.substr(at + 4);
+void showTheKnob(App& a, ParamId pid);
+// From the Links list (inside the board's window): the knob's own window forward, and when it is this floating board
+// that covers the knob, the board moves aside (drawBoard, next frame).
+void showKnobFromRow(App& a, ParamId pid) {
+  showTheKnob(a, pid);
+  ImVec2 c;
+  float r = 0;
+  const ImGuiWindow* w = ImGui::GetCurrentWindowRead();
+  if (w && !w->DockIsActive && modring::litAt(pid, &c, &r) && w->RootWindow->Rect().Contains(c)) gAside = true, gAsideC = c, gAsideR = r;
 }
 
 void showTheKnob(App& a, ParamId pid) {
@@ -444,7 +701,7 @@ void showTheKnob(App& a, ParamId pid) {
   }
   if (s.mixerTrack(pid.owner)) {
     a.selMixer = pid.owner;
-    if (pid.index >= kSlotBase && pid.index < kSendBase) {
+    if (pid.index >= kSlotBase) {  // K-525: an effect's control (sends sit below kSlotBase: this was never true)
       const int slot = static_cast<int>((pid.index - kSlotBase) / kSlotStride);
       a.fxEditor = {pid.owner, slot};
     } else {
@@ -524,11 +781,11 @@ void targetSettingsBody(App& a, ObjectId lfoId, ParamId target, bool inMenu) {
     if (ui::Segmented("##dir", kDir, 3, &d)) edit("change LFO direction", [d](ModLink& x) { x.direction = static_cast<uint8_t>(d); });
   } else {
     float mn = l.min * 100.0f, mx = l.max * 100.0f;
-    row(i18n::N_("From"));
+    row(C_("range", "From"));
     ImGui::SetNextItemWidth(rowW - labelW);
     if (ImGui::SliderFloat("##from", &mn, 0.0f, 100.0f, "%.0f%%")) edit("change LFO range", [mn](ModLink& x) { x.min = mn / 100.0f; }, key ^ 2);
     if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-    row(i18n::N_("To"));
+    row(C_("range", "To"));
     ImGui::SetNextItemWidth(rowW - labelW);
     if (ImGui::SliderFloat("##to", &mx, 0.0f, 100.0f, "%.0f%%")) edit("change LFO range", [mx](ModLink& x) { x.max = mx / 100.0f; }, key ^ 3);
     if (ImGui::IsItemDeactivated()) a.doc.endGesture();
@@ -536,7 +793,7 @@ void targetSettingsBody(App& a, ObjectId lfoId, ParamId target, bool inMenu) {
   {
     static const char* const kInv[] = {i18n::N_("Off"), i18n::N_("On")};
     int inv = l.invert ? 1 : 0;
-    row(i18n::N_("Invert"));
+    row(C_("flip", "Invert"));
     if (ui::Segmented("##inv", kInv, 2, &inv)) edit("invert LFO target", [inv](ModLink& x) { x.invert = inv == 1; });
   }
   {
@@ -659,7 +916,7 @@ void addTargetBody(App& a, ObjectId lfoId) {
     }
     if (!groupOpen) continue;
     if (++shown > 400) break;
-    ImGui::PushID(static_cast<int>(c.pid.packed() & 0x7FFFFFFF));
+    const pui::ParamIds ids(c.pid);  // K-680
     std::string val;
     if (auto d = describeParam(s, c.pid))
       if (auto v = getParam(s, c.pid)) val = c.macro ? tr("macro") : d->format(*v);
@@ -671,7 +928,6 @@ void addTargetBody(App& a, ObjectId lfoId) {
       ImGui::SameLine(326 - 16 - ImGui::CalcTextSize(val.c_str()).x);
       ImGui::TextColored(theme::vec(P.textFaint), "%s", val.c_str());
     }
-    ImGui::PopID();
   }
   if (group != "\x01" && groupOpen) ImGui::TreePop();
   ImGui::EndChild();
@@ -706,16 +962,32 @@ std::string presetLabel(const lfo::Preset& p) {
   return p.folder.empty() ? p.name : p.folder + "/" + p.name;
 }
 // The preset rows of a menu: the factory presets, then the user's (each a click: `pick`).
-void presetItems(App& a, const std::function<void(const lfo::Preset&)>& pick) {
+// K-476 M2: an envelope's menu lists envelopes, any other source's the rest (with `both`: the rest, then the
+// envelopes under their own heading).
+void presetItems(App& a, const std::function<void(const lfo::Preset&)>& pick, LfoKind kind = LfoKind::Lfo, bool both = false) {
+  const bool env = kind == LfoKind::Envelope;
+  auto fits = [env](const lfo::Preset& p) { return (p.lfo.kind == LfoKind::Envelope) == env; };
   ImGui::TextDisabled("%s", tr("Factory"));
-  for (const lfo::Preset& p : lfo::presets())
+  for (const lfo::Preset& p : lfo::presets(kind))
     if (ImGui::MenuItem(presetLabel(p).c_str())) pick(p);
   ImGui::Separator();
   ImGui::TextDisabled("%s", tr("My presets"));
   const auto& mine = userPresetList(a);
-  if (mine.empty()) ImGui::MenuItem(tr("None saved yet"), nullptr, false, false);
+  bool any = false;
   for (const lfo::Preset& p : mine)
-    if (ImGui::MenuItem(presetLabel(p).c_str())) pick(p);
+    if (fits(p)) {
+      any = true;
+      if (ImGui::MenuItem(presetLabel(p).c_str())) pick(p);
+    }
+  if (!any) ImGui::MenuItem(tr("None saved yet"), nullptr, false, false);
+  if (both && !env) {
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", tr("Envelopes"));
+    for (const lfo::Preset& p : lfo::presets(LfoKind::Envelope))
+      if (ImGui::MenuItem(presetLabel(p).c_str())) pick(p);
+    for (const lfo::Preset& p : mine)
+      if (p.lfo.kind == LfoKind::Envelope && ImGui::MenuItem(presetLabel(p).c_str())) pick(p);
+  }
 }
 // Save-as popover state.
 ObjectId gSaveLfo = kNoId;
@@ -762,7 +1034,8 @@ namespace {
 // The Load and Save rows of a source's menus.
 void presetMenuRows(App& a, ObjectId id) {
   if (ImGui::BeginMenu(tr("Load a preset"))) {
-    presetItems(a, [&a, id](const lfo::Preset& p) { usePreset(a, p, id); });
+    const SongLfo* L = a.doc.song().lfo(id);
+    presetItems(a, [&a, id](const lfo::Preset& p) { usePreset(a, p, id); }, L ? L->kind : LfoKind::Lfo);
     ImGui::EndMenu();
   }
   if (ImGui::MenuItem(tr("Save as a preset..."))) askSavePreset(id);
@@ -819,9 +1092,19 @@ void lfoMenuItems(App& a, ObjectId id) {
   ImGui::Separator();
   presetMenuRows(a, id);
   ImGui::Separator();
-  if (ImGui::MenuItem(tr("Up only (the knob is the bottom of the swing)"), nullptr, L->unipolar))
+  if (L->kind != LfoKind::Envelope && ImGui::MenuItem(tr("Up only (the knob is the bottom of the swing)"), nullptr, L->unipolar))
     a.doc.editLfo(id, "change LFO polarity", [](SongLfo& x) { x.unipolar = !x.unipolar; });
-  if (L->kind != LfoKind::Lfo) {  // 0.7.8: Chaos and Random
+  if (L->kind == LfoKind::Envelope) {  // K-476 M2
+    if (ImGui::MenuItem(tr("Legato (overlapping notes do not restart it)"), nullptr, L->legato))
+      a.doc.editLfo(id, "change envelope legato", [](SongLfo& x) { x.legato = !x.legato; });
+    float vel = L->velAmount * 100.0f;
+    ImGui::SetNextItemWidth(180);
+    if (ImGui::SliderFloat(tr("Velocity"), &vel, 0.0f, 100.0f, "%.0f%%"))
+      a.doc.editLfo(id, "change envelope velocity", [vel](SongLfo& x) { x.velAmount = vel / 100.0f; }, (static_cast<uint64_t>(id) << 8) ^ 0x56);
+    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+    ui::Hint("How much a soft note lowers the envelope's peak (0: every note reaches the top)");
+  }
+  if (L->kind == LfoKind::Chaos || L->kind == LfoKind::Random) {  // 0.7.8: Chaos and Random
     if (L->kind == LfoKind::Random) {
       if (L->trigger == RandomTrigger::Roll && ImGui::MenuItem(tr("Roll a new value"))) lfo::roll(a.doc, id);
       if (ImGui::MenuItem(tr("Values gather round the middle"), nullptr, L->centred))
@@ -831,7 +1114,7 @@ void lfoMenuItems(App& a, ObjectId id) {
         if (ImGui::MenuItem(tr("Off"), nullptr, L->quantise < 2)) a.doc.editLfo(id, "change random steps", [](SongLfo& x) { x.quantise = 0; });
         for (int n : {2, 3, 4, 5, 6, 8, 12, 16}) {
           char b[24];
-          std::snprintf(b, sizeof b, tr("%d steps"), n);
+          std::snprintf(b, sizeof b, "%s", i18n::plural(n, "%d step", "%d steps").c_str());
           if (ImGui::MenuItem(b, nullptr, L->quantise == n)) a.doc.editLfo(id, "change random steps", [n](SongLfo& x) { x.quantise = n; });
         }
         ImGui::EndMenu();
@@ -863,7 +1146,7 @@ void lfoMenuItems(App& a, ObjectId id) {
     }
     if (ImGui::MenuItem(tr("New random values"))) a.doc.editLfo(id, "new LFO random values", [](SongLfo& x) { x.seed = x.seed * 1664525u + 1013904223u; });
   }
-  if (L->kind != LfoKind::Random) {
+  if (L->kind != LfoKind::Random && L->kind != LfoKind::Envelope) {
     float fade = L->fadeIn;
     ImGui::SetNextItemWidth(180);
     if (ImGui::SliderFloat(tr("Fade in"), &fade, 0.0f, 8.0f, L->tempoSync ? "%.1f bars" : "%.1f s"))
@@ -871,7 +1154,8 @@ void lfoMenuItems(App& a, ObjectId id) {
     if (ImGui::IsItemDeactivated()) a.doc.endGesture();
   }
   const bool notes = L->kind == LfoKind::Random ? L->trigger == RandomTrigger::Note : L->restart == LfoRestart::EachNote;
-  if (notes && ImGui::BeginMenu(L->kind == LfoKind::Random ? tr("A new value on the notes of") : tr("Restart on the notes of"))) {
+  if (notes && ImGui::BeginMenu(L->kind == LfoKind::Random ? tr("A new value on the notes of")
+                                 : L->kind == LfoKind::Envelope ? tr("Follows the notes of") : tr("Restart on the notes of"))) {
     if (ImGui::MenuItem(tr("Every channel"), nullptr, L->noteChannel == kNoId))
       a.doc.editLfo(id, "change LFO note channel", [](SongLfo& x) { x.noteChannel = kNoId; });
     for (const Channel& c : s.channels)
@@ -885,7 +1169,8 @@ void lfoMenuItems(App& a, ObjectId id) {
   if (ImGui::MenuItem(tr("Move earlier"), nullptr, false, idx > 0)) a.doc.moveLfo(id, idx - 1);
   if (ImGui::MenuItem(tr("Move later"), nullptr, false, idx + 1 < static_cast<int>(s.lfos.size()))) a.doc.moveLfo(id, idx + 1);
   ImGui::Separator();
-  if (ImGui::MenuItem(L->kind == LfoKind::Chaos ? tr("Remove chaos") : L->kind == LfoKind::Random ? tr("Remove random") : tr("Remove LFO"))) {
+  if (ImGui::MenuItem(L->kind == LfoKind::Chaos ? tr("Remove chaos") : L->kind == LfoKind::Random ? tr("Remove random")
+                     : L->kind == LfoKind::Envelope ? tr("Remove envelope") : tr("Remove LFO"))) {
     a.doc.removeLfo(id);
     if (gSelected == id) gSelected = kNoId;
   }
@@ -919,7 +1204,7 @@ void rateControl(App& a, const SongLfo& l, ImVec2 p, float w, float h) {
     } else {
       const Channel* ch = a.doc.song().channel(l.noteChannel);
       const std::string lb = ch ? ch->name : std::string(tr("Every note"));
-      if (ui::TextButton(fit(ImGui::GetFont(), ImGui::GetFontSize(), lb.c_str(), w - 12), false, w, "The notes that draw a new value: click to pick the channel"))
+      if (ui::TextButton((std::string(fit(ImGui::GetFont(), ImGui::GetFontSize(), lb.c_str(), w - 12)) + "##notesource").c_str(), false, w, "The notes that draw a new value: click to pick the channel"))
         ImGui::OpenPopup("##notech");
       if (ImGui::BeginPopup("##notech")) {
         if (ImGui::MenuItem(tr("Every channel"), nullptr, l.noteChannel == kNoId))
@@ -938,7 +1223,7 @@ void rateControl(App& a, const SongLfo& l, ImVec2 p, float w, float h) {
   if (l.tempoSync) {
     const std::string cur = lfo::rateLabel(l);
     ImGui::SetNextItemWidth(w);
-    if (ImGui::BeginCombo("##rate", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
+    if (ui::FitBeginCombo("##rate", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
       static const char* const kKinds[] = {"", " D", " T"};
       for (int kind = 0; kind < 3; ++kind) {
         if (kind) ImGui::Separator();
@@ -975,8 +1260,14 @@ int knobsOf(const SongLfo& l, CardKnob* ks) {
     ks[n++] = {i18n::N_("Rate"), rate, false};
     ks[n++] = {i18n::N_("Depth"), lfo::LfoParam::Depth, false};
     ks[n++] = {i18n::N_("Character"), lfo::LfoParam::Character, false};
-    ks[n++] = {i18n::N_("Smooth"), lfo::LfoParam::Smooth, false};
+    ks[n++] = {C_("smoothing", "Smooth"), lfo::LfoParam::Smooth, false};
     ks[n++] = {i18n::N_("Offset"), lfo::LfoParam::Offset, true};
+  } else if (l.kind == LfoKind::Envelope) {  // K-476 M2
+    ks[n++] = {i18n::N_("Attack"), lfo::LfoParam::Attack, false};
+    ks[n++] = {i18n::N_("Decay"), lfo::LfoParam::Decay, false};
+    ks[n++] = {i18n::N_("Sustain"), lfo::LfoParam::Sustain, false};
+    ks[n++] = {i18n::N_("Release"), lfo::LfoParam::Release, false};
+    ks[n++] = {i18n::N_("Depth"), lfo::LfoParam::Depth, false};
   } else if (l.kind == LfoKind::Random) {
     if (l.trigger == RandomTrigger::Tempo) ks[n++] = {i18n::N_("Rate"), lfo::LfoParam::RateNote, false};
     if (l.trigger == RandomTrigger::Hz) ks[n++] = {i18n::N_("Rate"), lfo::LfoParam::RateHz, false};
@@ -988,7 +1279,7 @@ int knobsOf(const SongLfo& l, CardKnob* ks) {
     ks[n++] = {i18n::N_("Phase"), lfo::LfoParam::Phase, false};
     ks[n++] = {i18n::N_("Depth"), lfo::LfoParam::Depth, false};
     ks[n++] = {i18n::N_("Offset"), lfo::LfoParam::Offset, true};
-    ks[n++] = {i18n::N_("Smooth"), lfo::LfoParam::Smooth, false};
+    ks[n++] = {C_("smoothing", "Smooth"), lfo::LfoParam::Smooth, false};
   }
   return n;
 }
@@ -1042,6 +1333,11 @@ void cardKnobs(App& a, const SongLfo& l, float x0, float x1, float y, float r, f
         else if (ks[i].p == lfo::LfoParam::Depth || ks[i].p == lfo::LfoParam::Character) std::snprintf(b, sizeof b, "%d%%", static_cast<int>(std::lround(*v * 100)));
         else if (ks[i].p == lfo::LfoParam::Offset) std::snprintf(b, sizeof b, "%+d%%", static_cast<int>(std::lround(*v * 100)));
         else if (ks[i].p == lfo::LfoParam::Smooth) std::snprintf(b, sizeof b, "%d ms", static_cast<int>(std::lround(*v)));
+        else if (ks[i].p == lfo::LfoParam::Sustain) std::snprintf(b, sizeof b, "%d%%", static_cast<int>(std::lround(*v * 100)));  // K-476 M2
+        else if (ks[i].p == lfo::LfoParam::Attack || ks[i].p == lfo::LfoParam::Decay || ks[i].p == lfo::LfoParam::Release) {
+          if (*v >= 1000) std::snprintf(b, sizeof b, "%.1f s", *v / 1000.0);
+          else std::snprintf(b, sizeof b, "%d ms", static_cast<int>(std::lround(*v)));
+        }
         else std::snprintf(b, sizeof b, "%.2f Hz", *v);
         v2 = std::strcmp(b, "+0%") == 0 ? "0%" : b;
       }
@@ -1134,6 +1430,42 @@ void sourceRows(App& a, const SongLfo& l, ImVec2 w0, ImVec2 w1, float& y) {
     if (seedW >= 60) seedField(a, l, ImVec2(w1.x - seedW, y), seedW, kRowH);
     return;
   }
+  if (l.kind == LfoKind::Envelope) {  // K-476 M2: [Retrigger Legato]   then [notes of ...]  [vel 60%]
+    static const char* const kMode[] = {i18n::N_("Retrigger"), i18n::N_("Legato")};
+    static const char* const kModeHints[] = {i18n::N_("Every note starts the attack again"),
+                                             i18n::N_("A note while another is held carries on: only the first of overlapping notes starts it")};
+    int lg = l.legato ? 1 : 0;
+    if (miniSeg(a, "##envmode", kMode, 2, &lg, ImVec2(w0.x, y), kShapeH, nullptr, kModeHints))
+      a.doc.editLfo(l.id, "change envelope legato", [lg](SongLfo& q) { q.legato = lg == 1; });
+    y += kShapeH + 7;
+    const Song& s = a.doc.song();
+    const Channel* ch = s.channel(l.noteChannel);
+    const float vw = 84, cw = std::max(60.0f, w1.x - w0.x - vw - 8);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, std::max(0.0f, (kRowH - ImGui::GetFontSize()) * 0.5f)));
+    ImGui::SetCursorScreenPos(ImVec2(w0.x, y));
+    ImGui::SetNextItemWidth(cw);
+    if (ui::FitBeginCombo("##envnotes", ch ? ch->name.c_str() : tr("Every channel's notes"), ImGuiComboFlags_HeightLarge)) {
+      if (ImGui::Selectable(tr("Every channel's notes"), !ch)) a.doc.editLfo(l.id, "change envelope notes", [](SongLfo& q) { q.noteChannel = kNoId; });
+      for (const Channel& c : s.channels)
+        if (ImGui::Selectable(c.name.c_str(), ch && ch->id == c.id))
+          a.doc.editLfo(l.id, "change envelope notes", [cid = c.id](SongLfo& q) { q.noteChannel = cid; });
+      ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ui::Hint("The channel whose notes open and close the envelope");
+    ImGui::PushFont(monoFont(a), 0.0f);
+    ImGui::SetCursorScreenPos(ImVec2(w1.x - vw, y));
+    ImGui::SetNextItemWidth(vw);
+    int vel = static_cast<int>(std::lround(l.velAmount * 100.0f));
+    char fmt[32];
+    std::snprintf(fmt, sizeof fmt, "%s %%d%%%%", tr("vel"));
+    if (ImGui::DragInt("##envvel", &vel, 0.5f, 0, 100, fmt, ImGuiSliderFlags_AlwaysClamp))
+      a.doc.editLfo(l.id, "change envelope velocity", [vel](SongLfo& q) { q.velAmount = static_cast<float>(vel) / 100.0f; }, (static_cast<uint64_t>(l.id) << 8) ^ 0x56);
+    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+    if (ImGui::IsItemHovered()) ui::Hint("Velocity: how much a soft note lowers the peak (0: every note reaches the top)");
+    ImGui::PopFont();
+    ImGui::PopStyleVar();
+    return;
+  }
   // Random.
   static const char* const kTrig[] = {i18n::N_("Tempo"), i18n::N_("Hz"), i18n::N_("Note"), i18n::N_("Roll")};
   static const char* const kTrigHints[] = {i18n::N_("A new value every note value of the rate, locked to the song"),
@@ -1155,16 +1487,16 @@ void sourceRows(App& a, const SongLfo& l, ImVec2 w0, ImVec2 w1, float& y) {
   ImGui::SetCursorScreenPos(ImVec2(w1.x - qw, y));
   {
     char cur[24];
-    if (l.quantise >= 2) std::snprintf(cur, sizeof cur, tr("%d steps"), l.quantise);
+    if (l.quantise >= 2) std::snprintf(cur, sizeof cur, "%s", i18n::plural(l.quantise, "%d step", "%d steps").c_str());
     else std::snprintf(cur, sizeof cur, "%s", tr("No steps"));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, std::max(0.0f, (kRowH - ImGui::GetFontSize()) * 0.5f)));
     ImGui::PushFont(monoFont(a), 0.0f);
     ImGui::SetNextItemWidth(qw);
-    if (ImGui::BeginCombo("##quant", cur, ImGuiComboFlags_HeightLarge)) {
+    if (ui::FitBeginCombo("##quant", cur, ImGuiComboFlags_HeightLarge)) {
       if (ImGui::Selectable(tr("No steps"), l.quantise < 2)) a.doc.editLfo(l.id, "change random steps", [](SongLfo& q) { q.quantise = 0; });
       for (int n : {2, 3, 4, 5, 6, 8, 12, 16}) {
         char b[24];
-        std::snprintf(b, sizeof b, tr("%d steps"), n);
+        std::snprintf(b, sizeof b, "%s", i18n::plural(n, "%d step", "%d steps").c_str());  // (n is 2 or more)
         if (ImGui::Selectable(b, l.quantise == n)) a.doc.editLfo(l.id, "change random steps", [n](SongLfo& q) { q.quantise = n; });
       }
       ImGui::EndCombo();
@@ -1194,7 +1526,7 @@ void drawCompactRow(App& a, const SongLfo& l, ImVec2 mn, float w) {
   const ImVec2 mx(mn.x + w, mn.y + kCompactH);
   const ImU32 c = colour(l.colour);
   const bool sel = gSelected == l.id;
-  DevCard dev{l.id, mn, mx, {}, {}, {}, {}};
+  DevCard dev{l.id, mn, mx, {}, {}, {}, {}, {}};
   ImGui::PushID(static_cast<int>(l.id));
   ImGui::SetCursorScreenPos(mn);
   ImGui::SetNextItemAllowOverlap();
@@ -1251,15 +1583,20 @@ void drawCompactRow(App& a, const SongLfo& l, ImVec2 mn, float w) {
     char b[96];
     const int n = static_cast<int>(lfo::linksOf(s, l.id).size());
     if (l.kind == LfoKind::Random)
-      std::snprintf(b, sizeof b, "%s%s%s \xC2\xB7 %d %s", tr(lfo::triggerName(l.trigger)),
+      std::snprintf(b, sizeof b, "%s%s%s \xC2\xB7 %s", tr(lfo::triggerName(l.trigger)),
                     l.trigger == RandomTrigger::Tempo || l.trigger == RandomTrigger::Hz ? " " : "",
-                    l.trigger == RandomTrigger::Tempo || l.trigger == RandomTrigger::Hz ? lfo::rateLabel(l).c_str() : "", n, n == 1 ? tr("target") : tr("targets"));
+                    l.trigger == RandomTrigger::Tempo || l.trigger == RandomTrigger::Hz ? lfo::rateLabel(l).c_str() : "", i18n::plural(n, "%d target", "%d targets").c_str());
+    else if (l.kind == LfoKind::Envelope)  // K-476 M2: "A 5 · D 300 · S 60% · R 400 ms · 2 targets"
+      std::snprintf(b, sizeof b, "A %.0f \xC2\xB7 D %.0f \xC2\xB7 S %.0f%% \xC2\xB7 R %.0f ms \xC2\xB7 %s", static_cast<double>(l.attackMs),
+                    static_cast<double>(l.decayMs), static_cast<double>(l.sustain * 100.0f), static_cast<double>(l.releaseMs), i18n::plural(n, "%d target", "%d targets").c_str());
     else if (l.kind == LfoKind::Chaos)
-      std::snprintf(b, sizeof b, "%s \xC2\xB7 %s \xC2\xB7 %s \xC2\xB7 %d %s", tr(lfo::characterName(l.character)), lfo::rateLabel(l).c_str(),
-                    tr(lfo::restartName(l.restart)), n, n == 1 ? tr("target") : tr("targets"));
+      std::snprintf(b, sizeof b, "%s \xC2\xB7 %s \xC2\xB7 %s \xC2\xB7 %s", tr(lfo::characterName(l.character)), lfo::rateLabel(l).c_str(),
+                    tr(lfo::restartName(l.restart)), i18n::plural(n, "%d target", "%d targets").c_str());
     else
-      std::snprintf(b, sizeof b, "%s \xC2\xB7 %s \xC2\xB7 %d %s", lfo::rateLabel(l).c_str(), tr(lfo::restartName(l.restart)), n, n == 1 ? tr("target") : tr("targets"));
-    text(dl, ImGui::GetFont(), fsLabel(), ImVec2(x, mn.y + 22), P.textDim, fit(ImGui::GetFont(), fsLabel(), b, std::max(8.0f, rightX - x - 4)));
+      std::snprintf(b, sizeof b, "%s \xC2\xB7 %s \xC2\xB7 %s", lfo::rateLabel(l).c_str(), tr(lfo::restartName(l.restart)), i18n::plural(n, "%d target", "%d targets").c_str());
+    // K-535 (K-491 follow-up): quieter than the name, still 4.5:1 on the row's face (the theme's dim text read 3.76:1 in Dark)
+    text(dl, ImGui::GetFont(), fsLabel(), ImVec2(x, mn.y + 22), theme::readableOn(P.textDim, P.surface800, 4.5f),
+         fit(ImGui::GetFont(), fsLabel(), b, std::max(8.0f, rightX - x - 4)));
   }
   const ImVec2 w0(waveX, mn.y + 5), w1(waveX + waveW, mx.y - 5);
   dl->AddRectFilled(w0, w1, P.surface950, 3.0f);
@@ -1300,6 +1637,7 @@ void handleGlyph(const SongLfo& l, ImVec2 p, float sz, ImVec2* devAt) {
   ImGui::SetCursorScreenPos(p);
   ImGui::InvisibleButton("##handle", ImVec2(sz, sz));
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  if (hov) modring::hoverSource(mod::boardSource(app().doc.song(), l.id));  // K-476: its knobs show their arcs
   if (hov) ui::Hint(l.kind == LfoKind::Lfo ? "Drag onto any knob: this LFO moves it (25 percent around the knob)"
                                             : "Drag onto any knob: this source moves it (25 percent around the knob)");
   const ImVec2 c(std::round(p.x + sz * 0.5f), std::round(p.y + sz * 0.5f));
@@ -1379,16 +1717,16 @@ float titleText(App& a, const SongLfo& l, float x, float cy, float maxX, float f
 // One line saying what the source does: "Sine · 1/4 · locked to the song".
 std::string summaryLine(const Song& s, const SongLfo& l) {
   std::string r = tr(lfo::kindSummary(l));
-  if (l.kind != LfoKind::Random) r += std::string(" \xC2\xB7 ") + lfo::rateLabel(l);
+  if (l.kind != LfoKind::Random && l.kind != LfoKind::Envelope) r += std::string(" \xC2\xB7 ") + lfo::rateLabel(l);
   return r + " \xC2\xB7 " + restartNote(s, l);
 }
 // The eight shapes as a strip in [x0, x1] at y, `h` tall.
 void shapeStrip(App& a, const SongLfo& l, float x0, float x1, float y, float h) {
-  const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImU32 c = colour(l.colour);
   const int n = static_cast<int>(LfoShape::Count);
   const float gap = 3, sw = (x1 - x0 - gap * static_cast<float>(n - 1)) / static_cast<float>(n);
+  ui::face::track(dl, ImVec2(std::round(x0), y), ImVec2(std::round(x1), y + h), 4.0f);  // K-633: one of eight is one joined control
   for (int k = 0; k < n; ++k) {
     const ImVec2 s0(std::round(x0 + static_cast<float>(k) * (sw + gap)), y), s1(std::round(x0 + static_cast<float>(k) * (sw + gap) + sw), y + h);
     ImGui::SetCursorScreenPos(s0);
@@ -1399,16 +1737,14 @@ void shapeStrip(App& a, const SongLfo& l, float x0, float x1, float y, float h) 
         if (sh == LfoShape::Drawn && q.points.empty()) q.points = lfo::pointsFromShape(q);  // starts from the shape it had
         q.shape = sh;
       });
-    const bool hov = ImGui::IsItemHovered();
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
     if (hov) ui::Hint(lfo::shapeName(sh));
     ImGui::PopID();
     const bool on = l.shape == sh;
-    if (on) dl->AddRectFilled(s0, s1, theme::withAlpha(c, 0.16f), 4.0f);
-    else if (hov) dl->AddRectFilled(s0, s1, theme::withAlpha(P.text, 0.07f), 4.0f);
-    if (on) dl->AddRect(s0, s1, theme::withAlpha(c, 0.7f), 4.0f);
+    const theme::FaceLook look = ui::face::segment(dl, ImVec2(s0.x + 1, s0.y + 2), ImVec2(s1.x - 1, s1.y - 2), 3.0f, on, hov, held, false, c, "lfo::shapeStrip");
     const float gw = std::min(20.0f, s1.x - s0.x - 8), gh = std::min(10.0f, h - 10);
     const ImVec2 g0(std::round((s0.x + s1.x - gw) * 0.5f), std::round((s0.y + s1.y - gh) * 0.5f));
-    shapeGlyph(dl, g0, ImVec2(g0.x + gw, g0.y + gh), sh, on ? c : hov ? P.text : P.textDim);
+    shapeGlyph(dl, g0, ImVec2(g0.x + gw, g0.y + gh), sh, look.text);
   }
 }
 // An LFO's rate row: Hz / Tempo, the rate, Free / Play / Note across [x0, x1] at y.
@@ -1443,6 +1779,11 @@ float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxR
   const float fs = fsLabel() + 1.0f, y0 = y;
   ImFont* mf = monoFont(a);
   const auto links = lfo::linksOf(s, l.id);
+  // The amount number's room: "-100%" wide, or the widest number shown ("20 to 80%"), so every row's track
+  // and curve line up in one column and never reach the number.
+  float aw = std::ceil(textW(mf, fsLabel(), "-100%"));
+  for (int i = 0; i < std::min(maxRows, static_cast<int>(links.size())); ++i)
+    aw = std::max(aw, std::ceil(textW(mf, fsLabel(), amountText(*links[static_cast<size_t>(i)]).c_str())));
   int k = 0;
   for (const ModLink* m : links) {
     if (k >= maxRows) break;
@@ -1463,9 +1804,9 @@ float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxR
     const ImU32 own = macro::isMacroParam(pid) ? colour(6) : oc ? theme::content(oc) : P.textDim;
     const float cy = y + kTRowH * 0.5f;
     dl->AddRectFilled(ImVec2(x0 + 6, cy - 6), ImVec2(x0 + 9, cy + 6), m->enabled ? own : theme::withAlpha(own, 0.35f), 1.5f);
-    // The amount: a 40 px track, filled from its middle by the amount, the number after it.
+    // The amount: a 40 px track, filled from its middle by the amount, the number after it (in the room `aw`).
     const std::string amt = amountText(*m);
-    const float aw = std::ceil(textW(mf, fsLabel(), "-100%")), bw = 40;
+    const float bw = 40;
     const float ax = x1 - 6 - aw;
     // 0.7.9 (the inspector): the target's curve, a small picture with the LFO's position on it.
     const float cw = curves ? 28.0f : 0.0f;
@@ -1497,7 +1838,12 @@ float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxR
       text(dl, ImGui::GetFont(), fs, ImVec2(tx, cy - fs * 0.5f - 1), P.textDim, fit(ImGui::GetFont(), fs, owner.c_str(), ow + 0.5f));
       tx += ow + 6;
     }
-    text(dl, ImGui::GetFont(), fs, ImVec2(tx, cy - fs * 0.5f - 1), m->enabled ? P.text : P.textFaint, fit(ImGui::GetFont(), fs, ctl.c_str(), std::max(10.0f, bx - 10 - tx)));
+    const char* ctlShown = fit(ImGui::GetFont(), fs, ctl.c_str(), std::max(10.0f, bx - 10 - tx));
+    if (dev) {
+      const float ax0 = x1 - 6 - textW(mf, fsLabel(), amt.c_str());
+      dev->rows.push_back({x0 + 16, tx + textW(ImGui::GetFont(), fs, ctlShown), bx, bx + bw, bx + bw + 10, bx + bw + 10 + cw, ax0, x1 - 6});
+    }
+    text(dl, ImGui::GetFont(), fs, ImVec2(tx, cy - fs * 0.5f - 1), m->enabled ? P.text : P.textFaint, ctlShown);
     if (dev) dev->chips.emplace_back(pid, ImVec2((x0 + x1) * 0.5f, cy));
     ImGui::PopID();
     y += kTRowH;
@@ -1508,7 +1854,7 @@ float targetRows(App& a, const SongLfo& l, float x0, float x1, float y, int maxR
     float tx = x0 + 6;
     if (more > 0) {
       char b[48];
-      std::snprintf(b, sizeof b, tr("+%d more"), more);
+      std::snprintf(b, sizeof b, "%s", i18n::plural(more, "+%d more", "+%d more").c_str());
       ImGui::SetCursorScreenPos(ImVec2(tx, y));
       const float w = textW(ImGui::GetFont(), fs, b) + 8;
       if (ImGui::InvisibleButton("##more", ImVec2(w, kTRowH))) gSelected = l.id;
@@ -1589,7 +1935,6 @@ void editThisShape(App& a, const SongLfo& l) {
 
 // A small flat button drawn like a segment (the label at the label size); true when clicked.
 bool smallButton(App& a, const char* id, const char* label, ImVec2 p, float h, const char* hint, bool enabled = true) {
-  const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImFont* f = ImGui::GetFont();
   const float fs = fsLabel();
@@ -1599,9 +1944,9 @@ bool smallButton(App& a, const char* id, const char* label, ImVec2 p, float h, c
   const bool click = ImGui::InvisibleButton(id, ImVec2(w, h)) && enabled;
   const bool hov = ImGui::IsItemHovered() && enabled;
   if (hov && hint) ui::Hint(hint);
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? theme::mix(P.field, P.text, 0.08f) : P.field, 4.0f);
-  dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.line, 4.0f);
-  text(dl, f, fs, ImVec2(p.x + 8, p.y + (h - fs) * 0.5f - 1), !enabled ? P.textFaint : hov ? P.text : P.textDim, lb);
+  // K-628: the shared button face
+  const theme::FaceLook look = ui::face::button(dl, p, ImVec2(p.x + w, p.y + h), theme::radius(), false, hov, enabled && ImGui::IsItemActive(), !enabled, 0, "lfo.button");
+  text(dl, f, fs, ImVec2(p.x + 8, p.y + (h - fs) * 0.5f - 1), look.text, lb);
   (void)a;
   return click;
 }
@@ -1623,7 +1968,7 @@ float shapeTools(App& a, const SongLfo& l, float x0, float x1, float y) {
     ImGui::SetCursorScreenPos(ImVec2(x0 + tw + gap, y));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, std::max(0.0f, (h - ImGui::GetFontSize()) * 0.5f)));
     ImGui::SetNextItemWidth(96);
-    if (ImGui::BeginCombo("##grid", cur)) {
+    if (ui::FitBeginCombo("##grid", cur)) {
       for (int k = 0; k < kGridCount; ++k) {
         char b[32];
         if (k == 0) std::snprintf(b, sizeof b, "%s", tr(kGridNames[0]));
@@ -1639,7 +1984,7 @@ float shapeTools(App& a, const SongLfo& l, float x0, float x1, float y) {
   {
     const std::vector<LfoPoint> pts = pointsOf(l);
     const bool has = gSelPointKey == l.id && gSelPoint >= 0 && gSelPoint < static_cast<int>(pts.size());
-    static const char* const kKinds[] = {i18n::N_("Line"), i18n::N_("Smooth"), i18n::N_("Step")};
+    static const char* const kKinds[] = {i18n::N_("Line"), C_("curve shape", "Smooth"), C_("step shape", "Step")};
     static const char* const kKindHints[] = {i18n::N_("A straight line to the next point (drag its middle to bend it)"),
                                              i18n::N_("A smooth curve, flat at both points"), i18n::N_("Holds this point's value until the next point")};
     int k = has ? pts[static_cast<size_t>(gSelPoint)].kind : -1;
@@ -1650,12 +1995,12 @@ float shapeTools(App& a, const SongLfo& l, float x0, float x1, float y) {
       setPoints(a, l.id, "change LFO point", v);
     }
     // Flip, Invert, Clear at the right.
-    const float wc = smallButtonWidth("Clear"), wi = smallButtonWidth("Invert"), wf = smallButtonWidth("Flip");
+    const float wc = smallButtonWidth("Clear"), wi = smallButtonWidth(C_("flip", "Invert")), wf = smallButtonWidth("Flip");
     float bx = x1 - wc - 6 - wi - 6 - wf;
     if (smallButton(a, "##flip", "Flip", ImVec2(bx, y), h, "Mirror the shape left to right: the cycle runs backwards"))
       setPoints(a, l.id, "flip LFO shape", lfo::flipPoints(pts));
     bx += wf + 6;
-    if (smallButton(a, "##invert", "Invert", ImVec2(bx, y), h, "Turn the shape upside down")) setPoints(a, l.id, "invert LFO shape", lfo::invertPoints(pts));
+    if (smallButton(a, "##invert", C_("flip", "Invert"), ImVec2(bx, y), h, "Turn the shape upside down")) setPoints(a, l.id, "invert LFO shape", lfo::invertPoints(pts));
     bx += wi + 6;
     if (smallButton(a, "##clear", "Clear", ImVec2(bx, y), h, "A flat line at the middle, to draw on")) {
       setPoints(a, l.id, "clear LFO shape", lfo::clearPoints());
@@ -1699,7 +2044,8 @@ void pointEditor(App& a, const PointTarget& t, ImVec2 mn, ImVec2 mx) {
   ImGui::SetCursorScreenPos(mn);
   ImGui::InvisibleButton("##drawn", ImVec2(mx.x - mn.x, mx.y - mn.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
   const bool hov = ImGui::IsItemHovered();
-  const float pad = 8;
+  // K-538: a wrapping shape is drawn by drawWave (6 px in at the top and bottom): its points and handles the same.
+  const float pad = t.wrap ? 6.0f : 8.0f;
   auto toScreen = [&](const LfoPoint& p) { return ImVec2(mn.x + p.x * (mx.x - mn.x), mx.y - pad - (p.y + 1) * 0.5f * (mx.y - mn.y - pad * 2)); };
   auto fromScreen = [&](ImVec2 sp) {
     return std::make_pair(std::clamp((sp.x - mn.x) / (mx.x - mn.x), 0.0f, 1.0f), std::clamp(((mx.y - pad - sp.y) / (mx.y - mn.y - pad * 2)) * 2 - 1, -1.0f, 1.0f));
@@ -1718,7 +2064,10 @@ void pointEditor(App& a, const PointTarget& t, ImVec2 mn, ImVec2 mx) {
   const std::vector<LfoPoint> unit = t.wrap ? std::vector<LfoPoint>{} : toUnit(pts);
   auto valueAt = [&](float x) {
     if (!t.wrap) return static_cast<float>(drawnCurveAt(unit.data(), static_cast<int>(unit.size()), x) * 2.0 - 1.0);
-    return table[static_cast<size_t>(std::clamp(static_cast<int>(x * lfo::kTableSize), 0, lfo::kTableSize - 1))];
+    // K-538: between table entries as the line is drawn (waveAt reads the shape, not the nearest entry)
+    SongLfo u = shown;
+    u.phase = 0, u.depth = 1, u.offset = 0, u.unipolar = false;
+    return waveAt(u, &table, static_cast<double>(x));
   };
   std::vector<ImVec2> handles(pts.size(), ImVec2(-1e9f, -1e9f));
   for (size_t i = 0; i < pts.size(); ++i) {
@@ -1736,6 +2085,42 @@ void pointEditor(App& a, const PointTarget& t, ImVec2 mn, ImVec2 mx) {
   }
   const bool pencil = gTool == 1 && t.lfo;
   const bool lfoEdit = t.lfo != nullptr;
+  if (a11ygraph::on() && !mine) {  // K-475: the points from the keyboard
+    a11ygraph::Graph g;
+    g.name = lfoEdit ? i18n::tr("LFO shape") : i18n::tr("Curve");
+    for (const LfoPoint& q : pts) {
+      a11y::GraphPoint p;
+      p.x = static_cast<double>(q.x), p.y = static_cast<double>(q.y);
+      g.pts.push_back(p);
+    }
+    g.shape.x1 = t.wrap ? 1.0 - 1.0 / lfo::kTableSize : 1.0;
+    g.shape.y0 = -1, g.shape.stepY = 0.02;
+    if (steps >= 2) g.shape.stepX = 1.0 / steps;
+    g.shape.minPoints = 1, g.shape.maxPoints = t.wrap ? kLfoMaxPoints : kCurveMaxPoints;
+    g.words = [&](int, const a11y::GraphPoint& p) {
+      char s[48];
+      if (lfoEdit) std::snprintf(s, sizeof s, "%.0f %%, %+.0f %%", p.x * 100.0, p.y * 100.0);
+      else std::snprintf(s, sizeof s, "%.0f %%, %.0f %%", p.x * 100.0, (p.y + 1.0) * 50.0);
+      return std::string(s);
+    };
+    g.at = [&](int i, const a11y::GraphPoint&) { return toScreen(pts[static_cast<size_t>(i)]); };
+    a11ygraph::run(a, ImGui::GetItemID(), mn, mx, g, [&](const a11ygraph::Edit& e) {
+      std::vector<LfoPoint> to = pts;
+      const char* label = lfoEdit ? "move LFO point" : "move curve point";
+      if (e.inserted >= 0) {
+        const auto& p = e.pts[static_cast<size_t>(e.inserted)];
+        to.insert(to.begin() + e.inserted, LfoPoint{static_cast<float>(p.x), static_cast<float>(p.y), 0.0f, steps >= 2 ? kLfoPointStep : kLfoPointCurve});
+        label = lfoEdit ? "add LFO point" : "add curve point";
+      } else if (e.removed >= 0) {
+        to.erase(to.begin() + e.removed);
+        label = lfoEdit ? "remove LFO point" : "remove curve point";
+      } else {
+        for (size_t i = 0; i < to.size(); ++i) to[i].x = static_cast<float>(e.pts[i].x), to[i].y = static_cast<float>(e.pts[i].y);
+      }
+      if (t.lfo) gSelected = t.lfo->id;
+      if (t.commit) t.commit(label, to);
+    });
+  }
   // Starting a gesture.
   if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
     gEditing = true, gEditKey = t.key, gEditPts = pts, gDragIdx = -1, gCurveIdx = -1;
@@ -1776,7 +2161,7 @@ void pointEditor(App& a, const PointTarget& t, ImVec2 mn, ImVec2 mx) {
       const float lo = gDragIdx > 0 ? gEditPts[static_cast<size_t>(gDragIdx) - 1].x : 0.0f;
       const float end = t.wrap ? 1.0f - 1.0f / lfo::kTableSize : 1.0f;
       const float hi = gDragIdx + 1 < static_cast<int>(gEditPts.size()) ? gEditPts[static_cast<size_t>(gDragIdx) + 1].x : end;
-      p.x = std::clamp(lfo::snapX(fx, steps), lo, hi);
+      p.x = gl::clampSafe(lfo::snapX(fx, steps), lo, hi);
       p.y = fy;
     } else if (gCurveIdx >= 0 && gCurveIdx < static_cast<int>(gEditPts.size())) {
       // Up bends the line up (it rises late), down bends it down.
@@ -1841,6 +2226,22 @@ void pointEditor(App& a, const PointTarget& t, ImVec2 mn, ImVec2 mx) {
       dl->AddCircle(dc, 4.0f, P.surface950, 16, 1.0f);
     }
   }
+  {  // K-538 (--dev-input "sdlpt / pts / ptat lfo.shape | lfo.curve"): the points where they are drawn
+    pui::DevPoints dp;
+    dp.x0 = mn.x, dp.x1 = mx.x, dp.y0 = mn.y + pad, dp.y1 = mx.y - pad, dp.span = 1.0, dp.drag = mine ? gDragIdx : -1, dp.hot = near;
+    for (const LfoPoint& q : pts) {
+      dp.pts.push_back({static_cast<double>(q.x), (static_cast<double>(q.y) + 1.0) * 0.5, static_cast<double>(q.curve)});
+      dp.at.push_back(toScreen(q));
+    }
+    pui::devPointsSet(t.wrap ? "lfo.shape" : "lfo.curve", dp);
+    if (t.wrap)  // K-538 (--dev-input "dot lfo.shape.pt<i>"): each point against the wave drawWave draws (6 px in) at its x
+      for (size_t i = 0; i < pts.size() && i < 8; ++i) {
+        const ImVec2 sp = toScreen(pts[i]);
+        const float ly = (mx.y - 6.0f) - (valueAt(pts[i].x) + 1.0f) * 0.5f * (mx.y - mn.y - 12.0f);
+        const ImVec2 seg[2] = {ImVec2(sp.x - 1.0f, ly), ImVec2(sp.x + 1.0f, ly)};
+        pui::devDotSet("lfo.shape.pt" + std::to_string(i), sp, seg, 2, true);
+      }
+  }
   const bool showMarks = hov || mine || t.selected;
   for (size_t i = 0; i < pts.size(); ++i) {
     const ImVec2 sp = toScreen(pts[i]);
@@ -1887,7 +2288,7 @@ void calmCard(App& a, const SongLfo& l, ImVec2 mn, ImVec2 mx) {
   const ImU32 c = colour(l.colour);
   const bool sel = gSelected == l.id;
   const bool hov = ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-  DevCard dev{l.id, mn, mx, {}, {}, {}, {}};
+  DevCard dev{l.id, mn, mx, {}, {}, {}, {}, {}};
   ImGui::PushID(static_cast<int>(l.id));
   ImGui::SetCursorScreenPos(mn);
   ImGui::SetNextItemAllowOverlap();
@@ -2040,7 +2441,7 @@ void inspector(App& a, ImVec2 mn, ImVec2 mx) {
     rateRow(a, l, rx0, rx1, ry, kRowH);
     ry += kRowH + 18;
   } else {
-    caption(rx0, ry, l.kind == LfoKind::Chaos ? i18n::N_("Restart and rate") : i18n::N_("New value"));
+    caption(rx0, ry, l.kind == LfoKind::Chaos ? i18n::N_("Restart and rate") : l.kind == LfoKind::Envelope ? C_("musical notes", "Notes") : i18n::N_("New value"));
     sourceRows(a, l, ImVec2(rx0, ry), ImVec2(rx1, ry), ry);
     ry += kRowH + 18;
   }
@@ -2064,7 +2465,8 @@ void inspector(App& a, ImVec2 mn, ImVec2 mx) {
     text(dl, ImGui::GetFont(), fs, ImVec2(rx0, ry + (kTRowH - fs) * 0.5f - 1), P.textDim, tr("Moves nothing yet: drag the handle onto any knob"));
     ry += kTRowH;
   }
-  ry += targetRows(a, l, rx0 - 6, rx1 + 6, ry, 64, true, nullptr, true);
+  gDevInsp.id = l.id;
+  ry += targetRows(a, l, rx0 - 6, rx1 + 6, ry, 64, true, &gDevInsp, true);
   ImGui::SetCursorScreenPos(ImVec2(lx0, std::max(ly - 12, ry) + 2));  // (no scroll for the margin alone)
   ImGui::Dummy(ImVec2(1, 1));
   ImGui::PopID();
@@ -2089,14 +2491,14 @@ void emptyBoard(App& a, ImVec2 o, ImVec2 size) {
   const char* t = tr("No LFOs yet");
   text(dl, a.fontBold, ImGui::GetFontSize() + 2, ImVec2(cx - textW(a.fontBold, ImGui::GetFontSize() + 2, t) * 0.5f, y), P.text, t);
   y += ImGui::GetFontSize() + 12;
-  const char* l1 = tr("A source moves knobs for you: a steady wave, a drifting chaos or random steps.");
+  const char* l1 = tr("A source moves knobs for you: a steady wave, a drifting chaos, random steps or an envelope on notes.");
   const char* l2 = tr("Make one, then drag its handle onto any knob, or right-click a knob and choose Modulate.");
   const float fs = fsLabel() + 1.5f;
   text(dl, ImGui::GetFont(), fs, ImVec2(cx - textW(ImGui::GetFont(), fs, l1) * 0.5f, y), P.textDim, l1);
   y += fs + 6;
   text(dl, ImGui::GetFont(), fs, ImVec2(cx - textW(ImGui::GetFont(), fs, l2) * 0.5f, y), P.textDim, l2);
   y += fs + 22;
-  const float bw = ui::TextButtonWidth("+ New LFO") + ui::TextButtonWidth("+ Chaos") + ui::TextButtonWidth("+ Random") + 16;
+  const float bw = ui::TextButtonWidth("+ New LFO") + ui::TextButtonWidth("+ Chaos") + ui::TextButtonWidth("+ Random") + ui::TextButtonWidth("+ Envelope") + 24;
   ImGui::SetCursorScreenPos(ImVec2(std::round(cx - bw * 0.5f), y));
   if (ui::PrimaryButton("+ New LFO", 0, "A new LFO: a sine at 1/4, locked to the song"))
     if (ObjectId id = lfo::addNew(a.doc); id != kNoId) gSelected = id;
@@ -2106,6 +2508,9 @@ void emptyBoard(App& a, ImVec2 o, ImVec2 size) {
   ImGui::SameLine(0, 8);
   if (ui::TextButton("+ Random", false, 0, "A new random source: holds a random value until the next trigger"))
     if (ObjectId id = lfo::addNew(a.doc, LfoKind::Random); id != kNoId) gSelected = id;
+  ImGui::SameLine(0, 8);
+  if (ui::TextButton("+ Envelope", false, 0, "A new envelope: rises and falls with each note (attack, decay, sustain, release)"))  // K-476 M2
+    if (ObjectId id = lfo::addNew(a.doc, LfoKind::Envelope); id != kNoId) gSelected = id;
 }
 
 // The order the board shows: filtered by the toolbar's filter and search, sorted.
@@ -2116,6 +2521,11 @@ std::vector<const SongLfo*> shownLfos(App& a) {
     const auto links = lfo::linksOf(s, l.id);
     if (gFilter == 1 && !moving(a, l)) continue;
     if (gFilter == 2 && !links.empty()) continue;
+    if (gFilter == 3) {  // K-476 M4: made from the selected channel, or moving one of its controls
+      bool its = a.selChannel != kNoId && l.home == a.selChannel;
+      for (const ModLink* m : links) its = its || (a.selChannel != kNoId && m->owner == a.selChannel);
+      if (!its) continue;
+    }
     if (gSearch[0]) {
       bool hit = matches(lfo::label(s, l.id), gSearch);
       for (const ModLink* m : links) hit = hit || matches(lfo::targetLabel(s, {m->owner, m->index}), gSearch);
@@ -2143,50 +2553,93 @@ void toolbar(App& a, bool narrow, bool studioDocked) {
   static float rightW[5] = {470.0f, 330.0f, 330.0f, 92.0f, 92.0f};  // the right-hand group as drawn last frame
   float& rw = rightW[narrow ? 4 : tier];
   ImGui::AlignTextToFramePadding();
-  ImGui::PushFont(a.fontBold, 0.0f);
-  ImGui::TextUnformatted(tr("LFO board"));
-  ImGui::PopFont();
-  char b[96];
-  std::snprintf(b, sizeof b, tr("%d of %d sources \xC2\xB7 %d targets"), static_cast<int>(s.lfos.size()), kMaxSongLfos, targetCount(s));
-  ImGui::SameLine(0, 10);
-  {
-    const int n = static_cast<int>(s.lfos.size()), t = targetCount(s);
-    if (narrow) std::snprintf(b, sizeof b, "%d", n);
-    else std::snprintf(b, sizeof b, "%d %s \xC2\xB7 %d %s", n, n == 1 ? tr("source") : tr("sources"), t, t == 1 ? tr("target") : tr("targets"));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(theme::vec(P.textDim), "%s", b);
+  // (the Tracker's Mod page names it in its own title bar just above: not twice)
+  const bool titled = trackerpages::active(a);
+  if (!titled) {
+    ImGui::PushFont(a.fontBold, 0.0f);
+    ImGui::TextUnformatted(tr("Modulation"));  // K-476 M4 (Q7)
+    ImGui::PopFont();
+    gDevBoardLabel = true;
   }
-  ImGui::SameLine(0, 14);
+  char b[96];
+  std::snprintf(b, sizeof b, "%s \xC2\xB7 %s",
+                i18n::pluralf(kMaxSongLfos, "%d of %d source", "%d of %d sources", static_cast<int>(s.lfos.size()), kMaxSongLfos).c_str(),
+                i18n::plural(targetCount(s), "%d target", "%d targets").c_str());
+  if (!titled) ImGui::SameLine(0, 10);
+  const float leftX = ImGui::GetCursorScreenPos().x;
   const bool full = static_cast<int>(s.lfos.size()) >= kMaxSongLfos;
-  if (ui::PrimaryButton(narrow ? "+" : "+ New LFO", 0, "A new LFO: a sine at 1/4, locked to the song", !full))
-    if (ObjectId id = lfo::addNew(a.doc); id != kNoId) gSelected = id;
-  if (!narrow) {  // the other sources and the presets: one menu beside it
-    ImGui::SameLine(0, 2);
+  // K-476 M9(5) review: while a pick waits in a layout without a status line, its line takes the left group's place.
+  const float barArea = narrow ? ImGui::GetContentRegionAvail().x - rw - 6.0f : gLeftW;
+  const bool pickBar = gPickLfo != kNoId && layoutui::statusBarHeight() <= 0 && barArea > 40.0f && !gPickName.empty();
+  if (pickBar) {
+    gPickBarArea = barArea;
+    const PickBar pb = pickBarLines(gPickName, gPickKeys, barArea);
+    gPickBarLast = pb, gPickBarFrame = ImGui::GetFrameCount();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    if (ui::TextButton("##newmore", false, 24, "Chaos, Random, or an LFO from a preset") || devMenu(4)) {
-      ImGui::OpenPopup("##newmenu");
-      popupUnder(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+    const float fh = ImGui::GetFrameHeight(), lh = ImGui::GetTextLineHeight();
+    ImGui::Dummy(ImVec2(barArea, fh));
+    const float midY = p0.y + fh * 0.5f, top = midY - lh * static_cast<float>(pb.lines.size()) * 0.5f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (size_t k = 0; k < pb.lines.size(); ++k) dl->AddText(ImVec2(p0.x, top + lh * static_cast<float>(k)), P.text, pb.lines[k].c_str());
+  }
+  if (!pickBar) {
+    {
+      // K-476 M4: in the Links list, the rows it shows (the same count as the list).
+      const int n = static_cast<int>(s.lfos.size()), t = gMode == 1 ? static_cast<int>(linkRows(a).size()) : targetCount(s);
+      gDevHeaderTargets = t;
+      if (narrow) std::snprintf(b, sizeof b, "%d", n);
+      else  // (counted sentences through i18n::plural, K-535)
+        std::snprintf(b, sizeof b, "%s \xC2\xB7 %s", i18n::plural(n, "%d source", "%d sources").c_str(), i18n::plural(t, "%d target", "%d targets").c_str());
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(theme::vec(P.textDim), "%s", b);
     }
-    const ImVec2 q0 = ImGui::GetItemRectMin(), q1 = ImGui::GetItemRectMax();
-    const ImVec2 cc((q0.x + q1.x) * 0.5f, (q0.y + q1.y) * 0.5f + 1);
-    ImGui::GetWindowDrawList()->AddTriangleFilled(ImVec2(cc.x - 4, cc.y - 2), ImVec2(cc.x + 4, cc.y - 2), ImVec2(cc.x, cc.y + 2.5f), P.textDim);
-    (void)p0;
-    if (ImGui::BeginPopup("##newmenu")) {
-      if (ImGui::MenuItem(tr("New chaos"), nullptr, false, !full))
-        if (ObjectId id = lfo::addNew(a.doc, LfoKind::Chaos); id != kNoId) gSelected = id;
-      if (ImGui::MenuItem(tr("New random"), nullptr, false, !full))
-        if (ObjectId id = lfo::addNew(a.doc, LfoKind::Random); id != kNoId) gSelected = id;
-      if (ImGui::BeginMenu(tr("New LFO from a preset"), !full)) {
-        presetItems(a, [&a](const lfo::Preset& p) { usePreset(a, p, kNoId); });
-        ImGui::EndMenu();
+    if (!narrow) {  // K-476 M4 (Q6): the sources or every link
+      ImGui::SameLine(0, 14);
+      static const char* const kModes[] = {i18n::N_("Sources"), i18n::N_("Links")};
+      ui::Segmented("##mode", kModes, 2, &gMode);
+      if (ImGui::IsItemHovered()) ui::Hint("Sources: a card for each source. Links: every control something moves, and what moves it");
+    }
+    ImGui::SameLine(0, 14);
+    if (ui::PrimaryButton(narrow ? "+" : "+ New LFO", 0, "A new LFO: a sine at 1/4, locked to the song", !full))
+      if (ObjectId id = lfo::addNew(a.doc); id != kNoId) gSelected = id;
+    if (!narrow) {  // the other sources and the presets: one menu beside it
+      ImGui::SameLine(0, 2);
+      const ImVec2 p0 = ImGui::GetCursorScreenPos();
+      if (ui::TextButton("##newmore", false, 24, "Chaos, Random, Envelope, or a source from a preset") || devMenu(4)) {
+        ImGui::OpenPopup("##newmenu");
+        popupUnder(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
       }
-      ImGui::EndPopup();
+      const ImVec2 q0 = ImGui::GetItemRectMin(), q1 = ImGui::GetItemRectMax();
+      gLeftW = q1.x - leftX;  // (the left group's width: a pick's line takes its place)
+      const ImVec2 cc((q0.x + q1.x) * 0.5f, (q0.y + q1.y) * 0.5f + 1);
+      ImGui::GetWindowDrawList()->AddTriangleFilled(ImVec2(cc.x - 4, cc.y - 2), ImVec2(cc.x + 4, cc.y - 2), ImVec2(cc.x, cc.y + 2.5f), P.textDim);
+      (void)p0;
+      if (ImGui::BeginPopup("##newmenu")) {
+        if (ImGui::MenuItem(tr("New chaos"), nullptr, false, !full))
+          if (ObjectId id = lfo::addNew(a.doc, LfoKind::Chaos); id != kNoId) gSelected = id;
+        if (ImGui::MenuItem(tr("New random"), nullptr, false, !full))
+          if (ObjectId id = lfo::addNew(a.doc, LfoKind::Random); id != kNoId) gSelected = id;
+        if (ImGui::MenuItem(tr("New envelope"), nullptr, false, !full))  // K-476 M2
+          if (ObjectId id = lfo::addNew(a.doc, LfoKind::Envelope); id != kNoId) gSelected = id;
+        if (ImGui::BeginMenu(tr("New source from a preset"), !full)) {
+          presetItems(a, [&a](const lfo::Preset& p) { usePreset(a, p, kNoId); }, LfoKind::Lfo, true);
+          ImGui::EndMenu();
+        }
+        ImGui::EndPopup();
+      }
     }
   }
   if (!narrow) {
     ImGui::SameLine(0, 16);
-    static const char* const kFilt[] = {i18n::N_("All"), i18n::N_("Moving now"), i18n::N_("No targets")};
-    ui::Segmented("##filter", kFilt, 3, &gFilter);
+    if (gMode == 1) {  // K-476 M4: the Links list's filter
+      static const char* const kLinkFilt[] = {i18n::N_("All"), i18n::N_("This channel"), i18n::N_("Installed plugins")};
+      ui::Segmented("##linkfilter", kLinkFilt, 3, &gLinkFilter);
+      if (ImGui::IsItemHovered()) ui::Hint("Which links show. This channel: the selected channel's controls. Installed plugins: their controls only");
+    } else {
+      static const char* const kFilt[] = {i18n::N_("All"), i18n::N_("Moving now"), i18n::N_("No targets"), i18n::N_("This channel")};
+      ui::Segmented("##filter", kFilt, 4, &gFilter);
+      if (ImGui::IsItemHovered()) ui::Hint("Which sources show. This channel: the ones made from the selected channel, or moving one of its controls");
+    }
     // The search takes what is left before the right-hand group (none when too little).
     ImGui::SameLine(0, 8);
     const float room = ImGui::GetContentRegionAvail().x - rw - 12;
@@ -2211,13 +2664,25 @@ void toolbar(App& a, bool narrow, bool studioDocked) {
   static const char* const kViews[] = {i18n::N_("Cards"), i18n::N_("Compact")};
   const bool menuHasSort = narrow || tier >= 3;
   if (!menuHasSort) {
+    // K-476 M4: the cards' sort and view do nothing for the Links list: there they are veiled, nothing lit,
+    // and they take no clicks (their place kept, so nothing moves).
+    const bool off = gMode == 1;
+    const ImVec2 v0 = ImGui::GetCursorScreenPos();
+    ImGui::BeginDisabled(off);
     if (ui::BeginCombo("##sort", tr(kSorts[gSort]), 120)) {
       for (int i = 0; i < 3; ++i)
         if (ImGui::Selectable(tr(kSorts[i]), gSort == i)) gSort = i;
       ImGui::EndCombo();
     }
     ImGui::SameLine(0, 6);
-    ui::Segmented("##view", kViews, 2, &gView);
+    int none = -1;
+    ui::Segmented("##view", kViews, 2, off ? &none : &gView);
+    ImGui::EndDisabled();
+    if (off) {
+      const ImVec2 v1 = ImGui::GetItemRectMax();
+      ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(v0.x - 1, v0.y - 1), ImVec2(v1.x + 1, v1.y + 1), theme::withAlpha(P.surface800, 0.62f), 4.0f);
+      if (ImGui::IsMouseHoveringRect(v0, v1)) ui::Hint("Only for the Sources view");
+    }
     ImGui::SameLine(0, 6);
   }
   if (studioDocked) {
@@ -2234,9 +2699,16 @@ void toolbar(App& a, bool narrow, bool studioDocked) {
       if (ObjectId id = lfo::addNew(a.doc, LfoKind::Chaos); id != kNoId) gSelected = id;
     if (ImGui::MenuItem(tr("New random"), nullptr, false, !full))
       if (ObjectId id = lfo::addNew(a.doc, LfoKind::Random); id != kNoId) gSelected = id;
-    if (ImGui::BeginMenu(tr("New LFO from a preset"), !full)) {
-      presetItems(a, [&a](const lfo::Preset& p) { usePreset(a, p, kNoId); });
+    if (ImGui::MenuItem(tr("New envelope"), nullptr, false, !full))  // K-476 M2
+      if (ObjectId id = lfo::addNew(a.doc, LfoKind::Envelope); id != kNoId) gSelected = id;
+    if (ImGui::BeginMenu(tr("New source from a preset"), !full)) {
+      presetItems(a, [&a](const lfo::Preset& p) { usePreset(a, p, kNoId); }, LfoKind::Lfo, true);
       ImGui::EndMenu();
+    }
+    if (narrow) {  // K-476 M4: Sources / Links (the toolbar's switch when there is room)
+      if (ImGui::MenuItem(tr("Sources"), nullptr, gMode == 0)) gMode = 0;
+      if (ImGui::MenuItem(tr("Links"), nullptr, gMode == 1)) gMode = 1;
+      ImGui::Separator();
     }
     if (ImGui::MenuItem(tr("Edit the selected LFO in a window"), nullptr, false, s.lfo(gSelected) != nullptr)) a.showLfoDetail = true;
     if (ImGui::MenuItem(tr("Show on knobs"), nullptr, showOnKnobs(a))) a.settings.set("ui.lfoHideOnKnobs", showOnKnobs(a));
@@ -2292,7 +2764,302 @@ void popups(App& a) {
 }
 
 // The board's body in [the cursor, avail]: the cards in columns beside the inspector, or compact rows.
+// K-476 M4 (Q6): the Links list. Every control something moves, grouped by its owner (a channel, a
+// mixer track, the song); one row each: a small ring with the reach of its links, its name, and a
+// button per link with the source's colour, name and amount. Click a link to choose it (a board
+// source's card is selected too), Delete removes the chosen link (one step), right-click a row for
+// the knob's own Modulate menu.
+// The Links list's rows: every target the filter keeps, grouped by owner in the order each first appears
+// (the toolbar's count is their number).
+std::vector<ParamId> linkRows(App& a) {
+  const Song& s = a.doc.song();
+  std::vector<ParamId> targets;
+  for (const ParamId& t : mod::allTargets(a.doc)) {
+    if (gLinkFilter == 1 && (a.selChannel == kNoId || t.owner != a.selChannel)) continue;
+    if (gLinkFilter == 2 && !lfo::hostedParam(s, t)) continue;
+    targets.push_back(t);
+  }
+  std::vector<ObjectId> owners;
+  for (const ParamId& t : targets)
+    if (std::find(owners.begin(), owners.end(), t.owner) == owners.end()) owners.push_back(t.owner);
+  auto rank = [&](ObjectId o) { return std::find(owners.begin(), owners.end(), o) - owners.begin(); };
+  std::stable_sort(targets.begin(), targets.end(), [&](const ParamId& x, const ParamId& y) { return rank(x.owner) < rank(y.owner); });
+  return targets;
+}
+
+// A link's button: its source's colour as a dot inside the button, left of its name and amount. The
+// label is centred, so both sides get the room the dot takes (an edge gap, the dot, a gap to the text).
+struct ChipGeo {
+  float r, edge, gap, side;  // dot radius, its gap to the button's edge and to the text, each side's margin
+};
+ChipGeo chipGeo() {
+  const float fs = ImGui::GetFontSize();
+  ChipGeo g;
+  g.r = std::round(fs * 0.26f * 2) * 0.5f;
+  g.edge = std::round(ImGui::GetStyle().FramePadding.x * 0.6f);
+  g.gap = std::round(fs * 0.36f);
+  g.side = g.edge + g.r * 2 + g.gap;
+  return g;
+}
+std::string chipText(const Song& s, const mod::LinkView& lv, ParamId t) { return mod::sourceName(s, lv.src) + "  " + mod::depthText(s, t, lv.depth); }
+float linkChipWidth(const Song& s, const mod::LinkView& lv, ParamId t) {
+  return std::ceil(ImGui::CalcTextSize(chipText(s, lv, t).c_str()).x + chipGeo().side * 2);
+}
+// The empty room after a glyph's ink (its advance past its right edge), in the current font.
+float trailRoom(unsigned int c) {
+  const ImFontGlyph* gl = ImGui::GetFontBaked()->FindGlyph(static_cast<ImWchar>(c));
+  return gl ? gl->AdvanceX - gl->X1 : 0.0f;
+}
+float leadRoom(unsigned int c) {
+  const ImFontGlyph* gl = ImGui::GetFontBaked()->FindGlyph(static_cast<ImWchar>(c));
+  return gl ? gl->X0 : 0.0f;
+}
+unsigned int lastChar(const std::string& t) {
+  size_t i = t.size();
+  while (i > 0 && (static_cast<unsigned char>(t[i - 1]) & 0xC0) == 0x80) --i;
+  if (i == 0) return 0;
+  unsigned int c = 0;
+  ImTextCharFromUtf8(&c, t.c_str() + i - 1, nullptr);
+  return c;
+}
+// The ink gap between a pill's name and its depth: the separator, the name's last glyph's room after its ink and the
+// depth's first glyph's room before it.
+float nameGap(const std::string& name, const std::string& sep, const std::string& depth) {
+  unsigned int first = 0;
+  if (!depth.empty()) ImTextCharFromUtf8(&first, depth.c_str(), nullptr);
+  return ImGui::CalcTextSize(sep.c_str()).x + trailRoom(lastChar(name)) + leadRoom(first);
+}
+float gDevNameGap = 0;  // the last pill's name-to-depth ink gap
+
+// True: clicked. `maxW` > 0: at most that wide (a row's only link that does not fit: its text cut, whole in the hint).
+bool linkChip(const Song& s, const mod::LinkView& lv, ParamId t, bool chosen, ImVec2* mid, float maxW = 0) {
+  const std::string text = chipText(s, lv, t);
+  const ChipGeo g = chipGeo();
+  float w = linkChipWidth(s, lv, t);
+  std::string shown = text;
+  if (maxW > 0 && w > maxW) {  // the source's name cut, its depth kept whole
+    w = std::floor(maxW);
+    const std::string amount = mod::depthText(s, t, lv.depth);
+    const float room = std::max(1.0f, w - g.side * 2 - ImGui::CalcTextSize(("  " + amount).c_str()).x);
+    const std::string name = theme::fitText(mod::sourceName(s, lv.src).c_str(), room);
+    shown = name + "  " + amount;
+    gDevNameGap = nameGap(name, "  ", amount);
+    // (the pill fits the cut label, so its text starts after the dot as on every other pill)
+    w = std::min(w, std::ceil(ImGui::CalcTextSize(shown.c_str()).x + g.side * 2));
+  }
+  gDevLabelOff = (w - ImGui::CalcTextSize(shown.c_str()).x) * 0.5f;  // where the centred label starts in the pill
+  if (shown == text) gDevNameGap = nameGap(mod::sourceName(s, lv.src), "  ", mod::depthText(s, t, lv.depth));
+  const bool cut = shown != text;
+  const bool hit = ui::TextButton((shown + "##link").c_str(), chosen, w, cut ? text.c_str() : i18n::N_("Click to choose this link (Delete removes it); right-click the row for the knob's Modulate menu"));
+  const ImVec2 b0 = ImGui::GetItemRectMin(), b1 = ImGui::GetItemRectMax();
+  const ImU32 c = lv.enabled ? modring::colour(lv.colour) : theme::withAlpha(modring::colour(lv.colour), 0.35f);
+  ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(b0.x + g.edge + g.r, (b0.y + b1.y) * 0.5f), g.r, c, 16);
+  if (mid) *mid = ImVec2((b0.x + b1.x) * 0.5f, (b0.y + b1.y) * 0.5f);
+  return hit;
+}
+void chooseLink(const mod::LinkView& lv) {
+  gLinkSel = lv.id;
+  if (lv.src.kind == mod::ModKind::Lfo || lv.src.kind == mod::ModKind::Chaos || lv.src.kind == mod::ModKind::Random ||
+      lv.src.kind == mod::ModKind::Envelope)
+    gSelected = lv.src.owner;
+}
+
+void linksBody(App& a) {
+  const auto& P = pal();
+  const Song& s = a.doc.song();
+  const float pad = 12;
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface900));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
+  ImGui::BeginChild("##links", ImGui::GetContentRegionAvail(), ImGuiChildFlags_AlwaysUseWindowPadding);
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+  gDevLinks.clear();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float W = ImGui::GetContentRegionAvail().x;
+  const std::vector<ParamId> targets = linkRows(a);
+  if (targets.empty()) {
+    ImGui::TextColored(theme::vec(P.textDim), "%s",
+                       tr(gLinkFilter == 0 ? "Nothing is modulated yet: drag a source's handle onto any knob" : "No links match this filter"));
+  }
+  // Owner and control names of every row; the name column is as wide as the widest name (within limits).
+  struct Row {
+    ParamId t;
+    std::string full, owner, name;
+  };
+  std::vector<Row> rows;
+  float widest = 0;
+  for (const ParamId& t : targets) {
+    Row r;
+    r.t = t, r.full = lfo::targetLabel(s, t);
+    const size_t cut = r.full.find(" \xC2\xB7 ");  // (the owner: "Insert 1"; the rest names the control: "Filter · Mix")
+    r.owner = cut == std::string::npos ? std::string(tr("Song")) : r.full.substr(0, cut);
+    r.name = cut == std::string::npos ? r.full : r.full.substr(cut + 4);
+    widest = std::max(widest, ImGui::CalcTextSize(r.name.c_str()).x);
+    rows.push_back(std::move(r));
+  }
+  const float ringW = 24, gap = 16;
+  const float nameMax = gl::clampSafe(std::ceil(widest), 40.0f, std::min(320.0f, W * 0.4f));  // (the widest name; 40 .. 320 px)
+  const float chipX0 = ringW + nameMax + gap;  // the link column, from the row's left edge
+  const float fh = ImGui::GetFrameHeight(), rowH = fh + 6;
+  ObjectId lastOwner = kNoId;
+  bool firstGroup = true;
+  mod::LinkView v[mod::kMaxLinksPerParam];
+  for (const Row& row : rows) {
+    const ParamId t = row.t;
+    if (t.owner != lastOwner || firstGroup) {  // the owner's heading (a name: full text colour)
+      if (!firstGroup) ImGui::Dummy(ImVec2(0, 6));
+      ImGui::PushFont(nullptr, theme::kFontLabel);
+      ImGui::TextColored(theme::vec(P.text), "%s", row.owner.c_str());
+      ImGui::PopFont();
+      lastOwner = t.owner, firstGroup = false;
+    }
+    const int n = std::min(mod::linksOn(a.doc, t, v, mod::kMaxLinksPerParam), mod::kMaxLinksPerParam);
+    ImGui::PushID(static_cast<int>(t.packed() & 0x7fffffff));
+    ImGui::PushID(static_cast<int>(t.packed() >> 31));
+    const ImVec2 r0 = ImGui::GetCursorScreenPos();
+    DevLinkRow dev;
+    dev.pid = t, dev.owner = row.owner, dev.name = row.name, dev.y = r0.y + rowH * 0.5f;
+    // The row's ground: hover and right-click (its menu); the link buttons sit over it.
+    ImGui::SetNextItemAllowOverlap();
+    ImGui::InvisibleButton("##row", ImVec2(W, rowH));
+    const bool rowHov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
+    // (while a button of the row is held, e.g. Show the knob: the row stays hovered for its hover target)
+    const bool rowPointed = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##linkrow");
+    if (rowHov) dl->AddRectFilled(r0, ImVec2(r0.x + W, r0.y + rowH), theme::withAlpha(P.text, 0.05f), 4.0f);
+    const float cy = r0.y + rowH * 0.5f;
+    {  // a small ring: the reach of its links (the lowest to the highest), in the first link's colour
+      float lo = 1, hi = 0;
+      for (int i = 0; i < n; ++i) lo = std::min(lo, v[i].lo), hi = std::max(hi, v[i].hi);
+      const ImVec2 c(r0.x + 9, cy);
+      const float rr = 7, a0 = 0.75f * IM_PI, sweep = 1.5f * IM_PI;
+      dl->PathArcTo(c, rr, a0, a0 + sweep, 24);
+      dl->PathStroke(theme::withAlpha(P.text, 0.18f), ImDrawFlags_None, 2.0f);
+      if (n > 0 && hi > lo) {
+        dl->PathArcTo(c, rr, a0 + sweep * lo, a0 + sweep * hi, 24);
+        dl->PathStroke(modring::colour(v[0].colour), ImDrawFlags_None, 2.0f);
+      }
+    }
+    {  // the control's name (cut to the column; the whole name in the hint)
+      const char* shown = theme::fitText(row.name.c_str(), nameMax);
+      const ImVec2 ts = ImGui::CalcTextSize(shown);
+      dl->AddText(ImVec2(r0.x + ringW, std::round(cy - ts.y * 0.5f)), P.text, shown);
+      dev.nameEnd = r0.x + ringW + ts.x;
+      if (rowHov && std::strcmp(shown, row.name.c_str()) != 0) ui::Hint(row.full.c_str());
+    }
+    // M4c (coordinator 12-18): the pointed row's control lit where nobody can see it (behind a window, scrolled away,
+    // not drawn): "Not in view · Show the knob" after the row's links when it fits there (the links never move on
+    // hover); on a full row the hint says it, and Show the knob is in the row's menu.
+    bool known = false;
+    const bool notInView = rowPointed && !modring::targetInView(t, &known) && known;
+    const char* notText = tr("Not in view \xC2\xB7");
+    const char* showText = tr("Show the knob");
+    const float showW = ui::TextButtonWidth(showText);
+    const float noteW = notInView ? ImGui::CalcTextSize(notText).x + 6 + showW : 0.0f;
+    // A button per link; what does not fit goes behind a "+N" button (and in the row's menu).
+    const float right = r0.x + W;
+    dev.right = right;
+    float x = r0.x + chipX0;
+    int shownN = 0;
+    mod::LinkId hovLink = 0;  // a link button (or a hidden link in the "+N" list) under the pointer
+    for (int i = 0; i < n; ++i) {
+      const bool last = i == n - 1;
+      const float moreW = last ? 0.0f : ui::TextButtonWidth("+99") + 8;
+      const float fullW = linkChipWidth(s, v[i], t);
+      if (x + fullW + moreW > right && shownN > 0) break;
+      // (the first link always shows: cut to the room left, never past the row's end)
+      const float maxW = shownN == 0 && x + fullW + moreW > right ? std::max(chipGeo().side * 2 + 8, right - x - moreW) : 0.0f;
+      ImGui::SetCursorScreenPos(ImVec2(x, r0.y + 3));
+      ImGui::PushID(i);
+      ImVec2 mid;
+      if (linkChip(s, v[i], t, gLinkSel == v[i].id, &mid, maxW)) chooseLink(v[i]);
+      dev.end = std::max(dev.end, ImGui::GetItemRectMax().x);
+      dev.labelOff.push_back(gDevLabelOff);
+      dev.nameGap.push_back(gDevNameGap);
+      const float bw = ImGui::GetItemRectSize().x;
+      if (ImGui::IsItemHovered()) modring::hoverSource(v[i].src), hovLink = v[i].id;
+      if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##linkrow");
+      if (shownN == 0) dev.chip0 = ImGui::GetItemRectMin().x;
+      dev.chips.push_back({v[i].id, mid});
+      ImGui::PopID();
+      x += bw + 8;
+      ++shownN;
+    }
+    float moreEnd = 0;
+    if (shownN < n) {  // the rest: "+N", a list of them (each chosen like a button; removable)
+      char more[16];
+      std::snprintf(more, sizeof more, "+%d", n - shownN);
+      ImGui::SetCursorScreenPos(ImVec2(x, r0.y + 3));
+      if (ui::TextButton(more, false, 0, "The links that do not fit on this row")) ImGui::OpenPopup("##morelinks");
+      moreEnd = ImGui::GetItemRectMax().x;
+      dev.end = std::max(dev.end, moreEnd);
+      dev.more = n - shownN;
+      dev.moreAt = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f, cy);
+      if (ImGui::BeginPopup("##morelinks")) {
+        gDevMore.clear();
+        for (int i = shownN; i < n; ++i) {
+          ImGui::PushID(1000 + i);
+          const std::string text = mod::sourceName(s, v[i].src) + "  " + mod::depthText(s, t, v[i].depth);
+          if (ImGui::Selectable(text.c_str(), gLinkSel == v[i].id)) chooseLink(v[i]);
+          if (ImGui::IsItemHovered()) hovLink = v[i].id;
+          gDevMore.push_back({v[i].id, ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
+                                              (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f)});
+          ImGui::PopID();
+        }
+        ImGui::EndPopup();
+      }
+    }
+    // M4c: the row under the pointer lights its control wherever it is drawn (the hovered link on top).
+    if (rowPointed || hovLink) modring::hoverTarget(t, hovLink);
+    const float linksEnd = shownN < n ? moreEnd : x - 8;  // (after "+N", or the last link)
+    if (notInView && linksEnd + 16 + noteW > r0.x + W && rowHov) ui::Hint(tr("Not in view: Show the knob is in this row's menu"));
+    if (notInView && linksEnd + 16 + noteW <= r0.x + W) {
+      const float nx = r0.x + W - noteW;
+      dl->AddText(ImVec2(nx, std::round(cy - ImGui::GetFontSize() * 0.5f)), P.textDim, notText);
+      ImGui::SetCursorScreenPos(ImVec2(r0.x + W - showW, r0.y + 3));
+      if (ui::TextButton(showText, false, 0, "Bring the window with this control to the front")) showKnobFromRow(a, t);
+      dev.notInView = true;
+      dev.showAt = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f, cy);
+      dev.end = std::max(dev.end, ImGui::GetItemRectMax().x);
+    }
+    for (int i = shownN; i < n; ++i) dev.hidden.push_back(v[i].id);
+    if (ImGui::BeginPopup("##linkrow")) {
+      ImGui::TextDisabled("%s", row.full.c_str());
+      ImGui::Separator();
+      if (ImGui::MenuItem(tr("Show the knob"))) showKnobFromRow(a, t);
+      packs::modulation::drawLinkMenu(a, t);
+      ImGui::Separator();
+      for (int i = 0; i < n; ++i) {  // every link of the row, the ones behind "+N" too
+        ImGui::PushID(2000 + i);
+        const std::string text = std::string(tr("Remove")) + " " + mod::sourceName(s, v[i].src) + "  " + mod::depthText(s, t, v[i].depth);
+        if (ImGui::MenuItem(text.c_str())) {
+          mod::remove(a.doc, v[i].id);
+          if (gLinkSel == v[i].id) gLinkSel = 0;
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndPopup();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(r0.x, r0.y + rowH));
+    gDevLinks.push_back(std::move(dev));
+    ImGui::PopID();
+    ImGui::PopID();
+  }
+  // Delete: the chosen link, one step.
+  if (gLinkSel && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+      (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
+    mod::remove(a.doc, gLinkSel);
+    gLinkSel = 0;
+  }
+  ImGui::Dummy(ImVec2(0, 2));
+  ImGui::EndChild();
+}
+
 void boardBody(App& a, bool compact) {
+  if (gMode == 1) {  // K-476 M4
+    linksBody(a);
+    return;
+  }
   const auto& P = pal();
   ImVec2 avail = ImGui::GetContentRegionAvail();
   const float pad = 12, step = kCompactH + 6;
@@ -2312,6 +3079,7 @@ void boardBody(App& a, bool compact) {
   const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
   const std::vector<const SongLfo*> shown = shownLfos(a);
   gDevCards.clear();
+  gDevInsp = DevCard{};
   gDevCompact = compact;
   if (!compact && a.doc.song().lfos.empty()) {
     gDevCols = 0;
@@ -2371,7 +3139,7 @@ void boardBody(App& a, bool compact) {
     const float wheel = ImGui::GetIO().MouseWheel;
     if (wheel != 0 && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
       const float rowsNow = std::round(ImGui::GetScrollY() / step) - (wheel > 0 ? 1.0f : -1.0f);
-      ImGui::SetScrollY(std::clamp(rowsNow * step, 0.0f, ImGui::GetScrollMaxY()));
+      ImGui::SetScrollY(gl::clampSafe(rowsNow * step, 0.0f, ImGui::GetScrollMaxY()));
     }
   }
   ImGui::EndChild();
@@ -2411,29 +3179,381 @@ void toggleOpen(App& a) {
 void toggle(App& a) {
   if (!a.showLfoBoard) {
     a.showLfoBoard = true;
-    // Its home region shows (Smooth's lower pane, Clips' mixer band).
-    if (layoutui::active() == layout::Preset::Logic) layoutui::setRegionVisible(a, "logic.lower", true);
-    else if (layoutui::active() == layout::Preset::Live) layoutui::setRegionVisible(a, "live.mixer", true, false);
     a.focusWindow = "LFO board";
     return;
   }
   // Open behind another tab: comes forward; in front: closes.
-  const ImGuiWindow* w = ImGui::FindWindowByName(ui::windowTitle("LFO board").c_str());
+  const ImGuiWindow* w = ImGui::FindWindowByName(ui::windowTitle("Modulation###LFO board").c_str());
   const bool front = w && w->WasActive && (!w->DockIsActive || !w->DockNode || !w->DockNode->TabBar || w->DockNode->TabBar->VisibleTabId == w->TabId);
   if (front) a.showLfoBoard = false;
   else a.focusWindow = "LFO board";
 }
 
+void useWindow(const App& a) {
+  struct Own {
+    ObjectId selected = kNoId, pick = kNoId, rename = kNoId;
+    uint64_t link = 0;
+    bool popOut = false, dockBack = false, aside = false;
+    int popSize = 0;
+    // a pick under way: its controls as drawn, the current one and what was said of it
+    std::vector<PickItem> now, prev;
+    std::vector<PickNeighbour> nbNow, nbPrev;
+    std::vector<PickRing> ringNow, ringPrev;
+    PickScroll scroll;
+    ImGuiID cur = 0, said = 0;
+    ObjectId saidFor = kNoId;
+    bool keyed = false, reveal = false;
+  };
+  static std::map<const App*, Own> all;  // (a window's ids are looked up in its song before use: an old entry does no harm)
+  static const App* now = nullptr;
+  if (now == &a) return;
+  const auto trade = [](Own& o) {
+    std::swap(gSelected, o.selected), std::swap(gPickLfo, o.pick), std::swap(gRename, o.rename), std::swap(gLinkSel, o.link);
+    std::swap(gPopOut, o.popOut), std::swap(gDockBack, o.dockBack), std::swap(gAside, o.aside), std::swap(gPopSize, o.popSize);
+    gPickNow.swap(o.now), gPickPrev.swap(o.prev), gNbNow.swap(o.nbNow), gNbPrev.swap(o.nbPrev), gRingNow.swap(o.ringNow), gRingPrev.swap(o.ringPrev);
+    std::swap(gPickScroll, o.scroll), std::swap(gPickCur, o.cur), std::swap(gPickSaid, o.said), std::swap(gPickSaidFor, o.saidFor);
+    std::swap(gPickKeyed, o.keyed), std::swap(gPickReveal, o.reveal);
+  };
+  if (now) trade(all[now]);
+  now = &a;
+  trade(all[now]);
+}
+
+// Pick on screen (once a frame): Esc cancels; K-476 M9(5): Tab / Shift+Tab walk the controls that can take the
+// source in reading order, Enter links the current one (one undo step, as a click). The tooltip says what Enter does.
+bool picking() { return gPickLfo != kNoId; }
+
+namespace {
+float gapRectRect(ImVec2 a0, ImVec2 a1, ImVec2 b0, ImVec2 b1) {
+  const float dx = std::max({0.0f, b0.x - a1.x, a0.x - b1.x}), dy = std::max({0.0f, b0.y - a1.y, a0.y - b1.y});
+  if (dx <= 0 && dy <= 0) return -1.0f;  // they overlap
+  return std::sqrt(dx * dx + dy * dy);
+}
+float gapDiscRect(ImVec2 c, float R, ImVec2 mn, ImVec2 mx) {
+  const float dx = std::max({0.0f, mn.x - c.x, c.x - mx.x}), dy = std::max({0.0f, mn.y - c.y, c.y - mx.y});
+  return std::sqrt(dx * dx + dy * dy) - R;
+}
+bool holds(ImVec2 mn, ImVec2 mx, ImVec2 p) { return p.x >= mn.x && p.x <= mx.x && p.y >= mn.y && p.y <= mx.y; }
+// The gap between a ring's outer edge and a rectangle (negative: they meet).
+float ringRectGap(const PickRing& g, ImVec2 mn, ImVec2 mx) { return g.round ? gapDiscRect(g.c, g.rOut, mn, mx) : gapRectRect(g.mn, g.mx, mn, mx); }
+float ringRingGap(const PickRing& a, const PickRing& b) {
+  if (a.round && b.round) return std::sqrt((a.c.x - b.c.x) * (a.c.x - b.c.x) + (a.c.y - b.c.y) * (a.c.y - b.c.y)) - a.rOut - b.rOut;
+  if (a.round) return gapDiscRect(a.c, a.rOut, b.mn, b.mx);
+  if (b.round) return gapDiscRect(b.c, b.rOut, a.mn, a.mx);
+  return gapRectRect(a.mn, a.mx, b.mn, b.mx);
+}
+}  // namespace
+
+// "lfo pickcheck": every pick ring of the last frame keeps 2 design px from every other ring and from every item of its
+// window that is not its own control (an item holding the ring's centre: the control, its row, its window). Only what
+// shows counts: a control scrolled out of its pane lies under the next pane, where nobody sees its ring, and one its pane
+// cuts through has its ring cut there too, so it cannot meet what lies past that edge (a control that shows whole is
+// held to the 2 px at the edge as well). `plant`: the same with the cut rings let out of their pane, over what is beside
+// it, so a test can see that such a ring is still found.
+void pickCheck(int frame, bool plant) {
+  const float s = ImGui::GetFontSize() / theme::kFontBody, need = 2.0f * s - 1e-3f;
+  int rings = 0, hidden = 0, bad = 0, onArc = 0, cut = 0;
+  float least = 21.0f;  // the lowest contrast of a ring against a panel (0: one that lets what is under it show)
+  auto light = [](ImU32 c) {
+    auto ch = [c](int shift) {
+      const float v = static_cast<float>((c >> shift) & 255u) / 255.0f;
+      return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+    };
+    return 0.2126f * ch(IM_COL32_R_SHIFT) + 0.7152f * ch(IM_COL32_G_SHIFT) + 0.0722f * ch(IM_COL32_B_SHIFT);
+  };
+  auto ratio = [&](ImU32 x, ImU32 y) {
+    const float a = light(x), b = light(y);
+    return (std::max(a, b) + 0.05f) / (std::min(a, b) + 0.05f);
+  };
+  std::vector<std::string> ex;
+  auto note = [&](const char* what, const PickRing& g, ImVec2 o, float gap) {
+    ++bad;
+    if (ex.size() < 12) {
+      char b[200];
+      std::snprintf(b, sizeof b, "ring at %.0f,%.0f %s at %.0f,%.0f (gap %.1f)", static_cast<double>(g.c.x), static_cast<double>(g.c.y), what,
+                    static_cast<double>(o.x), static_cast<double>(o.y), static_cast<double>(gap));
+      ex.push_back(b);
+    }
+  };
+  for (size_t i = 0; i < gRingPrev.size(); ++i) {
+    PickRing g = gRingPrev[i];
+    const ImRect face = g.face();
+    const bool cutL = face.Min.x < g.clip.Min.x, cutR = face.Max.x > g.clip.Max.x, cutT = face.Min.y < g.clip.Min.y, cutB = face.Max.y > g.clip.Max.y;
+    if (!g.shows()) {
+      ++hidden;
+      continue;
+    }
+    ++rings;
+    if (cutL || cutR || cutT || cutB) {
+      ++cut;
+      if (plant) g.clip.Expand(g.reach());
+    }
+    // its own links' rings lie outside the face: the pick ring stays inside it there
+    if (g.linked && g.round && g.rOut > g.rFace + 1e-3f) note("reaches its own link rings", g, g.c, g.rFace - g.rOut);
+    // on the face: clear of the value arc and the link arcs that ride on its rim
+    if (const float in = std::min(3.0f * s, g.rFace * 0.3f); g.round && g.rOut < g.rFace + 1e-3f && g.rOut > g.rFace - in + 1e-3f) ++onArc;
+    const theme::Palette& P = theme::pal();
+    for (ImU32 bg : {P.surface900, P.surface800, P.surface700}) least = std::min(least, (g.col >> IM_COL32_A_SHIFT) < 255 ? 0.0f : ratio(g.col, bg));
+    for (size_t j = i + 1; j < gRingPrev.size(); ++j) {
+      const PickRing& h = gRingPrev[j];
+      if (h.root != g.root || !h.shows()) continue;
+      const float gap = ringRingGap(g, h);
+      if (gap < need) note("meets the ring", g, h.c, gap);
+    }
+    for (const PickNeighbour& n : gNbPrev) {
+      if (n.root != g.root || n.id == g.id || holds(n.mn, n.mx, g.c)) continue;
+      ImRect vis(n.mn, n.mx);
+      vis.ClipWith(n.clip);
+      const ImRect& pane = gRingPrev[i].clip;
+      if (!plant && ((cutL && vis.Max.x <= pane.Min.x) || (cutR && vis.Min.x >= pane.Max.x) || (cutT && vis.Max.y <= pane.Min.y) || (cutB && vis.Min.y >= pane.Max.y)))
+        continue;  // past the edge that cuts this control and its ring
+      ImRect ringArea = g.clip;  // the ring shows inside its pane only: an item further than `need` from the pane is clear
+      ringArea.Expand(need);
+      vis.ClipWith(ringArea);
+      if (vis.Min.x >= vis.Max.x || vis.Min.y >= vis.Max.y) continue;
+      const float gap = ringRectGap(g, vis.Min, vis.Max);
+      if (gap < need) note("meets the item", g, ImVec2((n.mn.x + n.mx.x) * 0.5f, (n.mn.y + n.mx.y) * 0.5f), gap);
+    }
+  }
+  std::printf("[lfo] pickcheck frame %d: rings %d neighbours %zu violations %d hidden %d arc %d contrast %.2f cut %d\n", frame, rings, gNbPrev.size(), bad, hidden, onArc,
+              static_cast<double>(least), cut);
+  for (const std::string& e : ex) std::printf("[lfo]   %s\n", e.c_str());
+  std::fflush(stdout);
+}
+
+// The pick's end on a control (Enter, or a click): the link, and what came of it for the screen reader (a refusal shows
+// its reason, which is said too).
+static void pickLink(App& a, ParamId pid) {
+  const ObjectId lid = gPickLfo;
+  gPickLfo = kNoId;
+  const ModLink* had = findLfoLink(a.doc.song(), lid, pid.owner, pid.index);
+  if (had && had->enabled) {  // nothing to do, no undo step
+    gSelected = lid;
+    a11y::announcer().push(tr("Already linked"), a.now, false, 0.0);
+    return;
+  }
+  if (!lfo::link(a.doc, lid, pid)) {
+    a.notify(a.doc.lastLinkRefusal().empty() ? tr("This control cannot take an LFO") : a.doc.lastLinkRefusal(), true);
+    return;
+  }
+  gSelected = lid;
+  // %1 the source, %2 the control
+  std::string said = tr("Linked: %1 to %2");
+  const std::string part[2] = {lfo::number(a.doc.song(), lid), lfo::targetLabel(a.doc.song(), pid)};
+  std::string out;
+  for (size_t i = 0; i < said.size(); ++i) {
+    if (said[i] == '%' && i + 1 < said.size() && (said[i + 1] == '1' || said[i + 1] == '2')) out += part[said[++i] - '1'];
+    else out += said[i];
+  }
+  a11y::announcer().push(out, a.now, false, 0.0);
+}
+
+static void pickKeys(App& a) {
+  gPickPrev.swap(gPickNow);
+  gPickNow.clear();
+  gNbPrev.swap(gNbNow);
+  gNbNow.clear();
+  gRingPrev.swap(gRingNow);
+  gRingNow.clear();
+  const Song& s = a.doc.song();
+  const bool typing = ImGui::GetIO().WantTextInput;  // a text field in use keeps its Tab, Enter and Esc
+  if (gPickLfo != kNoId && (!s.lfo(gPickLfo) || (!typing && ImGui::IsKeyPressed(ImGuiKey_Escape)))) {
+    gPickLfo = kNoId;
+    a11y::announcer().push(tr("Cancelled. Nothing linked."), a.now, false, 0.0);
+  }
+  if (gPickLfo == kNoId) {
+    gPickCur = 0, gPickSaid = 0, gPickSaidFor = kNoId, gPickKeyed = false, gPickPrev.clear(), gNbPrev.clear(), gRingPrev.clear(), gPickScroll = PickScroll{}, gPickScrollX = PickScrollX{};
+    imhook::setModItemHook(nullptr);
+    return;
+  }
+  imhook::setModItemHook(&onPickItem);
+  keys::holdEscape();  // (Esc is the pick's: the Tracker's page does not close on it too)
+  if (!typing)
+    for (ImGuiKey k : {ImGuiKey_Tab, ImGuiKey_Enter, ImGuiKey_KeypadEnter}) ImGui::SetKeyOwner(k, kPickOwner);
+  std::vector<a11y::FocusItem> items;
+  for (const PickItem& p : gPickPrev) items.push_back(p.f);
+  const PickItem* cur = nullptr;
+  int on = 0;  // a scroll that found no stop: Tab goes on that way
+  if (gPickScroll.win && !gPickPrev.empty()) {  // a scroll asked for: land on the stop it brought into view
+    const std::vector<size_t> order = a11y::targetOrder(items);
+    ImGuiID land = 0;
+    for (size_t k : order) {
+      const PickItem& p = gPickPrev[k];
+      if (p.scroller != gPickScroll.win) continue;
+      if (gPickScroll.dir > 0 && (gPickScroll.ends || p.contentY > gPickScroll.contentY + 0.5f)) {
+        land = p.f.id;
+        break;
+      }
+      if (gPickScroll.dir < 0 && (gPickScroll.ends || p.contentY < gPickScroll.contentY - 0.5f)) land = p.f.id;  // (the last one above)
+    }
+    ImGuiWindow* w = ImGui::FindWindowByID(gPickScroll.win);
+    if (land && (!gPickScroll.ends || gPickScroll.frames <= 3)) gPickCur = land, gPickScroll = PickScroll{}, gPickReveal = true;
+    else if (--gPickScroll.frames <= 0) {  // nothing there (empty strips): on by half the pane, and past its end to the next stop
+      const float to = w ? clampSafe(w->Scroll.y + static_cast<float>(gPickScroll.dir) * w->InnerClipRect.GetHeight() * 0.5f, 0.0f, w->ScrollMax.y) : 0.0f;
+      if (w && !gPickScroll.ends && std::fabs(to - w->Scroll.y) > 0.5f) ImGui::SetScrollY(w, to), gPickScroll.frames = 4;
+      else on = gPickScroll.ends ? 0 : gPickScroll.dir, gPickScroll = PickScroll{};
+    }
+  }
+  if (gPickScrollX.win && !gPickPrev.empty()) {  // the same sideways
+    const PickScrollX& q = gPickScrollX;
+    const PickItem* land = nullptr;
+    for (const PickItem& p : gPickPrev) {
+      if (p.scrollerX != q.win || p.f.y0 > q.y1 || (p.f.y0 + p.f.y1) * 0.5f < q.y0) continue;
+      if (!q.ends && (q.dir > 0 ? p.contentX <= q.contentX + 0.5f : p.contentX >= q.contentX - 0.5f)) continue;
+      if (!land || (q.dir > 0 ? p.contentX < land->contentX : p.contentX > land->contentX)) land = &p;
+    }
+    ImGuiWindow* w = ImGui::FindWindowByID(q.win);
+    const bool there = w && (!q.ends || (q.dir > 0 ? w->Scroll.x < 0.5f : w->Scroll.x > w->ScrollMax.x - 0.5f));  // (a scroll shows a frame later)
+    if (land && there && (!q.ends || q.frames <= 3)) gPickCur = land->f.id, gPickScrollX = PickScrollX{}, gPickReveal = true;
+    else if (--gPickScrollX.frames <= 0) {
+      const float to = w ? clampSafe(w->Scroll.x + static_cast<float>(q.dir) * w->InnerClipRect.GetWidth() * 0.5f, 0.0f, w->ScrollMax.x) : 0.0f;
+      if (w && !q.ends && std::fabs(to - w->Scroll.x) > 0.5f) ImGui::SetScrollX(w, to), gPickScrollX.frames = 4;
+      else on = q.ends ? 0 : q.dir, gPickScrollX = PickScrollX{};
+    }
+  }
+  if (on && std::none_of(gPickPrev.begin(), gPickPrev.end(), [](const PickItem& p) { return p.f.id == gPickCur; }) && gPickFrom.f.id == gPickCur) {
+    PickItem from = gPickFrom;  // out of view now: where it would be
+    if (const ImGuiWindow* w = from.scrollerX ? ImGui::FindWindowByID(from.scrollerX) : nullptr) {
+      const float d = from.contentX - w->Scroll.x - from.f.x0;
+      from.f.x0 += d, from.f.x1 += d;
+    }
+    if (const ImGuiWindow* w = from.scroller ? ImGui::FindWindowByID(from.scroller) : nullptr) {
+      const float d = from.contentY - w->Scroll.y - from.f.y0;
+      from.f.y0 += d, from.f.y1 += d;
+    }
+    gPickPrev.push_back(from);
+    items.push_back(from.f);
+  }
+  const bool tab = !typing && ImGui::IsKeyPressed(ImGuiKey_Tab, ImGuiInputFlags_Repeat, kPickOwner);
+  if ((tab || on) && !items.empty()) {
+    const int dir = tab ? (ImGui::GetIO().KeyShift ? -1 : +1) : on;
+    gPickKeyed = true;
+    // The current stop the last (first) of its pane that scrolls on that way: the pane moves one row instead.
+    const PickItem* here = nullptr;
+    for (const PickItem& p : gPickPrev)
+      if (p.f.id == gPickCur) here = &p;
+    if (here) gPickFrom = *here;
+    ImGuiWindow* sw = here && here->scroller ? ImGui::FindWindowByID(here->scroller) : nullptr;
+    bool scrolled = false;
+    if (sw) {
+      bool edge = true;
+      float step = 0;  // one row: the nearest other row of stops in the pane
+      for (const PickItem& p : gPickPrev) {
+        if (p.scroller != here->scroller || p.f.id == here->f.id) continue;
+        const float d = p.contentY - here->contentY;
+        if (dir > 0 ? d > 0.5f : d < -0.5f) edge = false;
+        if (std::fabs(d) > 0.5f && (step == 0 || std::fabs(d) < step)) step = std::fabs(d);
+        if (std::fabs(d) <= 0.5f && (dir > 0 ? p.f.x0 > here->f.x0 : p.f.x0 < here->f.x0)) edge = false;  // (more on its row)
+      }
+      if (step == 0) step = here->f.y1 - here->f.y0 + ImGui::GetStyle().ItemSpacing.y;
+      const bool room = dir > 0 ? sw->Scroll.y < sw->ScrollMax.y - 0.5f : sw->Scroll.y > 0.5f;
+      if (edge && room) {
+        ImGui::SetScrollY(sw, clampSafe(sw->Scroll.y + static_cast<float>(dir) * step, 0.0f, sw->ScrollMax.y));
+        gPickScroll = PickScroll{here->scroller, here->contentY, dir, 4};
+        scrolled = true;
+      }
+    }
+    const std::vector<size_t> order = a11y::targetOrder(items);
+    const ImGuiID nextId = a11y::nextInOrder(items, order, gPickCur, dir);
+    const PickItem* next = nullptr;
+    for (const PickItem& p : gPickPrev)
+      if (p.f.id == nextId) next = &p;
+    auto sameRow = [](const PickItem& x, const PickItem& y) {  // (as a11y::focusOrder tells rows: by an item's top against the other's middle)
+      return x.f.y0 <= (y.f.y0 + y.f.y1) * 0.5f && y.f.y0 <= (x.f.y0 + x.f.y1) * 0.5f;
+    };
+    // Sideways: the row goes on past the pane's edge (the next stop is not on it): the pane moves on by a strip. A new row
+    // of such a pane starts at the pane's own start (backwards: its end), not at the strip that happens to show first.
+    if (ImGuiWindow* hw = here && here->scrollerX ? ImGui::FindWindowByID(here->scrollerX) : nullptr;
+        hw && !(next && next->scrollerX == here->scrollerX && sameRow(*here, *next) && (dir > 0 ? next->contentX > here->contentX : next->contentX < here->contentX))) {
+      const bool room = dir > 0 ? hw->Scroll.x < hw->ScrollMax.x - 0.5f : hw->Scroll.x > 0.5f;
+      if (room) {
+        float step = 0;  // the nearest other stop of the row; a strip alone in the pane: half the pane
+        for (const PickItem& p : gPickPrev)
+          if (const float d = std::fabs(p.contentX - here->contentX); p.scrollerX == here->scrollerX && sameRow(*here, p) && d > 0.5f && (step == 0 || d < step)) step = d;
+        if (step == 0) step = hw->InnerClipRect.GetWidth() * 0.5f;
+        ImGui::SetScrollX(hw, clampSafe(hw->Scroll.x + static_cast<float>(dir) * step, 0.0f, hw->ScrollMax.x));
+        gPickScrollX = PickScrollX{here->scrollerX, here->contentX, here->f.y0, (here->f.y0 + here->f.y1) * 0.5f, dir, 4, false};
+        scrolled = true;
+      }
+    }
+    if (!scrolled && here && next && next->scrollerX && !(here->scrollerX == next->scrollerX && sameRow(*here, *next)))
+      if (ImGuiWindow* nw = ImGui::FindWindowByID(next->scrollerX); nw && (dir > 0 ? nw->Scroll.x > 0.5f : nw->Scroll.x < nw->ScrollMax.x - 0.5f)) {
+        ImGui::SetScrollX(nw, dir > 0 ? 0.0f : nw->ScrollMax.x);
+        gPickScrollX = PickScrollX{next->scrollerX, 0, next->f.y0, (next->f.y0 + next->f.y1) * 0.5f, dir, 6, true};
+        scrolled = true;
+      }
+    // The same up and down: a pane entered, or gone round, starts at its own start. (The very first Tab: what is in view.)
+    if (!scrolled && here && next && next->scroller && !(here->scroller == next->scroller && (dir > 0 ? next->contentY > here->contentY - 0.5f : next->contentY < here->contentY + 0.5f)))
+      if (ImGuiWindow* nw = ImGui::FindWindowByID(next->scroller); nw && (dir > 0 ? nw->Scroll.y > 0.5f : nw->Scroll.y < nw->ScrollMax.y - 0.5f)) {
+        ImGui::SetScrollY(nw, dir > 0 ? 0.0f : nw->ScrollMax.y);
+        gPickScroll = PickScroll{next->scroller, 0, dir, 5, true};
+        scrolled = true;
+      }
+    if (!scrolled) gPickCur = nextId, gPickReveal = true;
+  }
+  if (gPickReveal && !gPickScroll.win && !gPickScrollX.win) {  // the focus on a stop its pane shows only in part: the pane shows it whole,
+    // and clear of the edges it fades into (EdgeFade.h), as far as the pane is large enough
+    auto clear = [](float reach, float pane, float item) { return reach <= 0 ? 0.0f : clampSafe(reach + 2.0f, 0.0f, std::max(0.0f, (pane - item) * 0.5f)); };
+    gPickReveal = false;
+    for (const PickItem& p : gPickPrev) {
+      if (p.f.id != gPickCur) continue;
+      if (ImGuiWindow* w = p.scrollerX ? ImGui::FindWindowByID(p.scrollerX) : nullptr) {
+        const float lo = w->InnerClipRect.Min.x, hi = w->InnerClipRect.Max.x;
+        const float m = clear(edgefade::horizontalReach(w), hi - lo, p.f.x1 - p.f.x0);
+        float to = w->Scroll.x;
+        if (p.f.x1 + m > hi) to += p.f.x1 - hi + std::max(m, 2.0f);
+        else if (p.f.x0 - m < lo) to -= lo - p.f.x0 + std::max(m, 2.0f);
+        if (to != w->Scroll.x) ImGui::SetScrollX(w, clampSafe(to, 0.0f, w->ScrollMax.x));
+      }
+      if (ImGuiWindow* w = p.scroller ? ImGui::FindWindowByID(p.scroller) : nullptr) {
+        const float lo = w->InnerClipRect.Min.y, hi = w->InnerClipRect.Max.y;
+        const float m = clear(edgefade::verticalReach(w), hi - lo, p.f.y1 - p.f.y0);
+        float to = w->Scroll.y;
+        if (p.f.y1 + m > hi) to += p.f.y1 - hi + std::max(m, 2.0f);
+        else if (p.f.y0 - m < lo) to -= lo - p.f.y0 + std::max(m, 2.0f);
+        if (to != w->Scroll.y) ImGui::SetScrollY(w, clampSafe(to, 0.0f, w->ScrollMax.y));
+      }
+    }
+  }
+  for (const PickItem& p : gPickPrev)
+    if (p.f.id == gPickCur) cur = &p;
+  const std::string src = lfo::number(s, gPickLfo);
+  if (cur && !typing && (ImGui::IsKeyPressed(ImGuiKey_Enter, ImGuiInputFlags_None, kPickOwner) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, ImGuiInputFlags_None, kPickOwner))) {
+    const ParamId pid = cur->pid;
+    gPickCur = 0;
+    pickLink(a, pid);
+    return;
+  }
+  if (cur) gPickName = src + " \xE2\x86\x92 " + lfo::targetLabel(s, cur->pid), gPickKeys = tr("Enter links it, Tab goes to the next, Esc cancels");
+  else gPickName = std::string(tr("Click a knob for")) + " " + src, gPickKeys = tr("or press Tab to choose one with the keys");
+  gPickLine = gPickName + "  \xC2\xB7  " + gPickKeys;
+  // K-475 A9: the pick's start and each control the keys reach are said; what the keys do, once.
+  if (gPickSaidFor != gPickLfo) {
+    gPickSaidFor = gPickLfo, gPickSaid = 0;
+    a11y::announcer().push(gPickLine, a.now, false, 0.0);
+  }
+  if (cur && gPickKeyed && cur->f.id != gPickSaid) {
+    a11y::announcer().push(gPickSaid ? gPickName : gPickLine, a.now, false, 0.0);
+    gPickSaid = cur->f.id;
+  }
+  if (layoutui::statusBarHeight() <= 0 && ImGui::GetFrameCount() - gPickBarFrame <= 1) return;  // the board toolbar shows it
+  if (cur && gPickKeyed && layoutui::statusBarHeight() > 0) {  // keys: the line goes to the status bar (a tooltip by the
+                                                                  // control would cover its neighbours); no status line: at the pointer
+    a.setHint(gPickLine);
+    return;
+  }
+  ImGui::BeginTooltip();
+  ImGui::TextUnformatted(gPickLine.c_str());
+  ImGui::EndTooltip();
+}
+
 void drawBoard(App& a) {
   trackTouched(a);
-  if (gPickLfo != kNoId) {  // Pick on screen: waiting for a knob
-    if (!a.doc.song().lfo(gPickLfo) || ImGui::IsKeyPressed(ImGuiKey_Escape)) gPickLfo = kNoId;
-    else ImGui::SetTooltip("%s %s", tr("Click a knob for"), lfo::number(a.doc.song(), gPickLfo).c_str());
-  }
+  pickKeys(a);
   if (!a.showLfoBoard) return;
   const Song& s = a.doc.song();
   if (!s.lfo(gSelected)) gSelected = s.lfos.empty() ? kNoId : s.lfos.front().id;
-  const std::string title = ui::windowTitle("LFO board");
+  const std::string title = ui::windowTitle("Modulation###LFO board");
   const bool studio = layoutui::active() == layout::Preset::Studio;
   int flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse;
   if (studio) {
@@ -2460,6 +3580,27 @@ void drawBoard(App& a) {
     const ImVec2 area = ui::DialogArea();
     ImGui::SetNextWindowSize(ImVec2(std::min(1200.0f, area.x), std::min(760.0f, area.y)), ImGuiCond_FirstUseEver);
   }
+  if (gAside) {  // M4c: Show the knob under this floating board: below, above, right or left of it, the first that fits
+    gAside = false;
+    const ImGuiWindow* self = ImGui::FindWindowByName(title.c_str());
+    if (self && !self->DockIsActive) {
+      const ImGuiViewport* vp = self->Viewport ? self->Viewport : ImGui::GetMainViewport();
+      const ImVec2 lo = vp->WorkPos, hi(vp->WorkPos.x + vp->WorkSize.x, vp->WorkPos.y + vp->WorkSize.y), sz = self->Size;
+      const float gap = gAsideR + 8;
+      const ImVec2 cand[] = {{self->Pos.x, gAsideC.y + gap}, {self->Pos.x, gAsideC.y - gap - sz.y},
+                             {gAsideC.x + gap, self->Pos.y}, {gAsideC.x - gap - sz.x, self->Pos.y}};
+      for (ImVec2 p : cand) {
+        p.x = gl::clampSafe(p.x, lo.x, std::max(lo.x, hi.x - sz.x));
+        p.y = gl::clampSafe(p.y, lo.y, std::max(lo.y, hi.y - sz.y));
+        const bool clear = gAsideC.x + gAsideR < p.x || gAsideC.x - gAsideR > p.x + sz.x || gAsideC.y + gAsideR < p.y ||
+                           gAsideC.y - gAsideR > p.y + sz.y;
+        if (clear) {
+          ImGui::SetNextWindowPos(p, ImGuiCond_Always);
+          break;
+        }
+      }
+    }
+  }
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   const bool vis = ImGui::Begin(title.c_str(), &a.showLfoBoard, flags);
   ImGui::PopStyleVar();
@@ -2469,17 +3610,17 @@ void drawBoard(App& a) {
     const float W = ImGui::GetContentRegionAvail().x;
     const bool docked = studioDockedNow();
     const bool narrow = W < 560;
-    // A narrow column (Studio's mixer) or a short band (Clips' mixer band): the compact list.
+    // A narrow column (Studio's mixer) or a short band: the compact list.
     const bool compact = narrow || ImGui::GetContentRegionAvail().y < 300 || gView == 1;
-    const ObjectId before = gSelected;
-    if (trackerpages::active(a)) {  // the Tracker's LFO page: the pages' title bar, its Exit back to the pattern
-      trackerpages::pageTitle(a, tr("LFO"), "");  // (the board's own row counts the LFOs)
+    gDevPageTitle.clear();
+    gDevBoardLabel = false;
+    if (trackerpages::active(a)) {  // the Tracker's Mod page: the pages' title bar, its Exit back to the pattern
+      gDevPageTitle = tr("Modulation");  // (K-476 M4, user Q7: the board's name everywhere)
+      trackerpages::pageTitle(a, gDevPageTitle.c_str(), "");  // (the board's own row counts the LFOs)
     }
     toolbar(a, narrow, docked);
     boardBody(a, compact);
     popups(a);
-    // Clips: the LFO picked on the board shows in the device band, as a track's devices do.
-    if (gSelected != before && gSelected != kNoId && layoutui::active() == layout::Preset::Live) a.showLfoDetail = true;
   }
   ImGui::End();
 }
@@ -2504,30 +3645,46 @@ void drawDetail(App& a) {
     ImGui::End();
     return;
   }
-  const auto& P = pal();
-  // A row of source tabs to pick which one: the colour under each, the chosen one lit.
+  // The LFOs as page tabs (K-633): one joined row (a further one below when they do not fit), each with its colour as a
+  // small key before the number.
   {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float h = 24;
-    float x = ImGui::GetCursorScreenPos().x, y = ImGui::GetCursorScreenPos().y;
-    const float x0 = x, xMax = x + ImGui::GetContentRegionAvail().x;
-    for (const SongLfo& o : s.lfos) {
-      ImGui::PushID(static_cast<int>(o.id));
-      const std::string nm = lfo::number(s, o.id);
-      const float w = std::ceil(textW(ImGui::GetFont(), fsLabel() + 1, nm.c_str())) + 18;
-      if (x + w > xMax && x > x0) x = x0, y += h + 4;
-      ImGui::SetCursorScreenPos(ImVec2(x, y));
-      if (ImGui::InvisibleButton("##tab", ImVec2(w, h))) gSelected = o.id;
-      const bool on = o.id == L->id, hov = ImGui::IsItemHovered();
-      if (hov) ui::Hint(lfo::label(s, o.id).c_str());
-      dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), on ? P.surface800 : hov ? theme::mix(P.surface900, P.text, 0.05f) : P.surface900, 4.0f);
-      dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), on ? colour(o.colour) : P.line, 4.0f, 0, on ? 1.5f : 1.0f);
-      dl->AddRectFilled(ImVec2(x + 5, y + h - 4), ImVec2(x + w - 5, y + h - 2), on ? colour(o.colour) : theme::withAlpha(colour(o.colour), 0.5f), 1.0f);
-      text(dl, ImGui::GetFont(), fsLabel() + 1, ImVec2(x + 9, y + (h - fsLabel() - 1) * 0.5f - 2), on ? P.text : P.textDim, nm.c_str());
-      ImGui::PopID();
-      x += w + 4;
+    const float h = 24, in = 2, fs = fsLabel() + 1;
+    const ImVec2 c0 = ImGui::GetCursorScreenPos();
+    const float xMax = c0.x + ImGui::GetContentRegionAvail().x;
+    float y = c0.y;
+    for (size_t i = 0; i < s.lfos.size();) {
+      size_t e = i;  // [i, e): the tabs of this row
+      std::vector<float> ws;
+      float right = c0.x + in;
+      for (; e < s.lfos.size(); ++e) {
+        const float w = std::ceil(textW(ImGui::GetFont(), fs, lfo::number(s, s.lfos[e].id).c_str())) + 29;
+        if (e > i && right + w + in > xMax) break;
+        ws.push_back(w), right += w;
+      }
+      if (i) y += h + 4;
+      ui::face::track(dl, ImVec2(c0.x, y), ImVec2(right + in, y + h), 4.0f);
+      float x = c0.x + in;
+      for (size_t k = i; k < e; ++k) {
+        const SongLfo& o = s.lfos[k];
+        const float w = ws[k - i];
+        ImGui::PushID(static_cast<int>(o.id));
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        if (ImGui::InvisibleButton("##tab", ImVec2(w, h))) gSelected = o.id;
+        const bool on = o.id == L->id, hov = ImGui::IsItemHovered();
+        if (hov) ui::Hint(lfo::label(s, o.id).c_str());
+        const ImVec2 t0(x, y + in), t1(x + w, y + h - in);
+        const theme::FaceLook look = ui::face::segment(dl, t0, t1, 3.0f, on, hov, ImGui::IsItemActive(), false, colour(o.colour), "lfo::tab");
+        togglelog::noteBox("lfo::tab", lfo::number(s, o.id).c_str(), t0, t1);
+        const float ky = std::round(y + (h - 7) * 0.5f);
+        dl->AddRectFilled(ImVec2(x + 8, ky), ImVec2(x + 15, ky + 7), colour(o.colour), 2.0f);
+        text(dl, ImGui::GetFont(), fs, ImVec2(x + 20, y + (h - fs) * 0.5f), look.text, lfo::number(s, o.id).c_str());
+        ImGui::PopID();
+        x += w;
+      }
+      i = e;
     }
-    ImGui::SetCursorScreenPos(ImVec2(x0, y + h + 8));
+    ImGui::SetCursorScreenPos(ImVec2(c0.x, y + h + 8));
   }
   // The rest: the inspector, the same as on the board.
   const ImVec2 o = ImGui::GetCursorScreenPos(), av = ImGui::GetContentRegionAvail();
@@ -2540,7 +3697,8 @@ void drawDetail(App& a) {
 bool canModulate(App& a, ParamId pid) { return lfo::canTarget(a.doc.song(), pid); }
 
 const char* sourceMenuName(LfoKind kind) {
-  return kind == LfoKind::Chaos ? i18n::N_("Chaos") : kind == LfoKind::Random ? i18n::N_("Random") : i18n::N_("LFO");
+  return kind == LfoKind::Chaos ? i18n::N_("Chaos") : kind == LfoKind::Random ? i18n::N_("Random")
+         : kind == LfoKind::Envelope ? i18n::N_("Envelope") : i18n::N_("LFO");
 }
 
 bool movedBy(App& a, ParamId pid, LfoKind kind) {
@@ -2608,15 +3766,17 @@ void sourceMenu(App& a, ParamId pid, LfoKind kind) {
   }
   if (!mine.empty()) ImGui::Separator();
   const bool full = static_cast<int>(s.lfos.size()) >= kMaxSongLfos;
-  const char* newLabel = kind == LfoKind::Chaos ? tr("New chaos") : kind == LfoKind::Random ? tr("New random") : tr("New LFO");
+  const char* newLabel = kind == LfoKind::Chaos ? tr("New chaos") : kind == LfoKind::Random ? tr("New random")
+                         : kind == LfoKind::Envelope ? tr("New envelope") : tr("New LFO");
   // (the new source's summary, in the same form as the rows above: "Calm 1/1", "Tempo 1/8", "Sine 1/4")
   const std::string newWhat = summaryOf(lfo::makeDefault(s, kind));
   if (ImGui::MenuItem(newLabel, newWhat.c_str(), false, !full)) knobNew(a, pid, kind);
   if (full && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ui::Hint("The board is full (32 sources)");
-  if (kind == LfoKind::Lfo && ImGui::BeginMenu(tr("New LFO from a preset"), !full)) {
+  if ((kind == LfoKind::Lfo || kind == LfoKind::Envelope) &&
+      ImGui::BeginMenu(kind == LfoKind::Envelope ? tr("New envelope from a preset") : tr("New LFO from a preset"), !full)) {
     presetItems(a, [&a, pid](const lfo::Preset& p) {
       if (ObjectId id = lfo::newForKnob(a.doc, pid, &p.lfo, p.lfo.kind); id != kNoId) gSelected = id;
-    });
+    }, kind);
     ImGui::EndMenu();
   }
 }
@@ -2644,7 +3804,7 @@ int removeLinks(App& a, ParamId pid) {
 }
 
 void openBoardItem(App& a) {
-  if (ImGui::MenuItem(tr("Open the LFO board"), keys::label("view.lfoBoard"))) {
+  if (ImGui::MenuItem(tr("Open the Modulation board"), keys::label("view.lfoBoard"))) {
     if (layoutui::active() == layout::Preset::Tracker) trackerview::showPage(a, "LFO board");
     else if (!a.showLfoBoard) toggle(a);
     else a.focusWindow = "LFO board";
@@ -2660,49 +3820,68 @@ void pickTarget(App& a, ParamId pid, ImVec2 c, float r, bool round, ImVec2 mn, I
   const Song& s = a.doc.song();
   const SongLfo* L = s.lfo(gPickLfo);
   if (!L || !lfo::canTarget(s, pid) || pid.owner == gPickLfo) return;
-  const ImU32 col = theme::withAlpha(colour(L->colour), ImGui::IsItemHovered() ? 1.0f : 0.55f);
+  // K-476 M9(5): a stop of the keyboard pick (its item and rectangle, in the order a11y::targetOrder reads).
+  const ImGuiID id = ImGui::GetItemID();
+  const ImVec2 b0 = round ? ImVec2(c.x - r, c.y - r) : mn, b1 = round ? ImVec2(c.x + r, c.y + r) : mx;
+  const ImGuiWindow* win = ImGui::GetCurrentWindow();
+  const ImGuiID root = win->RootWindow ? win->RootWindow->ID : win->ID;
+  ImGuiWindow* scw = ImGui::GetCurrentWindow();  // the nearest window round it that scrolls vertically
+  while (scw && !(scw->ScrollMax.y > 0.5f) && scw->ParentWindow && (scw->Flags & ImGuiWindowFlags_ChildWindow)) scw = scw->ParentWindow;
+  const ImGuiID scroller = scw && scw->ScrollMax.y > 0.5f ? scw->ID : 0;
+  const float contentY = scroller ? b0.y + scw->Scroll.y : b0.y;
+  const ImGuiWindow* scx = win;  // and the nearest that scrolls sideways
+  while (!(scx->ScrollMax.x > 0.5f) && scx->ParentWindow && (scx->Flags & ImGuiWindowFlags_ChildWindow)) scx = scx->ParentWindow;
+  const ImGuiID scrollerX = scx->ScrollMax.x > 0.5f ? scx->ID : 0;
+  // Its window's place from the back; the docked panes, whose host never comes to the front, are one layer behind them all.
+  const ImGuiWindow* top = win->RootWindowDockTree ? win->RootWindowDockTree : win;
+  const int layer = top->Flags & ImGuiWindowFlags_NoBringToFrontOnFocus ? 0 : 1 + ImGui::FindWindowDisplayIndex(const_cast<ImGuiWindow*>(top));
+  if (id)
+    gPickNow.push_back({a11y::FocusItem{id, b0.x, b0.y, b1.x, b1.y, true, layer}, pid, root, round, c, r, scroller, contentY, scrollerX,
+                        scrollerX ? b0.x + scx->Scroll.x : b0.x});
+  const ImGuiIO& io = ImGui::GetIO();
+  if (id && ImGui::IsItemHovered() && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) gPickCur = id, gPickKeyed = false;  // the pointer takes over
+  const bool current = id && id == gPickCur;
+  // Solid, so that nothing under it shows through, and standing out from the panels (3:1, WCAG's ratio for graphics;
+  // the chosen one 4.5:1): the source's own colour, softer while it is not the chosen one, moved only as far as needed.
+  const bool strong = current || ImGui::IsItemHovered();
+  const theme::Palette& P = theme::pal();
+  const ImU32 own = colour(L->colour);
+  const ImU32 col = theme::readableOnEach(P.dark && !strong ? theme::mix(P.surface900, own, 0.55f) : own, {P.surface900, P.surface800, P.surface700}, strong ? 4.5f : 3.0f);
+  const float t = current ? 3.0f : 2.0f;
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  if (round) dl->AddCircle(c, r + 4, col, 32, 2.0f);
-  else dl->AddRect(ImVec2(mn.x - 2, mn.y - 2), ImVec2(mx.x + 2, mx.y + 2), col, 3.0f, 0, 2.0f);
-  if (ImGui::IsItemActivated()) {
-    const ObjectId lid = gPickLfo;
-    gPickLfo = kNoId;
-    if (!lfo::link(a.doc, lid, pid)) a.notify(a.doc.lastLinkRefusal().empty() ? tr("This control cannot take an LFO") : a.doc.lastLinkRefusal(), true);
-    else gSelected = lid;
-  }
-}
-
-void dropTarget(App& a, ParamId pid, ImVec2 c, float r, bool round, ImVec2 mn, ImVec2 mx) {
-  const ObjectId lid = dragged();
-  if (lid == kNoId) return;
-  const Song& s = a.doc.song();
-  const SongLfo* L = s.lfo(lid);
-  if (!L || !lfo::canTarget(s, pid) || pid.owner == lid) return;
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImU32 col = colour(L->colour);
-  bool hover = false;
-  if (ImGui::BeginDragDropTarget()) {
-    if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kPayload, ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect)) {
-      hover = true;
-      if (p->IsDelivery()) {
-        if (!lfo::link(a.doc, lid, pid)) a.notify(a.doc.lastLinkRefusal().empty() ? tr("This control cannot take an LFO") : a.doc.lastLinkRefusal(), true);
-        else gSelected = lid;
-      } else {
-        ModLink probe = lfo::makeLink(lid, pid);
-        std::string why;
-        const bool loop = lfo::wouldLoop(s, probe, &why);
-        ImGui::BeginTooltip();
-        if (loop) ImGui::TextColored(theme::vec(pal().danger), "%s", why.c_str());
-        else ImGui::Text("%s %s %s %s", tr("Drop:"), lfo::number(s, lid).c_str(), tr("moves"), paramShortName(s, pid).c_str());
-        ImGui::EndTooltip();
-      }
+  // How far the ring may reach past the face (last frame's neighbours): 1 design px clear of the face where there is room;
+  // half the gap to another stop less 1 px (two rings keep 2 px), the gap to any other item less 2 px; with no room
+  // outside, an inset ring on the face's edge (K-475's focus ring does the same).
+  const float sc = ImGui::GetFontSize() / theme::kFontBody;
+  const float tt = t * sc;
+  float room = 1.0f * sc + tt;
+  auto faceGap = [&](ImVec2 q0, ImVec2 q1) { return round ? gapDiscRect(c, r, q0, q1) : gapRectRect(mn, mx, q0, q1); };
+  for (const PickItem& o : gPickPrev)
+    if (o.root == root && o.f.id != id) {
+      const float g = faceGap(ImVec2(o.f.x0, o.f.y0), ImVec2(o.f.x1, o.f.y1));
+      if (g >= 0) room = std::min(room, g * 0.5f - 1.0f * sc);
     }
-    ImGui::EndDragDropTarget();
+  for (const PickNeighbour& n : gNbPrev)
+    if (n.root == root && n.id != id && !holds(n.mn, n.mx, c)) {
+      const float g = faceGap(n.mn, n.mx);
+      if (g >= 0) room = std::min(room, g - 2.0f * sc);
+    }
+  // A control that already shows its own links' rings outside its face (ModRing) takes the inset ring, clear of them.
+  bool ownRings = false;
+  for (const ModLink& l : s.modLinks) ownRings = ownRings || (l.owner == pid.owner && l.index == pid.index);
+  const bool inset = ownRings || room < tt + 0.5f * sc;
+  // (inset on a knob: inside its value arc and the arcs of its links, which ride on the rim in a tight row)
+  const float out = inset ? (round ? -std::min(3.0f * sc, r * 0.3f) : -1.0f * sc) : room;  // the ring's outer edge past the face (negative: inside it)
+  if (round) dl->AddCircle(c, r + out - tt * 0.5f, col, 32, tt);
+  else dl->AddRect(ImVec2(mn.x - out + tt * 0.5f, mn.y - out + tt * 0.5f), ImVec2(mx.x + out - tt * 0.5f, mx.y + out - tt * 0.5f), col, 3.0f, 0, tt);
+  gRingNow.push_back({id, root, round, ownRings, c, ImVec2(mn.x - out, mn.y - out), ImVec2(mx.x + out, mx.y + out), r + out, r, win->ClipRect, col, out});
+  if (current) {  // the accessibility tree: the current control is focused, and the pick's line is a status beside it
+    if (gPickKeyed && layoutui::statusBarHeight() > 0) a.setHint(gPickLine);  // (after the hovers drawn before it)
+    a11ytree::statesFor(id, a11y::state::Focused);
+    a11ytree::nodeAt(ImGui::GetID("##lfopick"), b0, b1, a11y::Role::Status, gPickLine);
   }
-  if (round) {
-    dl->AddCircle(c, r + 4, theme::withAlpha(col, hover ? 1.0f : 0.55f), 32, hover ? 2.5f : 1.5f);
-  } else {
-    dl->AddRect(ImVec2(mn.x - 2, mn.y - 2), ImVec2(mx.x + 2, mx.y + 2), theme::withAlpha(col, hover ? 1.0f : 0.55f), 3.0f, 0, hover ? 2.5f : 1.5f);
+  if (ImGui::IsItemActivated()) {
+    pickLink(a, pid);
   }
 }
 
@@ -2725,82 +3904,24 @@ void altDrag(App& a, ParamId pid, bool active) {
     ImGui::SetTooltip("%s %s %s", lfo::number(s, lid).c_str(), tr("amount"), amountText(*now).c_str());
 }
 
-// The swing of the LFOs moving `pid` (normalized lo..hi around `base`) and the live value.
-bool swing(App& a, ParamId pid, double& lo, double& hi, double& live, ImU32& col) {
-  const Song& s = a.doc.song();
-  const auto here = lfoLinksOn(s, pid.owner, pid.index);
-  if (here.empty()) return false;
-  auto d = describeParam(s, pid);
-  auto v = getParam(s, pid);
-  if (!d || !v) return false;
-  const double base = d->toNormalized(*v);
-  double addLo = 0, addHi = 0;
-  bool abs = false;
-  double absLo = 1, absHi = 0;
-  bool any = false;
-  for (const ModLink* m : here) {
-    const SongLfo* L = s.lfo(m->sourceOwner);
-    if (!L || !L->on || !m->enabled) continue;
-    if (!any) col = colour(L->colour);
-    any = true;
-    lfo::LinkShape k;
-    k.amount = m->amount, k.min = m->min, k.max = m->max, k.mode = m->mode, k.direction = m->direction, k.invert = m->invert;
-    k.unipolar = L->unipolar, k.curve = m->curve;
-    const float vlo = std::clamp(L->unipolar ? L->offset : -L->depth + L->offset, -1.0f, 1.0f);
-    const float vhi = std::clamp(L->depth + L->offset, -1.0f, 1.0f);
-    const double a0 = lfo::linkValue(k, vlo), a1 = lfo::linkValue(k, vhi), am = lfo::linkValue(k, (vlo + vhi) * 0.5f);
-    const double mn = std::min({a0, a1, am}), mx = std::max({a0, a1, am});
-    if (m->mode == kModAbsolute) abs = true, absLo = std::min(absLo, mn), absHi = std::max(absHi, mx);
-    else addLo += mn, addHi += mx;
-  }
-  if (!any) return false;
-  const double b = abs ? absLo : base;
-  lo = std::clamp((abs ? absLo : base) + addLo, 0.0, 1.0);
-  hi = std::clamp((abs ? absHi : base) + addHi, 0.0, 1.0);
-  (void)b;
-  double lv = 0;
-  live = a.builder.lfoValue(pid, lv) ? d->toNormalized(lv) : -1.0;
-  return true;
-}
 }  // namespace
 
-void knobOverlay(App& a, ParamId pid, ImVec2 c, float radius, bool active) {
+void knobOverlay(App& a, ParamId pid, ImVec2 c, float radius, bool active, float ring) {
   if (pid.owner == kNoId) return;
-  dropTarget(a, pid, c, radius, true, ImVec2(), ImVec2());
+  audit::bindOverlay(pid);  // K-476 M0: the coverage audit (param_bindings.tsv "overlays")
+  // K-476 M1: the one ring and drop target (every source kind; GL_LFO from the cards too).
+  modring::overlay(a, pid, c, radius, true, ImVec2(), ImVec2(), active, showOnKnobs(a), ring);
   pickTarget(a, pid, c, radius, true, ImVec2(), ImVec2());
   altDrag(a, pid, active);
-  if (!showOnKnobs(a)) return;
-  double lo = 0, hi = 0, live = -1;
-  ImU32 col = 0;
-  if (!swing(a, pid, lo, hi, live, col)) return;
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float a0 = kPi * 0.75f, a1 = kPi * 2.25f, rr = radius + 3.0f;
-  const float s0 = a0 + static_cast<float>(lo) * (a1 - a0), s1 = a0 + static_cast<float>(hi) * (a1 - a0);
-  const float stepA = std::max(0.12f, 4.0f / rr);
-  for (float t = s0; t <= s1 + 1e-4f; t += stepA) dl->AddCircleFilled(ImVec2(c.x + std::cos(t) * rr, c.y + std::sin(t) * rr), 1.1f, theme::withAlpha(col, 0.85f), 6);
-  if (live >= 0) {
-    const float an = a0 + static_cast<float>(std::clamp(live, 0.0, 1.0)) * (a1 - a0);
-    const ImVec2 dp(c.x + std::cos(an) * rr, c.y + std::sin(an) * rr);
-    dl->AddCircleFilled(dp, 3.2f, col, 12);
-    dl->AddCircle(dp, 3.2f, pal().surface950, 12, 1.0f);
-  }
 }
 
 void controlOverlay(App& a, ParamId pid, ImVec2 mn, ImVec2 mx, bool active) {
   if (pid.owner == kNoId) return;
+  audit::bindOverlay(pid);  // K-476 M0
   const ImVec2 c((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
-  dropTarget(a, pid, c, std::min(mx.x - mn.x, mx.y - mn.y) * 0.5f, false, mn, mx);
+  modring::overlay(a, pid, c, 0, false, mn, mx, active, showOnKnobs(a));  // K-476 M1
   pickTarget(a, pid, c, 0, false, mn, mx);
   altDrag(a, pid, active);
-  if (!showOnKnobs(a)) return;
-  double lo = 0, hi = 0, live = -1;
-  ImU32 col = 0;
-  if (!swing(a, pid, lo, hi, live, col)) return;
-  // Along the control's foot: the swing dotted, the live value a dot (the editor's own drawing stays).
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const float y = mx.y + 2, x0 = mn.x + 2, x1 = mx.x - 2;
-  for (float x = x0 + static_cast<float>(lo) * (x1 - x0); x <= x0 + static_cast<float>(hi) * (x1 - x0) + 0.01f; x += 4) dl->AddCircleFilled(ImVec2(x, y), 1.0f, col, 6);
-  if (live >= 0) dl->AddCircleFilled(ImVec2(x0 + static_cast<float>(std::clamp(live, 0.0, 1.0)) * (x1 - x0), y), 2.6f, col, 10);
 }
 
 // ---- dev ------------------------------------------------------------------
@@ -2816,10 +3937,28 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     if (args.size() <= i + 1) return {};
     return {static_cast<ObjectId>(std::strtoull(args[i].c_str(), nullptr, 10)), static_cast<uint32_t>(std::strtoul(args[i + 1].c_str(), nullptr, 10))};
   };
+  if (sub == "showknob") {  // lfo showknob <mixer index> <slot from 1> <param>: the "Show the knob" button for that control
+    const size_t mi = args.size() > 1 ? static_cast<size_t>(std::atoi(args[1].c_str())) : 0;
+    const int slot = args.size() > 2 ? std::atoi(args[2].c_str()) - 1 : 0;
+    const int k = args.size() > 3 ? std::atoi(args[3].c_str()) : 0;
+    if (mi < s.mixer.size() && slot >= 0) showTheKnob(a, slotParam(s.mixer[mi].id, slot, k));
+    std::printf("[lfo] showknob frame %d: fxEditor %llu %d mixer %d\n", frame, static_cast<unsigned long long>(a.fxEditor.first), a.fxEditor.second,
+                a.showMixer ? 1 : 0);
+    std::fflush(stdout);
+    return;
+  }
   if (sub == "new") {  // lfo new [chaos|random]
-    const LfoKind kind = args.size() > 1 && args[1] == "chaos" ? LfoKind::Chaos : args.size() > 1 && args[1] == "random" ? LfoKind::Random : LfoKind::Lfo;
+    const LfoKind kind = args.size() > 1 && args[1] == "chaos" ? LfoKind::Chaos : args.size() > 1 && args[1] == "random" ? LfoKind::Random
+                         : args.size() > 1 && args[1] == "envelope" ? LfoKind::Envelope : LfoKind::Lfo;
     const ObjectId id = lfo::addNew(a.doc, kind);
     std::printf("[lfo] new %llu\n", static_cast<unsigned long long>(id));
+  } else if (sub == "newfor" && args.size() > 1) {  // K-476 M4: newfor <channel index>: a new LFO from that channel's Pan knob menu
+    const size_t ci = static_cast<size_t>(std::max(0, std::atoi(args[1].c_str())));
+    const ObjectId id = ci < s.channels.size() ? lfo::newForKnob(a.doc, channelParam(s.channels[ci].id, ChannelParam::Pan)) : kNoId;
+    std::printf("[lfo] newfor %llu %s\n", static_cast<unsigned long long>(id), id != kNoId ? lfo::label(a.doc.song(), id).c_str() : "-");
+  } else if (sub == "selchannel" && args.size() > 1) {  // K-476 M4: selchannel <channel index>: the selected channel
+    const size_t ci = static_cast<size_t>(std::max(0, std::atoi(args[1].c_str())));
+    if (ci < s.channels.size()) a.selChannel = s.channels[ci].id;
   } else if (sub == "link") {
     const ObjectId id = lfoAt(1);
     const ParamId pid = pidAt(2);
@@ -2884,7 +4023,7 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
   } else if (sub == "popout") {
     gPopOut = true;
   } else if (sub == "filter") {
-    gFilter = args.size() > 1 ? std::clamp(std::atoi(args[1].c_str()), 0, 2) : 0;
+    gFilter = args.size() > 1 ? std::clamp(std::atoi(args[1].c_str()), 0, 3) : 0;
   } else if (sub == "addtarget") {
     gAddLfo = lfoAt(1), gOpenAdd = gAddLfo != kNoId, gAddSearch[0] = 0;
     for (const DevCard& c : gDevCards)
@@ -2897,8 +4036,102 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
         if (c.id == gSetLfo && p == gSetTarget) gPopAt = ImVec2(at.x - 60, at.y + 14);
   } else if (sub == "pick") {  // lfo pick <n>: Pick on screen for LFO n
     gPickLfo = lfoAt(1);
+  } else if (sub == "pickbar" || sub == "pickfit") {  // K-476 M9(5): the pick's line in the board toolbar (drawn last, or
+    // laid out for "pickfit <src> | <target name>" in the same area): its lines, each with its width, and whether the keys
+    // part was shortened or anything did not fit
+    PickBar pb = gPickBarLast;
+    if (sub == "pickfit") {
+      std::string rest;
+      for (size_t k = 1; k < args.size(); ++k) rest += (k > 1 ? " " : "") + args[k];
+      const size_t bar = rest.find(" | ");
+      const std::string src = bar == std::string::npos ? std::string("LFO 2") : rest.substr(0, bar), name = bar == std::string::npos ? rest : rest.substr(bar + 3);
+      pb = pickBarLines(src + " \xE2\x86\x92 " + name, tr("Enter links it, Tab goes to the next, Esc cancels"), gPickBarArea);
+    }
+    std::printf("[lfo] %s frame %d: shown %d area %.1f lines %zu short %d overflow %d\n", sub.c_str(), frame,
+                ImGui::GetFrameCount() - gPickBarFrame <= 2 ? 1 : 0, static_cast<double>(gPickBarArea), pb.lines.size(), pb.shortKeys ? 1 : 0,
+                pb.overflow ? 1 : 0);
+    for (const std::string& l : pb.lines) std::printf("[lfo]   line %.1f %s\n", static_cast<double>(ImGui::CalcTextSize(l.c_str()).x), l.c_str());
+    std::fflush(stdout);
+  } else if (sub == "pickcheck") {  // K-476 M9(5): the pick rings drawn last frame against each other and their neighbours
+    pickCheck(frame, args.size() > 1 && args[1] == "plant");
+  } else if (sub == "pickorder") {  // K-476 M9(5): the keyboard pick's stops in reading order, and the current one
+    const std::vector<PickItem>& all = gPickPrev;  // (the last whole frame's)
+    std::vector<a11y::FocusItem> items;
+    for (const PickItem& p : all) items.push_back(p.f);
+    const std::vector<size_t> order = a11y::targetOrder(items);
+    std::printf("[lfo] pickorder frame %d: waiting %d stops %zu cur %u\n", frame, gPickLfo != kNoId ? 1 : 0, order.size(), gPickCur);
+    for (size_t k = 0; k < order.size(); ++k) {
+      const PickItem& p = all[order[k]];
+      std::printf("[lfo]   stop %zu id %u pid %u %u at %.0f %.0f %.0f %.0f window %d%s\n", k, p.f.id, p.pid.owner, p.pid.index, p.f.x0, p.f.y0, p.f.x1,
+                  p.f.y1, p.f.layer > 0 ? 1 : 0, p.f.id == gPickCur ? " current" : "");  // (window: a floating one, or a docked pane)
+    }
+  } else if (sub == "pickat") {  // K-476: the current stop alone, and whether its panes show it whole
+    for (const PickItem& p : gPickPrev) {
+      if (p.f.id != gPickCur) continue;
+      const ImGuiWindow* w = p.scrollerX ? ImGui::FindWindowByID(p.scrollerX) : nullptr;
+      const ImGuiWindow* v = p.scroller ? ImGui::FindWindowByID(p.scroller) : nullptr;
+      // (clear of what a side fades over while the pane goes on there)
+      const float fh = edgefade::horizontalReach(w), fv = edgefade::verticalReach(v);
+      const bool shown = !w || (p.f.x0 >= w->InnerClipRect.Min.x + (w->Scroll.x > 0.5f ? fh : -0.5f) &&
+                                p.f.x1 <= w->InnerClipRect.Max.x - (w->Scroll.x < w->ScrollMax.x - 0.5f ? fh : -0.5f));
+      const bool tall = !v || (p.f.y0 >= v->InnerClipRect.Min.y + (v->Scroll.y > 0.5f ? fv : -0.5f) &&
+                               p.f.y1 <= v->InnerClipRect.Max.y - (v->Scroll.y < v->ScrollMax.y - 0.5f ? fv : -0.5f));
+      std::printf("[lfo] pickat frame %d: pid %u %u shown %d updown %d fades %.0f\n", frame, p.pid.owner, p.pid.index, shown ? 1 : 0, tall ? 1 : 0, static_cast<double>(fv));
+    }
+    std::fflush(stdout);
   } else if (sub == "toggle") {
     toggle(a);
+  } else if (sub == "rows") {  // lfo rows: target rows drawn last frame, and how many of their parts overlap
+    int rows = 0, over = 0;
+    std::vector<const DevCard*> all;
+    for (const DevCard& c : gDevCards) all.push_back(&c);
+    all.push_back(&gDevInsp);
+    for (const DevCard* cp : all)
+      for (const DevCard::Row& r : cp->rows) {
+        const DevCard& c = *cp;
+        ++rows;
+        const float lo[4] = {r.lab0, r.bar0, r.crv0, r.amt0}, hi[4] = {r.lab1, r.bar1, r.crv1, r.amt1};
+        for (int i = 0; i < 4; ++i)
+          for (int j = i + 1; j < 4; ++j)
+            if (hi[i] > lo[i] && hi[j] > lo[j] && lo[i] < hi[j] && lo[j] < hi[i]) {
+              ++over;
+              std::printf("[lfo] row overlap %s parts %d %d\n", lfo::label(s, c.id).c_str(), i, j);
+            }
+      }
+    std::printf("[lfo] rows %d overlaps %d\n", rows, over);
+  } else if (sub == "mode" && args.size() > 1) {  // K-476 M4: mode sources|links
+    gMode = args[1] == "links" ? 1 : 0;
+  } else if (sub == "linkfilter" && args.size() > 1) {  // K-476 M4: linkfilter 0 all | 1 this channel | 2 installed plugins
+    gLinkFilter = std::clamp(std::atoi(args[1].c_str()), 0, 2);
+  } else if (sub == "links") {  // K-476 M4: the Links list drawn last ("[lfo] links rows N sel <id>" + rows and their link buttons)
+    std::printf("[lfo] links frame %d rows %zu header %d sel %llu\n", frame, gDevLinks.size(), gDevHeaderTargets, static_cast<unsigned long long>(gLinkSel));
+    for (const DevLinkRow& r : gDevLinks) {
+      std::printf("[lfo]   row %s | %s at %.0f nameend %.1f chip0 %.1f more %d", r.owner.c_str(), r.name.c_str(), static_cast<double>(r.y),
+                  static_cast<double>(r.nameEnd), static_cast<double>(r.chip0), r.more);
+      if (r.more) std::printf(" moreat %.0f %.0f", static_cast<double>(r.moreAt.x), static_cast<double>(r.moreAt.y));
+      std::printf(" links %zu", r.chips.size());
+      for (const auto& [id, at] : r.chips)
+        std::printf(" [%llu %.0f %.0f]", static_cast<unsigned long long>(id), static_cast<double>(at.x), static_cast<double>(at.y));
+      for (uint64_t id : r.hidden) std::printf(" (%llu)", static_cast<unsigned long long>(id));
+      if (r.notInView) std::printf(" notinview %.0f %.0f", static_cast<double>(r.showAt.x), static_cast<double>(r.showAt.y));
+      std::printf(" end %.1f right %.1f labeloff", static_cast<double>(r.end), static_cast<double>(r.right));
+      for (float o : r.labelOff) std::printf(" %.1f", static_cast<double>(o));
+      std::printf(" namegap");
+      for (float o : r.nameGap) std::printf(" %.1f", static_cast<double>(o));
+      std::printf("\n");
+    }
+    for (const auto& [id, at] : gDevMore)
+      std::printf("[lfo]   moreitem %llu at %.0f %.0f\n", static_cast<unsigned long long>(id), static_cast<double>(at.x), static_cast<double>(at.y));
+  } else if (sub == "home") {  // lfo home: the Misc page's home row drawn last ("[lfo] home <owner> n N" + "  <name> at x y")
+    std::printf("[lfo] home %llu n %zu\n", static_cast<unsigned long long>(gDevHomeOwner), gDevHome.size());
+    for (const auto& [id, at] : gDevHome)
+      std::printf("[lfo]   %s at %.0f %.0f\n", lfo::label(s, id).c_str(), static_cast<double>(at.x), static_cast<double>(at.y));
+  } else if (sub == "linklfo" && args.size() > 3) {  // lfo linklfo <src n> <target n> <param>: a board source on another's setting
+    const ObjectId src = lfoAt(1), dst = lfoAt(2);
+    const bool ok = src != kNoId && dst != kNoId && lfo::link(a.doc, src, {dst, static_cast<uint32_t>(std::atoi(args[3].c_str()))}, 0.4f);
+    std::printf("[lfo] linklfo %s %s\n", ok ? "ok" : "refused", a.doc.lastLinkRefusal().c_str());
+  } else if (sub == "page") {  // lfo page: the Tracker page's title drawn last
+    std::printf("[lfo] page \"%s\" label %d\n", gDevPageTitle.c_str(), gDevBoardLabel ? 1 : 0);
   } else if (sub == "editor") {  // lfo editor: where the shape editor is (for scripted strokes)
     std::printf("[lfo] editor %.0f %.0f %.0f %.0f\n", static_cast<double>(gDevEditor0.x), static_cast<double>(gDevEditor0.y), static_cast<double>(gDevEditor1.x),
                 static_cast<double>(gDevEditor1.y));
@@ -2950,7 +4183,7 @@ float curvePointTools(App& a, uint64_t key, const std::vector<LfoPoint>& unitPts
   const std::vector<LfoPoint> pts =
       unitPts.empty() ? std::vector<LfoPoint>{{0.0f, 0.0f, 0.0f, kLfoPointCurve}, {1.0f, 1.0f, 0.0f, kLfoPointCurve}} : unitPts;
   const bool has = gSelPointKey == key && gSelPoint >= 0 && gSelPoint < static_cast<int>(pts.size());
-  static const char* const kKinds[] = {i18n::N_("Line"), i18n::N_("Smooth"), i18n::N_("Step")};
+  static const char* const kKinds[] = {i18n::N_("Line"), C_("curve shape", "Smooth"), C_("step shape", "Step")};
   static const char* const kKindHints[] = {i18n::N_("A straight line to the next point (drag its middle to bend it)"),
                                            i18n::N_("A smooth curve, flat at both points"), i18n::N_("Holds this point's value until the next point")};
   int k = has ? pts[static_cast<size_t>(gSelPoint)].kind : -1;
@@ -2960,9 +4193,9 @@ float curvePointTools(App& a, uint64_t key, const std::vector<LfoPoint>& unitPts
     v[static_cast<size_t>(gSelPoint)].kind = static_cast<uint8_t>(k);
     commit("change curve point", v);
   }
-  const float wr = smallButtonWidth("Reset"), wi = smallButtonWidth("Invert");
+  const float wr = smallButtonWidth("Reset"), wi = smallButtonWidth(C_("flip", "Invert"));
   float bx = x1 - wr - 6 - wi;
-  if (smallButton(a, "##cinvert", "Invert", ImVec2(bx, y), h, "Turn the curve upside down") && commit) {
+  if (smallButton(a, "##cinvert", C_("flip", "Invert"), ImVec2(bx, y), h, "Turn the curve upside down") && commit) {
     std::vector<LfoPoint> v = pts;
     for (auto& p : v) p.y = 1.0f - p.y;
     commit("invert curve", v);
@@ -2982,6 +4215,56 @@ void curveEditorRect(ImVec2& mn, ImVec2& mx, int& selected) {
 
 void select(App& a, ObjectId id) {
   if (a.doc.song().lfo(id)) gSelected = id;
+}
+
+void homeRow(App& a, ObjectId owner, float width) {
+  const Song& s = a.doc.song();
+  std::vector<const SongLfo*> mine;
+  for (const SongLfo& l : s.lfos)
+    if (l.home == owner && owner != kNoId) mine.push_back(&l);
+  if (gDevHomeFrame != ImGui::GetFrameCount()) gDevHome.clear(), gDevHomeFrame = ImGui::GetFrameCount();
+  gDevHomeOwner = owner;
+  if (mine.empty()) return;
+  const auto& P = pal();
+  ImGui::Dummy(ImVec2(0, theme::kS1));
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  // The caption, centred on the buttons' height.
+  const ImVec2 c0 = ImGui::GetCursorScreenPos();
+  const float fh = ImGui::GetFrameHeight();
+  ImFont* cf = ImGui::GetFont();
+  const ImVec2 ts = cf->CalcTextSizeA(theme::kFontLabel, FLT_MAX, 0, tr("Modulation"));
+  dl->AddText(cf, theme::kFontLabel, ImVec2(c0.x, std::round(c0.y + (fh - ts.y) * 0.5f)), P.textDim, tr("Modulation"));
+  ImGui::Dummy(ImVec2(ts.x, fh));
+  ImGui::SameLine(0, 10);
+  const float right = c0.x + width;
+  bool first = true;
+  for (const SongLfo* l : mine) {
+    const std::string name = lfo::label(s, l->id);
+    const float bw = ui::TextButtonWidth(name.c_str()), dot = 12;
+    if (!first) {
+      ImGui::SameLine(0, 8);
+      if (ImGui::GetCursorScreenPos().x + dot + bw > right) ImGui::NewLine();
+    }
+    first = false;
+    // The source's colour as a dot before its button.
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetFrameHeight();
+    dl->AddCircleFilled(ImVec2(p.x + 4, p.y + h * 0.5f), 4.0f, colour(l->colour), 12);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + dot, p.y));
+    ImGui::PushID(static_cast<int>(l->id));
+    const bool hit = ui::TextButton((name + "##lfo").c_str(), l->id == gSelected && a.showLfoBoard, 0,
+                                    "Drag onto any knob to link it; click to show it on the Modulation board");
+    const mod::ModSourceRef src = mod::boardSource(s, l->id);
+    modring::sourceItem(src, name.c_str());
+    gDevHome.push_back({l->id, ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
+                                      (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f)});
+    ImGui::PopID();
+    if (hit) {
+      gSelected = l->id;
+      if (!a.showLfoBoard) toggle(a);
+      else a.focusWindow = "LFO board";
+    }
+  }
 }
 
 }  // namespace gl::lfoui

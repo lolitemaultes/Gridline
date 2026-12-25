@@ -20,6 +20,7 @@
 #include "../src/core/ProjectArchive.h"
 #include "../src/core/ProjectInterop.h"
 #include "../src/core/RemoteFs.h"
+#include "../src/core/Versions.h"
 #include "../src/core/WavWriter.h"
 #include "../src/core/Zip.h"
 #include "../src/engine/ProjectLoad.h"
@@ -27,6 +28,12 @@
 #include "../src/engine/TimeStretch.h"
 #include "Check.h"
 #include "Hermetic.h"
+#ifdef _WIN32
+namespace {
+int setenv(const char* n, const char* v, int) { return _putenv_s(n, v); }
+int unsetenv(const char* n) { return _putenv_s(n, ""); }
+}  // namespace
+#endif
 
 using namespace gl;
 namespace fs = std::filesystem;
@@ -302,6 +309,66 @@ void testPinnedAndRefs(const fs::path& base) {
 }
 
 // A second process claims the copy, and is killed without a word.
+// K-472 V6: a version that points into an unpacked copy keeps it (CacheRefs::standard: every store's v/ folder under the
+// settings folder's versions, and the stores next to projects it has recorded), however old; deleting the version frees it.
+void testVersionRefs(const fs::path& base) {
+  Fixture f = fixture(base, "versions");
+  const fs::path cfgHome = f.root / "config home";
+  setenv("GRIDLINE_CONFIG_HOME", cfgHome.u8string().c_str(), 1);
+  const std::string root = versions::defaultRoot((cfgHome / "gridline").u8string());
+  // A version in the settings folder's store.
+  {
+    const fs::path zip = f.music / "Kept.zip";
+    projectZip(zip, f.scratch);
+    archive::UnpackResult r = f.open(zip);
+    const fs::path copy = fs::u8path(r.folder);
+    const fs::path vfile = fs::u8path(root) / "0123456789abcdef" / "v" / "20261216T120000Z-000001-1.gridline";
+    writeText(vfile, "{\"sample\": \"" + (copy / "tone.wav").generic_u8string() + "\"}");
+    fs::last_write_time(vfile, fs::file_time_type::clock::now() - std::chrono::hours(24 * 90));
+    r.use.reset();
+    const archive::CacheRefs now = archive::CacheRefs::standard();  // (the folders as they are now)
+    auto s = archive::sweepCache(f.cache.u8string(), archive::kCacheLimit, &now);
+    expect(s.keptRecovery == 1 && fs::exists(copy), "versions: a copy a version points at survives the sweep, however old the version");
+    auto c = archive::clearCache(f.cache.u8string(), &now);
+    expect(c.keptRecovery == 1 && fs::exists(copy), "versions: and Clear cache");
+    archive::trimCache(f.cache.u8string(), 0, "", 0, &now);
+    expect(fs::exists(copy), "versions: and the limit");
+    std::error_code ec;
+    fs::remove(vfile, ec);
+    const archive::CacheRefs after = archive::CacheRefs::standard();
+    expect(archive::sweepCache(f.cache.u8string(), archive::kCacheLimit, &after).removed == 1 && !fs::exists(copy), "versions: once the version is deleted the copy goes");
+  }
+  // A version in a store next to a project, recorded.
+  {
+    const fs::path zip = f.music / "Side.zip";
+    projectZip(zip, f.scratch);
+    archive::UnpackResult r = f.open(zip);
+    const fs::path copy = fs::u8path(r.folder);
+    const fs::path side = f.music / "Song Versions";
+    writeText(side / "v" / "20261216T120000Z-000002-1.gridline", "{\"sample\": \"" + (copy / "tone.wav").generic_u8string() + "\"}");
+    versions::recordSideStore(root, side.u8string());
+    r.use.reset();
+    const archive::CacheRefs now = archive::CacheRefs::standard();
+    expect(archive::sweepCache(f.cache.u8string(), archive::kCacheLimit, &now).keptRecovery == 1 && fs::exists(copy),
+           "versions: a version in a store next to a project keeps its copy too");
+  }
+  // A store next to a project that is recorded but gone (the project folder moved or deleted): skipped, the sweep goes on
+  // and removes only what nothing points at.
+  {
+    versions::recordSideStore(root, (f.music / "Gone Versions").u8string());
+    const fs::path zip = f.music / "Loose.zip";
+    projectZip(zip, f.scratch);
+    archive::UnpackResult r = f.open(zip);
+    const fs::path loose = fs::u8path(r.folder);
+    r.use.reset();
+    const archive::CacheRefs now = archive::CacheRefs::standard();
+    const archive::CacheReport rep = archive::sweepCache(f.cache.u8string(), archive::kCacheLimit, &now);
+    expect(rep.keptUnknown == 0, "versions: a recorded store that is gone does not leave the sweep undecided");
+    expect(!fs::exists(loose) && rep.removed == 1, "versions: and the copy nothing points at goes, only that one");
+  }
+  unsetenv("GRIDLINE_CONFIG_HOME");
+}
+
 void testOtherInstance(const fs::path& base) {
   Fixture f = fixture(base, "other");
   const fs::path zip = f.music / "Shared.zip";
@@ -562,6 +629,7 @@ int main(int argc, char** argv) {
   testLocalZip(base);
   testDriveCopy(base);
   testPinnedAndRefs(base);
+  testVersionRefs(base);
   testOtherInstance(base);
   testLeftovers(base);
   testLimit(base);

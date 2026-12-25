@@ -4,7 +4,7 @@
 #      (persisting ui.setupDone=true and ui.layoutChosen=true).
 #   3. Dev-input hooks start the Guided Tour inside the demo project, step through targets,
 #      verify live non-zero spotlight & non-clipping card rects, and stop cleanly.
-#   4. Help menu includes both "Setup wizard..." and "Guided tour..." across Studio, Clips, Smooth, and Tracker.
+#   4. Help menu includes both "Setup wizard..." and "Guided tour..." in Studio and the Tracker.
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P k105_setup_tour_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -84,8 +84,8 @@ if(cx LESS 0 OR cy LESS 0 OR cx1 GREATER 1440 OR cy1 GREATER 900)
 endif()
 message(STATUS "ok - tour: live spotlight (${sx},${sy} ${sw}x${sh}) and card (${cx},${cy} ${cw}x${ch}) inside 1440x900")
 
-# ---- 4. Help menu exposes Setup wizard... & Guided tour... in every layout ----
-foreach(L IN ITEMS studio live logic tracker)
+# ---- 4. Help menu exposes Setup wizard... & Guided tour... in Studio and the Tracker ----
+foreach(L IN ITEMS studio tracker)
   set(cfg "${OUT}/cfg_help_${L}")
   file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
   file(WRITE "${cfg}/gridline/settings.json"

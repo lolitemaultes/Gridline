@@ -8,6 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <vector>
+#include "../core/HarmonySpan.h"
 #include "../core/PluginInfo.h"
 #include "../core/Types.h"
 #include "Sample.h"
@@ -16,6 +17,7 @@ namespace gl {
 class RegionActivity;  // J-186 (RegionActivity.h)
 
 struct AutomationLane;
+class TempoMap;  // core/Automation.h
 
 // J-159: a pattern / arrangement lane on one of the instrument's own parameters, for
 // instruments that evaluate their automation themselves (Generator::wantsLanes): the
@@ -120,6 +122,17 @@ struct ProcessContext {
   // K-170: extra device output pairs a generator may write straight to (Generator::directOutput);
   // 0 where the audio driver has none (only the ASIO driver opens extra pairs today).
   int directOutPairs = 0;
+  // 0.8.0: in song mode, the tempo map the transport runs on (tempo automation, a followed host's
+  // tempo), for an instrument that plays audio in time with the song (seconds at `tick`:
+  // songMap->secondsAt). Null in pattern and live mode, offline pattern renders and previews.
+  // Owned by the program (read-only; valid for the process() call).
+  const TempoMap* songMap = nullptr;
+  // K-477 H1: the song's chords and keys (song mode; null in pattern and live mode, previews and
+  // single-plugin builds), sorted spans owned by the program. A plugin that follows the chord lane reads
+  // harmonyAt(tick): plain data, no allocation, valid for the process() call.
+  const HarmonySpan* harmony = nullptr;
+  int harmonyCount = 0;
+  const HarmonySpan* harmonyAt(double t) const { return harmonySpanAt(harmony, harmonyCount, t); }
 };
 
 // Lock-free ring of outgoing MIDI messages (audio thread → UI thread).
@@ -149,6 +162,9 @@ struct MidiOutRing {
 // plugin graphs…). Built on the UI thread, read-only on the audio thread.
 struct AuxData {
   virtual ~AuxData() = default;
+  // K-471 P5: true when `o` holds the same data. Only for data worked out of the plugin's stored text
+  // alone; the default says no, so a changed parameter builds the program.
+  virtual bool same(const AuxData& o) const { return this == &o; }
 };
 
 struct InsSettings;  // engine/ChannelIns.h
@@ -163,9 +179,15 @@ struct ChannelAux {
   SamplePtr sample(size_t i = 0) const { return i < samples.size() ? samples[i] : nullptr; }
 };
 
+namespace singing {
+struct SungNote;
+}
+
 // Per-note properties beyond pitch and velocity (piano-roll note properties).
 // All values are neutral by default.
 struct NoteProps {
+  // K-603: what the note sings (core/SingVoice.h), null = nothing said. The program that sent the note owns it, as `tracker`.
+  const singing::SungNote* sung = nullptr;
   float pan = 0;         // -1 (left) .. 1 (right)
   float release = 0.5f;  // release velocity 0..1
   float modX = 0.5f;     // instrument-defined 0..1 (sampler: filter cutoff), 0.5 = neutral
@@ -183,7 +205,7 @@ struct NoteProps {
   // K-144: the note's starting expression (MPE): pressure 0..1 and timbre 0..1 (0.5 = centre).
   float pressure = 0, timbre = 0.5f;
   bool neutral() const {
-    return pan == 0 && release == 0.5f && modX == 0.5f && modY == 0.5f && color == 0 && detune == 0 && tracker == nullptr && pressure == 0 &&
+    return pan == 0 && release == 0.5f && modX == 0.5f && modY == 0.5f && color == 0 && detune == 0 && tracker == nullptr && sung == nullptr && pressure == 0 &&
            timbre == 0.5f;
   }
 };
@@ -231,6 +253,7 @@ struct VoiceVel {
   int delay = 0;     // samples before the ramp starts (instruments that render whole blocks)
   int64_t left = 0;  // samples of the ramp to go
   double g = 1, to = 1, step = 0;
+  bool choked = false;  // K-567 b: faded out for good (Generator::chokeNote)
   bool on() const { return g != 1.0 || left > 0 || delay > 0; }
   float next() {
     if (delay > 0) {
@@ -322,6 +345,24 @@ class Generator {
   // Cuts the note `id` quickly (cut groups, polyphony limit, mono) — unlike
   // noteOff this also ends one-shot voices.
   void cut(uint32_t id, int offset) { push(Ev::make(Ev::Cut, id, 0, 0, offset)); }
+  // K-567: a cut group cuts this channel at `offset`: beside its notes (cut()) everything else the
+  // instrument sounds ends too. Sent before the notes' cuts, and only when cutAllMatters(); mono and the
+  // voice limit never send it.
+  void cutAll(int offset) { push(Ev::make(Ev::CutAll, 0, 0, 0, offset)); }
+  // K-567 b: a host chokes the note `id`, sounding or let go: silent within kChokeSeconds in every instrument
+  // (cut() lets most synths play their release). The id must not be used for a later note.
+  void chokeNote(uint32_t id, int offset) { push(Ev::make(Ev::Choke, id, 0, 0, offset)); }
+  // K-567 b: ... all of the instrument at once, its own effects too; notes sent after it play from their start.
+  // Only when chokesWhole(), else chokeNote() for each note.
+  void chokeAll(int offset) { push(Ev::make(Ev::ChokeAll, 0, 0, 0, offset)); }
+  bool chokesWhole() const { return !wholeBlock() && auxOutputCount() == 0; }
+  static constexpr double kChokeSeconds = 0.004;
+  // Whether cutAll() would end anything (hosted plugins only; built-in instruments' voices are all notes).
+  // `resting`: the engine leaves it out for silence now.
+  virtual bool cutAllMatters(bool resting) const {
+    (void)resting;
+    return false;
+  }
   // K-144: per-note expression of the sounding note `id` (MPE input, a note's pressure and
   // timbre lanes). Pitch moves the note through the instrument's glide unless the instrument
   // takes it itself (ownExpression). Pressure and timbre go to the instrument's own response, or
@@ -371,21 +412,40 @@ class Generator {
     Ev e = Ev::make(Ev::Midi, static_cast<uint32_t>(status) | (static_cast<uint32_t>(d1) << 8) | (static_cast<uint32_t>(d2) << 16), 0, 0, offset);
     push(e);
   }
+  // A controller at the block's start, ahead of the notes already waiting for it. False: no room.
+  bool controllerFirst(uint8_t cc, uint8_t value) {
+    if (count_ >= events_.size()) return false;
+    midi(0xB0, cc, value, 0);
+    std::rotate(events_.begin(), events_.begin() + static_cast<std::ptrdiff_t>(count_ - 1), events_.begin() + static_cast<std::ptrdiff_t>(count_));
+    return true;
+  }
   // Silences immediately (stop / panic).
   void kill() {
     takeDroppedPitch();
     count_ = 0;
     for (auto& x : exprNotes_) x.on = false;  // K-144
     chanVel_ = VoiceVel{};                      // GitHub #87
+    chokeLeft_ = 0, chokeMute_ = false;
     onKill();
   }
 
   // Adds n frames to L/R. `state` holds the current parameter values.
   void process(const PluginState& state, const ChannelAux& aux, const ProcessContext& ctx, float* L, float* R,
                int n);
+  // K-474 M9 (early dispatch, audio thread): a whole-block instrument that can hand its block to a
+  // plugin in its own process before its channel's task runs. prefetch() takes exactly what the next
+  // process() will get and does process()'s work up to the plugin call (its parameters, then every
+  // waiting event, as process() would); that process() then only collects the answer. The waiting
+  // events stay counted (hasEvents) until that process(). False: nothing was done.
+  bool prefetch(const PluginState& state, const ChannelAux& aux, const ProcessContext& ctx, int n);
+  // Whether prefetch() may hand the block over (cheap: the engine asks every instrument each block).
+  virtual bool mayStartEarly() const { return false; }
+  // Whether the last prefetch() handed the block over (a block split at a note, or a plugin on
+  // fixed-size buffers, is configured early but called when its task runs).
+  bool handedOver() const { return handedOver_; }
   virtual bool active() const = 0;  // any voice sounding
   // K-64: no voice sounding and no event waiting for the next block.
-  bool idle() const { return count_ == 0 && !active(); }
+  bool idle() const { return count_ == 0 && chokeLeft_ == 0 && !active(); }
   // K-277 (audio thread): events wait for the next block.
   bool hasEvents() const { return count_ > 0; }
   // K-277 (audio thread): drops the events waiting (a muted channel at rest never hears them).
@@ -466,6 +526,13 @@ class Generator {
     (void)pitch;
     (void)framesAhead;
   }
+  // K-603: how far ahead this instrument wants its notes, and what else is known of them: where the note ends (frames from the
+  // same point), its velocity and its properties. The pointers in `props` are the program's; copy what is kept.
+  virtual double noteLookaheadSec() const { return kNoteLookaheadSec; }
+  virtual void noteAheadEx(double pitch, int64_t framesAhead, int64_t endFramesAhead, float velocity, const NoteProps& props) {
+    (void)endFramesAhead, (void)velocity, (void)props;
+    noteAhead(pitch, framesAhead);
+  }
   // J-150: live MIDI notes reach this instrument as raw messages (onMidi), not
   // as notes (DJ decks decode their controller's notes themselves).
   virtual bool rawMidi() const { return false; }
@@ -524,6 +591,7 @@ class Generator {
   virtual void onNoteOff(uint32_t id) = 0;
   // Cut: default is a normal release.
   virtual void onCut(uint32_t id) { onNoteOff(id); }
+  virtual void onCutAll() {}  // K-567 (cutAll)
   virtual void onGlide(uint32_t id, double pitch, double seconds) {
     (void)id;
     (void)pitch;
@@ -582,6 +650,13 @@ class Generator {
   // Called once per process() before rendering, to read parameters.
   virtual void configure(const PluginState& state, const ChannelAux& aux, const ProcessContext& ctx) = 0;
   virtual void render(float* L, float* R, int n) = 0;  // adds
+  // K-474 M9: after configure() and the block's events (prefetch): hand the block to the plugin now;
+  // render() then collects it. Instruments that cannot keep their default (render() does it all).
+  // Returns whether the block was handed over (the plugin computes it now).
+  virtual bool startRender(int n) {
+    (void)n;
+    return false;
+  }
   // Hosted plugins: every event of the block fires first (eventOffset() is
   // its sample offset while it fires), then one render() covers the whole
   // block — the plugin places the events itself, sample-accurately.
@@ -589,6 +664,14 @@ class Generator {
   int eventOffset() const { return evOffset_; }
 
  public:
+  // K-476 M3: a board source (LFO, Chaos, Random, Envelope) moved plugin parameter `param` in this
+  // control pass, around `base` (plugin units: the value without the board's sources). Installed
+  // plugins that take non-destructive modulation keep `base` as their value and get the rest as
+  // modulation. Audio thread, before this block's process: no allocation, no locks.
+  virtual void linkBase(int param, float base) {
+    (void)param;
+    (void)base;
+  }
   // MIDI a hosted instrument sent during the last process() (arpeggiators,
   // MIDI effects); the engine routes it to the channels listening on the
   // instrument's MIDI output port. Returns how many were written.
@@ -614,7 +697,7 @@ class Generator {
  private:
   int evOffset_ = 0;
   struct Ev {
-    enum Kind { On, Off, AllOff, Glide, Cut, Midi, Expr, ChanPitch, VelGlide };
+    enum Kind { On, Off, AllOff, Glide, Cut, CutAll, Midi, Expr, ChanPitch, VelGlide, Choke, ChokeAll };
     Kind kind = On;
     ExprDim dim = ExprDim::Pitch;  // Expr: the dimension (value in pitch)
     uint32_t id = 0;
@@ -644,8 +727,19 @@ class Generator {
       if (events_[i].kind == Ev::ChanPitch) chanPitch_ = events_[i].pitch;
   }
   void fire(const Ev& e);
+  // K-567 b: chokeAll() renders the fade ahead into chokeL_/R_ and ends the instrument; render()'s output gets it
+  // over the next chokeLeft_ samples. chokedIds_: the last notes chokeNote() ended (velVoice).
+  void chokeNow();
+  static constexpr int kChokeMax = 1024;
+  std::array<float, kChokeMax> chokeL_{}, chokeR_{};
+  int chokeLeft_ = 0, chokePos_ = 0;
+  bool chokeMute_ = false;  // ended: what its filters still give is not heard, until the next note
+  std::array<uint32_t, 64> chokedIds_{};
+  unsigned chokedCount_ = 0;
   std::array<Ev, 512> events_{};
   size_t count_ = 0;
+  bool prefetched_ = false;  // K-474 M9: configured and its events fired for the next process()
+  bool handedOver_ = false;  // K-474 M9: ... and its block handed to the plugin (startRender)
   // Output pan for instruments that do not pan their voices (see onNoteOnEx).
   bool panUsed_ = false;
   float panTarget_ = 0, panCur_ = 0;
@@ -691,5 +785,8 @@ class Generator {
 
 // Instance for a catalogue type ("gl.synth", …); nullptr for unknown types.
 std::unique_ptr<Generator> createGenerator(const std::string& type);
+// K-484: the drum synths alone (Kick, Snare, Hi-hat, Clap): the "builtin:" samples are rendered with
+// them (Sample.cpp), also in a single-plugin file that holds no other built-in plugin.
+std::unique_ptr<Generator> createBuiltinDrum(const std::string& type);
 
 }  // namespace gl

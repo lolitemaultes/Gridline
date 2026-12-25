@@ -238,6 +238,7 @@ Session::Config Controller::sessionConfig(const std::string& folder, const std::
   c.profile = profiles_.profile();
   c.profile.color = profiles_.color();
   c.appVersion = version.app;
+  c.placesDir = (fs::path(profiles_.dir()) / "places").string();
   return c;
 }
 

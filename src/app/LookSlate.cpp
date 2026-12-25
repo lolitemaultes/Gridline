@@ -49,7 +49,15 @@ class Slate : public Painter {
     dl->AddLine(ImVec2(p0.x + tk.radiusLg, p0.y + 0.5f), ImVec2(p1.x - tk.radiusLg, p0.y + 0.5f), alpha(IM_COL32_WHITE, 0.14f), 1.0f);
     dl->AddRect(p0, p1, theme::pal().dark ? darken(hint, 0.5f) : theme::pal().line, tk.radiusLg);  // K-457: a hairline on light faces
   }
-  void hookSection(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint) override { sunken(dl, p0, p1, tk.radius, hint ? hint : tk.section); }
+  void hookSection(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint) override { sectionBox(dl, p0, p1, hint ? hint : tk.section); }
+  // A section is a recessed box: its inner shadow shows on the top and the sides only; ui::EndSection closes its
+  // bottom (K-544). K-538: sunken's light lip sat ON the box's last row, so in Dark that row read as the page; a
+  // section's lip catches the light one row below the box instead.
+  void sectionBox(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 fill) {
+    dl->AddRectFilled(p0, p1, fill, tk.radius);
+    innerShadow(dl, p0, p1, tk.radius, 2.0f, tk.shadow * 0.8f, true);
+    dl->AddLine(ImVec2(p0.x + tk.radius, p1.y + 0.5f), ImVec2(p1.x - tk.radius, p1.y + 0.5f), alpha(IM_COL32_WHITE, 0.07f), 1.0f);
+  }
   void hookWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint) override { sunken(dl, p0, p1, tk.radius, hint ? hint : tk.well); }
   void hookInset(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint) override { sunken(dl, p0, p1, std::min(r, tk.radius), hint ? hint : tk.field); }
   void hookRaised(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint, int state) override {
@@ -128,7 +136,7 @@ class Slate : public Painter {
     if (playing) dl->AddRectFilled(ImVec2(p0.x + 3, p1.y - 4), ImVec2(p1.x - 3, p1.y - 2), lighten(tk.led, 0.2f), 1);  // J-137: inside the pad
   }
   void section(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* title) override {
-    sunken(dl, p0, p1, tk.radius, tk.section);
+    sectionBox(dl, p0, p1, tk.section);  // (the closed recessed box hookSection draws)
     if (title) {
       const float tw = textSize(Font::MonoBold, 9.5f, title).x * 1.2f + 18;
       dl->AddRectFilled(ImVec2(p0.x + 6, p0.y + 4), ImVec2(p0.x + 6 + tw, p0.y + 18), darken(tk.section, 0.25f), 7);

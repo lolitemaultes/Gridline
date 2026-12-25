@@ -1,5 +1,5 @@
 # Gridline - 0.7.9 cleanup: Scribe's plugin window opens tall enough to edit notes in, in the real app (hidden,
-# isolated config and HOME, SDL's dummy audio driver), in every layout, at 1440 x 900 and 1920 x 1080, at
+# isolated config and HOME, SDL's dummy audio driver), in Studio and the Tracker, at 1440 x 900 and 1920 x 1080, at
 # interface scale 1 and 2:
 #   1. the note area (under the ruler, beside the keys) is at least two octaves tall (14 px a semitone);
 #   2. at scale 1 the window takes the height it has room for: its bottom edge is within 40 px of the room's
@@ -12,7 +12,7 @@
 #      row height that draws the piano (6 px a semitone or more).
 #   cmake -DAPP=<gridline-app> -DOUT=<dir> -P c080_scribe_height_app.cmake
 cmake_minimum_required(VERSION 3.16)
-set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is held for 0.8.0 (src/core/HeldFeatures.h): offered in this run only
+set(ENV{GRIDLINE_DEV_SCRIBE} "1")  # Scribe is public in 0.8.0; kept so these runs still offer it if it is held again (src/core/HeldFeatures.h)
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 set(ENV{SDL_AUDIODRIVER} "dummy")
@@ -35,7 +35,7 @@ endmacro()
 # Two octaves of 14 px rows.
 set(minNote 336)
 
-foreach(layout studio logic live tracker)
+foreach(layout studio tracker)
   foreach(case "1440x900;1" "1920x1080;1" "1440x900;2" "1920x1080;2")
     list(GET case 0 size)
     list(GET case 1 scale)

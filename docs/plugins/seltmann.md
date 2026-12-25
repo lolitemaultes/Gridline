@@ -187,8 +187,8 @@ the song position.
 ## Loops out
 
 - **Make loops** renders the pattern, the best phrases and the sections as WAV loops at the
-  project tempo into a "Seltmann loops" folder next to the project (shown in the browser, and in
-  the Clips layout under Samples). Loops are cut at whole bars with continuous seams. When they are
+  project tempo into a "Seltmann loops" folder next to the project (shown in the browser).
+  Loops are cut at whole bars with continuous seams. When they are
   made, a notice says the whole folder path, with a button that opens it, and the button's hint
   shows the path too.
 - Right-click **LOOP** or **MIDI**, or a row of the Loops card, for **Add to the playlist** (the
@@ -213,9 +213,6 @@ project's Recorded folder and listed in the **Takes** card, so you can go back t
 ## In the layouts
 
 - **Studio**: the editor is the instrument window, at Full height.
-- **Clips**: opening the channel opens the editor in the instrument window, as in Studio; its card in the device band keeps its main knobs, and the card's window button opens or closes the window.
-- **Smooth**: Seltmann has a tab in the lower pane. Opening a Seltmann channel shows it there; with
-  several Seltmann channels, the chips at the top pick which one it shows.
 - **Tracker**: Seltmann has screens of its own in the lower band, drawn like the rest of the
   Tracker. See [In the Tracker](#in-the-tracker). The editor above still opens from the
   instrument's **Open plugin window**.

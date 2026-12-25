@@ -11,6 +11,7 @@
 #include "../FlexStandin.h"
 #include "../PluginParams.h"
 #include "FlpGen.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen {
 
@@ -19,7 +20,7 @@ namespace {
 namespace smp = gl::packs::samplers;
 namespace sy = gl::packs::synths;
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 
 // Records {dword id, qword size, payload} from `at` to the end of `b`.
 struct Rec {
@@ -92,9 +93,9 @@ bool decodeDirectWave(Context& c, const std::vector<Event>& events, PluginMappin
             if (d.n >= 17) {
               z.root = std::clamp<int>(d.u8(0), 0, 127);
               z.lo = std::clamp<int>(d.u8(1), 0, 127);
-              z.hi = std::clamp<int>(d.u8(2), z.lo, 127);
+              z.hi = gl::clampSafe<int>(d.u8(2), z.lo, 127);
               z.vlo = std::clamp<int>(d.u8(3), 0, 127);
-              z.vhi = std::clamp<int>(d.u8(4), z.vlo, 127);
+              z.vhi = gl::clampSafe<int>(d.u8(4), z.vlo, 127);
               const double vol = d.f32(9), pan = d.f32(13);
               z.gain = static_cast<float>(vol > 0.001 ? clampd(20.0 * std::log10(vol), -60, 12) : -60.0);
               z.pan = static_cast<float>(clampd((pan - 0.5) * 2.0, -1, 1));

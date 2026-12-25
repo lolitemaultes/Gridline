@@ -38,6 +38,7 @@ struct Bq {
   // type 0 pass, 1 LP, 2 HP, 6 constant-skirt BP, 9 all-pass, 10 first-order LP, 11 first-order HP.
   void design(int type, double f, double Q, double g, double sr) {
     double B0 = 1, B1 = 0, B2 = 0, A0 = 1, A1 = 0, A2 = 0;
+    f = std::min(f, 0.499 * sr);  // (a device under 38 kHz: a band's edge past half the rate made the filter unstable)
     const double w = 2 * kPi * f / sr, cs = std::cos(w), al = std::sin(w) / (2 * Q);
     switch (type) {
       case 1: B0 = (1 - cs) / 2, B1 = 1 - cs, B2 = (1 - cs) / 2, A0 = 1 + al, A1 = -2 * cs, A2 = 1 - al; break;

@@ -88,7 +88,10 @@ Numbering:
 * mixer tracks count from 0: 0 is the master, 1 and up are the inserts;
 * playlist clips are named by their clip id (a number that stays the same while the script
   runs, even when clips are added or removed);
-* times are ticks (`project.song.ppq()` ticks per quarter note).
+* times are ticks (`project.song.ppq()` ticks per quarter note). When the song has a clip grid
+  made from it in the Pads, song times (clip starts, markers, the length, the time selection,
+  the play position, bars) count from the song's start after the grid; the grid's own clips
+  read as negative times.
 
 Wrong arguments raise an error with a message (for example "no such channel"). Values are
 clamped to the parameter ranges.
@@ -162,11 +165,29 @@ clamped to the parameter ranges.
 | `channels(p)` | indices of the channels with notes or steps in the pattern |
 
 Note tables: `{time, length, pitch (0..127), velocity (0..127), pan (-64..64), fine (cents),
-release, modx, mody (0..255), color (0..15), slide, porta, muted}`. Missing fields take their
+release, modx, mody (0..255), color (0..15), slide, porta, muted, written}`. `written` is there only on a note whose name was
+chosen in the Score ("Db" and not "C#"; for reading only, dropped where it is not the pitch). Missing fields take their
 defaults. A note can also carry its pitch bend line and its expression lanes as point lists:
 `bend = {{time, semis, curve, tension}, ...}`, `pressure = {{time, value}, ...}` (0..1) and
 `timbre = {{time, value}, ...}` (0..1, 0.5 is the centre), with `time` in ticks from the note's
 start (see [mpe.md](mpe.md)).
+
+A note also has these fields when they are set. A script that does not name them gives them back
+unchanged, and a copy of a note takes them along; a note table made from nothing has none of them.
+
+| Field | Meaning |
+|---|---|
+| `vib` | the note's vibrato: `{depth (cents, 0..1200), rate (Hz, or beats per cycle with sync = true), sync, delay, fadeIn, fadeOut (parts of the note, 0..1), inCurve, outCurve (-1..1), shape (0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down), phase (0..1), rateEnd (0 = steady), centre (0..1)}`; `vib = nil` takes it off |
+| `program` | a program change (0..127) sent just before the note |
+| `group` | number of the note group it belongs to (1 and up) |
+| `step` | true for a Channel rack step shown in the piano roll |
+| `frac`, `endFrac` | the start's and the end's part of a tick (0 up to 1, and -1 to 1) of a note recorded with exact timing |
+| `tracker` | the tracker cells of a note imported from a module, as a string of bytes; copy it or set it to nil |
+| `word`, `wordGoesOn` | the word or syllable written under the note in the Score, and true when it goes on in the next note |
+
+`frac` belongs to the note's `time` and `endFrac` to its `length`. When a script changes `time`
+(moves or quantizes the note), `frac` is dropped and the note starts exactly on the new tick; when
+it changes `length`, `endFrac` is dropped. A new value the script gives them is kept.
 
 ### project.playlist
 

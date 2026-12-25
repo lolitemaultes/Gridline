@@ -17,6 +17,7 @@
 #include "../../engine/ChannelIns.h"
 #include "../Packs.h"
 #include "pixel.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -170,7 +171,7 @@ class PixelToneGen final : public Generator {
         int64_t f;
         if (scale_ == ScLinear) f = f0 - (static_cast<int64_t>(2 * i - M) * (static_cast<int64_t>(r.w) * Rl)) / Wd;
         else f = static_cast<int64_t>(N - i) * f0 * (9 - r.w / 32);
-        f = std::clamp<int64_t>(f, 40, std::max(40, fmax));
+        f = gl::clampSafe<int64_t>(f, 40, std::max(40, fmax));
         r.inc = static_cast<uint32_t>((static_cast<uint64_t>(f) << 32) / static_cast<uint64_t>(sr_));
         if (scale_ == ScHarmonics && f > Fc) {
           const float g = std::max(0.f, 1.f - static_cast<float>(f - Fc) / 480.f);

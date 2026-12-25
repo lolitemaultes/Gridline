@@ -21,13 +21,17 @@
 #include "McpInternal.h"
 #include "MenuOps.h"
 #include "MixerOps.h"
+#include "NoteTools.h"
 #include "PluginBrand.h"
 #include "Project.h"
 #include "Settings.h"
 #include "StagePick.h"
 #include "StageRoomOps.h"
+#include "SurroundOps.h"
 #include "TrackModes.h"
 #include "../engine/pitch/ScribeCommands.h"
+#include "../packs/scribe/scribe_take.h"
+#include <filesystem>
 
 namespace gl::mcp::detail {
 
@@ -45,7 +49,7 @@ struct Kind {
 };
 
 const std::vector<Kind>& kinds() {
-  static const std::vector<Kind> v = {
+  static std::vector<Kind> v = {
       {"song", "", "Song settings (the collections are their own paths: channel/N, pattern/N, mixer/N, ...)",
        {{"info", "title, author, genre, url, comments (strings), created, workTime (seconds)"},
         {"tempo", "BPM"},
@@ -60,27 +64,39 @@ const std::vector<Kind>& kinds() {
         {"masterPitch", "semitones"},
         {"autoCrossfades", "overlapping audio clips crossfade"},
         {"panLaw", "0 balance, 1 constant power, 2 Stage placement"},
+        {"ownWords", "how words are sung in this song: word, split (its syllables, \"riv-er\"), sounds"},
         {"rackAutoLanes", "the rack's automation lanes for song and mixer parameters, kept across patterns: owner, index, name, color"},
         {"stage", "the first Stage room (use room/1)"},
-        {"live", "the clip grid (Pads, Clips): areaEnd (clips starting before this tick are launched by hand), sceneLen (a scene's "
-                 "length in ticks, 0: four bars), scenes (use scene/N), keptSends [mixer, to, level, preFader, index]"},
+        {"live", "the clip grid (Pads): areaEnd (clips starting before this tick are launched by hand), sceneLen (a scene's "
+                 "length in ticks, 0: four bars), gridOnly (true: a clip grid only, no Playlist shows it and the song starts at areaEnd; the beat positions every other tool reads and takes then count from that start, the grid's clips at negative beats), "
+                 "scenes (use scene/N), keptSends [mixer, to, level, preFader, index]"},
         {"perform", "the Pads view: xfade (crossfader 0..1), xfadeCurve (0 smooth, 1 sharp cut, 2 linear), macros [{name, value}] x 8"},
         {"channelGroups", "channel rack display group names"},
         {"patternGroups", "named pattern sets: name, patterns (pattern ids)"},
         {"flExportGridline", "how Gridline-only plugins are written in .flp exports: render, suite, suite+fallback"},
-        {"trackReceipt", "Track Receipt fields (object)"},
+        {"trackReceipt", "Track Receipt fields (object: categories, fees, shares, entries, kept versions; track_receipt measures)"},
         {"cycle", "the loop range: start, end (ticks), on"},
         {"projectEnd", "the song's end marker in ticks (0: the end of the last clip)"},
-        {"lfos", "the LFO board (use lfo/N; a new entry without an id gets one)"},
+        {"lfos", "the Modulation board's sources (use lfo/N; a new entry without an id gets one)"},
         {"harmony", "the chord lane and the song key: {v, keys [{id, pos, root, scale}], chords [{id, start, length, ...}]} (use the chord_lane tool)"},
-        {"smooth", "the Smooth layout's song data: controls [[strip mixer id, position 0..63, plugin owner id, parameter index]] (Smart Controls mapped by hand); library (open or closed, the Library pane) is view state the app keeps without an undo step and is not changed here"},
+        {"smooth", "data of the Smooth layout, which is not in this version (kept as it is): controls [[strip mixer id, position 0..63, plugin owner id, parameter index]] (Smart Controls mapped by hand); library (open or closed, the Library pane) is view state the app keeps without an undo step and is not changed here"},
         {"strictXm", "the Tracker's .xm limits: enabled, channels (0 auto, else 4..32 even)"},
+        {"surround", "5.1 / 7.1 surround: layout (off, 5.1, 7.1), lfeLowpass (Hz 40..200, the Sub crossover), bassToSub (kept; not used by playback yet), centre (all or voice), fromPan (places seeded from pan), foldFiles (the 5.1 / 7.1 audio files played folded to stereo instead of their front pair: file paths as the project names them)"},
+        {"video", held::video() ? "the song's video (read only here: set_video changes how it plays): sources [{path, name, size, fingerprint, width, height, fps [frames, seconds], dropFrame, frames, timecode (of its first frame, as a frame number), sounds [{name, channels, rate}]}], active (the one shown, from 0), start (where its first frame sits, in its own frames from the song's start), locked, muted, gain (dB, -60 is silent), sound (which of its sounds plays, from 0), inExports (the Export audio window includes its sound)"
+                          : "kept from a later Gridline, as it is (read only)"},
+        {"videoRow", held::video() ? "whether this person's Playlist shows the video's row (read only)" : "kept from a later Gridline, as it is (read only)"},
+        {"timecode", held::video() ? "the song's own timecode (read only here: set_video changes it): fps [frames, seconds], dropFrame, start (the timecode of the song's start, as a frame number)"
+                          : "kept from a later Gridline, as it is (read only)"},
         {"ara", "ARA plug-in documents (read only: written by the plug-ins; Edit in ARA plug-in is an app command)"},
         {"historyCheckpoints", "named undo history checkpoints (read only)"},
+        {"uses", "parts of the song an older Gridline would lose on saving: part, name (read only: written with the song)"},
         {"pluginWindows", "plugin windows open when saved [[owner, slot]] (read only: the windows tool opens them)"},
         {"workspaces", "the opt-in copy of the person's workspaces (read only)"},
         {"portLinks", "this computer's JACK / PipeWire port connections (read only)"},
-        {"collabChat", "the shared project's chat (read only: messages are sent from the Chat panel)"}}},
+        {"takeComps", "comp versions of take groups: [{group, active, versions [{name, pieces [[take, from, to]]}], starts [[take, ticks]] for takes begun elsewhere}], ticks from where the group's recording starts (read only: the active version is the clips that play; versions are made and switched in the app)"},
+        {"recordSetups", "this computer's record setups: named arms and inputs [{name, tracks [{track, armed, input, stereo, monitor, recPoint, trim, invert}]}] (read only: not sent to collaborators; saved and recalled on the Record window's Inputs page)"},
+        {"collabChat", "the shared project's chat (read only: messages are sent from the Chat panel)"},
+        {"flOriginElsewhere", "true: somebody else in the shared project imported it from FL Studio and holds what an exact .flp export needs (read only)"}}},
       {"channel", "channels", "A channel rack channel: instrument, strip, routing and note settings",
        {{"name", "name"},
         {"color", "colour (\"#RRGGBB\" accepted)"},
@@ -93,6 +109,7 @@ const std::vector<Kind>& kinds() {
         {"transpose", "whole semitones -48..48 added to every note"},
         {"fine", "cents -200..200"},
         {"sustainPedal", "the sustain pedal is down"},
+        {"midiCc", "MIDI controllers of the channel for its instrument: cc, value 0..127 (where nothing moves it). Sent once automation or a link moves param \"cc11\""},
         {"notes", "the track notes (note text: # heading, - list, [ ] task, [label](gl:ch/<id>) references; see the notes tool)"},
         {"braid", "the Braid board record (front panel knobs, card places, snapshots), compact JSON text"},
         {"rackHidden", "hidden from the channel rack (it still plays)"},
@@ -100,7 +117,7 @@ const std::vector<Kind>& kinds() {
         {"auxOuts", "mixer track ids of a multi-output instrument's extra outputs"},
         {"midiOutPort", "MIDI out port 0..255 of a hosted plugin (-1 none)"},
         {"midiInPort", "MIDI in port 0..255 (-1 none)"},
-        {"noteFx", "note processors (plugin states, in order)"},
+        {"noteFx", "note effects (plugin states, in order; \"off\": true on a switched-off one)"},
         {"swingMix", "share of the song swing 0..1"},
         {"timeShift", "beats 0..1 every note starts later"},
         {"polyphony", "maximum sounding notes (0 unlimited)"},
@@ -120,6 +137,7 @@ const std::vector<Kind>& kinds() {
         {"keyLo", "lowest key that plays"},
         {"keyHi", "highest key that plays"},
         {"swingTruncate", "swung steps end at their unswung end"},
+        {"score", "how the Score writes it: clef (treble, bass, alto, tenor, grand, drums; none: automatic), written (semitones it is written above what sounds, 2 for a B flat clarinet; the sound stays)"},
         {"automationLanes", "the rack's automation lanes for this channel's parameters, kept across patterns: index, name, color"},
         {"audioClip", "a playlist audio clip source"},
         {"icon", "track icon number"},
@@ -176,6 +194,7 @@ const std::vector<Kind>& kinds() {
         {"narrow", "a slim strip"},
         {"groupLink", "the group's faders move together"},
         {"groupFolded", "the group shows as one strip"},
+        {"groupArm", "arming one member arms the whole group (set on every member alike; arming itself is each person's own)"},
         {"recordSafe", "cannot be armed"},
         {"inputTrim", "input gain in dB -24..24"},
         {"inputInvert", "input polarity inverted"},
@@ -183,6 +202,10 @@ const std::vector<Kind>& kinds() {
         {"braid", "the Braid board record of the track, compact JSON text"},
         {"flIcon", "icon number from an imported .flp, kept for export"},
         {"freeze", "frozen render (read only)"},
+        {"az", "surround place: degrees round the listener -180..180 (0 front centre, + right); absent: not placed yet"},
+        {"spread", "surround width round the circle 0..1 (0.35 a stereo track)"},
+        {"sub", "Sub (LFE) send 0..1"},
+        {"sbus", "a surround bus: the tracks routed into it are placed in its bed"},
         {"hibernate", "effects unloaded until needed"}}},
       {"track", "tracks", "A playlist track: name, colour, mute, height, live launching, folding, mode",
        {{"name", "name"},
@@ -196,7 +219,7 @@ const std::vector<Kind>& kinds() {
         {"xfade", "crossfader side 0 none, 1 A, 2 B"},
         {"groupSize", "number of following tracks in its group"},
         {"folded", "group folded"},
-        {"locked", "clips cannot be edited"},
+        {"locked", "its clips cannot be edited: an edit of them fails until this is false"},
         {"icon", "icon number"},
         {"mode", "0 unassigned, 1 audio, 2 instrument"},
         {"mixer", "linked mixer track id"},
@@ -231,6 +254,8 @@ const std::vector<Kind>& kinds() {
         {"stretch", "time factor"},
         {"syncBpm", "follows the song tempo, natural speed at this tempo"},
         {"tempoLock", "locked to the tempo"},
+        {"withVideo", held::video() ? "audio separated from the song's video: keeps to its picture when the tempo or the video moves" : "set by a later Gridline: the clip keeps its place in time when the tempo changes"},
+        {"videoEdge", "with withVideo: where its sound is to begin, in its sample's seconds (audioStart can lie up to a tick later)"},
         {"reverse", "plays backwards"},
         {"group", "clip group id"},
         {"warp", "warp markers"},
@@ -278,7 +303,9 @@ const std::vector<Kind>& kinds() {
         {"keyRoot", "key marker root 0..11 (-1 none)"},
         {"keyScale", "key marker scale index"},
         {"meterForPatterns", "new patterns made in this meter section take its meter"},
-        {"noteId", "the id note references use (gl:marker/<id>)"}}},
+        {"noteId", "the id note references use (gl:marker/<id>)"},
+        {"location", "location number 1..99 (absent: none; unique per arrangement)"},
+        {"end", "a range location's end in ticks (absent: a point)"}}},
       {"room", "stageRooms", "A Stage room (room/1 is the first): space, width, depth law",
        {{"name", "name"},
         {"color", "colour"},
@@ -312,9 +339,13 @@ const std::vector<Kind>& kinds() {
         {"action", "global action instead of a parameter (0 none)"},
         {"osc", "OSC address"},
         {"hires", "a 14-bit CC (its fine part on CC + 32)"}}},
-      {"modlink", "modLinks", "An internal controller link: a controller plugin output drives a parameter",
-       {{"sourceOwner", "channel or mixer track id of the controller"},
-        {"sourceSlot", "-1 the channel's instrument, 0..9 a mixer slot"},
+      {"modlink", "modLinks",
+       "A modulation link: a Modulation board source (LFO, chaos, random, envelope: sourceSlot -3, sourceOwner = its id), a "
+       "layer macro (sourceSlot -2, sourceOutput = the macro 0..7) or a controller plugin's output drives a parameter "
+       "(modulate / unmodulate make and remove them)",
+       {{"id", "the link's own id (kept by every edit; collaborators merge links by it; a new link without one gets one)"},
+        {"sourceOwner", "channel or mixer track id of the controller"},
+        {"sourceSlot", "-1 the channel's instrument, 0..9 a mixer slot, -2 a layer macro, -3 a Modulation board source (sourceOwner is its id)"},
         {"sourceOutput", "controller output"},
         {"owner", "target object id"},
         {"index", "target parameter index"},
@@ -327,15 +358,15 @@ const std::vector<Kind>& kinds() {
         {"formula", "formula"},
         {"smoothMs", "smoothing"},
         {"enabled", "on"},
-        {"mode", "0 the source sweeps min..max, 1 it swings the parameter around its own value by amount (LFO board links)"},
+        {"mode", "0 the source sweeps min..max, 1 it swings the parameter around its own value by amount (Modulation board links)"},
         {"amount", "mode 1: -1..1 of the range"},
         {"direction", "mode 1: 0 both ways, 1 up only, 2 down only"},
         {"invert", "the source turned over for this link"}}},
-      {"lfo", "lfos", "An LFO of the LFO board (song-wide; its targets are modlinks with sourceSlot -3 and sourceOwner = its id)",
+      {"lfo", "lfos", "A source of the Modulation board: LFO, chaos, random or envelope (song-wide; its targets are modlinks with sourceSlot -3 and sourceOwner = its id)",
        {{"name", "name (empty: LFO n)"},
         {"colour", "board colour 0..7"},
         {"on", "running"},
-        {"kind", "0 LFO, 1 chaos, 2 random"},
+        {"kind", "0 LFO, 1 chaos, 2 random, 3 envelope"},
         {"shape", "0 sine, 1 triangle, 2 saw up, 3 saw down, 4 square, 5 random hold, 6 random glide, 7 drawn"},
         {"pulseWidth", "square: part of the cycle spent high"},
         {"randomSteps", "random: values per cycle 1, 2, 4, 8, 16"},
@@ -358,8 +389,15 @@ const std::vector<Kind>& kinds() {
         {"trigger", "random: 0 tempo, 1 Hz, 2 each note, 3 roll"},
         {"centred", "random: values gather round the middle"},
         {"quantise", "random: 0 off, else 2..16 levels"},
-        {"roll", "random: roll presses so far"}}},
-      {"scene", "", "A scene of the clip grid (Pads, Clips): scene/1 is the first row of the live area",
+        {"roll", "random: roll presses so far"},
+        {"attackMs", "envelope: attack 0..10000 ms"},
+        {"decayMs", "envelope: decay 0..10000 ms"},
+        {"sustain", "envelope: sustain 0..1 of the peak"},
+        {"releaseMs", "envelope: release 0..10000 ms"},
+        {"legato", "envelope: overlapping notes do not restart it"},
+        {"velAmount", "envelope: 0..1, how much a soft note lowers the peak"},
+        {"home", "where it was made: a channel or mixer track id (display only; absent = the project)"}}},
+      {"scene", "", "A scene of the clip grid (Pads): scene/1 is the first row of the live area",
        {{"name", "name"},
         {"color", "colour"},
         {"tempo", "BPM applied when it launches (0 none)"},
@@ -379,6 +417,13 @@ const std::vector<Kind>& kinds() {
         {"loupeWarp", "Loupe's warp markers not applied yet"},
         {"model", "a structured plugin document"}}},
   };
+  // K-603: the sung words are described only with Voice, the instrument that sings them.
+  static const bool cut = [] {
+    if (!held::voice())
+      v[0].fields.erase(std::remove_if(v[0].fields.begin(), v[0].fields.end(), [](const auto& f) { return std::strcmp(f.first, "ownWords") == 0; }), v[0].fields.end());
+    return true;
+  }();
+  (void)cut;
   return v;
 }
 
@@ -412,8 +457,8 @@ bool number(const std::string& s, long long& out) {
 }
 
 const char* kPathHelp =
-    "paths: song, channel/N, pattern/N, mixer/N (0 = master), track/N, clip/<clip id>, automation/N, marker/N, room/N, "
-    "arrangement/N, link/N, modlink/N, lfo/N (the LFO board), scene/N (the clip grid's scenes) (numbers from 1 as on screen, "
+    "path is one of: song, channel/N, pattern/N, mixer/N (0 = master), track/N, clip/<clip id>, automation/N, marker/N, room/N, "
+    "arrangement/N, link/N, modlink/N, lfo/N (the Modulation board), scene/N (the clip grid's scenes) (numbers from 1 as on screen, "
     "except mixer and clip ids), optionally followed by keys "
     "inside the object (channel/2/echo)";
 
@@ -584,7 +629,7 @@ bool songCollection(const std::string& k) {
 
 // Song fields an assistant reads but does not write: the plug-ins', the session's or this computer's own.
 bool songReadOnly(const std::string& k) {
-  static const std::set<std::string> v = {"ara", "historyCheckpoints", "pluginWindows", "workspaces", "portLinks", "collabChat"};
+  static const std::set<std::string> v = {"video", "videoRow", "timecode", "ara", "historyCheckpoints", "uses", "pluginWindows", "workspaces", "portLinks", "recordSetups", "takeComps", "collabChat", "flOriginElsewhere"};
   return v.count(k) > 0;
 }
 
@@ -805,6 +850,7 @@ bool transplant(Document& d, const Ref& r, const Song& ns, const Json& patchKeys
     x.patternGroups = ns.patternGroups;
     x.trackReceipt = ns.trackReceipt;
     x.flExportGridline = ns.flExportGridline;
+    x.ownWords = ns.ownWords;
     x.rackAutoLanes = ns.rackAutoLanes;
     x.cycleStart = ns.cycleStart;
     x.cycleEnd = ns.cycleEnd;
@@ -816,6 +862,9 @@ bool transplant(Document& d, const Ref& r, const Song& ns, const Json& patchKeys
     x.smooth.controls = ns.smooth.controls;
     x.strictXm = ns.strictXm;
     x.xmChannels = ns.xmChannels;
+    const bool seed = ns.surround.on() && ns.surround.layout != x.surround.layout;
+    x.surround = ns.surround;  // K-480
+    if (seed) surround::seedFromPan(x);  // as surround::setLayout: tracks with no place yet get one from their pan
     x.nextId = std::max(x.nextId, ns.nextId);  // ids given to new LFOs, keys and chords (giveIds)
   });
   return true;
@@ -828,6 +877,7 @@ ToolResult tInspect(Environment& env, const Json& a) {
   std::string err;
   if (!parseRef(s, argStr(a, "path"), r, err)) return fail(err);
   Json doc = songToJson(s, false);
+  if (s.flOrigin.elsewhere) doc.object["flOriginElsewhere"] = jbool(true);  // K-566: written with the import data only
   Json* obj = locate(doc, s, r);
   if (!obj) return fail("nothing at " + argStr(a, "path"));
   Json* at = descend(obj, r.sub, false, err);
@@ -895,6 +945,10 @@ bool patchOne(Environment& env, const std::string& path, const Json& setIn, Json
   }
   if (kn == "song")
     for (const auto& [k, v] : set.object) {
+      if (k == "ownWords" && !held::voice()) {  // K-603
+        err = "\"ownWords\" cannot be set in this version: it has no instrument that sings words";
+        return false;
+      }
       if (songReadOnly(k)) {
         err = "\"" + k + "\" is read only here: " + songFieldAbout(k);
         return false;
@@ -914,6 +968,15 @@ bool patchOne(Environment& env, const std::string& path, const Json& setIn, Json
         err = "only an arrangement's name is set here: clips, tracks and markers of the current arrangement are clip/, track/ and marker/ paths";
         return false;
       }
+  if (const Json* list = kn == "channel" ? set.find("midiCc") : nullptr; list && list->is(Json::Type::Array))
+    for (const Json& x : list->array) {
+      const double cc = x.num("cc", -1), v = x.num("value", 0);
+      const char* why = cc == std::floor(cc) && cc >= 0 && cc <= 127 ? midiCcRefusal(static_cast<int>(cc)) : midiCcRefusal(0);
+      if (*why || v < 0 || v > 127) {
+        err = "midiCc: " + std::string(*why ? why : "Choose a value from 0 to 127");
+        return false;
+      }
+    }
   if ((kn == "channel" || kn == "mixer") && set.find("freeze")) {
     err = "freeze is made by rendering: use the app's freeze commands (list_commands query \"freeze\")";
     return false;
@@ -926,6 +989,9 @@ bool patchOne(Environment& env, const std::string& path, const Json& setIn, Json
     return false;
   }
   mergePatch(*obj, set);
+  if (kn == "marker" && set.num("location", 0) > 0)  // K-574: the number moves here, as in the window
+    for (Json& m : doc.object["markers"].array)
+      if (&m != obj && m.num("location", 0) == obj->num("location", 0)) m.object.erase("location");
   giveIds(doc, s);
   // K-483: the document is this build's own song, never an old file: the writer marks a song without
   // clip grid settings as an older version, and the loader's upgrade of older files (one clip a grid
@@ -936,6 +1002,7 @@ bool patchOne(Environment& env, const std::string& path, const Json& setIn, Json
     err = "that change does not make a valid project: " + err;
     return false;
   }
+  if (!allowPluginFiles(env, s, ns, set, err)) return false;  // K-483
   if (!transplant(d, r, ns, set, err)) {
     if (err.empty()) err = "could not change " + path;
     return false;
@@ -1012,7 +1079,7 @@ ToolResult tBatch(Environment& env, const Json& a) {
     const std::string name = c.text("tool");
     const std::string where = "call " + std::to_string(i + 1) + " (" + name + ")";
     const Tool* t = findTool(name);
-    if (!t) return fail(where + ": unknown tool (nothing was changed)");
+    if (!t) return fail(where + ": " + (heldTool(name) ? kHeldTool : "unknown tool") + " (nothing was changed)");
     if (t->prepare || t->writesFiles || !t->grouped || name == "batch")
       return fail(where + ": " + name + " cannot run inside a batch (renders, exports, saves, undo, redo and batches run on their own)");
     Json args = c.find("arguments") && c.find("arguments")->is(Json::Type::Object) ? *c.find("arguments") : Json::makeObject();
@@ -1047,8 +1114,9 @@ ToolResult tFind(Environment& env, const Json& a) {
   const size_t limit = static_cast<size_t>(argInt(a, "limit", 50));
   Json hits = Json::makeArray();
   size_t total = 0;
-  auto add = [&](const std::string& path, const char* kind, const std::string& label, const std::string& detail) {
-    if (q.empty() || (key(label).find(q) == std::string::npos && key(detail).find(q) == std::string::npos)) return;
+  auto add = [&](const std::string& path, const char* kind, const std::string& label, const std::string& detail,
+                 const char* words = "") {  // words: found by, not shown
+    if (q.empty() || (key(label).find(q) == std::string::npos && key(detail).find(q) == std::string::npos && key(words).find(q) == std::string::npos)) return;
     if (total++ >= limit) return;
     Json h = jobj({{"path", jstr(path)}, {"kind", jstr(kind)}, {"label", jstr(label)}});
     if (!detail.empty()) h.object["detail"] = jstr(detail);
@@ -1077,16 +1145,16 @@ ToolResult tFind(Environment& env, const Json& a) {
   for (size_t i = 0; i < s.live.scenes.size(); ++i)
     if (!s.live.scenes[i].name.empty()) add("scene/" + std::to_string(i + 1), "scene", s.live.scenes[i].name, "scene");
   for (size_t i = 0; i < s.harmony.chords.size(); ++i)
-    add("chord/" + std::to_string(i + 1), "chord", s.harmony.chords[i].symbol(), "chord at beat " + dump(beatsJ(s, s.harmony.chords[i].start)) + " (chord_lane)");
+    add("chord/" + std::to_string(i + 1), "chord", s.harmony.chords[i].symbol(), "chord at beat " + dump(songBeatsJ(s, s.harmony.chords[i].start)) + " (chord_lane)");
   for (size_t i = 0; i < s.harmony.keys.size(); ++i)
-    add("key/" + std::to_string(i + 1), "song key", harmony::keyName(s.harmony.keys[i]), "key from beat " + dump(beatsJ(s, s.harmony.keys[i].pos)) + " (chord_lane)");
+    add("key/" + std::to_string(i + 1), "song key", harmony::keyName(s.harmony.keys[i]), "key from beat " + dump(songBeatsJ(s, s.harmony.keys[i].pos)) + " (chord_lane)");
   if (argBool(a, "includePlugins", true)) {
     for (const auto& p : pluginCatalog())
       if (!p.hidden) add("plugin:" + p.type, "plugin type", p.name, p.type + " " + p.category + " " + pluginKeywords(p.type));
     for (const PluginInfo* p : dynamicPlugins()) add("plugin:" + p->type, "plugin type", p->name, p->type + " " + p->category);
   }
   if (argBool(a, "includeCommands", true) && env.app.available())
-    for (const auto& c : env.app.commands()) add(c.id, "app command", c.label, c.path + " " + c.hint);
+    for (const auto& c : env.app.commands()) add(c.id, "app command", c.label, c.path + " " + c.hint, keys::formerName(c.id));
   Json j = jobj({{"hits", hits}, {"total", jnum(static_cast<double>(total))}});
   if (total > hits.array.size()) j.object["truncated"] = jbool(true);
   if (q.empty()) j.object["hint"] = jstr("give a query");
@@ -1095,7 +1163,7 @@ ToolResult tFind(Environment& env, const Json& a) {
 
 // ======================================================= parameter paths ====
 // "song/tempo", "channel/2/volume", "channel/2/Cutoff" (a plugin parameter by name or number),
-// "mixer/3/pan", "mixer/3/slot/1/mix", "mixer/3/slot/1/Decay".
+// "mixer/3/pan", "mixer/3/slot/1/slotMix", "mixer/3/slot/1/Decay".
 bool paramArgsOfPath(const std::string& path, Json& args, std::string& err) {
   const auto parts = split(path, '/');
   args = Json::makeObject();
@@ -1138,9 +1206,9 @@ ToolResult tSetParameters(Environment& env, const Json& a) {
     const Json& c = list->array[i];
     const std::string path = c.text("path");
     Json args;
-    std::string err;
+    std::string err, note;
     ParamId id;
-    if (!paramArgsOfPath(path, args, err) || !resolveParam(d.song(), args, id, err))
+    if (!paramArgsOfPath(path, args, err) || !resolveParam(d.song(), args, id, err, &note))
       return fail("change " + std::to_string(i + 1) + " (" + path + "): " + err + " (nothing was changed)");
     auto desc = describeParam(d.song(), id);
     double v = c.num("value");
@@ -1156,6 +1224,7 @@ ToolResult tSetParameters(Environment& env, const Json& a) {
     if (!d.setParam(id, v, false)) return fail("change " + std::to_string(i + 1) + " (" + path + "): could not set it");
     Json pj = paramJson(d.song(), args.text("param"), id);
     pj.object["path"] = jstr(path);
+    if (!note.empty()) pj.object["note"] = jstr(note);
     out.array.push_back(std::move(pj));
   }
   return ok(jobj({{"params", out}}), std::to_string(out.array.size()) + " parameters set");
@@ -1166,14 +1235,15 @@ ToolResult tGetValues(Environment& env, const Json& a) {
   Json out = Json::makeArray();
   for (const auto& p : a.find("paths")->array) {
     Json args;
-    std::string err;
+    std::string err, note;
     ParamId id;
-    if (!paramArgsOfPath(p.str, args, err) || !resolveParam(s, args, id, err)) {
+    if (!paramArgsOfPath(p.str, args, err) || !resolveParam(s, args, id, err, &note)) {
       out.array.push_back(jobj({{"path", jstr(p.str)}, {"error", jstr(err)}}));
       continue;
     }
     Json pj = paramJson(s, args.text("param"), id);
     pj.object["path"] = jstr(p.str);
+    if (!note.empty()) pj.object["note"] = jstr(note);
     out.array.push_back(std::move(pj));
   }
   return ok(jobj({{"params", out}}), std::to_string(out.array.size()) + " parameters read");
@@ -1186,10 +1256,10 @@ Json transportJson(const Environment& env) {
   Json j = jobj({{"playing", jbool(env.host.playing())},
                  {"recording", jbool(env.host.recording())},
                  {"songMode", jbool(env.host.songMode())},
-                 {"position", beatsJ(s, env.host.position())}});
+                 {"position", env.host.songMode() ? songBeatsJ(s, env.host.position()) : beatsJ(s, env.host.position())}});
   const int p = s.patternIndex(env.host.currentPattern());
   if (p >= 0) j.object["pattern"] = jnum(p + 1);
-  if (sel.second > sel.first) j.object["timeSelection"] = jobj({{"from", beatsJ(s, sel.first)}, {"to", beatsJ(s, sel.second)}});
+  if (sel.second > sel.first) j.object["timeSelection"] = jobj({{"from", songBeatsJ(s, sel.first)}, {"to", songBeatsJ(s, sel.second)}});
   Json ch = Json::makeArray();
   for (ObjectId id : env.host.selectedChannels())
     if (s.channelIndex(id) >= 0) ch.array.push_back(jnum(s.channelIndex(id) + 1));
@@ -1204,7 +1274,7 @@ Json transportJson(const Environment& env) {
 ToolResult tTransport(Environment& env, const Json& a) {
   const std::string action = argStr(a, "action", "status");
   if (action != "status" && !env.allowTransport) return fail("the transport cannot be controlled here");
-  if (has(a, "position")) env.host.setPosition(std::max<Tick>(0, toTicks(env.doc.song(), argNum(a, "position"))));
+  if (has(a, "position")) env.host.setPosition(std::max<Tick>(0, env.host.songMode() ? songTicks(env.doc.song(), argNum(a, "position")) : toTicks(env.doc.song(), argNum(a, "position"))));
   if (action == "play") env.host.play(true);
   else if (action == "stop") env.host.play(false);
   else if (action == "toggle") env.host.play(!env.host.playing());
@@ -1244,7 +1314,7 @@ ToolResult tSelect(Environment& env, const Json& a) {
   }
   if (const Json* ts = a.find("timeSelection")) {
     if (ts->is(Json::Type::Null)) env.host.setTimeSelection(0, 0);
-    else env.host.setTimeSelection(toTicks(s, ts->num("from")), toTicks(s, ts->num("to")));
+    else env.host.setTimeSelection(songTicks(s, ts->num("from")), songTicks(s, ts->num("to")));
   }
   return ok(transportJson(env), "selection");
 }
@@ -1319,7 +1389,12 @@ ToolResult tEditNotes(Environment& env, const Json& a) {
   else if (op == "flip_horizontal") ops::flipHorizontal(notes, sel);
   else if (op == "duplicate") ops::duplicate(notes, sel, beats(1.0));
   else if (op == "delete") ops::deleteNotes(notes, sel);
-  else return fail("unknown op \"" + op + "\"");
+  else if (op == "stretch") {  // K-499: as the piano roll's Stretch selection
+    if (!has(a, "amount") || amount < tools::kScaleTimeMin || amount > tools::kScaleTimeMax) return fail("stretch needs amount: a factor from 0.0625 to 16 (2 = twice as slow)");
+    Tick first = 0, last = 0;
+    tools::timeSpan(notes, sel, first, last);
+    tools::scaleTime(notes, sel, first, amount);
+  } else return fail("unknown op \"" + op + "\"");
   const size_t n = notes.size();
   if (!d.setNotes(p->id, c->id, std::move(notes), op)) return fail("could not change the notes");
   return ok(jobj({{"op", jstr(op)}, {"notesChosen", jnum(static_cast<double>(chosen))}, {"notes", jnum(static_cast<double>(n))}}),
@@ -1560,6 +1635,14 @@ const char* kNeedsApp = "this needs the Gridline app: connect to the running app
 
 bool blockedCommand(const std::string& id) { return refusedCommand(id); }
 
+// K-483: what run_command still does while changes are only proposed: it opens Gridline's own windows and the pages of Settings.
+// Everything else acts at once or some frames later, where no proposal holds it back, so it is refused whatever it is called: a new
+// kind of row too. (A plugin's window is part of the project: Song::pluginWindows.)
+bool runsWhileProposing(const AppBridge::Command& r) {
+  const auto starts = [&](const char* s) { return r.id.rfind(s, 0) == 0; };
+  return (r.kind == "window" && starts("win:") && !starts("win:chan:") && !starts("win:fx:")) || (r.kind == "setting" && starts("set:"));
+}
+
 ToolResult tListCommands(Environment& env, const Json& a) {
   std::vector<AppBridge::Command> rows;
   const bool app = env.app.available();
@@ -1577,6 +1660,9 @@ ToolResult tListCommands(Environment& env, const Json& a) {
       rows.push_back(std::move(r));
     }
   }
+  // The palette's help topics are not commands: the help tool reads them (K-535, user 12-14). Without this the
+  // list grew by every help topic (2,288 rows at 0.8.0) past what a client can page through.
+  rows.erase(std::remove_if(rows.begin(), rows.end(), [](const AppBridge::Command& r) { return r.kind == "help"; }), rows.end());
   std::vector<cmdpal::Entry> entries;
   for (const auto& r : rows) {
     cmdpal::Entry e;
@@ -1585,7 +1671,7 @@ ToolResult tListCommands(Environment& env, const Json& a) {
     e.label = r.label;
     e.path = r.path;
     e.shortcut = r.shortcut;
-    e.alias = r.hint + " " + r.id;
+    e.alias = r.hint + " " + r.id + " " + keys::formerName(r.id);
     e.enabled = r.enabled;
     entries.push_back(std::move(e));
   }
@@ -1606,7 +1692,7 @@ ToolResult tListCommands(Environment& env, const Json& a) {
     if (!r.hint.empty()) j.object["hint"] = jstr(r.hint);
     if (!r.enabled) j.object["enabled"] = jbool(false);
     if (r.checkable) j.object["checked"] = jbool(r.checked);
-    if (blockedCommand(r.id)) j.object["blocked"] = jbool(true);
+    if (blockedCommand(r.id) || (env.propose && !runsWhileProposing(r))) j.object["blocked"] = jbool(true);
     list.array.push_back(std::move(j));
   }
   Json j = jobj({{"commands", list}, {"total", jnum(static_cast<double>(ranked.size()))}});
@@ -1618,16 +1704,29 @@ ToolResult tListCommands(Environment& env, const Json& a) {
 ToolResult tRunCommand(Environment& env, const Json& a) {
   if (!env.app.available()) return fail(kNeedsApp);
   const std::string id = argStr(a, "id");
-  if (blockedCommand(id)) return fail("\"" + id + "\" would close or replace the open project: ask the user to do it in Gridline");
+  if (blockedCommand(id)) return fail("\"" + id + "\" would close Gridline or replace the open project: ask the user to do it in Gridline");
   bool found = false;
   AppBridge::Command row;
   for (const auto& r : env.app.commands())
     if (r.id == id) row = r, found = true;
   if (!found) return fail("no command \"" + id + "\" (list_commands with a query finds the ids)");
+  if (env.propose && !runsWhileProposing(row))
+    return fail("\"" + row.label + "\" acts at once, so it cannot wait for the user while changes are only proposed." + kNotProposed);
   if (!row.enabled) return fail("\"" + row.label + "\" cannot run now" + (row.hint.empty() ? "" : ": " + row.hint));
   bool queued = false;
   std::string err;
-  if (!env.app.runCommand(id, queued, err)) return fail(err.empty() ? "could not run \"" + row.label + "\"" : err);
+  // K-483: some menu rows are switches that are the user's (keeping their audio, listening to what they play):
+  // set_setting refuses them, so a row that moves one is put back.
+  std::vector<std::pair<std::string, bool>> mine;
+  if (env.app.settings)
+    for (const auto& k : env.app.settings->keys())
+      if (const Json* v = env.app.settings->value(k); v && v->is(Json::Type::Bool) && settingAccess(k) == SettingAccess::ReadOnly) mine.push_back({k, v->boolean});
+  const bool ran = env.app.runCommand(id, queued, err);
+  std::string moved;
+  for (const auto& [k, was] : mine)
+    if (env.app.settings->getBool(k) != was) env.app.settings->set(k, was), moved = k;
+  if (!moved.empty()) return fail("\"" + row.label + "\" (setting " + moved + ") is the user's to switch: ask them to do it in Gridline");
+  if (!ran) return fail(err.empty() ? "could not run \"" + row.label + "\"" : err);
   Json j = jobj({{"id", jstr(id)}, {"label", jstr(row.label)}, {"ran", jbool(!queued)}});
   if (queued) j.object["queued"] = jstr("runs in the next frames (a keyboard command of an editor); check its effect with the read tools");
   return ok(j, "ran \"" + row.label + "\"");
@@ -1713,13 +1812,13 @@ const std::vector<std::pair<const char*, std::vector<const char*>>>& examples() 
        {"{\"calls\": [{\"tool\": \"add_pattern\", \"arguments\": {\"name\": \"Verse\", \"bars\": 2}}, {\"tool\": \"set_steps\", \"arguments\": {\"pattern\": 2, "
         "\"channel\": 1, \"steps\": [100,0,0,0,100,0,0,0,100,0,0,0,100,0,0,0]}}, {\"tool\": \"add_clip\", \"arguments\": {\"pattern\": 2, \"track\": 1, \"start\": 0}}]}"}},
       {"set_parameters",
-       {"{\"changes\": [{\"path\": \"song/tempo\", \"value\": 124}, {\"path\": \"channel/1/volume\", \"value\": 0.7}, {\"path\": \"mixer/2/slot/1/mix\", \"value\": 0.5}]}",
+       {"{\"changes\": [{\"path\": \"song/tempo\", \"value\": 124}, {\"path\": \"channel/1/volume\", \"value\": 0.7}, {\"path\": \"mixer/2/slot/1/slotMix\", \"value\": 0.5}]}",
         "{\"changes\": [{\"path\": \"channel/2/Cutoff\", \"value\": 0.3, \"normalized\": true}]}"}},
       {"get_values", {"{\"paths\": [\"song/tempo\", \"mixer/0/volume\", \"channel/2/1\"]}"}},
       {"set_notes",
        {"{\"pattern\": 1, \"channel\": 2, \"notes\": [{\"start\": 0, \"length\": 1, \"pitch\": 48}, {\"start\": 1, \"length\": 0.5, \"pitch\": 55, "
         "\"velocity\": 90, \"bend\": [[0, 0], [0.5, 2]]}]}"}},
-      {"edit_notes", {"{\"pattern\": 1, \"channel\": 2, \"op\": \"quantize\", \"amount\": 0.25}", "{\"pattern\": 1, \"channel\": 2, \"op\": \"transpose\", \"amount\": 12, \"lowestPitch\": 60}"}},
+      {"edit_notes", {"{\"pattern\": 1, \"channel\": 2, \"op\": \"quantize\", \"amount\": 0.25}", "{\"pattern\": 1, \"channel\": 2, \"op\": \"transpose\", \"amount\": 12, \"lowestPitch\": 60}", "{\"pattern\": 1, \"channel\": 2, \"op\": \"stretch\", \"amount\": 1.5}"}},
       {"set_send", {"{\"mixer\": 1, \"to\": 5, \"level\": 0.6}", "{\"mixer\": 2, \"to\": 3, \"level\": 1, \"sidechain\": true}", "{\"mixer\": 1, \"to\": 5, \"level\": 0}"}},
       {"list_commands", {"{\"query\": \"metronome\"}", "{\"kind\": \"window\"}"}},
       {"run_command", {"{\"id\": \"cmd:options.metronome\"}"}},
@@ -1733,8 +1832,20 @@ const std::vector<std::pair<const char*, std::vector<const char*>>>& examples() 
                       "{\"action\": \"to_pattern\", \"pattern\": 1, \"channel\": 3, \"octave\": 4}", "{\"action\": \"generate\", \"count\": 4, \"adventure\": 0.5}"}},
       {"notes", {"{\"action\": \"append\", \"text\": \"## Mix\\n[ ] check the low end\"}", "{\"action\": \"reference\", \"path\": \"channel/2\"}",
                  "{\"action\": \"todos\"}", "{\"action\": \"read\", \"target\": \"channel/2\"}"}},
-      {"layout", {"{}", "{\"switch\": \"clips\"}"}},
-      {"browse", {"{\"query\": \"kick type:audio\"}", "{\"query\": \"loop bpm:120-130 key:Am\"}"}},
+      {"layout", {"{}", "{\"switch\": \"tracker\"}"}},
+      {"browse", {"{\"query\": \"kick type:audio\"}", "{\"query\": \"loop bpm:120-130 key:Am\"}",
+                  "{\"type\": \"kick\", \"tone\": \"dark\", \"shot\": \"oneshot\"}", "{\"shot\": \"loop\", \"fits_song\": true}"}},
+      {"similar_samples", {"{\"path\": \"/home/me/Samples/Kicks/kick_01.wav\", \"count\": 10}",
+                           "{\"path\": \"/home/me/Samples/Kicks/kick_01.wav\", \"same_pack\": true}"}},
+      {"library_status", {"{}"}},
+      {"list_versions", {"{}"}},
+      {"plugin_report", {"{}", "{\"measure\": true, \"seconds\": 20}"}},
+      {"ui_tree", {"{\"window\": \"Mixer\", \"interactive\": true}", "{\"unnamed\": true, \"limit\": 50}"}},
+      {"render_in_place", {"{\"clips\": [57]}", "{\"tracks\": [3], \"mute_source\": true}"}},
+      {"set_video", {"{\"mute\": false, \"volume_db\": -6}", "{\"timecode\": \"01:00:00:00\", \"fps\": \"25\"}"}},
+      {"separate_video_audio", {"{}", "{\"sounds\": [1, 2]}"}},
+      {"keep_version", {"{\"note\": \"before the new chorus\"}", "{}"}},
+      {"restore_version", {"{\"id\": \"20261207T101500Z-000012-4321\"}"}},
       {"add_channel", {"{\"plugin\": \"gl.synth\", \"name\": \"Lead\"}", "{\"sample\": \"Samples/kick.wav\"}"}},
   };
   return v;
@@ -1749,9 +1860,12 @@ std::string overviewText() {
          "macros). batch runs many calls as one undo step. chord_lane edits the song's chords and key, notes reads and writes the "
          "project, track and Notes plugin notes (with references and to-dos), layout lists and switches the window layouts, "
          "browse searches the browser's library and add_channel with sample makes a Sampler channel from a file. "
+         "modulate links an LFO, envelope, random or chaos source of the Modulation board (or a new one) or a macro to any "
+         "parameter, unmodulate takes links off, and get_parameters says what moves each parameter (modulatedBy). "
          "set_parameters / get_values take parameter paths (song/tempo, channel/2/volume, mixer/3/slot/1/<param>). "
          "In the app, list_commands and run_command reach every menu item, keyboard command, window, settings page and plugin of "
-         "the command palette; windows opens and closes windows; get_settings / set_setting read and change the user's settings "
+         "the command palette; windows opens and closes windows; ui_tree reads the interface as a screen reader does; get_settings / "
+         "set_setting read and change the user's settings "
          "(not the ones that decide what assistants, scripts, the network and files may do).\n"
          "Conventions: friendly tools use beats (quarter notes), numbers from 1 as on screen, mixer track 0 = master, plugin "
          "type ids (list_plugin_catalog); inspect / patch use the file's units (ticks, ids, colours as numbers or \"#RRGGBB\").\n"
@@ -1803,6 +1917,28 @@ ToolResult tHelp(Environment& env, const Json& a) {
 ToolResult tScribeNotes(Environment& env, const Json& a) {
   const pitch::scribe::cmd::Result r = pitch::scribe::cmd::run(env.doc, a);
   if (!r.ok) return fail(r.error);
+  return ok(r.data, r.summary);
+}
+
+// K-470 K6: scribe_analyse, scribe_update_engine, scribe_status (the same commands, op given).
+ToolResult tScribeOp(Environment& env, const char* op, const Json& a) {
+  Json args = a.is(Json::Type::Object) ? a : Json::makeObject();
+  args.object["op"] = Json::makeString(op);
+  return tScribeNotes(env, args);
+}
+
+// 0.8.0 (Scribe phases B-E): audio into Scribe and what its take becomes (packs/scribe/scribe_take.h).
+ToolResult tScribeTake(Environment& env, const std::string& op, const Json& a) {
+  namespace tk = packs::scribe::take;
+  if (env.propose && (op == "export_audio" || (op == "render" && argStr(a, "to", "clip") == "clip"))) return fail(kNoFilesProposed);
+  tk::Context ctx;
+  if (!env.projectPath.empty() && !env.propose) ctx.renderDir = (std::filesystem::path(env.projectPath).parent_path() / "Rendered").string();
+  ctx.readPath = [&env](const std::string& req, std::string& out, std::string& err) { return readableAudio(env, req, out, err); };
+  ctx.writePath = [&env](const std::string& req, std::string& out, std::string& err) {
+    return resolveWritePath(req, env.writeRoots(), {".wav"}, out, err);
+  };
+  const tk::Result r = tk::run(env.doc, op, a, ctx);
+  if (!r.ok) return fail(env.propose && op == "send_clip" ? r.error + ". " + kNoFilesProposed : r.error);  // (a clip that needs no new file goes)
   return ok(r.data, r.summary);
 }
 
@@ -1960,8 +2096,9 @@ void addMoreTools(std::vector<Tool>& v) {
       "transition_in, transition_out, level, formant, vibrato_rate, tremolo, fade_in, fade_out, consonants, breath; value), "
       "transition (seconds, with the next note), border (time: the border with the next touching note), split (at 0..1 of the "
       "note), join (with the next note), copy_edits (from a note onto the notes), delete, restore, reset (aspect), set_scale (key, "
-      "scale), set_reference (hz). notes: note numbers (1 = first); none = every note. The original audio is never changed. One "
-      "undo step.",
+      "scale), set_reference (hz). notes: note numbers (1 = first); none = every note. list also gives each note's confidence (and "
+      "its voice and doubled in chords and parts) and the Scribe's mode, analyser and renderer. The original audio is never "
+      "changed. One undo step.",
       objSchema({{"clip", intP("Audio clip id (get_playlist lists them)", 1, 4294967295.0)},
                  {"channel", intP(kChannelD, 1, 999)},
                  {"op", enumP("Operation", {"list", "set_pitch", "move_pitch", "centre", "correct", "quantize", "even_levels", "humanize", "set",
@@ -1993,16 +2130,89 @@ void addMoreTools(std::vector<Tool>& v) {
                                 "minor pentatonic, blues, chromatic", 32)}},
                 {"op"}),
       false, tScribeNotes);
+  if (held::scribe()) {  // 0.8.0 (Scribe phases B-E): held with Scribe, as scribe_notes
+    add("scribe_load_audio", "Scribe: load audio",
+        "Loads an audio file into a Scribe instrument channel (its notes are found afresh; undo brings the old audio and edits back), or "
+        "with mode new makes a new Scribe with it right below. path: inside the project folder, the export folder or the browser's library. "
+        "One undo step.",
+        objSchema({{"channel", intP(kChannelD, 1, 999)},
+                   {"path", strP("The audio file", 1024)},
+                   {"mode", enumP("replace (default): this Scribe's audio; new: a new Scribe below it", {"replace", "new"})}},
+                  {"channel", "path"}),
+        false, [](Environment& env, const Json& a) { return tScribeTake(env, "load_audio", a); });
+    add("scribe_send_clip", "Scribe: send a clip",
+        "Sends a playlist audio clip into Scribe with its trims, fades, gain and place (and its notes when it has note edits): into the "
+        "Scribe channel given, or a new Scribe. A stretched, pitched, reversed, looped or warped clip is made into a file first. The clip "
+        "is muted. One undo step.",
+        objSchema({{"clip", intP("Audio clip id (get_playlist lists them)", 1, 4294967295.0)}, {"channel", intP(kChannelD, 1, 999)}}, {"clip"}),
+        false, [](Environment& env, const Json& a) { return tScribeTake(env, "send_clip", a); });
+    add("scribe_record", "Scribe: record into it",
+        "Arms (arm true, default) or disarms recording into a Scribe channel: the mixer track it plays on is armed (a free one when it "
+        "plays on the master); when the next recording stops, the newest take on that track loads into the Scribe (every take stays on "
+        "the playlist, muted). op takes lists its recorded takes; load_take puts one of them back in. One undo step.",
+        objSchema({{"channel", intP(kChannelD, 1, 999)},
+                   {"arm", boolP("true: arm (default); false: disarm")},
+                   {"op", enumP("arm (default), takes (list the recorded takes), load_take (clip)", {"arm", "takes", "load_take"})},
+                   {"clip", intP("load_take: the take's clip id", 1, 4294967295.0)}},
+                  {"channel"}),
+        false, [](Environment& env, const Json& a) {
+          const std::string op = argStr(a, "op", "arm");
+          if (env.propose && op == "arm")  // (the next recording would go into this Scribe whatever becomes of the proposal)
+            return fail(std::string("Arming a recording acts on what the user records next, so it cannot be proposed.") + kNotProposed);
+          return tScribeTake(env, op == "arm" ? "record" : op, a);
+        });
+    add("scribe_render", "Scribe: render the take",
+        "Turns a Scribe channel's take into playlist audio: to clip (default) renders the edited take into a file and places it as an "
+        "audio clip where Scribe plays it (render in place); to playlist places the audio as a clip that keeps the notes as note edits. "
+        "Either way the Scribe is muted. One undo step.",
+        objSchema({{"channel", intP(kChannelD, 1, 999)}, {"to", enumP("clip (render in place) or playlist (a clip with the notes)", {"clip", "playlist"})}},
+                  {"channel"}),
+        false, [](Environment& env, const Json& a) { return tScribeTake(env, "render", a); });
+    add("scribe_to_pattern", "Scribe: notes to a pattern",
+        "Puts a Scribe channel's notes (edited pitch rounded, velocity from each note's level) in a pattern on a new channel "
+        "(instrument, default gl.synth), its pattern clip where the notes are sung. One undo step.",
+        objSchema({{"channel", intP(kChannelD, 1, 999)}, {"instrument", strP("The new channel's instrument type (gl.synth when not given)", 64)}},
+                  {"channel"}),
+        false, [](Environment& env, const Json& a) { return tScribeTake(env, "to_pattern", a); });
+    // K-470 K6 (k470-scribe-engine/PLAN.md 3.8)
+    add("scribe_analyse", "Scribe: analyse as",
+        "Reads a Scribe's sound again as a melody (one line of notes, the default) or as chords and parts (notes that may overlap: "
+        "chords, piano, guitar, a few sung parts; Beta). Its notes and their edits go; scribe_status shows how far the new reading "
+        "is. One undo step.",
+        objSchema({{"clip", intP("Audio clip id with note edits (get_playlist lists them)", 1, 4294967295.0)},
+                   {"channel", intP(kChannelD, 1, 999)},
+                   {"mode", enumP("melody or chords (chords and parts)", {"melody", "chords"})}},
+                  {"mode"}),
+        false, [](Environment& env, const Json& a) { return tScribeOp(env, "analyse", a); });
+    add("scribe_update_engine", "Scribe: update the note engine",
+        "Moves a Scribe made with an older note engine to the newest one, its edits carried over to the new notes. The first call "
+        "starts it; call again to apply it when it is done (state analysing or done; done lists edited notes that found no note). "
+        "One undo step.",
+        objSchema({{"clip", intP("Audio clip id with note edits (get_playlist lists them)", 1, 4294967295.0)}, {"channel", intP(kChannelD, 1, 999)}}),
+        false, [](Environment& env, const Json& a) { return tScribeOp(env, "update_engine", a); });
+    add("scribe_status", "Scribe: status",
+        "What a Scribe is doing: phase (loading, analysing, waiting, rendering, ready, failed) and percent, its notes, whether its take "
+        "is ready, how it is analysed (melody or chords), its analyser and renderer versions, whether a newer note engine exists, "
+        "and for a melody whether the sound reads as chords.",
+        objSchema({{"clip", intP("Audio clip id with note edits (get_playlist lists them)", 1, 4294967295.0)}, {"channel", intP(kChannelD, 1, 999)}}),
+        true, [](Environment& env, const Json& a) { return tScribeOp(env, "status", a); });
+    add("scribe_export_audio", "Scribe: export the take",
+        "Writes the edited take of a Scribe channel (the part it plays, before its level and fades) as a 32-bit WAV file.",
+        objSchema({{"channel", intP(kChannelD, 1, 999)}, {"path", strP("Output .wav, relative to the project folder (or the export folder)", 1024)}},
+                  {"channel", "path"}),
+        false, [](Environment& env, const Json& a) { return tScribeTake(env, "export_audio", a); });
+  }
   add("edit_notes", "edit notes",
       "Piano-roll operations on one channel's notes in a pattern, optionally only notes starting in from..to (beats) and within a "
       "pitch range: quantize (amount = grid in beats, ends), legato, transpose (semitones), nudge (beats), scale_velocity (factor), "
       "humanize (amount = timing in beats, velocityRange), strum / arpeggiate (beats per note), chop (beats), glue, flip_vertical, "
-      "flip_horizontal, duplicate (grid in beats), delete. One undo step." +
+      "flip_horizontal, duplicate (grid in beats), stretch (factor: starts and lengths around the first note, 2 = twice as slow), delete. "
+      "One undo step." +
           ex("edit_notes"),
       objSchema({{"pattern", intP(kPatternD, 1, 999)},
                  {"channel", intP(kChannelD, 1, 999)},
                  {"op", enumP("Operation", {"quantize", "legato", "transpose", "nudge", "scale_velocity", "humanize", "strum", "arpeggiate", "chop", "glue",
-                                            "flip_vertical", "flip_horizontal", "duplicate", "delete"})},
+                                            "flip_vertical", "flip_horizontal", "duplicate", "stretch", "delete"})},
                  {"amount", numP("The operation's amount (see the description)")},
                  {"ends", boolP("quantize: also the note ends")},
                  {"velocityRange", intP("humanize: velocity range", 0, 127)},
@@ -2092,9 +2302,12 @@ void addMoreTools(std::vector<Tool>& v) {
       true, tListCommands);
   add("run_command", "run an app command",
       "Runs one command of the app (a menu item, keyboard command, window, settings page or plugin row from list_commands), as the "
-      "user choosing it. Edits it makes are one undo step. Commands that close or replace the open project are refused." + ex("run_command"),
+      "user choosing it. Edits it makes are one undo step. A command whose label ends in ... only opens its window or question, "
+      "which the user answers. Commands that close or restart Gridline or replace the open project are refused, and so are "
+      "switches that are the user's (access user only). While changes are only proposed it opens windows and settings pages, no more." + ex("run_command"),
       objSchema({{"id", strP("Command id from list_commands", 512)}}, {"id"}), false, tRunCommand);
-  add("windows", "windows", "Lists Gridline's windows and whether each is open; opens or closes one by name.",
+  add("windows", "windows", "Lists Gridline's main windows and whether each is open; opens or closes one by name. Others (Track Receipt, Versions, Help, "
+      "Collaboration, Export ...) open with run_command.",
       objSchema({{"open", strP("Open this window", 128)}, {"close", strP("Close this window", 128)}}), false, tWindows)
       .grouped = false;
   add("get_settings", "read settings",
@@ -2120,7 +2333,9 @@ namespace gl::mcp {
 // the network and files may do stay with the user.
 const std::vector<std::string>& settingAccessRules() {
   static const std::vector<std::string> v = {"mcp.", "osc.", "collab.", "scripts.", "update.", "suite.", "import.", "file.", "files.", "audio.inputDevice",
-                                             "audio.jack.", "backup.location", "backup.autosave", "debug.logToFile", "logger.enabled", "general.startup", "keys.bindings"};
+                                             "audio.jack.", "backup.location", "backup.autosave", "debug.logToFile", "logger.enabled", "capture.enabled", "general.startup", "keys.bindings",
+                                             // K-483: folders and files chosen in a window, wherever the setting is kept
+                                             "export.clipsDir", "tracker.diskFolder", "receipt.licensedFolder", "midiImport.sf2", "patchplayer.files", "patchplayer.recent"};
   return v;
 }
 
@@ -2150,7 +2365,8 @@ bool refusedCommand(const std::string& id) {
                                {"Open...", false},      {"Open recent", true},     {"Open collaborative", true}, {"Open project", true},
                                {"Revert", true},        {"Join collaborative", true}, {"Welcome screen", true}, {"Quit", true},
                                {"Exit", false},         {"Close project", true},   {"Load demo song", true},  {"DAWproject file...", false},
-                               {"Recent projects", true}};
+                               {"Recent projects", true},
+                               {"Restart", true}};  // in safe mode, or normally
   size_t at = 5;
   while (at < id.size()) {
     size_t end = id.find('/', at);

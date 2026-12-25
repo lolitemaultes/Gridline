@@ -15,12 +15,25 @@
 #include "Generators.h"
 #include "Slicing.h"
 #include "KerfMarks.h"
+#include "AcidStep.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
 using namespace dsp;
 
 namespace {
+
+// K-481: the output DC blocker, settling to exact silence: once its input is exactly zero and what is left of the
+// previous sound is below -120 dB, it resets, so a silent engine writes zeros (and resting it changes nothing).
+inline double dcOut(dsp::DcBlock& d, double x) {
+  if (x == 0.0 && std::fabs(d.x1) < 1e-6 && std::fabs(d.y1) < 1e-6) {
+    d.reset();
+    return 0.0;
+  }
+  return d.process(x);
+}
+
 
 float param(const PluginState& s, int i, float dflt = 0.f) {
   return i >= 0 && i < static_cast<int>(s.params.size()) ? s.params[static_cast<size_t>(i)] : dflt;
@@ -228,7 +241,7 @@ class PadsGen final : public Generator {
       tap::play(smp);  // J-219
       double len = static_cast<double>(smp->frames()) - 2;
       double st = std::clamp(static_cast<double>(param(s, padE(pad, PadStart))) + L.start, 0.0, 1.0);
-      double en = std::clamp(L.end, std::min(st + 0.001, 1.0), 1.0);  // start at the very end: lo must not pass hi
+      double en = gl::clampSafe(L.end, std::min(st + 0.001, 1.0), 1.0);  // start at the very end: lo must not pass hi
       v.startPos = st * len, v.endPos = en * len;
       v.reverse = (param(s, padP(pad, PadReverse)) >= 0.5f) != L.reverse;
       v.rate = std::pow(2.0, (param(s, padP(pad, PadTune)) + L.tune) / 12.0) * smp->sampleRate / sr_;
@@ -612,6 +625,7 @@ class AcidGen final : public Generator {
     hpF_.setFreq(sr_, hp_);
     toneF_.setFreq(sr_, driveTone_);
     sqDc_.setFreq(sr_, 20);
+    outDc_.setFreq(sr_, 5.0);  // K-481
     seqOn_ = param(s, AcSeqOn) >= 0.5f;
     seqLen_ = std::clamp(static_cast<int>(param(s, AcSeqLength, 16) + 0.5f), 1, kAcSteps);
     shuffle_ = param(s, AcSeqShuffle), seqGate_ = param(s, AcSeqGate, 0.5f);
@@ -689,6 +703,7 @@ class AcidGen final : public Generator {
     amp_ = 0;
     f1_.reset();
     f2_.reset();
+    outDc_.reset();
     lastStep_ = -1;
     seqKeyOff(0);
   }
@@ -719,19 +734,9 @@ class AcidGen final : public Generator {
   // Internal 16-step sequencer, locked to the song position.
   void runSequencer(int i) {
     double beat = tick0_ + (blockPos_ + i) / spb_;
-    double stepF = beat * 4.0;
-    long k = static_cast<long>(std::floor(stepF));
-    double local = stepF - static_cast<double>(k);
-    if (k % 2 != 0) {  // shuffle delays the off-beat 16ths
-      double delay = shuffle_ * 0.5;
-      if (local < delay) {
-        --k;
-        local += 1.0;
-      } else {
-        local -= delay;
-      }
-    }
-    int step = static_cast<int>(((k % seqLen_) + seqLen_) % seqLen_);
+    double local = 0;
+    const long k = acidstep::stepAt(beat, shuffle_, local);  // (shared with the editor's step light)
+    int step = acidstep::stepIndex(k, seqLen_);
     if (k != lastStep_) {
       int prev = lastStep_ >= 0 ? static_cast<int>(((lastStep_ % seqLen_) + seqLen_) % seqLen_) : -1;
       lastStep_ = k;
@@ -809,7 +814,7 @@ class AcidGen final : public Generator {
       if ((ctr_++ & 7) == 0) {
         double env = fenv_ * (1 + acc_ * accent_);
         double kf = keyFollow_ > 0 ? std::pow(2.0, keyFollow_ * (pitch_ - 48.0) / 12.0) : 1.0;
-        double fc = std::clamp(cutoff_ * kf * std::pow(2.0, envMod_ * env * 4.5), 30.0, sr_ * 0.45);
+        double fc = gl::clampSafe(cutoff_ * kf * std::pow(2.0, envMod_ * env * 4.5), 30.0, sr_ * 0.45);
         double rs = std::min(0.98, reso_ * (1 + acc_ * accent_ * 0.3));
         f1_.set(sr_, fc, rs * 0.6);
         f2_.set(sr_, fc, rs);
@@ -822,6 +827,7 @@ class AcidGen final : public Generator {
       if (driveTone_ < 19900) y = toneF_.process(y);
       y *= amp_ * (0.8 + acc_ * accent_ * 0.5) * vol_;
       if (vx_.on) vx_.apply(y);  // K-193
+      y = dcOut(outDc_, y);  // K-481: the driven, resonant voice carried a DC offset (up to 23 % of RMS)
       L[i] += static_cast<float>(y);
       R[i] += static_cast<float>(y);
     }
@@ -856,6 +862,7 @@ class AcidGen final : public Generator {
   Noise noise_;
   Svf f1_, f2_;
   OnePole hpF_, toneF_, sqDc_;
+  DcBlock outDc_;  // K-481
   uint32_t ctr_ = 0;
 };
 
@@ -1425,7 +1432,7 @@ class SlicerGen final : public Generator {
     double sliceStart = static_cast<double>(starts_[k]);
     double sliceEnd = !playToEnd_ && k + 1 < nSlices_ ? static_cast<double>(starts_[k + 1]) : static_cast<double>(smp->frames() - 1);
     const double endPos = param(s, lp(slParam2(k, SliceEnd)), -1);
-    if (endPos >= 0 && !playToEnd_) sliceEnd = std::clamp(endPos * static_cast<double>(smp->frames()), std::min(sliceStart + 1, static_cast<double>(smp->frames() - 1)), static_cast<double>(smp->frames() - 1));
+    if (endPos >= 0 && !playToEnd_) sliceEnd = gl::clampSafe(endPos * static_cast<double>(smp->frames()), std::min(sliceStart + 1, static_cast<double>(smp->frames() - 1)), static_cast<double>(smp->frames() - 1));
     v.nmx = noteModX_, v.nmy = noteModY_, v.vel = vel;
     Mods m0;
     mods(v, m0);
@@ -1571,7 +1578,8 @@ class SlicerGen final : public Generator {
           v.on = false;
           break;
         }
-        double rel = (v.pos - v.start) / span;  // position in the slice, 0..1
+        // K-535: how far it has played through the slice, 0..1 (a reversed slice plays from its end)
+        double rel = (v.reverse ? v.end - v.pos : v.pos - v.start) / span;
         double f = 1;
         if (fadeIn_ > 0 && rel < fadeIn_) f *= rel / fadeIn_;
         if (fadeOut_ > 0 && rel > 1 - fadeOut_) f *= (1 - rel) / fadeOut_;
@@ -1666,7 +1674,12 @@ class SlicerGen final : public Generator {
     route(m, yDest_, (modY_ - 0.5) + v.nmy, yAmt_);
     // Velocity: full velocity is the slice as set, softer notes move down by the amount
     // (level keeps its own law, at note on).
-    if (velDest_ != pp::SlDestLevel) route(m, velDest_, (static_cast<double>(v.vel) - 1.0) * 0.5, velAmt_);
+    // K-535: the start point only moves forwards, so on Start softer notes start later (the source,
+    // never above 0, could not move it before).
+    if (velDest_ != pp::SlDestLevel) {
+      const double x = (static_cast<double>(v.vel) - 1.0) * 0.5;
+      route(m, velDest_, velDest_ == pp::SlDestStart ? -x : x, velAmt_);
+    }
   }
   // K-217: one envelope set, as configured (volume per sample, the others per block).
   struct EnvSet {
@@ -1734,7 +1747,7 @@ class SlicerGen final : public Generator {
     if (ftype_ > 0) {
       double fc = cutoff_ * std::pow(2.0, v.cutOct0 + m.oct);
       const double rs = std::clamp(reso_ + v.reso0 + m.reso, 0.0, 1.0);
-      fc = std::clamp(fc, 20.0, sr_ * 0.45);
+      fc = gl::clampSafe(fc, 20.0, sr_ * 0.45);
       v.filt[0].set(sr_, fc, rs), v.filt[1].set(sr_, fc, rs);
     }
   }

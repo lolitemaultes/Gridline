@@ -1,8 +1,11 @@
 #include "WorkerPool.h"
 #include "../core/ThreadJoin.h"
+#include "../core/RealtimeThread.h"
 #include "../core/ThreadName.h"
 #include "Denormals.h"
+#include <chrono>
 #include <cstdlib>
+#include <ctime>
 #include <thread>
 #if defined(__APPLE__)
 #include <dispatch/dispatch.h>
@@ -17,6 +20,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
+#include <cerrno>
 #endif
 
 namespace gl {
@@ -26,11 +30,18 @@ Semaphore::Semaphore() : h_(dispatch_semaphore_create(0)) {}
 Semaphore::~Semaphore() { dispatch_release(static_cast<dispatch_semaphore_t>(h_)); }
 void Semaphore::post() { dispatch_semaphore_signal(static_cast<dispatch_semaphore_t>(h_)); }
 void Semaphore::wait() { dispatch_semaphore_wait(static_cast<dispatch_semaphore_t>(h_), DISPATCH_TIME_FOREVER); }
+bool Semaphore::waitFor(uint64_t ns) {
+  return dispatch_semaphore_wait(static_cast<dispatch_semaphore_t>(h_), dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(ns))) == 0;
+}
 #elif defined(_WIN32)
 Semaphore::Semaphore() : h_(CreateSemaphoreW(nullptr, 0, 0x7fffffff, nullptr)) {}
 Semaphore::~Semaphore() { CloseHandle(static_cast<HANDLE>(h_)); }
 void Semaphore::post() { ReleaseSemaphore(static_cast<HANDLE>(h_), 1, nullptr); }
 void Semaphore::wait() { WaitForSingleObject(static_cast<HANDLE>(h_), INFINITE); }
+bool Semaphore::waitFor(uint64_t ns) {
+  const DWORD ms = static_cast<DWORD>((ns + 999999) / 1000000);
+  return WaitForSingleObject(static_cast<HANDLE>(h_), ms == 0 ? 1 : ms) == WAIT_OBJECT_0;
+}
 #else
 Semaphore::Semaphore() : h_(new sem_t) { sem_init(static_cast<sem_t*>(h_), 0, 0); }
 Semaphore::~Semaphore() {
@@ -42,7 +53,22 @@ void Semaphore::wait() {
   while (sem_wait(static_cast<sem_t*>(h_)) != 0) {
   }
 }
+bool Semaphore::waitFor(uint64_t ns) {
+  if (sem_trywait(static_cast<sem_t*>(h_)) == 0) return true;
+  timespec ts{};
+  clock_gettime(CLOCK_REALTIME, &ts);  // (sem_timedwait's clock)
+  const uint64_t t = static_cast<uint64_t>(ts.tv_nsec) + ns;
+  ts.tv_sec += static_cast<time_t>(t / 1000000000ull);
+  ts.tv_nsec = static_cast<long>(t % 1000000000ull);
+  while (sem_timedwait(static_cast<sem_t*>(h_), &ts) != 0)
+    if (errno != EINTR) return false;
+  return true;
+}
 #endif
+
+uint64_t Parking::steadyNs() {
+  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 
 WorkerPool::~WorkerPool() {
   quit_.store(true);
@@ -59,50 +85,31 @@ void WorkerPool::ensureThreads(int count) {
   spawned_.store(static_cast<int>(threads_.size()), std::memory_order_release);
 }
 
-namespace {
-// Workers do part of every audio block, and the audio thread waits for the
-// tasks they claimed: a worker the OS preempts for a scheduler quantum (10 ms)
-// stalls the whole block. Run them with real-time scheduling like the audio
-// thread itself (best effort: falls back to the default policy when refused).
-// GRIDLINE_NO_REALTIME=1 keeps every worker at normal priority.
-bool makeRealtime(int index) {
-  if (const char* off = std::getenv("GRIDLINE_NO_REALTIME"); off && *off && *off != '0') return false;
-#if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(_WIN32)
-  // No real-time throttling on the BSDs and Windows (Linux keeps 5% of the CPU for everything else):
-  // one CPU stays free of real-time workers, or an overloaded project could starve the rest of the system.
-  const unsigned cpus = std::thread::hardware_concurrency();
-  if (cpus == 0 || static_cast<unsigned>(index) >= cpus - 1) return false;
-#else
-  (void)index;
-#endif
-#if defined(__APPLE__)
-  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  mach_timebase_info_data_t tb;
-  mach_timebase_info(&tb);
-  const double ticksPerMs = 1e6 * static_cast<double>(tb.denom) / static_cast<double>(tb.numer);
-  thread_time_constraint_policy_data_t pol;
-  pol.period = static_cast<uint32_t>(5.0 * ticksPerMs);       // ~ a 256-frame buffer
-  pol.computation = static_cast<uint32_t>(2.5 * ticksPerMs);  // share of it a worker may use
-  pol.constraint = static_cast<uint32_t>(5.0 * ticksPerMs);
-  pol.preemptible = 1;
-  return thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
-                           reinterpret_cast<thread_policy_t>(&pol), THREAD_TIME_CONSTRAINT_POLICY_COUNT) == KERN_SUCCESS;
-#elif defined(_WIN32)
-  return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0;
-#else
-  sched_param sp{};
-  sp.sched_priority = sched_get_priority_min(SCHED_FIFO) + 10;
-  return pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0;  // needs rtprio (e.g. audio group)
-#endif
+
+void WorkerPool::setPeriod(uint64_t ns) {
+  if (ns == 0 || periodNs_.load(std::memory_order_relaxed) == ns) return;
+  periodNs_.store(ns, std::memory_order_relaxed);
+  periodGen_.fetch_add(1, std::memory_order_release);
 }
-}  // namespace
 
 void WorkerPool::loop(int index) {
   flushDenormals();  // same float mode as the audio thread (identical output for any thread count)
-  if (realtimeWanted_.load(std::memory_order_relaxed) && makeRealtime(index)) realtime_.fetch_add(1);
+  uint64_t gen = periodGen_.load(std::memory_order_acquire);
+  const bool rt = realtimeWanted_.load(std::memory_order_relaxed) &&
+                  gl::threads::makeRealtime(index, static_cast<double>(periodNs_.load(std::memory_order_relaxed)) * 1e-9);
+  if (rt) realtime_.fetch_add(1);
   for (;;) {
     sem_.wait();
     if (quit_.load()) return;
+    // K-474 I-3: a new buffer length since this worker last looked: where the policy is built from the
+    // period (macOS), it follows (at a wake only). Elsewhere the policy has no period: nothing to redo.
+    if (const uint64_t g = periodGen_.load(std::memory_order_acquire); g != gen) {
+      gen = g;
+      if (rt && gl::threads::policyUsesPeriod()) {
+        (void)gl::threads::makeRealtime(index, static_cast<double>(periodNs_.load(std::memory_order_relaxed)) * 1e-9);
+        periodApplies_.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
     gl::threads::woke();  // K-142: CPU report
     wakeups_.fetch_add(1, std::memory_order_relaxed);
     // Dekker-style handshake with run(): either this thread sees the job

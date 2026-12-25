@@ -1,0 +1,546 @@
+--- topic
+id: cmd:view.advancedEdit
+kind: command
+title: Advanced edit
+summary: Shows or hides the Advanced edit tool in the Tracker's scope box.
+keywords: [advanced edit, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only.
+
+--- topic
+id: cmd:view.audioEditor
+kind: command
+title: Audio editor
+summary: Shows or hides the audio editor (Loupe).
+keywords: [loupe, audio editor]
+tags: [view]
+status: draft
+---
+In the Tracker it brings the audio page, or the sampler's sample editor, to the front, or the pattern back if it is already in front.
+
+--- topic
+id: cmd:view.backToPlaylist
+kind: command
+title: Back to the playlist (from an editor or plugin window)
+summary: Brings the Playlist to the front from an editor or plugin window.
+keywords: [playlist, back]
+tags: [view]
+status: draft
+---
+It acts only when nothing else (a popup, menu, drag or text field) took the key.
+
+--- topic
+id: cmd:view.browser
+kind: command
+title: Browser
+summary: Shows or hides the Browser, or brings it to the front.
+keywords: [browser]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.channelRack
+kind: command
+title: Channel rack
+summary: Shows or hides the Channel rack, or brings it to the front.
+keywords: [channel rack]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.channelSettings
+kind: command
+title: Channel settings
+summary: Opens or closes the selected channel's settings window.
+keywords: [channel settings]
+tags: [view]
+status: draft
+---
+In the Tracker it opens or closes the instrument editor under the header.
+
+--- topic
+id: cmd:view.cleanUp
+kind: command
+title: Clean up box
+summary: Shows or hides the Clean up tool in the Tracker's scope box.
+keywords: [clean up, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only. The tool removes unused patterns, tracks, mixer tracks and automation clips.
+
+--- topic
+id: cmd:view.closeAll
+kind: command
+title: Close all windows
+summary: Closes every window and plugin window.
+keywords: [close, windows]
+tags: [window]
+status: draft
+---
+In the Tracker it also returns to the main pattern screen.
+
+--- topic
+id: cmd:view.closePlugins
+kind: command
+title: Close plugin windows
+summary: Closes all plugin editors, the channel settings and the effect editor.
+keywords: [close, plugins]
+tags: [window]
+status: draft
+---
+
+--- topic
+id: cmd:view.commandPalette
+kind: command
+title: Command palette: find and run any command, menu item, window, setting or plugin
+summary: Opens or closes the command palette.
+keywords: [palette, search, command]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.editors
+kind: command
+title: Editors in the bottom pane (show / hide)
+summary: Shows or hides the editors in the bottom pane.
+keywords: [editors, bottom pane]
+tags: [layout]
+status: draft
+---
+In the Studio layout it toggles the Piano roll. In other layouts it hides the piano roll and channel rack, or shows whichever was last open.
+
+--- topic
+id: cmd:view.files
+kind: command
+title: Files
+summary: Shows or hides the Files screen in the Tracker's header band.
+keywords: [files, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only.
+
+--- topic
+id: cmd:view.headerBand
+kind: command
+title: Header band
+summary: Switches the Tracker's header band between full and one strip.
+keywords: [header, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only. One strip leaves more rows for the pattern.
+
+--- topic
+id: cmd:view.hidePlugins
+kind: command
+title: Hide or show plugin windows (they stay open)
+summary: Hides all plugin windows, or shows them again, without closing them.
+keywords: [hide, plugins]
+tags: [window]
+status: draft
+---
+
+--- topic
+id: cmd:view.lfoBoard
+kind: command
+title: Modulation
+summary: Opens the Modulation board (LFOs, envelopes and more), brings it forward, or closes it.
+keywords: [lfo]
+tags: [lfo]
+status: draft
+---
+It closes when it is already in front. In the Tracker it shows the Mod page.
+
+--- topic
+id: cmd:view.midiBox
+kind: command
+title: MIDI box
+summary: Shows or hides the MIDI box in the Tracker's scope box.
+keywords: [midi, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only. It holds the instrument's MIDI out and the MIDI input.
+
+--- topic
+id: cmd:view.mixer
+kind: command
+title: Mixer
+summary: Shows or hides the Mixer, or brings it to the front.
+keywords: [mixer]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.pads
+kind: command
+title: Pads
+summary: Shows or hides the Live pads window.
+keywords: [pads]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.paneNextTab
+kind: command
+title: Next tab in the pane
+summary: Switches to the next tab in the focused window's pane.
+keywords: [tab, pane]
+tags: [layout]
+status: draft
+---
+Works only in layouts with pane strips or rails (Smooth, Clips, Tracker).
+
+--- topic
+id: cmd:view.panePrevTab
+kind: command
+title: Previous tab in the pane
+summary: Switches to the previous tab in the focused window's pane.
+keywords: [tab, pane]
+tags: [layout]
+status: draft
+---
+Works only in layouts with pane strips or rails (Smooth, Clips, Tracker).
+
+--- topic
+id: cmd:view.patternEditor
+kind: command
+title: Pattern editor
+summary: Shows or hides the Pattern editor, where the layout has one.
+keywords: [pattern editor]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.pianoRoll
+kind: command
+title: Piano roll
+summary: Shows or hides the Piano roll, or brings it to the front.
+keywords: [piano roll]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.score
+kind: command
+title: Score
+summary: Shows or hides the Score, or brings it to the front.
+keywords: [score]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.playlist
+kind: command
+title: Playlist
+summary: Shows or hides the Playlist, or brings it to the front.
+keywords: [playlist]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:view.pluginPicker
+kind: command
+title: Plugin picker
+summary: Opens or closes the plugin picker.
+keywords: [plugin picker]
+tags: [plugins]
+status: draft
+---
+
+--- topic
+id: cmd:view.reopenTab
+kind: command
+title: Reopen the last closed pane tab
+summary: Reopens the pane tab that was closed most recently.
+keywords: [reopen, tab]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.resetLayout
+kind: command
+title: Reset window layout
+summary: Resets the windows to the default layout, after a preview and a confirmation.
+keywords: [reset, layout]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.sampleEditor
+kind: command
+title: Sample editor
+summary: Opens or closes the selected instrument's sample editor in the Tracker.
+keywords: [sample editor, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only. For a Sampler it opens the audio page; otherwise the instrument editor.
+
+--- topic
+id: cmd:view.sampleTools
+kind: command
+title: Sample tools box
+summary: Shows or hides the Sample tools box in the Tracker's scope box.
+keywords: [sample tools, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only.
+
+--- topic
+id: cmd:view.settings
+kind: command
+title: Settings (MIDI page)
+summary: Opens or closes the Settings window on the MIDI tab.
+keywords: [settings, midi]
+tags: [settings]
+status: draft
+---
+In the Tracker it shows or hides the Config screen in the header band.
+
+--- topic
+id: cmd:view.stage
+kind: command
+title: Stage (place the mixer tracks in a room)
+summary: Shows or hides the mixer's Stage view.
+keywords: [stage, surround]
+tags: [mixing]
+see: [docs/stage-view.md#surround]
+status: draft
+---
+On the Stage you place tracks left or right and near or far. With surround on (Surround: 5.1 or 7.1 on the Stage toolbar or in the Stage menu) the Stage is a circle round you: drag a track to set its direction and distance, and right-click it for Sub send.
+
+--- topic
+id: cmd:view.toggleMain
+kind: command
+title: Switch the main view (playlist / pads)
+summary: Switches the main area between the Playlist and the Live pads.
+keywords: [playlist, pads]
+tags: [layout]
+status: draft
+---
+If the pads are closed, it opens them first.
+
+--- topic
+id: cmd:view.transposeBox
+kind: command
+title: Transpose box
+summary: Shows or hides the Transpose tools in the Tracker's scope box.
+keywords: [transpose, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only.
+
+--- topic
+id: cmd:view.workspaceNext
+kind: command
+title: Next workspace
+summary: Switches to the layout's next workspace, wrapping round.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+Needs at least 2 workspaces.
+
+--- topic
+id: cmd:view.workspacePrevious
+kind: command
+title: Previous workspace
+summary: Switches to the layout's previous workspace, wrapping round.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+Needs at least 2 workspaces.
+
+--- topic
+id: cmd:view.zoomTracksFit
+kind: command
+title: Every track in view
+summary: Fits every track column into the Tracker's pattern view.
+keywords: [zoom, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only. With the Song page in front it fits that view instead.
+
+--- topic
+id: cmd:view.zoomTracksIn
+kind: command
+title: Wider tracks (zoom in)
+summary: Makes the Tracker's track columns wider, with fewer in view.
+keywords: [zoom, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only. With the Song page in front it zooms that view in.
+
+--- topic
+id: cmd:view.zoomTracksOut
+kind: command
+title: Narrower tracks (zoom out)
+summary: Makes the Tracker's track columns narrower, with more in view.
+keywords: [zoom, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only. Effect, pan, volume and instrument columns hide in turn as they narrow. With the Song page in front it zooms that view out.
+
+--- topic
+id: cmd:help.trackerKeys
+kind: command
+title: Tracker help
+summary: Shows or hides the Help screen in the Tracker's header band.
+keywords: [help, tracker]
+tags: [view]
+status: draft
+---
+Tracker layout only.
+
+--- topic
+id: cmd:window.close
+kind: command
+title: Close the front window
+summary: Closes the focused window, or the plugin picker when it has focus.
+keywords: [close, window]
+tags: [window]
+status: draft
+---
+It works even while typing in a text field.
+
+--- topic
+id: cmd:view.workspace1
+kind: command
+title: Workspace 1
+summary: Switches to workspace 1 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.workspace2
+kind: command
+title: Workspace 2
+summary: Switches to workspace 2 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.workspace3
+kind: command
+title: Workspace 3
+summary: Switches to workspace 3 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.workspace4
+kind: command
+title: Workspace 4
+summary: Switches to workspace 4 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.workspace5
+kind: command
+title: Workspace 5
+summary: Switches to workspace 5 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.workspace6
+kind: command
+title: Workspace 6
+summary: Switches to workspace 6 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.workspace7
+kind: command
+title: Workspace 7
+summary: Switches to workspace 7 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.workspace8
+kind: command
+title: Workspace 8
+summary: Switches to workspace 8 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:view.workspace9
+kind: command
+title: Workspace 9
+summary: Switches to workspace 9 of the current layout, if it exists.
+keywords: [workspace]
+tags: [layout]
+status: draft
+---
+
+--- topic
+id: cmd:a11y.nextPane
+kind: command
+title: Next pane
+summary: Moves keyboard focus to the next pane; Tab then walks its controls and Esc leaves.
+keywords: [keyboard, focus, pane, accessibility]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:a11y.previousPane
+kind: command
+title: Previous pane
+summary: Moves keyboard focus to the previous pane; Tab then walks its controls and Esc leaves.
+keywords: [keyboard, focus, pane, accessibility]
+tags: [view]
+status: draft
+---
+
+--- topic
+id: cmd:a11y.menuBar
+kind: command
+title: Menu bar
+summary: Moves keyboard focus to the menu bar; a tap of Alt alone does it too (Windows, Linux).
+keywords: [keyboard, focus, menu, accessibility]
+tags: [view]
+status: draft
+---

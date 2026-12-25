@@ -21,6 +21,7 @@
 #include "strings.h"
 #include "strings_laws.h"
 #include "../rest_render.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models {
 
@@ -85,6 +86,7 @@ class StepBassGen final : public Generator {
     const double bpm = p(SbTempoMode) >= 0.5f ? std::clamp(static_cast<double>(p(SbBpm)), 10.0, 522.0) : songBpm_;
     stepLen_ = sr_ * 60.0 / bpm / 4.0;
     hpCoef_ = std::exp(-kTwoPi * law::sbHighPassHz(p(SbHighPass)) / sr_);
+    clickDec_ = std::pow(0.7, 44100.0 / sr_);  // K-535: the click lasts as long at any rate (0.7 a sample at 44.1 kHz)
     vol_ = 2.0 * p(SbVolume) * p(SbVolume);
     // Effects.
     distOn_ = p(SbDistOn) >= 0.5f;
@@ -111,13 +113,13 @@ class StepBassGen final : public Generator {
     const double size = 0.4 + 1.2 * p(SbRevSize);
     static const double kMs[4] = {31.3, 37.9, 43.1, 47.7};
     for (int i = 0; i < 4; ++i) {
-      revLen_[i] = std::clamp<size_t>(static_cast<size_t>(kMs[i] * 0.001 * sr_ * size), 1, rev_[i].size() - 1);
+      revLen_[i] = gl::clampSafe<size_t>(static_cast<size_t>(kMs[i] * 0.001 * sr_ * size), 1, rev_[i].size() - 1);
       revG_[i] = std::pow(10.0, -3.0 * (static_cast<double>(revLen_[i]) / sr_) / t60);
     }
     revDamp_ = std::exp(-kTwoPi * law::expMap(1.0 - p(SbRevHiDamp), 1500.0, 20000.0) / sr_);
     revHi_ = std::exp(-kTwoPi * law::expMap(p(SbRevHiCut), 1000.0, 20000.0) / sr_);
     revLo_ = std::exp(-kTwoPi * law::expMap(p(SbRevLowCut), 20.0, 1000.0) / sr_);
-    preLen_ = std::clamp<size_t>(static_cast<size_t>(0.2 * p(SbRevPredelay) * sr_), 1, pre_.size() - 1);
+    preLen_ = gl::clampSafe<size_t>(static_cast<size_t>(0.2 * p(SbRevPredelay) * sr_), 1, pre_.size() - 1);
     preFb_ = 0.8 * p(SbRevPreFb);
     revWet_ = 1.5 * p(SbRevWet);
     revDry_ = 1.2 * p(SbRevDry);
@@ -288,7 +290,7 @@ class StepBassGen final : public Generator {
       amp_ += (ampT - amp_) * (ampT > amp_ ? ampAtk : ampRel);
       // Ladder low pass.
       double fc = cutBase * std::pow(2.0, keyF * 2.0 * (pitch_ - 60.0) / 24.0 + 4.0 * envMod * env_ + 2.5 * accAmt * accEnv_);
-      fc = std::clamp(fc, 20.0, sr_ * 0.45);
+      fc = gl::clampSafe(fc, 20.0, sr_ * 0.45);
       const double g = 1.0 - std::exp(-kTwoPi * fc / sr_);
       const double k = 4.1 * reso;
       double in = std::tanh(x - k * lad_[3]);
@@ -299,7 +301,7 @@ class StepBassGen final : public Generator {
       double y = lad_[3] * (1.0 + 0.5 * k) * amp_;
       if (click_ > 0) {
         y += click_ * 0.8;
-        click_ = click_ > 1e-4 ? click_ * 0.7 : 0.0;
+        click_ = click_ > 1e-4 ? click_ * clickDec_ : 0.0;
       }
       // Output high pass, volume.
       hpZ_ = y + (hpZ_ - y) * hpCoef_;
@@ -378,7 +380,7 @@ class StepBassGen final : public Generator {
   int prog_ = 0, root_ = 60, step_ = -1, seqKey_ = 60, held_ = 0, heldKeys_[16] = {}, glideLeft_ = 0;
   uint32_t heldIds_[16] = {};
   double pitch_ = 60, target_ = 60, glideStep_ = 0, ph_ = 0, lfoPh_ = 0, env_ = 0, accEnv_ = 0, amp_ = 0, click_ = 0;
-  double lad_[4] = {0, 0, 0, 0}, hpZ_ = 0, hpCoef_ = 0.99, vol_ = 0.5;
+  double lad_[4] = {0, 0, 0, 0}, hpZ_ = 0, hpCoef_ = 0.99, vol_ = 0.5, clickDec_ = 0.7;
   bool distOn_ = false, dlyOn_ = false, revOn_ = false;
   double distHp_ = 0, distDrive_ = 1, distTone_ = 0, distVol_ = 0.5, dHp_ = 0, dLp_ = 0;
   double dlySec_ = 0.3, dlyRight_ = 0.3, dlyAmt_ = 0, dlyFb_ = 0, dlyTone_ = 0, dlyStereo_ = 0, dTone_[2] = {0, 0};

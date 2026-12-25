@@ -21,6 +21,7 @@
 #include "../engine/Sample.h"
 #include "../packs/Packs.h"
 #include "../packs/tracker/tracker.h"
+#include "ClampSafe.h"
 
 namespace gl::xm {
 
@@ -110,7 +111,7 @@ void sanitizeEnvelope(tracker::Envelope& e, bool isPan) {
     if (i < e.count) {
       e.x[idx] = static_cast<int16_t>(std::clamp<int>(e.x[idx], 0, 32767));
       if (i > 0 && e.x[idx] < e.x[idx - 1]) e.x[idx] = e.x[idx - 1];
-      e.y[idx] = static_cast<int16_t>(std::clamp<int>(e.y[idx], 0, maxY));
+      e.y[idx] = static_cast<int16_t>(gl::clampSafe<int>(e.y[idx], 0, maxY));
     } else {
       e.x[idx] = 0;
       e.y[idx] = 0;
@@ -282,8 +283,8 @@ BuiltInstrument buildInstrument(const Channel& ch, const ExportOptions& opt, Exp
         SamplePtr sp = sampleCache().get(path);
         if (sp && sp->frames() > 0) {
           const int32_t total = static_cast<int32_t>(std::min<size_t>(sp->frames(), 0x3FFFFFFF));
-          int32_t cutA = std::clamp(ed.cuts.start[idx], 0, total);
-          int32_t cutB = ed.cuts.end[idx] > 0 ? std::clamp(ed.cuts.end[idx], cutA, total) : total;
+          int32_t cutA = gl::clampSafe(ed.cuts.start[idx], 0, total);
+          int32_t cutB = ed.cuts.end[idx] > 0 ? gl::clampSafe(ed.cuts.end[idx], cutA, total) : total;
           if (cutB <= cutA) cutA = 0, cutB = total;
           const int32_t nFrames = cutB - cutA;
           std::vector<float> mono(static_cast<size_t>(nFrames));
@@ -955,6 +956,7 @@ Arrangement arrange(const Song& song0, int forceChannels) {
 }
 
 bool exportXmBytes(const Song& song, std::vector<uint8_t>& out, ExportReport& report, const ExportOptions& opt, std::string* err) {
+  const SampleCache::FoldScope fold(song.surround.foldFiles);  // K-480 Q6: the samples as this song plays them
   out.clear();
   report = ExportReport{};
 

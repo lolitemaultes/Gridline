@@ -18,6 +18,7 @@
 // Each edit is one undo step (Document groups) and reaches collaborators as ordinary slot and
 // plugin-state edits.
 #pragma once
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -58,6 +59,16 @@ struct Record {
 };
 bool parseRecord(const std::string& text, Record& out);  // empty text: an empty record (true)
 std::string serializeRecord(const Record& r);              // an empty record: ""
+// K-631: a track's record once its effects changed places (`moved`: old slot -> new slot): the Front panel
+// knobs and the cards placed by hand go with their devices.
+std::string recordAfterMove(const MixerTrack& before, const std::function<int(int)>& moved);
+// K-641: the records of two tracks for an effect about to go from one to the other (called before the slots
+// change; `shift`: the effects from `toSlot` on make room). Its Front panel knobs go with it, with their
+// snapshot values; its card stands in the row again. A copy takes nothing with it.
+void recordsAcrossTracks(MixerTrack& from, int fromSlot, MixerTrack& to, int toSlot, bool shift, bool copy);
+// K-641: `after` is `before` with other effects in some slots: what the record holds for an effect that is gone
+// or gave way to another kind (knobs with their snapshot values, placed cards) goes from `after`'s record.
+void dropReplaced(const MixerTrack& before, MixerTrack& after);
 
 // ------------------------------------------------------------------ the board
 enum class DevKind : uint8_t { Notes, Out, Instrument, Effect, NoteFx, Modulator };
@@ -117,6 +128,11 @@ struct Result {
 // track zone (an instrument goes in as a layer). On a cable (`cable` >= 0): inserted on that cable.
 Result addDevice(Document& d, const Board& b, const std::string& type, const std::string& after, int cable = -1);
 Result removeDevice(Document& d, const Board& b, const std::string& key);
+// K-491: what removing `key` leaves in the song that the user made elsewhere and the removal does not
+// take with it: automation clips, pattern automation and MIDI controller links on the device's
+// parameters (its internal controller links and Smart Controls go with it). Empty: nothing; else the
+// message to ask with (English, translated by the caller).
+std::string removeLeaves(const Song& s, const Board& b, const std::string& key);
 Result setMode(Document& d, const Board& b, const std::string& key, md::JMode mode);
 Result setMix(Document& d, const Board& b, const std::string& key, float mix, uint64_t mergeKey = 0);
 // Wires an output to an input. Audio: ports as Cable. Param: `toPort` is the target's parameter.
@@ -135,6 +151,18 @@ Result moveModulatorToTrack(Document& d, const Board& b, const std::string& modu
 // Card positions (board record; skips nothing else). `key` "" with tidy: every hand placement goes.
 bool placeCard(Document& d, const Board& b, const std::string& key, int col, int row, uint64_t mergeKey = 0);
 bool tidy(Document& d, const Board& b);
+// K-509: a card dropped at board cell (col, row). Inside its own zone it is a hand placement
+// (placeCard). Dropped across the seam (channel <-> mixer track) the device MOVES to that zone, at
+// the place the column says, keeping its state and Front panel knobs, as one undo step; where it
+// can't move the edit is refused with `why` and nothing changes (the card snaps back). K-631: so is a
+// drop on a place another card of its zone has.
+Result dropCard(Document& d, const Board& b, const std::string& key, int col, int row, uint64_t mergeKey = 0);
+// Whether a drop at `col` lands in the other zone than the card's own.
+bool crossesSeam(const Board& b, const std::string& key, int col);
+// Whether another card has the place `key` would get inside its own zone (false across the seam).
+bool placeTaken(const Board& b, const std::string& key, int col, int row);
+// Why `key` can't cross the seam into the other zone ("" when it can).
+std::string seamRefusal(const Song& s, const Board& b, const std::string& key);
 
 // Front panel. Adding a knob on a device inside a Junction exposes it (jExpose) with the host
 // parameter set to the knob's value, so the sound does not move.
@@ -165,6 +193,7 @@ bool channelAutomated(const Song& s, ObjectId channel);
 std::vector<ObjectId> trackUsers(const Song& s, ObjectId track);
 
 inline constexpr const char* kWhyMoveModulator = "move-modulator";
+inline constexpr const char* kWhyPlaceTaken = "That place is taken.";
 
 // ------------------------------------------------------------------ Braid presets (.glbraid)
 // The whole chain: the channel part (instrument and its record) and the track part (slots and

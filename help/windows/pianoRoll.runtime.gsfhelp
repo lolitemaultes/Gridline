@@ -1,0 +1,12 @@
+--- topic
+id: pianoRoll/prfollow
+kind: control
+title: Auto scrolling
+summary: The piano roll and channel rack follow the pattern position while it plays.
+hint: runtime (state: Auto scrolling is on: the piano roll and channel rack follow the pattern position while it plays (click to keep the view still)/Auto scrolling is off: the view stays where you put it while the pattern plays (click to follow the pattern position))
+keywords: [scroll, follow, view, position]
+tags: [piano-roll]
+status: draft
+---
+Click to turn auto scrolling on or off. While it is on, the piano roll and channel rack follow the pattern as it plays. It pauses while you hold a mouse button down.
+

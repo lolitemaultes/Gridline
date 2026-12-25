@@ -6,6 +6,9 @@
 //              Pattern  a whole pattern, every channel
 //              Clip     one playlist pattern clip, with its own span, offset and loops (the K-250 render)
 //              Notes    a few notes of one channel (a one-shot)
+//              MixerTrack     one mixer track over the song, its sources and effects to a neutral master (K-547 a2:
+//                             a stem, as the Export window's parts make it)
+//              PlaylistTrack  one playlist track's clips over the song, through the mixer (the master neutral)
 //   through  how much of the channel's chain is in the render:
 //              Dry        the instrument alone (no note effects, no channel echo), straight to the master
 //              ChannelFx  the instrument with its note effects and channel echo, as a freeze renders it
@@ -25,15 +28,17 @@
 #pragma once
 #include <atomic>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 #include "../core/AudioBuffer.h"
+#include "../core/ReceiptOrigin.h"
 #include "../core/Song.h"
 #include "Render.h"
 
 namespace gl::srcrender {
 
-enum class Kind : int { Channel = 0, Pattern, Clip, Notes, Count };
+enum class Kind : int { Channel = 0, Pattern, Clip, Notes, MixerTrack, PlaylistTrack, Count };
 enum class Through : int { Dry = 0, ChannelFx, Mixer, Count };
 
 struct Source {
@@ -41,18 +46,27 @@ struct Source {
   ObjectId pattern = kNoId;           // Channel, Pattern, Notes
   std::vector<ObjectId> channels;     // Channel: the rows (rack order); Notes: the one channel
   ObjectId clip = kNoId;              // Clip
-  std::vector<int> notes;             // Notes: indices into the pattern's notes of channels[0]
+  std::vector<int> notes;             // Notes: places in the piano roll's list of channels[0] (core/StepNotes.h view)
+  ObjectId mixer = kNoId;             // MixerTrack: the track (MixerTrack::id)
+  int track = -1;                     // PlaylistTrack: the playlist track (0-based)
   bool operator==(const Source& o) const {
-    return kind == o.kind && pattern == o.pattern && channels == o.channels && clip == o.clip && notes == o.notes;
+    return kind == o.kind && pattern == o.pattern && channels == o.channels && clip == o.clip && notes == o.notes && mixer == o.mixer &&
+           track == o.track;
   }
 };
-inline Source channelSource(ObjectId pattern, ObjectId channel) { return Source{Kind::Channel, pattern, {channel}, kNoId, {}}; }
-inline Source rowsSource(ObjectId pattern, std::vector<ObjectId> channels) { return Source{Kind::Channel, pattern, std::move(channels), kNoId, {}}; }
-inline Source patternSource(ObjectId pattern) { return Source{Kind::Pattern, pattern, {}, kNoId, {}}; }
-inline Source clipSource(ObjectId clip) { return Source{Kind::Clip, kNoId, {}, clip, {}}; }
-inline Source notesSource(ObjectId pattern, ObjectId channel, std::vector<int> notes) {
-  return Source{Kind::Notes, pattern, {channel}, kNoId, std::move(notes)};
+inline Source channelSource(ObjectId pattern, ObjectId channel) { return Source{Kind::Channel, pattern, {channel}, kNoId, {}, kNoId, -1}; }
+inline Source rowsSource(ObjectId pattern, std::vector<ObjectId> channels) {
+  return Source{Kind::Channel, pattern, std::move(channels), kNoId, {}, kNoId, -1};
 }
+inline Source patternSource(ObjectId pattern) { return Source{Kind::Pattern, pattern, {}, kNoId, {}, kNoId, -1}; }
+inline Source clipSource(ObjectId clip) { return Source{Kind::Clip, kNoId, {}, clip, {}, kNoId, -1}; }
+inline Source notesSource(ObjectId pattern, ObjectId channel, std::vector<int> notes) {
+  return Source{Kind::Notes, pattern, {channel}, kNoId, std::move(notes), kNoId, -1};
+}
+inline Source mixerTrackSource(ObjectId mixerTrack) { return Source{Kind::MixerTrack, kNoId, {}, kNoId, {}, mixerTrack, -1}; }
+inline Source playlistTrackSource(int track) { return Source{Kind::PlaylistTrack, kNoId, {}, kNoId, {}, kNoId, track}; }
+// K-547 a2: the song-wide sources (rendered over the song's span, placed at its start).
+inline bool spansSong(Kind k) { return k == Kind::MixerTrack || k == Kind::PlaylistTrack; }
 
 // What a source renders through by default: one channel and notes through their channel's own
 // effects (as a freeze), patterns and clips through the mixer (as a clip render).
@@ -71,6 +85,10 @@ struct Options {
   int blockSize = 512;
   std::function<void(double)> progress;
   const std::atomic<bool>* cancel = nullptr;
+  // K-547: installed instruments that need not be loaded a second time when this render cannot hear them
+  // (the app: those whose live instance adds no delay, so leaving them out moves nothing). One that still
+  // does something for the render (its notes, a link, automation) is loaded all the same. Empty: all load.
+  std::set<ObjectId> unloadSilent;
 };
 // The options a source starts with (its default Through; one-shots ring out and are trimmed).
 Options defaultOptions(const Source& s);
@@ -101,6 +119,7 @@ struct Output {
   std::string name;                  // "Kick sequence (Break A)", "Reese one-shot C2", "Break A clip 3"
   std::string error;                 // non-empty: nothing rendered
   bool cancelled = false;
+  receipt::OriginV2 origin;          // K-321 c: the render's trail (written beside it; no maps: reads no file)
 };
 
 // The source can be rendered (it exists and holds steps or notes); a reason when not.
@@ -167,6 +186,30 @@ bool expectsLoop(const Song& s, const Source& src, const Options& o);
 std::string writeRender(const Output& out, const std::string& dir, std::string* err = nullptr);
 // Puts the render (written at `path`) into the song. Nothing changes for Loupe, Library and File.
 Placed place(Song& s, const Source& src, const Output& out, const std::string& path, const PlaceOptions& o);
+
+// ---- K-547: one render each ----
+
+// The channels a source plays (Pattern: every channel with steps or notes in it).
+std::vector<ObjectId> playedChannels(const Song& s, const Source& src);
+
+// A rows source split into one source per row (each channel rendered on its own); any other source as it is.
+std::vector<Source> eachRow(const Source& rows);
+// K-547 a2: one source per mixer track (the master is left out) and per playlist track (tracks with no
+// notes or audio left out), in the order given.
+std::vector<Source> eachMixerTrack(const Song& s, const std::vector<ObjectId>& tracks);
+std::vector<Source> eachPlaylistTrack(const Song& s, const std::vector<int>& tracks);
+// One source's render, written.
+struct Rendered {
+  Source src;
+  Output out;
+  std::string path;
+};
+// Renders each source on its own and writes it into `dir`, in order (o.progress spans them all). Stops at a
+// cancel (*cancelled set) or the first render or write that fails (*err set): nothing is returned then.
+std::vector<Rendered> renderEach(const Song& s, const std::vector<Source>& srcs, const Options& o, const std::string& dir,
+                                 std::string* err = nullptr, bool* cancelled = nullptr);
+// Places each render into the song (one song edit for them all: one undo step for the caller).
+std::vector<Placed> placeEach(Song& s, const std::vector<Rendered>& rs, const PlaceOptions& o);
 
 const char* destName(Dest d);       // untranslated (marked for translation)
 const char* sliceAtName(SliceAt a);

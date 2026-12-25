@@ -21,6 +21,7 @@
 #include "edison_dialog.h"
 #include "edison_repair_ui.h"
 #include "edison_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -89,7 +90,7 @@ bool slider(const char* label, float col, float* v, float lo, float hi, const ch
   ImGui::PushID(label);
   const bool logS = (flags & ImGuiSliderFlags_Logarithmic) != 0 && lo > 0;
   auto toN = [&](float x) {
-    x = std::clamp(x, lo, hi);
+    x = gl::clampSafe(x, lo, hi);
     return logS ? std::log(x / lo) / std::log(hi / lo) : (x - lo) / (hi - lo);
   };
   auto fromN = [&](float n) {
@@ -138,7 +139,8 @@ bool slider(const char* label, float col, float* v, float lo, float hi, const ch
   if (fb - fa >= 1) dl->AddRectFilled(ImVec2(fa, r0.y + 1), ImVec2(fb, r1.y - 1), C(col::Wave, act || hov ? 1.0f : 0.8f), 1.0f);
   const float hx = std::round(x0 + n * len);
   const ImVec2 h0(hx - handleW * 0.5f, p0.y + 3), h1(hx + handleW * 0.5f, p0.y + h - 3);
-  skin::raisedFace(dl, h0, h1, act ? C(col::BtnHi) : hov ? skin::lighten(C(col::Btn), 0.08f) : C(col::Btn), 2.0f);
+  const ImU32 handle = act ? C(col::BtnHi) : hov ? skin::lighten(C(col::Btn), 0.08f) : C(col::Btn);
+  skin::handleFace(dl, h0, h1, handle, 2.0f);
   dl->AddLine(ImVec2(hx, h0.y + 4), ImVec2(hx, h1.y - 4), act ? C(col::Lit) : C(col::Glyph, 0.8f), 1.0f);
 
   // Value field.
@@ -148,7 +150,7 @@ bool slider(const char* label, float col, float* v, float lo, float hi, const ch
   const bool vhov = ImGui::IsItemHovered();
   if (vhov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) ImGui::OpenPopup("##typein");
   if (vhov) ui::Tooltip("Double-click to type a value");
-  skin::insetField(dl, v0, v1, vhov ? skin::lighten(C(col::Lcd), 0.06f) : C(col::Lcd), theme::kRadius);
+  skin::insetField(dl, v0, v1, vhov ? skin::lighten(C(col::Lcd), 0.06f) : C(col::Lcd), theme::kRadiusBase);
   char b[64];
   std::snprintf(b, sizeof b, fmt, static_cast<double>(*v));
   ImFont* fm = app().fontMono ? app().fontMono : ImGui::GetFont();
@@ -165,7 +167,7 @@ bool slider(const char* label, float col, float* v, float lo, float hi, const ch
     }
     ImGui::SetNextItemWidth(valW);
     if (ImGui::InputFloat("##t", &typed, 0, 0, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue)) {
-      *v = std::clamp(typed, lo, hi);
+      *v = gl::clampSafe(typed, lo, hi);
       changed = true;
       ImGui::CloseCurrentPopup();
     }
@@ -178,7 +180,7 @@ bool slider(const char* label, float col, float* v, float lo, float hi, const ch
 bool combo(const char* label, float col, int* v, const char* const* items, int n) {
   row(label, col);
   ImGui::PushID(label);
-  const bool c = ImGui::Combo("##v", v, items, n);
+  const bool c = gl::ui::FitCombo("##v", v, items, n);
   ImGui::PopID();
   return c;
 }
@@ -263,9 +265,9 @@ void drawToolDialogs(App& a, Session& s) {
   switch (s.tool) {
     case Tool::Stretch: {
       scopeLine(a, s, tr);
-      const float col = column({"Time", "Pitch", "Method", "Quality"});
+      const float col = column({C_("duration", "Time"), "Pitch", "Method", "Quality"});
       BeginSection("AMOUNT", kDlgW);
-      slider("Time", col, &s.tStretch, 0.25f, 4.f, "x %.3f", ImGuiSliderFlags_Logarithmic);
+      slider(C_("duration", "Time"), col, &s.tStretch, 0.25f, 4.f, "x %.3f", ImGuiSliderFlags_Logarithmic);
       slider("Pitch", col, &s.tSemis, -24.f, 24.f, "%.2f semitones");
       const char* modes[] = {i18n::tr(stretchName(Stretch::Elastic)), i18n::tr(stretchName(Stretch::Tape)), i18n::tr(stretchName(Stretch::RubberBand))};
       s.tMode = std::clamp(s.tMode, 0, static_cast<int>(Stretch::Count) - 1);
@@ -362,9 +364,9 @@ void drawToolDialogs(App& a, Session& s) {
       }
       std::vector<std::string> names = {i18n::tr("Nearest note")};
       for (int nn = 24; nn <= 96; ++nn) names.push_back(noteName(nn));
-      const int idx = std::clamp(s.tuneNote < 0 ? 0 : s.tuneNote - 23, 0, static_cast<int>(names.size()) - 1);
+      const int idx = gl::clampSafe(s.tuneNote < 0 ? 0 : s.tuneNote - 23, 0, static_cast<int>(names.size()) - 1);
       row("Target", col);
-      if (ImGui::BeginCombo("##target", names[static_cast<size_t>(idx)].c_str())) {
+      if (gl::ui::FitBeginCombo("##target", names[static_cast<size_t>(idx)].c_str())) {
         for (int i = 0; i < static_cast<int>(names.size()); ++i)
           if (ImGui::Selectable(names[static_cast<size_t>(i)].c_str(), i == idx)) s.tuneNote = i == 0 ? -1 : i + 23;
         ImGui::EndCombo();

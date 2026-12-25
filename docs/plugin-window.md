@@ -50,7 +50,7 @@ A plugin whose editor is designed for 100 % (`PluginInfo::editorFullSize`; Plasm
 menu's first Editor size entry reads "Full size, fitted to the screen". On a 1920 x 1080 screen
 Plasma's window then fits at 100 %, because the channel window's own rows are kept short: the
 page switch (Plugin / Misc) is part of the plugin header's one row (see "The plugin header" below),
-the note processors are on the Misc page, and the channel's own row (colour, name, instrument,
+the note effects are on the Misc page, and the channel's own row (colour, name, instrument,
 mixer track) can be hidden with **Hide this header** on its right-click menu and shown again with
 **Show channel header** in the instrument menu.
 
@@ -96,7 +96,7 @@ The instrument menu (the header's menu, in every layout) also has these, where t
 
 - **Write the sequence to the piano roll** for instruments with a sequencer of their own (Acid Bass,
   Step Bass, Plasma).
-- **Bake note effects into the pattern**, which plays the notes through the channel's note processors
+- **Bake note effects into the pattern**, which plays the notes through the channel's note effects
   and writes the result.
 - For installed arpeggiator, sequencer and chord plugins, **Write its MIDI output to the piano roll** and
   **Record this plugin's MIDI output into a pattern** ([an installed plugin's MIDI
@@ -145,6 +145,21 @@ which has no channel strip, so the slide never moves or resizes a native plugin 
 hosted plugin shown in Gridline's own panel (generic editor, no interface, sandbox placeholder)
 is drawn by Gridline in the channel window and slides like any built-in editor.
 
+## Note effects
+
+The **Note effects** card at the end of the Misc page holds the effects that change a channel's notes before its instrument
+plays them, up to eight, in playing order. Below its smallest width for a row the same effects stand in a list.
+
+- **Add note effect** (or **+**) opens the list, one line on what each does. A note effect dragged from the Browser onto the
+  card lands at the marked place; dropped on the channel's row, its window or its instrument in the Device chain it goes to
+  the end. A double-click in the Browser or the plugin picker adds it to the selected channel.
+- A click on an effect shows its settings under the row; another click hides them.
+- Drag an effect to change the order, with Alt for a copy. Alt+Left and Alt+Right move the focused one, Delete removes it.
+- The power button switches one effect off: the notes pass it by, its settings stay, and a note that sounds is ended. The
+  song keeps it. A Gridline version without this switch opens the song and plays that effect switched on.
+- **...** or a right-click: presets, its own window, order, duplicate, remove.
+- Where there is little room, such as the Audio clip window, **Open settings** opens the chosen effect in its own window.
+
 ## Installed plugins inside Gridline
 
 An installed plugin's own interface sits inside Gridline, as a built-in editor does: in its plugin
@@ -157,8 +172,7 @@ above Gridline, with Gridline's bar under it, as before 0.7.8).
 - **Everywhere the window goes.** The interface moves with its window, is cut by its pane's edges
   when the pane is smaller (scrolling the pane scrolls it), hides with a hidden tab or a closed or
   collapsed pane, and closes with the window. In Studio the window floats inside the main window; in
-  Clips it is the device's plugin window; in Smooth it is the effect or instrument in the lower pane
-  (or its own window there); in the Tracker it is the window **Open plugin window** opens.
+  the Tracker it is the window **Open plugin window** opens.
 - **Gridline stays in front.** Menus, lists, tooltips, drag previews, notices and any Gridline window
   over the interface are drawn in front of it: on macOS and Windows the part they cover is cut out of
   the interface while they are there; on Linux the interface hides while one is over it (a window
@@ -166,8 +180,6 @@ above Gridline, with Gridline's bar under it, as before 0.7.8).
 - **The keyboard.** Click the interface and it has the keyboard: keys it does not use (Space, the
   shortcuts, the typing keyboard) reach Gridline as they do from a window of its own, and a text field
   of the interface keeps every key. Clicking Gridline's part of the window gives the keyboard back.
-  In the Smooth layout the arrow keys stay with the plugin (in a window of its own too): they do not
-  select another region or track in the tracks area.
   A click on the interface brings its window to the front of Gridline's windows.
 - **Popped out and back.** The window's pop-out button puts the whole window (header and interface)
   in a window of its own; its dock-back button brings it back. The interface opens again in its new
@@ -287,7 +299,7 @@ many controls at once, each over a range of its own.
 - **Response curves.** Each line shows its curve as a small picture, with the macro's position as a
   moving dot. Click it to pick a curve: Linear, Inverted and the other fixed curves, **Steps** with
   your own count from 2 to 32 (to match fixed hardware settings), **Exponential** and **S curve** with
-  a bend you set with a slider or by dragging the picture, or **Drawn**, drawn with the LFO board's
+  a bend you set with a slider or by dragging the picture, or **Drawn**, drawn with the Modulation board's
   points (Line, Smooth and Step). Each target has its own curve. The same pictures are on the LFO
   board's targets ([lfo-board.md](lfo-board.md)) and in the controller link settings. Every change is
   one undo step, is saved with the project and reaches collaborators.
@@ -355,30 +367,6 @@ Checked by the `plugin_freeze_app` test: the in-tree CLAP test effect with an in
 sizes, asks for a new size twenty times a second, is busy for 4 seconds, takes 4 seconds to open or
 never comes back, and twelve quick closes and opens with the sandbox on and off, inside Gridline and
 in its own window, in every layout and the Light theme.
-
-## In the Clips layout
-
-Every instrument and effect editor opens in its own floating window, as in Studio, wherever it is
-opened from (a mixer slot, the channel rack, a menu, a device's window button or a double-click on a
-device's picture). The device band shows only the devices' cards: the fold arrow, the main knobs and
-the window button. A sampler channel's settings are the exception: they show in its card (see
-[the audio clip editor](audio-clip-editor.md)).
-
-The Clips layout handles installed plugins' own windows in its own way (with **Open installed
-plugins: In their own windows**, or for a plugin kept in a window of its own; inside Gridline the
-interface is in the device's plugin window, as a built-in editor is). Three settings in
-Settings > Interface, under "Plugin windows (Clips)", control it, and all three are on at first:
-
-- **Open a plugin's window when it is put on a track.** Only for a plugin you add by hand, one at a time (a cloned channel and a copied effect count too). Opening a project, loading a drum kit, scripts, AI tools, an action that adds several plugins at once, undo, redo and a collaborator's additions never open a window.
-- **Several plugin windows at once.** Turn this off and opening one plugin window closes the others.
-- **Show only the selected track's plugin windows.** Selecting another track hides the other tracks'
-  windows and brings back the new track's own. A hidden window stays open and keeps running, and it
-  comes back where it was.
-
-Ctrl+Alt+P hides every plugin window, and pressing it again shows them. The plugin's window button
-in the device band also brings a hidden window back. In the other layouts the command is in
-Settings > Shortcuts without a key. Interfaces shown from the plugin sandbox's own window cannot be
-hidden this way. The Studio layout keeps its plugin windows as before.
 
 ## Popped out
 

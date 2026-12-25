@@ -46,10 +46,13 @@ void editorOverdriveFl(App& a, const PluginTarget& t, float width) {
   dusk::tintKnob(a, t, cv, OdPostFilter, g.centre(0), 272, 34, "Post filter", g.colW(), col);
   dusk::tintKnob(a, t, cv, ref ? OdPostGainK : OdPostGain, g.centre(1), 272, 34, "Post gain", g.colW(), col);
   dusk::caption(cv, 22, 342, 208, "OVERSAMPLING");
+  static const char* os[3] = {"Off", "2x", "4x"};
   if (ref) {
-    duskr::noteField(cv, 22, 358, 208, 24, "", "legacy engine only");
+    // K-518 (user approved 2026-12-11): the stored setting and why it rests (the field said only "legacy engine only")
+    const int cur = std::clamp(static_cast<int>(std::lround(val(st, OdOversample))), 0, 2);
+    const std::string note = std::string(os[cur]) + "  \xC2\xB7  " + "legacy engine only";
+    duskr::noteField(cv, 22, 358, 208, 24, "", note.c_str());
   } else {
-    static const char* os[3] = {"Off", "2x", "4x"};
     dusk::segSwitch(a, t, cv, OdOversample, 22, 358, 208, 24, os, 3);
   }
 

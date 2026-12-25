@@ -1,6 +1,7 @@
 # Maintainer: lolitemaultes <188165912+lolitemaultes@users.noreply.github.com>
-# @SUITE_NAME@ from the official release (@SUITE_FILE@-<version>-linux-all.zip): the plugins without the app.
-# Template: packaging/render.py fills in the version and checksum.
+# @SUITE_NAME@ from the official release's all-plugins zips (every plugin its own file, VST3 and
+# CLAP, for this processor): the plugins without the app.
+# Template: packaging/render.py fills in the version, the zips and their checksums.
 pkgname=@SUITE_PKG@-bin
 _ver=@VERSION@
 pkgver=@PKGVER@
@@ -11,16 +12,14 @@ url="https://github.com/lolitemaultes/Gridline"
 license=('GPL-3.0-or-later')
 depends=('gcc-libs' 'glibc' 'libgl' 'libx11')
 provides=('@SUITE_PKG@')
-# The Gridline packages carry this suite in the same place.
-conflicts=('@SUITE_PKG@' 'gridline' 'gridline-bin')
+conflicts=('@SUITE_PKG@')
 options=('!strip' '!debug')
-source=("https://github.com/lolitemaultes/Gridline/releases/download/v${_ver}/@SUITE_FILE@-${_ver}-linux-all.zip")
-sha256sums=('@SHA256:@SUITE_KEY@-linux-all.zip@')
+@AUR_SOURCES@
 
 package() {
   cd "@SUITE_NAME@"
   install -d "${pkgdir}/usr/lib/vst3" "${pkgdir}/usr/lib/clap"
-  cp -a "VST3/Gridline Suite/@SUITE_NAME@.vst3" "${pkgdir}/usr/lib/vst3/"
-  cp -a "CLAP/${CARCH}/Gridline Suite/@SUITE_NAME@.clap" "CLAP/${CARCH}/Gridline Suite/@SUITE_NAME@-assets" "${pkgdir}/usr/lib/clap/"
+  cp -a "VST3/@SUITE_NAME@" "${pkgdir}/usr/lib/vst3/"
+  cp -a "CLAP/${CARCH}/@SUITE_NAME@" "${pkgdir}/usr/lib/clap/"
   install -Dm644 README.txt "${pkgdir}/usr/share/doc/${pkgname}/README.txt"
 }

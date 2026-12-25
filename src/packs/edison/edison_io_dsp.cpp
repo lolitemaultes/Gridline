@@ -15,6 +15,7 @@
 #include "../../core/Json.h"
 #include "edison.h"
 #include "edison_internal.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -55,7 +56,7 @@ bool writeBytes(const std::string& path, const std::vector<uint8_t>& b, std::str
 int32_t quantize(float x, int bits) {
   const double full = static_cast<double>(1 << (bits - 1));
   double v = std::nearbyint(static_cast<double>(x) * full);
-  return static_cast<int32_t>(std::clamp(v, -full, full - 1));
+  return static_cast<int32_t>(gl::clampSafe(v, -full, full - 1));
 }
 
 std::string toHex(const uint8_t* p, size_t n) {
@@ -173,7 +174,9 @@ bool writeWavFile(const std::string& path, const Content& c, int bits, std::stri
   }
   const uint32_t riff = static_cast<uint32_t>(b.size() - 8);
   std::memcpy(b.data() + 4, &riff, 4);  // little-endian hosts (macOS / Linux targets)
-  return writeBytes(path, b, err);
+  if (!writeBytes(path, b, err)) return false;
+  writeProv(path, c);  // K-321d: a Content whose trail holds writes it beside the file
+  return true;
 }
 
 bool parseWav(const uint8_t* p, size_t n, Content& out, std::string* err) {
@@ -289,10 +292,15 @@ bool loadContent(const std::string& path, Content& out, std::string* err) {
     return false;
   }
   std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-  if (bytes.size() >= 12 && std::memcmp(bytes.data(), "RIFF", 4) == 0 && parseWav(bytes.data(), bytes.size(), out, nullptr)) return true;
+  // K-321d: a file opened as it is maps onto itself (its own trail is followed from its sidecar).
+  if (bytes.size() >= 12 && std::memcmp(bytes.data(), "RIFF", 4) == 0 && parseWav(bytes.data(), bytes.size(), out, nullptr)) {
+    setProv(out, provOfFile(path, out.rate() > 0 ? static_cast<double>(out.frames()) / out.rate() : 0.0));
+    return true;
+  }
   SamplePtr s = loadSample(path, err);
   if (!s) return false;
   out = makeContent(fromSample(*s));
+  setProv(out, provOfFile(path, out.rate() > 0 ? static_cast<double>(out.frames()) / out.rate() : 0.0));
   return true;
 }
 
@@ -426,9 +434,20 @@ void utf8Number(std::vector<uint8_t>& b, uint64_t v) {
 }  // namespace
 
 bool writeFlacFile(const std::string& path, const Audio& a, int bits, std::string* err) {
+  const float* planes[2] = {a.ch(0), a.ch(a.channels == 1 ? 0 : 1)};
+  return writeFlacPlanes(path, planes, a.channels == 1 ? 1 : 2, a.frames(), a.rate, bits, err);
+}
+
+// K-480 S7: 1..8 independent channels (FLAC's own order for 6 / 8: L R C LFE, then the surrounds).
+bool writeFlacPlanes(const std::string& path, const float* const* planes, int chans, int64_t frames, double sampleRate, int bits,
+                     std::string* err) {
   if (bits != 16 && bits != 24) bits = 24;
-  const int chans = a.channels == 1 ? 1 : 2, block = 4096;
-  const uint32_t rate = static_cast<uint32_t>(std::lround(a.rate));
+  if (chans < 1 || chans > 8) {
+    if (err) *err = "FLAC takes 1 to 8 channels";
+    return false;
+  }
+  const int block = 4096;
+  const uint32_t rate = static_cast<uint32_t>(std::lround(sampleRate));
   if (rate == 0 || rate >= (1u << 20)) {
     if (err) *err = "sample rate not supported by FLAC";
     return false;
@@ -446,14 +465,14 @@ bool writeFlacFile(const std::string& path, const Audio& a, int bits, std::strin
     w.put(rate, 20);
     w.put(static_cast<uint64_t>(chans - 1), 3);
     w.put(static_cast<uint64_t>(bits - 1), 5);
-    w.put(static_cast<uint64_t>(a.frames()), 36);
+    w.put(static_cast<uint64_t>(frames), 36);
     for (int i = 0; i < 16; ++i) w.put(0, 8);  // MD5 unknown
     out.insert(out.end(), w.bytes.begin(), w.bytes.end());
   }
   std::vector<int32_t> buf(static_cast<size_t>(block));
   uint64_t frameNo = 0;
-  for (int64_t s = 0; s < a.frames(); s += block, ++frameNo) {
-    const int n = static_cast<int>(std::min<int64_t>(block, a.frames() - s));
+  for (int64_t s = 0; s < frames; s += block, ++frameNo) {
+    const int n = static_cast<int>(std::min<int64_t>(block, frames - s));
     std::vector<uint8_t> f = {0xFF, 0xF8};
     f.push_back(static_cast<uint8_t>(0x70));  // block size: 16-bit field at the end; rate from STREAMINFO
     f.push_back(static_cast<uint8_t>(((chans - 1) << 4) | ((bits == 16 ? 4 : 6) << 1)));
@@ -463,7 +482,7 @@ bool writeFlacFile(const std::string& path, const Audio& a, int bits, std::strin
     f.push_back(crc8(f.data(), f.size()));
     BitWriter w;
     for (int ch = 0; ch < chans; ++ch) {
-      for (int i = 0; i < n; ++i) buf[static_cast<size_t>(i)] = quantize(a.ch(ch)[s + i], bits);
+      for (int i = 0; i < n; ++i) buf[static_cast<size_t>(i)] = quantize(planes[ch][s + i], bits);
       subframe(w, buf.data(), n, bits);
     }
     w.align();
@@ -480,7 +499,13 @@ bool exportFile(const std::string& path, const Content& c, Range r, FileFormat f
   Range rr = rangeOrAll(c, r);
   Content part = c;
   if (rr.a > 0 || rr.b < c.frames()) part = cropTo(c, rr);
-  if (f == FileFormat::Flac) return writeFlacFile(path, part.a(), bits, err);
+  setProv(part, sliceProv(c, rr));  // K-321d: the trail of the part saved (the crop kept the whole one)
+  if (f == FileFormat::Flac) {
+    if (!writeFlacFile(path, part.a(), bits, err)) return false;
+    writeProv(path, part);
+    return true;
+  }
+  // origin: map (writeWavFile writes the part's trail)
   return writeWavFile(path, part, bits, err);
 }
 
@@ -641,6 +666,7 @@ bool mapFlState(const uint8_t* p, size_t n, const std::string& audioDir, PluginS
     const uint64_t h = audioHash(fl.content.a());
     const std::string path = renderPath(audioDir, "fl-edison", h);
     std::error_code ec;
+    // exempt: audio stored inside an FL project (no file it was made from)
     if (fs::is_regular_file(path, ec) || writeWavFile(path, fl.content, 32, nullptr)) {
       s.path = path;
       s.hash = hashHex(h);

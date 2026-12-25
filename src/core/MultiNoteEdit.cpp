@@ -4,6 +4,7 @@
 #include <numeric>
 #include "Grouping.h"
 #include "StepNotes.h"
+#include "ClampSafe.h"
 
 namespace gl::multinote {
 
@@ -68,7 +69,7 @@ int clampPitchDelta(const Lists& base, const Selection& sel, int dp) {
     auto it = base.find(c);
     if (it == base.end()) continue;
     for (size_t i : ix)
-      if (i < it->second.size()) dp = std::clamp(dp, -it->second[i].pitch, 127 - it->second[i].pitch);
+      if (i < it->second.size()) dp = gl::clampSafe(dp, -it->second[i].pitch, 127 - it->second[i].pitch);
   }
   return dp;
 }

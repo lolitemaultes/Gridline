@@ -130,7 +130,7 @@ FxRun fxCompare(const std::string& type, const PluginState& st) {
       const double gap = static_cast<double>(a->faintGap());
       if (!(silentIn && may)) {
         faint = 0;
-      } else if (pk > AudioEngine::kRestFaint) {
+      } else if (pk > (gap > 0 ? AudioEngine::kRestFloor : AudioEngine::kRestFaint)) {  // (K-546: as the engine: an echo rests below -120 dBFS)
         if (static_cast<double>(faint) >= std::max(AudioEngine::kRestSelfAfter * kSr, gap)) selfSound = true;
         faint = 0;
       } else {

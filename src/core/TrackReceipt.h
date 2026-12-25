@@ -51,6 +51,9 @@ NameInfo resplit(NameInfo n, const std::set<std::string>& knownArtists);
 std::string lowerText(std::string s);
 // File name without folders ("a/b/c.wav" -> "c.wav").
 std::string baseName(const std::string& path);
+// K-321o: accents composed (a Latin letter + combining marks -> the precomposed letter, as NFC does
+// for them), so a name a Mac gave back decomposed reads as the same name (ReceiptNfc.cpp).
+std::string composeAccents(const std::string& s);
 
 // ---- song identity of other file names (ReceiptSongNames.cpp) ----------------------
 // Sample files that are not named like store downloads still often carry the song they come
@@ -90,6 +93,8 @@ Ranges unite(Ranges r, double join = 0.0005);
 double total(const Ranges& r);
 // "1:05.3" (minutes, seconds to 0.1 s).
 std::string timeText(double seconds);
+// A time range as every Track Receipt page writes it: "0:01.0–0:12.0" (an en dash, no spaces).
+std::string rangeText(double a, double b);
 // "0:01.0-0:03.0, 0:10.5-0:12.0"; "" when empty.
 std::string rangesText(const Ranges& r);
 // Seconds as "12.3".
@@ -207,9 +212,13 @@ struct Saved {
   // receipt versions (compact JSON each, the newest last).
   std::string heardFloor;
   std::vector<std::string> snapshots;
+  // K-321i: what a project file sounds like, by its SHA-256 (compact JSON each, ReceiptMatch.h): a
+  // match proposed, used (then also an origin of kind "match" above) or turned down.
+  std::map<std::string, std::string> matches;
   bool operator==(const Saved& o) const {
     return songs == o.songs && files == o.files && merges == o.merges && release == o.release && writers == o.writers &&
-           unknown == o.unknown && names == o.names && origins == o.origins && heardFloor == o.heardFloor && snapshots == o.snapshots;
+           unknown == o.unknown && names == o.names && origins == o.origins && heardFloor == o.heardFloor && snapshots == o.snapshots &&
+           matches == o.matches;
   }
   bool empty() const;
 };
@@ -219,7 +228,10 @@ Saved savedFromJson(const std::string& json);
 // The fields of a file, matched by path, else (K-321) by "sha256:<hash>" when the hash is
 // known, else by file name.
 FileFields fileFields(const Saved& s, const std::string& path, const std::string& hash = {});
-// The song key of a file the user keeps on its own ("file:<path>").
+// The same to change: the file's own entry, which starts from what fileFields() finds. A collab session's
+// file ("Audio/<hash>.wav") goes by its hash, so the others in the session never get this computer's folder.
+FileFields& fileFieldsFor(Saved& s, const std::string& path, const std::string& hash = {});
+// The song key of a file the user keeps on its own ("file:<path>"; a session's file: "file:sha256:<hash>").
 inline constexpr const char* kOwnSong = "file:";
 std::string ownSongKey(const std::string& path);
 // `key` after the user's merges (a merge loop stops where it would repeat).
@@ -245,9 +257,21 @@ struct Use {
   bool estimated = false;  // counted from the settings, not measured (whole file for analysers)
   std::string note;
   bool measured = false;   // K-321: ranges from the tap, cue blocks already left out (see kMinHeard)
-  // K-321 (filled by later stages; inert until then):
+  // K-321f: how its figure is known: measured, not measurable (inside a third-party plugin, a file
+  // an effect reads whole: the whole file counts), or what the user entered for it (parts, or a
+  // length without a place). Not measured uses carry hints for the entry, and their place in the
+  // plugin ("<owner>:<slot>", ReceiptEntered.h: the key FileFields::uses keeps entries by).
   enum class Source { Measured, NotMeasured, EnteredRanges, EnteredSeconds };
   Source source = Source::Measured;
+  int slot = -1;  // the plugin's slot on its owner (-1: the channel's instrument)
+  struct Hint {
+    int64_t notes = 0;        // notes its channel plays (song mode: as placed; patterns: once each)
+    double noteSeconds = 0;   // their total length, song seconds
+    double upperBound = 0;    // at most this much of the file at its own speed (0 = not known)
+    std::string standIn;      // the plugin a stand-in plays for ("" = none)
+  };
+  Hint hint;
+  // (K-321g fills these:)
   double playSeconds = 0;  // song seconds it sounded while reading (every play counted)
   struct Detail {
     int pitched = 0;                       // pitch reports (0 = pitch not known)
@@ -258,7 +282,8 @@ struct Use {
     double avgRead = 0;                    // seconds per read between jumps
     std::vector<std::string> effects;      // effect categories on the way to the output
     int recognisable = -1;                 // 0..100 (-1 = not scored)
-    std::vector<std::string> reasons;      // what the score took off
+    std::vector<std::string> reasons;      // what the score took off (English, N_: translate to show)
+    std::vector<int> reasonPoints;         // and how much each took off
   };
   Detail detail;
   // When in the song it read (song seconds from the arrangement's start), for the marker areas:
@@ -270,6 +295,9 @@ struct Use {
   };
   std::vector<Timed> timed;
   Ranges spans;
+  // K-321h: the file seconds heard in the mix (a part of `ranges`), when known (heardKnown).
+  Ranges heard;
+  bool heardKnown = false;
 };
 // A marker area of the arrangement (core/MarkerAreas.h), in song seconds [a, b).
 struct Area {
@@ -302,6 +330,15 @@ struct Measurement {
   bool cancelled = false;
   std::string mode;  // "song", "patterns"
   std::vector<Area> areas;  // the arrangement's marker areas (song mode); empty = no markers
+  // K-321h: the Heard pass (engine/TrackReceiptHeard.h), when it ran.
+  struct Heard {
+    bool ran = false;
+    double floorDb = -60;     // the floor used (dBFS)
+    double nullDb = -200;     // the mix against itself (the loudest window)
+    bool raised = false;      // the mix did not null: the floor was raised to nullDb + 6 dB
+    std::vector<std::string> songs;       // song keys measured
+    std::vector<std::string> unsilenced;  // songs whose files could not be silenced (Heard = Read)
+  } heard;
 };
 
 // ---- the report ------------------------------------------------------------------
@@ -326,11 +363,20 @@ struct FileRow {
   std::string songTitle;     // how its song is shown (also when nothing of it is counted)
   std::string autoSong;      // its song before the user's merges (`song` is after them)
   bool ownSong = false;      // the user keeps it on its own
+  // K-321f: lengths the user entered for its uses (counted without a place), and whether some use
+  // still counts the whole file (not measured, nothing entered).
+  double enteredSeconds = 0;
+  bool wholeFile = false;
+  std::vector<std::string> badEntries;  // where an entry is neither parts nor a length (Use::where)
+  std::string hash;  // K-321j: SHA-256 of the file ("" = not hashed), as FileIn::hash
 };
 struct RangeFrom {
   Range r;                        // a merged range of the original
   std::vector<std::string> from;  // the uses it came from ("Playlist track 2 (Master)", ...)
   bool estimated = false;         // some of it is not measured (third-party plugin, analyser)
+  // K-321f: how it is known (the least certain of its uses: Not measured, then entered, then measured).
+  Use::Source source = Use::Source::Measured;
+  std::vector<ObjectId> owners;   // K-321m: the clips / channels / mixer tracks of its uses (to go to them)
 };
 struct Timeline {
   int part = 0;        // Part_N; -1 = derived files of unknown range
@@ -343,6 +389,7 @@ struct Timeline {
   double heardSeconds = 0;
   bool heardKnown = false;
   double enteredSeconds = 0;
+  std::string wave;  // K-321m: the file whose waveform is drawn under it (its longest original, "" = none)
   bool operator==(const Timeline& o) const { return part == o.part && length == o.length && used == o.used && seconds == o.seconds; }
 };
 struct SongRow {
@@ -359,7 +406,20 @@ struct SongRow {
   double share = -1;    // the share in force: fields.share, else autoShare (-1 = none yet)
   double autoShare = -1;  // the share the category and tier give (-1 = no category, nothing played or over 60 s)
   int64_t plays = 0;
+  // K-321g: "Plays in your song", beside the licence figure `seconds` ("Used from the original",
+  // unchanged): the song seconds its measured uses sound (every play counted), the song seconds two
+  // or more of its files sound at once, and how it is transformed (its measured uses together).
+  double playSeconds = 0;
+  double overlap = 0;
+  Use::Detail detail;
+  bool playPartial = false;  // some counted use is not measured: its plays are not in playSeconds
   std::vector<std::string> warnings;
+  // K-321h: what is heard of it in the mix (-1: not measured), and whether its licence figure
+  // (`seconds`, tier, share) is counted on what is heard (SongFields::basis "heard").
+  double heardSeconds = -1;
+  bool heardBasis = false;
+  double readSeconds = -1;   // with heardBasis: what is read (`seconds` is then what is heard)
+  bool heardUnsure = false;  // its files could not be silenced: heard counts what is read
   bool grouped = false;  // files with different names counted as this one song (by their names)
   bool merged = false;   // the user merged another song into this one
 };
@@ -411,9 +471,66 @@ std::string areaBars(const Area& a);
 // "<projectname>_trackreceipt.xml"
 std::string receiptFileName(const std::string& projectName);
 std::string resultsFileName(const std::string& projectName);  // "<projectname>_trackreceipt.pdf"
-// SpreadsheetML 2003 (opens in Excel and LibreOffice): Licenses, Usage, Areas (with markers), Release, Splits.
+struct Diff;  // ReceiptSnapshot.h
+// K-321k: what an export holds beyond the licence figures. The defaults give the same bytes as the
+// one-argument writers (the 0.7.9 spreadsheet and PDF, the 0.8.0 CSV).
+struct ExportOptions {
+  // How each sample is used: plays, heard, what the licence is based on, how the uses are known,
+  // pitch, speed, reversed, chops, effects, recognisable (columns appended after the old ones), a
+  // "Not measured" sheet / section, and with `changes` a "Changes" sheet / page.
+  bool detail = false;
+  const Diff* changes = nullptr;  // with detail: the open comparison (nullptr = none)
+  std::string changesFrom;        // what it compares with ("2026-12-18 15:30", a file's name)
+  std::string date;               // the PDF's date, YYYY-MM-DD ("" = today)
+};
+// SpreadsheetML 2003 (opens in Excel and LibreOffice): Licences, Usage, Areas (with markers), Release, Splits;
+// with detail: Not measured, Changes.
 std::string spreadsheetXml(const Report& r);
+std::string spreadsheetXml(const Report& r, const ExportOptions& o);
 // The styled results document (PDF 1.4, vector only, standard fonts).
 std::string resultsPdf(const Report& r);
+std::string resultsPdf(const Report& r, const ExportOptions& o);
+// One line of the Usage sheet (and of the CSV's file section): a use of a file, or the file alone
+// when it never plays. Text as shown; `starts` 0 = blank.
+struct UsageLine {
+  std::string song, file, stem, where, bars, filePart, originalPart, counted;
+  int64_t starts = 0;
+};
+std::vector<UsageLine> usageLines(const Report& r);
+// K-321k: "<projectname>_trackreceipt.csv"
+std::string csvFileName(const std::string& projectName);
+// K-321k: the receipt as CSV (RFC 4180, UTF-8 with a byte order mark, CRLF rows): a title, the format,
+// one row per song and range of its original, then one row per file use (as the Usage sheet).
+// A text cell that starts like a formula (= + - @) gets a leading apostrophe, so it stays text.
+std::string receiptCsv(const Report& r);
+std::string receiptCsv(const Report& r, const ExportOptions& o);
+// K-321k: one song's detail as the exports write it (English, as every export's text). Numbers are
+// -1 when not known; texts "" when there is nothing to say.
+struct DetailCells {
+  double plays = -1;          // seconds it sounds in the song (-1: nothing played)
+  bool playsPartial = false;  // some use is not measured: its plays are not in `plays`
+  double heard = -1;          // seconds heard in the mix (-1: not measured)
+  std::string basis;          // "What is heard" / "What is read"
+  std::string source;         // "Measured", "Not measured", "Entered" (several joined with ", ")
+  std::string pitch, speed;   // "+2.0 st", "-1.0 to +3.0 st"; "x1.25", "x0.90 to x1.10" ("" = its own)
+  double reversed = -1;       // percent of the reads played backwards
+  int chops = -1, recognisable = -1;
+  std::string effects;        // ", " joined
+};
+DetailCells detailCells(const Report& r, const SongRow& s);
+// K-321k: each use that is not measured (a third-party plugin, an analyser), with its hint and what is entered.
+struct NotMeasuredLine {
+  std::string song, file, where, standIn, entered;
+  int notes = 0;
+  double noteSeconds = 0, atMost = 0;  // atMost 0 = not known
+};
+std::vector<NotMeasuredLine> notMeasuredLines(const Report& r);
+// K-321k: an open comparison as rows: what changed, for which song or file, before, after.
+struct ChangeLine {
+  std::string change, item, what, before, after;
+};
+std::vector<ChangeLine> changeLines(const Diff& d);
+// K-321k: the format of the spreadsheet and CSV. 2 = 0.8.0 (columns are only ever appended).
+constexpr int kReceiptFormat = 2;
 
 }  // namespace gl::receipt

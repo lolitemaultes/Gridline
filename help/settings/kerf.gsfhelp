@@ -1,0 +1,9 @@
+--- topic
+id: settings/kerf/waveHeight
+kind: setting
+title: Kerf wave height
+summary: The height you dragged Kerf's wave card to; 0 is the default.
+keywords: [kerf, wave, height]
+tags: [settings]
+status: draft
+---

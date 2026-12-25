@@ -13,6 +13,7 @@
 #include "EffectRest.h"
 #include "Effects.h"
 #include "ShaperSteps.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -62,7 +63,7 @@ class DistFx final : public Effect {
       x += bias;
       double y;
       switch (mode) {
-        case 1: y = std::clamp(x, -thr, thr); break;
+        case 1: y = gl::clampSafe(x, -thr, thr); break;
         case 2: y = thr * std::sin(x / thr); break;  // wavefold
         case 3: y = x >= 0 ? 1 - std::exp(-x) : -(1 - std::exp(x * 1.4)) / 1.2; break;  // asymmetric "tube"
         case 4: y = thr * std::tanh(x / thr); break;                                       // fast A: soft at threshold
@@ -339,25 +340,46 @@ class UtilityFx final : public Effect {
     int mch = iparam(s, UtlMuteChannel);
     double tml = mute && mch != 2 ? 0 : 1, tmr = mute && mch != 1 ? 0 : 1;
     double ramp = 1.0 / std::max(1.0, 0.005 * ctx.sampleRate);
+    // K-535: gain, width, pan, the folded balance, invert and swap glide (1 ms time constant, settled in about
+    // 7 ms) instead of jumping (clicks). Per sample, so the block size does not matter; each glide lands on its
+    // value exactly, so a setting that does not move sounds as before, sample for sample.
+    const double glideK = 1.0 - std::exp(-1.0 / std::max(1.0, 0.001 * ctx.sampleRate));
+    const double tgt[kRamps] = {g, width, pl, pr, il, ir, fLL, fRR, fRL, fLR, swap ? 1.0 : 0.0};
+    for (int k = 0; k < kRamps; ++k) {
+      Ramp& q = ramps_[k];
+      if (!primed_) q.cur = tgt[k];
+      q.to = tgt[k];
+      q.k = glideK;
+    }
+    primed_ = true;
     bool dc = bparam(s, UtlDcRemove);
     if (dc && ctx.sampleRate != sr_) {
       sr_ = ctx.sampleRate;
       dcb_[0].setFreq(sr_), dcb_[1].setFreq(sr_);
     }
     for (int i = 0; i < n; ++i) {
+      for (auto& q : ramps_) q.next();
+      g = ramps_[0].cur, width = ramps_[1].cur, pl = ramps_[2].cur, pr = ramps_[3].cur, il = ramps_[4].cur, ir = ramps_[5].cur;
+      fLL = ramps_[6].cur, fRR = ramps_[7].cur, fRL = ramps_[8].cur, fLR = ramps_[9].cur;
+      const double sw = ramps_[10].cur;
       double l = L[i], r = R[i];
       if (dc) l = dcb_[0].process(l), r = dcb_[1].process(r);
-      if (swap) std::swap(l, r);
+      if (sw >= 1.0) std::swap(l, r);
+      else if (sw > 0.0) {
+        const double a = l, b = r;
+        l = a + (b - a) * sw, r = b + (a - b) * sw;
+      }
       double m = (l + r) * 0.5, sd = (l - r) * 0.5 * width;
-      ml_ += std::clamp(tml - ml_, -ramp, ramp);
-      mr_ += std::clamp(tmr - mr_, -ramp, ramp);
+      ml_ += gl::clampSafe(tml - ml_, -ramp, ramp);
+      mr_ += gl::clampSafe(tmr - mr_, -ramp, ramp);
       double ol = m + sd, orr = m - sd;
       if (law == 2) {
         double a = fLL * ol + fRL * orr, b = fRR * orr + fLR * ol;
-        ol = a, orr = b, pl = pr = 1;
+        ol = a, orr = b;
       }
-      L[i] = static_cast<float>(ol * g * pl * il * ml_);
-      R[i] = static_cast<float>(orr * g * pr * ir * mr_);
+      const double gl = law == 2 ? 1.0 : pl, gr = law == 2 ? 1.0 : pr;
+      L[i] = static_cast<float>(ol * g * gl * il * ml_);
+      R[i] = static_cast<float>(orr * g * gr * ir * mr_);
       pkL_ = std::max(pkL_ * 0.99995f, std::fabs(L[i]));
       pkR_ = std::max(pkR_ * 0.99995f, std::fabs(R[i]));
     }
@@ -371,9 +393,22 @@ class UtilityFx final : public Effect {
   void reset() override {
     dcb_[0].reset(), dcb_[1].reset();
     ml_ = mr_ = 1;
+    primed_ = false;  // the next block starts on its settings
   }
 
  private:
+  // K-535: a one-pole glide to `to` that lands on it exactly (within 1e-9 it snaps).
+  struct Ramp {
+    double cur = 0, to = 0, k = 1;
+    void next() {
+      if (cur == to) return;
+      cur += (to - cur) * k;
+      if (std::fabs(to - cur) < 1e-9) cur = to;
+    }
+  };
+  static constexpr int kRamps = 11;
+  Ramp ramps_[kRamps];
+  bool primed_ = false;
   DcBlock dcb_[2];
   double sr_ = 0, ml_ = 1, mr_ = 1;
   float pkL_ = 0, pkR_ = 0;
@@ -500,12 +535,13 @@ class ShaperFx final : public Effect {
         int64_t abs = 0;  // the step's number on the lane's grid since the song start (the dice's seed)
         if (c.legacy) {
           double f = steps == kShaperPoints ? f16 : std::fmod(beat, stepLen * steps) / stepLen;
-          k = std::clamp(static_cast<int>(f), 0, steps - 1);
+          k = gl::clampSafe(static_cast<int>(f), 0, steps - 1);
           fr = f - k;
           if (ref.anyChance) abs = static_cast<int64_t>(std::floor(beat / stepLen));
         } else {
           abs = shsteps::laneStep(beat, c.stepBeats, c.swing, steps, k, fr);
         }
+        lanePos_[li] = static_cast<float>(k + fr);  // K-538: where this lane reads (step + fraction), for the editor's playhead
         // K-257c: the lane engine Terrace plays as well (engine/ShaperSteps.h)
         return shsteps::laneValue(ref, k, fr, abs, steps, tension, [&](int kk) { return static_cast<double>(shsteps::level(s, bank, pat, li, kk)); });
       };
@@ -583,6 +619,14 @@ class ShaperFx final : public Effect {
       for (auto& b : st) b.clear();
   }
 
+  // K-538: each lane's read position (step + fraction, after its step size and Swing), so the editor's playhead is
+  // drawn where the lane plays.
+  int meters(float* out, int max) const override {
+    const int k = std::min(max, 3);
+    for (int i = 0; i < k; ++i) out[i] = lanePos_[i];
+    return k;
+  }
+
  private:
   double free_ = 0, vol_ = 1, cut_ = 1, pan_ = 0, fol_ = 0;
   Svf svf_[3][2];
@@ -594,6 +638,7 @@ class ShaperFx final : public Effect {
   size_t dataHash_ = 0;
   bool bankEmpty_ = true;
   int lastPatParam_ = -1, latched_ = -1;  // the pattern a note picked (-1: none)
+  float lanePos_[3] = {-1, -1, -1};       // K-538: each lane's read position (step + fraction) at the block's end
 };
 
 // ======================================================================= Low Lifter

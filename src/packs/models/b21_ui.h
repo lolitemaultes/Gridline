@@ -4,6 +4,7 @@
 // caption, knobs with the larger type (dusk::lg::knob), switches on one control height. Every colour comes
 // from the theme. UI thread only.
 #pragma once
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -12,6 +13,8 @@
 #include <vector>
 #include "../../app/DuskGridUi.h"
 #include "../spacefx/k401fx_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::models::b21 {
 
@@ -44,8 +47,8 @@ inline bool knob(App& a, const PluginTarget& t, const Canvas& cv, int param, flo
     const auto v = getParam(a.doc.song(), t.pid(param));
     const auto d = describeParam(a.doc.song(), t.pid(param));
     const std::string vs = !v ? std::string() : fmt ? fmt(*v) : d ? d->format(*v) : std::string();
-    a.setHint(std::string(i18n::tr(label)) + ": " + vs + "  \xC2\xB7  " + i18n::tr(hint) +
-              "   (drag · double-click to reset · right-click for menu)");
+    a.setHint(keycaps::fill(i18n::N_("%s: %s  \xC2\xB7  %s   (drag · double-click to reset · right-click for menu)"),
+                             {std::string(i18n::tr(label)), vs, std::string(i18n::tr(hint))}));
   }
   return ch;
 }
@@ -62,8 +65,11 @@ inline void cellLabel(const Canvas& cv, float cx, float y, float cellW, const ch
 inline bool toggleCell(App& a, const PluginTarget& t, const Canvas& cv, int param, float cx, float y, float cellW, const char* label, ImU32 tint,
                        const char* caption = nullptr, float diam = kKnob) {
   const float w = cellW - 8.0f;
-  const bool ch = lg::toggle(a, t, cv, param, cx - w * 0.5f, y + diam * 0.5f - kCtl * 0.5f, w, kCtl, label, tint);
-  if (caption) cellLabel(cv, cx, y, cellW, caption, diam);
+  // K-542 (user 2026-12-17): with a caption under the cell, the switch is the [Off | On] pair alone and the caption
+  // names it (a caption that only said "On" takes the switch's name)
+  const bool capOn = caption && (!std::strcmp(caption, "On") || !std::strcmp(caption, "ON"));
+  const bool ch = lg::toggle(a, t, cv, param, cx - w * 0.5f, y + diam * 0.5f - kCtl * 0.5f, w, kCtl, caption ? "" : label, tint);
+  if (caption) cellLabel(cv, cx, y, cellW, capOn && label ? label : caption, diam);
   return ch;
 }
 
@@ -87,8 +93,7 @@ inline bool engineSwitch(App& a, const PluginTarget& t, const Canvas& cv, int pa
   const float cw = (w - 4.0f) * 0.5f;
   for (int i = 0; i < 2; ++i)
     hintOver(a, cv, x + (cw + 4.0f) * static_cast<float>(i), y, cw, kCtl,
-             std::string(i18n::tr("Engine")) + ": " + i18n::tr(labels[i]) + "  \xC2\xB7  " + i18n::tr(hints[i]) +
-                 "   (takes effect from the next note · right-click for menu)");
+             keycaps::fill(i18n::N_("Engine: %s  \xC2\xB7  %s   (takes effect from the next note \xC2\xB7 right-click for menu)"), {i18n::tr(labels[i]), i18n::tr(hints[i])}));
   return ch;
 }
 
@@ -109,7 +114,7 @@ inline void timeAxis(const Canvas& cv, float x0, float x1, float y, float gy0, d
     char b[24];
     if (span < 2.0) std::snprintf(b, sizeof b, "%.0f ms", tv * 1000.0);
     else std::snprintf(b, sizeof b, "%.1f s", tv);
-    axisText(cv, ImVec2(std::clamp(x - ui::TextSizeExact(b).x * 0.5f, x0, x1 - ui::TextSizeExact(b).x), y + cv.d(3.0f)), b);
+    axisText(cv, ImVec2(gl::clampSafe(x - ui::TextSizeExact(b).x * 0.5f, x0, x1 - ui::TextSizeExact(b).x), y + cv.d(3.0f)), b);
   }
 }
 

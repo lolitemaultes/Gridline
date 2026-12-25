@@ -1,0 +1,29 @@
+--- topic
+id: settings/transport/jumpQuantize
+kind: setting
+title: Song position jumps
+summary: When a jump of the song position happens: at once, or at the next beat or bars.
+keywords: [transport, jump, quantize]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/transport/rememberSeek
+kind: setting
+title: Stop returns to the set position
+summary: Stop returns to the song position you last set.
+keywords: [transport, stop]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/transport/stopAtEnd
+kind: setting
+title: Stop at the end of the song
+summary: In song mode, playback stops at the song's end instead of looping.
+keywords: [transport, loop, end]
+tags: [settings]
+status: draft
+---

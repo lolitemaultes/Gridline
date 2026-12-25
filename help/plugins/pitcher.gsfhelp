@@ -1,0 +1,620 @@
+--- topic
+id: plugin[gl.pitcher]
+kind: window
+title: Plumb
+summary: A pitch corrector that pulls a voice onto a key and scale and adds harmony voices.
+keywords: [pitch, correction, tuning, harmony, vocal]
+tags: [plugins, effects]
+status: draft
+---
+Notes are pulled onto a key and scale, or onto a custom scale where you can bypass single notes. It adds up to three harmony voices, each with its own interval, level and pan. MIDI notes can set the targets, and there are Legacy and Reference engines.
+
+--- topic
+id: plugin[gl.pitcher]/params/engine
+kind: pluginParam
+param: 32
+title: Engine
+summary: Legacy or Reference (the default); older projects open with Legacy.
+keywords: [engine]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/key
+kind: pluginParam
+param: 0
+title: Key
+summary: The key the voice is tuned to.
+keywords: [key]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/scale
+kind: pluginParam
+param: 1
+title: Scale
+summary: The scale the voice is tuned to, or a custom one.
+keywords: [scale]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/amount
+kind: pluginParam
+param: 3
+title: Amount
+summary: How far notes are pulled onto their targets.
+keywords: [amount, correction]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/speed
+kind: pluginParam
+param: 2
+title: Speed
+summary: How fast notes are pulled onto their targets, 1 to 500 ms.
+keywords: [speed, retune]
+tags: [plugins, effects]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/correctionSpeed
+kind: pluginParam
+param: 33
+title: Correction speed
+summary: How fast notes are pulled onto their targets; at the top, at once.
+keywords: [speed, retune]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/range
+kind: pluginParam
+param: 4
+title: Range
+summary: The lowest pitch that can be detected.
+keywords: [range, detection]
+tags: [plugins, effects]
+status: draft
+---
+Legacy engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/lowestPitch
+kind: pluginParam
+param: 50
+title: Lowest pitch
+summary: The lowest pitch that can be detected.
+keywords: [range, detection]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/referenceA4
+kind: pluginParam
+param: 5
+title: Reference A4
+summary: The tuning of A4.
+keywords: [tuning, reference]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/gender
+kind: pluginParam
+param: 6
+title: Gender
+summary: Shifts the voice's formants by up to 12 semitones.
+keywords: [gender, formant]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference engine it needs keep formants on.
+
+--- topic
+id: plugin[gl.pitcher]/params/keepFormants
+kind: pluginParam
+param: 7
+title: Keep formants
+summary: Keeps the voice's character when its pitch moves.
+keywords: [formants]
+tags: [plugins, effects]
+status: draft
+---
+In the Reference engine, off has no delay.
+
+--- topic
+id: plugin[gl.pitcher]/params/fineTune
+kind: pluginParam
+param: 34
+title: Fine tune
+summary: Tunes every voice by up to 100 cents.
+keywords: [fine, tune]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/stereoSpread
+kind: pluginParam
+param: 35
+title: Stereo spread
+summary: Scales how far voices are panned.
+keywords: [stereo, spread]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/pitchReference
+kind: pluginParam
+param: 36
+title: Pitch reference
+summary: Which channel's pitch drives the correction: left, each on its own, or right.
+keywords: [detection, channel]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/leadLevel
+kind: pluginParam
+param: 18
+title: Lead level
+summary: How loud the corrected voice is.
+keywords: [lead, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/leadPan
+kind: pluginParam
+param: 19
+title: Lead pan
+summary: Places the corrected voice left or right.
+keywords: [lead, pan]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/voice{n}
+kind: pluginParam
+param: 8
+title: Voice {n} interval
+summary: How many semitones voice {n} sits from the lead.
+keywords: [harmony, interval]
+tags: [plugins, effects]
+status: draft
+---
+The Reference engine moves voices at most 12 semitones.
+
+--- topic
+id: plugin[gl.pitcher]/params/voice{n}Level
+kind: pluginParam
+param: 9
+title: Voice {n} level
+summary: How loud harmony voice {n} is.
+keywords: [harmony, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/voice{n}Pan
+kind: pluginParam
+param: 10
+title: Voice {n} pan
+summary: Places harmony voice {n} left or right.
+keywords: [harmony, pan]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/snapVoicesToScale
+kind: pluginParam
+param: 17
+title: Snap voices to scale
+summary: Keeps the harmony voices on notes of the scale.
+keywords: [harmony, scale]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/noteC
+kind: pluginParam
+param: 20
+title: Note C
+summary: Whether C is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassC
+kind: pluginParam
+param: 38
+title: Bypass C
+summary: No correction while the sung note is C.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteC[#param:21]
+kind: pluginParam
+param: 21
+title: Note C♯
+summary: Whether C♯ is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassC[#param:39]
+kind: pluginParam
+param: 39
+title: Bypass C♯
+summary: No correction while the sung note is C♯.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteD
+kind: pluginParam
+param: 22
+title: Note D
+summary: Whether D is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassD
+kind: pluginParam
+param: 40
+title: Bypass D
+summary: No correction while the sung note is D.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteD[#param:23]
+kind: pluginParam
+param: 23
+title: Note D♯
+summary: Whether D♯ is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassD[#param:41]
+kind: pluginParam
+param: 41
+title: Bypass D♯
+summary: No correction while the sung note is D♯.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteE
+kind: pluginParam
+param: 24
+title: Note E
+summary: Whether E is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassE
+kind: pluginParam
+param: 42
+title: Bypass E
+summary: No correction while the sung note is E.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteF
+kind: pluginParam
+param: 25
+title: Note F
+summary: Whether F is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassF
+kind: pluginParam
+param: 43
+title: Bypass F
+summary: No correction while the sung note is F.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteF[#param:26]
+kind: pluginParam
+param: 26
+title: Note F♯
+summary: Whether F♯ is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassF[#param:44]
+kind: pluginParam
+param: 44
+title: Bypass F♯
+summary: No correction while the sung note is F♯.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteG
+kind: pluginParam
+param: 27
+title: Note G
+summary: Whether G is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassG
+kind: pluginParam
+param: 45
+title: Bypass G
+summary: No correction while the sung note is G.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteG[#param:28]
+kind: pluginParam
+param: 28
+title: Note G♯
+summary: Whether G♯ is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassG[#param:46]
+kind: pluginParam
+param: 46
+title: Bypass G♯
+summary: No correction while the sung note is G♯.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteA
+kind: pluginParam
+param: 29
+title: Note A
+summary: Whether A is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassA
+kind: pluginParam
+param: 47
+title: Bypass A
+summary: No correction while the sung note is A.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteA[#param:30]
+kind: pluginParam
+param: 30
+title: Note A♯
+summary: Whether A♯ is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassA[#param:48]
+kind: pluginParam
+param: 48
+title: Bypass A♯
+summary: No correction while the sung note is A♯.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/noteB
+kind: pluginParam
+param: 31
+title: Note B
+summary: Whether B is in the custom scale.
+keywords: [note, custom scale]
+tags: [plugins, effects]
+status: draft
+---
+Only used with the custom scale.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassB
+kind: pluginParam
+param: 49
+title: Bypass B
+summary: No correction while the sung note is B.
+keywords: [bypass, note]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/bypassAllKeys
+kind: pluginParam
+param: 37
+title: Bypass all keys
+summary: Turns all correction off.
+keywords: [bypass]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/midiTargets
+kind: pluginParam
+param: 51
+title: MIDI targets
+summary: Tunes to the notes held on the keyboard instead of the scale.
+keywords: [midi, targets]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/midiOctaves
+kind: pluginParam
+param: 52
+title: MIDI octaves
+summary: Uses the held notes exactly, octave included.
+keywords: [midi, octave]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only.
+
+--- topic
+id: plugin[gl.pitcher]/params/harmonize
+kind: pluginParam
+param: 53
+title: Harmonize
+summary: Sings the held notes: the voices become the four lowest held notes.
+keywords: [harmonize, midi]
+tags: [plugins, effects]
+status: draft
+---
+Reference engine only. The lead and voice settings are not used then.
+
+--- topic
+id: plugin[gl.pitcher]/params/harmony{n}Pan
+kind: pluginParam
+param: 54
+title: Harmony {n} pan
+summary: Places the voice for the held note {n} (lowest first) left or right.
+keywords: [harmony, pan]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/harmonyMix
+kind: pluginParam
+param: 58
+title: Harmony mix
+summary: Adds the dry voice to the harmonized voices.
+keywords: [harmony, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/harmonyVelocity
+kind: pluginParam
+param: 59
+title: Harmony velocity
+summary: Lets each held note's velocity set its voice's level.
+keywords: [harmony, velocity]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pitcher]/params/midiPort
+kind: pluginParam
+param: 60
+title: MIDI port
+summary: Which MIDI port's notes are read, or all.
+keywords: [midi, port]
+tags: [plugins, effects]
+status: draft
+---

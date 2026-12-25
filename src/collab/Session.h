@@ -213,6 +213,10 @@ struct CollabStep final : StepNote {
     Json backContent;   // presence: content to re-insert when the node is gone
     Stamp mine;         // our newest write of this register (the step's, or its latest undo / redo)
     std::vector<std::string> kids;  // a list only partly removed by the last undo: our elements that went
+    // K-688, a Junction's data only: undone now, and, where the others had changed the Junction since, what the undo
+    // made of what it met there. Redo gives back exactly what the undo took, nothing the others removed or reset.
+    bool undone = false;
+    Json tookFrom, tookTo;
   };
   enum class State : uint8_t { Done, Undone, PartlyUndone, NothingUndone, Redone, PartlyRedone, NothingRedone };
   std::vector<Group> groups;
@@ -225,6 +229,7 @@ struct CollabStep final : StepNote {
   State state = State::Done;
   std::vector<SiteId> keptFor;    // collaborators whose later edits the last undo / redo left alone
   std::vector<SiteId> changedBy;  // collaborators who have changed what this step (or its undo) wrote since
+  uint64_t followed = 0;  // K-699: the newest of the session's follows_ its values have
   size_t approxBytes() const override;
 };
 
@@ -245,6 +250,7 @@ class Session {
     crypto::Identity identity;
     Profile profile;
     std::string appVersion;    // running Gridline version
+    std::string placesDir;     // this computer's own folder for where its missing files were (K-643; empty: known only while open)
     bool durable = true;       // fsync the log (tests may turn it off)
     std::function<uint64_t()> wallMs;  // clock (tests); default system clock
     // Joining again after being removed (an admin's re-invite): our own removal
@@ -329,6 +335,8 @@ class Session {
   std::string describeObject(const std::string& object) const;
   // The display name of a member (their profile, else the name they joined with).
   std::string nameOf(SiteId s) const;
+  // K-688: the channels and mixer tracks on which undo / redo changed a plugin since the last call.
+  std::vector<ObjectId> takeUndonePlugins();
   // Turns on skipping steps that have nothing left (Config::skipEmptyUndo).
   void setSkipEmptyUndo(bool on) { cfg_.skipEmptyUndo = on; }
   // Tests: the newest foreign stamp recorded at or under a path (zero when none).
@@ -397,6 +405,8 @@ class Session {
   OpLog& log() { return log_; }
   // Last flush / apply costs (performance budgets), milliseconds.
   double lastFlushMs() const { return lastFlushMs_; }
+  size_t followsHeld() const { return follows_.size(); }  // (tests)
+  static inline size_t followMaxBytes = size_t{64} << 20;  // K-699: what follows_ may hold (tests: less)
   double lastApplyMs() const { return lastApplyMs_; }
   // How remote edits were applied: element by element / whole project, and how
   // often the quiet-time whole-project check had to correct the former.
@@ -498,6 +508,14 @@ class Session {
   // local changes
   bool makeLocalBatch(std::vector<Op> ops, bool undoable, bool recordStep);
   void recordStep(const std::vector<Op>& ops, const std::vector<Json>& before);
+  // K-699: a plugin's state written here without a step of its own: noted once, made in a step's values when that step
+  // is next used (a long history of large states would hold the window if all were changed at once).
+  struct Follow;
+  void followInSteps(const std::vector<Op>& ops);
+  void settleStep(CollabStep& st);
+  void pruneFollows();
+  std::vector<std::shared_ptr<Follow>> follows_;  // oldest first
+  uint64_t followSeq_ = 0;
   bool historyStep(int dir);
   // K-141: one step back / forward; what happened is added to `out` (messages).
   struct StepOutcome {
@@ -524,6 +542,29 @@ class Session {
   Json localSongJson(FullStates* fullStates = nullptr);
   void refsToReplica(Json& song);
   void refsToLocal(Json& song) const;
+  // K-566: no folder of this computer leaves it. A file or folder that cannot join the project (it is missing) goes
+  // out as its bare name; away_ (this computer's own, Config::placesDir) keeps where it was, and the song
+  // here keeps saying so. tidyReceipt / tidyCheckpoints: the same for what else in a song names files.
+  // What an FL Studio import keeps for the exporter (Song::flOrigin) names places too, and only an export reads
+  // it: it stays here (.gridline-collab/florigin.json) and the others learn only that somebody holds it. (A session
+  // from before K-566 holds it in the shared project; everybody there keeps it.)
+  void refreshFlOrigin();  // floCache_ from the shared project, unless it is held here
+  bool saveFlOrigin() const;
+  void loadFlOrigin();
+  bool floMine_ = false;
+  // K-643: and a path that comes in is never a file here (refsToLocal): it shows as a missing file by its bare name.
+  std::string awayName(const std::string& path);
+  std::string placesFile() const;                  // K-643: away_'s file, in Config::placesDir
+  bool isPlaceHere(const std::string& path) const;  // one of away_'s places
+  void outsideRefs(Song& song) const;               // K-643: a project file that was changed outside the session
+  void loadAway();
+  void saveAway() const;
+  void nameAway(Song& song) const;
+  void nameHere(std::string& path) const;  // a full place here -> the name the others know it by
+  void bringBackAway();  // after opening: files that are there again join the project
+  bool tidyReceipt(Json& receipt);
+  void tidyLocalNames();  // the Track Receipt and the checkpoints of the song here, before they are sent
+  std::map<std::string, std::string> away_;  // shared name -> its place on this computer
   // k078-collabplug: installed plugins between this computer's song and the shared document.
   struct PluginRef {
     Json* plug = nullptr;
@@ -687,6 +728,7 @@ class Session {
   std::unordered_map<std::string, std::vector<ForeignWrite>> foreignLog_;
   double lastForeignPrune_ = -1, lastMarks_ = -1;
   bool marksDirty_ = false, breakMerge_ = false;
+  std::set<ObjectId> undonePlugins_;
   SessionValues localShadow_;  // those settings as of the last flush
   uint64_t historySavedSerial_ = ~0ull;
   size_t historySavedSize_ = ~size_t{0};
@@ -748,6 +790,8 @@ void repairProjectJson(Json& song);
 // Every plugin type of a project JSON that is not a native Gridline plugin,
 // with where it is ("Channel 'Lead'").
 std::vector<std::pair<std::string, std::string>> foreignPlugins(const Json& song);
+// K-471 P3: the same, read from the song itself (no songToJson: the panel asks on every project change).
+std::vector<std::pair<std::string, std::string>> foreignPlugins(const Song& song);
 // "Audio/<sha256>.<ext>" references in a text (JSON of ops, replica, undo records).
 void audioRefsIn(const std::string& text, std::set<std::string>& out);
 // A safe "Audio/<sha256>.<ext>" name of the project folder.

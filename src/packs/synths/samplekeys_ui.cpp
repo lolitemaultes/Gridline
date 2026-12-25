@@ -7,11 +7,13 @@
 //   set's key groups and layers;
 //   the audition keyboard.
 // The knobs keep the reference's raw control values; the read-outs follow the laws in samplekeys_dsp.cpp.
+#include "app/GsfLive.h"
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include "b16_ui.h"
 #include "samplekeys.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -24,7 +26,7 @@ constexpr const char* kType = "gl.samplekeys";
 
 // Knob position 0..1 of raw control value v of knob i (as samplekeys_dsp.cpp reads it).
 double pos(int i, double v) {
-  return (std::clamp(v, static_cast<double>(kSkMin[i]), static_cast<double>(kSkMax[i])) - kSkMin[i]) / (kSkMax[i] - kSkMin[i]);
+  return (gl::clampSafe(v, static_cast<double>(kSkMin[i]), static_cast<double>(kSkMax[i])) - kSkMin[i]) / (kSkMax[i] - kSkMin[i]);
 }
 
 std::string readout(int i, double v) {
@@ -74,7 +76,9 @@ void drawSampleKeysEditor(App& a, const PluginTarget& t, float width) {
   {
     const ImVec2 p0 = cv.p(22, 64), p1 = cv.p(22 + 260, 64 + 24);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##set", ImVec2(p1.x - p0.x, p1.y - p0.y)) && !names.empty()) ImGui::OpenPopup("##setpop");
+    const bool setHit = ImGui::InvisibleButton("##set", ImVec2(p1.x - p0.x, p1.y - p0.y)); gsf::live::item("sampleSet");
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::ComboBox, i18n::tr("Sound set"), shown);  // K-475 A8c: the set it plays as the value
+    if (setHit && !names.empty()) ImGui::OpenPopup("##setpop");
     const bool hov = ImGui::IsItemHovered();
     if (hov) a.setHint(names.empty() ? "Sound sets come with the reference content; none is installed on this computer"
                                      : "Sound set: click to pick one");
@@ -96,7 +100,9 @@ void drawSampleKeysEditor(App& a, const PluginTarget& t, float width) {
       ImGui::EndPopup();
     }
   }
-  duskx::tag(cv, 618, 71, "the set picks the samples; the knobs shape how they play", C.textDim, true);
+  // K-518 (user approved 2026-12-11): with no set installed, say what that means for the knobs (they stayed live with no hint)
+  duskx::tag(cv, 618, 71, names.empty() ? "no sound set installed: the knobs have nothing to play yet" : "the set picks the samples; the knobs shape how they play",
+             C.textDim, true);
 
   // One eight-column grid for both knob rows.
   static const char* labels[SkCount] = {"Decay",  "Release", "Hardness", "Vel > hard", "Muffle",   "Vel > muffle", "Vel sense", "Stereo",

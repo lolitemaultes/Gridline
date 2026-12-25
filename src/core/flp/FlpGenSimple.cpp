@@ -13,6 +13,7 @@
 #include "../../packs/modulation/modulation.h"
 #include "../../packs/synths/synths.h"
 #include "FlpGen.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen {
 
@@ -20,7 +21,7 @@ namespace {
 
 using namespace gl::pp;
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 
 // ------------------------------------------------------------------ FL Keys
 // State: dword version 1, ANSI string (1-byte length) naming the sample set

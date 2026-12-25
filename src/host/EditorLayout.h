@@ -78,6 +78,12 @@ struct BarLayout {
 // box on one row, and goes on the second row with the switches. Item rects are relative to the
 // bar's top-left corner.
 BarLayout layoutBar(int width, bool route = false, bool dock = false);
+inline constexpr float kBarBoxRound = 3.0f;  // the readout box's rounded corners
+struct LoadLine {
+  float x0 = 0, x1 = 0;
+};
+// The load line at the foot of a readout box from x0 to x1: between the rounded corners, never over them.
+LoadLine loadLine(float x0, float x1, float load);
 // Narrowest width that keeps the bar on one row.
 int oneRowBarWidth();
 
@@ -138,5 +144,8 @@ struct DockedShow {
 };
 DockedShow dockedShow(const Rect& full, const Rect& clip, const std::vector<Rect>& covers, bool holesCut);
 Rect intersect(const Rect& a, const Rect& b);
+// K-667: the same covers with their round corners (`radii`, one a cover, in the same units), as rows inside `visible`: at a
+// corner they step in along the arc, so the interface reaches the edge. A unit the cover fills at least half of is the cover's.
+std::vector<Rect> roundedHoles(const std::vector<Rect>& covers, const std::vector<float>& radii, const Rect& visible);
 
 }  // namespace gl::host::layout

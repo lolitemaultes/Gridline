@@ -48,6 +48,13 @@ double editorWidthOf(const PluginInfo& info) {
   return info.editorWidth > 0 ? info.editorWidth : (info.type == "gl.eq" ? 780.0 : 600.0);
 }
 
+constexpr struct {
+  const char* type;
+  int w, h;
+} kEditorSizes[] = {
+#include "SingleSizes.inc"
+};
+
 // A number typed by the user: the first number in the text, with k / % hints.
 bool parseNumber(const std::string& text, double& v, bool& kilo, bool& percent) {
   const char* s = text.c_str();
@@ -69,7 +76,7 @@ void Instance::setupSingle() {
   App& a = *app_;
   a.singlePlugin = true;
   const PluginInfo& info = *info_;
-  nParams_ = static_cast<int>(std::min(info.params.size(), static_cast<size_t>(kMaxHostParams)));
+  nParams_ = static_cast<int>(std::min(hostedParamCount(info), static_cast<size_t>(kMaxHostParams)));
   Song s;
   s.nextId = nextIdBase();
   ensureMixer(s, 2);
@@ -104,7 +111,7 @@ void Instance::setupSingle() {
     send.to = t.id;
     send.level = 1.0f;
     send.sidechain = true;
-    sc.sends = {send};
+    sc.sends.assign(1, send);
     if (info.midiInput) {  // the host's notes reach the effect through MIDI port 0
       Channel c;
       c.id = s.allocateId();
@@ -450,9 +457,12 @@ void Instance::preferredViewSize(int& w, int& h) const {
     return;
   }
   int cw = editorW_, ch = editorH_;
-  if (cw <= 0 || ch <= 0) {  // not drawn yet: the editor's width and a typical height
+  if (cw <= 0 || ch <= 0) {  // not drawn yet
+    // K-621: the measured size (a host may ask once and keep it); a plugin not in the table: its width, a typical height
     cw = static_cast<int>(editorWidthOf(*info_)) + 16;
     ch = variant_ == Variant::Instrument ? 520 : 420;
+    for (const auto& e : kEditorSizes)
+      if (info_->type == e.type) cw = e.w, ch = e.h;
   }
   w = static_cast<int>(std::lround(cw * zoom_));
   h = static_cast<int>(std::lround(ch * zoom_));
@@ -514,7 +524,10 @@ bool Instance::loadFactoryPreset(int i) {
   makeCurrent();
   App& a = *app_;
   PluginState st = presetState(*info_, static_cast<size_t>(i));
-  if (const PluginState* cur = singleState()) st = presetStateKeepingData(*info_, static_cast<size_t>(i), cur->data);
+  if (const PluginState* cur = singleState()) {
+    st = presetStateKeepingData(*info_, static_cast<size_t>(i), cur->data);
+    keepViewState(*info_, *cur, st);  // K-535 A10: the editor's view stays as it is
+  }
   const bool inst = variant_ == Variant::Instrument;
   const ObjectId owner = owner_;
   a.doc.patchSong([&](Song& s) {

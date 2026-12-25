@@ -1,5 +1,7 @@
 #include "AudioEngine.h"
+#include "core/ClampSafe.h"
 #include "ArmedRing.h"
+#include "DeadlineCounter.h"
 #include "Denormals.h"
 #include <algorithm>
 #include <chrono>
@@ -10,8 +12,10 @@
 #include "Resample.h"
 #include "../core/Lfo.h"
 #include "../core/Perform.h"
+#include "../core/SurroundOps.h"
 #include "pitch/Kernel.h"
 #include "../packs/edison/edison.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -66,6 +70,7 @@ inline float liveNoteVelocity(const Program* p, const ProgChannel& ch, const Not
 
 AudioEngine::AudioEngine(double sampleRate) : sr_(sampleRate), queue_(kQueue) {
   modTempoMap_.setConstant(140.0, kDefaultPpq);  // pre-allocate 1-seg storage for audio-thread updates
+  for (auto& row : inSnap_) std::fill(std::begin(row), std::end(row), static_cast<int8_t>(-1));  // K-477 H2
   // Pre-allocate every bus the mixer can have, so the audio thread never allocates.
   size_t buses = static_cast<size_t>(kMaxMixerInserts) + 2;
   busL_.assign(buses, std::vector<float>(kMaxBlock, 0.f));
@@ -78,6 +83,9 @@ AudioEngine::AudioEngine(double sampleRate) : sr_(sampleRate), queue_(kQueue) {
   busSilentNow_.assign(buses, 0);
   for (auto* v : {&tmpL_, &tmpR_}) v->assign(kMaxBlock, 0.f);
   for (auto* v : {&devTapL_, &devTapR_}) v->assign(static_cast<size_t>(kMaxDevicePairs) * kMaxBlock, 0.f);
+  devBed_.assign(static_cast<size_t>(spatial::kMaxBed) * kMaxBlock, 0.f);  // K-480
+  earBed_.assign(static_cast<size_t>(spatial::kMaxBed) * kMaxBlock, 0.f);  // K-480
+  earOut_.assign(2 * static_cast<size_t>(kMaxBlock), 0.f);
   scratch_.resize(WorkerPool::kMaxThreads);
   for (auto& r : bendRange_) r.store(2.0f);
   for (auto& m : macro_) m.store(-1.f);
@@ -95,7 +103,7 @@ AudioEngine::AudioEngine(double sampleRate) : sr_(sampleRate), queue_(kQueue) {
   // K-407 / K-417: pre-allocate browser preview stretch voice and scratch buffers (zero RT allocs).
   pvOutL_.assign(kMaxBlock, 0.f);
   pvOutR_.assign(kMaxBlock, 0.f);
-  pvStretch_.prepare(2, sr_, 4.0, 4.0, true, stretch::Engine::Stretch);
+  for (PvVoice& v : pvVoice_) v.voice.prepare(2, sr_, 4.0, 4.0, true, stretch::Engine::Stretch, 0, 0, true);
 }
 
 // ---- audio input & recording (J-8, K-430) ------------------------------------
@@ -589,6 +597,7 @@ void AudioEngine::captureRecording(const Program* p, int n, bool post) {
         runFrom = -1;
         RecEvent e{RecEvent::End, m.id, ring->written(), 0};
         e.armPos = armBase + static_cast<size_t>(i);
+        e.clock = absClock_ + i - (post ? static_cast<int64_t>(lat) : 0);
         e.punch = (!jump && onwards(i)) || (punch && rt->recLastTick + 1.0 >= pb);
         pushRecEvent(e);
         rt->recActive = false;
@@ -596,6 +605,7 @@ void AudioEngine::captureRecording(const Program* p, int n, bool post) {
       if (in && !rt->recActive) {
         RecEvent e{RecEvent::Start, m.id, ring->written(), t};
         e.armPos = armBase + static_cast<size_t>(i);
+        e.clock = absClock_ + i - (post ? static_cast<int64_t>(lat) : 0);
         e.punch = (!jump && onwards(i)) || (punch && t <= pa + 1.0);
         pushRecEvent(e);
         rt->recActive = true;
@@ -696,7 +706,7 @@ AudioEngine::~AudioEngine() { leaveDeepSleep(); }
 
 void AudioEngine::setSampleRate(double sr) {
   sr_ = sr;
-  pvStretch_.prepare(2, sr_, 4.0, 4.0, true, stretch::Engine::Stretch);
+  for (PvVoice& v : pvVoice_) v.voice.prepare(2, sr_, 4.0, 4.0, true, stretch::Engine::Stretch, 0, 0, true);
 }
 
 void AudioEngine::setProgram(std::shared_ptr<const Program> p) {
@@ -709,16 +719,59 @@ void AudioEngine::setProgram(std::shared_ptr<const Program> p) {
   collectGarbage();
 }
 
+bool AudioEngine::patchProgram(const Program* prog, const std::vector<ProgramBuilder::ParamWrite>& writes) {
+  if (!prog || prog != current_.get() || writes.empty()) return false;
+  const size_t head = patchHead_.load(std::memory_order_relaxed);
+  if (head - patchTail_.load(std::memory_order_acquire) + writes.size() > kPatchRing) return false;
+  for (size_t i = 0; i < writes.size(); ++i) {
+    PatchOp& op = patchRing_[(head + i) % kPatchRing];
+    op.serial = prog->serial;
+    op.at = writes[i].at;
+    op.value = writes[i].value;
+    op.wake = writes[i].wakeChannel;
+    op.last = i + 1 == writes.size();
+  }
+  patchHead_.store(head + writes.size(), std::memory_order_release);
+  return true;
+}
+
+// K-471 P2 (audio thread, start of a block): the parameter writes queued for the Program this block plays.
+// Writes for an older Program are dropped (a newer one was built from a song that has them); writes for a
+// newer one wait for the block that takes it. A patched Program counts as a new one for what the engine
+// keeps per Program about resting (the values the rest was judged with have changed).
+void AudioEngine::applyPatches(const Program* p) {
+  size_t tail = patchTail_.load(std::memory_order_relaxed);
+  const size_t head = patchHead_.load(std::memory_order_acquire);
+  if (tail == head || !p) return;
+  bool any = false;
+  for (; tail != head; ++tail) {
+    const PatchOp& op = patchRing_[tail % kPatchRing];
+    if (op.serial > p->serial) break;
+    if (op.serial != p->serial) continue;
+    *op.at = op.value;
+    if (op.wake >= 0 && static_cast<size_t>(op.wake) < p->channels.size()) p->channels[static_cast<size_t>(op.wake)].liveMoved = true;
+    if (op.last) patchesApplied_.fetch_add(1, std::memory_order_relaxed);
+    any = true;
+  }
+  patchTail_.store(tail, std::memory_order_release);
+  if (!any) return;
+  ++linkChanges_;
+  restProg_ = nullptr;
+  linkSkipProg_ = nullptr;
+  if (deepSleepProg_) leaveDeepSleep();
+}
+
 void AudioEngine::jumpTo(Tick tick, Tick grid) {
   Cmd c{Cmd::Jump};
   c.tick = static_cast<double>(std::max<Tick>(0, tick));
   c.tick2 = static_cast<double>(std::max<Tick>(0, grid));
-  send(c);
-  seekTick_.store(c.tick, std::memory_order_relaxed);  // J-49: a jump sets the song position marker
-  if (!playing_.load() || grid <= 0)
-    posTick_ = c.tick;
+  const bool lands = !playing_.load() || grid <= 0;
+  if (lands)
+    sendPosition(c);  // K-529
   else
-    jumpPendingUi_.store(true);
+    send(c);
+  seekTick_.store(c.tick, std::memory_order_relaxed);  // J-49: a jump sets the song position marker
+  if (!lands) jumpPendingUi_.store(true);
 }
 
 int AudioEngine::snapToScaleMask(int pitch, int root, uint16_t mask) {
@@ -728,6 +781,43 @@ int AudioEngine::snapToScaleMask(int pitch, int root, uint16_t mask) {
     if (in(pitch - d)) return pitch - d;
     if (in(pitch + d)) return pitch + d;
   }
+  return pitch;
+}
+
+int AudioEngine::snapInput(const Program* p, int mch, int raw, bool on, bool shared, bool& keep) {
+  raw &= 0x7F;
+  mch &= 0x0F;
+  keep = false;
+  if (!on) {
+    const int was = inSnap_[mch][raw];
+    inSnap_[mch][raw] = -1;
+    const int sounded = was >= 0 ? was : snapInput(p, mch, raw, true, false, keep);
+    if (was < 0) inSnap_[mch][raw] = -1;  // (the lookup above recorded it: a key never seen going down)
+    if (shared) {
+      if (heldKeys_[sounded] > 1) {
+        --heldKeys_[sounded];
+        keep = true;  // another key still holds this pitch
+      } else {
+        heldKeys_[sounded] = 0;
+      }
+    }
+    return sounded;
+  }
+  const bool again = inSnap_[mch][raw] >= 0;  // a second note-on of a held key (no off between)
+  int pitch = raw;
+  bool chorded = false;
+  if (midiChordSnap_.load(std::memory_order_relaxed) && p && !p->harmony.empty() && tMode_ == PlayMode::Song) {
+    const HarmonySpan* sp = harmonySpanAt(p->harmony.data(), static_cast<int>(p->harmony.size()), curTick_);
+    if (sp && sp->hasChord()) pitch = snapToPcMask(raw, sp->pcMask), chorded = true;
+  }
+  if (!chorded) {
+    const uint32_t sn = midiSnap_.load(std::memory_order_relaxed);
+    if (sn & 0xFFF) pitch = snapToScaleMask(raw, static_cast<int>(sn >> 12), static_cast<uint16_t>(sn & 0xFFF));
+  }
+  if (again && inSnap_[mch][raw] != pitch && shared && heldKeys_[inSnap_[mch][raw]] > 0) --heldKeys_[inSnap_[mch][raw]];
+  if (shared && (!again || inSnap_[mch][raw] != pitch))
+    heldKeys_[pitch] = midiNoteCh_[pitch] == kNoId ? 1 : static_cast<uint8_t>(std::min(255, heldKeys_[pitch] + 1));
+  inSnap_[mch][raw] = static_cast<int8_t>(pitch);
   return pitch;
 }
 
@@ -761,8 +851,17 @@ void AudioEngine::logAudio(const Program* p, const float* mL, const float* mR, i
   lg->write(logL_, logR_, k);
 }
 
+uint64_t AudioEngine::setLiveTapPass(const tap::Pass* p, std::shared_ptr<const void> keep) {
+  liveTap_.store(p, std::memory_order_release);
+  const uint64_t done = blocks_.load() + 2;  // the audio thread has finished a block that took the new one up
+  if (liveTapKeep_) retiredTaps_.push_back({std::move(liveTapKeep_), done});
+  liveTapKeep_ = std::move(keep);
+  return done;
+}
+
 void AudioEngine::collectGarbage() {
   uint64_t b = blocks_.load();
+  retiredTaps_.erase(std::remove_if(retiredTaps_.begin(), retiredTaps_.end(), [&](const auto& r) { return b >= r.second; }), retiredTaps_.end());
   // The Program of a block in progress stays whatever the count says: a block can take long (a plugin
   // that stops answering, a machine under load) while edits keep arriving. See processDirect.
   const Program* running = running_.load();
@@ -777,6 +876,13 @@ void AudioEngine::collectGarbage() {
       if (ch.rt)
         if (const Program* q = ch.rt->configuredIn.load(); q && q != current_.get() && std::find(pinned_.begin(), pinned_.end(), q) == pinned_.end())
           pinned_.push_back(q);  // (UI thread: may allocate)
+  // K-674: a note waiting for its instrument to load points into the Program it came from. Why no Program slips through:
+  // it is freed only when `running` above is not it. A retired Program is never taken up again (processDirect looks at
+  // live_ twice), so then its last block is over; that block stored the place before running_.store(nullptr), and having
+  // read that store or a later one, this thread reads the place as well (all sequentially consistent; a release store
+  // read by an acquire load would do). The place is emptied only when no note uses it, at the end of a block.
+  for (const auto& h : heldFrom_)
+    if (const Program* q = h.load(); q && std::find(pinned_.begin(), pinned_.end(), q) == pinned_.end()) pinned_.push_back(q);
   const auto keep = [&](const Program* q) { return q == running || q == deepSleep || std::find(pinned_.begin(), pinned_.end(), q) != pinned_.end(); };
   retiredLoggers_.erase(std::remove_if(retiredLoggers_.begin(), retiredLoggers_.end(), [&](const auto& r) { return b >= r.second; }),
                         retiredLoggers_.end());
@@ -800,11 +906,19 @@ void AudioEngine::collectGarbage() {
   }
 }
 
-void AudioEngine::send(const Cmd& c) {
+bool AudioEngine::send(const Cmd& c) {
   size_t h = qHead_.load(std::memory_order_relaxed);
-  if (h - qTail_.load(std::memory_order_acquire) >= kQueue) return;  // full: drop (UI retries naturally)
+  if (h - qTail_.load(std::memory_order_acquire) >= kQueue) return false;  // full: drop (UI retries naturally)
   queue_[h % kQueue] = c;
   qHead_.store(h + 1, std::memory_order_release);
+  return true;
+}
+void AudioEngine::sendPosition(Cmd& c) {
+  // K-529: shown from now (position() reads it) until a block that applied it is published: a block already
+  // under way, its commands read before this one, publishes the spot it left, which must not show
+  c.seq = uiPosSeq_.load(std::memory_order_relaxed) + 1;
+  uiPosTick_.store(c.tick, std::memory_order_relaxed);
+  if (send(c)) uiPosSeq_.store(c.seq, std::memory_order_release);
 }
 
 void AudioEngine::setInterpolation(int quality) {
@@ -825,15 +939,14 @@ double AudioEngine::stopTarget() const {
 void AudioEngine::stop() {
   Cmd c{Cmd::Stop};
   c.tick = stopTarget();
-  send(c);
+  sendPosition(c);  // K-529: shown at once (was posTick_, which a block under way overwrote)
   playing_ = false;
-  posTick_ = c.tick;
 }
 void AudioEngine::stopToStart() {
   seekTick_.store(0, std::memory_order_relaxed);
-  send({Cmd::Stop});
+  Cmd c{Cmd::Stop};
+  sendPosition(c);  // K-529
   playing_ = false;
-  posTick_ = 0;
 }
 void AudioEngine::pause() { send({Cmd::Pause}); playing_ = false; }
 void AudioEngine::togglePlay() {
@@ -855,8 +968,7 @@ void AudioEngine::setPattern(ObjectId pattern) {
 void AudioEngine::setPosition(Tick tick, bool seek) {
   Cmd c{Cmd::Position};
   c.tick = static_cast<double>(std::max<Tick>(0, tick));
-  send(c);
-  posTick_ = c.tick;
+  sendPosition(c);  // K-529
   if (seek) seekTick_.store(c.tick, std::memory_order_relaxed);
 }
 void AudioEngine::setLoopRange(Tick start, Tick end) {
@@ -928,6 +1040,7 @@ void AudioEngine::panic(bool declick) {
   Cmd c{Cmd::Panic};
   c.value = declick ? 1.f : 0.f;
   send(c);
+  askPreview();  // K-612: nor what is still loading
   if (previewOwner_) preview(nullptr);
 }
 void AudioEngine::releaseAllNotes() {
@@ -946,7 +1059,8 @@ bool AudioEngine::stopPressed() {
   }
   stop();
   releaseAllNotes();
-  if (previewOwner_) preview(nullptr);
+  askPreview();  // K-612: nor what is still loading
+  if (previewOwner_) preview(nullptr);  // (it fades out in 5 ms: no click)
   stopArmed_ = true;
   stopActivity_ = activity_.load(std::memory_order_relaxed);
   return false;
@@ -994,11 +1108,19 @@ Tick AudioEngine::liveOrigin(int track) const {
 }
 
 void AudioEngine::midiEvent(uint8_t status, uint8_t d1, uint8_t d2) {
+  if (status == kEndChoke || status == kEndLetGo) return;  // (undefined in MIDI: endMidiNotes only)
   size_t h = mHead_.load(std::memory_order_relaxed);
   if (h - mTail_.load(std::memory_order_acquire) >= kMidiQueue) return;  // full: drop
   mqueue_[h % kMidiQueue] = {status, d1, d2};
   mHead_.store(h + 1, std::memory_order_release);
   if ((status & 0xF0) == 0x90 && d2 > 0) activity_.fetch_add(1, std::memory_order_relaxed);
+}
+
+void AudioEngine::endMidiNotes(int channel, int key, bool choke) {
+  size_t h = mHead_.load(std::memory_order_relaxed);
+  if (h - mTail_.load(std::memory_order_acquire) >= kMidiQueue) return;  // full: drop
+  mqueue_[h % kMidiQueue] = {choke ? kEndChoke : kEndLetGo, static_cast<uint8_t>(key < 0 ? 0xFF : key & 0x7F), static_cast<uint8_t>(channel < 0 ? 0xFF : channel & 0x0F)};
+  mHead_.store(h + 1, std::memory_order_release);
 }
 
 void AudioEngine::midi2Event(const midi2::UmpPacket& pkt) {
@@ -1016,6 +1138,8 @@ void AudioEngine::midi2Event(const midi2::UmpPacket& pkt) {
 void AudioEngine::drainMidi(const Program* p) {
   size_t t = mTail_.load(std::memory_order_relaxed), h = mHead_.load(std::memory_order_acquire);
   constexpr uint32_t kMidiBit = 0x40000000u;
+  constexpr uint32_t kMidiGenMask = 0x1FFFFFu;  // (21 bits above the key: other id bits stay clear)
+  auto midiId = [&](int pitch) { return kMidiBit | (midiNoteGen_[pitch] & kMidiGenMask) << 7 | static_cast<uint32_t>(pitch); };
   auto chan = [&](ObjectId ch) -> const ProgChannel* {
     if (!p) return nullptr;
     int ci = p->channelIndex(ch);
@@ -1024,7 +1148,7 @@ void AudioEngine::drainMidi(const Program* p) {
     return c.rt && (c.rt->gen || !c.layer.empty()) ? &c : nullptr;
   };
   auto release = [&](int pitch) {
-    if (const ProgChannel* c = chan(midiNoteCh_[pitch])) liveOff(p, *c, kMidiBit | static_cast<uint32_t>(pitch));
+    if (const ProgChannel* c = chan(midiNoteCh_[pitch])) liveOff(p, *c, midiId(pitch));
     midiNoteCh_[pitch] = kNoId;
     sustained_[pitch] = false;
     sostenutoHeld_[pitch] = false;
@@ -1079,9 +1203,94 @@ void AudioEngine::drainMidi(const Program* p) {
     mpeSostenutoOff_[mch] = false;
   };
   constexpr uint32_t kMpeNoteBit = 0x20000000u;
+  // K-567 b (endMidiNotes): a key's notes or all of them, of one MIDI channel or all.
+  auto endMidi = [&](const MidiMsg& m) {
+    const bool choke = m.s == kEndChoke, all = m.a > 127;
+    auto onChannel = [&](int mch) { return m.b > 15 || m.b == mch; };
+    bool hit[128] = {};
+    if (all) {
+      for (int n = 0; n < 128; ++n) hit[n] = onChannel(midiNoteSrc_[n]);
+    } else {
+      for (int mch = 0; mch < 16; ++mch) {
+        if (!onChannel(mch)) continue;
+        bool keep = false;
+        const int n = snapInput(p, mch, m.a, false, true, keep);  // the pitch its note-on sounded
+        hit[n] = hit[n] || onChannel(midiNoteSrc_[n]);
+      }
+    }
+    for (int mch = 0; mch < 16; ++mch)
+      if (const ProgChannel* rc = onChannel(mch) ? chan(routed(mch)) : nullptr; rc && rc->rt->gen && rc->rt->gen->rawMidi()) {  // J-150
+        for (int n = 0; n < 128; ++n)
+          if (all ? inSnap_[mch][n] >= 0 : n == m.a) rc->rt->gen->midi(static_cast<uint8_t>(0x80 | mch), static_cast<uint8_t>(n), 0, 0);
+      }
+    for (int mch = 0; all && mch < 16; ++mch)
+      if (onChannel(mch)) std::fill(std::begin(inSnap_[mch]), std::end(inSnap_[mch]), static_cast<int8_t>(-1));
+    uint16_t mpe = 0;
+    for (int mch = 0; mch < 16; ++mch)
+      if (mpeNoteCh_[mch] != kNoId && onChannel(mch) && (all || mpeNoteKey_[mch] == m.a)) mpe = static_cast<uint16_t>(mpe | 1u << mch);
+    for (int n = 0; n < 128; ++n) {
+      if (!hit[n]) continue;
+      heldKeys_[n] = 0;
+      if (midiNoteCh_[n] == kNoId) continue;
+      if (choke) release(n);  // (its sound is ended below, with the notes let go before)
+      else if (sostenutoHeld_[n]) sostenutoOff_[n] = true;
+      else if (sustain_) sustained_[n] = true;
+      else release(n);
+    }
+    uint32_t mpeId[16] = {};
+    for (int mch = 0; mch < 16; ++mch) {
+      if (!(mpe >> mch & 1u)) continue;
+      mpeId[mch] = mpeNoteId_[mch];
+      if (choke) releaseMpe(mch);
+      else if (mpeSostenutoHeld_[mch]) mpeSostenutoOff_[mch] = true;
+      else if (sustain_) mpeSustained_[mch] = true;
+      else releaseMpe(mch);
+    }
+    if (!choke || !p) return;
+    auto choked = [&](uint32_t id) {
+      if ((id & 0xE0000000u) == kMidiBit) return hit[id & 0x7Fu];
+      if ((id & 0xE0000000u) != kMpeNoteBit) return false;
+      const int mch = static_cast<int>(id >> 16 & 15u);
+      return all ? onChannel(mch) : mpeId[mch] == id;
+    };
+    for (const ProgChannel& c : p->channels) {
+      ChannelRuntime* rt = c.rt.get();
+      if (!rt || !rt->gen) continue;
+      int mine = 0;
+      for (int i = 0; i < rt->goneCount; ++i) mine += choked(rt->gone[i]) ? 1 : 0;
+      bool target = mine > 0;
+      for (int mch = 0; all && !target && mch < 16; ++mch) target = onChannel(mch) && routed(mch) == c.id;
+      if (!target) continue;
+      bool chain = false;
+      for (const auto& nf : c.noteFx) chain = chain || nf.rt;
+      const bool alone = rt->pendingCount == 0 && rt->liveCount == 0 && mine == rt->goneCount;
+      if (alone && (all || (mine > 0 && !chain))) {
+        for (const auto& nf : c.noteFx)
+          if (nf.rt) nf.rt->fx->reset();  // (its echoes and held notes)
+        if (rt->gen->chokesWhole()) {
+          rt->gen->chokeAll(0);
+          rt->goneCount = 0;
+          continue;
+        }
+        if (rt->gen->cutAllMatters(rt->resting)) rt->gen->cutAll(0);
+      }
+      int k = 0;
+      for (int i = 0; i < rt->goneCount; ++i) {
+        if (choked(rt->gone[i])) rt->gen->chokeNote(rt->gone[i], 0);
+        else rt->gone[k++] = rt->gone[i];
+      }
+      rt->goneCount = k;
+    }
+    for (int n = 0; n < 128; ++n)
+      if (hit[n]) ++midiNoteGen_[n];
+  };
   while (t != h) {
     MidiMsg m = mqueue_[t % kMidiQueue];
     ++t;
+    if (m.s == kEndChoke || m.s == kEndLetGo) {
+      endMidi(m);
+      continue;
+    }
     int kind = m.s & 0xF0;
     int mch = m.s & 0x0F;
     int pitch = m.a & 0x7F;
@@ -1107,10 +1316,8 @@ void AudioEngine::drainMidi(const Program* p) {
     const bool memberNote = kind == 0x90 || kind == 0x80;
     const bool memberExpr = kind == 0xE0 || kind == 0xD0 || (kind == 0xB0 && m.a == 74);
     if (member && (memberNote || memberExpr)) {
-      if (memberNote) {
-        const uint32_t sn = midiSnap_.load(std::memory_order_relaxed);
-        if (sn & 0xFFF) pitch = snapToScaleMask(pitch, static_cast<int>(sn >> 12), static_cast<uint16_t>(sn & 0xFFF));
-      }
+      bool keep = false;  // (member notes are one per channel: no shared pitch)
+      if (memberNote) pitch = snapInput(p, mch, pitch, kind == 0x90 && m.b > 0, false, keep);  // J-31 scale / K-477 H2 chord snap
       if (kind == 0x90 && m.b > 0) hits_.add(routed(mch), 0, pitch, -1, NoteHitBus::Input);
       const ProgChannel* rc = chan(routed(mch));
       if (memberNote && rc && rc->rt->gen && rc->rt->gen->rawMidi()) {  // J-150
@@ -1171,10 +1378,8 @@ void AudioEngine::drainMidi(const Program* p) {
       }
       continue;
     }
-    if (kind == 0x90 || kind == 0x80) {  // J-31: snap incoming notes to the scale
-      const uint32_t sn = midiSnap_.load(std::memory_order_relaxed);
-      if (sn & 0xFFF) pitch = snapToScaleMask(pitch, static_cast<int>(sn >> 12), static_cast<uint16_t>(sn & 0xFFF));
-    }
+    bool keepSounding = false;  // K-477 H2: another key still holds this pitch
+    if (kind == 0x90 || kind == 0x80) pitch = snapInput(p, mch, pitch, kind == 0x90 && m.b > 0, true, keepSounding);  // J-31 scale / K-477 H2 chord snap
     if (kind == 0x90 && m.b > 0) hits_.add(routed(mch), 0, pitch, -1, NoteHitBus::Input);  // J-165: MIDI input notes
     if (kind == 0x90 || kind == 0x80) {  // J-150: instruments that decode notes themselves
       const ProgChannel* rc = chan(routed(mch));
@@ -1192,12 +1397,12 @@ void AudioEngine::drainMidi(const Program* p) {
         float vel = m.b / 127.0f;
         if (soft_ && softOn_.load(std::memory_order_relaxed)) vel *= softFactor_.load(std::memory_order_relaxed);
         float bend = bendable(c) ? bend_[mch] : 0.0f;
-        liveOn(p, *c, kMidiBit | static_cast<uint32_t>(pitch), static_cast<float>(pitch) + bend, vel, mch);
+        liveOn(p, *c, midiId(pitch), static_cast<float>(pitch) + bend, vel, mch);
         midiNoteCh_[pitch] = ch;
         midiNoteSrc_[pitch] = static_cast<uint8_t>(mch);
       }
     } else if (kind == 0x80 || (kind == 0x90 && m.b == 0)) {
-      if (midiNoteCh_[pitch] == kNoId) continue;
+      if (midiNoteCh_[pitch] == kNoId || keepSounding) continue;
       if (sostenutoHeld_[pitch])
         sostenutoOff_[pitch] = true;
       else if (sustain_)
@@ -1212,7 +1417,7 @@ void AudioEngine::drainMidi(const Program* p) {
       for (int n = 0; n < 128; ++n) {
         if (midiNoteCh_[n] == kNoId || midiNoteSrc_[n] != mch) continue;
         const ProgChannel* nc = chan(midiNoteCh_[n]);
-        if (bendable(nc)) nc->rt->gen->glide(kMidiBit | static_cast<uint32_t>(n), n + nc->pitchOffset + bend_[mch], 0.004, 0);
+        if (bendable(nc)) nc->rt->gen->glide(midiId(n), n + nc->pitchOffset + bend_[mch], 0.004, 0);
       }
     } else if (kind == 0xA0 || kind == 0xD0 || kind == 0xC0) {  // pressure, program change (K-333): to the instrument
       if (const ProgChannel* c = chan(routed(mch)); c && c->rt->gen) c->rt->gen->midi(m.s, m.a, m.b, 0);
@@ -1279,9 +1484,8 @@ void AudioEngine::drainMidi(const Program* p) {
     const int mch = ev.channel & 0x0F;
     switch (ev.kind) {
       case midi2::HighResMidiEvent::Kind::NoteOn: {
-        int pitch = ev.note & 0x7F;
-        const uint32_t sn = midiSnap_.load(std::memory_order_relaxed);
-        if (sn & 0xFFF) pitch = snapToScaleMask(pitch, static_cast<int>(sn >> 12), static_cast<uint16_t>(sn & 0xFFF));
+        bool keep = false;
+        const int pitch = snapInput(p, mch, ev.note & 0x7F, true, true, keep);  // J-31 scale / K-477 H2 chord snap
         hits_.add(routed(mch), 0, pitch, -1, NoteHitBus::Input);
         if (midiNoteCh_[pitch] != kNoId) release(pitch);
         const ObjectId ch = routed(mch);
@@ -1292,17 +1496,16 @@ void AudioEngine::drainMidi(const Program* p) {
         m2LastVel_.store(vel, std::memory_order_relaxed);
         if (const ProgChannel* c = chan(ch)) {
           const float bend = bendable(c) ? bend_[mch] : 0.0f;
-          liveOn(p, *c, kMidiBit | static_cast<uint32_t>(pitch), static_cast<float>(pitch) + bend, vel, mch);
+          liveOn(p, *c, midiId(pitch), static_cast<float>(pitch) + bend, vel, mch);
           midiNoteCh_[pitch] = ch;
           midiNoteSrc_[pitch] = static_cast<uint8_t>(mch);
         }
         break;
       }
       case midi2::HighResMidiEvent::Kind::NoteOff: {
-        int pitch = ev.note & 0x7F;
-        const uint32_t sn = midiSnap_.load(std::memory_order_relaxed);
-        if (sn & 0xFFF) pitch = snapToScaleMask(pitch, static_cast<int>(sn >> 12), static_cast<uint16_t>(sn & 0xFFF));
-        if (midiNoteCh_[pitch] == kNoId) break;
+        bool keep = false;
+        const int pitch = snapInput(p, mch, ev.note & 0x7F, false, true, keep);  // the pitch its note-on sounded
+        if (midiNoteCh_[pitch] == kNoId || keep) break;
         if (sostenutoHeld_[pitch])
           sostenutoOff_[pitch] = true;
         else if (sustain_)
@@ -1318,7 +1521,7 @@ void AudioEngine::drainMidi(const Program* p) {
         for (int n = 0; n < 128; ++n) {
           if (midiNoteCh_[n] == kNoId || midiNoteSrc_[n] != mch) continue;
           const ProgChannel* nc = chan(midiNoteCh_[n]);
-          if (bendable(nc)) nc->rt->gen->glide(kMidiBit | static_cast<uint32_t>(n), n + nc->pitchOffset + bend_[mch], 0.004, 0);
+          if (bendable(nc)) nc->rt->gen->glide(midiId(n), n + nc->pitchOffset + bend_[mch], 0.004, 0);
         }
         break;
       }
@@ -1329,7 +1532,7 @@ void AudioEngine::drainMidi(const Program* p) {
         m2LastPnBend_.store(bendSt, std::memory_order_relaxed);
         if (midiNoteCh_[pitch] != kNoId) {
           const ProgChannel* nc = chan(midiNoteCh_[pitch]);
-          if (expressive(nc, false)) nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Pitch, bendSt, 0);
+          if (expressive(nc, false)) nc->rt->gen->expr(midiId(pitch), ExprDim::Pitch, bendSt, 0);
         }
         break;
       }
@@ -1337,7 +1540,7 @@ void AudioEngine::drainMidi(const Program* p) {
         const int pitch = ev.note & 0x7F;
         if (midiNoteCh_[pitch] != kNoId) {
           const ProgChannel* nc = chan(midiNoteCh_[pitch]);
-          if (expressive(nc, false)) nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Pressure, static_cast<float>(ev.normalized), 0);
+          if (expressive(nc, false)) nc->rt->gen->expr(midiId(pitch), ExprDim::Pressure, static_cast<float>(ev.normalized), 0);
         }
         if (const ProgChannel* c = chan(routed(mch)); c && c->rt->gen && ev.status7)
           c->rt->gen->midi(ev.status7, ev.data1_7, ev.data2_7, 0);
@@ -1350,7 +1553,7 @@ void AudioEngine::drainMidi(const Program* p) {
           const ProgChannel* nc = chan(midiNoteCh_[pitch]);
           if (expressive(nc, false)) {
             const ExprDim dim = (ev.controller == 70) ? ExprDim::Pressure : ExprDim::Timbre;
-            nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), dim, static_cast<float>(ev.normalized), 0);
+            nc->rt->gen->expr(midiId(pitch), dim, static_cast<float>(ev.normalized), 0);
           }
         }
         break;
@@ -1384,9 +1587,9 @@ void AudioEngine::drainMidi(const Program* p) {
         if (ev.resetNote && midiNoteCh_[pitch] != kNoId) {
           const ProgChannel* nc = chan(midiNoteCh_[pitch]);
           if (expressive(nc, false)) {
-            nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Pitch, 0.0f, 0);
-            nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Pressure, 0.0f, 0);
-            nc->rt->gen->expr(kMidiBit | static_cast<uint32_t>(pitch), ExprDim::Timbre, 0.5f, 0);
+            nc->rt->gen->expr(midiId(pitch), ExprDim::Pitch, 0.0f, 0);
+            nc->rt->gen->expr(midiId(pitch), ExprDim::Pressure, 0.0f, 0);
+            nc->rt->gen->expr(midiId(pitch), ExprDim::Timbre, 0.5f, 0);
           }
         }
         break;
@@ -1397,17 +1600,26 @@ void AudioEngine::drainMidi(const Program* p) {
   m2Tail_.store(t2, std::memory_order_release);
 }
 
-void AudioEngine::preview(SamplePtr sample, bool own, int64_t loopFrom) {
+void AudioEngine::preview(SamplePtr sample, bool own, int64_t loopFrom, const PreviewInfo& info) {
   PreviewOptions opt;
   opt.own = own;
   opt.loopFrom = loopFrom;
-  preview(std::move(sample), opt);
+  opt.live = false;
+  preview(std::move(sample), opt, info);
 }
 
-void AudioEngine::preview(SamplePtr sample, const PreviewOptions& opt) {
+const PreviewInfo& AudioEngine::previewInfo() const {
+  static const PreviewInfo none;
+  return previewing() ? previewInfo_ : none;
+}
+
+void AudioEngine::preview(SamplePtr sample, const PreviewOptions& opt, const PreviewInfo& info) {
+  askPreview();
   (void)pitch::table(pitch::Quality::Realtime);  // J-140: built here (UI thread), read by the preview
   if (previewOwner_) retiredSamples_.push_back({previewOwner_, blocks_.load() + 2});
   previewOwner_ = std::move(sample);
+  previewLive_ = opt.live && !opt.own;
+  previewInfo_ = previewOwner_ ? info : PreviewInfo{};
   previewOwn_.store(opt.own && previewOwner_ != nullptr, std::memory_order_relaxed);
   Cmd c{Cmd::Preview};
   c.sample = previewOwner_.get();
@@ -1424,21 +1636,71 @@ void AudioEngine::preview(SamplePtr sample, const PreviewOptions& opt) {
   collectGarbage();
 }
 
-void AudioEngine::seekPreview(double normPos) {
-  Cmd c{Cmd::PreviewSeek};
-  c.tick = std::clamp(normPos, 0.0, 0.9999);
+void AudioEngine::jumpPreview(double frame, bool exact) {
+  Cmd c{Cmd::PreviewJump};
+  c.tick = std::max(0.0, frame);
+  c.value = exact ? 1.0f : 0.0f;
   send(c);
 }
 
+void AudioEngine::cancelPreviewJump() {
+  Cmd c{Cmd::PreviewJump};
+  c.tick = -1.0;
+  send(c);
+}
+
+AudioEngine::PreviewQueue AudioEngine::previewQueue() const {
+  PreviewQueue q;
+  for (int tries = 0; tries < 64; ++tries) {
+    const uint32_t s0 = pvqSeq_.load(std::memory_order_acquire);
+    q.queued = pvqOn_.load(std::memory_order_relaxed);
+    q.pos = pvqPos_.load(std::memory_order_relaxed);
+    q.at = pvqAt_.load(std::memory_order_relaxed);
+    q.fill = pvqFill_.load(std::memory_order_relaxed);
+    q.beats = {pvqBeat_.load(std::memory_order_relaxed), pvqBeats_.load(std::memory_order_relaxed)};
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (!(s0 & 1u) && pvqSeq_.load(std::memory_order_relaxed) == s0) break;
+  }
+  return q;
+}
+
+PreviewBeats previewBeats(double frames, double sampleRate, double sampleBpm, double songBpm, double statedBeats) {
+  PreviewBeats b;
+  if (!(frames > 0) || !(sampleRate > 0) || !(sampleBpm > 0) || !(songBpm > 0)) return b;
+  double bpm = sampleBpm;
+  while (songBpm / bpm > 1.4142135623730951) bpm *= 2.0;
+  while (songBpm / bpm < 0.7071067811865476) bpm *= 0.5;
+  b.beatFrames = 60.0 / bpm * sampleRate;
+  const double beats = frames / b.beatFrames;
+  if (statedBeats > 0) {
+    b.loopBeats = statedBeats * bpm / sampleBpm;
+    return b;
+  }
+  b.loopBeats = beats >= 0.75 ? std::max(1.0, std::round(beats)) : std::max(0.0625, beats);
+  return b;
+}
+
+double previewSnap(const PreviewBeats& b, double frame, bool eighths, bool exact) {
+  const double end = b.beatFrames * b.loopBeats, step = eighths ? b.beatFrames * 0.5 : b.beatFrames;
+  if (!(end > 0)) return std::max(0.0, frame);
+  if (exact || step >= end) return exact ? clampSafe(frame, 0.0, end - 1.0) : 0.0;
+  return clampSafe(std::round(frame / step), 0.0, std::ceil(end / step - 1e-9) - 1.0) * step;
+}
+
 void AudioEngine::setPreviewPitch(double semitones) {
+  if (!previewLive_) return;
   pvPitchSt_.store(static_cast<float>(std::clamp(semitones, -24.0, 24.0)), std::memory_order_relaxed);
 }
 
 void AudioEngine::setPreviewSpeed(double speedMult) {
+  if (!previewLive_) return;
   pvSpeedMult_.store(static_cast<float>(std::clamp(speedMult, 0.25, 4.0)), std::memory_order_relaxed);
 }
 
+void AudioEngine::setPreviewVolume(double gain) { pvVolume_.store(static_cast<float>(std::clamp(gain, 0.0, 1.0)), std::memory_order_relaxed); }
+
 void AudioEngine::setPreviewQuant(PreviewQuant q) {
+  if (!previewLive_) return;
   pvQuant_.store(std::clamp(static_cast<int>(q), 0, static_cast<int>(PreviewQuant::Count) - 1), std::memory_order_relaxed);
 }
 
@@ -1646,7 +1908,7 @@ void AudioEngine::deliverMidi(const Program* p, size_t ci, const Generator::Midi
   const ProgChannel& src = p->channels[ci];
   for (int k = 0; k < count; ++k) {
     const uint8_t st = ev[k].s & 0xF0, mch = ev[k].s & 0x0F;
-    const int off = std::clamp(ev[k].offset, 0, std::max(0, n - 1));
+    const int off = gl::clampSafe(ev[k].offset, 0, std::max(0, n - 1));
     const uint32_t id = 0xE0000000u | ((static_cast<uint32_t>(ci) & 0x1FFFu) << 11) | (static_cast<uint32_t>(mch) << 7) | (ev[k].a & 0x7Fu);
     for (int t : src.midiTargets) {
       if (t < 0 || static_cast<size_t>(t) >= p->channels.size()) continue;
@@ -1745,6 +2007,65 @@ void AudioEngine::applySustainParams(const Program* p) {
   for (const ProgChannel& ch : p->channels)
     if (ch.rt && (ch.sustainMoves || ch.sustain || ch.rt->pedalParam))
       setChannelPedal(ch, true, tPlaying_ && ch.sustainMoves ? ch.sustainLive : ch.sustain, 0);
+}
+
+// The channels' MIDI controllers (Channel::midiCc) to their instruments, ahead of this block's notes: each when its
+// value changes, all of them after a start, a jump or a loop's wrap (ccAgain_). One that nothing moves any more goes back
+// to its own value once (or, taken out of the channel, to its usual one), and is then left alone.
+void AudioEngine::applyChannelCc(const Program* p) {
+  const bool changed = ccProg_ != p;
+  for (const ProgChannel& ch : p->channels) {
+    ChannelRuntime* rt = ch.rt.get();
+    if (!rt || !rt->gen || (ch.cc.empty() && !rt->ccUsed)) continue;
+    if (ch.frozen || ch.unloaded) {  // a frozen render has them; an instrument that loads later gets them then
+      rt->ccSent.fill(-1);
+      rt->ccUsed = false;
+      continue;
+    }
+    auto send = [&](int cc, float value) {
+      const int v = std::clamp(static_cast<int>(std::lround(value)), 0, 127);
+      int16_t& sent = rt->ccSent[static_cast<size_t>(cc)];
+      if (sent == v && !ccAgain_) return;
+      sent = rt->gen->controllerFirst(static_cast<uint8_t>(cc), static_cast<uint8_t>(v)) ? static_cast<int16_t>(v) : static_cast<int16_t>(-1);
+      rt->ccUsed = true;
+    };
+    for (const ProgChannel::Cc& c : ch.cc) {
+      if (!c.moves) continue;
+      send(c.cc, c.from >= 0 ? p->channels[static_cast<size_t>(c.from)].cc[static_cast<size_t>(c.fromCc)].live : c.live);
+    }
+    if (!changed || !rt->ccUsed) continue;
+    for (int cc = 0; cc < 128; ++cc) {
+      if (rt->ccSent[static_cast<size_t>(cc)] < 0) continue;
+      const auto it = std::find_if(ch.cc.begin(), ch.cc.end(), [cc](const ProgChannel::Cc& x) { return x.cc == cc; });
+      if (it != ch.cc.end() && it->moves) continue;
+      send(cc, it != ch.cc.end() ? it->base : channelCcRest(cc));
+      rt->ccSent[static_cast<size_t>(cc)] = -1;
+    }
+  }
+  ccAgain_ = false;
+  ccProg_ = p;
+}
+
+// The song position whose controller values this control block sends: its end, so that a value that changes on a note's
+// sample is there before the note. From the last stretch of the block, over a loop's wrap when that comes first.
+double AudioEngine::ccTick(const Program* p, int gpos, double blockTick) const {
+  const int ahead = kControlBlock - gpos;
+  int k = -1;
+  for (int i = 0; i < segCount_; ++i)
+    if (segs_[i].from < ahead) k = i;
+  if (!tPlaying_ || k < 0) return blockTick;
+  double anchor = segs_[k].anchor;
+  int64_t clock = segs_[k].clock;
+  int left = ahead - segs_[k].from;
+  if (tLoop_ && !stopsAtEnd()) {
+    const int64_t end = sampleAt(p, anchor, transportEnd(p)) - clock;
+    if (end > 0 && end < left) {
+      anchor = pendJump_ ? pendJumpTo_ : loopStart(p);
+      clock = 0;
+      left -= static_cast<int>(end);
+    }
+  }
+  return tickAt(p, anchor, static_cast<double>(clock) + static_cast<double>(left) - 0.5);
 }
 
 void AudioEngine::releasePedals(const Program* p, int offset, bool hard) {
@@ -1955,7 +2276,11 @@ void AudioEngine::chokeChannel(const ProgChannel& ch, int64_t before, int offset
 void AudioEngine::cutGroupsOf(const Program* p, const ProgChannel& ch, int64_t at, int offset) {
   if (ch.cutGroup <= 0) return;
   for (const auto& other : p->channels)
-    if (other.cutBy == ch.cutGroup && other.rt) chokeChannel(other, at, offset);
+    if (other.cutBy == ch.cutGroup && other.rt) {
+      // K-567: an installed plugin's own sound (tails, latched notes) too; its notes that start right now stay.
+      if (Generator* g = other.rt->gen.get(); g && g->cutAllMatters(other.rt->resting)) g->cutAll(offset);
+      chokeChannel(other, at, offset);
+    }
 }
 
 void AudioEngine::limitVoices(const ProgChannel& ch, int offset) {
@@ -2219,6 +2544,7 @@ void AudioEngine::startNote(const Program* p, const ProgChannel& ch, const NoteE
     n.pd.exprSlot[0] = n.pd.exprSlot[1] = -1;  // K-144: it starts with its first values only
     n.hasProps = props != nullptr;
     if (props) n.props = *props;
+    keepHeldFrom(p, n);  // K-674
     holdNote(n);
   }
 }
@@ -2233,6 +2559,40 @@ void AudioEngine::holdNote(const HeldNote& n) {
     --heldCount_;
   }
   held_[heldCount_++] = h;
+}
+
+void AudioEngine::keepHeldFrom(const Program* p, HeldNote& n) {
+  if (!n.hasProps) return;  // (nothing in it points into the Program)
+  int at = -1;
+  for (int k = 0; k < static_cast<int>(heldFrom_.size()); ++k) {
+    const Program* q = heldFrom_[static_cast<size_t>(k)].load(std::memory_order_relaxed);
+    if (q == p) {
+      at = k;
+      break;
+    }
+    if (!q && at < 0) at = k;
+  }
+  if (at < 0) {  // (does not happen: see heldFrom_)
+    n.hasProps = false;
+    return;
+  }
+  heldFrom_[static_cast<size_t>(at)].store(p);  // before this block's running_.store(nullptr): see collectGarbage
+  heldFromUsed_ = true;
+  n.from = at;
+}
+
+// At the end of a block: the notes it delivered have started, and what their instruments need later they copied.
+void AudioEngine::releaseHeldFrom() {
+  if (!heldFromUsed_) return;
+  heldFromUsed_ = false;
+  for (int k = 0; k < static_cast<int>(heldFrom_.size()); ++k) {
+    std::atomic<const Program*>& h = heldFrom_[static_cast<size_t>(k)];
+    if (!h.load(std::memory_order_relaxed)) continue;
+    bool used = false;
+    for (int i = 0; i < heldCount_ && !used; ++i) used = held_[i].from == k;
+    if (used) heldFromUsed_ = true;
+    else h.store(nullptr);
+  }
 }
 
 void AudioEngine::releaseHeld(ObjectId ch, uint32_t id) {
@@ -2390,7 +2750,7 @@ void AudioEngine::applyBends(const Program* p, int from, int to) {
           bool step = false;
           if (k < sl.count && sl.pts[k].tick <= tz) {  // its point is in this block: the piece ends there
             step = sl.pts[k].curve == bend::Step;
-            const int e = std::clamp(offOf(sl.pts[k].tick + pd.on), off + 1, to);
+            const int e = gl::clampSafe(offOf(sl.pts[k].tick + pd.on), off + 1, to);
             if (e < to || step) end = e, tz = sl.pts[k].tick;
           }
           if (!step && k < sl.count && bend::curved(sl.pts[k]) && end - off > curvePiece) end = off + curvePiece, tz = tickOf(end) - pd.on;
@@ -2461,6 +2821,11 @@ void AudioEngine::sendOff(const ProgChannel& ch, uint32_t id, int offset) {
 }
 
 void AudioEngine::releaseAll(const Program* p, int offset, bool hard) {
+  // K-674: song notes that still wait for their instrument end here too: they would start with playback stopped or elsewhere.
+  int keep = 0;
+  for (int k = 0; k < heldCount_; ++k)
+    if (held_[k].live) held_[keep++] = held_[k];
+  heldCount_ = keep;
   for (const auto& c : p->channels) {
     if (!c.rt) continue;
     if (c.rt->gen)
@@ -2480,11 +2845,13 @@ void AudioEngine::releaseAll(const Program* p, int offset, bool hard) {
     }
   }
   releasePedals(p, offset, hard);  // notes the sustain pedal held end too
+  ccAgain_ = true;
 }
 
 void AudioEngine::drain(const Program* p) {
   size_t t = qTail_.load(std::memory_order_relaxed);
   size_t h = qHead_.load(std::memory_order_acquire);
+  if (p) rehomeLive(p);  // K-94: before anything of this block reads it
   if (p) {  // grid2-1118: the Clips Arrangement moved (a scene inserted or deleted): the transport moves with it
     if (p->originEpoch != 0 && p->originEpoch == originEpoch_ && p->liveOrigin != originTick_ && tMode_ == PlayMode::Song &&
         sessionOver_.load(std::memory_order_relaxed) && !hostFollow_) {
@@ -2518,12 +2885,14 @@ void AudioEngine::drain(const Program* p) {
   auto here = [&]() { return p ? tickAt(p, anchorTick_, static_cast<double>(clock_)) : anchorTick_; };
   while (t != h) {
     const Cmd c = queue_[t % kQueue];
+    if (c.seq != 0) rtPosSeq_ = c.seq;  // K-529: a position the UI set, applied from this block on
     ++t;
     switch (c.kind) {
       case Cmd::Play:
         heardRun_ = static_cast<uint32_t>(c.pitch);  // K-226: what is rendered from now on is this request's playback
         if (!tPlaying_) {
           startTick_ = here();
+          ccAgain_ = true;
           {  // K-123 pre-roll: from before the punch in
             double pa = 0, pb = 0;
             const double pre = preRoll_.load(std::memory_order_relaxed);
@@ -2560,7 +2929,10 @@ void AudioEngine::drain(const Program* p) {
         if (p) releaseAll(p, 0, true);
         clearLive();
         tPlaying_ = false;
-        if (pvSynced_ && pvStopOnTransportStop_) stopPreviewRt();
+        if (pvSynced_ && pvStopOnTransportStop_) {
+          pvCut(nullptr, nullptr, 0);
+          stopPreviewRt();
+        }
         landAt(c.tick);  // J-49: the seek position (0 by default); past a selection stays past it (J-40)
         break;
       case Cmd::Pause:
@@ -2570,7 +2942,10 @@ void AudioEngine::drain(const Program* p) {
         anchorTick_ = here();
         clock_ = 0;
         tPlaying_ = false;
-        if (pvSynced_ && pvStopOnTransportStop_) stopPreviewRt();
+        if (pvSynced_ && pvStopOnTransportStop_) {
+          pvCut(nullptr, nullptr, 0);
+          stopPreviewRt();
+        }
         break;
       case Cmd::Mode:
         if (p) releaseAll(p, 0);
@@ -2629,72 +3004,63 @@ void AudioEngine::drain(const Program* p) {
         pastLoop_ = tMode_ == PlayMode::Song && loopB_ > loopA_ && at >= loopB_ && pastLoop_;  // stays past a moved selection
         break;
       }
-      case Cmd::Preview:
+      case Cmd::Preview: {
+        pvCut(nullptr, nullptr, 0);  // K-627: what sounded fades out
         if (!c.sample || c.sample->frames() == 0) {
           stopPreviewRt();
           break;
         }
+        pvReset();
         pvSample_ = c.sample;
+        const double len = static_cast<double>(pvSample_->frames());
         pvLoop_ = c.tick;
         pvSynced_ = c.pvOpt.synced && c.pvOpt.sampleBpm > 0.0 && pvSample_->sampleRate > 0.0;
-        pvSampleBpm_ = c.pvOpt.sampleBpm;
-        pvOctaveFold_ = 1.0;
-        if (pvSynced_ && p) {
-          const double curBpm = std::max(1.0, clockMap(p).bpmAt(here()));
-          double r = curBpm / pvSampleBpm_;
-          while (r > 1.4142135623730951) r *= 0.5, pvOctaveFold_ *= 2.0;
-          while (r < 0.7071067811865476) r *= 2.0, pvOctaveFold_ *= 0.5;
-        }
+        if (pvSynced_) pvBeats_ = previewBeats(len, pvSample_->sampleRate, c.pvOpt.sampleBpm, p ? std::max(1.0, clockMap(p).bpmAt(here())) : c.pvOpt.sampleBpm,
+                                                 c.pvOpt.loopBeats);
         pvPitchSt_.store(static_cast<float>(std::clamp(c.pvOpt.pitchSemitones, -24.0, 24.0)), std::memory_order_relaxed);
         pvSpeedMult_.store(static_cast<float>(std::clamp(c.pvOpt.speedMult, 0.25, 4.0)), std::memory_order_relaxed);
         pvQuant_.store(std::clamp(static_cast<int>(c.pvOpt.quant), 0, static_cast<int>(PreviewQuant::Count) - 1), std::memory_order_relaxed);
-        pvStretchActive_ = false;
-        pvPhaseOffsetBeats_ = 0.0;
         pvStopOnTransportStop_ = pvSynced_ && tPlaying_;
         if (pvSynced_) pvLoop_ = 0.0;
-        if (pvSynced_ && tPlaying_ && !c.pvOpt.immediate) {
-          pvPos_ = 0.0;
+        const double at = c.pvOpt.startNorm < 0.0 ? 0.0 : std::clamp(c.pvOpt.startNorm, 0.0, 0.9999) * len;
+        if (pvSynced_ && tPlaying_) {
           pvPendingLaunch_ = true;
-          pvLaunchBeat_ = -1.0;
+          pvJump_ = c.pvOpt.startNorm >= 0.0;
+          pvJumpFrame_ = at, pvJumpExact_ = c.pvOpt.exact;
           pvPendingUi_.store(true, std::memory_order_relaxed);
           pvNormPos_.store(0.0f, std::memory_order_relaxed);
         } else {
-          const double len = static_cast<double>(pvSample_->frames());
-          const double norm = std::clamp(c.pvOpt.startNorm, 0.0, 0.9999);
-          pvPos_ = norm * len;
-          pvPendingLaunch_ = false;
-          pvLaunchBeat_ = -1.0;
+          pvPos_ = at;
+          if (at > 0.0) pvFadeIn_ = -1;
           pvPendingUi_.store(false, std::memory_order_relaxed);
-          pvNormPos_.store(static_cast<float>(norm), std::memory_order_relaxed);
-          if (pvSynced_ && tPlaying_ && p) {
-            const double effBpm = pvSampleBpm_ * pvOctaveFold_;
-            const double loopBeats = std::max(0.0625, (len / pvSample_->sampleRate) * (effBpm / 60.0));
-            const double curBeat = here() / std::max<double>(1.0, p->ppq);
-            const double spm = std::clamp(static_cast<double>(pvSpeedMult_.load(std::memory_order_relaxed)), 0.25, 4.0);
-            pvPhaseOffsetBeats_ = norm * loopBeats - std::fmod(curBeat * spm, loopBeats);
-          }
+          pvNormPos_.store(static_cast<float>(at / len), std::memory_order_relaxed);
         }
         previewing_.store(true, std::memory_order_relaxed);
         break;
-      case Cmd::PreviewSeek:
-        if (pvSample_ && pvSample_->frames() > 0) {
-          const double len = static_cast<double>(pvSample_->frames());
-          const double norm = std::clamp(c.tick, 0.0, 0.9999);
-          pvPos_ = norm * len;
-          pvPendingLaunch_ = false;
-          pvLaunchBeat_ = -1.0;
-          pvStretchActive_ = false;
-          pvPendingUi_.store(false, std::memory_order_relaxed);
-          pvNormPos_.store(static_cast<float>(norm), std::memory_order_relaxed);
-          if (pvSynced_ && tPlaying_ && p) {
-            const double effBpm = pvSampleBpm_ * pvOctaveFold_;
-            const double loopBeats = std::max(0.0625, (len / pvSample_->sampleRate) * (effBpm / 60.0));
-            const double curBeat = here() / std::max<double>(1.0, p->ppq);
-            const double spm = std::clamp(static_cast<double>(pvSpeedMult_.load(std::memory_order_relaxed)), 0.25, 4.0);
-            pvPhaseOffsetBeats_ = norm * loopBeats - std::fmod(curBeat * spm, loopBeats);
-          }
+      }
+      case Cmd::PreviewJump: {  // K-627
+        if (!pvSample_) break;
+        if (c.tick < 0.0) {
+          pvJump_ = false;
+          break;
         }
+        const double len = static_cast<double>(pvSample_->frames()), at = std::min(c.tick, len - 1.0);
+        if (pvSynced_ && tPlaying_) {
+          pvJump_ = true;
+          pvJumpFrame_ = at, pvJumpExact_ = c.value > 0.5f;
+          pvWaitAll_ = 0.0;
+          break;
+        }
+        if (pvStretchActive_) {  // the other voice needs a moment; the sound goes on meanwhile
+          pvSoon_ = std::max(1, static_cast<int>(sr_ * kPvSoon));
+          pvSoonFrame_ = at;
+          break;
+        }
+        pvCut(nullptr, nullptr, 0);
+        pvPos_ = at;
+        pvNormPos_.store(static_cast<float>(at / len), std::memory_order_relaxed);
         break;
+      }
       case Cmd::NoteOn:
       case Cmd::NoteOff: {
         if (!p) break;
@@ -2860,15 +3226,11 @@ void AudioEngine::dispatch(const Program* p, int from, int to) {
 }
 
 void AudioEngine::announceAhead(const Program* p, int from, int64_t c0, int64_t c1, const ProgPattern* pat) {
-  const auto ahead = static_cast<int64_t>(std::llround(Generator::kNoteLookaheadSec * sr_));
   // Up to the loop end in this pass and, when the transport loops (and no
   // jump is pending), on from the loop start after the wrap. A marker or a
   // seek can still move playback: notes announced for frames that then play
   // something else are never started and the instrument lets them go.
   const int64_t endS = tLoop_ ? sampleAt(p, anchorTick_, transportEnd(p)) : std::numeric_limits<int64_t>::max();
-  const int64_t hi1 = std::min(c1 + ahead, endS);
-  const bool wraps = tLoop_ && !pendJump_ && c1 + ahead > endS && endS >= c1;
-  const double ls = wraps ? loopStart(p) : 0.0;
   for (size_t ci = 0; ci < p->channels.size(); ++ci) {
     const ProgChannel& ch = p->channels[ci];
     ChannelRuntime* rt = ch.rt.get();
@@ -2878,23 +3240,41 @@ void AudioEngine::announceAhead(const Program* p, int from, int64_t c0, int64_t 
     if (chain) continue;  // (note processors change the notes it is given)
     const std::vector<NoteEv>* evs = tMode_ == PlayMode::Song ? &ch.song : pat && ci < pat->perChannel.size() ? &pat->perChannel[ci] : nullptr;
     if (!evs || evs->empty()) continue;
+    const auto ahead = static_cast<int64_t>(std::llround(rt->gen->noteLookaheadSec() * sr_));  // (K-603: each instrument its own)
+    // K-603: an instrument with a look-ahead of its own lets the coming notes be heard before they start, so it is told exactly:
+    // up to a jump that waits and on from where it lands, without the tracks the clip grid has, and with live swing.
+    const bool exact = rt->gen->noteLookaheadSec() != Generator::kNoteLookaheadSec;
+    int64_t turnS = endS;
+    double ls = 0.0;
+    bool wraps = tLoop_ && !pendJump_ && c1 + ahead > endS && endS >= c1 && !(exact && stopsAtEnd());
+    const int64_t last = exact ? nothingAfter_ - absClock_ : std::numeric_limits<int64_t>::max();  // counted from this block's start
+    if (wraps) ls = loopStart(p);
+    if (exact && pendJump_) {
+      const int64_t js = sampleAt(p, anchorTick_, pendJumpAt_);
+      turnS = std::min(endS, std::max(js, c1)), ls = pendJumpTo_, wraps = c1 + ahead > turnS;
+    }
+    const int64_t hi1 = std::min(c1 + ahead, turnS);
+    const bool gridOver = exact && tMode_ == PlayMode::Song && sessionOver_.load(std::memory_order_relaxed);
+    const double margin = exact && p->swingLinked && p->liveGroove.active ? p->liveGroove.cell : 0.0;
     // Notes starting on samples [lo, hi) counted from `anchor` (clock 0 there), `base` frames ahead of sample 0.
     auto scan = [&](double anchor, int64_t lo, int64_t hi, int64_t base) {
       if (hi <= lo) return;
       const double tLo = tickAt(p, anchor, static_cast<double>(lo - 1)), tHi = tickAt(p, anchor, static_cast<double>(hi)) + 1.0;
-      auto it = std::lower_bound(evs->begin(), evs->end(), static_cast<Tick>(std::floor(tLo)), [](const NoteEv& e, Tick t) { return e.on < t; });
-      for (; it != evs->end() && static_cast<double>(it->on) <= tHi; ++it) {
+      auto it = std::lower_bound(evs->begin(), evs->end(), static_cast<Tick>(std::floor(tLo - margin)), [](const NoteEv& e, Tick t) { return e.on < t; });
+      for (; it != evs->end() && static_cast<double>(it->on) <= tHi + margin; ++it) {
         if (it->flags & kNoteSlide) continue;
-        const int64_t s = sampleAt(p, anchor, noteOnTick(*it));
-        if (s >= lo && s < hi) rt->gen->noteAhead(it->pitch + ch.pitchOffset, base + s);
+        if (gridOver && it->track >= 0 && it->track < kMaxPlaylistTracks && arrOff_[it->track]) continue;
+        const int64_t s = sampleAt(p, anchor, exact ? liveNoteOnTick(p, ch, *it) : noteOnTick(*it));
+        if (s >= lo && s < hi && base + s < last) rt->gen->noteAheadEx(it->pitch + ch.pitchOffset, base + s, base + sampleAt(p, anchor, noteOffTick(*it)), it->velocity, it->props);
       }
     };
-    scan(anchorTick_, c1, hi1, from - c0);
-    if (wraps) scan(ls, 0, c1 + ahead - endS, from + (endS - c0));
+    scan(anchorTick_, exact ? c0 : c1, hi1, from - c0);  // (`exact`: those that start now as well: it learns where they end)
+    if (wraps) scan(ls, 0, c1 + ahead - turnS, from + (turnS - c0));
   }
 }
 
 void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
+  bedQuiet_ = true;  // K-480 (set where the Master's bus is read)
   std::memset(L, 0, sizeof(float) * static_cast<size_t>(n));
   std::memset(R, 0, sizeof(float) * static_cast<size_t>(n));
   readDeviceInput(n);
@@ -2919,6 +3299,10 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
   if (syncMode != clockOut_.mode()) {
     clockOut_.stop(absClock_);
     clockOut_.setMode(syncMode);
+  }
+  if (p->mtc != clockOut_.song()) {  // K-94: another song timecode: a full frame says where it goes on
+    if (syncMode != SyncOut::Clock) clockOut_.stop(absClock_);
+    clockOut_.setSong(p->mtc);
   }
   clockOut_.setPpq(p->ppq);
   clockOut_.setSampleRate(sr_);
@@ -3058,7 +3442,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     }
     if (!pendJump_) jumpPendingUi_.store(false, std::memory_order_relaxed);
     curTick_ = tickAt(p, anchorTick_, static_cast<double>(clock_));
-    posTick_.store(curTick_);
+    publishPos();
   }
   if (tPlaying_ && p) {  // K-123 post-roll: stop that long after the punch out
     double pa = 0, pb = 0;
@@ -3070,7 +3454,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
       const double back = returnToSeek_.load(std::memory_order_relaxed) ? seekTick_.load(std::memory_order_relaxed) : loopB_ > loopA_ ? loopA_ : 0.0;
       landAt(back);
       curTick_ = back;
-      posTick_.store(curTick_);
+      publishPos();
       rollStops_.fetch_add(1, std::memory_order_relaxed);
     }
   }
@@ -3130,6 +3514,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     captureRecording(p, n);
     lastRaw_ = n > 0 ? raw[n - 1] : lastRaw_;
   }
+  segsFree_ = segCount_ == 0;
   if (segCount_ == 0) segs_[segCount_++] = {0, n, 0.0, absClock_};  // stopped: free-running clock
 
   // --- internal controller links, then note processors ---
@@ -3157,9 +3542,18 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     if (stepped) {
       stepGains(p, blockAnchor, blockClock, n);  // K-317
     }
-  } else if (p->hasEventLanes) {  // J-210: a block that starts on a step of recorded events
-    applyAutomation(p, blockTick, eventTick, true);
-    updateStripGains(p);
+    applyChannelCc(p);
+  } else {
+    if (p->hasEventLanes) {  // J-210: a block that starts on a step of recorded events
+      applyAutomation(p, blockTick, eventTick, true);
+      updateStripGains(p);
+    }
+    if (!grid && (ccProg_ != p || ccAgain_)) {  // the last controller lane is gone
+      applyChannelCc(p);
+    } else if (ccAgain_ && tPlaying_ && ccProg_ == p) {  // a start, a jump or a wrap between two control blocks
+      if (p->movesCc) applyCcLanes(p, ccTick(p, gpos, blockTick), blockTick);
+      applyChannelCc(p);
+    }
   }
   applySustainParams(p);
   routePluginMidi(p, n);
@@ -3176,10 +3570,14 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
   bc_.steps = stepped ? std::min(kMaxGainSteps, (n + kControlBlock - 1) / kControlBlock) : 1;
   bc_.nb = std::min(p->mixer.size(), busL_.size());
   bc_.outFrame = absClock_;  // K-321
+  tapPass_ = fixedTap_ ? fixedTap_ : liveTap_.load(std::memory_order_acquire);  // K-321n: a recording's live pass (none: null)
   bc_.ctx.sampleRate = sr_;
   bc_.ctx.tempo = clockMap(p).bpmAt(frameTick);
   bc_.ctx.ppq = p->ppq;
   bc_.ctx.tick = frameTick;
+  bc_.ctx.songMap = tMode_ == PlayMode::Song ? &clockMap(p) : nullptr;  // 0.8.0: song time for Scribe
+  bc_.ctx.harmony = tMode_ == PlayMode::Song && !p->harmony.empty() ? p->harmony.data() : nullptr;  // K-477 H1
+  bc_.ctx.harmonyCount = bc_.ctx.harmony ? static_cast<int>(p->harmony.size()) : 0;
   bc_.ctx.playing = tPlaying_;
   bc_.ctx.recording = recOn && tPlaying_ && countInLeft_ <= 0;
   bc_.ctx.punchIn = punchA_.load(std::memory_order_relaxed);
@@ -3221,6 +3619,8 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     bc_.ctx.jumped = tPlaying_ != ctxWasPlaying_ || std::fabs(frameTick - ctxNextTick_) > 1e-6 * std::max(1.0, frameTick);
     ctxWasPlaying_ = tPlaying_;
     ctxNextTick_ = curTick_;
+    bc_.meterMoved = bc_.ctx.tsNum != ctxTsNum_ || bc_.ctx.tsDen != ctxTsDen_;
+    ctxTsNum_ = bc_.ctx.tsNum, ctxTsDen_ = bc_.ctx.tsDen;
   }
   bc_.profile = profiling_.load(std::memory_order_relaxed);
   bc_.count = countCalls_.load(std::memory_order_relaxed);  // K-142
@@ -3261,6 +3661,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
       R[i] = mR[i];
       bad = bad || !std::isfinite(L[i]) || !std::isfinite(R[i]);
     }
+  bedQuiet_ = masterSilent || bad;  // K-480: the Master's bed is not this block's sound
   if (!bad && !masterSilent) {  // J-143: the OUT meter reads the master bus (no metronome click, no browser preview)
     storeMax(outPeakL_, peakOf(mL, n));
     storeMax(outPeakR_, peakOf(mR, n));
@@ -3276,9 +3677,14 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
       }
     for (const auto& m : p->mixer)
       for (const auto& s : m.slots)
-        if (s.rt && s.rt->fx) s.rt->fx->reset();
+        if (s.rt && s.rt->fx) {
+          s.rt->fx->reset();
+          for (auto& cp : s.rt->bedCopy)  // K-480 S6a
+            if (cp) cp->reset();
+          if (BedDelay* d = s.bedDelay.get()) std::fill(d->buf.begin(), d->buf.end(), 0.0f), d->pos = 0;
+        }
   }
-  const bool clickWas = clickLeft_ > 0, pvWas = pvSample_ != nullptr;
+  const bool clickWas = clickLeft_ > 0, pvWas = pvSample_ != nullptr || pvTailLeft_ > 0;
   if (clickLeft_ > 0) {  // metronome click
     int from = std::max(0, clickStart_);
     int total = static_cast<int>(sr_ * 0.03);
@@ -3291,7 +3697,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
     }
     clickStart_ = 0;
   }
-  if (pvSample_) {  // browser preview, straight to the output (K-407 / K-416 / K-417)
+  if (pvWas) {  // browser preview, straight to the output (K-407 / K-416 / K-417)
     renderPreview(p, L, R, n);
   }
   const bool added = clickWas || pvWas || panicLeft_ > 0;  // K-142 (follow-up): anything added to the silent master
@@ -3306,7 +3712,7 @@ void AudioEngine::processBlock(const Program* p, float* L, float* R, int n) {
   if (outPeak > 1e-5f) audibleBlocks_.fetch_add(1, std::memory_order_relaxed);  // K-277
 }
 
-void AudioEngine::stopPreviewRt() {
+void AudioEngine::pvReset() {
   pvSample_ = nullptr;
   pvPos_ = 0.0;
   pvLoop_ = -1.0;
@@ -3314,214 +3720,443 @@ void AudioEngine::stopPreviewRt() {
   pvSynced_ = false;
   pvPendingLaunch_ = false;
   pvStopOnTransportStop_ = false;
-  pvLaunchBeat_ = -1.0;
-  pvPhaseOffsetBeats_ = 0.0;
+  pvBeats_ = {};
+  pvFrom_ = pvAt_ = 0.0;
+  pvJump_ = false;
+  pvWaitAll_ = 0.0;
+  pvSounded_ = false;
+  pvFadeIn_ = 0;
+  pvSoon_ = 0;
+  for (PvVoice& v : pvVoice_) v.on = false, v.smp = nullptr;
+}
+
+void AudioEngine::stopPreviewRt() {
+  pvReset();
+  pvPublish();
   previewing_.store(false, std::memory_order_relaxed);
   pvPendingUi_.store(false, std::memory_order_relaxed);
   pvNormPos_.store(-1.0f, std::memory_order_relaxed);
 }
 
-void AudioEngine::pvStretchReader(void* ctx, float* const* dst, int frames) {
-  AudioEngine* self = static_cast<AudioEngine*>(ctx);
-  float* dL = dst[0];
-  float* dR = dst[1];
-  if (!self || !self->pvSample_ || self->pvSample_->frames() == 0) {
-    std::memset(dL, 0, sizeof(float) * static_cast<size_t>(frames));
-    std::memset(dR, 0, sizeof(float) * static_cast<size_t>(frames));
-    return;
-  }
-  const Sample& smp = *self->pvSample_;
-  const int64_t len = static_cast<int64_t>(smp.frames());
-  const bool loop = self->pvReadLoop_;
-  int64_t cur = self->pvReadCursor_;
-  const float* sL = smp.left.data();
-  const float* sR = smp.right.data();
-  for (int i = 0; i < frames; ++i, ++cur) {
-    if (loop) {
-      int64_t idx = cur % len;
-      if (idx < 0) idx += len;
-      dL[i] = sL[idx];
-      dR[i] = sR[idx];
-    } else if (cur >= 0 && cur < len) {
-      dL[i] = sL[cur];
-      dR[i] = sR[cur];
-    } else {
-      dL[i] = 0.0f;
-      dR[i] = 0.0f;
-    }
-  }
-  self->pvReadCursor_ = cur;
+void AudioEngine::pvPublish() {
+  const bool on = pvSample_ && pvJump_;
+  const bool half = pvQuant_.load(std::memory_order_relaxed) == static_cast<int>(PreviewQuant::Eighth);
+  const uint32_t s = pvqSeq_.load(std::memory_order_relaxed);
+  pvqSeq_.store(s + 1, std::memory_order_relaxed);
+  std::atomic_thread_fence(std::memory_order_release);
+  pvqOn_.store(on, std::memory_order_relaxed);
+  pvqPos_.store(on ? previewSnap(pvBeats_, pvJumpFrame_, half, pvJumpExact_) : 0.0, std::memory_order_relaxed);
+  pvqAt_.store(on ? pvWaitAt_ : 0.0, std::memory_order_relaxed);
+  pvqFill_.store(on && pvWaitAll_ > 0.0 ? std::clamp(1.0 - pvWaitLeft_ / pvWaitAll_, 0.0, 1.0) : 0.0, std::memory_order_relaxed);
+  pvqBeat_.store(pvBeats_.beatFrames, std::memory_order_relaxed);
+  pvqBeats_.store(pvBeats_.loopBeats, std::memory_order_relaxed);
+  pvqSeq_.store(s + 2, std::memory_order_release);
 }
 
-void AudioEngine::pvStartStretch(const Sample& smp, double startFrame, double speed, double pitch, bool loop) {
-  const double len = static_cast<double>(smp.frames());
-  if (loop && len > 0.0) {
-    startFrame = std::fmod(startFrame, len);
-    if (startFrame < 0.0) startFrame += len;
-  } else {
-    startFrame = std::clamp(startFrame, 0.0, std::max(0.0, len - 1.0));
+void AudioEngine::pvStretchReader(void* ctx, float* const* dst, int frames) {
+  PvVoice& v = *static_cast<PvVoice*>(ctx);
+  const int64_t len = v.smp ? static_cast<int64_t>(v.smp->frames()) : 0;
+  for (int i = 0; i < frames; ++i, ++v.cursor) {
+    int64_t idx = v.cursor;
+    if (v.loopFrames > 0) {
+      idx %= v.loopFrames;
+      if (idx < 0) idx += v.loopFrames;
+    }
+    const bool in = idx >= 0 && idx < len;
+    float l = in ? v.smp->left[static_cast<size_t>(idx)] : 0.0f, r = in ? v.smp->right[static_cast<size_t>(idx)] : 0.0f;
+    if (v.loopFrames > 0 && v.loopFrames != len && len > 0) {  // the loop's length is not the sound's: no click where it repeats
+      const int64_t gap = v.loopFrames - len;
+      auto rise = [](int64_t k, int of) { return 0.5f - 0.5f * std::cos(3.14159265f * (static_cast<float>(k) + 0.5f) / static_cast<float>(of)); };
+      if (gap > 0 && v.fadeOut == 0) {  // a frame or few: a straight line over them
+        if (idx >= len) {
+          const float g = static_cast<float>(idx - len + 1) / static_cast<float>(gap + 1);
+          const size_t end = static_cast<size_t>(len - 1);
+          l = v.smp->left[end] + (v.smp->left[0] - v.smp->left[end]) * g, r = v.smp->right[end] + (v.smp->right[0] - v.smp->right[end]) * g;
+        }
+      } else if (gap > 0 && idx < len && idx >= len - v.fadeOut) {
+        const float g = rise(len - 1 - idx, v.fadeOut);
+        l *= g, r *= g;
+      }
+      if (v.cursor >= v.loopFrames) {  // (a repeat, not the sound's first beginning)
+        if (idx < v.fadeIn) l *= rise(idx, v.fadeIn), r *= rise(idx, v.fadeIn);
+        if (idx < v.seam) {
+          const float g = 1.0f - rise(idx, v.seam);
+          const size_t next = static_cast<size_t>(v.loopFrames + idx);
+          l += g * v.smp->left[next], r += g * v.smp->right[next];
+        }
+      }
+    }
+    dst[0][i] = l;
+    dst[1][i] = r;
   }
-  pvPos_ = startFrame;
-  pvReadLoop_ = loop;
+}
+
+void AudioEngine::pvPrepare(PvVoice& v, double frame, double speed, bool loop) {
+  const double len = static_cast<double>(pvSample_->frames());
+  v.smp = pvSample_;
+  v.loopFrames = !loop ? 0 : pvSynced_ ? std::max<int64_t>(1, std::llround(pvBeats_.beatFrames * pvBeats_.loopBeats)) : static_cast<int64_t>(pvSample_->frames());
+  v.seam = v.fadeOut = v.fadeIn = 0;
+  if (const int64_t gap = loop ? v.loopFrames - static_cast<int64_t>(pvSample_->frames()) : 0; gap != 0) {
+    const int most = static_cast<int>(std::min<double>(pvSample_->sampleRate * 0.005, 0.25 * std::min(len, static_cast<double>(v.loopFrames))));
+    const bool loud = std::max(std::fabs(pvSample_->left[0]), std::fabs(pvSample_->right[0])) > 0.01f;  // (a quiet beginning keeps its attack whole)
+    if (gap < 0) v.seam = static_cast<int>(std::min<int64_t>(most, -gap)), v.fadeIn = loud ? v.seam : 0;
+    else if (static_cast<double>(gap) > pvSample_->sampleRate * 0.001) v.fadeOut = most, v.fadeIn = loud ? most : 0;
+  }
+  if (loop) {
+    const double wrap = static_cast<double>(v.loopFrames);
+    frame = std::fmod(frame, wrap);
+    if (frame < 0.0) frame += wrap;
+  } else {
+    frame = gl::clampSafe(frame, 0.0, std::max(0.0, len - 1.0));
+  }
+  v.pos = frame;
+  v.speed = speed;
+  v.credit = 0.0;
+  const int pre = v.voice.prerollFor(speed);
+  v.cursor = std::llround(frame) - pre;
+  v.voice.startLater(&AudioEngine::pvStretchReader, &v, speed, pvVoicePitch(), pre);
+  v.on = true;
+}
+
+// Whether a voice stands ready at that place, within the frame or two that the line's own sample may lie after the line.
+bool AudioEngine::pvReady(const PvVoice& v, double frame, double speed, bool loop) const {
+  if (!v.on || v.smp != pvSample_ || loop != (v.loopFrames > 0) || std::fabs(v.speed - speed) > 0.015 * speed) return false;
+  double d = std::fabs(v.pos - frame);
+  if (loop) d = std::fmod(d, static_cast<double>(v.loopFrames)), d = std::min(d, static_cast<double>(v.loopFrames) - d);
+  return d <= std::max(1.0, speed) + 1e-6;
+}
+
+void AudioEngine::pvStart(double frame, double speed, bool loop) {
+  PvVoice& v = pvNextVoice();
+  if (!pvReady(v, frame, speed, loop)) pvPrepare(v, frame, speed, loop);
+  while (!v.voice.prime(&AudioEngine::pvStretchReader, &v, v.speed, pvVoicePitch(), 1 << 30)) {}
+  pvCur().on = false;
+  pvNow_ ^= 1;
+  pvPos_ = v.pos;
   pvLastSpeed_ = speed;
-  const int pre = pvStretch_.prerollFor(speed);
-  pvReadCursor_ = static_cast<int64_t>(std::llround(startFrame)) - pre;
-  pvStretch_.start(&AudioEngine::pvStretchReader, this, speed, pitch, pre);
   pvStretchActive_ = true;
 }
 
-void AudioEngine::renderPreview(const Program* p, float* L, float* R, int n) {
-  if (!pvSample_ || pvSample_->frames() == 0) {
-    stopPreviewRt();
-    return;
-  }
-  if (pvSynced_) {
-    if (tPlaying_) pvStopOnTransportStop_ = true;
-    else if (pvStopOnTransportStop_) {
-      stopPreviewRt();
-      return;
-    }
-  }
+double AudioEngine::previewSpeed() const {
+  return previewOwn_.load(std::memory_order_relaxed) ? 1.0 : std::clamp(static_cast<double>(pvSpeedMult_.load(std::memory_order_relaxed)), 0.25, 4.0);
+}
+
+void AudioEngine::pvPlan(double frame, double speed, bool loop, double framesLeft, int n) {
+  PvVoice& v = pvNextVoice();
+  if (!pvReady(v, frame, speed, loop)) pvPrepare(v, frame, speed, loop);
+  const int left = v.voice.primeLeft(v.speed);
+  if (left <= 0) return;
+  v.credit += framesLeft <= 2.0 * n ? 1e9 : static_cast<double>(left) * n / std::min(framesLeft - n, std::max(2.0 * n, sr_ * 0.05));
+  if (v.credit < std::min(256.0, static_cast<double>(left))) return;  // (whole engine steps)
+  const int64_t f0 = v.voice.fedFrames();
+  v.voice.prime(&AudioEngine::pvStretchReader, &v, v.speed, pvVoicePitch(), static_cast<int>(std::min(v.credit, 1e9)));
+  v.credit -= static_cast<double>(v.voice.fedFrames() - f0);
+}
+
+// The stretch voice runs at the engine rate: a file at another rate is read faster or slower (the speed carries the ratio of
+// the rates) and its pitch is put back by the same ratio.
+double AudioEngine::pvVoicePitch() const {
+  const double st = previewOwn_.load(std::memory_order_relaxed) ? 0.0 : std::clamp(static_cast<double>(pvPitchSt_.load(std::memory_order_relaxed)), -24.0, 24.0);
+  return std::clamp(std::clamp(std::pow(2.0, st / 12.0), 0.25, 4.0) * pvSample_->sampleRate / sr_, 0.25, 4.0);
+}
+
+int AudioEngine::pvNext(int count) {
   const Sample& smp = *pvSample_;
   const double len = static_cast<double>(smp.frames());
-  const bool isOwn = previewOwn_.load(std::memory_order_relaxed);
-  const double pitchSt = isOwn ? 0.0 : std::clamp(static_cast<double>(pvPitchSt_.load(std::memory_order_relaxed)), -24.0, 24.0);
-  const double pitchRatio = std::clamp(std::pow(2.0, pitchSt / 12.0), 0.25, 4.0);
-  const double baseRate = smp.sampleRate / sr_;
-  // The stretch voice runs at the engine rate: a file at another rate is read faster or slower
-  // (speed carries baseRate) and its pitch is put back by the same ratio.
-  const double voicePitch = std::clamp(pitchRatio * baseRate, 0.25, 4.0);
-
-  auto mixStretch = [&](int dstOff, int count, double speed, bool loop) {
-    int done = 0;
-    const int cap = static_cast<int>(pvOutL_.size());
-    while (done < count && pvSample_) {
-      const int k = std::min(count - done, cap);
-      float* outPtrs[2] = {pvOutL_.data(), pvOutR_.data()};
-      pvStretch_.render(outPtrs, k, speed, voicePitch, &AudioEngine::pvStretchReader, this);
-      for (int i = 0; i < k; ++i) {
-        L[dstOff + done + i] += 0.8f * pvOutL_[static_cast<size_t>(i)];
-        R[dstOff + done + i] += 0.8f * pvOutR_[static_cast<size_t>(i)];
-      }
-      pvPos_ += static_cast<double>(k) * speed;
-      if (loop) {
-        pvPos_ = std::fmod(pvPos_, len);
-        if (pvPos_ < 0.0) pvPos_ += len;
-      } else if (pvPos_ >= len) {
-        stopPreviewRt();
-        return;
-      }
-      done += k;
-    }
-  };
-
-  if (pvSynced_ && tPlaying_ && p && segCount_ > 0) {
-    const double ppq = std::max<double>(1.0, p->ppq);
-    const double barBeats = std::max<double>(0.25, static_cast<double>(p->barTicks) / ppq);
-    const PreviewQuant qMode = static_cast<PreviewQuant>(std::clamp(pvQuant_.load(std::memory_order_relaxed), 0, static_cast<int>(PreviewQuant::Count) - 1));
-    double qBeats = barBeats;
-    if (qMode == PreviewQuant::Eighth) qBeats = 0.5;
-    else if (qMode == PreviewQuant::Quarter) qBeats = 1.0;
-    else if (qMode == PreviewQuant::Half) qBeats = 2.0;
-    const double speedMult = std::clamp(static_cast<double>(pvSpeedMult_.load(std::memory_order_relaxed)), 0.25, 4.0);
-    const double effBpm = std::max(1.0, pvSampleBpm_ * pvOctaveFold_);
-    const double loopBeats = std::max(0.0625, (len / smp.sampleRate) * (effBpm / 60.0));
-
-    for (int si = 0; si < segCount_ && pvSample_; ++si) {
-      const Segment& seg = segs_[si];
-      if (seg.len <= 0) continue;
-      const double t0 = tickAt(p, seg.anchor, static_cast<double>(seg.clock));
-      const double t1 = tickAt(p, seg.anchor, static_cast<double>(seg.clock + seg.len));
-      const double b0 = t0 / ppq;
-      const double b1 = t1 / ppq;
-      const double bpm = std::max(1.0, clockMap(p).bpmAt(t0));
-      double speed = std::clamp((bpm / effBpm) * speedMult * baseRate, 0.25, 4.0);
-
-      if (pvPendingLaunch_) {
-        if (pvLaunchBeat_ < 0.0 || b0 < pvLaunchBeat_ - qBeats * 1.5) {
-          pvLaunchBeat_ = std::ceil((b0 - 1e-6) / qBeats) * qBeats;
-        }
-        if (b1 < pvLaunchBeat_ - 1e-7) continue;
-        const int64_t sLaunch = sampleAt(p, seg.anchor, pvLaunchBeat_ * ppq) - seg.clock;
-        const int launchOff = std::clamp(static_cast<int>(sLaunch), 0, seg.len - 1);
-        const double bLaunch = tickAt(p, seg.anchor, static_cast<double>(seg.clock + launchOff)) / ppq;
-        double phaseBeats = std::fmod(bLaunch * speedMult + pvPhaseOffsetBeats_, loopBeats);
-        if (phaseBeats < 0.0) phaseBeats += loopBeats;
-        const double startFrame = (phaseBeats / loopBeats) * len;
-        pvStartStretch(smp, startFrame, speed, voicePitch, true);
-        pvPendingLaunch_ = false;
-        pvPendingUi_.store(false, std::memory_order_relaxed);
-        mixStretch(seg.from + launchOff, seg.len - launchOff, speed, true);
-      } else {
-        double expectedBeats = std::fmod(b0 * speedMult + pvPhaseOffsetBeats_, loopBeats);
-        if (expectedBeats < 0.0) expectedBeats += loopBeats;
-        const double expectedFrame = (expectedBeats / loopBeats) * len;
-        double curWrapped = std::fmod(pvPos_, len);
-        if (curWrapped < 0.0) curWrapped += len;
-        double diff = expectedFrame - curWrapped;
-        if (diff > 0.5 * len) diff -= len;
-        if (diff < -0.5 * len) diff += len;
-        const bool speedStep = pvLastSpeed_ > 0.0 && std::fabs(speed - pvLastSpeed_) > 0.015 * pvLastSpeed_;
-        // (pvLastSpeed_ keeps the nominal speed: a drift correction below is not a tempo step.)
-        pvLastSpeed_ = speed;
-        if (!pvStretchActive_ || speedStep || std::fabs(diff) > smp.sampleRate * 0.002) {
-          pvStartStretch(smp, expectedFrame, speed, voicePitch, true);
-        } else if (std::fabs(diff) > 0.25) {
-          const double corr = std::clamp(1.0 + diff / std::max(64.0, static_cast<double>(seg.len) * speed), 0.98, 1.02);
-          speed = std::clamp(speed * corr, 0.25, 4.0);
-        }
-        mixStretch(seg.from, seg.len, speed, true);
-      }
-    }
-    if (pvSample_ && !pvPendingLaunch_) {
-      pvNormPos_.store(static_cast<float>(std::clamp(std::fmod(pvPos_, len) / len, 0.0, 1.0)), std::memory_order_relaxed);
-    }
-    return;
+  if (pvStretchActive_) {
+    float* out[2] = {pvOutL_.data(), pvOutR_.data()};
+    PvVoice& v = pvCur();
+    v.voice.render(out, count, pvLastSpeed_, pvVoicePitch(), &AudioEngine::pvStretchReader, &v);
+    pvPos_ += static_cast<double>(count) * pvLastSpeed_;
+    if (v.loopFrames == 0) return pvPos_ >= len ? count - 1 : count;  // (its last frame is silence)
+    pvPos_ = std::fmod(pvPos_, static_cast<double>(v.loopFrames));
+    if (pvPos_ < 0.0) pvPos_ += static_cast<double>(v.loopFrames);
+    return count;
   }
-
-  if (pvSynced_) {  // synced loop preview while transport is stopped: plays at song tempo, pitch kept
-    const double speedMult = std::clamp(static_cast<double>(pvSpeedMult_.load(std::memory_order_relaxed)), 0.25, 4.0);
-    const double effBpm = std::max(1.0, pvSampleBpm_ * pvOctaveFold_);
-    const double songBpm = p ? std::max(1.0, clockMap(p).bpmAt(curTick_)) : effBpm;
-    const double speed = std::clamp((songBpm / effBpm) * speedMult * baseRate, 0.25, 4.0);
-    if (!pvStretchActive_) pvStartStretch(smp, pvPos_, speed, voicePitch, true);
-    mixStretch(0, n, speed, true);
-    if (pvSample_) pvNormPos_.store(static_cast<float>(std::clamp(std::fmod(pvPos_, len) / len, 0.0, 1.0)), std::memory_order_relaxed);
-    return;
-  }
-
-  // Unsynced preview (one-shot, Sync off, or editor preview).
-  if (std::fabs(pitchSt) > 1e-3) {
-    const bool loop = pvLoop_ >= 0.0;
-    const double speed = std::clamp(baseRate, 0.25, 4.0);
-    if (!pvStretchActive_) pvStartStretch(smp, pvPos_, speed, voicePitch, loop);
-    mixStretch(0, n, speed, loop);
-    if (pvSample_) pvNormPos_.store(static_cast<float>(std::clamp(pvPos_ / len, 0.0, 1.0)), std::memory_order_relaxed);
-    return;
-  }
-
-  // Plain pitch=0 unsynced playback (J-140 band-limited reader; exact when sample rates match).
+  // Plain, no pitch, no tempo (J-140 band-limited reader; exact when the sample rates match).
+  const double rate = smp.sampleRate / sr_;
   const size_t lenU = smp.frames();
   const pitch::SincTable& tab = pitch::table(pitch::Quality::Realtime);
-  for (int i = 0; i < n; ++i) {
+  for (int i = 0; i < count; ++i) {
     if (pvLoop_ >= 0.0)
       while (pvPos_ >= len) pvPos_ -= len - pvLoop_;
     const size_t p0 = static_cast<size_t>(pvPos_);
-    if (p0 >= lenU || (pvLoop_ < 0.0 && p0 + 1 >= lenU)) {
-      stopPreviewRt();
-      return;
-    }
-    float l, r;
-    if (pitch::exactFrame(pvPos_, baseRate)) {
-      l = smp.left[p0], r = smp.right[p0];
-    } else {
-      pitch::read2(smp.left.data(), smp.right.data(), static_cast<int64_t>(lenU), pvPos_, baseRate, tab, l, r);
-    }
-    L[i] += 0.8f * l;
-    R[i] += 0.8f * r;
-    pvPos_ += baseRate;
+    if (p0 >= lenU || (pvLoop_ < 0.0 && p0 + 1 >= lenU)) return i;
+    float& l = pvOutL_[static_cast<size_t>(i)];
+    float& r = pvOutR_[static_cast<size_t>(i)];
+    if (pitch::exactFrame(pvPos_, rate)) l = smp.left[p0], r = smp.right[p0];
+    else pitch::read2(smp.left.data(), smp.right.data(), static_cast<int64_t>(lenU), pvPos_, rate, tab, l, r);
+    pvPos_ += rate;
   }
-  if (pvSample_) pvNormPos_.store(static_cast<float>(std::clamp(pvPos_ / len, 0.0, 1.0)), std::memory_order_relaxed);
+  return count;
+}
+
+bool AudioEngine::pvMix(float* L, float* R, int at, int count) {
+  const int fade = std::max(1, static_cast<int>(sr_ * 0.002));
+  while (count > 0) {
+    const int k = std::min(count, static_cast<int>(pvOutL_.size()));
+    const int got = pvNext(k);
+    // After a cut: 2 ms of fade in, unless it begins quiet anyway (the attack on a beat stays whole).
+    if (pvFadeIn_ < 0 && got > 0) pvFadeIn_ = std::max(std::fabs(pvOutL_[0]), std::fabs(pvOutR_[0])) > 0.01f ? fade : 0;
+    for (int i = 0; i < got; ++i) {
+      float g = 0.8f * (pvGain_ + pvGainStep_ * static_cast<float>(at + i));
+      if (pvFadeIn_ > 0) g *= 0.5f - 0.5f * std::cos(3.14159265f * static_cast<float>(fade - pvFadeIn_--) / static_cast<float>(fade));
+      L[at + i] += g * pvOutL_[static_cast<size_t>(i)];
+      R[at + i] += g * pvOutR_[static_cast<size_t>(i)];
+    }
+    pvSounded_ = pvSounded_ || got > 0;
+    if (got < k) return false;
+    at += k, count -= k;
+  }
+  return true;
+}
+
+void AudioEngine::pvMixTail(float* L, float* R, int to) {
+  for (; pvTailLeft_ > 0 && pvTailFrom_ < to; ++pvTailFrom_, ++pvTailPos_, --pvTailLeft_) {
+    const float g = pvGain_ + pvGainStep_ * static_cast<float>(pvTailFrom_);
+    L[pvTailFrom_] += g * pvTailL_[static_cast<size_t>(pvTailPos_)];
+    R[pvTailFrom_] += g * pvTailR_[static_cast<size_t>(pvTailPos_)];
+  }
+}
+
+// K-627: the sound is cut at frame `at` of the block (0 with no output: before the block): its next 5 ms are kept, fading out,
+// together with what is still left of an earlier cut. The sound itself is not needed after this.
+void AudioEngine::pvCut(float* L, float* R, int at) {
+  if (!pvSample_ || !pvSounded_) return;
+  if (L) pvMixTail(L, R, at);
+  const int n = clampSafe(static_cast<int>(sr_ * 0.005), 1, std::min(kPvTail, static_cast<int>(pvOutL_.size())));
+  for (int i = 0; i < n; ++i) {  // what is left of an earlier one moves to the front
+    const size_t from = static_cast<size_t>(pvTailPos_ + i), to = static_cast<size_t>(i);
+    pvTailL_[to] = i < pvTailLeft_ ? pvTailL_[from] : 0.0f;
+    pvTailR_[to] = i < pvTailLeft_ ? pvTailR_[from] : 0.0f;
+  }
+  const int got = pvNext(n), fade = std::max(1, static_cast<int>(sr_ * 0.002));
+  const float now = pvFadeIn_ > 0 ? 0.5f - 0.5f * std::cos(3.14159265f * static_cast<float>(fade - pvFadeIn_) / static_cast<float>(fade)) : 1.0f;  // cut while it fades in: from there
+  for (int i = 0; i < got; ++i) {
+    const float g = 0.8f * now * (0.5f + 0.5f * std::cos(3.14159265f * static_cast<float>(i) / static_cast<float>(n)));
+    pvTailL_[static_cast<size_t>(i)] += g * pvOutL_[static_cast<size_t>(i)];
+    pvTailR_[static_cast<size_t>(i)] += g * pvOutR_[static_cast<size_t>(i)];
+  }
+  pvTailLeft_ = n, pvTailPos_ = 0, pvTailFrom_ = at;
+  pvFadeIn_ = -1;
+  pvSounded_ = false;
+}
+
+// K-627: the lines a synced sound starts and jumps on: whole bars, or 1/2, 1/4 and 1/8 notes from where the time signature in
+// force begins (a new one is a line of its own), as the clip launcher counts them.
+void AudioEngine::pvLines(const Program* p, double tick, double& down, double& up) const {
+  double q = p->ppq, start = 0.0, bar = static_cast<double>(p->barTicks), next = 1e300;
+  if (tMode_ == PlayMode::Pattern) {
+    if (const ProgPattern* pat = p->pattern(tPattern_)) bar = static_cast<double>(pat->bar);
+  } else {
+    const size_t si = p->meter.segIndex(static_cast<Tick>(std::floor(tick + 1e-6)));
+    const MeterSeg& m = p->meter.segments()[si];
+    start = static_cast<double>(m.start), bar = static_cast<double>(m.bar);
+    if (si + 1 < p->meter.segments().size()) next = static_cast<double>(p->meter.segments()[si + 1].start);
+  }
+  switch (static_cast<PreviewQuant>(pvQuant_.load(std::memory_order_relaxed))) {
+    case PreviewQuant::Eighth: q *= 0.5; break;
+    case PreviewQuant::Quarter: break;
+    case PreviewQuant::Half: q *= 2.0; break;
+    default: q = bar; break;
+  }
+  q = std::max(1.0, q);
+  down = start + std::floor((tick - start) / q + 1e-9) * q;
+  up = std::min(down + q, next);
+}
+
+// Where in this stretch, from its frame `off` on, what waits comes: the first line at or after it; or, at the return of the song's
+// loop, when the loop's end is a line or there is none inside the loop at all.
+int AudioEngine::pvLineIn(const Program* p, const Segment& seg, int off, double& line) {
+  const double t = tickAt(p, seg.anchor, static_cast<double>(seg.clock + off));
+  double down = 0.0, up = 0.0;
+  pvLines(p, t, down, up);
+  if (sampleAt(p, seg.anchor, down) >= seg.clock + off) {
+    line = down;
+    return off;
+  }
+  double at = up, left = up - t;
+  const double from = loopStart(p), to = transportEnd(p);
+  if (tLoop_ && t < to && up > to - 1e-6 && to > from) {
+    double d0 = 0.0, u0 = 0.0;
+    pvLines(p, from, d0, u0);
+    const bool ret = d0 > from - 1e-6 || std::fabs(up - to) < 1e-6 || u0 > to - 1e-6;  // the return itself
+    at = ret ? from : u0;
+    left = to - t + at - from;
+  }
+  if (tLoop_ && off == 0 && t - from < tickAt(p, from, 1.0) - from - 1e-9 && t > from - 1e-6 && to > from) {
+    double d1 = 0.0, u1 = 0.0;
+    pvLines(p, to - 1e-3, d1, u1);
+    if (d1 < from || std::fabs(u1 - to) < 1e-6) {
+      line = from;
+      return 0;
+    }
+  }
+  const int64_t s = sampleAt(p, seg.anchor, up);
+  if (s < seg.clock + seg.len) {
+    line = up;
+    return static_cast<int>(s - seg.clock);
+  }
+  pvWaitAt_ = at, pvWaitLeft_ = left - (tickAt(p, seg.anchor, static_cast<double>(seg.clock + seg.len)) - t);
+  if (left > pvWaitAll_) pvWaitAll_ = left;
+  return -1;
+}
+
+double AudioEngine::pvFrameAt(double songBeat) const {
+  const double speed = previewSpeed();
+  double beat = std::fmod(pvAt_ + (songBeat - pvFrom_) * speed, pvBeats_.loopBeats);
+  if (beat < 0.0) beat += pvBeats_.loopBeats;
+  return beat * pvBeats_.beatFrames;
+}
+
+void AudioEngine::renderPreview(const Program* p, float* L, float* R, int n) {
+  const float volume = pvVolume_.load(std::memory_order_relaxed);
+  pvGainStep_ = volume == pvGain_ ? 0.0f : (volume - pvGain_) / static_cast<float>(n);  // a move of it takes the block: no step
+  auto finishBlock = [&] {
+    pvMixTail(L, R, n);
+    pvTailFrom_ = 0;
+    pvGain_ = volume;
+    if (pvSample_ && !pvPendingLaunch_)
+      pvNormPos_.store(static_cast<float>(std::clamp(pvPos_ / static_cast<double>(pvSample_->frames()), 0.0, 1.0)), std::memory_order_relaxed);
+    pvPublish();
+  };
+  if (pvSample_ && pvSynced_) {
+    if (tPlaying_) {
+      pvStopOnTransportStop_ = true;
+    } else if (pvStopOnTransportStop_) {
+      pvCut(L, R, 0);
+      stopPreviewRt();
+    }
+  }
+  if (!pvSample_) {
+    finishBlock();
+    return;
+  }
+  const Sample& smp = *pvSample_;
+  const double baseRate = smp.sampleRate / sr_;
+  const int soon = std::max(1, static_cast<int>(sr_ * kPvSoon));
+
+  // Out of time, on a voice: from frame `at` of the block; false: the sound has ended.
+  auto freeRun = [&](int at, int count, double speed, bool loop) {
+    if (!pvStretchActive_ && pvSoon_ == 0) {  // the voice's first use: the plain sound goes on until it is ready
+      pvSoon_ = soon;
+      pvSoonFrame_ = pvPos_ + (pvSounded_ ? soon * baseRate : 0.0);
+    }
+    if (pvStretchActive_) pvLastSpeed_ = speed;
+    while (count > 0) {
+      const int k = pvSoon_ > 0 ? std::min(count, pvSoon_) : count;
+      if ((pvStretchActive_ || pvSounded_) && !pvMix(L, R, at, k)) {
+        if (pvSoon_ == 0) return false;
+        pvSounded_ = false;
+      }
+      at += k, count -= k;
+      if (pvSoon_ > 0 && (pvSoon_ -= k) == 0) {
+        pvCut(L, R, at);
+        pvStart(pvSoonFrame_, speed, loop);
+      }
+    }
+    if (pvSoon_ > 0) pvPlan(pvSoonFrame_, speed, loop, pvSoon_, n);
+    return true;
+  };
+
+  if (!pvSynced_) {  // one-shot, Sync off, or an editor's preview
+    const double mult = previewSpeed();  // K-554: Speed works here too, the pitch kept
+    const bool shifted = std::fabs(mult - 1.0) > 1e-3 || (!previewOwn_.load(std::memory_order_relaxed) && std::fabs(pvPitchSt_.load(std::memory_order_relaxed)) > 1e-3f);
+    if (!shifted && (pvStretchActive_ || pvSoon_ > 0)) {
+      pvCut(L, R, 0);
+      if (pvSoon_ > 0 && pvStretchActive_) pvPos_ = pvSoonFrame_;
+      pvSoon_ = 0;
+      pvStretchActive_ = false;
+    }
+    if (!(shifted ? freeRun(0, n, std::clamp(baseRate * mult, 0.25, 4.0), pvLoop_ >= 0.0) : pvMix(L, R, 0, n))) stopPreviewRt();
+    finishBlock();
+    return;
+  }
+
+  const double effBpm = 60.0 * smp.sampleRate / pvBeats_.beatFrames;
+  const double speedMult = previewSpeed();
+  const bool half = pvQuant_.load(std::memory_order_relaxed) == static_cast<int>(PreviewQuant::Eighth);
+  auto speedAt = [&](double tick) { return std::clamp((p ? std::max(1.0, clockMap(p).bpmAt(tick)) / effBpm : 1.0) * speedMult * baseRate, 0.25, 4.0); };
+  const double ppq = p ? std::max<double>(1.0, p->ppq) : 96.0;
+  auto apart = [&](double a, double b) {  // from place a to place b, the short way round
+    const double wrap = pvBeats_.beatFrames * pvBeats_.loopBeats, d = std::fmod(b - a, wrap);
+    return d > 0.5 * wrap ? d - wrap : d < -0.5 * wrap ? d + wrap : d;
+  };
+  // What comes at song tick `at`, `left` ticks after this block, stands ready then.
+  auto plan = [&](double at, double left, bool jump) {
+    const double frame = jump ? previewSnap(pvBeats_, pvJumpFrame_, half, pvJumpExact_) : pvFrameAt(at / ppq);
+    pvPlan(frame, speedAt(at), true, left * sr_ * 60.0 / (std::max(1.0, clockMap(p).bpmAt(at)) * ppq), n);
+  };
+  const bool counting = tPlaying_ && p && segsFree_;
+  if (!tPlaying_ || !p || segsFree_) {  // the song stands still: at its tempo
+    if (!pvPendingLaunch_) freeRun(0, n, speedAt(curTick_), true);
+    if (counting) {
+      const double ticks = static_cast<double>(countInLeft_) * std::max(1.0, clockMap(p).bpmAt(curTick_)) * ppq / (60.0 * sr_);
+      double down = curTick_, up = curTick_;
+      if (pvPendingLaunch_ || pvJump_) {
+        pvLines(p, curTick_, down, up);
+        pvWaitAt_ = curTick_ - down < 1e-6 ? down : up;
+        pvWaitLeft_ = ticks + pvWaitAt_ - curTick_;
+        pvWaitAll_ = std::max(pvWaitAll_, pvWaitLeft_);
+        up = pvWaitAt_;
+      }
+      if (pvSoon_ == 0) plan(up, ticks + up - curTick_, pvJump_);
+    }
+    finishBlock();
+    return;
+  }
+  if (pvSoonFrame_ >= 0.0) pvSoon_ = 0, pvSoonFrame_ = -1.0;  // (from when the song stood still: its place is the song's now)
+  if (segs_[0].from > 0 && !pvPendingLaunch_ && pvStretchActive_) freeRun(0, segs_[0].from, speedAt(curTick_), true);  // a count-in's end
+  for (int si = 0; si < segCount_; ++si) {
+    const Segment& seg = segs_[si];
+    auto tickOf = [&](int off) { return tickAt(p, seg.anchor, static_cast<double>(seg.clock + off)); };
+    int off = 0;
+    while (off < seg.len) {
+      double line = 0.0;
+      const int come = pvPendingLaunch_ || pvJump_ ? pvLineIn(p, seg, off, line) : -1;
+      int to = come >= 0 ? come : seg.len;
+      if (to > off && !pvPendingLaunch_) {
+        const double tick = tickOf(off), nominal = speedAt(tick), want = pvFrameAt(tick / ppq), diff = apart(pvPos_, want);
+        double speed = nominal;
+        if (!pvStretchActive_ || std::fabs(diff) > smp.sampleRate * 0.002) {
+          pvCut(L, R, seg.from + off);
+          pvStart(want, speed, true);
+          pvSoon_ = 0;
+        } else {
+          // A tempo step: the voice plays on at the new tempo, but what it had read ahead was for the old one; it starts afresh.
+          if (std::fabs(speed - pvLastSpeed_) > 0.015 * pvLastSpeed_ && pvSoon_ == 0) pvSoon_ = soon;
+          if (std::fabs(diff) > 0.25) speed = std::clamp(speed * std::clamp(1.0 + diff / std::max(64.0, static_cast<double>(to - off) * speed), 0.98, 1.02), 0.25, 4.0);
+        }
+        if (pvSoon_ > 0) to = std::min(to, off + pvSoon_);
+        pvLastSpeed_ = speed;
+        pvMix(L, R, seg.from + off, to - off);
+        pvLastSpeed_ = nominal;  // (a drift correction is not a tempo step)
+        if (pvSoon_ > 0) pvSoon_ = std::max(pvSoon_ - (to - off), to == seg.len ? 1 : 0);
+      }
+      off = to;
+      if (off >= seg.len) break;
+      if (off == come) {
+        if (pvJump_) pvFrom_ = line / ppq, pvAt_ = previewSnap(pvBeats_, pvJumpFrame_, half, pvJumpExact_) / pvBeats_.beatFrames;
+        pvPendingLaunch_ = pvJump_ = false;
+        pvWaitAll_ = 0.0;
+        pvPendingUi_.store(false, std::memory_order_relaxed);
+      }
+      pvCut(L, R, seg.from + off);
+      pvStart(pvFrameAt(tickOf(off) / ppq), speedAt(tickOf(off)), true);
+      pvSoon_ = 0;
+    }
+  }
+  // What comes next: a queued place, a fresh start, or the return of the song's loop where the sound does not run on over it.
+  const Segment& last = segs_[segCount_ - 1];
+  const double now = tickAt(p, last.anchor, static_cast<double>(last.clock + last.len));
+  const bool waits = pvPendingLaunch_ || pvJump_;
+  const double from = loopStart(p), end = transportEnd(p), soonTicks = pvSoon_ * std::max(1.0, clockMap(p).bpmAt(now)) * ppq / (60.0 * sr_);
+  if (pvSoon_ > 0 && !(waits && pvWaitLeft_ < soonTicks)) plan(now + soonTicks, soonTicks, false);
+  else if (tLoop_ && !pvPendingLaunch_ && now < end && end - now < 0.5 * ppq && !(waits && pvWaitLeft_ < end - now + 1e-6) &&
+           std::fabs(apart(pvFrameAt(end / ppq), pvFrameAt(from / ppq))) > smp.sampleRate * 0.002)
+    plan(from, end - now, false);
+  else if (waits) plan(pvWaitAt_, pvWaitLeft_, pvJump_);
+  finishBlock();
 }
 
 // ---- J-109: Stop releases everything; the second Stop (panic) silences ------
@@ -3655,6 +4290,7 @@ void AudioEngine::killEverything(const Program* p) {
   heldCount_ = 0;  // K-87: nothing waits for an instrument any more
   heldOffCount_ = 0;
   panicLeft_ = 0;
+  ccAgain_ = true;
   if (p) {
     for (const auto& ch : p->channels) {
       if (!ch.rt || !ch.rt->gen) continue;
@@ -3670,12 +4306,18 @@ void AudioEngine::killEverything(const Program* p) {
     }
     for (const auto& m : p->mixer)  // delay / reverb tails, every track
       for (const auto& sl : m.slots)
-        if (sl.rt && sl.rt->fx) sl.rt->fx->reset();
+        if (sl.rt && sl.rt->fx) {
+          sl.rt->fx->reset();
+          for (auto& cp : sl.rt->bedCopy)  // K-480 S6a
+            if (cp) cp->reset();
+          if (BedDelay* d = sl.bedDelay.get()) std::fill(d->buf.begin(), d->buf.end(), 0.0f), d->pos = 0;
+        }
   }
   liveKeyCount_ = 0;
   liveHeldUi_.store(0, std::memory_order_relaxed);
   resetMidiState();
   stopPreviewRt();
+  pvTailLeft_ = 0;
   clickLeft_ = 0;
   panicUi_.store(false, std::memory_order_relaxed);
   panicsDone_.fetch_add(1, std::memory_order_relaxed);
@@ -3998,7 +4640,7 @@ void AudioEngine::sceneStep(const Program* p) {
             to = static_cast<int>((liveRng_ >> 8) % static_cast<uint32_t>(n));
           }
           break;
-        case FollowAction::Jump: to = std::clamp(jump, 0, static_cast<int>(p->scenes.size()) - 1); break;
+        case FollowAction::Jump: to = gl::clampSafe(jump, 0, static_cast<int>(p->scenes.size()) - 1); break;
         default: break;
       }
       if (to == -1) {
@@ -4071,6 +4713,79 @@ void AudioEngine::shiftLive(Tick d) {
   }
 }
 
+bool AudioEngine::rehomeTracks(const Program* p) {
+  const int n = static_cast<int>(std::min<size_t>(p->trackKeys.size(), static_cast<size_t>(kMaxPlaylistTracks))), was = trackKeyCount_;
+  const uint32_t* now = p->trackKeys.data();
+  if (n == was && std::equal(trackKeys_, trackKeys_ + n, now)) return false;
+  int to[kMaxPlaylistTracks];
+  int shift = 0, found = 0;
+  bool moved = false;
+  for (int t = 0; t < was; ++t) {
+    int at = t + shift;  // (mostly as far as the track above it)
+    if (at < 0 || at >= n || now[at] != trackKeys_[t]) at = static_cast<int>(std::find(now, now + n, trackKeys_[t]) - now);
+    to[t] = at < n ? at : -1;
+    if (at < n) shift = at - t, ++found;
+    moved = moved || to[t] != t;
+  }
+  std::copy(now, now + n, trackKeys_);
+  trackKeyCount_ = n;
+  if (!moved || found == 0) return false;  // (none of them: another song)
+  uint8_t off[kMaxPlaylistTracks];
+  std::copy(std::begin(liveTracks_), std::end(liveTracks_), std::begin(liveScratch_));
+  std::copy(std::begin(arrOff_), std::end(arrOff_), std::begin(off));
+  for (int t = 0; t < std::max(was, n); ++t) liveTracks_[t] = LiveTrack{}, arrOff_[t] = 0;
+  for (int t = 0; t < was; ++t)
+    if (to[t] >= 0) liveTracks_[to[t]] = liveScratch_[t], arrOff_[to[t]] = off[t];
+  return true;
+}
+
+void AudioEngine::rehomeLive(const Program* p) {
+  if (p->serial == liveSerial_) return;
+  liveSerial_ = p->serial;
+  const bool tracksMoved = rehomeTracks(p);
+  const auto home = [&](int t) {  // where track t's launched (else queued) clip is now
+    const LiveTrack& st = liveTracks_[t];
+    for (ObjectId id : {st.active, st.queued}) {
+      const int li = id != kNoId ? p->liveClipIndex(id) : -1;
+      if (li < 0) continue;
+      const int at = p->liveClips[static_cast<size_t>(li)].track;
+      return at >= 0 && at < kMaxPlaylistTracks ? at : t;
+    }
+    return t;
+  };
+  bool any = tracksMoved;
+  for (int t = 0; t < kMaxPlaylistTracks && !any; ++t) any = home(t) != t;
+  if (!any) return;
+  uint8_t off[kMaxPlaylistTracks];
+  std::copy(std::begin(liveTracks_), std::end(liveTracks_), std::begin(liveScratch_));
+  std::copy(std::begin(arrOff_), std::end(arrOff_), std::begin(off));
+  int to[kMaxPlaylistTracks];
+  for (int t = 0; t < kMaxPlaylistTracks; ++t) to[t] = home(t);
+  const auto used = [&](int t) { return liveTracks_[t].active != kNoId || liveTracks_[t].queued != kNoId; };
+  for (bool again = true; again;) {  // a track plays one clip: one moved onto a track that has its own stays where it was
+    again = false;
+    bool taken[kMaxPlaylistTracks] = {};
+    for (int t = 0; t < kMaxPlaylistTracks; ++t)
+      if (to[t] == t && used(t)) taken[t] = true;
+    for (int t = 0; t < kMaxPlaylistTracks; ++t) {
+      if (to[t] == t) continue;
+      if (taken[to[t]]) to[t] = t, again = true;
+      else taken[to[t]] = true;
+    }
+  }
+  for (int t = 0; t < kMaxPlaylistTracks; ++t)
+    if (to[t] != t) liveTracks_[t] = LiveTrack{}, arrOff_[t] = 0;
+  for (int t = 0; t < kMaxPlaylistTracks; ++t)
+    if (to[t] != t) liveTracks_[to[t]] = liveScratch_[t], arrOff_[to[t]] = off[t];
+  for (int t = 0; t < kMaxPlaylistTracks; ++t) {  // (a track without live clips now is not told of below)
+    liveActiveUi_[t].store(liveTracks_[t].active, std::memory_order_relaxed);
+    liveQueuedUi_[t].store(liveTracks_[t].queued, std::memory_order_relaxed);
+    liveOriginUi_[t].store(liveTracks_[t].origin, std::memory_order_relaxed);
+    liveStopUi_[t].store(liveTracks_[t].stopQueued ? 1 : 0, std::memory_order_relaxed);
+  }
+  publishArrangementOff();
+}
+
 void AudioEngine::shiftTransport(double d) {
   if (d == 0) {
     return;
@@ -4095,10 +4810,11 @@ void AudioEngine::shiftTransport(double d) {
   if (seek > 0) {
     seekTick_.store(std::max(0.0, seek + d), std::memory_order_relaxed);
   }
-  posTick_.store(curTick_);
+  publishPos();
 }
 
 void AudioEngine::liveCommand(const Program* p, const Cmd& c) {
+  if (p) rehomeLive(p);  // K-94
   const double here = tPlaying_ ? tickAt(p, anchorTick_, static_cast<double>(clock_)) : anchorTick_;
   const Tick now = std::max<Tick>(0, static_cast<Tick>(std::ceil(here - 1e-6)));
   if (c.kind == Cmd::LaunchScene) {  // grid2-1118
@@ -4147,6 +4863,7 @@ void AudioEngine::liveCommand(const Program* p, const Cmd& c) {
 }
 
 void AudioEngine::dispatchLive(const Program* p, int from, int to) {
+  if (p) rehomeLive(p);  // K-94
   const int len = to - from;
   if (len <= 0) return;
   const int64_t c0 = clock_, c1 = clock_ + len;
@@ -4387,6 +5104,9 @@ void AudioEngine::evaluateLinks(const Program* p, int n, double blockTick, doubl
   } settled{*this, changesBefore};
   ++ctlStamp_;  // K-247
   double vars[4] = {0, 0, static_cast<double>(absClock_) / sr_, blockTick / std::max(1, p->ppq)};
+  if (p->movesCc)  // what nothing moves in this block rests at the channel's own value
+    for (const ProgChannel& c : p->channels)
+      for (const ProgChannel::Cc& x : c.cc) x.live = x.base;
   for (const ProgLink& l : p->links)
     if (!l.late) evaluateLink(p, l, n, vars);  // (K-247: late links run in the LFO pass)
   if (p->hasHostBank) applyHostBank(p);  // J-131
@@ -4397,6 +5117,7 @@ void AudioEngine::evaluateLinks(const Program* p, int n, double blockTick, doubl
       if (p->macros[k].valid && v >= 0.f) applyLinkValue(p, p->macros[k].target, v > 1.f ? 1.0 : static_cast<double>(v));
     }
   applyAutomation(p, blockTick, eventTick, false);
+  if (p->movesCc) applyCcLanes(p, ccTick(p, 0, blockTick), blockTick);
   if (!p->lfoOps.empty()) runLfoPass(p, n, blockTick, vars);  // K-247: the board's LFOs, around what the above set
   updateStripGains(p);
 }
@@ -4417,6 +5138,10 @@ void AudioEngine::evaluateLfo(const Program* p, const ProgLfo& f, int n, double 
   LfoRuntime& r = *f.rt;
   const uint32_t pending = r.restartPending.exchange(0, std::memory_order_relaxed);
   const bool restart = pending != 0;
+  if (f.kind == LfoKind::Envelope) {  // K-476 M2
+    evaluateEnvelope(p, f, n, pending);
+    return;
+  }
   const double depth = std::clamp(static_cast<double>(f.live[0]), 0.0, 1.0);
   const double offset = std::clamp(static_cast<double>(f.live[1]), -1.0, 1.0);
   const double phase0 = std::clamp(static_cast<double>(f.live[2]), 0.0, 360.0) / 360.0;
@@ -4501,6 +5226,42 @@ void AudioEngine::evaluateLfo(const Program* p, const ProgLfo& f, int n, double 
   r.running.store(true, std::memory_order_relaxed);
 }
 
+// K-476 M2: an Envelope. Its gate is open while a note of its channel (any channel: noteChannel -1) is
+// held: the held-key set every note path keeps (NoteActivity: note-ons, releases, cuts, pedal, stop);
+// each note start (restartNoteLfos) triggers it, with that channel's latest velocity. Allocation-free.
+void AudioEngine::evaluateEnvelope(const Program* p, const ProgLfo& f, int n, uint32_t triggers) {
+  LfoRuntime& r = *f.rt;
+  bool gate = false;
+  float vel = 0;
+  auto look = [&](const ProgChannel& ch) {
+    if (!ch.rt) return;
+    if ((ch.rt->keys.bits(0) | ch.rt->keys.bits(1)) == 0) return;
+    gate = true;
+    vel = std::max(vel, ch.rt->keys.lastVelocity());
+  };
+  if (f.noteChannel >= 0) {
+    if (static_cast<size_t>(f.noteChannel) < p->channels.size()) look(p->channels[static_cast<size_t>(f.noteChannel)]);
+  } else {
+    for (const ProgChannel& ch : p->channels) look(ch);
+  }
+  lfo::EnvSettings es;
+  es.attackMs = f.live[7], es.decayMs = f.live[8], es.sustain = f.live[9], es.releaseMs = f.live[10];
+  es.legato = f.legato, es.velAmount = f.velAmount;
+  const double level = lfo::envAdvance(r.env, es, gate, triggers != 0 && gate, vel, static_cast<double>(n) / sr_);
+  const double depth = std::clamp(static_cast<double>(f.live[0]), 0.0, 1.0);
+  const double offset = std::clamp(static_cast<double>(f.live[1]), -1.0, 1.0);
+  const double v = std::clamp(level * depth + offset, 0.0, 1.0);
+  const double smoothMs = std::clamp(static_cast<double>(f.live[3]), 0.0, 500.0);
+  if (!r.started || smoothMs <= 0) r.smooth = v;
+  else r.smooth += (v - r.smooth) * (1.0 - std::exp(-static_cast<double>(n) / (smoothMs * 0.001 * sr_)));
+  r.started = true;
+  f.value = static_cast<float>(r.smooth);
+  r.display.store(f.value, std::memory_order_relaxed);
+  r.phaseUi.store(static_cast<float>(static_cast<int>(r.env.stage)), std::memory_order_relaxed);  // (the card: the stage)
+  r.xUi.store(level, std::memory_order_relaxed);
+  r.running.store(true, std::memory_order_relaxed);
+}
+
 void AudioEngine::applyLfoTarget(const Program* p, const ProgLfoTarget& t, int n) {
   LinkRuntime& rt = *t.target.rt;
   // The value the LFOs move around: what a link or automation set in this block, else the knob's own.
@@ -4524,12 +5285,26 @@ void AudioEngine::applyLfoTarget(const Program* p, const ProgLfoTarget& t, int n
     if (k.mode == kModAbsolute) absolute = true, absValue = lr.value;
     else add += lr.value;
   }
-  if (!any) return;
+  if (!any) {
+    rt.lfoMoved.store(false, std::memory_order_relaxed);  // K-476 M3: (its knob no longer shows a board source)
+    return;
+  }
+  const double soft = std::clamp(rt.appliedStamp == ctlStamp_ ? rt.appliedNorm : t.target.base, 0.0, 1.0);  // (without the board)
   if (absolute) base = absValue;
   const double out = std::clamp(base + add, 0.0, 1.0);
   rt.baseDisplay.store(static_cast<float>(t.target.desc.fromNormalized(std::clamp(base, 0.0, 1.0))), std::memory_order_relaxed);
   rt.lfoMoved.store(true, std::memory_order_relaxed);
   applyLinkValue(p, t.target, out);
+  // K-476 M3: an installed plugin's parameter: the plugin hears the value without the board's sources
+  // as its own (Generator / Effect::linkBase), when it takes the rest as modulation.
+  const ProgLink& l = t.target;
+  if (l.kind == ProgLink::ChanPlugin) {
+    const ProgChannel& c = p->channels[static_cast<size_t>(l.chan)];
+    if (c.rt && c.rt->gen) c.rt->gen->linkBase(l.param, static_cast<float>(l.desc.fromNormalized(soft)));
+  } else if (l.kind == ProgLink::SlotParam) {
+    const ProgSlot& sl = p->mixer[static_cast<size_t>(l.mixer)].slots[static_cast<size_t>(l.slot)];
+    if (sl.rt && sl.rt->fx) sl.rt->fx->linkBase(l.param, static_cast<float>(l.desc.fromNormalized(soft)));
+  }
 }
 
 void AudioEngine::restartNoteLfos(const Program* p, const ProgChannel& ch) {
@@ -4548,6 +5323,7 @@ constexpr double kEventTickEps = 1e-6;
 
 void AudioEngine::applyAutomation(const Program* p, double blockTick, double eventTick, bool eventsOnly) {
   auto apply = [&](const ProgAutoLane& a, double t) {
+    if (a.target.kind == ProgLink::ChanCc) return;  // applyCcLanes
     if (a.target.rt && a.target.rt->held.load(std::memory_order_relaxed)) {  // N59-01: held by hand (the live builder's override)
       if (!eventsOnly) applyLinkValue(p, a.target, static_cast<double>(a.target.rt->heldValue.load(std::memory_order_relaxed)));
       return;
@@ -4579,6 +5355,31 @@ void AudioEngine::applyAutomation(const Program* p, double blockTick, double eve
       if (rel < 0) continue;
       for (const ProgAutoLane& a : p->liveClips[static_cast<size_t>(li)].autos) apply(a, rel);
     }
+  }
+}
+
+// The lanes and clips of the channels' MIDI controllers, at `tick` (ccTick). Stopped, they rest at the channel's own
+// values, as the sustain pedal does: a song that stops in a quiet passage leaves no silent instrument under the keys.
+void AudioEngine::applyCcLanes(const Program* p, double tick, double blockTick) {
+  auto apply = [&](const ProgAutoLane& a, double t) {
+    if (a.target.kind != ProgLink::ChanCc) return;
+    const bool held = a.target.rt && a.target.rt->held.load(std::memory_order_relaxed);  // N59-01
+    if (held) applyLinkValue(p, a.target, static_cast<double>(a.target.rt->heldValue.load(std::memory_order_relaxed)));
+    else if (tPlaying_) applyLinkValue(p, a.target, a.lane.valueAt(t));
+  };
+  if (tMode_ == PlayMode::Song) {
+    for (const ProgAutoLane& a : p->autos) apply(a, tick);
+  } else if (tMode_ == PlayMode::Pattern) {
+    if (const ProgPattern* pat = p->pattern(tPattern_))
+      for (const ProgAutoLane& a : pat->autos) apply(a, tick);
+  }
+  if (!liveOn() || !tPlaying_) return;
+  for (const ProgLiveTrack& lt : p->liveTracks) {
+    const LiveTrack& st = liveTracks_[lt.track];
+    const int li = st.active == kNoId ? -1 : p->liveClipIndex(st.active);
+    const double rel = (tMode_ == PlayMode::Live ? tick : blockTick) - static_cast<double>(st.origin);
+    if (li < 0 || rel < 0) continue;
+    for (const ProgAutoLane& a : p->liveClips[static_cast<size_t>(li)].autos) apply(a, rel);
   }
 }
 
@@ -4625,6 +5426,8 @@ int AudioEngine::settledGridBlock(const Program* p, int n, bool& stepped) const 
   stepped = false;
   if (!tPlaying_ || countInLeft_ > 0 || tMode_ != PlayMode::Song || lastGridTick_ < 0) return grid;
   if (!p->links.empty() || p->hasMacros || p->hasHostBank || p->hasEventLanes || !p->lfoOps.empty()) return grid;
+  // K-684: under the clip grid a launched clip's automation moves too, and a launch can come at any point of the block.
+  if (liveOn() && std::any_of(p->liveClips.begin(), p->liveClips.end(), [](const ProgLiveClip& c) { return !c.autos.empty(); })) return grid;
   double anchor = anchorTick_;
   int64_t clock = clock_;
   if (tLoop_ && sampleAt(p, anchor, transportEnd(p)) <= clock) return grid;  // the block starts with the loop wrap
@@ -4730,6 +5533,11 @@ void AudioEngine::updateStripGains(const Program* p) {
     if (m.xfSide != 0) g *= perform::xfadeGain(p->xfadeLive, p->xfadeCurve, m.xfSide);  // K-100: the crossfader
     const ProgRoom& room = p->roomOf(m);
     if (room.on && m.depth > 0) g *= depth::gain(m.depth, room.depthK);  // Stage distance (a space chosen)
+    if (m.placed) {  // K-480: a placed track's strip is the fader alone (its place is the panners')
+      m.gainL = m.gainR = static_cast<float>(g);
+      m.xlr = m.xrl = 0;
+      continue;
+    }
     const depth::PanGains pg = depth::panGains(p->panLaw, g, roomPan(m.modPan, m.roomW), roomSep(m.sep, m.roomW));
     m.gainL = static_cast<float>(pg.gl);
     m.gainR = static_cast<float>(pg.gr);
@@ -4799,6 +5607,7 @@ void AudioEngine::applyLinkValue(const Program* p, const ProgLink& l, double nor
       case ProgLink::ChanPan: p->channels[static_cast<size_t>(l.chan)].modPan = fv; break;
       case ProgLink::ChanMute: p->channels[static_cast<size_t>(l.chan)].modMuted = v >= 0.5; break;
       case ProgLink::ChanSustain: p->channels[static_cast<size_t>(l.chan)].sustainLive = v >= 0.5; break;
+      case ProgLink::ChanCc: p->channels[static_cast<size_t>(l.chan)].cc[static_cast<size_t>(l.param)].live = fv; break;
       case ProgLink::ChanPitch: {
         const ProgChannel& c = p->channels[static_cast<size_t>(l.chan)];
         // The knob in cents (smooth, no whole-semitone steps); the instrument follows it from the
@@ -4821,6 +5630,9 @@ void AudioEngine::applyLinkValue(const Program* p, const ProgLink& l, double nor
       case ProgLink::MixDepth: p->mixer[static_cast<size_t>(l.mixer)].depth = p->roomOf(p->mixer[static_cast<size_t>(l.mixer)]).on ? fv : 0.0f; break;
       case ProgLink::MixFocus: p->mixer[static_cast<size_t>(l.mixer)].focus = p->roomOf(p->mixer[static_cast<size_t>(l.mixer)]).on ? fv : 0.0f; break;
       case ProgLink::MixMute: p->mixer[static_cast<size_t>(l.mixer)].muteMod = v >= 0.5; break;
+      case ProgLink::MixAzimuth: p->mixer[static_cast<size_t>(l.mixer)].az = static_cast<float>(surround::wrapDeg(v)); break;  // K-480
+      case ProgLink::MixSpread: p->mixer[static_cast<size_t>(l.mixer)].spread = std::clamp(fv, 0.0f, 1.0f); break;
+      case ProgLink::MixSubSend: p->mixer[static_cast<size_t>(l.mixer)].sub = std::clamp(fv, 0.0f, 1.0f); break;
       case ProgLink::SlotParam: {
         const ProgSlot& s = p->mixer[static_cast<size_t>(l.mixer)].slots[static_cast<size_t>(l.slot)];
         if (static_cast<size_t>(l.param) < s.live.params.size()) s.live.params[static_cast<size_t>(l.param)] = fv;
@@ -4839,7 +5651,7 @@ void AudioEngine::applyLinkValue(const Program* p, const ProgLink& l, double nor
         p->mixer[static_cast<size_t>(l.mixer)].macroLive[static_cast<size_t>(l.param)] = fv;
         break;
       case ProgLink::LfoSetting:  // K-247: a board LFO's own setting (read when it runs next)
-        if (static_cast<size_t>(l.fx) < p->lfos.size() && l.param >= 0 && l.param < 7) p->lfos[static_cast<size_t>(l.fx)].live[l.param] = fv;
+        if (static_cast<size_t>(l.fx) < p->lfos.size() && l.param >= 0 && l.param < lfo::kLfoLiveParams) p->lfos[static_cast<size_t>(l.fx)].live[l.param] = fv;
         break;
       case ProgLink::SongTempo:  // 0.7.9: live internal-controller link on song tempo (BPM)
         p->modTempo = std::clamp(v, 10.0, 522.0);
@@ -4912,7 +5724,13 @@ void AudioEngine::runNoteFxOf(const Program* p, size_t ci, int n) {
   uintptr_t sig = 0;
   for (const auto& nf : ch.noteFx) sig = sig * 31u + reinterpret_cast<uintptr_t>(nf.rt.get());
   if (sig != rt->chainSig) {  // chain added, removed or rebuilt: release what it was holding
-    if (rt->chainSig != 0) rt->gen->allNotesOff(0), rt->keys.clear();
+    // K-630: also when the first effect is added or switched on over a note played straight (its note-off
+    // goes into the new chain, which never knew the note).
+    if (rt->chainSig != 0 || rt->keys.holding()) rt->gen->allNotesOff(0), rt->keys.clear();
+    for (int i = 0; i < rt->routedCount; ++i)  // K-630: and what it plays on other channels
+      for (const ProgChannel& tc : p->channels)
+        if (tc.id == rt->routed[i].channel && tc.rt && tc.rt->gen) tc.rt->gen->noteOff(rt->routed[i].note, 0), tc.rt->keys.off(rt->routed[i].note);
+    rt->routedCount = 0;
     for (const auto& nf : ch.noteFx)
       if (nf.rt) nf.rt->fx->reset();
     rt->chainSig = sig;
@@ -4932,7 +5750,7 @@ void AudioEngine::runNoteFxOf(const Program* p, size_t ci, int n) {
       const NoteMsg& m = rt->inbox.ev[e];
       if (m.offset >= sg.from && (last || m.offset < sg.from + sg.len)) {
         NoteMsg x = m;
-        x.offset = std::clamp(x.offset, sg.from, std::max(sg.from, sg.from + sg.len - 1));
+        x.offset = gl::clampSafe(x.offset, sg.from, std::max(sg.from, sg.from + sg.len - 1));
         in->push(x);
       }
     }
@@ -4953,6 +5771,10 @@ void AudioEngine::runNoteFxOf(const Program* p, size_t ci, int n) {
       ctx.spt = sr_ * 60.0 / (ctx.tempo * p->ppq);
     }
     ctx.playing = tPlaying_;
+    if (tMode_ == PlayMode::Song && !p->harmony.empty()) {  // K-477 H1: the chord lane in song time
+      ctx.harmony = p->harmony.data();
+      ctx.harmonyCount = static_cast<int>(p->harmony.size());
+    }
     // Per-channel id range (J-30): 1M ids per channel before ranges meet.
     if (rt->fxIdSeq == 0) rt->fxIdSeq = ((static_cast<uint32_t>(ci) & 0xFFu) << 20) | 1u;
     ctx.idCounter = &rt->fxIdSeq;
@@ -4970,7 +5792,7 @@ void AudioEngine::runNoteFxOf(const Program* p, size_t ci, int n) {
       if (m.target >= 0 && static_cast<size_t>(m.target) < p->channels.size()) tc = &p->channels[static_cast<size_t>(m.target)];
       Generator* g = tc->rt && tc->rt->gen ? tc->rt->gen.get() : nullptr;
       if (!g) continue;
-      int off = std::clamp(m.offset, 0, n - 1);
+      int off = gl::clampSafe(m.offset, 0, n - 1);
       if (m.kind == NoteMsg::On) {
         NoteProps np;
         np.pan = m.pan;
@@ -4984,10 +5806,18 @@ void AudioEngine::runNoteFxOf(const Program* p, size_t ci, int n) {
         else
           g->noteOn(m.id, m.pitch + tc->pitchOffset, m.velocity, off, np);
         tc->rt->keys.on(m.id, m.pitch - m.detune, m.velocity);  // J-77: the notes the chain plays light up
+        if (tc != &ch && rt->routedCount < ChannelRuntime::kRouted) rt->routed[rt->routedCount++] = {tc->id, m.id};
         hits_.add(tc->id, off, static_cast<int>(std::lround(m.pitch - m.detune)), tc->midiPort, NoteHitBus::Note);  // J-165
       }
-      else if (m.kind == NoteMsg::Off)
+      else if (m.kind == NoteMsg::Off) {
         g->noteOff(m.id, off), tc->rt->keys.off(m.id);
+        if (tc != &ch)
+          for (int i = 0; i < rt->routedCount; ++i)
+            if (rt->routed[i].channel == tc->id && rt->routed[i].note == m.id) {
+              rt->routed[i] = rt->routed[--rt->routedCount];
+              break;
+            }
+      }
       else
         g->allNotesOff(off), tc->rt->keys.clear();
     }
@@ -4999,6 +5829,7 @@ void AudioEngine::setFixedBlock(int frames) {
   fixed_ = std::clamp(frames, 0, kMaxBlock);
   fifoL_.assign(static_cast<size_t>(std::max(1, fixed_)), 0.f);
   fifoR_.assign(static_cast<size_t>(std::max(1, fixed_)), 0.f);
+  fifoBed_.assign(static_cast<size_t>(spatial::kMaxBed) * static_cast<size_t>(std::max(1, fixed_)), 0.f);  // K-480
   fifoPos_ = fifoLen_ = 0;
 }
 
@@ -5006,11 +5837,68 @@ void AudioEngine::addBlockBarrier(int64_t sample) {
   if (barrierCount_ < kMaxBarriers) barriers_[barrierCount_++] = sample;
 }
 
-void AudioEngine::process(float* L, float* R, int frames, const OutputTaps* taps) {
+void AudioEngine::process(float* L, float* R, int frames, const OutputTaps* taps) { process(L, R, frames, taps, nullptr); }
+
+// K-480: the channels of the Master's bed (2 with no surround layout).
+int AudioEngine::bedChannels() const {
+  const Program* p = live_.load();
+  return p ? spatial::channels(p->layout) : 2;
+}
+
+// K-480: Listen on Headphones: the Master's bed in blocks of up to kMaxBlock, each through the binaural
+// renderer onto L and R. The renderer starts fresh when the ears come back on, and follows the layout,
+// rate and Sub crossover of the live program (configure is free when nothing changed).
+void AudioEngine::process(float* L, float* R, int frames, const OutputTaps* taps, float* const* bed) {
+  const Program* p = live_.load();
+  const bool ears = !bed && p && p->layout != spatial::Layout::Stereo && listenOn() == spatial::ListenOn::Headphones;
+  if (!ears) {
+    earsOn_ = false;
+    processBed(L, R, frames, taps, bed);
+    return;
+  }
+  const spatial::MeasuredHead* head = earHead_.load(std::memory_order_acquire);
+  if (head && head->rate != sr_) head = nullptr;
+  if (earsOn_ && head != ears_[earNow_].head()) {  // the other head: the one heard now fades out as it comes in (after a fade that runs)
+    if (earFade_ > 0) head = ears_[earNow_].head();
+    else earNow_ ^= 1, earFade_ = kEarWarm + kEarFade, ears_[earNow_].configure(p->layout, sr_, spatial::Listener{}, p->lfeHz, head), ears_[earNow_].reset();
+  }
+  const bool changed = ears_[earNow_].configure(p->layout, sr_, spatial::Listener{}, p->lfeHz, head);
+  if (!earsOn_ && !changed) ears_[earNow_].reset();
+  if (!earsOn_ || changed) earFade_ = 0;
+  earsOn_ = true;
+  float* eb[spatial::kMaxBed];
+  for (int c = 0; c < spatial::kMaxBed; ++c) eb[c] = earBed_.data() + static_cast<size_t>(c) * kMaxBlock;
+  float* tl[kMaxDevicePairs];
+  float* tr[kMaxDevicePairs];
+  OutputTaps sub;
+  if (taps) sub = *taps, sub.count = std::min(taps->count, kMaxDevicePairs), sub.L = tl, sub.R = tr;
+  for (int done = 0; done < frames;) {
+    const int n = std::min(kMaxBlock, frames - done);
+    for (int k = 0; taps && k < sub.count; ++k) tl[k] = taps->L[k] + done, tr[k] = taps->R[k] + done;
+    processBed(L + done, R + done, n, taps ? &sub : nullptr, eb);
+    ears_[earNow_].process(eb, L + done, R + done, n);
+    if (earFade_ > 0) {
+      float* ol = earOut_.data();
+      float* orr = ol + kMaxBlock;
+      ears_[earNow_ ^ 1].process(eb, ol, orr, n);
+      for (int i = 0; i < n; ++i) {
+        const float t = 1.0f - static_cast<float>(std::clamp(earFade_ - i, 0, kEarFade)) / kEarFade;
+        const float in = t * t * (3.0f - 2.0f * t);
+        L[done + i] = ol[i] + in * (L[done + i] - ol[i]), R[done + i] = orr[i] + in * (R[done + i] - orr[i]);
+      }
+      earFade_ = std::max(0, earFade_ - n);
+    }
+    done += n;
+  }
+}
+
+void AudioEngine::processBed(float* L, float* R, int frames, const OutputTaps* taps, float* const* bed) {
   if (fixed_ <= 0) {
     taps_ = taps;
+    bedDst_ = bed;
     processDirect(L, R, frames);
     taps_ = nullptr;
+    bedDst_ = nullptr;
     return;
   }
   if (taps)
@@ -5018,6 +5906,10 @@ void AudioEngine::process(float* L, float* R, int frames, const OutputTaps* taps
       std::memset(taps->L[k], 0, sizeof(float) * static_cast<size_t>(frames));
       std::memset(taps->R[k], 0, sizeof(float) * static_cast<size_t>(frames));
     }
+  // K-480: the fixed blocks keep their bed too (always, so a caller that asks later finds it).
+  const size_t stride = fifoL_.size();
+  float* fb[spatial::kMaxBed];
+  for (int c = 0; c < spatial::kMaxBed; ++c) fb[c] = fifoBed_.data() + static_cast<size_t>(c) * stride;
   // J-30: render whole blocks on the engine's own grid and hand them out in the
   // caller's chunk sizes. Every internal block boundary is then a function of
   // the absolute sample position alone (plus the barriers), so per-block state
@@ -5029,13 +5921,17 @@ void AudioEngine::process(float* L, float* R, int frames, const OutputTaps* taps
       int len = fixed_ - static_cast<int>(absClock_ % fixed_);
       for (int b = 0; b < barrierCount_; ++b)
         if (barriers_[b] > absClock_ && barriers_[b] < absClock_ + len) len = static_cast<int>(barriers_[b] - absClock_);
+      bedDst_ = fb;
       processDirect(fifoL_.data(), fifoR_.data(), len);
+      bedDst_ = nullptr;
       fifoPos_ = 0;
       fifoLen_ = len;
     }
     const int k = std::min(fifoLen_ - fifoPos_, frames - done);
     std::memcpy(L + done, fifoL_.data() + fifoPos_, sizeof(float) * static_cast<size_t>(k));
     std::memcpy(R + done, fifoR_.data() + fifoPos_, sizeof(float) * static_cast<size_t>(k));
+    if (bed)
+      for (int c = 0; c < spatial::kMaxBed; ++c) std::memcpy(bed[c] + done, fb[c] + fifoPos_, sizeof(float) * static_cast<size_t>(k));
     fifoPos_ += k;
     done += k;
   }
@@ -5064,12 +5960,15 @@ void AudioEngine::processDirect(float* L, float* R, int frames) {
       if (again == p) break;
       p = again;
     }
+    applyPatches(p);  // K-471 P2: parameter values for this Program, where a new Program would arrive
     // K-142e: true O(1) whole-graph deep sleep fast path — zero node traversal, zero virtual calls,
     // zero worker wakeups. Leaves deep sleep immediately BEFORE draining/rendering if anything arrives.
     if (deepSleepProg_) {
       if (canStayDeepAsleep(p, n)) {
         std::memset(L + done, 0, sizeof(float) * static_cast<size_t>(n));
         std::memset(R + done, 0, sizeof(float) * static_cast<size_t>(n));
+        if (bedDst_)  // K-480
+          for (int c = 0; c < spatial::kMaxBed; ++c) std::memset(bedDst_[c] + done, 0, sizeof(float) * static_cast<size_t>(n));
         tickHistPos_ += static_cast<size_t>(n);
         deepSleepFrames_ += n;
         sleepLedger_.blocks.fetch_add(1, std::memory_order_relaxed);
@@ -5113,6 +6012,7 @@ void AudioEngine::processDirect(float* L, float* R, int frames) {
     const bool heldBefore = heldCount_ > 0 || heldOffCount_ > 0;
     deliverHeld(p);  // K-87: notes that waited for an instrument to load
     drain(p);
+    if (AfterDrainHook h = afterDrainHook_.load(std::memory_order_acquire)) h(afterDrainCtx_.load(std::memory_order_acquire));  // K-529 (tests)
     drainMidi(p);
     if (longAsk && !heldBefore && !tPlaying_ && !(done == 0 && hostNew_) && qTail_.load(std::memory_order_relaxed) == cmdsBefore &&
         mTail_.load(std::memory_order_relaxed) == midiBefore && m2Tail_.load(std::memory_order_relaxed) == midi2Before) {
@@ -5147,7 +6047,12 @@ void AudioEngine::processDirect(float* L, float* R, int frames) {
     processBlock(p, L + done, R + done, n);
     if (probeState_.load(std::memory_order_acquire) != 0) latencyProbe(L + done, R + done, n);  // K-123 (0.7.7)
     if (taps_) copyTaps(p, done, n);
+    if (bedDst_) {  // K-480
+      bedOff_ = done;
+      writeBed(p, L + done, R + done, n, bedQuiet_);
+    }
     absClock_ += n;
+    releaseHeldFrom();  // K-674
     running_.store(nullptr);
     blocks_.fetch_add(1);
     done += n;
@@ -5157,6 +6062,32 @@ void AudioEngine::processDirect(float* L, float* R, int frames) {
   double avail = frames / sr_;
   storeMax(cpuPeak_, cpuMeter_.add(el, avail));
   if (cpuMeter_.seeded()) cpu_.store(cpuMeter_.load(), std::memory_order_relaxed);
+}
+
+// K-480: the Master's bed for one block. With a surround layout: its bed, plus on L and R what was
+// added after the Master (the click, a preview: the output's L/R less the Master's fold-down). With
+// none (or no bed this block): L and R, the other channels silent.
+void AudioEngine::writeBed(const Program* p, const float* L, const float* R, int n, bool silent) {
+  const size_t bytes = sizeof(float) * static_cast<size_t>(n);
+  const size_t mi = p ? static_cast<size_t>(p->master) : 0;
+  const ProgMixer* m = p && p->layout != spatial::Layout::Stereo && mi < p->mixer.size() && mi < busL_.size() ? &p->mixer[mi] : nullptr;
+  const SurroundState* s = m && m->bed && m->surr ? m->surr.get() : nullptr;
+  const int nc = s ? spatial::channels(p->layout) : 2;
+  const bool held = s && !silent && s->stamp == absClock_;
+  for (int c = 0; c < spatial::kMaxBed; ++c) {
+    float* d = bedDst_[c] + bedOff_;
+    if (c >= nc || (s && c >= 2 && !held)) {
+      std::memset(d, 0, bytes);
+    } else if (!s || (c < 2 && !held)) {
+      std::memcpy(d, c ? R : L, bytes);
+    } else if (c >= 2) {
+      std::memcpy(d, s->bed[c], bytes);
+    } else {
+      const float* o = c ? R : L;
+      const float* mo = (c ? busR_ : busL_)[mi].data();
+      for (int i = 0; i < n; ++i) d[i] = s->bed[c][i] + (o[i] - mo[i]);
+    }
+  }
 }
 
 void AudioEngine::copyTaps(const Program* p, int offset, int n) {
@@ -5263,11 +6194,29 @@ void AudioEngine::followHost(const Program* p) {
   }
   if (!tPlaying_) {
     curTick_ = tickAt(p, anchorTick_, static_cast<double>(clock_));
-    posTick_.store(curTick_);
+    publishPos();
+  }
+}
+
+AudioEngine::CallbackClock::CallbackClock(AudioEngine& e, int frames) noexcept
+    : e_(e), frames_(frames), t0_(frames > 0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {
+  // K-474 I-3: the device's real buffer length for the workers' scheduling (atomics only; a change only).
+  if (frames > 0 && e.sr_ > 0) e.pool_.setPeriod(static_cast<uint64_t>(1e9 * frames / e.sr_));
+}
+
+AudioEngine::CallbackClock::~CallbackClock() {
+  if (frames_ <= 0) return;
+  const double busy = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0_).count();
+  e_.callbacks_.fetch_add(1, std::memory_order_relaxed);
+  switch (DeadlineCounter::judge(busy, static_cast<double>(frames_) / std::max(1.0, e_.sr_))) {
+    case DeadlineCounter::Missed: e_.deadlineMisses_.fetch_add(1, std::memory_order_relaxed); break;
+    case DeadlineCounter::Near: e_.deadlineNear_.fetch_add(1, std::memory_order_relaxed); break;
+    default: break;
   }
 }
 
 void AudioEngine::processInterleaved(float* out, int frames) {
+  const CallbackClock clock(*this, frames);  // K-474: one device callback against its deadline
   int done = 0;
   while (done < frames) {
     int n = std::min(kMaxBlock, frames - done);
@@ -5289,6 +6238,7 @@ void AudioEngine::processInterleaved(float* out, int frames, int channels) {
     processInterleaved(out, frames);
     return;
   }
+  const CallbackClock clock(*this, frames);  // K-474
   const int pairs = std::min(kMaxDevicePairs, (channels - 2) / 2);
   static constexpr int kNoMixer[kMaxDevicePairs] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
   float* tl[kMaxDevicePairs];
@@ -5303,6 +6253,31 @@ void AudioEngine::processInterleaved(float* out, int frames, int channels) {
   taps.L = tl;
   taps.R = tr;
   const auto ch = static_cast<size_t>(channels);
+  // K-480: a surround layout's bed takes the device's first channels (in the layout's order) when the
+  // device has them; the direct pairs follow it.
+  const int bedCh = bedChannels();
+  if (bedCh > 2 && channels >= bedCh && listenOn() == spatial::ListenOn::Speakers) {
+    const int bp = std::min(kMaxDevicePairs, (channels - bedCh) / 2);
+    taps.count = bp;
+    float* bed[spatial::kMaxBed];
+    for (int c = 0; c < spatial::kMaxBed; ++c) bed[c] = devBed_.data() + static_cast<size_t>(c) * kMaxBlock;
+    int done = 0;
+    while (done < frames) {
+      const int n = std::min(kMaxBlock, frames - done);
+      process(tmpL_.data(), tmpR_.data(), n, bp > 0 ? &taps : nullptr, bed);
+      for (int i = 0; i < n; ++i) {
+        float* f = out + static_cast<size_t>(done + i) * ch;
+        for (int c = 0; c < bedCh; ++c) f[c] = bed[c][i];
+        for (int k = 0; k < bp; ++k) {
+          f[bedCh + 2 * k] = tl[k][i];
+          f[bedCh + 1 + 2 * k] = tr[k][i];
+        }
+        for (size_t c = static_cast<size_t>(bedCh + 2 * bp); c < ch; ++c) f[c] = 0.f;
+      }
+      done += n;
+    }
+    return;
+  }
   int done = 0;
   while (done < frames) {
     const int n = std::min(kMaxBlock, frames - done);

@@ -4,8 +4,9 @@
 // engine/AudioLogger and engine/AudioRecord.
 #include "../core/I18n.h"
 #include "J31Ui.h"
+#include "LocationsUi.h"
+#include "FitChordsUi.h"
 #include "HarmonyUi.h"
-#include "LiveLook.h"
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -17,6 +18,8 @@
 #include "../core/LayerRack.h"
 #include "../core/NoteTools.h"
 #include "../core/SongTools.h"
+#include "../core/GsfPath.h"
+#include "../core/KeyCaps.h"
 #include "../core/StepNotes.h"
 #include "../engine/AudioLogger.h"
 #include "../engine/AudioRecord.h"
@@ -27,10 +30,10 @@
 #include "AudioRecordUi.h"
 #include "ChordEditorUi.h"
 #include "ContextMenus.h"
-#include "LayoutPresets.h"
 #include "Theme.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "GsfLive.h"
 
 namespace gl::j31 {
 
@@ -58,7 +61,7 @@ int stepsPerBeat(const Song& s, const Pattern& p) {
 // ------------------------------------------------------------------ audio logger
 
 std::string loggerSourceName(int k) {
-  return k == 1 ? "The master output (after the effects)" : "Armed inputs (before the effects)";
+  return i18n::tr(k == 1 ? "The master output (after the effects)" : "Armed inputs (before the effects)");
 }
 
 void syncLogger(App& a) {
@@ -83,20 +86,12 @@ std::string saveLogger(App& a, double minutes) {
     a.notify("The audio logger has nothing yet", true);
     return "";
   }
-  std::vector<float> L, R;
-  const int64_t n = lg->copyLast(static_cast<int64_t>(minutes * 60.0 * lg->sampleRate()), L, R);
-  packs::edison::Audio au = packs::edison::makeAudio(lg->sampleRate(), 2, n);
-  au.L = std::move(L);
-  au.R = std::move(R);
-  const std::string dir = recordedDir(a);
-  std::error_code ec;
-  fs::create_directories(dir, ec);
   char stamp[32];
   const std::time_t t = std::time(nullptr);
   std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H%M%S", std::localtime(&t));
-  const std::string path = packs::edison::renderPath(dir, std::string("Audio log ") + stamp, packs::edison::audioHash(au));
   std::string err;
-  if (!packs::edison::writeWavFile(path, packs::edison::makeContent(std::move(au)), 32, &err)) {
+  const std::string path = lg->saveFile(minutes * 60.0, recordedDir(a), std::string("Audio log ") + stamp, &err);  // K-321n: no trail (AudioLogger::saveFile)
+  if (path.empty()) {
     a.notify("Could not save the audio log: " + err, true);
     return "";
   }
@@ -123,8 +118,11 @@ void drawWindows(App& a) {
       for (int st : sc[static_cast<size_t>(a.piano.scale)].steps) mask = static_cast<uint16_t>(mask | (1u << (st % 12)));
   }
   a.engine.setMidiScaleSnap(a.piano.scaleRoot, mask);
+  a.engine.setMidiChordSnap(a.settings.getBool("piano.snapChordTones") && !a.doc.song().harmony.chords.empty());  // K-477 H2
   if (cancelPending && !a.audioRecSession) cancelPending = false;
   drawChordEditor(a);
+  fitui::draw(a);  // K-477 H3: the Fit to chords popover
+  locui::tick(a);  // K-358 R1: a location recall that waited for the take
 }
 
 // ================================================================ main menu
@@ -186,23 +184,19 @@ void toolsItems(App& a) {
     ui::Hint("Records continuously into a ring in memory, so a moment can be saved after it happened");
     const int src = a.settings.getNumber("logger.source") > 0.5 ? 1 : 0;
     ImGui::Separator();
-    for (int k = 0; k < 2; ++k)
-      if (ImGui::MenuItem(loggerSourceName(k).c_str(), nullptr, src == k)) a.settings.set("logger.source", k);
+    for (int k = 0; k < 2; ++k) { const bool hit = ImGui::MenuItem(loggerSourceName(k).c_str(), nullptr, src == k); gsf::live::item(k == 1 ? "source[#option:masterOutput]" : "source[#option:armedInputs]"); if (hit) a.settings.set("logger.source", k); }  // K-482 H1
     ImGui::Separator();
     const int mins = static_cast<int>(a.settings.getNumber("logger.minutes"));
-    for (int m : {1, 2, 5, 10})
-      if (ImGui::MenuItem((std::to_string(m) + " " + (m == 1 ? i18n::tr("minute") : i18n::tr("minutes"))).c_str(), nullptr, mins == m))
-        a.settings.set("logger.minutes", m);
+    for (int m : {1, 2, 5, 10}) { const bool hit = ImGui::MenuItem(i18n::plural(m, "%d minute", "%d minutes").c_str(), nullptr, mins == m); gsf::live::item(("minutes[#option:" + std::to_string(m) + "]").c_str()); if (hit) a.settings.set("logger.minutes", m); }  // K-482 H1: minutes[#option:5] (minutes)
     ImGui::Separator();
     const auto& lg = a.engine.logger();
     const double have = lg ? static_cast<double>(lg->available()) / lg->sampleRate() : 0.0;
-    char label[96];
-    std::snprintf(label, sizeof label, "Save the last %d minute%s (%.0f s kept)", mins, mins == 1 ? "" : "s", have);
-    if (ImGui::MenuItem(label, nullptr, false, on && have > 0)) {
+    const std::string label = keycaps::fill(i18n::N_("Save the last %s (%s s kept)"), {i18n::plural(mins, "%d minute", "%d minutes"), std::to_string(std::lround(have))});
+    const bool saveHit = ImGui::MenuItem(label.c_str(), nullptr, false, on && have > 0); gsf::live::item("saveLast"); if (saveHit) {  // K-482 H1
       const std::string p = saveLogger(a, mins);
       if (!p.empty()) a.notify("Saved " + fs::path(p).filename().string());
     }
-    if (!livelook::active(a) && ImGui::MenuItem(i18n::tr("Open the last minutes in Loupe"), nullptr, false, on && have > 0)) {  // N50-09: Studio's editor
+    if (ImGui::MenuItem(i18n::tr("Open the last minutes in Loupe"), nullptr, false, on && have > 0)) {  // N50-09: Studio's editor
       const std::string p = saveLogger(a, mins);
       if (!p.empty()) {
         const ObjectId ch = a.addInstrument("gl.sampler", p);
@@ -218,8 +212,7 @@ void toolsItems(App& a) {
 void optionsItems(App& a) {
   if (ImGui::BeginMenu(i18n::tr("Song position jumps"))) {
     const int cur = static_cast<int>(a.settings.getNumber("transport.jumpQuantize"));
-    for (int k = 0; k < ops::kJumpGridCount; ++k)
-      if (ImGui::MenuItem(ops::jumpGridName(k), nullptr, cur == k)) a.settings.set("transport.jumpQuantize", k);
+    for (int k = 0; k < ops::kJumpGridCount; ++k) { const bool hit = ImGui::MenuItem(i18n::tr(ops::jumpGridName(k)), nullptr, cur == k); gsf::live::item(("jump[#option:" + gsf::camel(ops::jumpGridName(k)) + "]").c_str()); if (hit) a.settings.set("transport.jumpQuantize", k); }  // K-482 H1: jump[#option:next2Bars]
     ImGui::EndMenu();
   }
   ui::Hint("While playing, a click in the ruler or a marker jump waits for the next beat / bar line");
@@ -238,11 +231,9 @@ void recordingOptionItems(App& a) {
   b = a.settings.getBool("record.autoUnarm");
   if (ImGui::MenuItem(i18n::tr("Disarm tracks after recording"), nullptr, &b)) a.settings.set("record.autoUnarm", b);
   b = a.settings.getBool("record.nameTracks");
-  if (ImGui::MenuItem(livelook::active(a) ? i18n::tr("Name empty tracks after the take") : i18n::tr("Name empty playlist tracks after the take"), nullptr, &b))  // N47-13
+  if (ImGui::MenuItem(i18n::tr("Name empty playlist tracks after the take"), nullptr, &b))  // N47-13
     a.settings.set("record.nameTracks", b);
-  if (!livelook::active(a)) {
-    recordingNamingItems(a);  // N49-12: Clips names takes after their track (K-314: its Advanced has it)
-  }
+  recordingNamingItems(a);  // N49-12
 }
 
 void recordingNamingItems(App& a) {
@@ -265,7 +256,7 @@ void recordingRollItems(App& a) {
       const double beats = a.settings.getNumber(beatsKey);
       if (ImGui::MenuItem(i18n::tr("Off"), nullptr, !on)) a.settings.set(onKey, false);
       static const double kBeats[] = {1, 2, 4, 8, 16};
-      static const char* kNames[] = {"1 beat", "2 beats", "4 beats", "8 beats", "16 beats"};
+      static const char* kNames[] = {"1 beat", "2 beats", "4 beats", i18n::N_("8 beats"), i18n::N_("16 beats")};
       for (int i = 0; i < 5; ++i)
         if (ImGui::MenuItem(i18n::tr(kNames[i]), nullptr, on && beats == kBeats[i])) {
           a.settings.set(onKey, true);
@@ -273,10 +264,11 @@ void recordingRollItems(App& a) {
         }
       ImGui::EndMenu();
     }
+    gsf::live::item(gsf::camel(title).c_str());  // K-482 H1: preRoll / postRoll, the row (after EndMenu the last item is the row again)
     ui::Hint(hint);
   };
-  rollMenu("Pre-roll", "record.preRoll", "record.preRollBeats", "With a punch range, playback starts this much before the punch in (the first pass)");
-  rollMenu("Post-roll", "record.postRoll", "record.postRollBeats", "With a punch range, playback goes on this long past the punch out, then stops");
+  rollMenu(i18n::N_("Pre-roll"), "record.preRoll", "record.preRollBeats", "With a punch range, playback starts this much before the punch in (the first pass)");
+  rollMenu(i18n::N_("Post-roll"), "record.postRoll", "record.postRollBeats", "With a punch range, playback goes on this long past the punch out, then stops");
 }
 
 void recordingMonitorItems(App& a) {
@@ -321,7 +313,7 @@ void channelStepItems(App& a, ObjectId channel) {
     if (ImGui::MenuItem(i18n::tr("Don't loop"), nullptr, loop == 0)) a.later([&a, pid, ids] { ops::setStepLoop(a.doc, pid, ids, 0); });
     for (int n : {1, 2, 3, 4, 6, 8, 12})
       if (n * beat < total) {
-        const std::string l = std::to_string(n) + (n == 1 ? " beat" : " beats") + " (" + std::to_string(n * beat) + " steps)";
+        const std::string l = i18n::pluralf(n, "%d beat (%d steps)", "%d beats (%d steps)", n, n * beat);
         if (ImGui::MenuItem(l.c_str(), nullptr, loop == n * beat)) a.later([&a, pid, ids, k = n * beat] { ops::setStepLoop(a.doc, pid, ids, k); });
       }
     if (ImGui::BeginMenu(i18n::tr("Steps"))) {
@@ -432,11 +424,10 @@ void pianoViewItems(App& a) {
 
 void playlistItems(App& a) {
   const auto& sel = a.playlist.selected;
-  const bool rg = layoutui::active() == layout::Preset::Logic;  // R01-16: the Tracks layout says "region"
-  if (ImGui::BeginMenu(rg ? i18n::tr("Region groups") : i18n::tr("Clip groups"))) {
-    if (ImGui::MenuItem(rg ? i18n::tr("Group the selected regions") : i18n::tr("Group the selected clips"), nullptr, false, sel.size() >= 2))
-      if (ops::groupClips(a.doc, sel) != kNoId) a.notify(rg ? "Grouped regions move and select together" : "Grouped clips move and select together");
-    if (ImGui::MenuItem(rg ? i18n::tr("Ungroup the selected regions") : i18n::tr("Ungroup the selected clips"), nullptr, false, !sel.empty()))
+  if (ImGui::BeginMenu(i18n::tr("Clip groups"))) {
+    if (ImGui::MenuItem(i18n::tr("Group the selected clips"), nullptr, false, sel.size() >= 2))
+      if (ops::groupClips(a.doc, sel) != kNoId) a.notify("Grouped clips move and select together");
+    if (ImGui::MenuItem(i18n::tr("Ungroup the selected clips"), nullptr, false, !sel.empty()))
       ops::ungroupClips(a.doc, sel);
     if (ImGui::MenuItem(i18n::tr("Select whole groups"), nullptr, false, !sel.empty())) a.playlist.selected = ops::expandClipGroups(a.doc.song(), sel);
     ImGui::EndMenu();
@@ -452,7 +443,7 @@ void markerItems(App& a, Tick at) {
   const auto& sc = tools::scales();
   static int root = 0;
   ImGui::TextDisabled(i18n::tr("Key from %s"), ops::keyName(root, 1).c_str());
-  if (ImGui::BeginMenu(i18n::tr("Root note"))) {
+  if (ImGui::BeginMenu(i18n::tr(C_("scale root", "Root note")))) {
     for (int k = 0; k < 12; ++k)
       if (ImGui::MenuItem(chord::noteName(k).c_str(), nullptr, root == k)) root = k;
     ImGui::EndMenu();
@@ -461,7 +452,7 @@ void markerItems(App& a, Tick at) {
   if (ImGui::MenuItem(i18n::tr("Piano roll's scale"), nullptr, false, a.piano.scale > 0))
     ops::addKeyMarker(a.doc, at, a.piano.scaleRoot, a.piano.scale);
   for (size_t i = 1; i < sc.size(); ++i)
-    if (ImGui::MenuItem(sc[i].name)) ops::addKeyMarker(a.doc, at, root, static_cast<int>(i));
+    if (ImGui::MenuItem(i18n::tr(sc[i].name))) ops::addKeyMarker(a.doc, at, root, static_cast<int>(i));
   ImGui::EndMenu();
 }
 
@@ -469,10 +460,10 @@ void mixerRecordItems(App& a, ObjectId track) {
   const MixerTrack* m = a.doc.song().mixerTrack(track);
   if (!m) return;
   if (ImGui::BeginMenu(i18n::tr("Record from"))) {
-    static const char* const n[] = {"Audio input (before the effects)", "After the effects (before the fader)",
-                                    "Track output (after the fader)"};
+    static const char* const n[] = {i18n::N_("Audio input (before the effects)"), i18n::N_("After the effects (before the fader)"),
+                                    i18n::N_("Track output (after the fader)")};
     for (int k = 0; k < static_cast<int>(RecordPoint::Count); ++k)
-      if (ImGui::MenuItem(n[k], nullptr, m->recPoint == k))
+      if (ImGui::MenuItem(i18n::tr(n[k]), nullptr, m->recPoint == k))
         a.doc.editMixerTrack(track, "set recording point", [k](MixerTrack& x) { x.recPoint = static_cast<uint8_t>(k); });
     ImGui::EndMenu();
   }
@@ -492,7 +483,7 @@ void mixerSoloItems(App& a, ObjectId track) {
 
 void pianoKey(App& a, int& root, int& scale) {
   if (!a.settings.getBool("piano.followKeyMarkers")) return;
-  const auto k = ops::patternKey(a.doc.song(), a.curPattern);
+  const auto k = ops::keyAt(a.doc.song(), harmonyui::patternAt(a, a.curPattern));  // K-477 H0 (A9)
   if (!k.found()) {
     keyFollow = {a.curPattern, -1, -1, -1};
     return;
@@ -584,8 +575,51 @@ void songJump(App& a, Tick tick) {
   a.engine.jumpTo(tick, ops::jumpGrid(a.doc.song(), mode));
 }
 
-int incomingPitch(App& a, int pitch) {
-  return ops::snapIncoming(pitch, a.piano.scaleRoot, a.piano.scale, a.settings.getBool("piano.snapIncomingMidi"));
+namespace {
+struct InSnap {
+  int8_t to[16][128];
+  uint8_t held[128] = {};  // keys holding each given pitch
+  InSnap() {
+    for (auto& row : to) std::fill(std::begin(row), std::end(row), static_cast<int8_t>(-1));
+  }
+} gIn;  // K-477 H2: the pitch each held input key (per MIDI channel) was given (-1: none), as the engine does
+}  // namespace
+
+int incomingPitch(App& a, int pitch, int on, int channel, bool* keep) {
+  if (keep) *keep = false;
+  if (pitch < 0 || pitch > 127) return pitch;
+  const int ch = channel & 0x0F;
+  if (on <= 0) {  // a note-off (or its expression): the pitch its note-on was given
+    const int was = gIn.to[ch][pitch];
+    if (on == 0 && was >= 0) {
+      gIn.to[ch][pitch] = -1;
+      if (gIn.held[was] > 1) {
+        --gIn.held[was];
+        if (keep) *keep = true;  // another key still holds it
+      } else {
+        gIn.held[was] = 0;
+      }
+    }
+    if (was >= 0) return was;
+  }
+  int out = ops::snapIncoming(pitch, a.piano.scaleRoot, a.piano.scale, a.settings.getBool("piano.snapIncomingMidi"));
+  // K-477 H2: "Snap to chord tones" also places played notes on the chord at the playhead (song mode), as the engine sounds them
+  const Song& s = a.doc.song();
+  if (a.settings.getBool("piano.snapChordTones") && !s.harmony.chords.empty() && a.engine.mode() == PlayMode::Song)
+    if (const HarmonyChord* c = harmony::chordAt(s.harmony, static_cast<Tick>(a.engine.position()))) {
+      const auto pcs = harmony::pitchClasses(c->spell);
+      uint16_t mask = 0;
+      for (int k = 0; k < 12; ++k)
+        if (pcs[static_cast<size_t>(k)]) mask = static_cast<uint16_t>(mask | (1u << k));
+      out = snapToPcMask(pitch, mask);
+    }
+  if (on == 1) {
+    const int prev = gIn.to[ch][pitch];
+    if (prev >= 0 && gIn.held[prev] > 0) --gIn.held[prev];  // (a second note-on of a held key)
+    gIn.to[ch][pitch] = static_cast<int8_t>(out);
+    gIn.held[out] = static_cast<uint8_t>(std::min(255, gIn.held[out] + 1));
+  }
+  return out;
 }
 
 bool takeCancelRequested() { return cancelPending; }

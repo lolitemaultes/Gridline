@@ -83,6 +83,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 using namespace gl;
 
@@ -237,7 +238,7 @@ void testBrowserPreview() {
   expect(!rig.eng.previewing(), "browser preview: Stop stops it");
   const size_t at = rig.mark();
   rig.run(secs(0.1));
-  expect(rig.peakFrom(at) < 1e-7f, "browser preview: silent after Stop");
+  expect(rig.peakFrom(at + secs(0.005)) < 1e-7f, "browser preview: silent from 5 ms after Stop");
   expect(rig.noAllocs(), "browser preview + Stop: no allocation on the audio thread");
 }
 

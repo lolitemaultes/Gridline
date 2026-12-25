@@ -1,12 +1,15 @@
 #include "../packs/Packs.h"
 #include "PluginInfo.h"
 #include "FlexStandin.h"
+#include "I18n.h"
+#include "Json.h"
 #include <cmath>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -23,6 +26,7 @@ double ParamDesc::toNormalized(double v) const {
   }
   if (max <= min) return 0.0;
   if (scale == ParamScale::Log && min > 0) return std::log(v / min) / std::log(max / min);
+  if (scale == ParamScale::Cubic) return 0.5 + 0.5 * std::cbrt((2.0 * v - min - max) / (max - min));
   if (scale == ParamScale::Curve501) return std::log(1.0 + 500.0 * (v - min) / (max - min)) / std::log(501.0);
   if (scale == ParamScale::Detent && def > min && def < max) return v <= def ? 0.5 * (v - min) / (def - min) : 0.5 + 0.5 * (v - def) / (max - def);
   return (v - min) / (max - min);
@@ -35,6 +39,10 @@ double ParamDesc::fromNormalized(double n) const {
     return clamp(n * hi);
   }
   if (scale == ParamScale::Log && min > 0) return clamp(min * std::pow(max / min, n));
+  if (scale == ParamScale::Cubic) {
+    const double u = 2.0 * n - 1.0;
+    return clamp(0.5 * (min + max) + 0.5 * (max - min) * u * u * u);
+  }
   if (scale == ParamScale::Curve501) return clamp(min + (max - min) * (std::pow(501.0, n) - 1.0) / 500.0);
   if (scale == ParamScale::Detent && def > min && def < max) return clamp(n <= 0.5 ? min + 2.0 * n * (def - min) : def + (2.0 * n - 1.0) * (max - def));
   return clamp(min + n * (max - min));
@@ -49,8 +57,19 @@ ParamDoubleClick paramDoubleClick(const ParamDesc& d, double value) {
   return d.isDefault(value) ? ParamDoubleClick::Type : ParamDoubleClick::Reset;
 }
 
+ParamDesc ParamDesc::displayed() const {
+  ParamDesc d = *this;
+  if (!mapped()) return d;
+  d.min = std::min(toDisplay(min), toDisplay(max));
+  d.max = std::max(toDisplay(min), toDisplay(max));
+  d.def = toDisplay(def);
+  d.dispScale = 1.0, d.dispOffset = 0.0;
+  return d;
+}
+
 std::string ParamDesc::format(double v) const {
   v = clamp(v);
+  if (mapped()) return displayed().format(toDisplay(v));  // K-538: the display mapping
   char buf[64];
   if (kind == ParamKind::Toggle) return v >= 0.5 ? "On" : "Off";
   if (kind == ParamKind::Choice) {
@@ -73,6 +92,8 @@ std::string ParamDesc::format(double v) const {
       std::snprintf(buf, sizeof buf, "%.2f s", v);
   } else if (unit == "ms") {
     std::snprintf(buf, sizeof buf, "%.1f ms", v);
+  } else if (unit == "smp") {  // K-538: whole samples
+    std::snprintf(buf, sizeof buf, "%.0f smp", v);
   } else if (unit == "rate") {  // J-104: hold rate; the top of the travel is "Off"
     if (v >= max - 0.5)
       return "Off";
@@ -106,8 +127,9 @@ std::string ParamDesc::format(double v) const {
   } else if (unit == "ct") {
     std::snprintf(buf, sizeof buf, "%+.0f ct", v);
   } else if (unit == "pan") {
-    if (std::fabs(v) < 0.005) return "Centred";
-    std::snprintf(buf, sizeof buf, "%.0f%% %s", std::fabs(v) * 100.0, v < 0 ? "left" : "right");
+    // K-545i: the value in the interface language ("Centred" stayed English in de)
+    if (std::fabs(v) < 0.005) return i18n::tr("Centred");
+    std::snprintf(buf, sizeof buf, v < 0 ? i18n::tr("%.0f%% left") : i18n::tr("%.0f%% right"), std::fabs(v) * 100.0);
   } else if (unit == "times") {
     std::snprintf(buf, sizeof buf, "x%.2f", v);
   } else if (unit == "x") {
@@ -155,7 +177,7 @@ GL_NOINLINE void addInfo1(std::vector<PluginInfo>& v) {
   using namespace pp;
   PluginInfo p{"gl.synth", "Tercet", "Synth", PluginKind::Generator, {}, true, {}};
   p.presets = {{"Default", {}},
-               {"Warm Bass", {{SynOsc1Shape, 2.f}, {SynOsc1Level, 0.85f}, {SynOsc2Shape, 0.f}, {SynOsc2Level, 0.7f}, {SynOsc2Coarse, -12.f},
+               {"Warm Bass", {{SynVolume, 1.f}, {SynOsc1Shape, 2.f}, {SynOsc1Level, 0.85f}, {SynOsc2Shape, 0.f}, {SynOsc2Level, 0.7f}, {SynOsc2Coarse, -12.f},
                               {SynCutoff, 900.f}, {SynResonance, 0.35f}, {SynFilterEnv, 0.5f}, {SynFilterDecay, 0.25f}, {SynVoices, 1.f}, {SynGlide, 0.04f}}},
                {"Bright Saw Lead", {{SynOsc1Shape, 2.f}, {SynOsc1Level, 0.8f}, {SynOsc2Shape, 2.f}, {SynOsc2Level, 0.65f}, {SynOsc2Coarse, 0.f},
                                     {SynOsc2Fine, 10.f}, {SynOsc3Shape, 2.f}, {SynOsc3Level, 0.55f}, {SynOsc3Coarse, 0.f}, {SynOsc3Fine, -10.f},
@@ -163,11 +185,77 @@ GL_NOINLINE void addInfo1(std::vector<PluginInfo>& v) {
                {"Soft Pad", {{SynOsc1Shape, 1.f}, {SynOsc1Level, 0.7f}, {SynOsc2Shape, 2.f}, {SynOsc2Level, 0.45f}, {SynOsc2Coarse, 0.f},
                              {SynOsc2Fine, 8.f}, {SynOsc3Shape, 0.f}, {SynOsc3Level, 0.4f}, {SynOsc3Coarse, 12.f}, {SynAttack, 0.45f},
                              {SynSustain, 0.85f}, {SynRelease, 1.4f}, {SynCutoff, 2400.f}, {SynFilterEnv, 0.15f}}},
-               {"Detuned Pluck", {{SynOsc1Shape, 2.f}, {SynOsc1Level, 0.8f}, {SynOsc2Shape, 3.f}, {SynOsc2Level, 0.5f}, {SynOsc2Coarse, 0.f},
-                                  {SynOsc2Fine, 12.f}, {SynDecay, 0.22f}, {SynSustain, 0.f}, {SynRelease, 0.18f}, {SynCutoff, 1100.f},
+               {"Detuned Pluck", {{SynVolume, 1.f}, {SynOsc1Shape, 2.f}, {SynOsc1Level, 0.8f}, {SynOsc2Shape, 3.f}, {SynOsc2Level, 0.8f}, {SynOsc2Coarse, 0.f},
+                                  {SynOsc2Fine, 12.f}, {SynDecay, 0.35f}, {SynSustain, 0.f}, {SynRelease, 0.18f}, {SynCutoff, 1600.f},
                                   {SynFilterEnv, 0.75f}, {SynFilterDecay, 0.16f}}},
-               {"Sub Sine", {{SynOsc1Shape, 0.f}, {SynOsc1Level, 1.f}, {SynOsc1Coarse, -12.f}, {SynOsc2Level, 0.f}, {SynOsc3Level, 0.f},
+               {"Sub Sine", {{SynVolume, 1.f}, {SynOsc1Shape, 0.f}, {SynOsc1Level, 1.f}, {SynOsc1Coarse, -12.f},
+                             {SynOsc2Shape, 0.f}, {SynOsc2Level, 0.4f}, {SynOsc2Coarse, 0.f}, {SynOsc3Level, 0.f},  // K-481: an octave over the 32 Hz body
                              {SynCutoff, 16000.f}, {SynResonance, 0.f}, {SynVoices, 1.f}}}};
+  // K-481 bank (2026-12-14): new presets by category, levelled to -13 LUFS on the category phrase.
+  p.presets.insert(p.presets.end(), {
+      // Bass
+      {"Elastic Bass", {{SynOsc1Shape, 3.f}, {SynOsc1Level, 0.9f}, {SynOsc2Level, 0.f}, {SynCutoff, 350.f}, {SynResonance, 0.5f},
+                       {SynFilterEnv, 0.6f}, {SynFilterDecay, 0.2f}, {SynVoices, 1.f}, {SynRelease, 0.08f}, {SynVolume, 0.766f}}},
+      {"Deep Floor", {{SynOsc1Shape, 1.f}, {SynOsc1Coarse, 0.f}, {SynOsc2Shape, 0.f}, {SynOsc2Level, 0.7f}, {SynOsc2Coarse, -12.f}, {SynCutoff, 1200.f},
+                     {SynResonance, 0.f}, {SynFilterEnv, 0.f}, {SynVoices, 1.f}, {SynRelease, 0.08f}, {SynOsc1Level, 1.f}, {SynVolume, 1}}},
+      {"Sync Thump", {{SynOsc2Mod, 4.f}, {SynOsc2Shape, 2.f}, {SynOsc2Coarse, 7.f}, {SynOsc2Level, 0.8f}, {SynCutoff, 2500.f}, {SynFilterEnv, 0.4f},
+                     {SynFilterDecay, 0.18f}, {SynVoices, 1.f}, {SynOsc1Coarse, 0.f}, {SynRelease, 0.08f}, {SynOsc1Level, 1.f}, {SynVolume, 1}}},
+      {"Slide Line", {{SynOsc1Shape, 2.f}, {SynOsc2Shape, 3.f}, {SynOsc2Coarse, -12.f}, {SynOsc2Level, 0.5f}, {SynCutoff, 700.f}, {SynResonance, 0.4f},
+                      {SynFilterEnv, 0.4f}, {SynFilterDecay, 0.3f}, {SynVoices, 1.f}, {SynGlide, 0.09f}, {SynRelease, 0.1f}, {SynVolume, 1}}},
+      {"Snap Bass", {{SynOsc1Shape, 6.f}, {SynOsc2Level, 0.f}, {SynOsc1Coarse, 0.f}, {SynCutoff, 450.f}, {SynResonance, 0.25f}, {SynFilterEnv, 0.7f},
+                      {SynFilterDecay, 0.12f}, {SynDecay, 0.4f}, {SynSustain, 0.3f}, {SynVoices, 1.f}, {SynRelease, 0.06f}, {SynOsc1Level, 1.f}, {SynVolume, 1}}},
+      // Lead
+      {"Bare Square", {{SynOsc1Shape, 3.f}, {SynOsc2Shape, 3.f}, {SynOsc2Coarse, 0.f}, {SynOsc2Fine, 7.f}, {SynOsc2Level, 0.6f}, {SynCutoff, 4000.f},
+                       {SynVoices, 1.f}, {SynGlide, 0.03f}, {SynLfoTarget, 1.f}, {SynLfoAmount, 0.1f}, {SynLfoRate, 5.5f}, {SynVolume, 0.518f}}},
+      {"Soft Sine Lead", {{SynOsc1Shape, 0.f}, {SynOsc2Shape, 1.f}, {SynOsc2Coarse, 12.f}, {SynOsc2Level, 0.25f}, {SynAttack, 0.03f}, {SynCutoff, 5000.f},
+                          {SynFilterEnv, 0.f}, {SynVoices, 1.f}, {SynLfoTarget, 1.f}, {SynLfoAmount, 0.12f}, {SynLfoRate, 5.f}, {SynRelease, 0.3f}, {SynVolume, 0.902f}}},
+      {"Ring Song", {{SynOsc3Mode, 2.f}, {SynOsc3Level, 1.f}, {SynOsc3Coarse, 7.f}, {SynOsc3Fine, 0.f}, {SynOsc2Level, 0.4f}, {SynCutoff, 6000.f},
+                     {SynVoices, 1.f}, {SynRelease, 0.2f}, {SynOsc1Level, 1.f}, {SynOsc2Shape, 2.f}, {SynOsc2Coarse, 0.f}, {SynVolume, 1}}},
+      {"Phase Lead", {{SynOsc3Mode, 3.f}, {SynOsc3Shape, 0.f}, {SynOsc3Level, 0.35f}, {SynOsc3Coarse, 12.f}, {SynOsc1Shape, 0.f}, {SynOsc2Level, 0.f},
+                   {SynCutoff, 8000.f}, {SynFilterEnv, 0.f}, {SynVoices, 1.f}, {SynGlide, 0.04f}, {SynRelease, 0.2f}, {SynVolume, 0.941f}}},
+      // Pad
+      {"Plush Pad", {{SynOsc1Shape, 2.f}, {SynOsc2Shape, 2.f}, {SynOsc2Coarse, 0.f}, {SynOsc2Fine, 9.f}, {SynOsc2Level, 0.7f}, {SynAttack, 0.6f},
+                    {SynRelease, 1.6f}, {SynCutoff, 1100.f}, {SynFilterEnv, 0.f}, {SynOsc1Detune, 8.f}, {SynVolume, 0.6049f}}},
+      {"Clear Air", {{SynOsc1Shape, 0.f}, {SynOsc2Shape, 1.f}, {SynOsc2Coarse, 12.f}, {SynOsc2Level, 0.4f}, {SynOsc3Level, 0.3f}, {SynOsc3Coarse, 19.f},
+                     {SynOsc3Shape, 0.f}, {SynAttack, 0.8f}, {SynRelease, 2.f}, {SynCutoff, 9000.f}, {SynFilterEnv, 0.f}, {SynVolume, 0.576f}}},
+      {"Filter Tide", {{SynOsc2Shape, 2.f}, {SynOsc2Coarse, 0.f}, {SynOsc2Fine, 12.f}, {SynOsc2Level, 0.7f}, {SynAttack, 0.5f}, {SynRelease, 1.5f},
+                     {SynCutoff, 900.f}, {SynResonance, 0.35f}, {SynFilterEnv, 0.f}, {SynLfoTarget, 2.f}, {SynLfoAmount, 0.35f}, {SynLfoRate, 0.12f}, {SynVolume, 0.536f}}},
+      {"Breath Pad", {{SynOsc1Shape, 1.f}, {SynOsc2Shape, 1.f}, {SynOsc2Coarse, 0.f}, {SynOsc2Fine, 7.f}, {SynOsc2Level, 0.6f}, {SynNoise, 0.15f},
+                      {SynAttack, 0.9f}, {SynRelease, 1.8f}, {SynCutoff, 2200.f}, {SynFilterEnv, 0.f}, {SynVolume, 0.694f}}},
+      // Keys
+      {"Mellow Poly", {{SynOsc2Shape, 3.f}, {SynOsc2Coarse, 0.f}, {SynOsc2Fine, 5.f}, {SynOsc2Level, 0.5f}, {SynCutoff, 1800.f}, {SynFilterEnv, 0.35f},
+                     {SynFilterDecay, 0.5f}, {SynDecay, 1.2f}, {SynSustain, 0.4f}, {SynRelease, 0.3f}, {SynVolume, 0.698f}}},
+      {"Sine Drawbars", {{SynOsc1Shape, 0.f}, {SynOsc2Shape, 0.f}, {SynOsc2Coarse, 12.f}, {SynOsc2Level, 0.6f}, {SynOsc3Shape, 0.f}, {SynOsc3Level, 0.4f},
+                      {SynOsc3Coarse, 19.f}, {SynOsc3Fine, 0.f}, {SynSustain, 1.f}, {SynRelease, 0.06f}, {SynCutoff, 12000.f}, {SynFilterEnv, 0.f}, {SynVolume, 0.368f}}},
+      {"Soft Clav", {{SynOsc1Shape, 6.f}, {SynOsc2Level, 0.f}, {SynCutoff, 1400.f}, {SynResonance, 0.3f}, {SynFilterEnv, 0.5f}, {SynFilterDecay, 0.12f},
+                     {SynDecay, 0.5f}, {SynSustain, 0.f}, {SynRelease, 0.08f}, {SynVolume, 0.797f}}},
+      // Pluck
+      {"Octave Pluck", {{SynOsc2Shape, 2.f}, {SynOsc2Coarse, 12.f}, {SynOsc2Level, 0.4f}, {SynCutoff, 900.f}, {SynFilterEnv, 0.8f}, {SynFilterDecay, 0.15f},
+                        {SynDecay, 0.4f}, {SynSustain, 0.f}, {SynRelease, 0.25f}, {SynVolume, 1}}},
+      {"Marimba Tap", {{SynOsc1Shape, 1.f}, {SynOsc2Level, 0.f}, {SynNoise, 0.05f}, {SynCutoff, 3000.f}, {SynFilterEnv, 0.4f}, {SynFilterDecay, 0.06f},
+                      {SynDecay, 0.6f}, {SynSustain, 0.f}, {SynRelease, 0.15f}, {SynOsc1Level, 1.f}, {SynVolume, 1}}},
+      {"Square Pluck", {{SynOsc1Shape, 3.f}, {SynOsc2Shape, 3.f}, {SynOsc2Coarse, 0.f}, {SynOsc2Fine, 9.f}, {SynOsc2Level, 0.6f}, {SynCutoff, 700.f},
+                        {SynFilterEnv, 0.6f}, {SynFilterDecay, 0.18f}, {SynDecay, 0.45f}, {SynSustain, 0.f}, {SynRelease, 0.2f}, {SynVolume, 0.585f}}},
+      // Bell
+      {"Sine Spark", {{SynOsc1Shape, 0.f}, {SynOsc3Mode, 3.f}, {SynOsc3Shape, 0.f}, {SynOsc3Level, 0.45f}, {SynOsc3Coarse, 19.f}, {SynOsc2Level, 0.f},
+                   {SynDecay, 2.5f}, {SynSustain, 0.f}, {SynRelease, 1.5f}, {SynCutoff, 12000.f}, {SynFilterEnv, 0.f}, {SynVolume, 0.637f}}},
+      {"Ring Chime", {{SynOsc1Shape, 0.f}, {SynOsc3Mode, 2.f}, {SynOsc3Shape, 0.f}, {SynOsc3Level, 0.7f}, {SynOsc3Coarse, 17.f}, {SynOsc3Fine, 0.f},
+                      {SynOsc2Level, 0.f}, {SynDecay, 1.5f}, {SynSustain, 0.f}, {SynRelease, 1.2f}, {SynCutoff, 12000.f}, {SynFilterEnv, 0.f}, {SynVolume, 1}}},
+      // Brass & Strings
+      {"Trio Brass", {{SynOsc2Shape, 2.f}, {SynOsc2Coarse, 0.f}, {SynOsc2Fine, 8.f}, {SynOsc2Level, 0.7f}, {SynAttack, 0.04f}, {SynCutoff, 900.f},
+                     {SynFilterEnv, 0.4f}, {SynFilterDecay, 0.5f}, {SynSustain, 0.8f}, {SynRelease, 0.25f}, {SynVolume, 0.505f}}},
+      {"Round Strings", {{SynOsc1Shape, 2.f}, {SynOsc2Shape, 2.f}, {SynOsc2Coarse, 0.f}, {SynOsc2Fine, 11.f}, {SynOsc2Level, 0.7f}, {SynOsc3Shape, 1.f},
+                        {SynOsc3Level, 0.5f}, {SynOsc3Coarse, 12.f}, {SynAttack, 0.35f}, {SynRelease, 0.9f}, {SynCutoff, 2600.f}, {SynFilterEnv, 0.f}, {SynVolume, 0.4863f}}},
+      // Texture
+      {"Noise Drift", {{SynOsc1Level, 0.6f}, {SynOsc2Level, 0.f}, {SynNoise, 0.9f}, {SynAttack, 1.2f}, {SynRelease, 2.f}, {SynCutoff, 1800.f},
+                       {SynResonance, 0.3f}, {SynFilterType, 2.f}, {SynFilterEnv, 0.f}, {SynLfoTarget, 2.f}, {SynLfoAmount, 0.4f}, {SynLfoRate, 0.15f}, {SynVolume, 1}}},
+      // Sequence
+      {"Step Seq", {{SynOsc1Shape, 6.f}, {SynOsc2Shape, 3.f}, {SynOsc2Coarse, 12.f}, {SynOsc2Level, 0.3f}, {SynCutoff, 1100.f}, {SynResonance, 0.4f},
+                    {SynFilterEnv, 0.5f}, {SynFilterDecay, 0.1f}, {SynDecay, 0.2f}, {SynSustain, 0.2f}, {SynRelease, 0.1f}, {SynVolume, 1}}},
+      // FX
+      {"Wailer", {{SynOsc1Shape, 3.f}, {SynOsc2Level, 0.f}, {SynCutoff, 5000.f}, {SynFilterEnv, 0.f}, {SynVoices, 1.f}, {SynLfoTarget, 1.f},
+                 {SynLfoAmount, 0.6f}, {SynLfoRate, 0.6f}, {SynLfoShape, 1.f}, {SynVolume, 0.806f}}},
+  });
   p.params.resize(SynCount);
   p.params[SynOsc1Shape] = ch("Osc 1 shape", kShapes, 2);
   p.params[SynOsc1Level] = lin("Osc 1 level", "%", 0, 1, 0.8);
@@ -295,7 +383,19 @@ GL_NOINLINE void addInfo2(std::vector<PluginInfo>& v) {
   p.presets = {{"One shot", {}}, {"Sustained", {{SmpOneShot, 0.f}, {SmpSustain, 1.f}, {SmpRelease, 0.3f}, {SmpDeclick, 3.f}}},
                {"Looped pad", {{SmpOneShot, 0.f}, {SmpLoop, 1.f}, {SmpLoopStart, 0.2f}, {SmpLoopEnd, 0.8f}, {SmpLoopXfade, 0.2f}, {SmpAttack, 0.3f}, {SmpRelease, 1.2f}}},
                {"Filtered pluck", {{SmpFilterType, 1.f}, {SmpCutoff, 800.f}, {SmpFiltEnv, 0.6f}, {SmpFiltDecay, 0.25f}, {SmpReso, 0.3f}}},
-               {"Mono glide", {{SmpOneShot, 0.f}, {SmpVoices, 1.f}, {SmpGlide, 0.08f}}}};
+               {"Mono glide", {{SmpOneShot, 0.f}, {SmpVoices, 1.f}, {SmpGlide, 0.08f}}},
+               // K-481 bank (2026-12-15): new presets (sample-shaping: unity gain against the source).
+               {"Reversed swell", {{SmpReverse, 1.f}, {SmpOneShot, 0.f}, {SmpAttack, 0.4f}, {SmpRelease, 0.8f}, {SmpDeclick, 3.f}, {SmpVolume, 0.9524f}}},
+               {"Ping-pong loop", {{SmpOneShot, 0.f}, {SmpLoop, 1.f}, {SmpLoopMode, 1.f}, {SmpLoopStart, 0.3f}, {SmpLoopEnd, 0.7f}, {SmpLoopXfade, 0.1f}, {SmpAttack, 0.2f}, {SmpRelease, 1.f}, {SmpVolume, 1.0000f}}},
+               {"Velvet keys", {{SmpOneShot, 0.f}, {SmpDecay, 1.5f}, {SmpSustain, 0.4f}, {SmpRelease, 0.4f}, {SmpFilterType, 1.f}, {SmpCutoff, 3000.f}, {SmpVelCutoff, 0.4f}, {SmpVolume, 0.2665f}, {SmpPreBoost, 0.35f}}},
+               {"Short stab", {{SmpDecay, 0.25f}, {SmpSustain, 0.f}, {SmpRelease, 0.05f}, {SmpDeclick, 3.f}, {SmpPreBoost, 0.35f}, {SmpVolume, 0.3705f}}},
+               {"Resonant sweep", {{SmpOneShot, 0.f}, {SmpFilterType, 2.f}, {SmpCutoff, 300.f}, {SmpReso, 0.6f}, {SmpFiltEnv, 0.8f}, {SmpFiltAttack, 0.6f}, {SmpFiltDecay, 1.5f}, {SmpFiltSustain, 0.4f}, {SmpVolume, 1.0000f}}},
+               {"Filter wobble", {{SmpOneShot, 0.f}, {SmpFilterType, 1.f}, {SmpCutoff, 1200.f}, {SmpReso, 0.4f}, {SmpLfoTarget, 3.f}, {SmpLfoRate, 4.f}, {SmpLfoAmount, 0.7f}, {SmpVolume, 1.0000f}}},
+               {"Volume tremolo", {{SmpOneShot, 0.f}, {SmpLfoTarget, 1.f}, {SmpLfoRate, 5.f}, {SmpLfoAmount, 0.5f}, {SmpRelease, 0.3f}, {SmpVolume, 1.0000f}}},
+               {"Vibrato lead", {{SmpOneShot, 0.f}, {SmpVoices, 1.f}, {SmpGlide, 0.05f}, {SmpLfoTarget, 4.f}, {SmpLfoRate, 5.5f}, {SmpLfoAmount, 0.1f}, {SmpLfoDelay, 0.3f}, {SmpVolume, 1.0000f}}},
+               {"Ring metal", {{SmpPreRingMix, 0.5f}, {SmpPreRingFreq, 620.f}, {SmpRemoveDc, 1.f}, {SmpPreBoost, 0.35f}, {SmpVolume, 0.2471f}}},
+               {"Room spread", {{SmpOneShot, 0.f}, {SmpPreReverbMix, 0.35f}, {SmpPreReverbType, 0.f}, {SmpPreStereoDelay, 12.f}, {SmpRelease, 0.8f}, {SmpVolume, 1.0000f}}},
+               {"Dark high cut", {{SmpFilterType, 2.f}, {SmpCutoff, 900.f}, {SmpPreTilt, -0.4f}, {SmpPreBoost, 0.35f}, {SmpVolume, 0.2453f}}}};
   p.editorWidth = 1060;
   v.push_back(p);
 }
@@ -321,9 +421,32 @@ GL_NOINLINE void addInfo3(std::vector<PluginInfo>& v) {
   p.params[KickNoise] = lin("Noise", "%", 0, 1, 0);
   p.params[KickNoiseDecay] = lg("Noise decay", "s", 0.005, 1, 0.08);
   p.params[KickSweepCurve] = ch("Sweep curve", {"Exponential", "Linear"}, 0);
-  p.presets = {{"Default", {}}, {"Deep 808", {{KickDecay, 1.2f}, {KickEndPitch, 42.f}, {KickSweep, 0.09f}, {KickClick, 0.1f}, {KickSub, 0.3f}}},
-               {"Punchy", {{KickPitch, 340.f}, {KickSweep, 0.03f}, {KickDecay, 0.3f}, {KickClick, 0.6f}, {KickDrive, 0.4f}}},
-               {"Lo-fi", {{KickDrive, 0.8f}, {KickTone, 2500.f}, {KickNoise, 0.2f}}}};
+  p.presets = {{"Default", {{KickVolume, 0.67f}}}, {"Deep 808", {{KickVolume, 0.437f}, {KickDecay, 1.2f}, {KickEndPitch, 42.f}, {KickSweep, 0.09f}, {KickClick, 0.1f}, {KickSub, 0.3f}}},
+               {"Punchy", {{KickVolume, 0.728f}, {KickPitch, 340.f}, {KickSweep, 0.03f}, {KickDecay, 0.3f}, {KickClick, 0.6f}, {KickDrive, 0.4f}}},
+               {"Lo-fi", {{KickVolume, 0.497f}, {KickDrive, 0.8f}, {KickTone, 2500.f}, {KickNoise, 0.2f}}}};
+  // K-481 batch 11 (2026-12-15): twenty more, across the drum categories (levels fitted after).
+  p.presets.insert(p.presets.end(), {
+      {"Round Thump", {{KickPitch, 160.f}, {KickEndPitch, 50.f}, {KickSweep, 0.05f}, {KickDecay, 0.5f}, {KickClick, 0.1f}, {KickVolume, 0.792f}}},
+      {"Clean Sub", {{KickPitch, 90.f}, {KickEndPitch, 45.f}, {KickSweep, 0.04f}, {KickDecay, 0.8f}, {KickClick, 0.f}, {KickSub, 0.4f}, {KickVolume, 0.567f}}},
+      {"Tight Click", {{KickPitch, 400.f}, {KickSweep, 0.02f}, {KickDecay, 0.2f}, {KickClick, 0.7f}, {KickClickTone, 6000.f}, {KickVolume, 0.835f}}},
+      {"Snappy Short", {{KickPitch, 500.f}, {KickSweep, 0.015f}, {KickDecay, 0.12f}, {KickClick, 0.5f}, {KickDrive, 0.3f}, {KickVolume, 0.831f}}},
+      {"Chest Punch", {{KickPitch, 260.f}, {KickEndPitch, 60.f}, {KickSweep, 0.04f}, {KickDecay, 0.3f}, {KickDrive, 0.5f}, {KickClick, 0.4f}, {KickClickTone, 3000.f}, {KickVolume, 0.726f}}},
+      {"Booming Hall", {{KickDecay, 1.f}, {KickNoise, 0.3f}, {KickNoiseDecay, 0.4f}, {KickTone, 6000.f}, {KickVolume, 0.379f}}},
+      {"Deep Room", {{KickPitch, 140.f}, {KickEndPitch, 40.f}, {KickDecay, 0.9f}, {KickNoise, 0.25f}, {KickNoiseDecay, 0.6f}, {KickTone, 3000.f}, {KickVolume, 0.408f}}},
+      {"Soft Felt", {{KickPitch, 150.f}, {KickAttack, 0.004f}, {KickClick, 0.f}, {KickTone, 1500.f}, {KickDecay, 0.35f}, {KickVolume, 0.804f}}},
+      {"Wooden Beater", {{KickPitch, 180.f}, {KickEndPitch, 70.f}, {KickDecay, 0.25f}, {KickClick, 0.8f}, {KickClickTone, 2500.f}, {KickClickLen, 0.01f}, {KickVolume, 0.776f}}},
+      {"High Tom Kick", {{KickPitch, 300.f}, {KickEndPitch, 110.f}, {KickSweep, 0.05f}, {KickDecay, 0.35f}, {KickVolume, 0.832f}}},
+      {"Loose Foot", {{KickPitch, 200.f}, {KickDecay, 0.4f}, {KickVariation, 0.6f}, {KickVolume, 0.74f}}},
+      {"Hard Drive", {{KickDrive, 1.f}, {KickClick, 0.5f}, {KickDecay, 0.4f}, {KickVolume, 0.418f}}},
+      {"Gritty Boom", {{KickDecay, 0.9f}, {KickDrive, 0.7f}, {KickSub, 0.3f}, {KickEndPitch, 40.f}, {KickVolume, 0.264f}}},
+      {"Noise Burst", {{KickNoise, 0.7f}, {KickNoiseDecay, 0.05f}, {KickDecay, 0.25f}, {KickClick, 0.3f}, {KickVolume, 0.699f}}},
+      {"Sub Drop", {{KickPitch, 120.f}, {KickEndPitch, 35.f}, {KickSweep, 0.15f}, {KickDecay, 1.5f}, {KickClick, 0.f}, {KickSub, 0.5f}, {KickVolume, 0.349f}}},
+      {"Linear Zap", {{KickSweepCurve, 1.f}, {KickPitch, 900.f}, {KickSweep, 0.1f}, {KickDecay, 0.3f}, {KickVolume, 0.818f}}},
+      {"Falling Zap", {{KickSweepCurve, 1.f}, {KickPitch, 1000.f}, {KickEndPitch, 30.f}, {KickSweep, 0.4f}, {KickDecay, 0.6f}, {KickVolume, 0.624f}}},
+      {"Tape Kick", {{KickDrive, 0.5f}, {KickTone, 1200.f}, {KickNoise, 0.1f}, {KickVariation, 0.3f}, {KickVolume, 0.572f}}},
+      {"Dusty Thud", {{KickTone, 800.f}, {KickDrive, 0.4f}, {KickDecay, 0.4f}, {KickNoise, 0.3f}, {KickNoiseDecay, 0.2f}, {KickVolume, 0.622f}}},
+      {"Crunch Kick", {{KickDrive, 1.f}, {KickTone, 1800.f}, {KickVariation, 0.2f}, {KickDecay, 0.3f}, {KickVolume, 0.622f}}},
+  });
   p.editorWidth = 800;  // K-401 Batch 6: Unified Core Drum Suite Dusk Grid width
   v.push_back(p);
 }
@@ -348,9 +471,33 @@ GL_NOINLINE void addInfo4(std::vector<PluginInfo>& v) {
   p.params[SnTilt] = lin("Tone tilt", "dB", -12, 12, 0);
   p.params[SnPan] = lin("Pan", "pan", -1, 1, 0);
   p.params[SnVelTone] = lin("Velocity to tone", "%", -1, 1, 0);
-  p.presets = {{"Default", {}}, {"Tight", {{SnDecay, 0.07f}, {SnNoiseDecay, 0.1f}, {SnSweep, 5.f}, {SnClick, 0.3f}}},
-               {"Fat", {{SnTune, 150.f}, {SnDecay, 0.25f}, {SnNoiseDecay, 0.35f}, {SnHarmonics, 0.4f}}},
-               {"Rim", {{SnSnappy, 0.1f}, {SnTune, 380.f}, {SnDecay, 0.03f}, {SnRing, 0.6f}}}};
+  p.presets = {{"Default", {{SnVolume, 0.598f}}}, {"Tight", {{SnVolume, 0.565f}, {SnDecay, 0.07f}, {SnNoiseDecay, 0.1f}, {SnSweep, 5.f}, {SnClick, 0.3f}}},
+               {"Fat", {{SnVolume, 0.542f}, {SnTune, 150.f}, {SnDecay, 0.25f}, {SnNoiseDecay, 0.35f},
+                        {SnHarmonics, -0.4f}}},  // K-481: odd body harmonics (positive ones left a 1.6 % DC offset)
+               {"Rim", {{SnVolume, 0.483f}, {SnSnappy, 0.1f}, {SnTune, 380.f}, {SnDecay, 0.03f}, {SnRing, 0.6f}}}};
+  // K-481 batch 11 (2026-12-15): twenty more, across the drum categories (levels fitted after).
+  p.presets.insert(p.presets.end(), {
+      {"Crisp Clean", {{SnSnappy, 0.7f}, {SnTilt, 3.f}, {SnVolume, 0.437f}}},
+      {"Soft Ghost", {{SnDecay, 0.08f}, {SnNoiseDecay, 0.1f}, {SnVelTone, 0.6f}, {SnTilt, -2.f}, {SnVolume, 0.667f}}},
+      {"Tight Crack", {{SnClick, 0.7f}, {SnDecay, 0.06f}, {SnNoiseDecay, 0.12f}, {SnTune, 230.f}, {SnVolume, 0.516f}}},
+      {"Fat Punch", {{SnTune, 170.f}, {SnDecay, 0.18f}, {SnSnappy, 0.5f}, {SnClick, 0.4f}, {SnSweep, 7.f}, {SnVolume, 0.582f}}},
+      {"Room Crack", {{SnNoiseDecay, 0.7f}, {SnDecay, 0.2f}, {SnClick, 0.3f}, {SnVolume, 0.527f}}},
+      {"Big Hall", {{SnNoiseDecay, 1.f}, {SnDecay, 0.4f}, {SnTilt, -3.f}, {SnVolume, 0.658f}}},
+      {"Loose Wires", {{SnSnappy, 0.9f}, {SnNoiseDecay, 0.45f}, {SnNoiseBand, 2500.f}, {SnVolume, 0.465f}}},
+      {"Deep Body", {{SnTune, 140.f}, {SnDecay, 0.3f}, {SnSnappy, 0.4f}, {SnTone, 0.3f}, {SnVolume, 0.695f}}},
+      {"Brush Wash", {{SnSnappy, 1.f}, {SnTone, 0.1f}, {SnNoiseDecay, 0.5f}, {SnNoiseBand, 5000.f}, {SnDecay, 0.05f}, {SnVolume, 0.489f}}},
+      {"Piccolo", {{SnTune, 350.f}, {SnDecay, 0.1f}, {SnSnappy, 0.8f}, {SnNoiseBand, 6000.f}, {SnVolume, 0.588f}}},
+      {"Side Stick", {{SnSnappy, 0.05f}, {SnTune, 400.f}, {SnDecay, 0.02f}, {SnClick, 0.6f}, {SnVolume, 0.709f}}},
+      {"Ringing Metal", {{SnRing, 0.9f}, {SnTune, 300.f}, {SnVolume, 0.291f}}},
+      {"Hollow Odd", {{SnHarmonics, -1.f}, {SnTune, 220.f}, {SnVolume, 0.554f}}},
+      {"Bright Air", {{SnTilt, 8.f}, {SnNoiseBand, 9000.f}, {SnVolume, 0.39f}}},
+      {"Electro Zap", {{SnSweep, 18.f}, {SnSweepTime, 0.05f}, {SnSnappy, 0.3f}, {SnTune, 250.f}, {SnVolume, 0.768f}}},
+      {"Noise Snare", {{SnSnappy, 1.f}, {SnTone, 0.f}, {SnNoiseBand, 3000.f}, {SnNoiseWidth, 0.4f}, {SnVolume, 0.681f}}},
+      {"Pitched Snap", {{SnSweep, 12.f}, {SnSweepTime, 0.02f}, {SnDecay, 0.15f}, {SnTune, 200.f}, {SnVolume, 0.62f}}},
+      {"Dark Tilt", {{SnTilt, -10.f}, {SnNoiseBand, 1200.f}, {SnVolume, 1}}},
+      {"Crushed Snap", {{SnTilt, -6.f}, {SnClick, 0.8f}, {SnDecay, 0.05f}, {SnNoiseDecay, 0.08f}, {SnVolume, 0.685f}}},
+      {"Tape Snare", {{SnTilt, -4.f}, {SnDecay, 0.15f}, {SnNoiseDecay, 0.25f}, {SnRing, 0.2f}, {SnVolume, 0.639f}}},
+  });
   p.editorWidth = 800;  // K-401 Batch 6: Unified Core Drum Suite Dusk Grid width
   v.push_back(p);
 }
@@ -370,8 +517,31 @@ GL_NOINLINE void addInfo5(std::vector<PluginInfo>& v) {
   p.params[HatAttack] = lin("Attack", "s", 0, 0.02, 0);
   p.params[HatClick] = lin("Click", "%", 0, 1, 0);
   p.params[HatPan] = lin("Pan", "pan", -1, 1, 0);
-  p.presets = {{"Closed", {}}, {"Open", {{HatOpen, 1.f}}}, {"Metallic", {{HatMetal, 0.7f}, {HatBase, 330.f}}},
-               {"Soft shaker", {{HatMetal, 0.f}, {HatAttack, 0.008f}, {HatTone, 6000.f}}}};
+  p.presets = {{"Closed", {{HatVolume, 1.f}, {HatClick, 0.2f}}}, {"Open", {{HatVolume, 1.f}, {HatOpen, 1.f}}}, {"Metallic", {{HatVolume, 0.785f}, {HatMetal, 0.7f}, {HatBase, 330.f}}},
+               {"Soft shaker", {{HatVolume, 1.f}, {HatWidth, 0.2f}, {HatDecay, 0.075f}, {HatMetal, 0.f}, {HatAttack, 0.008f}, {HatTone, 6000.f}}}};
+  // K-481 batch 11 (2026-12-15): twenty more, across the drum categories (levels fitted after).
+  p.presets.insert(p.presets.end(), {
+      {"Tight Tick", {{HatDecay, 0.025f}, {HatClick, 0.3f}, {HatVolume, 0.916f}}},
+      {"Bright Closed", {{HatTone, 13000.f}, {HatDecay, 0.04f}, {HatClick, 0.5f}, {HatVolume, 0.976f}}},
+      {"Thin Hat", {{HatWidth, 0.1f}, {HatTone, 14000.f}, {HatDecay, 0.03f}, {HatVolume, 0.725f}}},
+      {"Punch Tick", {{HatClick, 1.f}, {HatDecay, 0.02f}, {HatVolume, 0.455f}}},
+      {"Snap Hat", {{HatClick, 0.6f}, {HatDecay, 0.045f}, {HatTone, 11000.f}, {HatVolume, 0.731f}}},
+      {"Long Open", {{HatOpen, 1.f}, {HatDecay, 0.9f}, {HatVolume, 1}}},
+      {"Open Wash", {{HatOpen, 1.f}, {HatDecay, 1.4f}, {HatMetal, 0.4f}, {HatVolume, 0.958f}}},
+      {"Unchoked Open", {{HatChoke, 0.f}, {HatOpen, 1.f}, {HatDecay, 0.6f}, {HatVolume, 0.565f}}},
+      {"Dark Closed", {{HatTone, 5500.f}, {HatDecay, 0.07f}, {HatClick, 0.5f}, {HatVolume, 0.76f}}},
+      {"Half Open", {{HatOpen, 1.f}, {HatDecay, 0.25f}, {HatVolume, 1}}},
+      {"Pedal Chick", {{HatDecay, 0.035f}, {HatTone, 6000.f}, {HatClick, 0.4f}, {HatWidth, 0.3f}, {HatVolume, 0.657f}}},
+      {"Shaker Grain", {{HatMetal, 0.f}, {HatWidth, 0.3f}, {HatDecay, 0.1f}, {HatAttack, 0.012f}, {HatTone, 9000.f}, {HatVolume, 1}}},
+      {"Bell Metal", {{HatMetal, 1.f}, {HatBase, 500.f}, {HatVolume, 0.544f}}},
+      {"Low Gong", {{HatMetal, 0.9f}, {HatBase, 120.f}, {HatDecay, 0.4f}, {HatOpen, 1.f}, {HatVolume, 0.651f}}},
+      {"Sizzle", {{HatWidth, 1.f}, {HatMetal, 0.6f}, {HatDecay, 0.15f}, {HatOpen, 1.f}, {HatClick, 0.3f}, {HatVolume, 0.962f}}},
+      {"Electro Tick", {{HatMetal, 0.5f}, {HatBase, 650.f}, {HatDecay, 0.03f}, {HatTone, 10000.f}, {HatVolume, 0.951f}}},
+      {"Electro Open", {{HatMetal, 0.5f}, {HatBase, 650.f}, {HatOpen, 1.f}, {HatDecay, 0.35f}, {HatVolume, 0.665f}}},
+      {"Swell Hat", {{HatAttack, 0.02f}, {HatOpen, 1.f}, {HatDecay, 0.3f}, {HatVolume, 1}}},
+      {"Dusty Hat", {{HatTone, 5000.f}, {HatWidth, 0.8f}, {HatDecay, 0.05f}, {HatClick, 0.6f}, {HatVolume, 0.956f}}},
+      {"Muffled Open", {{HatTone, 3000.f}, {HatOpen, 1.f}, {HatDecay, 0.3f}, {HatVolume, 1}}},
+  });
   p.editorWidth = 800;  // K-401 Batch 6 Option A unified Core Drum Synth width
   v.push_back(p);
 }
@@ -391,8 +561,31 @@ GL_NOINLINE void addInfo6(std::vector<PluginInfo>& v) {
   p.params[ClapStereo] = lin("Stereo spread", "%", 0, 1, 0);
   p.params[ClapHumanize] = lin("Humanize", "%", 0, 1, 0);
   p.params[ClapPan] = lin("Pan", "pan", -1, 1, 0);
-  p.presets = {{"Default", {}}, {"Wide", {{ClapStereo, 0.7f}, {ClapHits, 4.f}}}, {"Room", {{ClapDecay, 0.6f}, {ClapHumanize, 0.4f}}},
-               {"Snap", {{ClapHits, 1.f}, {ClapDecay, 0.12f}, {ClapTone, 2200.f}}}};
+  p.presets = {{"Default", {{ClapVolume, 0.918f}}}, {"Wide", {{ClapVolume, 0.921f}, {ClapStereo, 0.7f}, {ClapHits, 4.f}}}, {"Room", {{ClapVolume, 0.925f}, {ClapDecay, 0.6f}, {ClapHumanize, 0.4f}}},
+               {"Snap", {{ClapVolume, 0.722f}, {ClapHits, 1.f}, {ClapDecay, 0.12f}, {ClapTone, 2200.f}}}};
+  // K-481 batch 11 (2026-12-15): twenty more, across the drum categories (levels fitted after).
+  p.presets.insert(p.presets.end(), {
+      {"Tight Clap", {{ClapDecay, 0.15f}, {ClapSpread, 0.008f}, {ClapVolume, 1}}},
+      {"Gentle Clap", {{ClapTone, 1000.f}, {ClapDecay, 0.2f}, {ClapHitDecay, 0.008f}, {ClapVolume, 0.923f}}},
+      {"Single Slap", {{ClapHits, 1.f}, {ClapHitDecay, 0.01f}, {ClapDecay, 0.08f}, {ClapVolume, 0.892f}}},
+      {"Punch Clap", {{ClapDecay, 0.1f}, {ClapHitDecay, 0.006f}, {ClapTone, 1600.f}, {ClapVolume, 0.814f}}},
+      {"Bright Snap", {{ClapTone, 2800.f}, {ClapHits, 2.f}, {ClapDecay, 0.1f}, {ClapVolume, 0.725f}}},
+      {"Big Crowd", {{ClapHits, 8.f}, {ClapSpread, 0.025f}, {ClapHumanize, 0.8f}, {ClapDecay, 0.5f}, {ClapVolume, 0.798f}}},
+      {"Long Tail", {{ClapDecay, 1.f}, {ClapVolume, 0.827f}}},
+      {"Short Room", {{ClapDecay, 0.4f}, {ClapSpread, 0.014f}, {ClapHits, 4.f}, {ClapVolume, 0.869f}}},
+      {"Finger Snap", {{ClapHits, 1.f}, {ClapTone, 3000.f}, {ClapDecay, 0.06f}, {ClapHitDecay, 0.004f}, {ClapVolume, 0.732f}}},
+      {"Two Hands", {{ClapHits, 2.f}, {ClapSpread, 0.015f}, {ClapHumanize, 0.5f}, {ClapVolume, 1}}},
+      {"Live Claps", {{ClapHits, 6.f}, {ClapHumanize, 1.f}, {ClapSpread, 0.02f}, {ClapVolume, 0.853f}}},
+      {"Fat Clap", {{ClapTone, 1100.f}, {ClapHits, 5.f}, {ClapSpread, 0.007f}, {ClapVolume, 0.787f}}},
+      {"Thin Clap", {{ClapTone, 3500.f}, {ClapWidth, 0.2f}, {ClapVolume, 0.293f}}},
+      {"Spread Wide", {{ClapStereo, 1.f}, {ClapHits, 5.f}, {ClapVolume, 0.892f}}},
+      {"Electro Clap", {{ClapHits, 4.f}, {ClapSpread, 0.006f}, {ClapTone, 1800.f}, {ClapDecay, 0.2f}, {ClapVolume, 0.667f}}},
+      {"Falling Hits", {{ClapFalloff, 1.f}, {ClapHits, 6.f}, {ClapSpread, 0.02f}, {ClapVolume, 0.898f}}},
+      {"Click Clap", {{ClapHitDecay, 0.002f}, {ClapTone, 4500.f}, {ClapDecay, 0.12f}, {ClapVolume, 0.653f}}},
+      {"Dull Clap", {{ClapTone, 850.f}, {ClapDecay, 0.2f}, {ClapHitDecay, 0.007f}, {ClapVolume, 1.f}}},
+      {"Dusty Clap", {{ClapTone, 1100.f}, {ClapHumanize, 0.6f}, {ClapDecay, 0.3f}, {ClapHitDecay, 0.006f}, {ClapVolume, 1.f}}},
+      {"Crunch Clap", {{ClapTone, 950.f}, {ClapHits, 7.f}, {ClapSpread, 0.004f}, {ClapVolume, 0.958f}}},
+  });
   p.editorWidth = 800;  // K-401 Batch 6 Option A unified Core Drum Synth width
   v.push_back(p);
 }
@@ -411,10 +604,31 @@ GL_NOINLINE void addInfo7(std::vector<PluginInfo>& v) {
   p.params[PlkNormalize] = tog("Normalize decay", 1);
   p.params[PlkGate] = tog("Gate (damp on release)", 1);
   p.editorWidth = 840;  // K-401 Batch 8 Option A Dusk Grid width
-  p.presets = {{"Nylon", {{PlkDamping, 0.55f}, {PlkBrightness, 0.45f}, {PlkDecay, 3.0f}}},
-               {"Steel", {{PlkDamping, 0.2f}, {PlkBrightness, 0.9f}, {PlkDecay, 5.0f}}},
-               {"Harp", {{PlkDamping, 0.3f}, {PlkBrightness, 0.6f}, {PlkDecay, 8.0f}, {PlkPosition, 0.3f}}},
-               {"Muted", {{PlkDamping, 0.85f}, {PlkDecay, 0.4f}, {PlkBrightness, 0.4f}}}};
+  p.presets = {{"Init", {{PlkBrightness, 0.3f}, {PlkDamping, 0.65f}, {PlkDecay, 7.f}, {PlkPosition, 0.3f}, {PlkVolume, 0.6407f}}},  // K-481: a softer, longer pluck first (the defaults peak at -19.5 LUFS on the phrase)
+               {"Nylon", {{PlkVolume, 0.64f}, {PlkDamping, 0.55f}, {PlkBrightness, 0.45f}, {PlkDecay, 3.0f}}},
+               {"Steel", {{PlkVolume, 0.4f}, {PlkDamping, 0.2f}, {PlkBrightness, 0.9f}, {PlkDecay, 5.0f}}},
+               {"Harp", {{PlkVolume, 0.53f}, {PlkDamping, 0.3f}, {PlkBrightness, 0.6f}, {PlkDecay, 8.0f}, {PlkPosition, 0.3f}}},
+               {"Muted", {{PlkVolume, 0.69f}, {PlkDamping, 0.85f}, {PlkDecay, 0.55f}, {PlkBrightness, 0.4f}}},
+               // K-481 bank (2026-12-15): new presets by category, levelled below.
+               {"Classical", {{PlkDamping, 0.5f}, {PlkBrightness, 0.5f}, {PlkDecay, 4.f}, {PlkPosition, 0.2f}, {PlkVolume, 0.6175f}}},
+               {"Twang", {{PlkDamping, 0.15f}, {PlkBrightness, 0.95f}, {PlkDecay, 3.f}, {PlkPosition, 0.06f}, {PlkVolume, 0.3689f}}},
+               {"Plucked Koto", {{PlkDamping, 0.25f}, {PlkBrightness, 0.8f}, {PlkDecay, 2.5f}, {PlkPosition, 0.1f}, {PlkVolume, 0.4704f}}},
+               {"Bridge Pick", {{PlkDamping, 0.3f}, {PlkBrightness, 0.85f}, {PlkDecay, 3.5f}, {PlkPosition, 0.04f}, {PlkVolume, 0.4413f}}},
+               {"Neck Pick", {{PlkDamping, 0.45f}, {PlkBrightness, 0.55f}, {PlkDecay, 3.5f}, {PlkPosition, 0.45f}, {PlkVolume, 0.6318f}}},
+               {"Ukulele", {{PlkDamping, 0.5f}, {PlkBrightness, 0.65f}, {PlkDecay, 1.5f}, {PlkPosition, 0.25f}, {PlkVolume, 0.5756f}}},
+               {"Wide Harp", {{PlkDamping, 0.3f}, {PlkBrightness, 0.6f}, {PlkDecay, 10.f}, {PlkWidth, 1.f}, {PlkRelease, 1.f}, {PlkGate, 0.f}, {PlkVolume, 0.2890f}}},
+               {"Dry Staccato", {{PlkDamping, 0.7f}, {PlkBrightness, 0.6f}, {PlkDecay, 0.8f}, {PlkRelease, 0.02f}, {PlkVolume, 0.5710f}}},
+               {"Ringing Pluck", {{PlkDamping, 0.2f}, {PlkBrightness, 0.75f}, {PlkDecay, 12.f}, {PlkGate, 0.f}, {PlkRelease, 1.5f}, {PlkVolume, 0.2523f}}},
+               {"Round Bass Pluck", {{PlkDamping, 0.6f}, {PlkBrightness, 0.35f}, {PlkDecay, 2.f}, {PlkPosition, 0.3f}, {PlkVolume, 0.7412f}}},
+               {"Thumb Bass Pluck", {{PlkDamping, 0.75f}, {PlkBrightness, 0.4f}, {PlkDecay, 1.2f}, {PlkPosition, 0.35f}, {PlkVolume, 0.7200f}}},
+               {"Bright Bass Pluck", {{PlkDamping, 0.35f}, {PlkBrightness, 0.7f}, {PlkDecay, 2.5f}, {PlkPosition, 0.12f}, {PlkVolume, 0.4803f}}},
+               {"Dead String", {{PlkDamping, 0.8f}, {PlkBrightness, 0.3f}, {PlkDecay, 0.7f}, {PlkRelease, 0.02f}, {PlkVolume, 0.8169f}}},
+               {"Wire Bell", {{PlkDamping, 0.05f}, {PlkBrightness, 1.f}, {PlkDecay, 15.f}, {PlkPosition, 0.5f}, {PlkGate, 0.f}, {PlkRelease, 2.f}, {PlkVolume, 0.1866f}}},
+               {"Glass Pluck Bell", {{PlkDamping, 0.1f}, {PlkBrightness, 0.9f}, {PlkDecay, 9.f}, {PlkPosition, 0.07f}, {PlkGate, 0.f}, {PlkRelease, 1.5f}, {PlkVolume, 0.2267f}}},
+               {"Dulcimer Keys", {{PlkDamping, 0.25f}, {PlkBrightness, 0.75f}, {PlkDecay, 6.f}, {PlkPosition, 0.15f}, {PlkWidth, 0.8f}, {PlkVolume, 0.3428f}}},
+               {"Soft Harpsi", {{PlkDamping, 0.35f}, {PlkBrightness, 0.85f}, {PlkDecay, 4.5f}, {PlkPosition, 0.05f}, {PlkRelease, 0.15f}, {PlkVolume, 0.2816f}}},
+               {"String Rain", {{PlkDamping, 0.1f}, {PlkBrightness, 0.7f}, {PlkDecay, 20.f}, {PlkWidth, 1.f}, {PlkGate, 0.f}, {PlkRelease, 2.f}, {PlkNormalize, 0.f}, {PlkVolume, 0.2939f}}},
+               {"Pick Pattern", {{PlkDamping, 0.55f}, {PlkBrightness, 0.7f}, {PlkDecay, 1.f}, {PlkPosition, 0.1f}, {PlkWidth, 0.7f}, {PlkVolume, 0.5699f}}}};
   v.push_back(p);
 }
 
@@ -459,10 +673,36 @@ GL_NOINLINE void addInfo8(std::vector<PluginInfo>& v) {
       p.params[padL(k, l, LayEnd)] = lin((ln + " end").c_str(), "%", 0, 1, 1);
     }
   }
-  p.presets = {{"Standard Kit", {}},
-               {"Tight Choke", {{PadsVelocity, 0.9f}, {padP(3, PadCut), 1.f}, {padP(4, PadCut), 1.f}, {padE(3, PadCutBy), 1.f}, {padE(4, PadCutBy), 1.f}}},
-               {"Velocity Dynamic", {{PadsVelocity, 1.f}, {PadsVolume, 0.85f}}},
-               {"Pitched Down", {{padP(0, PadTune), -3.f}, {padP(1, PadTune), -2.f}, {padP(2, PadTune), -2.f}, {padP(3, PadTune), -4.f}}}};
+  p.presets = {{"Standard Kit", {{PadsVolume, 0.891f}}},
+               {"Tight Choke", {{PadsVolume, 0.911f}, {PadsVelocity, 0.9f}, {padP(3, PadCut), 1.f}, {padP(4, PadCut), 1.f}, {padE(3, PadCutBy), 1.f}, {padE(4, PadCutBy), 1.f}}},
+               {"Velocity Dynamic", {{PadsVelocity, 1.f}, {PadsVolume, 0.932f}}},
+               {"Pitched Down", {{PadsVolume, 0.741f}, {padP(0, PadTune), -3.f}, {padP(1, PadTune), -2.f}, {padP(2, PadTune), -2.f}, {padP(3, PadTune), -4.f}}}};
+  // K-481 batch 11 (2026-12-15): twenty more set-ups of the built-in pads (tuning, envelopes, reverse, start,
+  // pan, levels); volumes peak-levelled to -1 dBTP on the drum pattern.
+  using PV = std::vector<std::pair<int, float>>;
+  auto allP = [](int f, float x, PV v) { for (int k = 0; k < 8; ++k) v.push_back({padP(k, f), x}); return v; };
+  auto allE = [](int f, float x, PV v) { for (int k = 0; k < 8; ++k) v.push_back({padE(k, f), x}); return v; };
+  auto kit = [&](const char* n, PV v, float vol) { v.push_back({PadsVolume, vol}); p.presets.push_back({n, std::move(v)}); };
+  kit("Clean Pads", allE(PadOneShot, 0.f, allE(PadHold, 0.f, allE(PadDecay, 0.6f, allE(PadSustain, 0.f, {})))), 0.836f);
+  kit("Balanced Kit", PV{{padP(0, PadLevel), 0.9f}, {padP(1, PadLevel), 0.75f}, {padP(2, PadLevel), 0.6f}}, 1.f);
+  kit("Fast Fade", allE(PadOneShot, 0.f, allE(PadHold, 0.f, allE(PadDecay, 0.25f, allE(PadSustain, 0.2f, allE(PadRelease, 0.01f, {}))))), 0.839f);
+  kit("Short Hits", allE(PadOneShot, 0.f, allE(PadHold, 0.f, allE(PadDecay, 0.06f, allE(PadSustain, 0.f, {})))), 0.874f);
+  kit("Kick Forward", PV{{padP(0, PadLevel), 1.f}, {padP(0, PadTune), 1.f}, {padP(1, PadLevel), 0.6f}, {padP(2, PadLevel), 0.6f}}, 1.f);
+  kit("Snap Tune Up", allP(PadTune, 3.f, allE(PadOneShot, 0.f, allE(PadHold, 0.f, allE(PadDecay, 0.3f, allE(PadSustain, 0.f, {}))))), 0.842f);
+  kit("Wide Stage", PV{{padP(1, PadPan), -0.4f}, {padP(2, PadPan), 0.5f}, {padP(3, PadPan), -0.6f}, {padP(4, PadPan), 0.6f}, {padP(5, PadPan), -0.3f}, {padP(6, PadPan), 0.3f}}, 1.f);
+  kit("Soft Fade In", allE(PadOneShot, 0.f, allE(PadAttack, 0.03f, {})), 1.f);
+  kit("Gentle Hands", allP(PadLevel, 0.7f, PV{{PadsVelocity, 1.f}}), 1.f);
+  kit("Brushed Kit", PV{{padP(0, PadLevel), 0.7f}, {padP(1, PadTune), -2.f}, {padP(1, PadLevel), 0.6f}, {padE(2, PadOneShot), 0.f}, {padE(2, PadHold), 0.f}, {padE(2, PadDecay), 0.2f}, {padE(2, PadSustain), 0.f}}, 0.981f);
+  kit("Loose Tuning", PV{{padP(0, PadTune), -1.f}, {padP(1, PadTune), 1.f}, {padP(2, PadTune), -3.f}}, 0.908f);
+  kit("Reverse Snare", PV{{padP(1, PadReverse), 1.f}}, 1.f);
+  kit("Reverse Kit", allP(PadReverse, 1.f, {}), 1.f);
+  kit("Cut Starts", allE(PadStart, 0.04f, {}), 1.f);
+  kit("Gated Tails", allE(PadOneShot, 0.f, allE(PadHold, 0.05f, allE(PadDecay, 0.03f, allE(PadSustain, 0.f, {})))), 0.832f);
+  kit("Pitched Up", allP(PadTune, 5.f, {}), 0.825f);
+  kit("Deep Drop", PV{{padP(0, PadTune), -7.f}, {padP(1, PadTune), -5.f}, {padP(2, PadTune), -5.f}}, 0.841f);
+  kit("Octave Clap", PV{{padP(2, PadTune), 12.f}, {padP(1, PadTune), 7.f}}, 0.908f);
+  kit("Octave Down Kit", allP(PadTune, -12.f, {}), 0.785f);
+  kit("Slowed Kit", allP(PadTune, -5.f, allE(PadOneShot, 0.f, allE(PadHold, 0.f, allE(PadDecay, 0.4f, allE(PadSustain, 0.f, {}))))), 0.839f);
   p.editorWidth = 1040;
   v.push_back(p);
 }
@@ -506,11 +746,118 @@ GL_NOINLINE void addInfo9(std::vector<PluginInfo>& v) {
   }
   p.editorWidth = 940;
   auto op = [](int o, int f, float x) { return std::make_pair(fmParam(o, f), x); };
-  p.presets = {{"E. piano", {}},
+  p.presets = {{"E. piano", {{FmVolume, 0.21f}}},
                {"Bell", {op(1, FmRatio, 3.5f), op(1, FmLevel, 0.6f), op(0, FmDecay, 4.f), op(0, FmSustain, 0.f), {FmAlgorithm, 4.f}}},
-               {"FM bass", {op(1, FmRatio, 1.f), op(1, FmLevel, 0.7f), op(1, FmDecay, 0.25f), op(1, FmSustain, 0.1f), {FmVoices, 1.f}}},
-               {"Brass", {op(1, FmAttack, 0.08f), op(1, FmLevel, 0.65f), op(0, FmAttack, 0.04f), {FmFeedback, 0.4f}}},
+               {"FM bass", {{FmVolume, 0.4f}, op(1, FmRatio, 1.f), op(1, FmLevel, 0.7f), op(1, FmDecay, 0.25f), op(1, FmSustain, 0.1f), {FmVoices, 1.f}}},
+               {"Brass", {{FmVolume, 0.22f}, op(1, FmAttack, 0.08f), op(1, FmLevel, 0.65f), op(0, FmAttack, 0.04f), {FmFeedback, 0.4f}}},
                {"Organ", {{FmAlgorithm, 7.f}, op(1, FmRatio, 2.f), op(2, FmRatio, 3.f), op(3, FmRatio, 4.f), op(0, FmSustain, 1.f), op(1, FmSustain, 1.f), op(2, FmSustain, 1.f), op(3, FmSustain, 1.f)}}};
+  // K-481 bank (2026-12-14): Init first, then the new presets by category.
+  using PV = std::vector<std::pair<int, float>>;
+  const auto env = [](int o, float a, float d, float su, float r) {
+    return PV{{fmParam(o, FmAttack), a}, {fmParam(o, FmDecay), d}, {fmParam(o, FmSustain), su}, {fmParam(o, FmRelease), r}};
+  };
+  const auto rl = [](int o, float ratio, float level) { return PV{{fmParam(o, FmRatio), ratio}, {fmParam(o, FmLevel), level}}; };
+  const auto cat = [](std::initializer_list<PV> parts) {
+    PV out;
+    for (const auto& x : parts) out.insert(out.end(), x.begin(), x.end());
+    return out;
+  };
+  const PV mono = {{FmVoices, 1.f}};
+  const PV off23 = {{fmParam(2, FmLevel), 0.f}, {fmParam(3, FmLevel), 0.f}};
+  p.presets.insert(p.presets.begin(), {"Init", {}});
+  const std::vector<PluginInfo::Preset> more = {
+      // Bass
+      {"Deep FM bass", cat({mono, off23, rl(1, 1, 0.45f), env(1, 0.002f, 0.3f, 0.15f, 0.1f), env(0, 0.002f, 1.5f, 0.8f, 0.1f), {{FmOctave, -1}}})},
+      {"Punch bass", cat({mono, off23, rl(1, 2, 0.6f), env(1, 0.001f, 0.12f, 0, 0.1f), env(0, 0.001f, 0.8f, 0.6f, 0.08f), {{FmOctave, -1}}})},
+      {"Growl FM", cat({mono, {{FmAlgorithm, 1}, {FmLfoIndex, 0.4f}, {FmLfoRate, 2.f}, {FmOctave, -1}}, rl(1, 1, 0.45f), rl(2, 3, 0.25f),
+                        rl(3, 1, 0.2f), env(0, 0.002f, 1, 0.8f, 0.1f)})},
+      {"Wood bass", cat({mono, off23, rl(1, 1, 0.35f), env(1, 0.001f, 0.2f, 0, 0.1f), env(0, 0.002f, 0.8f, 0.25f, 0.1f), {{FmOctave, -1}}})},
+      {"Sub thump", cat({mono, off23, rl(1, 0.5f, 0.4f), env(1, 0.001f, 0.08f, 0, 0.05f), env(0, 0.001f, 1.2f, 0.7f, 0.08f),
+                         {{FmOctave, -1}, {FmPitchEnv, 3}}})},
+      {"Glide bass", cat({mono, off23, {{FmGlide, 0.08f}, {FmOctave, -1}}, rl(1, 1, 0.45f), env(1, 0.002f, 0.6f, 0.4f, 0.1f),
+                          env(0, 0.002f, 1, 0.9f, 0.1f)})},
+      {"Metal bass", cat({mono, off23, rl(1, 3.5f, 0.3f), env(1, 0.001f, 0.15f, 0.05f, 0.1f), env(0, 0.001f, 0.9f, 0.5f, 0.1f),
+                          {{FmOctave, -1}}})},
+      // Lead
+      {"Bright FM lead", cat({mono, {{FmFeedback, 0.3f}, {FmVibrato, 15}, {FmLfoRate, 5.5f}, {FmGlide, 0.04f}}, rl(1, 1, 0.55f),
+                              env(1, 0.01f, 1, 0.6f, 0.2f), rl(2, 2, 0.25f), rl(3, 1, 0), env(0, 0.005f, 1, 1, 0.2f)})},
+      {"Flute lead", cat({mono, off23, {{FmVibrato, 20}, {FmLfoRate, 5}}, rl(1, 1, 0.15f), env(1, 0.08f, 1, 0.12f, 0.2f),
+                          env(0, 0.06f, 1, 1, 0.2f)})},
+      {"Reed lead", cat({mono, off23, {{FmVibrato, 10}, {FmLfoRate, 5.5f}}, rl(1, 3, 0.35f), env(1, 0.02f, 1, 0.35f, 0.2f),
+                         env(0, 0.02f, 1, 1, 0.15f)})},
+      {"Square FM lead", cat({mono, off23, {{FmGlide, 0.05f}}, rl(1, 2, 0.45f), env(1, 0.005f, 1, 0.45f, 0.15f), env(0, 0.003f, 1, 1, 0.15f)})},
+      {"Hollow FM lead", cat({mono, off23, {{FmVibrato, 12}}, rl(1, 0.5f, 0.35f), env(1, 0.01f, 1, 0.35f, 0.2f), env(0, 0.01f, 1, 1, 0.2f)})},
+      {"Sitar lead", cat({mono, off23, {{FmFeedback, 0.4f}}, rl(1, 5, 0.4f), env(1, 0.001f, 0.6f, 0.1f, 0.3f), env(0, 0.001f, 2, 0.4f, 0.3f)})},
+      // Pad
+      {"Soft FM pad", cat({{{FmAlgorithm, 4}, {FmLfoIndex, 0.2f}, {FmLfoRate, 0.3f}}, rl(1, 1, 0.2f), rl(2, 2, 0.6f), rl(3, 1, 0.15f),
+                           {{fmParam(2, FmFine), 6}}, env(0, 0.8f, 2, 1, 1.5f), env(1, 0.8f, 2, 1, 1.5f), env(2, 1, 2, 1, 1.5f),
+                           env(3, 1, 2, 1, 1.5f)})},
+      {"Glass FM pad", cat({{{FmAlgorithm, 7}}, rl(0, 1, 0.8f), rl(1, 2, 0.4f), rl(2, 4, 0.25f), rl(3, 1, 0.5f), {{fmParam(3, FmFine), 8}},
+                            env(0, 1, 2, 1, 2), env(1, 1.2f, 2, 1, 2), env(2, 1.5f, 3, 0.6f, 2), env(3, 1, 2, 1, 2)})},
+      {"Choir FM pad", cat({{{FmAlgorithm, 6}, {FmVibrato, 6}, {FmLfoRate, 4.5f}}, rl(0, 1, 0.6f), rl(1, 2, 0.35f), rl(2, 3, 0.3f),
+                            rl(3, 1, 0.2f), {{fmParam(1, FmFine), 7}}, env(0, 0.9f, 2, 1, 1.5f), env(1, 1, 2, 1, 1.5f), env(2, 1, 2, 1, 1.5f),
+                            env(3, 1, 2, 1, 1.5f)})},
+      {"Warm FM pad", cat({off23, {{FmVibrato, 4}, {FmLfoRate, 0.5f}}, rl(1, 1, 0.18f), {{fmParam(1, FmFine), 5}}, env(1, 1.2f, 2, 1, 1.5f),
+                           env(0, 0.9f, 2, 1, 1.8f)})},
+      {"Evolving pad", cat({{{FmAlgorithm, 4}, {FmLfoIndex, 0.6f}, {FmLfoRate, 0.15f}}, rl(1, 3, 0.4f), rl(2, 1, 0.7f), rl(3, 2, 0.3f),
+                            env(0, 1.5f, 3, 1, 2), env(1, 2, 3, 1, 2), env(2, 1.5f, 3, 1, 2), env(3, 2.5f, 3, 1, 2)})},
+      // Keys
+      {"Bright EP", cat({{{FmAlgorithm, 4}}, rl(1, 14, 0.12f), env(1, 0.001f, 0.15f, 0, 0.2f), rl(2, 1, 0.6f), rl(3, 1, 0.3f),
+                         env(3, 0.002f, 1.5f, 0.1f, 0.4f), env(0, 0.001f, 3, 0, 0.4f), env(2, 0.001f, 2.5f, 0, 0.4f)})},
+      {"Mellow EP", cat({off23, rl(1, 1, 0.25f), env(1, 0.002f, 1, 0.05f, 0.3f), env(0, 0.002f, 3, 0, 0.4f)})},
+      {"Clav FM", cat({off23, {{FmFeedback, 0.2f}}, rl(1, 3, 0.45f), env(1, 0.001f, 0.3f, 0.1f, 0.05f), env(0, 0.001f, 1, 0.3f, 0.06f)})},
+      {"Harpsi FM", cat({{{FmAlgorithm, 3}}, rl(1, 5, 0.3f), rl(2, 1, 0.3f), rl(3, 2, 0.2f), env(1, 0.001f, 0.4f, 0.05f, 0.3f),
+                         env(2, 0.001f, 0.8f, 0.1f, 0.3f), env(0, 0.001f, 2, 0.1f, 0.3f)})},
+      {"Vibe keys", cat({off23, {{FmVibrato, 8}, {FmLfoRate, 6}}, rl(1, 4, 0.2f), env(1, 0.001f, 0.5f, 0, 0.6f), env(0, 0.001f, 3, 0, 0.8f)})},
+      {"Drawbar FM", cat({{{FmAlgorithm, 7}}, rl(0, 1, 1), rl(1, 0.5f, 0.7f), rl(2, 2, 0.5f), rl(3, 3, 0.35f), env(0, 0.005f, 1, 1, 0.08f),
+                          env(1, 0.005f, 1, 1, 0.08f), env(2, 0.005f, 1, 1, 0.08f), env(3, 0.005f, 1, 1, 0.08f)})},
+      {"Toy piano FM", cat({off23, rl(1, 7, 0.25f), env(1, 0.001f, 0.2f, 0, 0.2f), env(0, 0.001f, 1, 0, 0.3f)})},
+      // Pluck
+      {"Koto pluck", cat({off23, {{FmFeedback, 0.15f}}, rl(1, 3, 0.4f), env(1, 0.001f, 0.25f, 0, 0.2f), env(0, 0.001f, 0.9f, 0, 0.3f)})},
+      {"Harp pluck", cat({off23, rl(1, 2, 0.25f), env(1, 0.001f, 0.3f, 0, 0.4f), env(0, 0.001f, 1.5f, 0, 0.6f)})},
+      {"Steel pluck", cat({off23, rl(1, 6, 0.3f), env(1, 0.001f, 0.12f, 0, 0.2f), env(0, 0.001f, 1.2f, 0, 0.4f)})},
+      {"Muted pluck", cat({off23, rl(1, 1, 0.3f), env(1, 0.001f, 0.06f, 0, 0.05f), env(0, 0.001f, 0.25f, 0, 0.08f)})},
+      {"Glass pluck", cat({{{FmAlgorithm, 4}}, rl(1, 2, 0.2f), rl(2, 4, 0.4f), rl(3, 1, 0.2f), env(0, 0.001f, 0.8f, 0, 0.3f),
+                           env(1, 0.001f, 0.3f, 0, 0.3f), env(2, 0.001f, 0.5f, 0, 0.3f), env(3, 0.001f, 0.2f, 0, 0.3f)})},
+      // Bell
+      {"Tubular bell", cat({{{FmAlgorithm, 4}}, rl(1, 3.5f, 0.4f), rl(2, 1, 0.5f), rl(3, 1.4f, 0.3f), env(0, 0.001f, 5, 0, 3),
+                            env(1, 0.001f, 3, 0, 3), env(2, 0.001f, 4, 0, 3), env(3, 0.001f, 2, 0, 3)})},
+      {"Crystal bell", cat({off23, rl(1, 7, 0.3f), env(1, 0.001f, 1.5f, 0, 2), env(0, 0.001f, 3, 0, 2)})},
+      {"Gamelan", cat({{{FmAlgorithm, 4}}, rl(1, 2.76f, 0.45f), rl(2, 1.5f, 0.5f), rl(3, 3.1f, 0.25f), env(0, 0.001f, 3, 0, 2),
+                       env(1, 0.001f, 1.5f, 0, 2), env(2, 0.001f, 2.5f, 0, 2), env(3, 0.001f, 1, 0, 2)})},
+      {"Wind chime FM", cat({off23, rl(1, 9, 0.35f), env(1, 0.001f, 0.8f, 0, 1.5f), env(0, 0.001f, 2, 0, 1.5f), {{FmOctave, 1}}})},
+      {"Low bell", cat({{{FmAlgorithm, 4}, {FmOctave, -1}}, rl(1, 1.41f, 0.4f), rl(2, 1, 0.4f), rl(3, 3.5f, 0.2f), env(0, 0.001f, 4, 0, 2.5f),
+                        env(1, 0.001f, 2.5f, 0, 2.5f), env(2, 0.001f, 3, 0, 2.5f), env(3, 0.001f, 1.5f, 0, 2.5f)})},
+      // Brass & Strings
+      {"Bowed FM", cat({off23, {{FmVibrato, 10}, {FmLfoRate, 5}}, rl(1, 1, 0.3f), env(1, 0.3f, 1, 0.3f, 0.5f), env(0, 0.25f, 1, 1, 0.6f)})},
+      {"Horn section", cat({off23, {{FmFeedback, 0.25f}}, rl(1, 1, 0.5f), env(1, 0.07f, 0.5f, 0.4f, 0.2f), env(0, 0.04f, 1, 0.9f, 0.25f)})},
+      {"FM strings", cat({{{FmAlgorithm, 4}, {FmVibrato, 8}}, rl(1, 1, 0.3f), rl(2, 1, 0.8f), rl(3, 1, 0.3f), {{fmParam(2, FmFine), 9}},
+                          env(0, 0.4f, 1, 1, 0.8f), env(1, 0.5f, 1, 1, 0.8f), env(2, 0.4f, 1, 1, 0.8f), env(3, 0.5f, 1, 1, 0.8f)})},
+      // Texture
+      {"Metal drift", cat({{{FmAlgorithm, 1}, {FmLfoIndex, 0.7f}, {FmLfoRate, 0.2f}}, rl(1, 1.41f, 0.4f), rl(2, 2.3f, 0.35f), rl(3, 0.5f, 0.3f),
+                           env(0, 1.5f, 3, 1, 2), env(1, 2, 3, 1, 2), env(2, 2, 3, 1, 2), env(3, 2, 3, 1, 2)})},
+      {"Noise cloud", cat({{{FmFeedback, 0.8f}, {FmAlgorithm, 0}}, rl(1, 1, 0.5f), rl(2, 1.5f, 0.5f), rl(3, 1, 0.8f), env(0, 1, 3, 1, 2),
+                           env(1, 1, 3, 1, 2), env(2, 1, 3, 1, 2), env(3, 1, 3, 1, 2)})},
+      // Sequence
+      {"Arp blips", cat({off23, rl(1, 2, 0.35f), env(1, 0.001f, 0.08f, 0, 0.05f), env(0, 0.001f, 0.2f, 0.1f, 0.08f)})},
+      // FX
+      {"Zap", cat({mono, off23, {{FmPitchEnv, 24}}, rl(1, 1, 0.4f), env(1, 0.001f, 0.5f, 0.1f, 0.2f), env(0, 0.001f, 0.7f, 0, 0.3f)})},
+  };
+  p.presets.insert(p.presets.end(), more.begin(), more.end());
+  // Levels fitted to the category phrase (K-481).
+  for (const auto& [name, level] : std::initializer_list<std::pair<const char*, float>>{
+           {"Init", 0.323f}, {"Deep FM bass", 0.578f}, {"Punch bass", 0.567f}, {"Growl FM", 0.530f}, {"Wood bass", 0.753f},
+           {"Sub thump", 0.528f}, {"Glide bass", 0.566f}, {"Metal bass", 0.613f}, {"Bright FM lead", 0.266f},
+           {"Flute lead", 0.277f}, {"Reed lead", 0.236f}, {"Square FM lead", 0.210f}, {"Hollow FM lead", 0.269f},
+           {"Sitar lead", 0.273f}, {"Soft FM pad", 0.318f}, {"Glass FM pad", 0.704f}, {"Choir FM pad", 0.764f},
+           {"Warm FM pad", 0.206f}, {"Evolving pad", 0.283f}, {"Bright EP", 0.290f}, {"Mellow EP", 0.229f},
+           {"Clav FM", 0.249f}, {"Harpsi FM", 0.221f}, {"Vibe keys", 0.214f}, {"Drawbar FM", 0.490f}, {"Toy piano FM", 0.305f},
+           {"Koto pluck", 0.347f}, {"Harp pluck", 0.253f}, {"Steel pluck", 0.316f}, {"Muted pluck", 0.623f},
+           {"Glass pluck", 0.606f}, {"Tubular bell", 0.246f}, {"Crystal bell", 0.182f}, {"Gamelan", 0.354f},
+           {"Wind chime FM", 0.184f}, {"Low bell", 0.297f}, {"Bowed FM", 0.157f}, {"Horn section", 0.173f},
+           {"FM strings", 0.304f}, {"Metal drift", 0.257f}, {"Noise cloud", 0.137f}, {"Arp blips", 0.518f}, {"Zap", 0.729f}})
+    for (auto& pr : p.presets)
+      if (pr.name == name) pr.values.push_back({FmVolume, level});
   v.push_back(p);
 }
 
@@ -554,9 +901,87 @@ GL_NOINLINE void addInfo10(std::vector<PluginInfo>& v) {
   p.midiOutput = true;  // K-438: the sequence goes out on the channel's MIDI output port
   p.sequencerParams = {AcSeqOn};
   p.editorWidth = 920;
-  p.presets = {{"Classic", {}}, {"Squelch", {{AcCutoff, 300.f}, {AcReso, 0.9f}, {AcEnvMod, 0.85f}, {AcDecay, 0.4f}}},
-               {"Square sub", {{AcWave, 1.f}, {AcCutoff, 900.f}, {AcReso, 0.3f}, {AcEnvMod, 0.2f}}},
-               {"Dirty", {{AcDrive, 0.8f}, {AcReso, 0.8f}}}};
+  p.presets = {{"Classic", {{AcVolume, 0.31f}}}, {"Squelch", {{AcVolume, 0.25f}, {AcCutoff, 300.f}, {AcReso, 0.9f}, {AcEnvMod, 0.85f}, {AcDecay, 0.4f}}},
+               {"Square sub", {{AcVolume, 0.24f}, {AcWave, 1.f}, {AcCutoff, 900.f}, {AcReso, 0.3f}, {AcEnvMod, 0.2f}}},
+               {"Dirty", {{AcVolume, 0.24f}, {AcDrive, 0.8f}, {AcReso, 0.8f}}}};
+  {  // K-481 bank (2026-12-13): the rest of the 48, Init first. Volume fitted to -13 LUFS on the category phrase.
+    using Vals = std::vector<std::pair<int, float>>;
+    auto P = [&](const char* name, Vals vals) { p.presets.push_back({name, std::move(vals)}); };
+    // A 16-step pattern: "-" rest, "~" tie, else <note 0-12><d|m|u octave>[a accent][s slide].
+    auto S = [&](const char* name, const char* steps, Vals vals) {
+      vals.push_back({AcSeqOn, 1.f});
+      int k = 0;
+      for (const char* c = steps; *c && k < kAcSteps;) {
+        while (*c == ' ') ++c;
+        if (!*c) break;
+        float gate = 1, note = 0, oct = 1, acc = 0, sl = 0;
+        if (*c == '-') gate = 0, ++c;
+        else if (*c == '~') gate = 2, ++c;
+        else {
+          note = static_cast<float>(std::strtol(c, const_cast<char**>(&c), 10));
+          if (*c == 'd') oct = 0, ++c;
+          else if (*c == 'm') oct = 1, ++c;
+          else if (*c == 'u') oct = 2, ++c;
+          for (; *c == 'a' || *c == 's'; ++c) (*c == 'a' ? acc : sl) = 1;
+        }
+        vals.push_back({acStep(k, AcStepNote), note}), vals.push_back({acStep(k, AcStepOctave), oct});
+        vals.push_back({acStep(k, AcStepAccent), acc}), vals.push_back({acStep(k, AcStepSlide), sl});
+        vals.push_back({acStep(k, AcStepGate), gate});
+        ++k;
+      }
+      vals.push_back({AcSeqLength, static_cast<float>(k)});
+      P(name, std::move(vals));
+    };
+    p.presets.insert(p.presets.begin(), {"Init", {{AcVolume, 0.275f}}});
+    // Bass
+    P("Sub Thump", {{AcWave, 1}, {AcCutoff, 200}, {AcReso, 0}, {AcEnvMod, 0.1f}, {AcDecay, 0.1f}, {AcAccent, 0.9f}, {AcVolume, 0.261f}});
+    P("Round Sub", {{AcWave, 1}, {AcCutoff, 300}, {AcReso, 0.2f}, {AcEnvMod, 0.15f}, {AcDecay, 0.4f}, {AcVolume, 0.255f}});
+    P("Soft Saw", {{AcCutoff, 450}, {AcReso, 0.4f}, {AcEnvMod, 0.35f}, {AcDecay, 0.5f}, {AcVolume, 0.312f}});
+    P("Rubber Line", {{AcCutoff, 250}, {AcReso, 0.85f}, {AcEnvMod, 0.7f}, {AcDecay, 0.35f}, {AcSlide, 0.1f}, {AcVolume, 0.249f}});
+    P("Hollow Square", {{AcWave, 1}, {AcCutoff, 600}, {AcReso, 0.6f}, {AcEnvMod, 0.5f}, {AcPulseWidth, 0.3f}, {AcVolume, 0.251f}});
+    P("Bright Squelch", {{AcCutoff, 700}, {AcReso, 0.92f}, {AcEnvMod, 0.9f}, {AcDecay, 0.3f}, {AcVolume, 0.262f}});
+    P("Dark Growl", {{AcCutoff, 150}, {AcReso, 0.8f}, {AcDrive, 0.7f}, {AcDriveTone, 3000}, {AcVolume, 0.241f}});
+    P("Gritty Line", {{AcCutoff, 400}, {AcReso, 0.7f}, {AcDrive, 0.9f}, {AcClicks, 0.3f}, {AcVolume, 0.259f}});
+    P("Blend Bass", {{AcBlend, 0.5f}, {AcCutoff, 500}, {AcReso, 0.5f}, {AcVolume, 0.435f}});
+    P("PWM Bass", {{AcWave, 1}, {AcPwmDepth, 0.3f}, {AcPwmRate, 0.5f}, {AcCutoff, 700}, {AcReso, 0.4f}, {AcVolume, 0.256f}});
+    P("Long Decay", {{AcDecay, 1.2f}, {AcEnvMod, 0.6f}, {AcReso, 0.75f}, {AcVolume, 0.306f}});
+    P("Short Blip", {{AcDecay, 0.06f}, {AcEnvMod, 0.9f}, {AcReso, 0.8f}, {AcVolume, 0.295f}});
+    P("Accent Bite", {{AcAccent, 1}, {AcAccentDecay, 0.1f}, {AcAccentThresh, 0.5f}, {AcVolume, 0.215f}});
+    P("Key Tracked", {{AcKeyFollow, 0.8f}, {AcCutoff, 300}, {AcReso, 0.7f}, {AcVolume, 0.308f}});
+    P("Lean Bass", {{AcHighPass, 120}, {AcCutoff, 900}, {AcReso, 0.5f}, {AcVolume, 0.449f}});
+    P("Vintage Square", {{AcWave, 1}, {AcVintage, 1}, {AcCutoff, 800}, {AcVolume, 0.265f}});
+    P("Muted Line", {{AcCutoff, 120}, {AcReso, 0.5f}, {AcEnvMod, 0.3f}, {AcDecay, 0.2f}, {AcVolume, 0.323f}});
+    P("Howl", {{AcCutoff, 350}, {AcReso, 1}, {AcEnvMod, 0.95f}, {AcDrive, 0.5f}, {AcVolume, 0.221f}});
+    P("Thick Drive", {{AcDrive, 0.6f}, {AcDriveTone, 6000}, {AcBlend, 0.3f}, {AcVolume, 0.318f}});
+    P("Click Bass", {{AcWave, 1}, {AcClicks, 1}, {AcDecay, 0.1f}, {AcCutoff, 700}, {AcReso, 0.3f}, {AcEnvMod, 0.4f}, {AcVolume, 0.239f}});
+    P("Tuned Down", {{AcTuning, -12}, {AcCutoff, 600}, {AcReso, 0.5f}, {AcVolume, 0.408f}});
+    P("Slow Slide", {{AcSlide, 0.3f}, {AcReso, 0.8f}, {AcVolume, 0.289f}});
+    P("Narrow Square", {{AcWave, 1}, {AcPulseWidth, 0.12f}, {AcCutoff, 1000}, {AcReso, 0.4f}, {AcVolume, 0.326f}});
+    P("Soft Drive", {{AcDrive, 0.4f}, {AcDriveTone, 2500}, {AcReso, 0.5f}, {AcVolume, 0.284f}});
+    // Lead
+    P("High Squelch", {{AcTuning, 12}, {AcReso, 0.9f}, {AcEnvMod, 0.8f}, {AcVolume, 0.314f}});
+    P("Square Lead", {{AcWave, 1}, {AcTuning, 12}, {AcCutoff, 2000}, {AcReso, 0.3f}, {AcEnvMod, 0.3f}, {AcVolume, 0.216f}});
+    P("Sliding Lead", {{AcTuning, 12}, {AcSlide, 0.2f}, {AcCutoff, 1200}, {AcReso, 0.6f}, {AcVolume, 0.263f}});
+    P("Driven Lead", {{AcTuning, 12}, {AcDrive, 0.8f}, {AcCutoff, 900}, {AcReso, 0.7f}, {AcVolume, 0.219f}});
+    P("Thin Lead", {{AcTuning, 12}, {AcHighPass, 300}, {AcCutoff, 2500}, {AcReso, 0.5f}, {AcVolume, 0.257f}});
+    // Pluck
+    P("Short Pluck", {{AcDecay, 0.05f}, {AcReso, 0.4f}, {AcEnvMod, 0.8f}, {AcCutoff, 900}, {AcVolume, 0.301f}});
+    P("Wood Pluck", {{AcWave, 1}, {AcDecay, 0.08f}, {AcCutoff, 600}, {AcReso, 0.3f}, {AcVolume, 0.241f}});
+    P("Bright Blip", {{AcClicks, 0.5f}, {AcDecay, 0.04f}, {AcCutoff, 1500}, {AcReso, 0.6f}, {AcVolume, 0.294f}});
+    P("Resonant Tick", {{AcDecay, 0.03f}, {AcReso, 0.95f}, {AcEnvMod, 1}, {AcCutoff, 400}, {AcVolume, 0.236f}});
+    // Sequence (the built-in sequencer; keys transpose it)
+    S("Steady Eights", "0m - 0m - 0m - 0ma - 0m - 0m - 0m - 0ma -", {{AcVolume, 0.535f}});
+    S("Octave Jumps", "0d 0m 0d 0u 0d 0m 0da 0u 0d 0m 0d 0u 0d 0ms 0u 0m", {{AcReso, 0.8f}, {AcVolume, 0.411f}});
+    S("Slide Walk", "0m 3ms 5m 7ma 5ms 3m 0m - 0m 3ms 5m 10ua 7ms 5m 3m -", {{AcSlide, 0.08f}, {AcVolume, 0.365f}});
+    S("Offbeat Pump", "- 0m - 0ma - 0m - 0m - 0m - 0ma - 0m - 7m", {{AcEnvMod, 0.7f}, {AcVolume, 0.516f}});
+    S("Minor Run", "0m 3m 7m 10m 12m 10m 7m 3ma 0m 3m 7m 10m 12us 10m 7m 3m", {{AcDecay, 0.15f}, {AcVolume, 0.388f}});
+    S("Tied Groove", "0ma ~ 0m - 7m ~ 5ms 3m 0ma ~ - 0m 10d ~ 0m -", {{AcReso, 0.75f}, {AcVolume, 0.354f}});
+    S("Sparse Hits", "0ma - - - - - 7m - - - 0m - - 3ma - -", {{AcDecay, 0.6f}, {AcVolume, 0.672f}});
+    // FX
+    P("Zap Down", {{AcTuning, 12}, {AcDecay, 0.05f}, {AcEnvMod, 1}, {AcReso, 1}, {AcVolume, 0.216f}});
+    P("Growl Sweep", {{AcDecay, 2}, {AcEnvMod, 1}, {AcReso, 0.95f}, {AcDrive, 0.5f}, {AcVolume, 0.216f}});
+    P("Ring Out", {{AcReso, 1}, {AcCutoff, 2000}, {AcEnvMod, 0}, {AcHighPass, 200}, {AcVolume, 0.181f}});
+  }
   v.push_back(p);
 }
 
@@ -587,7 +1012,40 @@ GL_NOINLINE void addInfo11(std::vector<PluginInfo>& v) {
   p.editorWidth = 880;
   p.presets = {{"Classic tine", {}}, {"Soft", {{KyHardness, 0.2f}, {KyMuffle, 4000.f}, {KyTremDepth, 0.f}}},
                {"Bright bark", {{KyHardness, 0.85f}, {KyDrive, 0.5f}, {KyTreble, 4.f}}},
-               {"Wide tremolo", {{KyTremDepth, 0.6f}, {KyTremRate, 5.5f}, {KyStereo, 1.f}}}};
+               {"Wide tremolo", {{KyTremDepth, 0.6f}, {KyTremRate, 5.5f}, {KyStereo, 1.f}}},
+               // K-481 bank (2026-12-14): new presets by category, levelled below.
+               {"Concert Grand", {{KyModel, 4.f}, {KyHardness, 0.5f}, {KyDecay, 8.f}, {KyRelease, 0.6f}, {KyTremDepth, 0.f}, {KyStereo, 0.8f}, {KyDrive, 0.f}, {KyVolume, 0.6871f}}},
+               {"Soft Grand", {{KyModel, 4.f}, {KyHardness, 0.25f}, {KyMuffle, 5000.f}, {KyDecay, 7.f}, {KyTremDepth, 0.f}, {KyDrive, 0.f}, {KyVolume, 0.6556f}}},
+               {"Bright Grand", {{KyModel, 4.f}, {KyHardness, 0.75f}, {KyTreble, 4.f}, {KyDecay, 7.f}, {KyTremDepth, 0.f}, {KyDrive, 0.f}, {KyVolume, 0.8747f}}},
+               {"Parlour Upright", {{KyModel, 5.f}, {KyHardness, 0.5f}, {KyDecay, 5.f}, {KyTremDepth, 0.f}, {KyDetune, 6.f}, {KyDrive, 0.f}, {KyVolume, 0.9213f}}},
+               {"Honky Upright", {{KyModel, 5.f}, {KyHardness, 0.6f}, {KyDetune, 18.f}, {KyDecay, 4.f}, {KyTremDepth, 0.f}, {KyDrive, 0.05f}, {KyVolume, 1.0000f}}},
+               {"Felt Upright", {{KyModel, 5.f}, {KyHardness, 0.15f}, {KyMuffle, 2500.f}, {KyDecay, 4.f}, {KyRelease, 0.4f}, {KyTremDepth, 0.f}, {KyDrive, 0.f}, {KyVolume, 0.7401f}}},
+               {"Reed Bark", {{KyModel, 1.f}, {KyHardness, 0.7f}, {KyDrive, 0.45f}, {KyTremDepth, 0.f}, {KyVolume, 0.4134f}}},
+               {"Reed Tremolo", {{KyModel, 1.f}, {KyHardness, 0.45f}, {KyTremDepth, 0.5f}, {KyTremRate, 5.f}, {KyStereo, 0.8f}, {KyVolume, 0.5646f}}},
+               {"Mellow Reed", {{KyModel, 1.f}, {KyHardness, 0.25f}, {KyMuffle, 3500.f}, {KyTremDepth, 0.1f}, {KyDrive, 0.f}, {KyVolume, 0.4643f}}},
+               {"Auto-pan Tine", {{KyModMode, 1.f}, {KyTremDepth, 0.7f}, {KyTremRate, 3.f}, {KyStereo, 1.f}, {KyVolume, 0.4822f}}},
+               {"Velvet Tine", {{KyModel, 3.f}, {KyHardness, 0.2f}, {KyMuffle, 3000.f}, {KyTremDepth, 0.2f}, {KyTremRate, 3.5f}, {KyDrive, 0.f}, {KyVolume, 0.5190f}}},
+               {"Crystal Tine", {{KyModel, 2.f}, {KyHardness, 0.6f}, {KyTreble, 3.f}, {KyStereo, 0.9f}, {KyTremDepth, 0.25f}, {KyVolume, 0.4672f}}},
+               {"Driven Tine", {{KyModel, 2.f}, {KyHardness, 0.8f}, {KyDrive, 0.7f}, {KyTreble, 2.f}, {KyTremDepth, 0.f}, {KyVolume, 0.3938f}}},
+               {"Ballad Keys", {{KyModel, 3.f}, {KyHardness, 0.35f}, {KyDecay, 6.f}, {KyRelease, 0.8f}, {KyTremDepth, 0.15f}, {KyTremRate, 2.5f}, {KyStereo, 0.8f}, {KyVolume, 0.4259f}}},
+               {"Stretched Grand", {{KyModel, 4.f}, {KyStretch, 20.f}, {KyHardness, 0.55f}, {KyDecay, 9.f}, {KyTremDepth, 0.f}, {KyDrive, 0.f}, {KyVolume, 0.7916f}}},
+               {"Bell Tine", {{KyModel, 2.f}, {KyHardness, 1.f}, {KyTreble, 8.f}, {KyDecay, 5.f}, {KyRelease, 1.f}, {KyTremDepth, 0.f}, {KyTune, 0.f}, {KyVolume, 0.4061f}}},
+               {"Music Box Keys", {{KyModel, 2.f}, {KyHardness, 0.9f}, {KyTreble, 6.f}, {KyDecay, 2.f}, {KyRelease, 0.6f}, {KyMuffle, 16000.f}, {KyTremDepth, 0.f}, {KyVolume, 0.4590f}}},
+               {"Stopped Keys", {{KyModel, 0.f}, {KyHardness, 0.65f}, {KyDecay, 1.5f}, {KyRelease, 0.15f}, {KyMuffle, 6000.f}, {KyTremDepth, 0.f}, {KyDrive, 0.f}, {KyVolume, 0.6503f}}},
+               {"Haze Keys", {{KyModel, 3.f}, {KyHardness, 0.2f}, {KyMuffle, 1500.f}, {KyDecay, 12.f}, {KyRelease, 3.f}, {KyTremDepth, 0.6f}, {KyTremRate, 0.6f}, {KyModMode, 1.f}, {KyStereo, 1.f}, {KyVolume, 0.4460f}}},
+               {"Night Tines", {{KyModel, 0.f}, {KyHardness, 0.3f}, {KyMuffle, 5000.f}, {KyDecay, 8.f}, {KyRelease, 1.2f}, {KyTremDepth, 0.3f}, {KyTremRate, 2.f}, {KyModMode, 1.f}, {KyStereo, 0.9f}, {KyVolume, 0.3996f}}}};
+  // K-481 batch 3 (2026-12-12): each failing preset's level, fitted to -13 LUFS on its category phrase (true
+  // peak at most -0.5 dBTP): replaces the preset's own value, or adds one.
+  for (const auto& [name, level] : std::initializer_list<std::pair<const char*, float>>{
+      {"Soft", 0.4475f},
+      {"Bright bark", 0.4749f}})
+    for (auto& pr : p.presets)
+      if (pr.name == name) {
+        bool set = false;
+        for (auto& kv : pr.values)
+          if (kv.first == KyVolume) kv.second = level, set = true;
+        if (!set) pr.values.push_back({KyVolume, level});
+      }
   v.push_back(p);
 }
 
@@ -716,7 +1174,19 @@ GL_NOINLINE void addInfo12(std::vector<PluginInfo>& v) {
   for (int pid = Slice3Base; pid < Slice3Base + kMaxSlices * SliceFields3; ++pid) layerB(pid);
   p.presets = {{"Transients", {}}, {"Even 16ths, mono", {{SlMode, 3.f}, {SlMono, 1.f}}}, {"Fit to tempo", {{SlFitTempo, 1.f}, {SlFitKeepPitch, 1.f}, {SlMono, 1.f}}},
                {"On the beat, 8ths", {{SlMode, static_cast<float>(SlModeGrid)}, {SlGridDiv, 3.f}, {SlMono, 1.f}}},
-               {"Lo-fi", {{SlFilterType, 1.f}, {SlCutoff, 3000.f}, {SlPitch, -2.f}}}};
+               {"Lo-fi", {{SlFilterType, 1.f}, {SlCutoff, 3000.f}, {SlPitch, -2.f}}},
+               // K-481 bank (2026-12-15): new presets (sample-shaping: unity gain against the source).
+               {"Sixteen even slices", {{SlMode, 3.f}, {SlVolume, 1.0000f}}},
+               {"Thirty-two stutter", {{SlMode, 4.f}, {SlMono, 1.f}, {SlRelease, 0.005f}, {SlVolume, 1.0000f}}},
+               {"Quarter grid", {{SlMode, static_cast<float>(SlModeGrid)}, {SlGridDiv, 2.f}, {SlMono, 1.f}, {SlVolume, 0.8259f}}},
+               {"Triplet grid", {{SlMode, static_cast<float>(SlModeGrid)}, {SlGridDiv, 7.f}, {SlMono, 1.f}, {SlVolume, 1.0000f}}},
+               {"Reverse slices", {{SlReverse, 1.f}, {SlAttack, 0.01f}, {SlRelease, 0.05f}, {SlVolume, 0.9661f}}},
+               {"Octave down chops", {{SlPitch, -12.f}, {SlMono, 1.f}, {SlVolume, 0.9427f}}},
+               {"Pitched up chops", {{SlPitch, 7.f}, {SlMono, 1.f}, {SlVolume, 1.0000f}}},
+               {"Sensitive transients", {{SlSensitivity, 0.8f}, {SlMinGap, 0.03f}, {SlVolume, 0.9465f}}},
+               {"Gentle fades", {{SlFadeIn, 0.15f}, {SlFadeOut, 0.3f}, {SlAttack, 0.02f}, {SlRelease, 0.15f}, {SlVolume, 1.0000f}}},
+               {"Dark slices", {{SlFilterType, 1.f}, {SlCutoff, 2500.f}, {SlReso, 0.15f}, {SlVolume, 1.0000f}}},
+               {"Held slices", {{SlHold, 1.f}, {SlPlayToEnd, 1.f}, {SlMono, 1.f}, {SlVolume, 1.0000f}}}};
   p.legacyDefaults.push_back({SlFitKeepPitch, 0.f});  // K-351: states saved before Keep pitch keep the pitch following the tempo
   p.editorWidth = 820;
   v.push_back(p);
@@ -750,9 +1220,22 @@ GL_NOINLINE void addInfo13(std::vector<PluginInfo>& v) {
   p.params[GrLevel] = ch("Level", {"Classic", "Balanced"}, 1);
   p.legacyModelParam = GrLevel;  // K-341: songs saved before keep their level
   p.editorWidth = 920;  // K-401 Batch 8 Option A Dusk Grid width
-  p.presets = {{"Cloud", {}}, {"Glitch", {{GrSize, 0.02f}, {GrDensity, 60.f}, {GrSpread, 0.5f}}},
+  p.presets = {{"Cloud", {{GrVolume, 0.4713f}}}, {"Glitch", {{GrSize, 0.02f}, {GrDensity, 60.f}, {GrSpread, 0.5f}}},
                {"Pad", {{GrSize, 0.25f}, {GrDensity, 12.f}, {GrAttack, 1.2f}, {GrRelease, 3.f}}},
-               {"Scan", {{GrFreeze, 0.f}, {GrSpread, 0.02f}}}};
+               {"Scan", {{GrFreeze, 0.f}, {GrSpread, 0.02f}}},
+               // K-481 bank (2026-12-15): new presets (sample-shaping: unity gain against the source).
+               {"Fine mist", {{GrSize, 0.04f}, {GrDensity, 80.f}, {GrSpread, 0.3f}, {GrStereo, 1.f}, {GrAttack, 0.4f}, {GrRelease, 2.f}, {GrVolume, 0.4911f}}},
+               {"Crawl scan", {{GrFreeze, 0.f}, {GrSpeed, 0.25f}, {GrSize, 0.15f}, {GrDensity, 20.f}, {GrSpread, 0.05f}, {GrVolume, 0.6046f}}},
+               {"Reverse scan", {{GrFreeze, 0.f}, {GrSpeed, -0.5f}, {GrSize, 0.1f}, {GrDensity, 25.f}, {GrVolume, 0.4203f}}},
+               {"Shimmer up", {{GrSize, 0.2f}, {GrDensity, 15.f}, {GrPitch, 12.f}, {GrPitchRand, 0.2f}, {GrAttack, 0.8f}, {GrRelease, 2.5f}, {GrVolume, 0.6530f}}},
+               {"Low grains", {{GrSize, 0.25f}, {GrDensity, 12.f}, {GrPitch, -12.f}, {GrAttack, 0.6f}, {GrRelease, 2.f}, {GrVolume, 0.6182f}}},
+               {"Scattered pitch", {{GrSize, 0.06f}, {GrDensity, 40.f}, {GrPitchRand, 7.f}, {GrSpread, 0.4f}, {GrVolume, 0.4892f}}},
+               {"Wobble cloud", {{GrSize, 0.12f}, {GrDensity, 20.f}, {GrWobble, 1.f}, {GrWobbleRate, 3.f}, {GrVolume, 0.5231f}}},
+               {"Grain steps", {{GrKeyMode, 2.f}, {GrTransientHold, 0.15f}, {GrSize, 0.05f}, {GrDensity, 30.f}, {GrVolume, 0.3935f}}},
+               {"Position keys", {{GrKeyMode, 1.f}, {GrSize, 0.08f}, {GrDensity, 25.f}, {GrRelease, 0.4f}, {GrVolume, 0.4738f}}},
+               {"Grain swell", {{GrSize, 0.3f}, {GrDensity, 10.f}, {GrShape, 0.5f}, {GrAttack, 2.f}, {GrRelease, 4.f}, {GrStereo, 1.f}, {GrVolume, 0.9131f}}},
+               {"Sharp grains", {{GrSize, 0.03f}, {GrShape, 0.05f}, {GrDensity, 50.f}, {GrJitter, 0.5f}, {GrVolume, 0.4648f}}},
+               {"Frozen tone", {{GrSize, 0.4f}, {GrDensity, 30.f}, {GrSpread, 0.f}, {GrPitchRand, 0.f}, {GrAttack, 0.3f}, {GrRelease, 1.5f}, {GrVolume, 1.0000f}}}};
   v.push_back(p);
 }
 
@@ -840,7 +1323,21 @@ GL_NOINLINE void addInfo15(std::vector<PluginInfo>& v) {
                {"Kick punch", {band(0, EqGain, 4), band(0, EqFreq, 55), band(2, EqGain, -4), band(2, EqFreq, 300), band(4, EqGain, 3), band(4, EqFreq, 4000)}},
                {"Air", {band(6, EqGain, 4), band(6, EqFreq, 10000)}},
                {"Telephone", {band(0, EqType, EqLowCut), band(0, EqFreq, 400), fl(0, EqWidth, 0.55f), fl(0, EqFlOrder, EqSteep6), band(6, EqType, EqHighCut),
-                              band(6, EqFreq, 3200), fl(6, EqWidth, 0.55f), fl(6, EqFlOrder, EqSteep6), band(3, EqGain, 6), band(3, EqFreq, 1500)}}};
+                              band(6, EqFreq, 3200), fl(6, EqWidth, 0.55f), fl(6, EqFlOrder, EqSteep6), band(3, EqGain, 6), band(3, EqFreq, 1500),
+                              {EqMain, 7.f}}}};
+  // K-481 batch 16 (2026-12-16): more by task (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Mud cut", {band(2, EqGain, -3.5f), band(2, EqFreq, 300)}},
+      {"Bass weight", {band(0, EqGain, 3), band(0, EqFreq, 70), band(2, EqGain, -2), band(2, EqFreq, 250)}},
+      {"Snare crack", {band(1, EqGain, 2), band(1, EqFreq, 200), band(3, EqGain, -2), band(3, EqFreq, 700), band(4, EqGain, 3), band(4, EqFreq, 5000)}},
+      {"Master sheen", {band(0, EqType, EqLowCut), band(0, EqFreq, 25), fl(0, EqWidth, 0.55f), band(6, EqGain, 1.5f), band(6, EqFreq, 12000)}},
+      {"Warm tilt", {band(0, EqGain, 2), band(0, EqFreq, 200), band(6, EqGain, -3), band(6, EqFreq, 4000)}},
+      {"Bright tilt", {band(0, EqGain, -2), band(0, EqFreq, 200), band(6, EqGain, 3), band(6, EqFreq, 4000)}},
+      {"De-ess band", {band(5, EqGain, -4), band(5, EqFreq, 6500)}},
+      {"Guitar clarity", {band(0, EqType, EqLowCut), band(0, EqFreq, 90), fl(0, EqWidth, 0.55f), band(2, EqGain, -2), band(2, EqFreq, 400), band(4, EqGain, 2), band(4, EqFreq, 2500)}},
+      {"Hollow mids", {band(3, EqGain, -9), band(3, EqFreq, 900), {EqMain, 1.f}}},
+      {"Sub tighten", {band(0, EqType, EqLowCut), band(0, EqFreq, 30), fl(0, EqWidth, 0.55f), fl(0, EqFlOrder, EqSteep6), band(1, EqGain, -2), band(1, EqFreq, 150)}},
+  });
   v.push_back(p);
 }
 
@@ -866,6 +1363,19 @@ GL_NOINLINE void addInfo16(std::vector<PluginInfo>& v) {
   p.presets = {{"Open", {}}, {"Dark", {{FltCutoff, 1200.f}}}, {"Telephone band", {{FltMode, 1.f}, {FltCutoff, 1500.f}, {FltReso, 0.4f}}},
                {"Steep sweep", {{FltSlope, 1.f}, {FltCutoff, 900.f}, {FltReso, 0.5f}}}, {"Air shelf", {{FltMode, 6.f}, {FltCutoff, 9000.f}, {FltGain, 4.f}}}};
   p.presets.push_back({"Classic sweep", {{FltModel, 1.f}, {FltCutK, 0.45f}, {FltResK, 0.7f}, {FltHPLevel, 0.f}, {FltDcBlock, 1.f}}});
+  // K-481 batch 16 (2026-12-16): more by task (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Gentle lowpass", {{FltCutoff, 6000.f}}},
+      {"Low rumble cut", {{FltMode, 2.f}, {FltCutoff, 60.f}}},
+      {"Vocal highpass", {{FltMode, 2.f}, {FltCutoff, 90.f}}},
+      {"Resonant 24", {{FltSlope, 1.f}, {FltCutoff, 1500.f}, {FltReso, 0.65f}}},
+      {"Half-wet dark", {{FltCutoff, 800.f}, {FltMix, 0.5f}}},
+      {"Notch 1k", {{FltMode, 3.f}, {FltCutoff, 1000.f}, {FltReso, 0.5f}}},
+      {"Low shelf boost", {{FltMode, 4.f}, {FltCutoff, 150.f}, {FltGain, 3.f}}},
+      {"Presence peak", {{FltMode, 5.f}, {FltCutoff, 3000.f}, {FltGain, 3.f}, {FltReso, 0.3f}}},
+      {"Dark shelf", {{FltMode, 6.f}, {FltCutoff, 5000.f}, {FltGain, -4.f}}},
+      {"Classic warm", {{FltModel, 1.f}, {FltCutK, 0.7f}, {FltResK, 0.2f}, {FltHPLevel, 0.f}, {FltDcBlock, 1.f}}},
+  });
   v.push_back(p);
 }
 
@@ -892,9 +1402,24 @@ GL_NOINLINE void addInfo17(std::vector<PluginInfo>& v) {
   p.presets = {{"Gentle glue", {{CmpThreshold, -14.f}, {CmpRatio, 2.f}, {CmpAttack, 0.01f}, {CmpRelease, 0.2f}, {CmpMakeup, 2.f}}},
                {"Punchy drums", {{CmpThreshold, -20.f}, {CmpRatio, 4.f}, {CmpAttack, 0.02f}, {CmpRelease, 0.08f}, {CmpMakeup, 4.f}}},
                {"Vocal leveler", {{CmpThreshold, -22.f}, {CmpRatio, 3.f}, {CmpAttack, 0.003f}, {CmpRelease, 0.15f}, {CmpMakeup, 5.f}}},
-               {"Squash", {{CmpThreshold, -32.f}, {CmpRatio, 12.f}, {CmpAttack, 0.0005f}, {CmpRelease, 0.05f}, {CmpMakeup, 10.f}}}};
+               {"Squash", {{CmpThreshold, -30.f}, {CmpRatio, 12.f}, {CmpAttack, 0.0005f}, {CmpRelease, 0.05f}, {CmpMakeup, 14.f}, {CmpLookahead, 3.f}}}};
   // K-2: new instances start where the reference compressor does (0 dB, 1:1, 15 ms, 200 ms, hard).
   setReferenceDefaults(p, {{CmpThreshold, 0}, {CmpRatio, 1}, {CmpAttack, 0.015}, {CmpRelease, 0.2}, {CmpKnee, 0}});
+  // K-481 batch 14 (2026-12-15): more across the effect categories (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Light touch", {{CmpThreshold, -12.f}, {CmpRatio, 1.5f}, {CmpAttack, 0.02f}, {CmpRelease, 0.3f}, {CmpOutput, 0.f}, {CmpKnee, 0.f}}},
+      {"Soft knee", {{CmpThreshold, -18.f}, {CmpRatio, 2.f}, {CmpKnee, 18.f}, {CmpOutput, 3.49f}, {CmpAttack, 0.015f}, {CmpRelease, 0.2f}}},
+      {"Snare snap", {{CmpThreshold, -22.f}, {CmpRatio, 5.f}, {CmpAttack, 0.015f}, {CmpRelease, 0.06f}, {CmpOutput, 4.64f}, {CmpKnee, 0.f}}},
+      {"Room crush", {{CmpThreshold, -35.f}, {CmpRatio, 10.f}, {CmpAttack, 0.001f}, {CmpRelease, 0.1f}, {CmpMix, 0.5f}, {CmpOutput, 5.21f}, {CmpKnee, 0.f}}},
+      {"Kick hold", {{CmpThreshold, -15.f}, {CmpRatio, 3.f}, {CmpAttack, 0.03f}, {CmpRelease, 0.15f}, {CmpOutput, 0.f}, {CmpKnee, 0.f}}},
+      {"Bass even", {{CmpThreshold, -24.f}, {CmpRatio, 4.f}, {CmpAttack, 0.01f}, {CmpRelease, 0.2f}, {CmpDetector, 1.f}, {CmpOutput, 6.58f}, {CmpKnee, 0.f}}},
+      {"Vocal smooth", {{CmpThreshold, -20.f}, {CmpRatio, 2.5f}, {CmpAttack, 0.005f}, {CmpRelease, 0.25f}, {CmpDetector, 1.f}, {CmpOutput, 3.83f}, {CmpKnee, 0.f}}},
+      {"Vocal upfront", {{CmpThreshold, -26.f}, {CmpRatio, 5.f}, {CmpAttack, 0.002f}, {CmpRelease, 0.1f}, {CmpOutput, 9.93f}, {CmpKnee, 0.f}}},
+      {"Mix bus", {{CmpThreshold, -10.f}, {CmpRatio, 2.f}, {CmpAttack, 0.03f}, {CmpRelease, 0.3f}, {CmpKnee, 12.f}, {CmpOutput, 0.f}}},
+      {"Vintage bus", {{CmpCharacter, 1.f}, {CmpThreshold, -14.f}, {CmpRatio, 3.f}, {CmpOutput, 0.f}, {CmpAttack, 0.015f}, {CmpRelease, 0.2f}, {CmpKnee, 0.f}}},
+      {"Slow pump", {{CmpThreshold, -24.f}, {CmpRatio, 4.f}, {CmpAttack, 0.03f}, {CmpRelease, 0.4f}, {CmpOutput, 6.f}, {CmpKnee, 0.f}}},
+      {"Low-cut detector", {{CmpKeyHpf, 150.f}, {CmpThreshold, -18.f}, {CmpRatio, 4.f}, {CmpOutput, 2.62f}, {CmpAttack, 0.015f}, {CmpRelease, 0.2f}, {CmpKnee, 0.f}}},
+  });
   v.push_back(p);
 }
 
@@ -939,11 +1464,25 @@ GL_NOINLINE void addInfo18(std::vector<PluginInfo>& v) {
   p.params[LimGateReleaseW] = wide("Noise release", 0.05);
   p.editorWidth = 820;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark)
-  p.presets = {{"Safety", {}}, {"Loud master", {{LimGain, 6.f}, {LimCeiling, -0.3f}, {LimRelease, 0.06f}}},
+  p.presets = {{"Safety", {}}, {"Loud master", {{LimGain, 6.f}, {LimCeiling, -1.5f}, {LimRelease, 0.06f}}},
                {"Brickwall -1 dB", {{LimCeiling, -1.f}}},
                {"Bus glue", {{LimCompThresh, -18.f}, {LimCompRatio, 2.5f}, {LimCompAttack, 0.01f}, {LimCompRelease, 0.2f}, {LimGain, 3.f}}},
                {"Gated drums", {{LimGateThresh, -38.f}, {LimGateFloor, -60.f}, {LimGateRelease, 0.08f}}}};
   setReferenceDefaults(p, {{LimRange, 1}});
+  // K-481 batch 14 (2026-12-15): more across the effect categories (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Light limit", {{LimCeiling, -3.f}, {LimGain, 0.69f}, {LimRange, 0.f}}},
+      {"Clear limit", {{LimAttack, 0.005f}, {LimCeiling, -4.f}, {LimGain, 1.5f}, {LimRange, 0.f}}},
+      {"Drum limit", {{LimReleaseW, 0.03f}, {LimRelease, 0.03f}, {LimCeiling, -6.f}, {LimGain, 2.89f}, {LimRange, 0.f}}},
+      {"Bass limit", {{LimReleaseW, 0.15f}, {LimRelease, 0.15f}, {LimCeiling, -5.f}, {LimGain, 2.25f}, {LimRange, 0.f}}},
+      {"Vocal limit", {{LimCompThresh, -20.f}, {LimCompRatio, 3.f}, {LimCeiling, -4.f}, {LimGain, 4.f}, {LimRange, 0.f}}},
+      {"Master safety", {{LimSafety, 1.f}, {LimCeiling, -2.f}, {LimGain, 2.f}, {LimRange, 0.f}}},
+      {"Bus comp limit", {{LimCompThresh, -14.f}, {LimCompRatio, 2.f}, {LimCeiling, -3.f}, {LimGain, 3.f}, {LimRange, 0.f}}},
+      {"Saturated limit", {{LimSaturation, -6.f}, {LimCeiling, -5.f}, {LimGain, 5.f}, {LimRange, 0.f}}},
+      {"Crushed limit", {{LimReleaseW, 0.01f}, {LimRelease, 0.01f}, {LimCeiling, -10.f}, {LimGain, 10.f}, {LimRange, 0.f}}},
+      {"Quiet floor", {{LimGateThresh, -30.f}, {LimGateFloor, -20.f}, {LimCeiling, -2.5f}, {LimGain, 0.35f}, {LimRange, 0.f}}},
+      {"Slow release", {{LimReleaseW, 0.5f}, {LimRelease, 0.5f}, {LimCeiling, -6.f}, {LimGain, 2.89f}, {LimRange, 0.f}}},
+  });
   v.push_back(p);
 }
 
@@ -964,6 +1503,22 @@ GL_NOINLINE void addInfo19(std::vector<PluginInfo>& v) {
   p.editorWidth = 800;
   p.presets = {{"Noise gate", {}}, {"Tight drums", {{GtThreshold, -30.f}, {GtHold, 0.005f}, {GtRelease, 0.04f}}},
                {"Gentle", {{GtThreshold, -45.f}, {GtRange, -12.f}, {GtRelease, 0.25f}}}};
+  // K-481 batch 14 (2026-12-15): more across the effect categories (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Light gate", {{GtThreshold, -16.f}, {GtRange, -4.f}}},
+      {"Soft floor", {{GtThreshold, -15.f}, {GtRange, -6.f}, {GtRelease, 0.4f}}},
+      {"Kick gate", {{GtThreshold, -18.f}, {GtKeyLpf, 200.f}, {GtHold, 0.01f}, {GtRelease, 0.05f}, {GtRange, -30.f}}},
+      {"Snare gate", {{GtThreshold, -14.f}, {GtKeyHpf, 200.f}, {GtHold, 0.02f}, {GtRelease, 0.08f}, {GtRange, -8.f}}},
+      {"Hat tidy", {{GtKeyHpf, 2000.f}, {GtThreshold, -14.f}, {GtRange, -8.f}}},
+      {"Bass tidy", {{GtThreshold, -22.f}, {GtKeyLpf, 300.f}, {GtRange, -12.f}, {GtRelease, 0.15f}}},
+      {"Vocal gate", {{GtThreshold, -15.f}, {GtHysteresis, 6.f}, {GtRelease, 0.3f}, {GtRange, -8.f}, {GtLookahead, 2.f}}},
+      {"Bus floor", {{GtThreshold, -17.f}, {GtRange, -3.f}, {GtRelease, 0.5f}}},
+      {"Chop gate", {{GtThreshold, -14.f}, {GtHold, 0.001f}, {GtRelease, 0.01f}}},
+      {"Duck pump", {{GtFlip, 1.f}, {GtThreshold, -14.f}, {GtRange, -4.f}, {GtRelease, 0.2f}}},
+      {"Look-ahead gate", {{GtLookahead, 5.f}, {GtThreshold, -14.f}, {GtRange, -10.f}}},
+      {"Hysteresis gate", {{GtHysteresis, 6.f}, {GtThreshold, -10.f}, {GtRange, -8.f}}},
+      {"Slow open", {{GtAttack, 0.01f}, {GtThreshold, -20.f}, {GtRange, -20.f}}},
+  });
   v.push_back(p);
 }
 
@@ -1034,13 +1589,33 @@ GL_NOINLINE void addInfo20(std::vector<PluginInfo>& v) {
   p.params[DlyTimeSmooth].def = 500;
   p.params[DlyDistType].def = 2;
   p.editorWidth = 960;  // c080: the Echo stage editor (PluginEditorsDelayRef.cpp)
-  p.presets = {{"Quarter note", {}},
+  p.presets = {{"Quarter note", {{DlyWet, 0.4f}}},
                {"Dotted eighth", {{DlyTicks, 144.f}, {DlyFeedback, 0.5f}, {DlyWet, 0.6f}}},
                {"Slapback", {{DlySync, 0.f}, {DlyTimeMs, 110.f}, {DlyFeedback, 0.1f}, {DlyType3, 0.f}, {DlyWet, 0.5f}}},
-               {"Wide ping-pong", {{DlyType3, 2.f}, {DlyTicks, 96.f}, {DlyTimeR, -0.4f}, {DlyFeedback, 0.6f}, {DlyCutoff3, 4500.f}}},
-               {"Tape echo", {{DlyTicks, 144.f}, {DlyFeedback, 0.7f}, {DlyCutoff3, 3500.f}, {DlyModDepth, 0.35f}, {DlyModRate3, 0.6f}, {DlyDistThresh, -6.f}}},
+               {"Wide ping-pong", {{DlyType3, 2.f}, {DlyTicks, 96.f}, {DlyTimeR, -0.4f}, {DlyFeedback, 0.6f}, {DlyCutoff3, 4500.f}, {DlyWet, 0.85f}}},
+               {"Tape echo", {{DlyTicks, 144.f}, {DlyFeedback, 0.7f}, {DlyCutoff3, 3500.f}, {DlyModDepth, 0.35f}, {DlyModRate3, 0.6f}, {DlyDistThresh, -6.f}, {DlyWet, 0.75f}}},
                {"Diffused wash", {{DlyFeedback, 0.85f}, {DlyDiffusion, 0.8f}, {DlyDiffSpread, 0.85f}, {DlyCutoff3, 3000.f}, {DlyWet, 0.5f}}},
-               {"Crushed echo", {{DlyBits, 6.f}, {DlyRate3, 6000.f}, {DlyDistType, 2.f}, {DlyDistThresh, -12.f}, {DlyFeedback, 0.75f}}}};
+               {"Crushed echo", {{DlyBits, 6.f}, {DlyRate3, 6000.f}, {DlyDistType, 2.f}, {DlyDistThresh, -12.f}, {DlyFeedback, 0.75f}, {DlyWet, 0.75f}}}};
+  // K-481 batch 12 (2026-12-15): more across the effect categories (target 24).
+  p.presets.insert(p.presets.end(), {
+      {"Eighth repeat", {{DlyTicks, 96.f}, {DlyFeedback, 0.45f}, {DlyWet, 0.45f}}},
+      {"Sixteenth taps", {{DlyTicks, 48.f}, {DlyFeedback, 0.35f}, {DlyWet, 0.4f}}},
+      {"Triplet bounce", {{DlyTicks, 64.f}, {DlyType3, 2.f}, {DlyFeedback, 0.5f}, {DlyWet, 0.45f}}},
+      {"Half note echo", {{DlyTicks, 384.f}, {DlyFeedback, 0.45f}, {DlyWet, 0.33f}}},
+      {"Dark quarter", {{DlyCutoff3, 2000.f}, {DlyFeedback, 0.55f}, {DlyWet, 0.5f}}},
+      {"Vocal throw", {{DlyTicks, 144.f}, {DlyFeedback, 0.35f}, {DlyFilter3, 2.f}, {DlyCutoff3, 2500.f}, {DlyWet, 0.45f}}},
+      {"Short double", {{DlySync, 0.f}, {DlyTimeMs, 35.f}, {DlyFeedback, 0.f}, {DlyType3, 0.f}, {DlyWet, 0.5f}}},
+      {"Soft slap", {{DlySync, 0.f}, {DlyTimeMs, 140.f}, {DlyFeedback, 0.2f}, {DlyCutoff3, 5000.f}, {DlyWet, 0.35f}}},
+      {"Snare echo", {{DlyTicks, 96.f}, {DlyFeedback, 0.3f}, {DlyFilter3, 1.f}, {DlyCutoff3, 800.f}, {DlyWet, 0.4f}}},
+      {"Room taps", {{DlySync, 0.f}, {DlyTimeMs, 60.f}, {DlyFeedback, 0.4f}, {DlyDiffusion, 0.6f}, {DlyWet, 0.35f}}},
+      {"Low tail", {{DlyCutoff3, 1200.f}, {DlyFeedback, 0.4f}, {DlyWet, 0.3f}}},
+      {"Faint echo", {{DlyFeedback, 0.3f}, {DlyWet, 0.15f}}},
+      {"Wide spread", {{DlyType3, 2.f}, {DlyTicks, 48.f}, {DlyFeedback, 0.2f}, {DlyWet, 0.25f}}},
+      {"Warped tape", {{DlyModDepth, 0.8f}, {DlyModRate3, 0.4f}, {DlyFeedback, 0.6f}, {DlyWet, 0.6f}}},
+      {"Bit echo", {{DlyBits, 4.f}, {DlyRate3, 3000.f}, {DlyFeedback, 0.5f}, {DlyWet, 0.5f}}},
+      {"High pass rise", {{DlyFilter3, 1.f}, {DlyCutoff3, 2500.f}, {DlyFeedback, 0.75f}, {DlyWet, 0.5f}}},
+      {"Ambient smear", {{DlyFeedback, 0.8f}, {DlyDiffusion, 1.f}, {DlyDiffSpread, 1.f}, {DlyCutoff3, 2500.f}, {DlyWet, 0.45f}}},
+  });
   v.push_back(p);
 }
 
@@ -1096,7 +1671,28 @@ GL_NOINLINE void addInfo21(std::vector<PluginInfo>& v) {
                {"Hall", {{RvbSize, 0.85f}, {RvbDecayTime, 4.5f}, {RvbPreDelay, 25.f}, {RvbWet, 0.3f}, {RvbModDepth, 0.3f}}},
                {"Plate", {{RvbSize, 0.55f}, {RvbDecayTime, 3.f}, {RvbDamp, 0.15f}, {RvbEarly, 0.05f}, {RvbHighCut, 14000.f}, {RvbDiffusion, 1.f}}},
                {"Huge ambience", {{RvbSize, 1.f}, {RvbDecayTime, 12.f}, {RvbPreDelay, 60.f}, {RvbWet, 0.45f}, {RvbDry, 0.7f}, {RvbModDepth, 0.5f}}},
-               {"Dark chamber", {{RvbBassMult, 1.8f}, {RvbColor, -0.6f}, {RvbDecayTime, 2.f}, {RvbInputMode, 1.f}}}};
+               {"Dark chamber", {{RvbBassMult, 1.8f}, {RvbColor, -0.6f}, {RvbDecayTime, 2.f}, {RvbInputMode, 1.f}, {RvbWet, 0.3f}}}};
+  // K-481 batch 12 (2026-12-15): more across the effect categories (target 24).
+  p.presets.insert(p.presets.end(), {
+      {"Air touch", {{RvbDecayTime, 0.8f}, {RvbHighCut, 12000.f}, {RvbWet, 0.15f}}},
+      {"Short ambience", {{RvbSize, 0.2f}, {RvbDecayTime, 0.5f}, {RvbWet, 0.25f}}},
+      {"Tight booth", {{RvbSize, 0.1f}, {RvbDecayTime, 0.3f}, {RvbWet, 0.3f}}},
+      {"Snare plate", {{RvbModel, 1.f}, {RvbDecayTime, 1.2f}, {RvbLowCut, 200.f}, {RvbWet, 0.3f}}},
+      {"Punchy room", {{RvbSize, 0.4f}, {RvbDecayTime, 0.4f}, {RvbEarly, 1.f}, {RvbWet, 0.35f}}},
+      {"Singer plate", {{RvbModel, 1.f}, {RvbDecayTime, 1.8f}, {RvbPreDelay, 30.f}, {RvbLowCut, 150.f}, {RvbWet, 0.3f}}},
+      {"Warm hall", {{RvbDecayTime, 2.5f}, {RvbColor, -0.3f}, {RvbPreDelay, 20.f}, {RvbWet, 0.3f}}},
+      {"Sparkle plate", {{RvbModel, 1.f}, {RvbDecayTime, 1.5f}, {RvbColor, 0.5f}, {RvbHighCut, 12000.f}, {RvbWet, 0.25f}}},
+      {"Clean low room", {{RvbSize, 0.3f}, {RvbLowCut, 250.f}, {RvbDecayTime, 0.8f}, {RvbWet, 0.2f}}},
+      {"Glue room", {{RvbSize, 0.3f}, {RvbDecayTime, 0.6f}, {RvbWet, 0.12f}}},
+      {"Wide space", {{RvbSize, 0.7f}, {RvbDecayTime, 1.2f}, {RvbWidth, 1.f}, {RvbWet, 0.15f}}},
+      {"Long cave", {{RvbSize, 1.f}, {RvbDecayTime, 8.f}, {RvbWet, 0.35f}}},
+      {"Modulated hall", {{RvbModDepth, 0.6f}, {RvbModRate, 1.f}, {RvbDecayTime, 3.f}, {RvbWet, 0.35f}}},
+      {"Dark cave", {{RvbColor, -0.8f}, {RvbDecayTime, 5.f}, {RvbHighCut, 2000.f}, {RvbWet, 0.27f}}},
+      {"Narrow plate", {{RvbModel, 1.f}, {RvbWidth, 0.3f}, {RvbDecayTime, 1.2f}, {RvbWet, 0.3f}}},
+      {"Long pre hall", {{RvbPreDelay, 60.f}, {RvbDecayTime, 3.f}, {RvbWet, 0.28f}}},
+      {"Mono centre", {{RvbWidth, 0.f}, {RvbDecayTime, 1.5f}, {RvbWet, 0.3f}}},
+      {"Pre-delay slap", {{RvbPreDelay, 120.f}, {RvbDecayTime, 1.5f}, {RvbWet, 0.3f}}},
+  });
   v.push_back(p);
 }
 
@@ -1131,7 +1727,22 @@ GL_NOINLINE void addInfo22(std::vector<PluginInfo>& v) {
                {"Deep", {{ChoRate, 0.2f}, {ChoRate2, 0.35f}, {ChoRate3, 0.6f}, {ChoDepthMs, 4.6f}, {ChoDelay, 18.f}}},
                {"Lush ensemble", {{ChoWave1, 2.f}, {ChoWave2, 1.f}, {ChoWave3, 3.f}, {ChoStereo, 0.9f}, {ChoDepthMs, 3.f}}},
                {"Tight bass", {{ChoCrossMode, 1.f}, {ChoCrossFreq, 250.f}, {ChoDepthMs, 1.5f}}},
-               {"Morph engine", {{ChoClassic, 0.f}, {ChoDelay, 12.f}, {ChoRate, 0.6f}, {ChoRate2, 1.f}, {ChoRate3, 1.6f}, {ChoCrossMode, 0.f}}}};
+               {"Morph engine", {{ChoClassic, 0.f}, {ChoDelay, 12.f}, {ChoRate, 0.6f}, {ChoRate2, 1.f}, {ChoRate3, 1.6f}, {ChoCrossMode, 0.f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Short sweep", {{ChoDepthMs, 0.5f}}},
+               {"Multi-sine", {{ChoWave1, 2.f}, {ChoWave2, 2.f}, {ChoWave3, 2.f}}},
+               {"Fast shimmer", {{ChoRate, 3.f}, {ChoDepthMs, 1.f}}},
+               {"Slow wide", {{ChoRate, 0.15f}, {ChoStereo, 1.f}, {ChoDepthMs, 3.f}}},
+               {"Fast rates", {{ChoRate, 1.2f}, {ChoRate2, 2.2f}, {ChoRate3, 3.5f}}},
+               {"Narrow stereo", {{ChoStereo, 0.1f}}},
+               {"Wide sweep", {{ChoDepthMs, 3.5f}, {ChoStereo, 0.9f}}},
+               {"Short delay", {{ChoDelay, 5.f}}},
+               {"Long delay", {{ChoDelay, 25.f}}},
+               {"Process lows", {{ChoCrossMode, 2.f}, {ChoCrossFreq, 800.f}}},
+               {"Full range", {{ChoCrossMode, 0.f}}},
+               {"Slow rates", {{ChoRate, 0.2f}, {ChoRate2, 0.33f}, {ChoRate3, 0.5f}}},
+               {"Mono chorus", {{ChoStereo, 0.f}}},
+               {"Cubed waves", {{ChoWave1, 1.f}, {ChoWave2, 1.f}, {ChoWave3, 1.f}}}};
   v.push_back(p);
 }
 
@@ -1162,10 +1773,26 @@ GL_NOINLINE void addInfo23(std::vector<PluginInfo>& v) {
   p.legacyModelParam = FlgModel;
   p.editorWidth = 800;
   p.presets = {{"Jet", {{FlgPhase, 118.f}, {FlgInvertWet, 1.f}}},
-               {"Metallic", {{FlgFeedN, 0.85f}, {FlgDelayN, 0.1f}, {FlgDepthN, 0.25f}, {FlgPhase, 118.f}}},
+               {"Metallic", {{FlgFeedN, 0.85f}, {FlgDelayN, 0.1f}, {FlgDepthN, 0.25f}, {FlgPhase, 118.f}, {FlgWetN, 0.3f}}},
                {"Slow sweep", {{FlgRateN, 0.15f}, {FlgDepthN, 0.6f}, {FlgFeedN, 0.6f}, {FlgPhase, 90.f}}},
-               {"Swirl", {{FlgCrossN, 0.7f}, {FlgPhase, 180.f}, {FlgShape, 1.f}}},
-               {"Legacy jet", {{FlgModel, 0.f}, {FlgFeedback, 0.7f}, {FlgDelay, 0.5f}}}};
+               {"Swirl", {{FlgCrossN, 0.7f}, {FlgPhase, 180.f}, {FlgShape, 1.f}, {FlgWetN, 0.35f}}},
+               {"Legacy jet", {{FlgModel, 0.f}, {FlgFeedback, 0.7f}, {FlgDelay, 0.5f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Gentle flange", {{FlgWetN, 0.3f}}},
+               {"Fast flange", {{FlgRateN, 0.7f}}},
+               {"Slow deep", {{FlgRateN, 0.1f}, {FlgDepthN, 0.9f}}},
+               {"High feedback", {{FlgFeedN, 0.8f}, {FlgDryN, 0.55f}, {FlgWetN, 0.33f}}},
+               {"Positive feedback", {{FlgInvFb, 0.f}, {FlgFeedN, 0.4f}, {FlgDryN, 0.55f}, {FlgWetN, 0.28f}}},
+               {"Long delay", {{FlgDelayN, 0.5f}}},
+               {"Dark flange", {{FlgDampN, 0.6f}}},
+               {"Narrow", {{FlgPhase, 0.f}, {FlgWetN, 0.35f}}},
+               {"Wide", {{FlgPhase, 180.f}}},
+               {"Triangle sweep", {{FlgShape, 1.f}}},
+               {"Wet heavy", {{FlgWetN, 0.8f}, {FlgDryN, 0.4f}}},
+               {"Cross swirl", {{FlgCrossN, 0.9f}, {FlgDryN, 0.55f}, {FlgWetN, 0.45f}}},
+               {"Tight jet", {{FlgDelayN, 0.f}, {FlgFeedN, 0.7f}, {FlgRateN, 0.25f}, {FlgDryN, 0.55f}, {FlgWetN, 0.45f}}},
+               {"Soft movement", {{FlgDepthN, 0.2f}, {FlgFeedN, 0.1f}, {FlgDelayN, 0.3f}}},
+               {"Fast metal", {{FlgFeedN, 0.75f}, {FlgRateN, 0.6f}, {FlgDryN, 0.55f}, {FlgWetN, 0.2f}}}};
   // K-2: new instances start at the reference plugin's defaults.
   setReferenceDefaults(p, {{FlgPhase, 118}, {FlgInvertWet, 1}});
   v.push_back(p);
@@ -1200,11 +1827,27 @@ GL_NOINLINE void addInfo24(std::vector<PluginInfo>& v) {
   p.params[PhsGainN] = lin("Output gain", "%", 0, 1, 0.8);
   p.legacyModelParam = PhsModel;
   p.editorWidth = 800;
-  p.presets = {{"Classic", {}},
-               {"Slow sweep", {{PhsSweepN, 0.2f}, {PhsStagesN, 5.f}}},
-               {"Resonant", {{PhsFeedbackN, 0.8f}, {PhsStagesN, 12.f}, {PhsDryN, 0.3f}}},
+  p.presets = {{"Classic", {{PhsGainN, 0.55f}}},
+               {"Slow sweep", {{PhsSweepN, 0.2f}, {PhsStagesN, 5.f}, {PhsGainN, 0.55f}}},
+               {"Resonant", {{PhsFeedbackN, 0.8f}, {PhsStagesN, 12.f}, {PhsDryN, 0.3f}, {PhsGainN, 0.55f}}},
                {"Wide stereo", {{PhsStereoN, 1.f}, {PhsStagesN, 23.f}, {PhsDepthMin, 0.45f}, {PhsDepthMax, 0.9f}}},
-               {"Legacy sweep", {{PhsModel, 0.f}, {PhsRate, 0.3f}}}};
+               {"Legacy sweep", {{PhsModel, 0.f}, {PhsRate, 0.3f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Gentle", {{PhsGainN, 0.55f}, {PhsDryN, 0.7f}}},
+               {"Fast", {{PhsSweepN, 0.8f}, {PhsGainN, 0.55f}}},
+               {"Four stages", {{PhsStagesN, 4.f}, {PhsGainN, 0.55f}}},
+               {"Twenty stages", {{PhsStagesN, 20.f}, {PhsGainN, 0.55f}}},
+               {"High feedback", {{PhsFeedbackN, 0.7f}, {PhsGainN, 0.5f}}},
+               {"Large range", {{PhsRangeLarge, 1.f}, {PhsGainN, 0.55f}}},
+               {"Narrow depth", {{PhsDepthMin, 0.4f}, {PhsDepthMax, 0.6f}, {PhsGainN, 0.55f}}},
+               {"Full sweep", {{PhsDepthMin, 0.f}, {PhsDepthMax, 1.f}, {PhsGainN, 0.55f}}},
+               {"Mono", {{PhsStereoN, 0.f}, {PhsGainN, 0.55f}}},
+               {"Wet heavy", {{PhsDryN, 0.2f}, {PhsGainN, 0.55f}}},
+               {"Slow resonant", {{PhsSweepN, 0.1f}, {PhsFeedbackN, 0.75f}, {PhsStagesN, 10.f}, {PhsGainN, 0.7f}}},
+               {"Twelve stages", {{PhsStagesN, 12.f}, {PhsGainN, 0.55f}}},
+               {"Bright", {{PhsRangeLarge, 1.f}, {PhsDepthMin, 0.5f}, {PhsDepthMax, 1.f}, {PhsGainN, 0.55f}}},
+               {"Dark", {{PhsDepthMin, 0.f}, {PhsDepthMax, 0.4f}, {PhsGainN, 0.55f}}},
+               {"Swirl", {{PhsStereoN, 1.f}, {PhsSweepN, 0.6f}, {PhsGainN, 0.55f}}}};
   v.push_back(p);
 }
 
@@ -1226,9 +1869,28 @@ GL_NOINLINE void addInfo25(std::vector<PluginInfo>& v) {
   p.params[DstExtreme] = tog("x100 drive", 0);
   p.params[DstSoftOut] = tog("Soft clip output", 0);
   p.editorWidth = 700;
-  p.presets = {{"Warm", {{DstDrive, 6.f}, {DstMode, 3.f}, {DstOutput, -3.f}}}, {"Crunch", {}},
-               {"Fuzz", {{DstMode, 1.f}, {DstDrive, 30.f}, {DstTone, 4000.f}, {DstOutput, -12.f}}},
-               {"Wavefold", {{DstMode, 2.f}, {DstDrive, 18.f}}}};
+  p.presets = {{"Warm", {{DstDrive, 6.f}, {DstMode, 3.f}, {DstOutput, -3.f}}}, {"Crunch", {{DstOutput, -9.5f}}},
+               {"Fuzz", {{DstMode, 1.f}, {DstDrive, 30.f}, {DstTone, 4000.f}, {DstOutput, -17.5f}}},
+               {"Wavefold", {{DstMode, 2.f}, {DstDrive, 18.f}, {DstOutput, -13.5f}}}};
+  // K-481 batch 13 (2026-12-15): more across the effect categories (target 20).
+  p.presets.insert(p.presets.end(), {
+      {"Tube warmth", {{DstMode, 3.f}, {DstDrive, 4.f}, {DstMix, 0.6f}, {DstOutput, -1.64f}, {DstDcRemove, 1.f}}},
+      {"Soft edge", {{DstMode, 0.f}, {DstDrive, 6.f}, {DstMix, 0.5f}, {DstOutput, -2.81f}}},
+      {"Kit smash", {{DstMode, 1.f}, {DstDrive, 20.f}, {DstMix, 0.5f}, {DstTone, 6000.f}, {DstOutput, -10.97f}}},
+      {"Snare bite", {{DstMode, 6.f}, {DstDrive, 14.f}, {DstPreBand, 2500.f}, {DstPreAmount, 6.f}, {DstOutput, -9.67f}, {DstDcRemove, 1.f}}},
+      {"Bass drive", {{DstMode, 6.f}, {DstDrive, 12.f}, {DstTone, 3000.f}, {DstMix, 0.7f}, {DstDcRemove, 1.f}, {DstOutput, -6.31f}}},
+      {"Parallel bass fuzz", {{DstMode, 1.f}, {DstDrive, 24.f}, {DstPreBand, 800.f}, {DstPreAmount, 6.f}, {DstMix, 0.4f}, {DstOutput, -10.1f}}},
+      {"Vocal grit", {{DstMode, 3.f}, {DstDrive, 10.f}, {DstTone, 6000.f}, {DstMix, 0.4f}, {DstOutput, -3.53f}}},
+      {"Megaphone", {{DstMode, 1.f}, {DstDrive, 18.f}, {DstPreBand, 1500.f}, {DstPreAmount, 12.f}, {DstTone, 3000.f}, {DstOutput, -14.11f}, {DstDcRemove, 1.f}}},
+      {"Bus heat", {{DstMode, 3.f}, {DstDrive, 3.f}, {DstSoftOut, 1.f}, {DstOutput, -1.34f}, {DstDcRemove, 1.f}}},
+      {"Glue crunch", {{DstMode, 0.f}, {DstDrive, 5.f}, {DstMix, 0.3f}, {DstOutput, 1.99f}}},
+      {"Full rectify", {{DstMode, 7.f}, {DstDrive, 15.f}, {DstDcRemove, 1.f}, {DstMix, 0.4f}, {DstOutput, -4.42f}}},
+      {"Fast fuzz", {{DstMode, 4.f}, {DstDrive, 25.f}, {DstOutput, -15.67f}}},
+      {"Grit storm", {{DstMode, 5.f}, {DstDrive, 30.f}, {DstTone, 5000.f}, {DstOutput, -14.49f}}},
+      {"Deep fold", {{DstMode, 2.f}, {DstDrive, 28.f}, {DstColor, 0.5f}, {DstOutput, -15.62f}}},
+      {"Gated threshold", {{DstMode, 1.f}, {DstDrive, 15.f}, {DstThreshold, -20.f}, {DstOutput, 1.14f}}},
+      {"Dark colour", {{DstMode, 0.f}, {DstDrive, 15.f}, {DstColor, -0.8f}, {DstOutput, -11.6f}}},
+  });
   v.push_back(p);
 }
 
@@ -1264,11 +1926,27 @@ GL_NOINLINE void addInfo26(std::vector<PluginInfo>& v) {
   p.presets = {{"8-bit", {{BcRate, 11025.f}}},
                {"Lo-fi", {{BcBits, 12.f}, {BcRate, 22050.f}}},
                {"Destroyed", {{BcBits, 3.f}, {BcRate, 2205.f}}},
-               {"Handheld 4-bit", {{BcBits, 4.f}, {BcRate, 5500.f}, {BcSquarize, 0.35f}}},
+               {"Handheld 4-bit", {{BcBits, 4.f}, {BcRate, 5500.f}, {BcSquarize, 0.35f}, {BcOutput, -5.f}}},
                {"Telephone", {{BcBits, 7.f}, {BcRate, 8000.f}, {BcAntiAlias, 1.f}, {BcSmooth, 1.f}, {BcFilterOn, 1.f}, {BcFilterType, 1.f},
-                              {BcFilterFreq, 300.f}, {BcFilterReso, 0.1f}, {BcFilterPos, 1.f}, {BcOutput, 3.f}}},
+                              {BcFilterFreq, 300.f}, {BcFilterReso, 0.1f}, {BcFilterPos, 1.f}, {BcOutput, 7.5f}}},
                {"Sampler 12-bit", {{BcBits, 12.f}, {BcRate, 26040.f}, {BcAntiAlias, 0.85f}, {BcSmooth, 0.75f}, {BcDither, 0.5f}}},
                {"Crushed sweep", {{BcBits, 6.f}, {BcRate, 1800.f}, {BcSmooth, 0.3f}, {BcMix, 0.85f}}}};
+  // K-481 batch 13 (2026-12-15): more across the effect categories (target 20).
+  p.presets.insert(p.presets.end(), {
+      {"Light grit", {{BcBits, 14.f}, {BcRate, 30000.f}, {BcMix, 0.6f}, {BcOutput, 0.26f}}},
+      {"Soft crunch", {{BcBits, 10.f}, {BcRate, 22050.f}, {BcMix, 0.5f}, {BcOutput, 0.26f}}},
+      {"Drum crush", {{BcBits, 6.f}, {BcRate, 11025.f}, {BcMix, 0.7f}, {BcOutput, 0.27f}}},
+      {"Snappy bits", {{BcBits, 9.f}, {BcRate, 18000.f}, {BcImpact, 0.05f}, {BcMix, 0.8f}, {BcOutput, 0.23f}}},
+      {"Bass grit", {{BcBits, 7.f}, {BcRate, 16000.f}, {BcMix, 0.6f}, {BcFilterOn, 1.f}, {BcFilterType, 0.f}, {BcFilterFreq, 3000.f}, {BcFilterPos, 1.f}, {BcOutput, 0.45f}}},
+      {"Radio voice", {{BcBits, 9.f}, {BcRate, 12000.f}, {BcMix, 0.5f}, {BcFilterOn, 1.f}, {BcFilterType, 2.f}, {BcFilterFreq, 1500.f}, {BcFilterReso, 0.3f}, {BcOutput, 5.48f}}},
+      {"Tape dust", {{BcBits, 12.f}, {BcRate, kBcRateOff}, {BcDither, 0.6f}, {BcMix, 0.4f}, {BcOutput, 2.46f}}},
+      {"Square crush", {{BcBits, 5.f}, {BcRate, 4000.f}, {BcSquarize, 1.f}, {BcOutput, -17.4f}}},
+      {"Low rate drone", {{BcBits, 10.f}, {BcRate, 800.f}, {BcOutput, 2.67f}}},
+      {"Notch crush", {{BcBits, 6.f}, {BcRate, 9000.f}, {BcFilterOn, 1.f}, {BcFilterType, 3.f}, {BcFilterFreq, 1200.f}, {BcFilterReso, 0.6f}, {BcOutput, 2.81f}}},
+      {"Smooth aliasing", {{BcBits, 8.f}, {BcRate, 3000.f}, {BcSmooth, 1.f}, {BcAntiAlias, 1.f}, {BcOutput, 3.11f}}},
+      {"Preserve hits", {{BcBits, 4.f}, {BcRate, 6000.f}, {BcPreserve, 0.2f}, {BcOutput, -0.52f}}},
+      {"Half mix crunch", {{BcBits, 8.f}, {BcRate, 11025.f}, {BcMix, 0.5f}, {BcOutput, 0.3f}}},
+  });
   v.push_back(p);
 }
 
@@ -1283,8 +1961,24 @@ GL_NOINLINE void addInfo27(std::vector<PluginInfo>& v) {
   p.params[ClpInput] = lin("Input gain", "dB", 0, 24, 0);
   p.params[ClpMix] = lin("Mix", "%", 0, 1, 1);
   p.presets = {{"Gentle", {}}, {"Loud master", {{ClpInput, 4.f}, {ClpThreshold, -3.f}, {ClpCeilingMode, 1.f}, {ClpOversample, 2.f}}},
-               {"Drum smash", {{ClpInput, 9.f}, {ClpThreshold, -9.f}, {ClpPostGain, 3.f}, {ClpOversample, 1.f}, {ClpCeilingMode, 0.f}}}};
+               {"Drum smash", {{ClpInput, 9.f}, {ClpThreshold, -9.f}, {ClpPostGain, -5.5f}, {ClpOversample, 1.f}, {ClpCeilingMode, 0.f}}}};
   p.editorWidth = 800;  // K-401 Batch 7 Option A: Dusk Grid Transfer Curve & Peak-Clipping Waveform Lab
+  // K-481 batch 14 (2026-12-15): more across the effect categories (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Peak shave", {{ClpThreshold, -1.f}, {ClpCeilingMode, 0.f}, {ClpPostGain, 0.f}}},
+      {"Low headroom", {{ClpThreshold, -2.f}, {ClpCeilingMode, 0.f}, {ClpMix, 0.7f}, {ClpPostGain, 0.f}}},
+      {"Snare clip", {{ClpInput, 6.f}, {ClpThreshold, -6.f}, {ClpOversample, 1.f}, {ClpPostGain, -5.6f}}},
+      {"Kick clip", {{ClpInput, 4.f}, {ClpThreshold, -4.f}, {ClpOversample, 2.f}, {ClpPostGain, -3.88f}}},
+      {"Parallel smash", {{ClpInput, 12.f}, {ClpThreshold, -12.f}, {ClpMix, 0.4f}, {ClpPostGain, -5.33f}}},
+      {"Bottom clip", {{ClpInput, 3.f}, {ClpThreshold, -3.f}, {ClpOversample, 1.f}, {ClpPostGain, -2.92f}}},
+      {"Vocal peaks", {{ClpThreshold, -4.f}, {ClpMix, 0.6f}, {ClpPostGain, 0.f}}},
+      {"Master clip", {{ClpInput, 2.f}, {ClpThreshold, -2.f}, {ClpOversample, 2.f}, {ClpPostGain, 0.f}}},
+      {"Mix clip", {{ClpInput, 3.f}, {ClpThreshold, -3.f}, {ClpOversample, 2.f}, {ClpPostGain, 0.f}}},
+      {"Hard square", {{ClpInput, 20.f}, {ClpThreshold, -20.f}, {ClpPostGain, -13.1f}}},
+      {"Crushed clip", {{ClpInput, 24.f}, {ClpThreshold, -30.f}, {ClpPostGain, -14.62f}}},
+      {"Threshold ceiling", {{ClpInput, 6.f}, {ClpThreshold, -6.f}, {ClpCeilingMode, 0.f}, {ClpPostGain, -4.79f}}},
+      {"Raw clip", {{ClpInput, 6.f}, {ClpThreshold, -6.f}, {ClpOversample, 0.f}, {ClpPostGain, -5.67f}}},
+  });
   v.push_back(p);
 }
 
@@ -1313,7 +2007,11 @@ GL_NOINLINE void addInfo28(std::vector<PluginInfo>& v) {
   p.editorWidth = 840;  // K-401 Batch 7 Option A: Dusk Grid Goniometer, Correlation & M/S Matrix Lab
   p.presets = {{"Neutral", {}}, {"Wide", {{StSep, -0.8f}}}, {"Narrow", {{StSep, 0.9f}}}, {"Haas widen", {{StPhaseK, 0.3f}}},
                {"Swap sides", {{StClassic, 0.f}, {StLL, 0.f}, {StRR, 0.f}, {StRL, 1.f}, {StLR, 1.f}}},
-               {"Tight low end", {{StClassic, 0.f}, {StWidth, 1.3f}, {StMonoBelow, 150.f}}}};
+               {"Tight low end", {{StClassic, 0.f}, {StWidth, 1.3f}, {StMonoBelow, 150.f}}},
+               {"Slight wide", {{StSep, -0.3f}}},
+               {"Slight narrow", {{StSep, 0.4f}}},
+               {"Mono", {{StSep, 1.f}}},
+               {"Wide, mono lows", {{StClassic, 0.f}, {StWidth, 1.5f}, {StMonoBelow, 120.f}}}};
   v.push_back(p);
 }
 
@@ -1335,6 +2033,20 @@ GL_NOINLINE void addInfo29(std::vector<PluginInfo>& v) {
   p.editorWidth = 800;
   p.presets = {{"Neutral", {}}, {"More snap", {{TrAttack, 0.6f}}}, {"Tighten", {{TrSustain, -0.6f}}}, {"Soften", {{TrAttack, -0.6f}, {TrSustain, 0.3f}}},
                {"Punchy highs", {{TrAttack, 0.8f}, {TrAttackSpeed, 0.f}, {TrSplit, 400.f}, {TrBalance, 0.5f}}}};
+  // K-481 batch 14 (2026-12-15): more across the effect categories (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Touch snap", {{TrAttack, 0.25f}, {TrOutput, 0.f}}},
+      {"Touch smooth", {{TrAttack, -0.25f}, {TrOutput, 0.f}}},
+      {"Drum punch", {{TrAttack, 0.8f}, {TrAttackSpeed, 0.f}, {TrOutput, 0.f}}},
+      {"Room cut", {{TrSustain, -0.8f}, {TrOutput, 0.f}}},
+      {"Kick click", {{TrAttack, 0.6f}, {TrBalance, -0.5f}, {TrOutput, 0.f}}},
+      {"Bass tighten", {{TrSustain, -0.4f}, {TrBalance, -0.5f}, {TrOutput, 0.f}}},
+      {"Vocal soften", {{TrAttack, -0.4f}, {TrMix, 0.7f}, {TrOutput, 0.f}}},
+      {"Bus snap", {{TrAttack, 0.3f}, {TrMix, 0.5f}, {TrOutput, 0.f}}},
+      {"Long tails", {{TrSustain, 0.9f}, {TrOutput, 0.f}}},
+      {"Driven snap", {{TrAttack, 0.7f}, {TrDrive, 0.6f}, {TrOutput, 0.f}}},
+      {"Slow shapes", {{TrAttackSpeed, 2.f}, {TrReleaseSpeed, 2.f}, {TrAttack, 0.5f}, {TrSustain, -0.5f}, {TrOutput, 0.f}}},
+  });
   v.push_back(p);
 }
 
@@ -1372,6 +2084,21 @@ GL_NOINLINE void addInfo30(std::vector<PluginInfo>& v) {
   p.presets = {{"Master glue", {}}, {"Loudness", {{MbLowThresh, -24.f}, {MbMidThresh, -22.f}, {MbHighThresh, -20.f}, {MbLowGain, 4.f}, {MbMidGain, 4.f}, {MbHighGain, 5.f}}},
                {"De-ess highs", {{MbHighXover, 5000.f}, {MbHighThresh, -30.f}, {MbHighRatio, 8.f}, {MbLowThresh, 0.f}, {MbMidThresh, 0.f}}},
                {"Flat crossover", {{MbFilterType, 2.f}, {MbLowXover, 200.f}, {MbHighXover, 3000.f}}}};
+  // K-481 batch 14 (2026-12-15): more across the effect categories (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Light glue", {{MbLowThresh, -10.f}, {MbMidThresh, -10.f}, {MbHighThresh, -10.f}, {MbLowRatio, 1.5f}, {MbMidRatio, 1.5f}, {MbHighRatio, 1.5f}, {MbOutput, 0.f}}},
+      {"Soft master", {{MbLowRatio, 1.5f}, {MbMidRatio, 1.5f}, {MbHighRatio, 1.5f}, {MbOutput, 0.f}}},
+      {"Drum bands", {{MbLowThresh, -20.f}, {MbLowRatio, 3.f}, {MbMidThresh, -18.f}, {MbOutput, 2.51f}}},
+      {"Bass control", {{MbLowThresh, -25.f}, {MbLowRatio, 4.f}, {MbMidThresh, 0.f}, {MbHighThresh, 0.f}, {MbOutput, 2.75f}}},
+      {"Vocal de-harsh", {{MbMidThresh, -28.f}, {MbMidRatio, 4.f}, {MbHighThresh, -24.f}, {MbOutput, 3.87f}}},
+      {"Bus tame", {{MbLowThresh, -16.f}, {MbMidThresh, -16.f}, {MbHighThresh, -16.f}, {MbOutput, 0.f}}},
+      {"Band squash", {{MbLowThresh, -30.f}, {MbMidThresh, -30.f}, {MbHighThresh, -30.f}, {MbLowRatio, 8.f}, {MbMidRatio, 8.f}, {MbHighRatio, 8.f}, {MbLowGain, 10.f}, {MbMidGain, 10.f}, {MbHighGain, 10.f}, {MbOutput, 4.14f}}},
+      {"High pump", {{MbHighThresh, -40.f}, {MbHighRatio, 10.f}, {MbOutput, 0.f}}},
+      {"Linear phase glue", {{MbFilterType, 1.f}, {MbOutput, 0.f}}},
+      {"Independent mid", {{MbEdgeMode, 1.f}, {MbMidLowEdge, 500.f}, {MbMidHighEdge, 4000.f}, {MbOutput, 3.66f}}},
+      {"Low band free", {{MbLowState, 1.f}, {MbMidThresh, -20.f}, {MbHighThresh, -20.f}, {MbOutput, 0.f}}},
+      {"Wide mid band", {{MbLowXover, 120.f}, {MbHighXover, 12000.f}, {MbMidThresh, -20.f}, {MbOutput, 3.01f}}},
+  });
   v.push_back(p);
 }
 
@@ -1384,14 +2111,19 @@ GL_NOINLINE void addInfo31(std::vector<PluginInfo>& v) {
   p.params[AnzStereo] = tog("Stereo", 0);
   p.params[AnzPeaks] = tog("Peak hold", 1);
   p.params[AnzRange] = lin("dB range", "dB", 48, 144, 96);
-  p.params[AnzSlope] = lin("Tilt", "dB", 0, 6, 0);
+  p.params[AnzSlope] = lin("Tilt", "dB/oct", 0, 6, 0);  // K-538: a slope per octave (was "dB")
   p.params[AnzSmoothing] = ch("Smoothing", {"Fast", "Medium", "Slow"}, 1);
   p.params[AnzHold] = tog("Freeze", 0);
   p.presets = {{"Spectrum & Wave", {}},
                {"Spectrum Only", {{AnzMode, 0.f}, {AnzSlope, 3.f}, {AnzPeaks, 1.f}}},
                {"Oscilloscope", {{AnzMode, 1.f}, {AnzSmoothing, 0.f}}},
                {"Sonogram", {{AnzMode, 3.f}, {AnzRange, 108.f}}},
-               {"Stereo Field", {{AnzMode, 5.f}, {AnzStereo, 1.f}}}};
+               {"Stereo Field", {{AnzMode, 5.f}, {AnzStereo, 1.f}}},
+               {"Fast spectrum", {{AnzMode, 0.f}, {AnzSmoothing, 0.f}}},
+               {"Slow spectrum", {{AnzMode, 0.f}, {AnzSmoothing, 2.f}, {AnzSlope, 4.5f}}},
+               {"Level meter", {{AnzMode, 4.f}}},
+               {"Deep sonogram", {{AnzMode, 3.f}, {AnzRange, 144.f}}},
+               {"Close-up spectrum", {{AnzMode, 0.f}, {AnzRange, 48.f}, {AnzGain, 6.f}}}};
   p.editorWidth = 800;
   v.push_back(p);
 }
@@ -1408,7 +2140,22 @@ GL_NOINLINE void addInfo32(std::vector<PluginInfo>& v) {
   p.params[GeqMix] = lin("Mix", "%", -1, 1, 1);
   p.editorWidth = 800;
   p.presets = {{"Flat", {}}, {"Smile", {{0, 4.f}, {1, 2.f}, {3, -1.5f}, {5, 2.f}, {6, 4.f}}}, {"Warm", {{0, 2.f}, {1, 2.f}, {5, -2.f}, {6, -3.f}}},
-               {"Radio", {{0, -18.f}, {1, -8.f}, {3, 5.f}, {4, 3.f}, {6, -18.f}}}};
+               {"Radio", {{0, -18.f}, {1, -8.f}, {3, 5.f}, {4, 3.f}, {6, -18.f}, {GeqOutput, 3.f}}}};
+  // K-481 batch 16 (2026-12-16): more by task (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Bass lift", {{0, 4.f}, {1, 2.f}}},
+      {"Mid scoop", {{2, -3.f}, {3, -3.f}, {GeqOutput, 1.f}}},
+      {"Presence", {{4, 3.f}}},
+      {"Air", {{6, 4.f}}},
+      {"De-mud", {{1, -2.f}, {2, -3.f}, {GeqOutput, 1.f}}},
+      {"Bright", {{0, -1.f}, {5, 3.f}, {6, 3.f}}},
+      {"Dark", {{5, -4.f}, {6, -6.f}}},
+      {"Kick", {{0, 5.f}, {2, -4.f}, {4, 2.f}}},
+      {"Vocal", {{0, -6.f}, {2, -2.f}, {4, 3.f}, {5, 2.f}}},
+      {"Master lift", {{0, 2.f}, {3, -1.f}, {6, 2.f}}},
+      {"Lo-fi", {{0, -12.f}, {6, -12.f}, {3, 4.f}, {GeqOutput, 3.f}}},
+      {"Classic smile", {{GeqLayout, 1.f}, {0, 3.f}, {6, 3.f}}},
+  });
   v.push_back(p);
 }
 
@@ -1433,15 +2180,34 @@ GL_NOINLINE void addInfo33(std::vector<PluginInfo>& v) {
   p.params[WsHq] = tog("HQ (no truncation)", 0);
   p.params[WsSmooth] = tog("Smooth modulation", 0);
   p.editorWidth = 820;  // K-401 Batch 5 Option A: Dusk Grid Transfer Graph Lab
-  auto curve = [](auto f) {
+  auto curve = [](auto f, float post = 1.f) {  // post: the output knob (K-481: level against the input)
     std::vector<std::pair<int, float>> v;
+    if (post != 1.f) v.push_back({WsPost, post});
     for (int k = 0; k < kShapePoints; ++k) v.push_back({k, static_cast<float>(f(-1.0 + 2.0 * k / (kShapePoints - 1)))});
     return v;
   };
-  p.presets = {{"Linear", {}}, {"Soft saturate", curve([](double x) { return std::tanh(2 * x) / std::tanh(2.0); })},
-               {"Hard clip", curve([](double x) { return std::clamp(1.8 * x, -1.0, 1.0); })},
-               {"Fold", curve([](double x) { return std::sin(3.14159 * x * 1.5); })},
+  p.presets = {{"Linear", {}}, {"Soft saturate", curve([](double x) { return std::tanh(2 * x) / std::tanh(2.0); }, 0.76f)},
+               {"Hard clip", curve([](double x) { return std::clamp(1.8 * x, -1.0, 1.0); }, 0.78f)},
+               {"Fold", curve([](double x) { return std::sin(3.14159 * x * 1.5); }, 0.555f)},
                {"Steps", curve([](double x) { return std::round(x * 3) / 3; })}};
+  // K-481 batch 13 (2026-12-15): more transfer curves (target 20).
+  p.presets.push_back({"Gentle knee", curve([](double x) { return std::tanh(1.2 * x) / std::tanh(1.2); }, 0.9f)});
+  p.presets.push_back({"Cubic soft", curve([](double x) { return 1.5 * x - 0.5 * x * x * x; }, 0.85f)});
+  p.presets.push_back({"Drum clip", curve([](double x) { return std::clamp(2.5 * x, -1.0, 1.0); }, 0.7f)});
+  p.presets.push_back({"Bass round", curve([](double x) { return (x < 0 ? -1.0 : 1.0) * std::sqrt(std::fabs(x)); }, 0.68f)});
+  p.presets.push_back({"Vocal air", curve([](double x) { return x + 0.15 * std::sin(3.0 * 3.14159 * x); }, 0.9f)});
+  p.presets.push_back({"Bus tape", curve([](double x) { return std::tanh(1.6 * x) / std::tanh(1.6); }, 0.85f)});
+  p.presets.push_back({"Double fold", curve([](double x) { return std::sin(3.14159 * x * 2.5); }, 0.55f)});
+  p.presets.push_back({"Ten steps", curve([](double x) { return std::round(x * 5) / 5; }, 1.f)});
+  p.presets.push_back({"Third harmonic", curve([](double x) { return 4 * x * x * x - 3 * x; }, 0.6f)});
+  p.presets.push_back({"Square drive", curve([](double x) { return std::clamp(6.0 * x, -1.0, 1.0); }, 0.5f)});
+  p.presets.push_back({"Sine curve", curve([](double x) { return std::sin(3.14159 * x / 2); }, 0.85f)});
+  p.presets.push_back({"Quiet gap", curve([](double x) { return std::fabs(x) < 0.03 ? 0.0 : (x - (x < 0 ? -0.03 : 0.03)) / 0.97; }, 1.f)});
+  p.presets.push_back({"Rounded steps", curve([](double x) { return std::round(x * 4) / 4; }, 0.8f)});
+  p.presets.back().values.push_back({WsInterp, 1.f});
+  p.presets.push_back({"Exponential", curve([](double x) { return (x < 0 ? -1.0 : 1.0) * (1 - std::exp(-3 * std::fabs(x))) / (1 - std::exp(-3.0)); }, 0.7f)});
+  p.presets.push_back({"Soft asymmetry", curve([](double x) { return x >= 0 ? std::tanh(1.5 * x) / std::tanh(1.5) : x; }, 0.9f)});
+  p.presets.back().values.push_back({WsCenter, 1.f});
   v.push_back(p);
 }
 
@@ -1468,8 +2234,24 @@ GL_NOINLINE void addInfo34(std::vector<PluginInfo>& v) {
   p.presets = {{"Static", {}},
                {"Slow pan", {{ApTarget, 1.f}, {ApAmount, 0.6f}, {ApSpeedK, 0.565f}}},
                {"Fast tremolo", {{ApTarget, 2.f}, {ApAmount, 1.f}, {ApSpeedK, 0.778f}}},
-               {"Square ping-pong", {{ApTarget, 1.f}, {ApShape, 2.f}, {ApAmount, 0.8f}, {ApSpeedK, 0.64f}}},
-               {"Synced pan (morph engine)", {{ApClassic, 0.f}}}};
+               {"Square ping-pong", {{ApTarget, 1.f}, {ApShape, 2.f}, {ApAmount, 0.8f}, {ApSpeedK, 0.64f}, {ApStaticVol, 1.12f}}},
+               {"Synced pan (morph engine)", {{ApClassic, 0.f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Gentle pan", {{ApTarget, 1.f}, {ApAmount, 0.3f}, {ApSpeedK, 0.5f}}},
+               {"Wide slow pan", {{ApTarget, 1.f}, {ApAmount, 1.f}, {ApSpeedK, 0.45f}, {ApStaticVol, 1.1f}}},
+               {"Fast pan", {{ApTarget, 1.f}, {ApAmount, 0.7f}, {ApSpeedK, 0.75f}}},
+               {"Triangle pan", {{ApTarget, 1.f}, {ApShape, 1.f}, {ApAmount, 0.7f}, {ApSpeedK, 0.6f}}},
+               {"Saw pan", {{ApTarget, 1.f}, {ApShape, 3.f}, {ApAmount, 0.6f}, {ApSpeedK, 0.62f}, {ApStaticVol, 1.1f}}},
+               {"Slow tremolo", {{ApTarget, 2.f}, {ApAmount, 0.5f}, {ApSpeedK, 0.6f}}},
+               {"Deep tremolo", {{ApTarget, 2.f}, {ApAmount, 1.f}, {ApSpeedK, 0.68f}, {ApStaticVol, 0.9f}}},
+               {"Square chop", {{ApTarget, 2.f}, {ApShape, 2.f}, {ApAmount, 1.f}, {ApSpeedK, 0.7f}}},
+               {"Ramp swell", {{ApTarget, 2.f}, {ApShape, 3.f}, {ApAmount, 0.8f}, {ApSpeedK, 0.6f}}},
+               {"Left lean", {{ApStaticPan, -0.4f}}},
+               {"Right lean", {{ApStaticPan, 0.4f}}},
+               {"Gentle tremolo", {{ApTarget, 2.f}, {ApAmount, 0.25f}, {ApSpeedK, 0.7f}}},
+               {"Slow ping-pong", {{ApTarget, 1.f}, {ApShape, 2.f}, {ApAmount, 0.6f}, {ApSpeedK, 0.5f}, {ApStaticVol, 1.1f}}},
+               {"Pan drift", {{ApTarget, 1.f}, {ApAmount, 0.4f}, {ApSpeedK, 0.3f}}},
+               {"Falling saw tremolo", {{ApTarget, 2.f}, {ApShape, 4.f}, {ApAmount, 0.6f}, {ApSpeedK, 0.62f}}}};
   v.push_back(p);
 }
 
@@ -1540,7 +2322,30 @@ GL_NOINLINE void addInfo35(std::vector<PluginInfo>& v) {
     poly.push_back({ShVol + k, k % 3 == 0 ? 1.f : k % 3 == 1 ? 0.15f : 0.5f});
     poly.push_back({ShCut + k, 0.25f + 0.75f * static_cast<float>(k) / (kShaperPoints - 1)});
   }
+  pump.push_back({ShOutput, 6.f});  // K-481: makeup for the ducking
   p.presets = {{"Off", {}}, {"Sidechain pump", pump}, {"Gate 1/8", gate8}, {"Three against four, highs", poly}};
+  // K-481 batch 16 (2026-12-16): more by task (target 16). Lanes are 16 steps over one bar.
+  using PV = std::vector<std::pair<int, float>>;
+  auto lane = [](PV v, int base, const std::function<float(int)>& f) {
+    for (int k = 0; k < kShaperPoints; ++k) v.push_back({base + k, f(k)});
+    return v;
+  };
+  static const int trance[kShaperPoints] = {1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1};
+  static const float wah[kShaperPoints] = {0.3f, 0.7f, 0.5f, 0.9f, 0.4f, 0.8f, 0.35f, 0.6f, 0.3f, 0.75f, 0.55f, 0.9f, 0.45f, 0.8f, 0.4f, 0.65f};
+  p.presets.insert(p.presets.end(), {
+      {"Soft quarter pump", lane({{ShOutput, 2.f}}, ShVol, [](int k) { return std::min(1.0f, 0.4f + (k % 4) * 0.3f); })},
+      {"Gate 1/4", lane({{ShOutput, 3.f}}, ShVol, [](int k) { return k % 4 < 2 ? 1.f : 0.f; })},
+      {"Trance gate", lane({{ShOutput, 2.f}, {ShSmooth, 2.f}}, ShVol, [](int k) { return static_cast<float>(trance[k]); })},
+      {"Filter rise", lane({{ShFilter, 1.f}, {ShReso, 0.4f}, {ShTension, 0.f}}, ShCut, [](int k) { return 0.2f + 0.8f * k / (kShaperPoints - 1); })},
+      {"Filter fall", lane({{ShFilter, 1.f}, {ShReso, 0.4f}}, ShCut, [](int k) { return 1.f - 0.8f * k / (kShaperPoints - 1); })},
+      {"Auto-pan 1/4", lane({}, ShPan, [](int k) { return 0.7f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * k / 4.0)); })},
+      {"Wah steps", lane({{ShFilter, 2.f}, {ShReso, 0.2f}, {ShCutMin, 300.f}, {ShCutMax, 4000.f}, {ShMix, 0.25f}, {ShOutput, 6.f}}, ShCut, [](int k) { return wah[k]; })},
+      {"Soft pulse", lane({{ShOutput, 1.f}}, ShVol, [](int k) { return k % 4 == 0 ? 1.f : k % 2 == 0 ? 0.85f : 0.7f; })},
+      {"Highs chop", lane({{ShBand, 2.f}, {ShBandFreq, 2000.f}}, ShVol, [](int k) { return k % 2 ? 0.f : 1.f; })},
+      {"Lows pump", lane({{ShBand, 1.f}, {ShBandFreq, 150.f}}, ShVol, [](int k) { return std::min(1.0f, 0.1f + (k % 4) * 0.45f); })},
+      {"Dotted gate", lane({{ShOutput, 3.f}}, ShVol, [](int k) { return k % 3 == 0 ? 1.f : k % 3 == 1 ? 0.6f : 0.f; })},
+      {"Eighth wobble", {{ShFilter, 1.f}, {ShLfoAmt, 0.6f}, {ShLfoRate, 1.f}, {ShReso, 0.5f}}},
+  });
   v.push_back(p);
 }
 
@@ -1579,12 +2384,37 @@ GL_NOINLINE void addInfo36(std::vector<PluginInfo>& v) {
   p.params[TgRRelease] = lin("Release (ref.)", "", 0, 10000, 1000);
   p.params[TgRScratch] = lin("Scratch (ref.)", "", -1, 1, 0);
   p.params[TgLatencyLaw] = ch("Latency law", {"1", "2"}, 0);
+  p.params[TgFollowKerf] = tog("Follow Kerf", 0);
+  p.params[TgKerfChannel] = lin("Kerf channel", "", 0, 16777215, 0);
+  p.params[TgKerfOpen] = lin("Gate open", "%", 0.05, 1, 0.5);
   p.editorWidth = 1020;  // K-401 Batch 8 Option A: Dusk Grid Dual-Lane Timeline & Quick-Gate Console
   std::vector<std::pair<int, float>> trance;
   for (int k = 0; k < kGateSteps; ++k) trance.push_back({TgGate + k, (k % 4 == 1 || k % 4 == 3) ? 0.f : 1.f});
   trance.push_back({TgGateOn, 1.f});
-  p.presets = {{"Clean", {}}, {"Stutter 1/16", {{TgMode, 3.f}}}, {"Half time", {{TgMode, 5.f}}}, {"Tape stop", {{TgMode, 6.f}}},
-               {"Trance gate", trance}, {"Slot: half speed + chop", {{TgTimeSlot, 2.f}, {TgVolSlot, 3.f}}}};
+  auto gate = [](const char* bits, std::vector<std::pair<int, float>> extra) {
+    std::vector<std::pair<int, float>> g;
+    for (int k = 0; k < kGateSteps; ++k) g.push_back({TgGate + k, bits[k % 16] == '1' ? 1.f : 0.f});
+    g.push_back({TgGateOn, 1.f});
+    g.insert(g.end(), extra.begin(), extra.end());
+    return g;
+  };
+  p.presets = {{"Clean", {}}, {"Stutter 1/16", {{TgMode, 3.f}, {TgMix, 0.75f}}}, {"Half time", {{TgMode, 5.f}}}, {"Tape stop", {{TgMode, 6.f}}},
+               {"Trance gate", trance}, {"Slot: half speed + chop", {{TgTimeSlot, 2.f}, {TgVolSlot, 3.f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Repeat 1/4", {{TgMode, 1.f}, {TgMix, 0.7f}}},
+               {"Repeat 1/8", {{TgMode, 2.f}, {TgMix, 0.7f}}},
+               {"Repeat 1/32", {{TgMode, 4.f}, {TgMix, 0.3f}}},
+               {"Reverse blend", {{TgMode, 7.f}, {TgMix, 0.85f}}},
+               {"Half speed blend", {{TgMode, 5.f}, {TgMix, 0.15f}}},
+               {"Tape stop blend", {{TgMode, 6.f}, {TgMix, 0.15f}}},
+               {"Stutter 1/8 light", {{TgMode, 2.f}, {TgMix, 0.4f}}},
+               {"Repeat 1/4 light", {{TgMode, 1.f}, {TgMix, 0.3f}}},
+               {"Repeat 1/16 half", {{TgMode, 3.f}, {TgMix, 0.5f}}},
+               {"Gate skip", gate("1011101110111011", {})},
+               {"Gate three of four", gate("1110111011101110", {})},
+               {"Gate dotted", gate("1101110111011101", {})},
+               {"Gate half bars", gate("1111111100000000", {})},
+               {"Smooth trance gate", gate("1010101010101010", {{TgSmooth, 4.f}})}};
   // K-2: new instances start at the reference plugin's defaults.
   setReferenceDefaults(p, {{TgVolRelease, 0.00366}});
   v.push_back(p);
@@ -1627,8 +2457,23 @@ GL_NOINLINE void addInfo37(std::vector<PluginInfo>& v) {
   p.params[MxSolo] = ch("Solo band", {"None", "Low", "Mid", "High"}, 0);
   p.params[MxStage] = ch("Edit stage", {"Low", "Mid", "High", "Master"}, 3);
   p.editorWidth = 980;
-  p.presets = {{"Master", {}}, {"Loud", {{MxDrive, 9.f}, {MxLowGain, 1.5f}, {MxHighGain, 1.5f}}},
+  p.presets = {{"Master", {}}, {"Loud", {{MxDrive, 9.f}, {MxLowGain, 1.5f}, {MxHighGain, 1.5f}, {MxCeiling, -1.5f}}},
                {"Gentle", {{MxDrive, 2.f}, {MxRelease, 0.3f}}}, {"Bass heavy", {{MxLowGain, 4.f}, {MxDrive, 6.f}}}};
+  // K-481 batch 14 (2026-12-15): more across the effect categories (target 16).
+  p.presets.insert(p.presets.end(), {
+      {"Light lift", {{MxDrive, 2.f}, {MxCeiling, 0.f}}},
+      {"Clean master", {{MxDrive, 3.f}, {MxCeiling, -4.7f}}},
+      {"Drum bus max", {{MxDrive, 6.f}, {MxMidGain, 1.f}, {MxRelease, 0.05f}, {MxCeiling, -9.2f}}},
+      {"Low end weight", {{MxLowGain, 3.f}, {MxDrive, 4.f}, {MxCeiling, -7.3f}}},
+      {"Presence lift", {{MxMidGain, 2.f}, {MxHighGain, 1.5f}, {MxDrive, 3.f}, {MxCeiling, -6.39f}}},
+      {"Wide master", {{MxWidth, 1.3f}, {MxDrive, 4.f}, {MxCeiling, 0.f}}},
+      {"Tight low cut", {{MxLowCut, 40.f}, {MxDrive, 4.f}, {MxCeiling, 0.f}}},
+      {"Band saturate", {{MxLowSat, 0.5f}, {MxMidSat, 0.5f}, {MxHighSat, 0.5f}, {MxDrive, 6.f}, {MxCeiling, -4.84f}}},
+      {"Narrow mono", {{MxWidth, 0.f}, {MxDrive, 5.f}, {MxCeiling, 0.f}}},
+      {"Half amount", {{MxAmount, 0.5f}, {MxDrive, 6.f}, {MxCeiling, 0.f}}},
+      {"Slow master", {{MxRelease, 0.6f}, {MxDrive, 5.f}, {MxCeiling, -4.11f}}},
+      {"Look-ahead master", {{MxLookahead, 5.f}, {MxDrive, 6.f}, {MxCeiling, -8.01f}}},
+  });
   v.push_back(p);
 }
 
@@ -1657,10 +2502,27 @@ GL_NOINLINE void addInfo38(std::vector<PluginInfo>& v) {
   p.params[FsLaw] = ch("Shift law", {"1", "2"}, 0);
   p.legacyModelParam = FsModel;
   p.editorWidth = 800;
-  p.presets = {{"Subtle", {}},
-               {"Barber pole", {{FsFreqPos, 0.5728f}, {FsFeedbackRef, 0.9f}, {FsMixRef, 1.f}}},
+  p.presets = {{"Subtle", {{FsMixRef, 0.3f}}},
+               {"Barber pole", {{FsFreqPos, 0.5728f}, {FsFeedbackRef, 0.8f}, {FsMixRef, 1.f}}},
                {"Metal", {{FsRange, 1.f}, {FsFreqPos, 0.7454f}, {FsMixRef, 1.f}}},
-               {"Wide ring", {{FsType, 2.f}, {FsRange, 1.f}, {FsFreqPos, 0.55f}, {FsMixRef, 0.75f}, {FsLrPhase, 1.f}}}};
+               {"Wide ring", {{FsType, 2.f}, {FsRange, 1.f}, {FsFreqPos, 0.55f}, {FsMixRef, 0.75f}, {FsLrPhase, 1.f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Light shift", {{FsMixRef, 0.2f}}},
+               {"Up shimmer", {{FsFreqPos, 0.95f}, {FsMixRef, 0.25f}}},
+               {"Down shift", {{FsFreqPos, 0.3f}, {FsMixRef, 0.25f}}},
+               {"Slow barber pole", {{FsFreqPos, 0.53f}, {FsFeedbackRef, 0.7f}, {FsMixRef, 0.8f}}},
+               {"Ring mod", {{FsType, 2.f}, {FsFreqPos, 0.7f}, {FsMixRef, 0.7f}}},
+               {"Wide metal", {{FsRange, 1.f}, {FsFreqPos, 0.65f}, {FsMixRef, 1.f}}},
+               {"Stereo shift", {{FsLrPhase, 0.5f}, {FsMixRef, 0.3f}}},
+               {"Tempo shift", {{FsRange, 2.f}, {FsMixRef, 0.3f}}},
+               {"Clean subtle", {{FsType, 1.f}, {FsMixRef, 0.3f}}},
+               {"Feedback ring", {{FsType, 2.f}, {FsFeedbackRef, 0.3f}, {FsMixRef, 0.7f}}},
+               {"Low ring", {{FsType, 2.f}, {FsFreqPos, 0.55f}, {FsMixRef, 0.75f}}},
+               {"Wide detune", {{FsFreqPos, 0.52f}, {FsMixRef, 0.3f}, {FsLrPhase, 1.f}}},
+               {"Full shift", {{FsFreqPos, 0.8f}, {FsMixRef, 1.f}}},
+               {"Rising loop", {{FsFreqPos, 0.6f}, {FsFeedbackRef, 0.85f}, {FsMixRef, 0.3f}}},
+               {"Falling loop", {{FsFreqPos, 0.4f}, {FsFeedbackRef, 0.85f}, {FsMixRef, 0.2f}}},
+               {"Clang", {{FsRange, 1.f}, {FsFreqPos, 0.85f}, {FsMixRef, 1.f}}}};
   // K-2: new instances start at the reference plugin's defaults.
   setReferenceDefaults(p, {{FsType, 1}, {FsFreqPos, 1}, {FsMixRef, 1}, {FsLaw, 1}});
   v.push_back(p);
@@ -1700,10 +2562,25 @@ GL_NOINLINE void addInfo39(std::vector<PluginInfo>& v) {
   p.editorWidth = 880;  // K-401 Batch 8 Option A: Dusk Grid Low-Band Spectrum & Chebyshev Exciter Lab
   p.presets = {{"Lift", {{LlMultiband, 0.f}}},
                {"Sub harmonics", {{LlSlopeDb, -3.f}, {LlPreDb, 14.f}, {LlXoverHz, 80.f}, {LlMultiband, 1.f}}},
-               {"Tight", {{LlLowCutHz, 40.f}, {LlSlopeDb, -18.f}, {LlPreDb, 12.f}, {LlMultiband, 0.f}}},
+               {"Tight", {{LlLowCutHz, 40.f}, {LlSlopeDb, -18.f}, {LlPreDb, 9.f}, {LlMultiband, 0.f}}},
                {"Wide lows", {{LlDiffuse, 0.5f}, {LlDiffCoef, 0.5f}, {LlMultiband, 1.f}, {LlXoverHz, 70.f}}}};
   // K-2: new instances start at the reference plugin's defaults.
   setReferenceDefaults(p, {{LlMultiband, 0}});
+  // K-481 batch 16 (2026-12-16): more by task (target 16); each pins the reference Multiband default.
+  p.presets.insert(p.presets.end(), {
+      {"Gentle lift", {{LlLowDb, 2.f}, {LlMultiband, 0.f}}},
+      {"Deep harmonics", {{LlSlopeDb, -2.f}, {LlPreDb, 16.f}, {LlXoverHz, 60.f}, {LlMultiband, 1.f}}},
+      {"Kick focus", {{LlLowCutHz, 35.f}, {LlXoverHz, 90.f}, {LlPreDb, 10.f}, {LlMultiband, 0.f}}},
+      {"Clean sub", {{LlSlopeDb, -30.f}, {LlLowCutHz, 25.f}, {LlLowDb, -2.f}, {LlMultiband, 0.f}}},
+      {"Laptop bass", {{LlSlopeDb, -4.f}, {LlPreDb, 15.f}, {LlXoverHz, 110.f}, {LlLowDb, -6.f}, {LlMultiband, 1.f}}},
+      {"Mix sub glue", {{LlSlopeDb, -12.f}, {LlPreDb, 6.f}, {LlLowCutHz, 22.f}, {LlMultiband, 0.f}}},
+      {"Wide sub", {{LlDiffuse, 0.5f}, {LlDiffCoef, 0.35f}, {LlMultiband, 1.f}, {LlXoverHz, 90.f}}},
+      {"Tight low end", {{LlLowCutHz, 50.f}, {LlSlopeDb, -20.f}, {LlLowDb, 0.f}, {LlMultiband, 0.f}}},
+      {"Bright harmonics", {{LlSlopeDb, -1.f}, {LlPreDb, 12.f}, {LlXoverHz, 120.f}, {LlHighDb, -2.f}, {LlMultiband, 1.f}}},
+      {"Low growl", {{LlSlopeDb, -6.f}, {LlPreDb, 12.f}, {LlXoverHz, 100.f}, {LlLowDb, -4.f}, {LlMultiband, 0.f}}},
+      {"Sub forward", {{LlHighDb, -2.f}, {LlMultiband, 1.f}, {LlXoverHz, 110.f}, {LlLowDb, 9.f}}},
+      {"Subtle weight", {{LlSlopeDb, -15.f}, {LlPreDb, 5.f}, {LlLowDb, 1.f}, {LlMultiband, 0.f}}},
+  });
   v.push_back(p);
 }
 
@@ -1719,7 +2596,13 @@ GL_NOINLINE void addInfo40(std::vector<PluginInfo>& v) {
   p.presets = {{"Concert A440", {}},
                {"Orchestral A442", {{TnReference, 442.f}}},
                {"Baroque A415", {{TnReference, 415.f}}},
-               {"Bass Fast", {{TnBassMode, 1.f}, {TnReactivity, 0.8f}, {TnDisplay, 1.f}}}};
+               {"Bass Fast", {{TnBassMode, 1.f}, {TnReactivity, 0.8f}, {TnDisplay, 1.f}}},
+               {"Steady needle", {{TnReactivity, 0.2f}, {TnAverage, 1.f}}},
+               {"Fast strip", {{TnDisplay, 1.f}, {TnReactivity, 0.9f}}},
+               {"Ring A440", {{TnDisplay, 2.f}}},
+               {"Bass ring", {{TnBassMode, 1.f}, {TnDisplay, 2.f}}},
+               {"A432", {{TnReference, 432.f}}},
+               {"A444", {{TnReference, 444.f}}}};
   p.editorWidth = 800;
   v.push_back(p);
 }
@@ -1740,7 +2623,13 @@ GL_NOINLINE void addInfo41(std::vector<PluginInfo>& v) {
   p.params[UtlPanLaw] = ch("Pan law", {"Balance", "Constant power", "Folded balance"}, 2);
   p.params[UtlMono] = tog("Mono", 0);
   p.presets = {{"Neutral", {}}, {"Mono check", {{UtlMono, 1.f}}}, {"Flip left", {{UtlInvert, 1.f}, {UtlInvertMode, 1.f}}},
-               {"Clean DC", {{UtlDcRemove, 1.f}}}};
+               {"Clean DC", {{UtlDcRemove, 1.f}}},
+               {"Narrow", {{UtlWidth, 0.5f}}},
+               {"Wide", {{UtlWidth, 1.5f}}},
+               {"Swap L/R", {{UtlSwap, 1.f}}},
+               {"Flip both", {{UtlInvert, 1.f}, {UtlInvertMode, 0.f}}},
+               {"Pan left 30", {{UtlPan, -0.3f}}},
+               {"Constant power, right 40", {{UtlPanLaw, 1.f}, {UtlPan, 0.4f}}}};
   p.editorWidth = 592;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   v.push_back(p);
@@ -1759,8 +2648,8 @@ GL_NOINLINE void addInfo42(std::vector<PluginInfo>& v) {  // K-101
   p.params[HwSendGain] = lin("Send level", "dB", -24, 24, 0);
   p.params[HwReturnGain] = lin("Return level", "dB", -24, 24, 0);
   p.params[HwMix] = lin("Mix", "%", 0, 1, 1);
-  p.params[HwLatency] = lin("Round trip", "", 0, 96000, 0);
-  p.params[HwOffset] = lin("Round trip offset", "", -2000, 2000, 0);
+  p.params[HwLatency] = lin("Round trip", "smp", 0, 96000, 0);  // K-538: units (were empty)
+  p.params[HwOffset] = lin("Round trip offset", "smp", -2000, 2000, 0);
   p.presets = {{"Outboard insert", {}}, {"Parallel (half dry)", {{HwMix, 0.5f}}}, {"Instrument return", {{HwSend, 0.f}}}};
   p.editorWidth = 564;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
@@ -1817,14 +2706,27 @@ std::vector<PluginInfo> build() {
 
 }  // namespace
 
+void appendDrumInfos(std::vector<PluginInfo>& v) {
+  addInfo3(v);  // Kick
+  addInfo4(v);  // Snare
+  addInfo5(v);  // Hi-hat
+  addInfo6(v);  // Clap
+}
+
+void appendBuiltinInfos(std::vector<PluginInfo>& v) {
+  std::vector<PluginInfo> b = build();
+  v.insert(v.end(), std::make_move_iterator(b.begin()), std::make_move_iterator(b.end()));
+}
+
 const std::vector<PluginInfo>& pluginCatalog() {
   static const std::vector<PluginInfo> cat = [] {
-    std::vector<PluginInfo> v = build();
-    packs::appendInfos(v);
+    std::vector<PluginInfo> v;
+    packs::appendCatalog(v);  // K-484: the built-in plugins, then every pack's (the registry groups of this link)
     // One spelling per browser category across all packs.
     for (auto& p : v)
       if (p.category == "Samplers") p.category = "Sampler";
     std::stable_partition(v.begin(), v.end(), [](const PluginInfo& p) { return p.kind == PluginKind::Generator; });
+    unmatchedPresetCategories() = applyPresetCategories(v);  // K-481
     return v;
   }();
   return cat;
@@ -1966,8 +2868,31 @@ PluginState presetState(const PluginInfo& info, size_t preset) {
 
 PluginState presetStateKeepingData(const PluginInfo& info, size_t preset, const std::string& currentData) {
   PluginState s = presetState(info, preset);
-  if (preset >= info.presets.size() || info.presets[preset].data.empty()) s.data = currentData;
+  s.data = loadedPresetData(info, preset < info.presets.size() ? info.presets[preset].data : std::string(), currentData);
   return s;
+}
+
+std::string loadedPresetData(const PluginInfo& info, const std::string& preset, const std::string& current) {
+  if (std::string own; packs::presetData(info.type, preset, current, own)) return own;
+  return preset.empty() && info.defaultData.empty() ? current : preset;
+}
+
+void keepViewState(const PluginInfo& info, const PluginState& current, PluginState& next) {
+  if (current.type != next.type) return;
+  for (size_t k = 0; k < info.params.size(); ++k)
+    if (info.params[k].viewState && k < current.params.size() && k < next.params.size()) next.params[k] = current.params[k];
+  next.data = withInstanceData(info, next.data, current.data);
+}
+
+std::string withInstanceData(const PluginInfo& info, const std::string& data, const std::string& from) {
+  if (info.type != "gl.furrow") return data;
+  Json to, own;
+  if (data.empty() || !jsonParse(data, to) || !to.is(Json::Type::Object)) to = Json::makeObject();
+  if (from.empty() || !jsonParse(from, own) || !own.is(Json::Type::Object)) own = Json::makeObject();
+  bool changed = false;
+  if (const Json* v = own.find("keep")) to.object["keep"] = *v, changed = true;
+  else changed = to.object.erase("keep") > 0;
+  return changed ? jsonCompact(to) : data;
 }
 
 namespace {
@@ -1981,6 +2906,12 @@ double bitcrushRateOfDivider(double divider) {
   const double n = std::clamp(divider, 1.0, 50.0);
   if (n < 1.0 + 1e-6) return pp::kBcRateOff;  // no reduction: Off
   return std::clamp(legacyRateReference() / n, pp::kBcRateMin, pp::kBcRateOff);
+}
+
+size_t hostedParamCount(const PluginInfo& p) {
+  size_t n = p.params.size();
+  while (n > 0 && p.params[n - 1].hidden) --n;
+  return n;
 }
 
 void setReferenceDefaults(PluginInfo& p, const std::vector<std::pair<int, double>>& defs) {

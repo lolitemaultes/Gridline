@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 #include "edison.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -153,12 +154,12 @@ struct Win {
 };
 
 float interpRow(const float* db, int nb, float pc, int b0, int b1) {
-  const int i = std::clamp(static_cast<int>(std::floor(pc + 0.5f)), 1, nb - 2);
+  const int i = gl::clampSafe(static_cast<int>(std::floor(pc + 0.5f)), 1, nb - 2);
   const float d = std::clamp(pc - static_cast<float>(i), -0.5f, 0.5f);
   const float ym = db[i - 1], y0 = db[i], yp = db[i + 1];
   float v = y0 + d * (yp - ym) * 0.5f + d * d * (yp - 2 * y0 + ym) * 0.5f;
   const float lo = std::min(y0, std::min(ym, yp)), hi = std::max(y0, std::max(ym, yp)) + 1.5f;
-  v = std::clamp(v, lo, hi);
+  v = gl::clampSafe(v, lo, hi);
   for (int b = std::max(0, b0); b <= std::min(nb - 1, b1); ++b) v = std::max(v, db[b]);
   return v;
 }
@@ -176,7 +177,7 @@ SpecView analyseSpecView(const Audio& a, const SpecViewRequest& rq, const std::a
   out.rate = a.rate;
   if (rq.cols <= 0 || rq.rows <= 1 || rq.to <= rq.from || a.rate <= 0 || a.frames() == 0) return out;
   const double rate = a.rate, ny = rate * 0.5;
-  const double minHz = std::clamp(rq.minHz, 1.0, ny * 0.5), maxHz = rq.maxHz > minHz ? std::min(rq.maxHz, ny) : ny;
+  const double minHz = gl::clampSafe(rq.minHz, 1.0, ny * 0.5), maxHz = rq.maxHz > minHz ? std::min(rq.maxHz, ny) : ny;
   const int rows = rq.rows, cols = rq.cols;
   const double hop = static_cast<double>(rq.to - rq.from) / cols;
   const double resScale = rq.resolution <= 0 ? 0.5 : rq.resolution >= 2 ? 2.0 : 1.0;

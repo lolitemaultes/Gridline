@@ -1,0 +1,8 @@
+count	4
+# Q-17: distinct sanitizer-build diagnostics located in system headers (GCC 13 libstdc++ false positives under
+# -fsanitize=address,undefined). The count may only go down; q17_sanitizer_warnings fails above it and below it.
+# header:line	reason (our call site)
+/usr/include/c++/13/bits/std_function.h:247	maybe-uninitialized in std::regex's NFA state copy (every unit that builds a std::regex)
+/usr/include/c++/13/bits/std_function.h:405	maybe-uninitialized in std::regex's NFA state copy (the same, its move)
+/usr/include/c++/13/bits/stl_algobase.h:437	array-bounds on a one-element int copy (src/packs/models/strings_info.cpp:446 v.push_back: no one-line rewrite)
+/usr/include/c++/13/bits/stl_algobase.h:437	array-bounds offset [0, 255] on an in-array shift (src/packs/dynamics/cabinet_ir.h:158 std::copy: no one-line rewrite)

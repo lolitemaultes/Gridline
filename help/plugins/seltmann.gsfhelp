@@ -1,0 +1,242 @@
+--- topic
+id: plugin[gl.seltmann]
+kind: window
+title: Seltmann
+summary: A sample chopper that finds the tempo and hits, then plays the chops in a pattern.
+keywords: [chop, slicer, breaks, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+Keys play the regions in order or by the letters you give them, and the 12 keys below the base note start the pattern. It has tempo sync, swing, gate, pattern speed, an envelope and a low-pass filter.
+
+--- topic
+id: plugin[gl.seltmann]/params/volume
+kind: pluginParam
+param: 0
+title: Volume
+summary: The output level, up to about +2 dB.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.seltmann]/params/pan
+kind: pluginParam
+param: 1
+title: Pan
+summary: Moves the sound left or right.
+keywords: [pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.seltmann]/params/baseNote
+kind: pluginParam
+param: 2
+title: Base note
+summary: The key that plays the first region; the 12 keys below start the pattern.
+keywords: [base note, key, map]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Base.
+
+--- topic
+id: plugin[gl.seltmann]/params/keyMap
+kind: pluginParam
+param: 3
+title: Key map
+summary: Keys play regions in order, or the regions you gave letters.
+keywords: [keys, map, letters]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Regions or Letters. A letter with no region plays a region in order.
+
+--- topic
+id: plugin[gl.seltmann]/params/tempoSync
+kind: pluginParam
+param: 4
+title: Tempo sync
+summary: How regions follow the song tempo: stretched, resampled, or at their own speed.
+keywords: [tempo, follow, stretch]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Follow. Resample changes the pitch with the tempo.
+
+--- topic
+id: plugin[gl.seltmann]/params/lockToSong
+kind: pluginParam
+param: 6
+title: Lock to song
+summary: Keeps the pattern in step with the song while it plays.
+keywords: [lock, song, sync]
+tags: [plugins, instruments]
+status: draft
+---
+Off, the pattern starts from the key press.
+
+--- topic
+id: plugin[gl.seltmann]/params/monophonic
+kind: pluginParam
+param: 7
+title: Monophonic
+summary: Plays one region at a time; a new one fades out the others.
+keywords: [mono, choke]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Mono.
+
+--- topic
+id: plugin[gl.seltmann]/params/attack
+kind: pluginParam
+param: 8
+title: Attack
+summary: How long each region takes to fade in.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.seltmann]/params/decay
+kind: pluginParam
+param: 9
+title: Decay
+summary: How long each region takes to fall to the sustain level.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.seltmann]/params/sustain
+kind: pluginParam
+param: 10
+title: Sustain
+summary: The level held after the decay.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.seltmann]/params/release
+kind: pluginParam
+param: 11
+title: Release
+summary: How long a region fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+It is never shorter than the declick time.
+
+--- topic
+id: plugin[gl.seltmann]/params/declick
+kind: pluginParam
+param: 12
+title: Declick
+summary: A short fade at every region edge to avoid clicks.
+keywords: [declick, fade, click]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.seltmann]/params/swing
+kind: pluginParam
+param: 13
+title: Swing
+summary: Delays every other pattern step.
+keywords: [swing, groove]
+tags: [plugins, instruments]
+status: draft
+---
+It needs a pattern grid of a beat or less.
+
+--- topic
+id: plugin[gl.seltmann]/params/pitch
+kind: pluginParam
+param: 14
+title: Pitch
+summary: Plays every region higher or lower, up to 24 semitones.
+keywords: [pitch, transpose]
+tags: [plugins, instruments]
+status: draft
+---
+It also changes how long regions last.
+
+--- topic
+id: plugin[gl.seltmann]/params/velocityToLevel
+kind: pluginParam
+param: 15
+title: Velocity to level
+summary: How much velocity changes the level.
+keywords: [velocity, level]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Velocity.
+
+--- topic
+id: plugin[gl.seltmann]/params/reverseAll
+kind: pluginParam
+param: 16
+title: Reverse all
+summary: Plays every region backwards.
+keywords: [reverse]
+tags: [plugins, instruments]
+status: draft
+---
+Regions already set to reverse play forwards.
+
+--- topic
+id: plugin[gl.seltmann]/params/gate
+kind: pluginParam
+param: 17
+title: Gate
+summary: How much of each pattern step a region plays.
+keywords: [gate, length]
+tags: [plugins, instruments]
+status: draft
+---
+Held keys ignore it.
+
+--- topic
+id: plugin[gl.seltmann]/params/patternSpeed
+kind: pluginParam
+param: 18
+title: Pattern speed
+summary: Runs the pattern at half, normal or double speed.
+keywords: [pattern, speed]
+tags: [plugins, instruments]
+status: draft
+---
+The regions themselves play at the same speed.
+
+--- topic
+id: plugin[gl.seltmann]/params/cutoff
+kind: pluginParam
+param: 19
+title: Cutoff
+summary: A low-pass filter on the output; at the top it is off.
+keywords: [cutoff, filter, low-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.seltmann]/params/resonance
+kind: pluginParam
+param: 20
+title: Resonance
+summary: How sharply the filter rings at the cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---

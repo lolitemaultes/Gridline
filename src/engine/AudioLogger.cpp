@@ -1,7 +1,10 @@
 // Gridline — audio logger (J-31). See AudioLogger.h.
 #include "AudioLogger.h"
+#include "../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include "../packs/edison/edison.h"
 
 namespace gl {
 
@@ -32,7 +35,7 @@ int64_t AudioLogger::available() const {
 
 int64_t AudioLogger::copyLast(int64_t frames, std::vector<float>& L, std::vector<float>& R) const {
   const size_t w = pos_.load(std::memory_order_acquire);
-  const size_t n = static_cast<size_t>(std::clamp<int64_t>(frames, 0, static_cast<int64_t>(std::min(w, keep_))));
+  const size_t n = static_cast<size_t>(gl::clampSafe<int64_t>(frames, 0, static_cast<int64_t>(std::min(w, keep_))));
   L.resize(n);
   R.resize(n);
   const size_t cap = L_.size();
@@ -47,7 +50,7 @@ int64_t AudioLogger::copyLast(int64_t frames, std::vector<float>& L, std::vector
 
 float AudioLogger::peakLast(int64_t frames) const {
   const size_t w = pos_.load(std::memory_order_acquire);
-  const size_t n = static_cast<size_t>(std::clamp<int64_t>(frames, 0, static_cast<int64_t>(std::min(w, keep_))));
+  const size_t n = static_cast<size_t>(gl::clampSafe<int64_t>(frames, 0, static_cast<int64_t>(std::min(w, keep_))));
   const size_t cap = L_.size();
   size_t at = (w - n) % cap;
   float pk = 0;
@@ -56,6 +59,24 @@ float AudioLogger::peakLast(int64_t frames) const {
     if (++at == cap) at = 0;
   }
   return pk;
+}
+
+std::string AudioLogger::saveFile(double seconds, const std::string& dir, const std::string& name, std::string* err) const {
+  std::vector<float> L, R;
+  const int64_t n = copyLast(static_cast<int64_t>(seconds * sr_), L, R);
+  if (n <= 0) {
+    if (err) *err = "the log is empty";
+    return "";
+  }
+  packs::edison::Audio au = packs::edison::makeAudio(sr_, 2, n);
+  au.L = std::move(L);
+  au.R = std::move(R);
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  const std::string path = packs::edison::renderPath(dir, name, packs::edison::audioHash(au));
+  // exempt: an audio log has no trail (coordinator 12-18, K-321n choice C: armed inputs play no file; a Master log counts as a file of its own)
+  if (!packs::edison::writeWavFile(path, packs::edison::makeContent(std::move(au)), 32, err)) return "";
+  return path;
 }
 
 }  // namespace gl

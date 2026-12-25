@@ -1,0 +1,482 @@
+--- topic
+id: plugin[gl.warmsynth]
+kind: window
+title: Warm Trio
+summary: A synth of three oscillators into a warm resonant filter, with an LFO and envelopes.
+keywords: [synth, analog, warm, filter]
+tags: [plugins, instruments]
+status: draft
+---
+The LFO and the volume envelope can bend each oscillator's pitch. The filter can be turned towards high-pass or band-pass and has its own envelope.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}Level
+kind: pluginParam
+param: 0
+title: Osc {n} level
+summary: How loud oscillator {n} is.
+keywords: [oscillator, level]
+tags: [plugins, instruments]
+status: draft
+---
+Half way is about −12 dB.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}Lfo
+kind: pluginParam
+param: 1
+title: Osc {n} LFO
+summary: How far the LFO bends oscillator {n}'s pitch, up to 12 semitones either way.
+keywords: [oscillator, lfo, vibrato]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none. It needs the LFO on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}Env
+kind: pluginParam
+param: 2
+title: Osc {n} env
+summary: How far the volume envelope bends oscillator {n}'s pitch, up or down.
+keywords: [oscillator, envelope, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none; the ends reach 12 semitones. The pitch follows the volume envelope, so it stays bent while a note sustains.
+
+--- topic
+id: plugin[gl.warmsynth]/params/lfoDelay
+kind: pluginParam
+param: 9
+title: LFO delay
+summary: How long the LFO takes to fade in after a note, up to 8 seconds.
+keywords: [lfo, delay, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Fade in. It only acts with retrigger on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/lfoRate
+kind: pluginParam
+param: 10
+title: LFO rate
+summary: How fast the LFO runs, from about 0.1 Hz to very fast.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+Half way is about 1 Hz.
+
+--- topic
+id: plugin[gl.warmsynth]/params/cutoff
+kind: pluginParam
+param: 11
+title: Cutoff
+summary: Where the filter starts to cut.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+You can also drag it on the graph. It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/emphasis
+kind: pluginParam
+param: 12
+title: Emphasis
+summary: How sharply the filter rings at the cutoff.
+keywords: [emphasis, resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterEnv
+kind: pluginParam
+param: 13
+title: Filter env
+summary: How far the filter envelope moves the cutoff, up or down.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none. It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterLfo
+kind: pluginParam
+param: 14
+title: Filter LFO
+summary: How far the LFO moves the cutoff, up or down.
+keywords: [filter, lfo, amount]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none. It needs the filter on. It needs the LFO on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterHigh
+kind: pluginParam
+param: 15
+title: Filter high
+summary: Turns the filter from low-pass towards high-pass.
+keywords: [filter, high-pass, mode]
+tags: [plugins, instruments]
+status: draft
+---
+With high and band at 0 it is a low-pass. It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterBand
+kind: pluginParam
+param: 16
+title: Filter band
+summary: Turns the filter's low-pass towards band-pass.
+keywords: [filter, band-pass, mode]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/attack
+kind: pluginParam
+param: 17
+title: Attack
+summary: How long the volume takes to rise, up to 8 seconds.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.warmsynth]/params/decay
+kind: pluginParam
+param: 18
+title: Decay
+summary: How long the volume takes to fall to the sustain level.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.warmsynth]/params/sustain
+kind: pluginParam
+param: 19
+title: Sustain
+summary: The level held while a key is down.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+Half way is about −24 dB.
+
+--- topic
+id: plugin[gl.warmsynth]/params/release
+kind: pluginParam
+param: 20
+title: Release
+summary: How long the sound fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.warmsynth]/params/velocity
+kind: pluginParam
+param: 21
+title: Velocity
+summary: The synth's overall level; at 0 it is silent.
+keywords: [velocity, level]
+tags: [plugins, instruments]
+status: draft
+---
+Notes always follow how hard you play, whatever this is set to.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterAttack
+kind: pluginParam
+param: 22
+title: Filter attack
+summary: How long the filter envelope takes to rise.
+keywords: [filter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterDecay
+kind: pluginParam
+param: 23
+title: Filter decay
+summary: How long the filter envelope takes to fall to its sustain.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterSustain
+kind: pluginParam
+param: 24
+title: Filter sustain
+summary: The level the filter envelope holds while a key is down.
+keywords: [filter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterRelease
+kind: pluginParam
+param: 25
+title: Filter release
+summary: How long the filter envelope falls after a key is let go.
+keywords: [filter, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}PulseWidth
+kind: pluginParam
+param: 26
+title: Osc {n} pulse width
+summary: The width of oscillator {n}'s pulse, or the shape of its sine.
+keywords: [oscillator, pulse width, shape]
+tags: [plugins, instruments]
+status: draft
+---
+Saw, triangle and noise ignore it.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}Coarse
+kind: pluginParam
+param: 27
+title: Osc {n} coarse
+summary: Tunes oscillator {n} by up to 24 semitones.
+keywords: [oscillator, coarse, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}Fine
+kind: pluginParam
+param: 28
+title: Osc {n} fine
+summary: Tunes oscillator {n} by up to 100 cents.
+keywords: [oscillator, fine, tune]
+tags: [plugins, instruments]
+status: draft
+---
+Oscillators 2 and 3 are also set a few cents apart for a fuller sound.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterKeyTrack
+kind: pluginParam
+param: 35
+title: Filter key track
+summary: How far higher notes open the cutoff.
+keywords: [filter, key tracking]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/chorus
+kind: pluginParam
+param: 36
+title: Chorus
+summary: Adds a slowly moving copy on the left side for a wider sound.
+keywords: [chorus, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.warmsynth]/params/retrigger
+kind: pluginParam
+param: 37
+title: Retrigger
+summary: Restarts the LFO with every note; off, it follows the song.
+keywords: [lfo, retrigger, sync]
+tags: [plugins, instruments]
+status: draft
+---
+LFO delay only acts with it on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/filterTracksAmp
+kind: pluginParam
+param: 38
+title: Filter tracks amp
+summary: Moves the filter with the volume envelope instead of its own.
+keywords: [filter, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+It needs the filter on.
+
+--- topic
+id: plugin[gl.warmsynth]/params/lfo
+kind: pluginParam
+param: 39
+title: LFO
+summary: Turns the LFO on.
+keywords: [lfo, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.warmsynth]/params/filter
+kind: pluginParam
+param: 40
+title: Filter
+summary: Turns the filter on.
+keywords: [filter, on]
+tags: [plugins, instruments]
+status: draft
+---
+With it off, every filter control is ignored.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}On
+kind: pluginParam
+param: 41
+title: Osc {n} on
+summary: Turns oscillator {n} on.
+keywords: [oscillator, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.warmsynth]/params/ring1x2
+kind: pluginParam
+param: 44
+title: Ring 1x2
+summary: Multiplies oscillators 1 and 2 together for a bell-like sound.
+keywords: [ring modulation]
+tags: [plugins, instruments]
+status: draft
+---
+It needs both on. Oscillator 3 is still added as usual.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc11Octave
+kind: pluginParam
+param: 45
+title: Osc 1 1 octave
+summary: Layers oscillator 1 with a copy one octave up.
+keywords: [octave, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It does not transpose the oscillator.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc12Octaves
+kind: pluginParam
+param: 46
+title: Osc 1 2 octaves
+summary: Layers oscillator 1 with a copy two octaves up.
+keywords: [octave, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It does not transpose the oscillator.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc21Octave
+kind: pluginParam
+param: 48
+title: Osc 2 1 octave
+summary: Layers oscillator 2 with a copy one octave up.
+keywords: [octave, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It does not transpose the oscillator.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc22Octaves
+kind: pluginParam
+param: 49
+title: Osc 2 2 octaves
+summary: Layers oscillator 2 with a copy two octaves up.
+keywords: [octave, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It does not transpose the oscillator.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc31Octave
+kind: pluginParam
+param: 51
+title: Osc 3 1 octave
+summary: Layers oscillator 3 with a copy one octave up.
+keywords: [octave, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It does not transpose the oscillator.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc32Octaves
+kind: pluginParam
+param: 52
+title: Osc 3 2 octaves
+summary: Layers oscillator 3 with a copy two octaves up.
+keywords: [octave, layer]
+tags: [plugins, instruments]
+status: draft
+---
+It does not transpose the oscillator.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}Warm
+kind: pluginParam
+param: 47
+title: Osc {n} warm
+summary: Adds a slightly sharp copy of oscillator {n} for a thicker, louder sound.
+keywords: [warm, detune, thick]
+tags: [plugins, instruments]
+status: draft
+---
+Noise ignores it.
+
+--- topic
+id: plugin[gl.warmsynth]/params/osc{n}Shape
+kind: pluginParam
+param: 54
+title: Osc {n} shape
+summary: Oscillator {n}'s wave: pulse, saw, triangle, noise or sine.
+keywords: [oscillator, wave, shape]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.warmsynth]/params/lfoShape
+kind: pluginParam
+param: 57
+title: LFO shape
+summary: The LFO's wave: square, ramp, triangle or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+On pitch, square and random only bend upwards.

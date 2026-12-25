@@ -28,12 +28,11 @@ constexpr float kW = 740.0f, kH = 414.0f;
 constexpr const char* kType = "gl.spread";
 constexpr double kPiD = 3.14159265358979323846;
 
-// B2: Enabled (reference engine) and the engine on the plugin header row.
+// B2: the engine on the plugin header row (K-543, batch 3 review: Enabled moved into the body, the stereo image card's
+// title row, so the header keeps the plugin's name: with it the row was too full and the wordmark folded to its icon).
 pui::HeaderParts spreadHeader(App& a, const PluginTarget& t) {
   pui::HeaderParts p;
-  const PluginState* sp = t.state(a.doc.song());
   hb2::Row r;
-  if (sp && iv(*sp, SrModel, 1) == 1) r.toggle(SrEnabled, i18n::N_("Enabled"), i18n::N_("Enabled: the stereo processing on or off"));
   r.choice(a, t, SrModel, i18n::N_("Engine"), i18n::N_("Engine: the legacy spread or the reference")).into(p);
   return p;
 }
@@ -69,13 +68,18 @@ void editorSpreadK401(App& a, const PluginTarget& t, float width) {
   constexpr float sx = kPad, sy = 44, sw = 480, sh = 210;
   {
     dusk::well(cv, sx, sy, sw, sh);
-    heading(cv, sx + 10, sy + 8, sw - 180, "STEREO IMAGE", nullptr);
+    heading(cv, sx + 10, sy + 8, 112, i18n::tr("STEREO IMAGE"), nullptr);  // (Enabled sits after it)
     if (ref) {
-      dusk::togglePill(a, t, cv, SrPreMonitor, sx + sw - 12 - 164, sy + 6, 78, 18, "Input");
-      dusk::togglePill(a, t, cv, SrPostMonitor, sx + sw - 12 - 78, sy + 6, 78, 18, "Output");
+      if (hdr) {  // (without the header, the title band carries it)
+        dusk::OnOffOpts eo;
+        dusk::onOff(a, t, cv, SrEnabled, sx + 130, sy + 6, 120, 18, "Enabled", eo);
+        togglelog::noteBox("spread::switch", "Enabled", cv.p(sx + 130, sy + 6), cv.p(sx + 250, sy + 24));
+      }
+      dusk::togglePill(a, t, cv, SrPreMonitor, sx + sw - 12 - 164, sy + 6, 78, 18, "Input", false);  // K-542: worded, as Output beside it
+      dusk::togglePill(a, t, cv, SrPostMonitor, sx + sw - 12 - 78, sy + 6, 78, 18, "Output", false);  // K-542: worded face
     }
     const ImVec2 c = cv.p(sx + sw * 0.5f, sy + sh - 34);
-    const float R = cv.d(std::min(sw * 0.5f - 30.0f, sh - 70.0f));
+    const float R = cv.d(std::min(sw * 0.5f - 30.0f, sh - 80.0f));  // ("M" keeps a gap under the Enabled switch)
     cv.dl->PathArcTo(c, R, static_cast<float>(kPiD), static_cast<float>(2 * kPiD), 48);
     cv.dl->PathStroke(C.gridLine, 0, 1.0f);
     cv.dl->AddLine(ImVec2(c.x - R, c.y), ImVec2(c.x + R, c.y), C.gridLine, 1.0f);
@@ -86,6 +90,7 @@ void editorSpreadK401(App& a, const PluginTarget& t, float width) {
     cv.dl->AddText(ImVec2(c.x - R * 0.7071f - cv.d(14.0f), c.y - R * 0.7071f - cv.d(14.0f)), C.textDim, "L");
     cv.dl->AddText(ImVec2(c.x + R * 0.7071f + cv.d(5.0f), c.y - R * 0.7071f - cv.d(14.0f)), C.textDim, "R");
     cv.dl->AddText(ImVec2(c.x - cv.d(3.0f), c.y - R - cv.d(14.0f)), C.textDim, "M");
+    togglelog::noteBox("spread::graph", "M", ImVec2(c.x - cv.d(3.0f), c.y - R - cv.d(14.0f)), ImVec2(c.x + cv.d(3.0f), c.y - R - cv.d(3.0f)));
     ImGui::PopFont();
     if (fx) {
       float l[128], r[128], il[128], ir[128];
@@ -97,7 +102,7 @@ void editorSpreadK401(App& a, const PluginTarget& t, float width) {
         ir[i] = showPre ? fx->tel.b[static_cast<size_t>(i)].load(std::memory_order_relaxed) : 0.f;
         if (std::fabs(il[i]) > 50) il[i] = 0;  // unwritten slots
         if (std::fabs(ir[i]) > 50) ir[i] = 0;
-        mx = std::max({mx, std::fabs(l[i]), std::fabs(r[i]), std::fabs(il[i]), std::fabs(ir[i])});
+        mx = std::max({mx, std::hypot(l[i], r[i]), std::hypot(il[i], ir[i])});  // (a point's distance from the centre: none leaves the half circle)
       }
       const float k = R * 0.9f / std::max(0.05f, mx);
       auto dot = [&](float a1, float b1, ImU32 cc, float rad) {
@@ -109,9 +114,17 @@ void editorSpreadK401(App& a, const PluginTarget& t, float width) {
       if (showPost)
         for (int i = 0; i < 128; ++i) dot(l[i], r[i], theme::withAlpha(col, 0.9f), cv.d(1.7f));
     } else {
-      tag(cv, sx + sw * 0.5f, sy + sh * 0.45f, "the scope shows while the effect runs on a mixer track", C.textDim, 0);
+      tag(cv, sx + sw * 0.5f, sy + sh * 0.45f, i18n::tr("the scope shows while the effect runs on a mixer track"), C.textDim, 0);
     }
-    if (!enabled) tag(cv, sx + sw * 0.5f, sy + 34, "ENGINE OFF: THE SIGNAL PASSES UNCHANGED", colB, 0, true);
+    if (!enabled) {  // inside the graph, on a plain base (the graph's lines stay out of the words)
+      const char* off = i18n::tr("ENGINE OFF: THE SIGNAL PASSES UNCHANGED");
+      ImGui::PushFont(app().fontMonoBold, cv.font(9.0f));
+      const float half = ui::TextSizeExact(off).x * 0.5f + cv.d(8.0f);  // as wide as the words: they are longer in other languages
+      ImGui::PopFont();
+      const ImVec2 b0 = cv.p(sx + sw * 0.5f, sy + 84), b1 = cv.p(sx + sw * 0.5f, sy + 104);
+      cv.dl->AddRectFilled(ImVec2(b0.x - half, b0.y), ImVec2(b1.x + half, b1.y), C.wellBg, cv.d(3.0f));
+      tag(cv, sx + sw * 0.5f, sy + 88, off, colB, 0, true);
+    }
     // correlation bars (y sh - 20)
     const float post = fx ? fx->tel.v[TvCorrelation].load(std::memory_order_relaxed) : 1.0f;
     const float pre = fx ? fx->tel.v[TvSrPreCorr].load(std::memory_order_relaxed) : 1.0f;
@@ -128,10 +141,10 @@ void editorSpreadK401(App& a, const PluginTarget& t, float width) {
       }
     };
     if (ref) {
-      bar(sx + 14, sw * 0.5f - 60, pre, showPre, "IN");
-      bar(sx + sw * 0.5f - 34, sw * 0.5f - 60, post, showPost, "OUT");
+      bar(sx + 14, sw * 0.5f - 60, pre, showPre, i18n::tr(C_("signal level", "IN")));
+      bar(sx + sw * 0.5f - 34, sw * 0.5f - 60, post, showPost, i18n::tr(C_("signal level", "OUT")));
     } else {
-      bar(sx + 14, sw - 120, post, showPost, "OUT");
+      bar(sx + 14, sw - 120, post, showPost, i18n::tr(C_("signal level", "OUT")));
     }
     char b[48];
     std::snprintf(b, sizeof b, "%+.2f", static_cast<double>(post));
@@ -141,10 +154,10 @@ void editorSpreadK401(App& a, const PluginTarget& t, float width) {
   // ---- Method card (x 500..728, y 44..254)
   {
     constexpr float mx = sx + sw + kGap, mw = kW - kPad - mx;
-    section(cv, mx, sy, mw, sh, "METHOD", col);
-    static const char* kMethods[4] = {"Complement", "Haas", "Chorus", "Mid-side"};
+    section(cv, mx, sy, mw, sh, i18n::tr("METHOD"), col);
+    static const char* kMethods[4] = {i18n::N_("Complement"), i18n::N_("Haas"), i18n::N_("Chorus"), i18n::N_("Mid-side")};
     choiceList(a, t, cv, SrMode, mx + 12, sy + 28, mw - 24, 24, 6, kMethods);
-    tag(cv, mx + 12, sy + 152, "SEPARATION", C.textDim, -1, true);
+    tag(cv, mx + 12, sy + 152, i18n::tr("SEPARATION"), C.textDim, -1, true);
     static const char* kPos[2] = {"Before", "After"};
     dusk::segSwitch(a, t, cv, SrPosition, mx + 12, sy + 168, mw - 24, 26, kPos, 2, 11.0f);
   }
@@ -153,35 +166,35 @@ void editorSpreadK401(App& a, const PluginTarget& t, float width) {
   constexpr float cy = 262, ch = 140;
   {
     constexpr float wx = kPad, ww = 268;
-    section(cv, wx, cy, ww, ch, "WIDTH", col);
+    section(cv, wx, cy, ww, ch, i18n::tr("WIDTH"), col);
     knobRow(a, t, cv,
             {{SrSpread, "Spread", pct},
              {SrSeparation, "Separation", [](double v) { char b[16]; std::snprintf(b, sizeof b, "%+.0f%%", v * 100); return std::string(b); }},
              {SrOffset, "L/R offset", [](double v) { char b[16]; std::snprintf(b, sizeof b, "%+.1f ms", v); return std::string(b); }}},
             wx + 8, cy + 26, ww - 16, col);
-    tag(cv, wx + 12, cy + 90, "POLARITY", C.textDim, -1, true);
+    tag(cv, wx + 12, cy + 90, i18n::tr("POLARITY"), C.textDim, -1, true);
     static const char* kInv[4] = {"Normal", "L", "R", "Both"};
     dusk::segSwitch(a, t, cv, SrInvert, wx + 12, cy + 104, ww - 24, kRowH, kInv, 4);
   }
   {
     constexpr float bx = kPad + 268 + kGap, bw = 216;
-    section(cv, bx, cy, bw, ch, "BASS", colB);
+    section(cv, bx, cy, bw, ch, i18n::tr("BASS"), colB);
     const bool split = ref ? (bv(st, SrLowBypass) || bv(st, SrBassMono)) : bv(st, SrBassMono);
     if (ref) {
       const float hw = (bw - 24 - kGap) * 0.5f;
-      dusk::togglePill(a, t, cv, SrBassMono, bx + 12, cy + 28, hw, kRowH, "Mono bass");
-      dusk::togglePill(a, t, cv, SrLowBypass, bx + 12 + hw + kGap, cy + 28, hw, kRowH, "Low bypass");
+      dusk::togglePill(a, t, cv, SrBassMono, bx + 12, cy + 28, hw, kRowH, "Mono bass", false);  // K-542: worded faces
+      dusk::togglePill(a, t, cv, SrLowBypass, bx + 12 + hw + kGap, cy + 28, hw, kRowH, "Low bypass", false);
     } else {
-      dusk::togglePill(a, t, cv, SrBassMono, bx + 12, cy + 28, bw - 24, kRowH, "Mono bass");
+      dusk::togglePill(a, t, cv, SrBassMono, bx + 12, cy + 28, bw - 24, kRowH, "Mono bass", false);
     }
     ImGui::BeginDisabled(!split);
-    knob(a, t, cv, ref ? SrLowFreq : SrBassFreq, bx + bw * 0.5f, cy + 62, ref ? "Split" : "Bass freq", colB, bw - 16, hz);
+    knob(a, t, cv, ref ? SrLowFreq : SrBassFreq, bx + bw * 0.5f, cy + 62, ref ? C_("crossover frequency", "Split") : "Bass freq", colB, bw - 16, hz);
     ImGui::EndDisabled();
     if (!split) veil(cv, bx + 8, cy + 60, bw - 16, 60, "");
   }
   {
     constexpr float ox = kPad + 268 + kGap + 216 + kGap, ow = kW - kPad - ox;
-    section(cv, ox, cy, ow, ch, "OUTPUT", colOut);
+    section(cv, ox, cy, ow, ch, i18n::tr("OUTPUT"), colOut);
     knobRow(a, t, cv,
             {{SrPan, "Pan",
               [](double v) {
@@ -193,8 +206,8 @@ void editorSpreadK401(App& a, const PluginTarget& t, float width) {
              {SrVolume, "Volume", {}}},
             ox + 8, cy + 26, ow - 16, colOut);
     const float hw = (ow - 24 - kGap) * 0.5f;
-    dusk::togglePill(a, t, cv, SrMonoCheck, ox + 12, cy + 104, hw, kRowH, "Mono check");
-    dusk::togglePill(a, t, cv, SrDcBlock, ox + 12 + hw + kGap, cy + 104, hw, kRowH, "Remove DC");
+    dusk::togglePill(a, t, cv, SrMonoCheck, ox + 12, cy + 104, hw, kRowH, "Mono check", false);
+    dusk::togglePill(a, t, cv, SrDcBlock, ox + 12 + hw + kGap, cy + 104, hw, kRowH, "Remove DC", false);
   }
   dusk::end(cv);
   ImGui::PopID();

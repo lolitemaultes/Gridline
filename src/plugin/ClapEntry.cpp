@@ -28,6 +28,7 @@
 #include "EditQueue.h"
 #include "PluginCore.h"
 #include "PluginView.h"
+#include "../core/ClampSafe.h"
 #ifdef GRIDLINE_SUITE
 #include "../core/PluginSuite.h"
 #endif
@@ -107,7 +108,10 @@ struct Plugin {
   int64_t samplesSinceCallback = 0;    // audio thread: idle requests without a host timer
   int idleEvery = 2048;
   Event events[kMaxEvents];
-  explicit Plugin(Variant v) : variant(v) {}
+  int32_t noteId[16][128];  // audio thread: the note id each key started last (-1: none)
+  explicit Plugin(Variant v) : variant(v) {
+    for (auto& c : noteId) std::fill(std::begin(c), std::end(c), -1);
+  }
 };
 
 Plugin* self(const clap_plugin_t* p) { return static_cast<Plugin*>(p->plugin_data); }
@@ -119,16 +123,29 @@ Plugin* self(const clap_plugin_t* p) { return static_cast<Plugin*>(p->plugin_dat
 // (Audio thread too: no allocation.)
 double toNormalized(const Instance& inst, int index, double v) {
   const int steps = inst.paramSteps(index);
-  if (steps > 0) return inst.paramFromPlain(index, std::clamp(std::round(v), 0.0, static_cast<double>(steps)));
+  if (steps > 0) return inst.paramFromPlain(index, gl::clampSafe(std::round(v), 0.0, static_cast<double>(steps)));
   return std::clamp(v, 0.0, 1.0);
 }
 double fromNormalized(const Instance& inst, int index, double n) {
   const int steps = inst.paramSteps(index);
-  if (steps > 0) return std::clamp(std::round(inst.paramToPlain(index, n)), 0.0, static_cast<double>(steps));
+  if (steps > 0) return gl::clampSafe(std::round(inst.paramToPlain(index, n)), 0.0, static_cast<double>(steps));
   return std::clamp(n, 0.0, 1.0);
 }
 
 // ---------------------------------------------------------------- events
+
+int midiVelocity(double v) { return static_cast<int>(std::lround(std::clamp(v, 0.0, 1.0) * 127.0)); }
+
+// K-567 b: the key and channel a note id started last (channel: that one only, -1: any).
+bool findNote(const Plugin& pl, int32_t id, int& channel, int& key) {
+  for (int c = 0; c < 16; ++c)
+    for (int k = 0; k < 128; ++k)
+      if ((channel < 0 || channel == c) && pl.noteId[c][k] == id) {
+        channel = c, key = k;
+        return true;
+      }
+  return false;
+}
 
 // Host input events → Instance events (notes become MIDI bytes, parameter
 // values macro changes). Returns the count.
@@ -142,29 +159,34 @@ int translate(Plugin& pl, const clap_input_events_t* in) {
     Event e;
     e.offset = static_cast<int>(h->time);
     switch (h->type) {
-      case CLAP_EVENT_NOTE_ON:
-      case CLAP_EVENT_NOTE_OFF: {
+      case CLAP_EVENT_NOTE_ON: {
         const auto* ne = reinterpret_cast<const clap_event_note_t*>(h);
         if (ne->key < 0 || ne->key > 127) continue;
         const int ch = ne->channel >= 0 && ne->channel < 16 ? ne->channel : 0;
-        const int vel = static_cast<int>(std::lround(std::clamp(ne->velocity, 0.0, 1.0) * 127.0));
         e.kind = Event::Midi;
-        if (h->type == CLAP_EVENT_NOTE_ON) {
-          e.midi[0] = static_cast<uint8_t>(0x90 | ch);
-          e.midi[2] = static_cast<uint8_t>(std::max(1, vel));
-        } else {
-          e.midi[0] = static_cast<uint8_t>(0x80 | ch);
-          e.midi[2] = static_cast<uint8_t>(vel);
-        }
+        e.midi[0] = static_cast<uint8_t>(0x90 | ch);
         e.midi[1] = static_cast<uint8_t>(ne->key);
+        e.midi[2] = static_cast<uint8_t>(std::max(1, midiVelocity(ne->velocity)));
+        pl.noteId[ch][ne->key] = ne->note_id;
         break;
       }
-      case CLAP_EVENT_NOTE_CHOKE: {
+      case CLAP_EVENT_NOTE_OFF:
+      case CLAP_EVENT_NOTE_CHOKE: {  // K-567 b: key, channel and note id may each be -1: any
         const auto* ne = reinterpret_cast<const clap_event_note_t*>(h);
-        if (ne->key < 0 || ne->key > 127) continue;
-        e.kind = Event::Midi;
-        e.midi[0] = static_cast<uint8_t>(0x80 | (ne->channel >= 0 && ne->channel < 16 ? ne->channel : 0));
-        e.midi[1] = static_cast<uint8_t>(ne->key);
+        int key = ne->key, ch = ne->channel;
+        if (key > 127 || ch > 15) continue;
+        if (key < 0 && ne->note_id >= 0 && !findNote(pl, ne->note_id, ch, key)) continue;  // one note, named by its id alone
+        const bool choke = h->type == CLAP_EVENT_NOTE_CHOKE;
+        if (!choke && key >= 0 && ch >= 0) {
+          e.kind = Event::Midi;
+          e.midi[0] = static_cast<uint8_t>(0x80 | ch);
+          e.midi[1] = static_cast<uint8_t>(key);
+          e.midi[2] = static_cast<uint8_t>(midiVelocity(ne->velocity));
+        } else {
+          e.kind = choke ? Event::Choke : Event::LetGo;
+          e.midi[1] = static_cast<uint8_t>(key < 0 ? 0xFF : key);
+          e.midi[2] = static_cast<uint8_t>(ch < 0 ? 0xFF : ch);
+        }
         break;
       }
       case CLAP_EVENT_MIDI: {

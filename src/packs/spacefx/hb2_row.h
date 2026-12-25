@@ -25,6 +25,7 @@
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
 #include "../../core/I18n.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::hb2 {
 
@@ -110,7 +111,7 @@ struct Row {
       const double v = pui::paramValue(a, t, param);
       int idx = 0;
       if (pick) {
-        idx = std::clamp(pick(v), 0, std::max(0, static_cast<int>(vals.size()) - 1));
+        idx = gl::clampSafe(pick(v), 0, std::max(0, static_cast<int>(vals.size()) - 1));
       } else {
         for (size_t i = 1; i < vals.size(); ++i)
           if (std::fabs(vals[i] - v) < std::fabs(vals[static_cast<size_t>(idx)] - v)) idx = static_cast<int>(i);

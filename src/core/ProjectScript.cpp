@@ -5,6 +5,7 @@
 // after each Document call (edits may reallocate the containers), and charges
 // its work against the VM's budget. Structural edits cost more, which bounds
 // how much undo memory one run can build up.
+#include "../packs/scribe/scribe_take.h"
 #include "MeterEdit.h"
 #include "ProjectScript.h"
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include "../engine/pitch/ScribeCommands.h"
 #include "lua/src/lauxlib.h"
 #include "lua/src/lua.h"
+#include "ClampSafe.h"
 
 namespace gl::script {
 
@@ -58,6 +60,16 @@ Tick tick(lua_State* L, int arg) {
   if (v < 0 || v > static_cast<double>(kMaxTick)) luaL_argerror(L, arg, "tick position out of range");
   return static_cast<Tick>(std::llround(v));
 }
+// K-489: a song keeping a clip grid apart (LiveSettings::gridOnly) starts after the grid's storage: song positions
+// (clips on the playlist, markers, the length, the time selection, the transport) count from there, the grid's
+// clips at negative ticks. songTick reads such a position and gives the stored one.
+Tick songOrigin(const Song& s) { return s.live.gridOnly ? std::max<Tick>(0, s.live.areaEnd) : 0; }
+Tick songTick(lua_State* L, int arg) {
+  const Tick o = songOrigin(song(L));
+  const double v = num(L, arg);
+  if (v < -static_cast<double>(o) || v > static_cast<double>(kMaxTick - o)) luaL_argerror(L, arg, "tick position out of range");
+  return static_cast<Tick>(std::llround(v)) + o;
+}
 std::string str(lua_State* L, int arg) {
   size_t n = 0;
   const char* s = luaL_checklstring(L, arg, &n);
@@ -84,7 +96,7 @@ size_t patIdx(lua_State* L, int arg) { return index1(L, arg, song(L).patterns.si
 size_t autoIdx(lua_State* L, int arg) { return index1(L, arg, song(L).automations.size(), "no such automation clip"); }
 size_t markerIdx(lua_State* L, int arg) { return index1(L, arg, song(L).markers.size(), "no such marker"); }
 size_t trackIdx(lua_State* L, int arg) { return index1(L, arg, song(L).tracks.size(), "no such playlist track"); }
-int slotIdx(lua_State* L, int arg) { return static_cast<int>(index1(L, arg, kEffectSlots, "effect slots are 1..10")); }
+int slotIdx(lua_State* L, int arg) { return static_cast<int>(index1(L, arg, kMaxEffectSlots, "effect slots are 1..50")); }  // K-525
 // Mixer: 0 = master.
 size_t mixIdx(lua_State* L, int arg) {
   lua_Integer i = luaL_checkinteger(L, arg);
@@ -228,9 +240,11 @@ int s_setTimeSig(lua_State* L) {
   return 1;
 }
 // K-179: meter changes. Bars are 1-based, ticks absolute.
+// K-489: bars count from the song's start (after a clip grid kept apart, songOrigin).
+int64_t originBar(const Song& s, const MeterMap& m) { return songOrigin(s) > 0 ? m.barIndex(songOrigin(s)) : 0; }
 int s_meterAt(lua_State* L) {
   int n = 4, d = 4;
-  meter::meterAt(song(L), std::max<lua_Integer>(0, luaL_checkinteger(L, 1)), n, d);
+  meter::meterAt(song(L), std::max<lua_Integer>(0, luaL_checkinteger(L, 1) + songOrigin(song(L))), n, d);
   lua_pushinteger(L, n);
   lua_pushinteger(L, d);
   return 2;
@@ -238,11 +252,14 @@ int s_meterAt(lua_State* L) {
 int s_barToTick(lua_State* L) {
   const lua_Integer b = luaL_checkinteger(L, 1);
   if (b < 1) luaL_argerror(L, 1, "bars count from 1");
-  lua_pushinteger(L, static_cast<lua_Integer>(MeterMap(song(L)).barStart(b - 1)));
+  const MeterMap m(song(L));
+  lua_pushinteger(L, static_cast<lua_Integer>(m.barStart(b - 1 + originBar(song(L), m)) - songOrigin(song(L))));
   return 1;
 }
 int s_tickToBar(lua_State* L) {
-  lua_pushinteger(L, static_cast<lua_Integer>(MeterMap(song(L)).barIndex(std::max<lua_Integer>(0, luaL_checkinteger(L, 1))) + 1));
+  const MeterMap m(song(L));
+  const Tick o = songOrigin(song(L));
+  lua_pushinteger(L, static_cast<lua_Integer>(m.barIndex(std::max<lua_Integer>(0, luaL_checkinteger(L, 1) + o)) - originBar(song(L), m) + 1));
   return 1;
 }
 int s_addMeter(lua_State* L) {
@@ -251,7 +268,8 @@ int s_addMeter(lua_State* L) {
   if (n < 1 || n > 16) luaL_argerror(L, 2, "1..16");
   if (d != 2 && d != 4 && d != 8 && d != 16) luaL_argerror(L, 3, "2, 4, 8 or 16");
   charge(L, kCostStruct);
-  const Tick at = MeterMap(song(L)).barStart(b - 1);
+  const MeterMap m(song(L));
+  const Tick at = m.barStart(b - 1 + originBar(song(L), m));
   const int i = meter::add(doc(L), at, static_cast<int>(n), static_cast<int>(d));
   lua_pushinteger(L, i >= 0 ? i + 1 : 0);
   return 1;
@@ -259,7 +277,8 @@ int s_addMeter(lua_State* L) {
 int s_removeMeter(lua_State* L) {
   const lua_Integer b = luaL_checkinteger(L, 1);
   charge(L, kCostStruct);
-  const int i = b >= 2 ? meter::changeExactlyAt(song(L), MeterMap(song(L)).barStart(b - 1)) : -1;
+  const MeterMap m(song(L));
+  const int i = b >= 2 ? meter::changeExactlyAt(song(L), m.barStart(b - 1 + originBar(song(L), m))) : -1;
   lua_pushboolean(L, i >= 0 && meter::remove(doc(L), i));
   return 1;
 }
@@ -369,7 +388,7 @@ int s_bar(lua_State* L) {
     lua_pushinteger(L, song(L).barTicks());
   } else {
     charge(L, kCostRead + song(L).markers.size() / 8);
-    lua_pushinteger(L, static_cast<lua_Integer>(MeterMap(song(L)).fullBarLenAt(std::max<lua_Integer>(0, luaL_checkinteger(L, 1)))));
+    lua_pushinteger(L, static_cast<lua_Integer>(MeterMap(song(L)).fullBarLenAt(std::max<lua_Integer>(0, luaL_checkinteger(L, 1) + songOrigin(song(L))))));
   }
   return 1;
 }
@@ -378,13 +397,13 @@ int s_beat(lua_State* L) {
     lua_pushinteger(L, song(L).beatTicks());
   } else {
     charge(L, kCostRead + song(L).markers.size() / 8);
-    lua_pushinteger(L, static_cast<lua_Integer>(MeterMap(song(L)).beatLenAt(std::max<lua_Integer>(0, luaL_checkinteger(L, 1)))));
+    lua_pushinteger(L, static_cast<lua_Integer>(MeterMap(song(L)).beatLenAt(std::max<lua_Integer>(0, luaL_checkinteger(L, 1) + songOrigin(song(L))))));
   }
   return 1;
 }
 int s_length(lua_State* L) {
   charge(L, kCostRead + song(L).playlist.size() / 8);
-  lua_pushinteger(L, song(L).lengthTicks());
+  lua_pushinteger(L, song(L).lengthTicks() - songOrigin(song(L)));
   return 1;
 }
 int s_info(lua_State* L) {
@@ -866,7 +885,7 @@ void pushClip(lua_State* L, const Song& s, const Indexes& ix, const Clip& c) {
   setI(L, "id", c.id);
   setS(L, "kind", kindName(c.kind));
   setI(L, "track", c.track + 1);
-  setI(L, "start", c.start);
+  setI(L, "start", c.start - songOrigin(s));
   setI(L, "length", s.clipLength(c));
   setI(L, "offset", c.offset);
   setB(L, "muted", c.muted);
@@ -929,7 +948,7 @@ void checkClipRoom(lua_State* L) {
 int pl_addPatternClip(lua_State* L) {
   ObjectId pat = patId(L, 1);
   int track = trackArgForNew(L, 2);
-  Tick start = tick(L, 3);
+  Tick start = songTick(L, 3);
   Tick len = lua_isnoneornil(L, 4) ? 0 : tick(L, 4);
   checkClipRoom(L);
   charge(L, kCostStruct);
@@ -943,14 +962,14 @@ int pl_addPatternClip(lua_State* L) {
 // Audio and automation clips: one whole-song step (Document has no adder for them).
 int addSourceClip(lua_State* L, ClipKind kind, ObjectId source) {
   int track = trackArgForNew(L, 2);
-  Tick start = tick(L, 3);
+  Tick start = songTick(L, 3);
   Tick len = lua_isnoneornil(L, 4) ? 0 : tick(L, 4);
   checkClipRoom(L);
   charge(L, kCostStruct);
   const Song& s = song(L);
   if (kind == ClipKind::Audio && len == 0) len = s.barTicks();
   ObjectId id = s.peekId();
-  doc(L).editSong(kind == ClipKind::Audio ? "add audio clip" : "add automation clip", [&](Song& x) {
+  const bool made = doc(L).editSong(kind == ClipKind::Audio ? "add audio clip" : "add automation clip", [&](Song& x) {
     Clip c;
     c.id = x.allocateId();
     c.kind = kind;
@@ -961,7 +980,10 @@ int addSourceClip(lua_State* L, ClipKind kind, ObjectId source) {
     x.playlist.push_back(c);
     if (static_cast<size_t>(track) >= x.tracks.size()) x.tracks.resize(static_cast<size_t>(track) + 1);
   });
-  lua_pushinteger(L, id);
+  if (made)
+    lua_pushinteger(L, id);
+  else
+    lua_pushnil(L);  // (a locked track, as addClip)
   return 1;
 }
 int pl_addAudioClip(lua_State* L) {
@@ -980,7 +1002,7 @@ int pl_removeClip(lua_State* L) {
 int pl_moveClip(lua_State* L) {
   ObjectId id = clipId(L, 1);
   size_t track = trackIdx(L, 2);
-  Tick start = tick(L, 3);
+  Tick start = songTick(L, 3);
   charge(L, kCostEdit);
   lua_pushboolean(L, doc(L).moveClip(id, static_cast<int>(track), start));
   return 1;
@@ -1002,7 +1024,7 @@ int pl_setClip(lua_State* L) {
       if (!lua_isnumber(L, -1)) luaL_error(L, "clip.%s must be a number", k);
       double v = lua_tonumber(L, -1);
       if (!std::isfinite(v)) luaL_error(L, "clip.%s must be finite", k);
-      out = static_cast<std::decay_t<decltype(out)>>(std::clamp(v, lo, hi));
+      out = static_cast<std::decay_t<decltype(out)>>(gl::clampSafe(v, lo, hi));
     }
     lua_pop(L, 1);
   };
@@ -1312,8 +1334,13 @@ int m_channels(lua_State* L) {
     }
   return 1;
 }
+// K-525: slotCount(m): the slots track m has (10, or up to its last effect, at most 50); slotCount(): 10.
 int m_slotCount(lua_State* L) {
-  lua_pushinteger(L, kEffectSlots);
+  if (lua_isnoneornil(L, 1)) {
+    lua_pushinteger(L, kDefaultEffectSlots);
+    return 1;
+  }
+  lua_pushinteger(L, static_cast<lua_Integer>(song(L).mixer[mixIdx(L, 1)].slots.size()));
   return 1;
 }
 int m_slot(lua_State* L) {
@@ -1469,7 +1496,7 @@ int pr_setNormalized(lua_State* L) {
 // =============================================================== markers ====
 void pushMarker(lua_State* L, const Marker& m) {
   lua_createtable(L, 0, 5);
-  setI(L, "time", m.pos);
+  setI(L, "time", m.pos - songOrigin(song(L)));
   setS(L, "name", m.name);
   setI(L, "tsNum", m.timeSigNum);
   setI(L, "tsDen", m.timeSigDen);
@@ -1479,9 +1506,10 @@ Marker readMarker(lua_State* L, int t, Marker m) {
   auto get = [&](const char* k, double lo, double hi, double def) {
     double v = fieldNumber(L, t, k, def);
     if (!std::isfinite(v)) luaL_error(L, "marker.%s must be a finite number", k);
-    return std::clamp(std::round(v), lo, hi);
+    return gl::clampSafe(std::round(v), lo, hi);
   };
-  m.pos = static_cast<Tick>(get("time", 0, static_cast<double>(kMaxTick), static_cast<double>(m.pos)));
+  const Tick o = songOrigin(song(L));
+  m.pos = static_cast<Tick>(get("time", -static_cast<double>(o), static_cast<double>(kMaxTick - o), static_cast<double>(m.pos - o))) + o;
   m.name = fieldString(L, t, "name", m.name);
   if (m.name.size() > kMaxName) m.name.resize(kMaxName);
   m.timeSigNum = static_cast<int>(get("tsNum", 0, 16, m.timeSigNum));
@@ -1502,7 +1530,9 @@ int mk_get(lua_State* L) {
 }
 int mk_add(lua_State* L) {
   luaL_checktype(L, 1, LUA_TTABLE);
-  Marker m = readMarker(L, 1, Marker{});
+  Marker start;
+  start.pos = songOrigin(song(L));  // K-489: (no time given: the song's start)
+  Marker m = readMarker(L, 1, start);
   if (song(L).markers.size() >= kMaxMarkers) return luaL_error(L, "too many markers");
   charge(L, kCostStruct);
   doc(L).editSong("add marker", [&m](Song& s) {
@@ -1620,12 +1650,12 @@ int se_time(lua_State* L) {
     lua_pushnil(L);
     return 1;
   }
-  lua_pushinteger(L, a);
-  lua_pushinteger(L, b);
+  lua_pushinteger(L, a - songOrigin(song(L)));
+  lua_pushinteger(L, b - songOrigin(song(L)));
   return 2;
 }
 int se_setTime(lua_State* L) {
-  Tick a = tick(L, 1), b = tick(L, 2);
+  Tick a = songTick(L, 1), b = songTick(L, 2);
   host(L).setTimeSelection(a, b);
   return 0;
 }
@@ -1647,7 +1677,7 @@ int t_songMode(lua_State* L) {
   return 1;
 }
 int t_position(lua_State* L) {
-  lua_pushinteger(L, host(L).position());
+  lua_pushinteger(L, host(L).position() - (host(L).songMode() ? songOrigin(song(L)) : 0));
   return 1;
 }
 int t_allowed(lua_State* L) {
@@ -1665,7 +1695,7 @@ int t_stop(lua_State* L) {
   return 0;
 }
 int t_setPosition(lua_State* L) {
-  Tick t = tick(L, 1);
+  Tick t = host(L).songMode() ? songTick(L, 1) : tick(L, 1);
   needTransport(L);
   host(L).setPosition(t);
   return 0;
@@ -1730,6 +1760,30 @@ void pushJson(lua_State* L, const Json& j) {
     default: lua_pushnil(L); break;
   }
 }
+// 0.8.0 (Scribe phases C-E): project.scribe.send_clip{clip = id, channel = n}, record{channel = n, arm = true},
+// takes{channel = n}, load_take{channel = n, clip = id}, place_on_playlist{channel = n}, to_pattern{channel = n,
+// instrument = "gl.synth"} (packs/scribe/scribe_take.h; no file is read or written from a script). The result as a
+// table; an error raises.
+int sbTake(lua_State* L, const char* op) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  Json a = luaToJson(L, 1, 0);
+  charge(L, std::strcmp(op, "takes") == 0 ? kCostRead * 4 : kCostEdit);
+  if (std::strcmp(op, "place") == 0) {
+    a.object["to"] = Json::makeString("playlist");
+    op = "render";
+  }
+  packs::scribe::take::Context ctx;  // (no folders: a script renders nothing to disk)
+  const packs::scribe::take::Result r = packs::scribe::take::run(doc(L), op, a, ctx);
+  if (!r.ok) return luaL_error(L, "scribe: %s", r.error.c_str());
+  pushJson(L, r.data);
+  return 1;
+}
+int sb_send_clip(lua_State* L) { return sbTake(L, "send_clip"); }
+int sb_record(lua_State* L) { return sbTake(L, "record"); }
+int sb_takes(lua_State* L) { return sbTake(L, "takes"); }
+int sb_load_take(lua_State* L) { return sbTake(L, "load_take"); }
+int sb_place(lua_State* L) { return sbTake(L, "place"); }
+int sb_to_pattern(lua_State* L) { return sbTake(L, "to_pattern"); }
 int sb_run(lua_State* L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   const Json a = luaToJson(L, 1, 0);
@@ -1913,7 +1967,14 @@ void openProjectApi(Vm& vm, ProjectHost& h) {
   module(L, "markers", mkFns);
   module(L, "selection", selFns);
   module(L, "transport", trFns);
-  static const luaL_Reg sbFns[] = {{"run", sb_run}, {nullptr, nullptr}};
+  static const luaL_Reg sbFns[] = {{"run", sb_run},
+                                   {"send_clip", sb_send_clip},
+                                   {"record", sb_record},
+                                   {"takes", sb_takes},
+                                   {"load_take", sb_load_take},
+                                   {"place_on_playlist", sb_place},
+                                   {"to_pattern", sb_to_pattern},
+                                   {nullptr, nullptr}};
   if (held::scribe()) module(L, "scribe", sbFns);  // K-84 phase 6 (held for 0.8.0: HeldFeatures.h)
   // `project` itself is read-only too.
   lua_newtable(L);  // proxy

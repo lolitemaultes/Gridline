@@ -1,0 +1,126 @@
+# K-621: calls src/app/main.cpp makes once a frame and the plugin window (src/plugin/PluginFrame.cpp) does not.
+# <call> TAB <reason>. Read by tests/plugin_frame_calls.py (test k621_frame_calls); a line that is out of date fails.
+# Add a line only for a call that makes no sense in a plugin. The K-621 lines are open work and only go away.
+
+# Not in a plugin: its host has the window, the devices or the files
+dockplanui::frame	the desktop window, its displays and its title bar are the host's
+glrecovery::ensureMainCurrent	the desktop window, its displays and its title bar are the host's
+host::native::pointerSize	the desktop window, its displays and its title bar are the host's
+ui::stableWindowName	the desktop window, its displays and its title bar are the host's
+uiscale::effectiveScale	the desktop window, its displays and its title bar are the host's
+viewports::afterNewFrame	the desktop window, its displays and its title bar are the host's
+viewports::beginDockSpace	the desktop window, its displays and its title bar are the host's
+viewports::beginFrame	the desktop window, its displays and its title bar are the host's
+viewports::drawTitleButtons	the desktop window, its displays and its title bar are the host's
+viewports::endDockSpace	the desktop window, its displays and its title bar are the host's
+viewports::setAllowed	the desktop window, its displays and its title bar are the host's
+winframe::applyCount	the desktop window, its displays and its title bar are the host's
+winframe::lastApplied	the desktop window, its displays and its title bar are the host's
+winframe::sync	the desktop window, its displays and its title bar are the host's
+dragout::accepted	K-559: files leave through the desktop window's own connection to the window system; a plugin's window is its host's
+dragout::frame	K-559: files leave through the desktop window's own connection to the window system; a plugin's window is its host's
+dragout::hideLabel	K-559: files leave through the desktop window's own connection to the window system; a plugin's window is its host's
+dragout::outside	K-559: files leave through the desktop window's own connection to the window system; a plugin's window is its host's
+dragout::pump	K-559: files leave through the desktop window's own connection to the window system; a plugin's window is its host's
+xdragui::active	the desktop window, its displays and its title bar are the host's
+xdragui::beginFrame	the desktop window, its displays and its title bar are the host's
+xdragui::endFrame	the desktop window, its displays and its title bar are the host's
+xdragui::feedPointer	the desktop window, its displays and its title bar are the host's
+sysmenu::frame	the system menu bar belongs to the host
+app.hint.empty	no MIDI or audio device is opened in a plugin; the host sends notes and records
+app.processAudioRecording	no MIDI or audio device is opened in a plugin; the host sends notes and records
+app.processMidi	no MIDI or audio device is opened in a plugin; the host sends notes and records
+app.setHint	no MIDI or audio device is opened in a plugin; the host sends notes and records
+app.typing.baseNote	no MIDI or audio device is opened in a plugin; the host sends notes and records
+recordcard::drawStrip	no MIDI or audio device is opened in a plugin; the host sends notes and records
+app.projectLoadBlocking	a plugin's project is loaded at once, in the host's own call; a failure shows as a notification
+collabui::beginFrame	collaboration is off in a plugin: every one of its functions returns at once there
+collabui::draw	collaboration is off in a plugin: every one of its functions returns at once there
+collabui::drawCursors	collaboration is off in a plugin: every one of its functions returns at once there
+collabui::frame	collaboration is off in a plugin: every one of its functions returns at once there
+collabui::setPointerSize	collaboration is off in a plugin: every one of its functions returns at once there
+crashui::draw	failure reports are Gridline's own process's; in a plugin the process is the host's
+gamepadui::draw	no game controller is opened in a plugin; the host has the devices
+gamepadui::init	no game controller is opened in a plugin; the host has the devices
+projloadui::draw	a plugin's project is loaded at once, in the host's own call; a failure shows as a notification
+stageui::setView	only the app's own --pane start option calls it
+app.home.visible	the host restores its project; no home screen, first-run setup or tour in a plugin
+guidedtour::draw	the host restores its project; no home screen, first-run setup or tour in a plugin
+launcherui::draw	the host restores its project; no home screen, first-run setup or tour in a plugin
+launcherui::drawReturnFade	the host restores its project; no home screen, first-run setup or tour in a plugin
+launcherui::openLayoutChooser	the host restores its project; no home screen, first-run setup or tour in a plugin
+setupwizard::draw	the host restores its project; no home screen, first-run setup or tour in a plugin
+app.focusWindow.find	one fixed arrangement in the plugin window: no layouts to switch
+icons::setDeferFits	one fixed arrangement in the plugin window: no layouts to switch
+layout::defaultVersion	one fixed arrangement in the plugin window: no layouts to switch
+layout::fromId	one fixed arrangement in the plugin window: no layouts to switch
+layout::items	one fixed arrangement in the plugin window: no layouts to switch
+layout::linkedFromSettings	one fixed arrangement in the plugin window: no layouts to switch
+layout::windowHome	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::active	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::beginStyleFrame	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::choose	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::collapseRegions	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::devFrame	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::dockMargin	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::drawSnapshot	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::drawSwitchFade	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::enterLayout	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::iniFile	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::leaveLayout	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::noteSwitched	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::pinBands	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::regionsFrameStart	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::setActive	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::shellBuilt	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::shellFrame	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::statusBarHeight	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::style	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::styled	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::takeShellRebuild	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::takeSwitch	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::toggleMainView	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::versionKey	one fixed arrangement in the plugin window: no layouts to switch
+layoutui::windowOpenFlag	one fixed arrangement in the plugin window: no layouts to switch
+livelook::devCentreFrame	one fixed arrangement in the plugin window: no layouts to switch
+livelook::leftFrame	one fixed arrangement in the plugin window: no layouts to switch
+livelook::transportFrame	one fixed arrangement in the plugin window: no layouts to switch
+trackerview::shown	one fixed arrangement in the plugin window: no layouts to switch
+ui::drawKeyFocusFrame	one fixed arrangement in the plugin window: no layouts to switch
+araui::frame	ARA documents belong to hosted plugins of the application only
+
+# Developer pictures and checks
+a11ydev::drawMotionCheck	developer pictures, checks and their switches
+a11yeditors::frame	developer pictures, checks and their switches
+a11yeditors::input	developer pictures, checks and their switches
+a11yeditors::pages	developer pictures, checks and their switches
+app.doc.markSaved	developer pictures, checks and their switches
+browserui::auditAtlasBeforeFrame	developer pictures, checks and their switches
+browserui::thumbDraw	developer pictures, checks and their switches
+chopui::devDemo	developer pictures, checks and their switches
+gsf::devDemoDraw	developer pictures, checks and their switches
+gsf::devLayoutDraw	developer pictures, checks and their switches
+gsf::live::noteForCrash	developer pictures, checks and their switches
+gsf::live::noteHoverHint	developer pictures, checks and their switches
+menutreeui::devFrame	developer pictures, checks and their switches
+trackui::devDemo	developer pictures, checks and their switches
+modlearn::frame	touch to link takes a drop on a plugin's own window: the plugin shows none of the program's windows (HostedWindows.cpp)
+
+# K-621, third group: looked at one by one
+a11ykeys::beginFrame	keyboard focus and screen reader in the plugin window: after 0.8.0
+a11ykeys::endFrame	keyboard focus and screen reader in the plugin window: after 0.8.0
+a11ykeys::hintBar	keyboard focus and screen reader in the plugin window: after 0.8.0
+a11ytree::beginFrame	keyboard focus and screen reader in the plugin window: after 0.8.0
+a11ytree::endFrame	keyboard focus and screen reader in the plugin window: after 0.8.0
+a11ytree::watch	keyboard focus and screen reader in the plugin window: after 0.8.0
+crashui::frame	the host keeps and restores its project: no recovery copy and no versions of its own in a plugin
+endlessdrag::newFrame	holding the pointer needs the program's own window system; a plugin has none and a drag stays as it was (EndlessDragUi.cpp)
+gestureui::beginFrame	trackpad gestures in the plugin window: after 0.8.0
+installLinuxGestures	trackpad gestures in the plugin window: after 0.8.0
+motion::animationsOn	the fade from the splash picture at the program's start
+screenreader::beginFrame	keyboard focus and screen reader in the plugin window: after 0.8.0
+screenreader::frame	keyboard focus and screen reader in the plugin window: after 0.8.0
+versionsui::frame	the host keeps and restores its project: no recovery copy and no versions of its own in a plugin
+workspacesui::drawDrawer	one fixed arrangement in the plugin window: no layouts to switch
+workspacesui::drawStrip	one fixed arrangement in the plugin window: no layouts to switch
+

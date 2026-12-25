@@ -93,7 +93,8 @@ void duckEditorB(App& a, const PluginTarget& t, float width) {
     double peak = 0;
     for (double g : gr) peak = std::max(peak, g);
     const double scale = std::clamp(b21::niceCeil(std::max(6.0, peak)), 6.0, 60.0);
-    const float ix0 = p0.x + cv.d(2), ix1 = p1.x - cv.d(2), iy0 = p0.y + cv.d(3), iy1 = p1.y - cv.d(3);
+    // (the first line of the graph is the words' alone: the gain comes back to 0 dB at the right end and ran through the legend)
+    const float ix0 = p0.x + cv.d(2), ix1 = p1.x - cv.d(2), iy0 = p0.y + cv.d(22), iy1 = p1.y - cv.d(3);
     auto X = [&](int i) { return ix0 + (ix1 - ix0) * static_cast<float>(i) / static_cast<float>(kN - 1); };
     auto YK = [&](double db) { return iy1 - static_cast<float>((std::clamp(db, -60.0, 0.0) + 60.0) / 60.0) * (iy1 - iy0); };
     auto YG = [&](double g) { return iy0 + static_cast<float>(std::clamp(g / scale, 0.0, 1.0)) * (iy1 - iy0); };
@@ -115,7 +116,7 @@ void duckEditorB(App& a, const PluginTarget& t, float width) {
     dusk::dashedLine(cv.dl, ImVec2(ix0, YK(law.threshold)), ImVec2(ix1, YK(law.threshold)), theme::withAlpha(fam, 0.75f), cv.d(3), cv.d(3), 1.0f);
     dusk::glowPoly(cv.dl, gp, m, fam, cv.d(1.7f), C.dark);
     cv.dl->PopClipRect();
-    // Legend (top right) and the threshold's value (bottom left).
+    // The words' line: the threshold's value (left) and the legend (right).
     {
       const std::string gl = b21::fmt("gain (0 to -%.0f dB)", scale);
       ImGui::PushFont(nullptr, cv.font(lg::kFCap));
@@ -123,8 +124,9 @@ void duckEditorB(App& a, const PluginTarget& t, float width) {
       float lx = p1.x - cv.d(10) - (cv.d(18) + w1 + cv.d(10) + cv.d(18) + w2);
       lx = dusk::legendItem(cv, ImVec2(lx, p0.y + cv.d(6)), keyCol, false, i18n::tr("key level"), C.textDim);
       dusk::legendItem(cv, ImVec2(lx, p0.y + cv.d(6)), fam, false, gl.c_str(), C.textDim);
+      const float ty = p0.y + cv.d(6) + std::round((ImGui::GetFontSize() - cv.font(9.0f)) * 0.5f);
       ImGui::PopFont();
-      b21::axisText(cv, ImVec2(p0.x + cv.d(8), p1.y - cv.d(17)), b21::fmt("threshold %.0f dB", law.threshold).c_str(), -1);
+      b21::axisText(cv, ImVec2(p0.x + cv.d(8), ty), b21::fmt("threshold %.0f dB", law.threshold).c_str(), -1);
     }
     dusk::graphPad(a, t, "##duck time", p0, p1, SdRelease, SdThreshold, SdAttack, false,
                    [&]() {
@@ -201,8 +203,13 @@ void duckEditorB(App& a, const PluginTarget& t, float width) {
     lg::toggle(a, t, cv, SdListen, ix, r2, lw, lg::kCtl, "Listen", keyCol, false, "listen");
     const ObjectId owner = t.owner;
     const bool fx = !t.isChannel();
-    if (lg::button(cv, "##addkey", ix + lw + 8, r2, iw - lw - 8, lg::kCtl, "Add sidechain from...", false,
-                   "Routes a track to this one as a sidechain-only send (it is not mixed in)") && fx)
+    const bool addKeyHit = lg::button(cv, "##addkey", ix + lw + 8, r2, iw - lw - 8, lg::kCtl, "Add sidechain from...", false,
+                                      "Routes a track to this one as a sidechain-only send (it is not mixed in)");
+    if (a11ytree::collecting()) {  // K-475 A8c: opens the list of tracks (disabled on a channel, where it cannot)
+      a11ytree::node(a11y::Role::Button, i18n::tr("Add sidechain from..."));
+      if (!fx) a11ytree::states(a11y::state::Disabled);
+    }
+    if (addKeyHit && fx)
       ImGui::OpenPopup("##addkeys");
     if (fx) addSidechainMenu(a, owner);
     std::string keys;

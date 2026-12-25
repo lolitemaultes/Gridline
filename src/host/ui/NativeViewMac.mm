@@ -13,6 +13,7 @@
 #include "NativeView.h"
 #include "ObjcClass.h"
 #include "../../core/UiScale.h"
+#include "../../core/ClampSafe.h"
 
 namespace {
 using gl::objc::RuntimeClass;
@@ -77,7 +78,7 @@ namespace {
 // ---- keys (J-66) ----
 struct Watch {
   std::deque<KeyEvent> queue;
-  std::set<uint16_t> held;  // forwarded key-downs whose key-up is due
+  MacKeys keys;  // which key-downs Gridline has (their key-ups are due)
   NSView* lastFocus = nil;  // not retained: only used once found in the container again
 };
 std::map<void*, Watch>& watches() {
@@ -111,16 +112,43 @@ void push(Watch& w, NSEvent* e, bool down) {
   w.queue.push_back(k);
   if (w.queue.size() > 256) w.queue.pop_front();  // nobody reads it: keep it bounded
 }
-// Key-ups of forwarded keys reach Gridline even when the interface swallows them.
-void installKeyUpMonitor() {
+// Whether the view with the keyboard is being typed into, as far as it tells: a system text view, a text being composed,
+// or a focused element that says it is a text field (interfaces that draw their own fields describe them this way for
+// screen readers). A web view does not say: taken as text, as it passes on the keys it does not use.
+bool typingInto(NSResponder* r) {
+  if (!r) return false;
+  if (isText(r)) return true;
+  if ([r respondsToSelector:@selector(hasMarkedText)] && [(id<NSTextInputClient>)r hasMarkedText]) return true;
+  static Class const web = NSClassFromString(@"WKWebView");
+  if (web && [r isKindOfClass:web]) return true;
+  id el = r;
+  if ([r respondsToSelector:@selector(accessibilityFocusedUIElement)]) {
+    id f = [(id)r accessibilityFocusedUIElement];
+    if (f) el = f;
+  }
+  if (![el respondsToSelector:@selector(accessibilityRole)]) return false;
+  NSString* role = [el accessibilityRole];
+  return [role isEqualToString:NSAccessibilityTextFieldRole] || [role isEqualToString:NSAccessibilityTextAreaRole] ||
+         [role isEqualToString:NSAccessibilityComboBoxRole];
+}
+// The typing keyboard's keys are copied as they arrive (K-558: an interface may swallow every key), and the key-ups of
+// the keys Gridline has reach it even when the interface swallows them.
+void installKeyMonitor() {
   static id monitor = nil;
   if (monitor) return;
-  monitor = [[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp
+  monitor = [[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp
                                                    handler:^NSEvent*(NSEvent* e) {
+                                                     const bool down = [e type] == NSEventTypeKeyDown;
                                                      for (auto& [c, w] : watches()) {
-                                                       if ([(NSView*)c window] != [e window] || !w.held.count([e keyCode])) continue;
-                                                       w.held.erase([e keyCode]);
-                                                       push(w, e, false);
+                                                       NSWindow* win = [(NSView*)c window];
+                                                       if (!win || win != [e window]) continue;
+                                                       if (!down) {
+                                                         if (w.keys.up([e keyCode])) push(w, e, false);
+                                                         continue;
+                                                       }
+                                                       NSResponder* r = [win firstResponder];
+                                                       if (!typingKeysOn() || !inside(r, (NSView*)c)) continue;
+                                                       if (w.keys.arriving([e keyCode], modsOf([e modifierFlags]), typingInto(r), true)) push(w, e, true);
                                                      }
                                                      return e;
                                                    }] retain];
@@ -326,7 +354,7 @@ void compositeDockedViews(const Window& w, unsigned char* topDownRgb, int fbW, i
     const double dh = std::max(1.0, d.visible.h * sy);
     for (int py = dy0; py < dy1; ++py) {
       const double wy = static_cast<double>(py) / sy;
-      const int ry = std::clamp(static_cast<int>(((static_cast<double>(py) - d.visible.y * sy) / dh) * rh), 0, rh - 1);
+      const int ry = gl::clampSafe(static_cast<int>(((static_cast<double>(py) - d.visible.y * sy) / dh) * rh), 0, rh - 1);
       const unsigned char* srow = src + static_cast<size_t>(ry) * static_cast<size_t>(bpr);
       unsigned char* drow = topDownRgb + static_cast<size_t>(py) * static_cast<size_t>(fbW) * 3u;
       for (int px = dx0; px < dx1; ++px) {
@@ -339,7 +367,7 @@ void compositeDockedViews(const Window& w, unsigned char* topDownRgb, int fbW, i
           }
         }
         if (inHole) continue;
-        const int rx = std::clamp(static_cast<int>(((static_cast<double>(px) - d.visible.x * sx) / dw) * rw), 0, rw - 1);
+        const int rx = gl::clampSafe(static_cast<int>(((static_cast<double>(px) - d.visible.x * sx) / dw) * rw), 0, rw - 1);
         const unsigned char* sp = srow + static_cast<size_t>(rx) * static_cast<size_t>(spp);
         unsigned char* dp = drow + static_cast<size_t>(px) * 3u;
         const unsigned char r = alphaFirst ? sp[1] : sp[0];
@@ -494,6 +522,7 @@ double backingScale(const Window& w) {
 std::string xResources(const Window&) { return {}; }  // X11 only
 bool xServerAnswers() { return false; }
 void installX11SafetyHandlers() {}
+bool keepThreadDpiAwareness() { return false; }  // Windows only
 void* sideWindowOpen(const std::string&, int, int, bool) { return nullptr; }
 void sideWindowResize(void*, int, int, bool) {}
 bool sideWindowPump(void*, int&, int&) { return false; }
@@ -557,7 +586,7 @@ long windowNumber(const Window& w) {
 
 void watchKeys(void* container) {
   if (!container) return;
-  installKeyUpMonitor();
+  installKeyMonitor();
   watches()[container];
 }
 
@@ -569,15 +598,14 @@ bool containerKey(void* container, void* nsEvent, bool down) {
   NSEvent* e = (NSEvent*)nsEvent;
   Watch& w = it->second;
   if (!down) {  // the key-up of a forwarded key (unless the monitor sent it already)
-    if (!w.held.erase([e keyCode])) return false;
+    if (!w.keys.up([e keyCode])) return false;
     push(w, e, false);
     return true;
   }
   // A text field of the interface keeps every key (a field editor never
   // passes typing on, but some pass Return / Escape / Tab).
   if (isText([[(NSView*)container window] firstResponder])) return false;
-  w.held.insert([e keyCode]);
-  push(w, e, true);
+  if (w.keys.passedOn([e keyCode])) push(w, e, true);
   return true;
 }
 
@@ -597,19 +625,29 @@ KeyFocus keyFocus(void* container) {
   return isText(r) ? KeyFocus::PluginText : KeyFocus::Plugin;
 }
 
+bool keyboardElsewhere() {
+  NSWindow* win = [NSApp keyWindow];
+  static Class const ours = NSClassFromString(@"SDLWindow");
+  if (!win || !ours) return false;
+  if (![win isKindOfClass:ours]) return true;
+  NSResponder* r = [win firstResponder];
+  for (auto& [c, w] : watches())
+    if ([(NSView*)c window] == win && inside(r, (NSView*)c)) return true;
+  return false;
+}
+
 void saveKeyFocus(void* container) {
   auto it = watches().find(container);
   NSView* c = (NSView*)container;
   if (it == watches().end() || !c || ![c window]) return;
   Watch& w = it->second;
   // Keys held while the window loses the keyboard are released for Gridline.
-  for (uint16_t code : w.held) {
+  for (uint16_t code : w.keys.releaseAll()) {
     KeyEvent k;
     k.down = false;
     k.code = code;
     w.queue.push_back(k);
   }
-  w.held.clear();
   NSResponder* r = [[c window] firstResponder];
   if (!inside(r, c)) return;
   // A field editor stands in for its text field.

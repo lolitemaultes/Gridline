@@ -989,7 +989,8 @@ int main() {
                   info.type == "gl.send" || info.type == "gl.bussend" || info.type == "gl.busreturn" || info.type == "gl.scduck";
       if (!mine) continue;
       ++n;
-      bool good = info.presets.size() >= 2 && info.presets.size() <= 6 && info.editorWidth > 0;
+      const bool junction = info.type == "gl.patcher" || info.type == "gl.patcherfx";  // K-481 batch 12: 8 each
+      bool good = (junction ? info.presets.size() == 8 : info.type == "gl.scduck" ? info.presets.size() == 16 : info.presets.size() >= 2 && info.presets.size() <= 6) && info.editorWidth > 0;
       for (size_t p = 0; p < info.presets.size(); ++p) {
         PluginState ps = presetState(info, p);
         good = good && ps.params.size() == info.params.size();
@@ -1005,7 +1006,7 @@ int main() {
       if (!good) std::printf("# plugin %s failed sanity\n", info.type.c_str());
       ok = ok && good;
     }
-    expect(n == 22 && ok, "22 pack plugins: runtime, 2-6 presets, editor width, normalize short states");
+    expect(n == 22 && ok, "22 pack plugins: runtime, 2-6 presets (Junction 8, Sidechain Ducker 16), editor width, normalize short states");
     // extremes: every effect / controller with all params at min and at max stays finite
     bool finite = true;
     for (const char* t : {"gl.peakctl", "gl.xyctl", "gl.xyzctl", "gl.formulactl", "gl.surface", "gl.send", "gl.bussend",

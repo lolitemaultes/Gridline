@@ -3,8 +3,8 @@
 # right-click parameter menu every plugin control has: reset to default, type a value, the automation items,
 # Modulate and the controller link. In the real app (hidden, isolated config folder and HOME, SDL's dummy
 # audio driver), on a copy of the test song with a Sampler (Take, channel 60) playing an audio clip (clip 70),
-# in each place the window's controls show: Studio's window (Main view, then the Advanced view's tabs), the
-# Clips layout's clip band, Smooth's audio editor and the Tracker's Sample editor page:
+# in each place the window's controls show: Studio's window (Main view, then the Advanced view's tabs) and the
+# Tracker's Sample editor page:
 #   A. a first run finds where each of the Sampler's parameter controls is drawn (tab by tab); every switch,
 #      segmented choice and value field (Loop, Ping-pong, Reverse, One shot, the stretch engine, the fit
 #      tempo, the processing switches, the filter type, the LFO's target and shape, the FX switches and the
@@ -80,16 +80,11 @@ def run(tag, layout, script, frames, view="main", size="1440x900"):
 
 
 # Each place: (tag, layout setting, view, how it opens, tabs to visit (None: the page as it opens), window size,
-# scrolling (None, or the places the pointer wheels at each step, how much and how many steps)). The Clips band is given
-# room for every card side by side and the Tracker's band its modules at full height (a short band shows the
-# modules' knobs alone); in Smooth the audio editor's own inspector (the sample's and the channel's sections)
-# and the Region card's stretch engine are scrolled down step by step.
+# scrolling (None, or the places the pointer wheels at each step, how much and how many steps)). The Tracker's band is
+# given its modules at full height (a short band shows the modules' knobs alone).
 PLACES = [
     ("studio_main", "studio", "main", "6 clipeditor dbl 70\n", [None], (1440, 900), None),
     ("studio_advanced", "studio", "advanced", "6 clipeditor dbl 70\n", list(range(12)), (1440, 900), None),
-    ("clips", "live", "advanced", "6 clipeditor open 70\n14 clipeditor host clips\n", list(range(12)), (1920, 1000), None),
-    ("smooth", "logic", "advanced", "6 clipeditor dbl 70\n10 clipeditor unfold\n18 clipeditor host pane\n", [0], (1440, 900),
-     ([(130, 780), (300, 400)], -3, 24)),  # c080: the lower pane runs the full width (its inspector at the left), the Region card above it
     ("tracker", "tracker", "advanced", "6 clipeditor dbl 70\n", list(range(12)), (1440, 1300), None),
 ]
 START = 30
@@ -100,16 +95,12 @@ MENU = re.compile(r'popuplabels frame \d+ (\S+):([^\n]*)')
 
 def expected_rows(layout):
     # (a description, a test on the rows' labels)
-    clips = layout == "live"
     rows = [("reset to default", lambda r: any(x.startswith("Reset to default") for x in r)),
             ("type a value", lambda r: "Type a value..." in r),
             ("Modulate", lambda r: "Modulate" in r)]
-    if clips:  # Clips' own terms: show and delete the control's automation, map it to MIDI
-        rows += [("show automation", lambda r: "Show automation" in r), ("MIDI map", lambda r: "Edit MIDI map\u2026" in r)]
-    else:
-        rows += [("create automation clip", lambda r: "Create automation clip" in r), ("edit events", lambda r: "Edit events" in r),
-                 ("record automation", lambda r: "Record automation" in r),
-                 ("link to controller", lambda r: "Link to controller\u2026" in r or "Edit controller link\u2026" in r)]
+    rows += [("create automation clip", lambda r: "Create automation clip" in r), ("edit events", lambda r: "Edit events" in r),
+             ("record automation", lambda r: "Record automation" in r),
+             ("link to controller", lambda r: "Link to controller\u2026" in r or "Edit controller link\u2026" in r)]
     return rows
 
 

@@ -12,7 +12,7 @@ namespace gl::ui {
 
 enum class Icon {
   Play, Pause, Stop, Record, Plus, Minus, Close, Pattern, Song, Draw, Paint, Erase, Select, Slice, Mute,
-  Metronome, Loop, Undo, Redo, Save, Open, NewFile, Keyboard, Browser, Rack, Piano, Playlist, Mixer, Settings,
+  Metronome, Loop, Undo, Redo, Save, Open, NewFile, FolderPlus, Keyboard, Browser, Rack, Piano, Playlist, Mixer, Settings,
   Folder, File, Audio, Plug, Up, Down, Left, Right, Magnet, Menu, Zoom, Help, Wave, Clone, Trash, More, Search,
   Chevron, ChevronDown,
   Slip, Detune, Stamp, Lock,  // J-11 tool glyphs
@@ -35,9 +35,9 @@ enum class Icon {
   TrackVocal, TrackEffects, TrackReverb, TrackDelay, TrackBus, TrackSidechain, TrackOutput, CatSynth, CatDrums,
   CatSampler, CatController, CatMidi, CatDelay, CatDynamics, CatFilter, CatEq, CatDistortion, CatModulation,
   CatSpectral, CatStereo, CatPitch, CatUtility, StoreTray, SwapArrows, DisplayBar, DisplayPeaks, DisplayEnvelope,
-  DisplayLevels, DisplayDots, DisplayBars, DisplayLine, Snowflake, SlideArrow, Sine, DiceTwo, CirclesApart,
+  DisplayLevels, DisplayDots, DisplayBars, DisplayLine, OrderUp, OrderDown, OrderBothWays, OrderAsPlayed, OrderRandom, ViewPage, Snowflake, SlideArrow, Sine, DiceTwo, CirclesApart,
   CirclesMerged, EdisonLoopSet, EdisonLoop, Flag, Trim, SliceWave, FadeIn, FadeOut, Normalize, ReverbTail, Blur,
-  EqCurve, EnvelopePoints, Stretch, Denoise, SendOut, Scrub, Follow, SpeakerSmall, SpeakerSmallOff, ScrollTo,
+  EqCurve, ListRows, EnvelopePoints, Stretch, Denoise, SendOut, Scrub, Follow, SpeakerSmall, SpeakerSmallOff, ScrollTo,
   Headphones,
   Heart, HeartFilled,  // J-148: favourite projects (welcome screen)
   People,  // J-146: collaborators (the welcome screen's Collaborative view)
@@ -55,10 +55,19 @@ enum class Icon {
   Globe, GlobeOff,  // K-437: a plugin's internet access (allowed / blocked)
   ClipTiles, ArrangementLanes,  // c080-clips-c: the Clips view switch (Grid / Arrangement)
   ViewPitchGraph, ViewTunerNeedle,  // Autox's view switch (Graph / Needle)
+  Shield, Warning,  // K-472 V4: versions (a version kept before a change, the protection glyph; found after a crash, a failed write)
+  ArpUp, ArpDown, ArpUpDown, ArpDownUp, ArpRandom, ArpPlayed, ArpChord,  // K-600: the Arpeggiator's directions
+  NoteWhole, NoteHalf, NoteQuarter, NoteEighth, NoteSixteenth, NoteDotted, NoteTriplet, NoteSharp, NoteFlat, NoteNatural,  // K-560: the Score window's note values
+  CloseThin,  // K-478: the x of a small chip, as thin as the letters beside it
   Count  // number of icons (not an icon)
 };
 // Q-12: true for the tool family (playlist / piano roll / automation editor strips).
 inline bool isToolIcon(Icon i) { return i >= Icon::ToolDraw && i <= Icon::ToolSnap; }
+
+// Before BeginPopup(id): the popup opens below the item just drawn, their left edges in line, 4 px apart; with no room there it
+// flips over the item or lines up with its right edge, and with too little on both sides it scrolls (core/PickerPlace.h) and ends
+// between two rows. Wherever the click, a key or a script opened it.
+void hangFromItem(const char* id);
 
 // Q-13: every icon is an SVG on the 24-unit grid (assets/icons/ui/<name>.svg,
 // Lucide / Tabler geometry, see NOTICE.md there), rasterised once per size into
@@ -115,11 +124,6 @@ bool IconButton(const char* id, Icon icon, bool active = false, float size = 26.
 // (lit while on, the text on hover, dim at rest; `idleCol` tints it at rest). The same drawing as IconButton.
 void IconFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool hovered, bool held, bool on, ImU32 activeCol = 0);
 ImU32 IconInk(bool hovered, bool on, ImU32 activeCol = 0, ImU32 idleCol = 0);
-// K-452: Studio's segmented control as parts (the PAT / SONG / LIVE switch): its well, a segment's face
-// (lit while chosen) and a segment's text colour.
-void SegmentWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1);
-void SegmentFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool on, bool hovered);
-ImU32 SegmentInk(bool on, bool hovered);
 // Icon toggle for "show/enable" states: quiet when off, bright icon + accent
 // underline when on (window toggles, metronome, typing keyboard).
 // `mirror` scales the glyph horizontally about its centre (-1 .. 1: the
@@ -147,7 +151,22 @@ void noteActiveTool(const char* strip, int tool, const char* name, const char* k
 // Text button with fixed width (0 = fit). `active` is the toggle-on look (a lit
 // inset): only for buttons that switch something on and off. A window's main
 // action is a PrimaryButton (K-172).
+// Before a word that stands beside a TextButton on one line: both on the same baseline, in every layout style.
+void AlignTextToButton();
 bool TextButton(const char* label, bool active = false, float width = 0.0f, const char* hint = nullptr);
+// K-492: what a face just drawn shows under its label. Take a mark before drawing the face; after it,
+// drawnAt(mark, p, base) is the colour of what was drawn since at `p` (composited in order over `base`).
+// Labels then use theme::readableOnEach(ink, {drawnAt(...), ...}): read at AA on the face as drawn, whatever
+// draws it (a layout style's bevels and gradients, a lit tint, a veil).
+struct FaceMark {
+  ImDrawList* dl = nullptr;
+  int vtx = 0, idx = 0;
+  unsigned cur = 0;
+};
+FaceMark markFace(ImDrawList* dl);
+ImU32 drawnAt(const FaceMark& m, ImVec2 p, ImU32 base);
+// The face's middle and its upper and lower thirds across [p0, p1], in `ink` readable on all three.
+ImU32 inkOnDrawn(const FaceMark& m, ImVec2 p0, ImVec2 p1, ImU32 ink, ImU32 base, float ratio = 4.5f);
 // K-172: the main action of a window or dialog (Start, OK, Save, Create...):
 // a raised face filled with the lit colour, pressed only while held. One per
 // window. Same size and translation rules as TextButton; `enabled` false draws
@@ -159,29 +178,40 @@ bool PrimaryButton(const char* label, float width = 0.0f, const char* hint = nul
 bool DangerButton(const char* label, bool armed = false, float width = 0.0f, const char* hint = nullptr);
 // Width a TextButton / DangerButton with this English label takes (0 = fit).
 float TextButtonWidth(const char* label);
-// K-112b: a group of flat menu labels with down chevrons and hairlines between them (the Tracks
-// layout's local "Edit | Functions | View" menus). `names` and `hints` are untranslated (N_);
-// `body(k)` fills menu k (1-based) while its popup is open. One menu open at a time; hovering a
-// neighbour while one is open moves to it.
-void MenuGroup(const char* id, const char* const* names, const char* const* hints, int count, const std::function<void(int)>& body);
 // Small status lamp (8 px) on the text line, then SameLine: "online", "offline" rows.
 void StatusDot(ImU32 col, bool pulse = false);
-// The next Segmented draws as a tab strip (K-112c round 30, Live clip view): square, the chosen tab
-// one surface lighter in the text colour, the others dimmed, thin lines between them.
-void SetNextSegmentedTabs();
-// K-112b checkpoint 35: a settings option (one of n values, such as the sample rate or buffer size). A row of
-// TextButtons, or in the Smooth layout (flat faces) a pop-up menu of `menuW` px, as its preferences draw
+void SetNextSegmentedNames(const std::string& base, ParamId pid = {});  // GSF: the next Segmented names its segments base[#option:k] (base/option[#option:k] when base ends in a key); "" keeps <id>[#option:k]
+void SetNextSegmentedJoined();  // K-542: the next Segmented as one joined switch (the shared track and tint, ButtonFace.h)
+void SetNextSegmentedOwnNames();  // K-628: the next Segmented names each segment after its own English label, as a TextButton is
+// K-112b checkpoint 35: a settings option (one of n values, such as the sample rate or buffer size). One
+// joined switch (K-628), or in the Smooth layout (flat faces) a pop-up menu of `menuW` px, as its preferences draw
 // every such choice. `labels` are shown as given (translate them first); `hints` per option may be null.
 // Returns true when *index changed by a click.
 bool OptionRow(const char* id, const char* const* labels, int count, int* index, float menuW, const char* const* hints = nullptr);
+// Dev (--menu buttonrow): a plain, a main and a red button in one row, with a word and with an icon label,
+// and a joined switch with a width for each segment; print: where
+// each label's last quad stands from its button's top, to stdout.
+void DevButtonRow(bool print);
 // True when settings options draw as pop-up menus (the Smooth layout).
 bool OptionsAsMenus();
+void SetNextSegmentedWidth(float total);  // the next Segmented is this wide in all, its segments on whole device pixels
+void SetNextSegmentedWidths(const float* widths, int count);  // the next Segmented: each segment its own width (copied); ignored when count differs
 // Segmented control (one of n). Returns true when *index changed.
+// Its parts are equally wide. After FitNextSegmented() they share the width by their words where equal parts are wider
+// than the room to the panel's edge (longer words in another language); for panels of a set width, not self-sizing windows.
+void FitNextSegmented();
 bool Segmented(const char* id, const char* const* labels, int count, int* index, float segWidth = 0.0f,
                float height = 0.0f, const char* const* hints = nullptr);
 
 // Checkpoint 60 (N59-01): the mark of a control whose automation is overridden by hand.
 void OverrideMark(ImDrawList* dl, ImVec2 centre, float radius = 3.5f);
+
+// GitHub #91: the smallest knob anywhere in the app: 22 px across at 100 % (the plugin kit's small
+// knob and the Wide mixer strip's). Knob, ParamKnob and the plugin kit's knobs never draw smaller
+// (a smaller radius asked for is raised to it); layouts give a knob at least KnobMinSize() of room.
+inline constexpr float kKnobMinRadius = 11.0f;
+inline constexpr float KnobRadius(float wanted) { return wanted < kKnobMinRadius ? kKnobMinRadius : wanted; }
+inline constexpr float KnobMinSize() { return 2.0f * kKnobMinRadius; }
 
 // Knob bound to a document parameter: drag vertically (Shift = fine), wheel,
 // double-click resets (types at the default, J-136), Alt+click types, right-click
@@ -312,36 +342,28 @@ bool ValueTypePopup(const ParamDesc& d, double* value);
 // Hint text of the mouse gestures of a parameter control.
 const char* ParamControlHint();
 
-// Stereo peak meter with hold; `key` keeps the per-meter decay state.
-void Meter(ImGuiID key, float peakL, float peakR, ImVec2 size, bool vertical = true);
+// Stereo peak meter with hold; `key` keeps the per-meter decay state. `spoken`: what a screen reader calls it ("" for
+// none); its value says an over.
+void Meter(ImGuiID key, float peakL, float peakR, ImVec2 size, bool vertical = true, const std::string& spoken = {});
+std::string meterName(const std::string& track);  // "Level of <track>"
 
 // J-137: the drawing alone of Knob / ParamKnob, ParamFader and Meter, in the
 // control style in use (a ControlStyleScope picks another). The Theme page's
 // style previews draw with these, so a preview is the real control.
 void DrawKnob(ImDrawList* dl, ImVec2 centre, float radius, float norm, bool bipolar, bool hov, bool act);
 void DrawFader(ImDrawList* dl, ImVec2 p, ImVec2 size, float norm, float defNorm, bool hov, bool act);
-// K-112c: while on, faders draw as a thin line with a triangle pointer at the value (the Live
-// layout's mixer strips set it around their faders; off again after).
-void setFaderPointer(bool on);
 // K-112b (checkpoint 25): the next faders draw their ruler ticks at these normalised positions (the
 // strip's dB marks) instead of every eighth of the travel; nullptr or count 0 restores the eighths.
 void setFaderTicks(const float* norms, int count);
-// R05-04: the next ParamFader calls only show (the Tracks layout's Read mode: the curve drives it).
-void setFaderLocked(bool on);
 // c080 (Smooth's channel card): the next ParamFader call (that one only) lies horizontally: dragged left and
 // right, its travel the width less 12 px, drawn by `face` (the same value, gesture, reset and menu rules).
 using FaderFace = void (*)(ImDrawList* dl, ImVec2 p, ImVec2 size, float norm, float defNorm, bool hov, bool act);
 void SetNextFaderHorizontal(FaderFace face);
-// R05-15: while set (> 0), ParamFader reads its value in dB (the volume curve with that unity position).
-void setFaderDb(double unity);
 // R09-03: the cap's centre y for a value (0..1) of a fader drawn at p with this size, in the style in use
 // (Classic, a control style, or the pointer). A dB scale beside a fader marks its levels here.
 float FaderCapY(ImVec2 p, ImVec2 size, float norm);
 // R09-03: the normalised position of a volume fader (dB law with `unity` at 0 dB) for a level in dB.
 float FaderNormForDb(const ParamDesc& d, double db, double unity);
-// R09-04: while on (Smooth's mixer and inspector strips), Option-click (Alt-click on Linux and Windows)
-// resets a knob or fader to its default instead of typing a value; double-click still resets too.
-void setAltClickResets(bool on);
 void DrawMeter(ImDrawList* dl, ImVec2 p, ImVec2 size, float gainL, float gainR, float holdL, float holdR, bool vertical = true);
 
 // Small coloured swatch that opens a palette popup; returns true when changed.
@@ -371,7 +393,25 @@ void FocusRing();
 
 // Combo box with a slim chevron instead of the square arrow button. Same
 // contract as ImGui::BeginCombo (call ImGui::EndCombo when it returns true).
+// K-544: the next BeginCombo draws its value on a button label's baseline (in a layout style), for a list in a row of buttons
+void SetNextComboButtonBaseline();
 bool BeginCombo(const char* id, const char* preview, float width);
+// K-547: ImGui::Combo / ImGui::BeginCombo with the fit audit: each value (every item for FitCombo, the shown
+// one for FitBeginCombo) plus the frame padding on both sides and the arrow box must fit the width it is
+// drawn at; one that does not is recorded (combofit). Same contract as the ImGui calls.
+bool FitCombo(const char* label, int* current, const char* const* items, int count, int popupMaxItems = -1);
+bool FitBeginCombo(const char* label, const char* preview, int flags = 0);
+namespace combofit {
+// A dropdown drawn `width` px wide whose value `text` needs `need` px (recorded when it does not fit).
+void note(const char* id, float width, float need, const char* text);
+// The dropdowns seen since the start (or the last clear), each at its tightest: "window | id | width need |
+// widest value | ok|MISS" lines; only those that did not fit unless `all`.
+std::string report(bool all = false);
+void clear();
+// K-545: a worded button of a fixed width, once "combofit buttons" (dev input) asked for them: its text and 3 px at each side. Also every text cut with an ellipsis ("cut <text>").
+void button(const char* text, float width);
+void watchButtons();
+}  // namespace combofit
 
 // ---- floating windows ----
 // Fixed-width floating editor (instrument / effect windows): the height grows
@@ -411,7 +451,13 @@ void EndToolbar();
 void ToolbarDivider();
 // Empty state: muted 80 px mark (guide §08 C) with a title and one line of
 // help, centred in [min, max]; shrinks gracefully (mark hides when cramped).
+// A shortcut as keycaps ("Ctrl" "K"), right-aligned at `right`, centred on `cy`; returns the left edge used. The
+// command palette's rows and the Help window share it. KeycapsWidth measures without drawing (as does a null `dl`).
+float Keycaps(ImDrawList* dl, const std::string& shortcut, float right, float cy, bool dim = false);
+float KeycapsWidth(const std::string& shortcut);
 void EmptyState(ImDrawList* dl, ImVec2 min, ImVec2 max, const char* title, const char* body);
+// A table with shaded rows: its outer columns are inset as the inner ones, so no text stands flush on the shading's edge (K-570).
+bool BeginRowTable(const char* id, int columns, ImGuiTableFlags flags = 0, ImVec2 size = ImVec2(0, 0), float innerWidth = 0.0f);
 // Dialog group panel (studio forms group their controls in recessed boxes with
 // a small caption): contents are laid out inside with kS2 padding. `width` 0 =
 // the remaining width of the window. Nestable; always pair with EndSection().
@@ -444,13 +490,20 @@ const std::vector<SectionMark>& SectionMarks();
 void EndSection();
 // Studio tab strip (settings / channel windows): text tabs on a baseline, the
 // selected one raised with a lit-orange overline. Returns true when changed.
-bool TabStrip(const char* id, const char* const* labels, int count, int* index, const char* const* hints = nullptr);
+// underline: the line under the tabs; false where a frame follows at once (its own edge is the line).
+bool TabStrip(const char* id, const char* const* labels, int count, int* index, const char* const* hints = nullptr, bool underline = true);
+// The rows the last TabStrip took (its tabs wrap when they do not fit on one); tests and dev checks.
+int TabStripRows();
 // Drag-and-drop preview chip (call between BeginDragDropSource/End): a tint
 // bar (content colour, or the lit orange), the kind icon and the item name.
 // K-450: `pluginType` (a plugin being dragged): its own icon instead of `icon` when it has one.
 void DragPreview(Icon icon, const char* text, ImU32 tint = 0, const char* pluginType = nullptr);
 // Round LED (mute/enable lamps). `level` 0..1 brightens it.
 void Led(ImDrawList* dl, ImVec2 center, float radius, bool on, float level = 0.0f);
+// An unlit lamp's lens, for any lamp (the LED's, a clip lamp's): a dark lens tinted with the lamp's own colour
+// `hue`, and its thin rim. Led's off state, so every unlit lamp reads alike in both themes.
+ImU32 UnlitLampFill(ImU32 hue);
+ImU32 LampRim();
 // 0.7.8: a small turning arc (something loading), `radius` px around `center`.
 void Spinner(ImDrawList* dl, ImVec2 center, float radius, ImU32 col);
 // Step button (channel rack): rounded pad with a top bevel; `alt` = the

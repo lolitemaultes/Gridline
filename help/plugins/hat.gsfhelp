@@ -1,0 +1,134 @@
+--- topic
+id: plugin[gl.hat]
+kind: window
+title: Hi-hat
+summary: A synthesised hi-hat built from six metallic tones and noise.
+keywords: [hi-hat, drum, cymbal, percussion]
+tags: [plugins, instruments]
+status: draft
+---
+Decay, tone and Open set a closed or open hat, and Metal balances the metallic tones against plain noise. In a choke group, a new hit silences one that is still ringing.
+
+--- topic
+id: plugin[gl.hat]/params/decay
+kind: pluginParam
+param: 0
+title: Decay
+summary: How long the hat rings, from 10 ms to 1.5 s.
+keywords: [decay, length, hat]
+tags: [plugins, instruments]
+status: draft
+---
+Open makes it six times longer.
+
+--- topic
+id: plugin[gl.hat]/params/tone
+kind: pluginParam
+param: 1
+title: Tone
+summary: The brightness of the hat, from 3 to 16 kHz.
+keywords: [tone, filter, brightness, hat]
+tags: [plugins, instruments]
+status: draft
+---
+It sets a band pass, followed by a high pass just under it.
+
+--- topic
+id: plugin[gl.hat]/params/open
+kind: pluginParam
+param: 2
+title: Open
+summary: Turns the hat into an open hat: a decay six times longer.
+keywords: [open, closed, hat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hat]/params/volume
+kind: pluginParam
+param: 3
+title: Volume
+summary: The hat's output level; velocity scales it too.
+keywords: [volume, level, hat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hat]/params/metal
+kind: pluginParam
+param: 4
+title: Metal
+summary: Balances the metallic tones against plain noise.
+keywords: [metal, noise, hat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hat]/params/baseFreq
+kind: pluginParam
+param: 5
+title: Base frequency
+summary: The pitch the six metallic tones are built on, from 100 to 800 Hz.
+keywords: [frequency, metal, pitch, hat]
+tags: [plugins, instruments]
+status: draft
+---
+They follow the note played; the filters do not.
+
+--- topic
+id: plugin[gl.hat]/params/width
+kind: pluginParam
+param: 6
+title: Width
+summary: How wide the hat's filter is; narrower rings more.
+keywords: [width, filter, resonance, hat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hat]/params/choke
+kind: pluginParam
+param: 7
+title: Choke
+summary: With Group, a new hit silences the one still ringing, as an open hat is closed.
+keywords: [choke, group, hat, open]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hat]/params/attack
+kind: pluginParam
+param: 8
+title: Attack
+summary: Fades each hit in over up to 20 ms.
+keywords: [attack, fade, hat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hat]/params/click
+kind: pluginParam
+param: 9
+title: Click
+summary: Adds a short stick click at the start of each hit.
+keywords: [click, stick, transient, hat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hat]/params/pan
+kind: pluginParam
+param: 10
+title: Pan
+summary: Places the hat left or right.
+keywords: [pan, hat]
+tags: [plugins, instruments]
+status: draft
+---

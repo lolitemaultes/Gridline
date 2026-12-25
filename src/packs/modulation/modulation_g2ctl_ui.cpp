@@ -10,17 +10,22 @@
 //   Control Deck (gl.surface, 680 x rows): one card per row of eight; click a control to select it; the inspector
 //     sets its type and name, adds or removes rows of eight (16 to 64) and holds Smooth (no separate edit mode).
 // Drawing only: the parameters, their ids, ranges and defaults are unchanged.
+#include "../../app/A11yTree.h"  // K-475 A8g
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <map>
 #include "../../core/Expr.h"
 #include "../../core/I18n.h"
+#include "../../core/Meter.h"
 #include "g2_ui.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
 #include "modulation_editors.h"
 #include "../synths/hdr_parts.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::modulation {
 
@@ -51,8 +56,8 @@ double shapeWave(bool ref, int shape, double u) {
 std::string ticksText(int ticks, int ppq) {
   if (ticks <= 0) return "-";
   const int bar = ppq * 4;
-  if (ticks % bar == 0) return fmt(ticks / bar == 1 ? "%.0f bar" : "%.0f bars", ticks / static_cast<double>(bar));
-  if (ticks % ppq == 0) return fmt(ticks / ppq == 1 ? "%.0f beat" : "%.0f beats", ticks / static_cast<double>(ppq));
+  if (ticks % bar == 0) return fmt(i18n::pluralForm(static_cast<long>(ticks / bar), "%.0f bar", "%.0f bars"), ticks / static_cast<double>(bar));
+  if (ticks % ppq == 0) return fmt(i18n::pluralForm(static_cast<long>(ticks / ppq), "%.0f beat", "%.0f beats"), ticks / static_cast<double>(ppq));
   return fmt("%.2f beats", ticks / static_cast<double>(ppq));
 }
 
@@ -124,10 +129,18 @@ void peakEditorB(App& a, const PluginTarget& t, float width) {
   // Link targets: the readouts, Smooth and Mute audio.
   {
     const float y = kTop + 162;
-    const float ex = outputsStrip(a, cv, kM, y, cw, {{"Peak + LFO", e.output(0), cSum}, {"Peak", e.output(1), cPk}, {"LFO", e.output(2), cLf}}, 200,
-                                  "Link targets", "right-click a knob \xE2\x80\xBA Modulate");
-    lg::toggle(a, t, cv, PkRamp, ex, y + 28, 84, kCtl, "Smooth", 0, false, "smooth");
-    lg::toggle(a, t, cv, PkMute, ex + 92, y + 28, 108, kCtl, "Mute audio", 0, false, "mute");
+    // K-544 (batch 5): the two switches as wide as their names beside the whole Off | On pair, 8 px apart; the readouts
+    // take the rest ("S…" and "Muteau…" were cut in the 200 px the strip kept for them)
+    float sw[2];
+    {
+      // the names as drawn when on (bold), or the pair gives way and Off and On stand too close (K-545)
+      const char* const nm[2] = {C_("smoothing", "Smooth"), i18n::N_("Mute audio")};
+      for (int i = 0; i < 2; ++i) sw[i] = std::ceil(dusk::onOffNameW(cv, nm[i], lg::kFBody) + dusk::onOffPairW(cv, lg::kFBody));
+    }
+    const float ex = outputsStrip(a, cv, kM, y, cw, {{"Peak + LFO", e.output(0), cSum}, {"Peak", e.output(1), cPk}, {"LFO", e.output(2), cLf}},
+                                  sw[0] + 8 + sw[1], "Link targets", "right-click a knob \xE2\x80\xBA Modulate", e.owner, e.slot);
+    lg::toggle(a, t, cv, PkRamp, ex, y + 28, sw[0], kCtl, C_("smoothing", "Smooth"), 0, false, "smooth");
+    lg::toggle(a, t, cv, PkMute, ex + sw[0] + 8, y + 28, sw[1], kCtl, "Mute audio", 0, false, "mute");
   }
   // Peak and LFO cards: reference 4 + 6 cells of 56 px; legacy 5 + 6 cells on the same width.
   const float y2 = kTop + 236, ch = 176;
@@ -148,8 +161,8 @@ void peakEditorB(App& a, const PluginTarget& t, float width) {
     if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pw.first, pw.second)) {
       const double u = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), 0.0f, 1.0f);
       const std::string r = fmt("input %.0f%%", u * 100.0) + fmt("  \xE2\x86\x92  Peak %.0f%%", peakLevelLaw(st, u) * 100.0);
-      dusk::graphReadout(r);
-      a.setHint(r + "   (the engine's level law at these knobs; dashed: the Peak output now)");
+      dusk::graphReadout(r, pw.first, pw.second);
+      a.setHint(keycaps::fill(i18n::N_("%s   (the engine's level law at these knobs; dashed: the Peak output now)"), {r}));
     }
     const float ky = y2 + 94;
     auto cx = [&](int i) { return kM + kIn + pitch * (static_cast<float>(i) + 0.5f); };
@@ -200,8 +213,8 @@ void peakEditorB(App& a, const PluginTarget& t, float width) {
       const double u = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), 0.0f, 1.0f);
       const double v = ref && shape == 4 ? peakLfoValue(st, std::min(15.0, std::floor(u * 16.0)) / 16384.0) : peakLfoValue(st, u);
       const std::string r = fmt("%.0f%% of the cycle", u * 100.0) + fmt("  \xE2\x86\x92  LFO %.0f%%", v * 100.0);
-      dusk::graphReadout(r);
-      a.setHint(r + "   (the engine's LFO at these knobs; dashed: the LFO output now)");
+      dusk::graphReadout(r, pw.first, pw.second);
+      a.setHint(keycaps::fill(i18n::N_("%s   (the engine's LFO at these knobs; dashed: the LFO output now)"), {r}));
     }
     const float ky = y2 + 94;
     auto cx = [&](int i) { return xl + kIn + pitch * (static_cast<float>(i) + 0.5f); };
@@ -279,6 +292,12 @@ void padWell(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, 
       if (q != v) a.doc.setParam(t.pid(p), q, true);
     }
   }
+  {  // K-538 (--dev-input "ptat pad 0"): the hand where it is drawn (at the values the frame began with)
+    pui::DevPoints dp;
+    dp.x0 = p0.x, dp.y0 = p0.y, dp.x1 = p1.x, dp.y1 = p1.y, dp.pts.assign(1, {hx, hy, 0.0}), dp.at.assign(1, hc);
+    dp.drag = ImGui::IsItemActive() ? 0 : -1;
+    pui::devPointsSet("pad", dp);
+  }
   lg::geo("pad", "pad", x, y, w, h);
 }
 
@@ -296,9 +315,9 @@ void axisMap(App& a, const Canvas& cv, float x, float y, float w, float h, doubl
   dusk::glowDot(cv.dl, ImVec2(q0.x + static_cast<float>(v) * (q1.x - q0.x), q1.y - static_cast<float>(o) * (q1.y - q0.y)), cv.d(3.5f), cv.c.textHi, cv.c.dark);
   if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pw.first, pw.second)) {
     const double u = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), 0.0f, 1.0f);
-    const std::string r = fmt("hand %.0f%%", u * 100.0) + fmt("  \xE2\x86\x92  output %.0f%%", g2::padOut(u, lo, hi, ten) * 100.0);
-    dusk::graphReadout(r);
-    a.setHint(r + "   (min and max dashed, bent by the tension; dot: the hand now)");
+    const std::string r = fmt(i18n::tr("hand %.0f%%"), u * 100.0) + fmt(i18n::tr("  \xE2\x86\x92  output %.0f%%"), g2::padOut(u, lo, hi, ten) * 100.0);
+    dusk::graphReadout(r, pw.first, pw.second);
+    a.setHint(keycaps::fill(i18n::N_("%s   (min and max dashed, bent by the tension; dot: the hand now)"), {r}));
   }
 }
 
@@ -328,8 +347,8 @@ void glideWell(App& a, const Canvas& cv, float x, float y, float w, float h, dou
   if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pw.first, pw.second)) {
     const double u = std::clamp((ImGui::GetIO().MousePos.x - q0.x) / std::max(1.0f, q1.x - q0.x), 0.0f, 1.0f);
     const std::string r = b21::secText(u * 5 * tau) + fmt(" after a jump: %.0f%% of the way", (1.0 - std::exp(-5.0 * u)) * 100.0);
-    dusk::graphReadout(r);
-    a.setHint(r + "   (the smoothing glide; lines: each output's glide to the hand now)");
+    dusk::graphReadout(r, pw.first, pw.second);
+    a.setHint(keycaps::fill(i18n::N_("%s   (the smoothing glide; lines: each output's glide to the hand now)"), {r}));
   }
 }
 
@@ -383,7 +402,7 @@ void xyEditorB(App& a, const PluginTarget& t, float width) {
   }
   const float y2 = kTop + 326;
   card(cv, "motion", kM, y2, kW - 2 * kM, 112, "Motion", "the smoothing glide after a jump", cv.c.textDim);
-  knob(a, t, cv, XySmooth, kM + kIn + kP * 0.5f, y2 + kKy, "Smooth", cv.c.textDim, [](double q) { return b21::secText(q); });
+  knob(a, t, cv, XySmooth, kM + kIn + kP * 0.5f, y2 + kKy, C_("smoothing", "Smooth"), cv.c.textDim, [](double q) { return b21::secText(q); });
   invertTile(a, t, cv, XyInvertY, kM + kIn + kP * 1.5f, y2 + kKy);
   {
     const auto target = [&](int i) {
@@ -394,7 +413,7 @@ void xyEditorB(App& a, const PluginTarget& t, float width) {
     const float gx = kM + kIn + 2 * kP + 8;
     glideWell(a, cv, gx, y2 + kKy, kW - kM - kIn - gx, 68, k401fx::pv(st, XySmooth, 0.05f), {{{ox, target(0)}, cx_}, {{oy, target(1)}, cy_}});
   }
-  outputsStrip(a, cv, kM, y2 + 122, kW - 2 * kM, {{"X", ox, cx_}, {"Y", oy, cy_}});
+  outputsStrip(a, cv, kM, y2 + 122, kW - 2 * kM, {{"X", ox, cx_}, {"Y", oy, cy_}}, 0, "Outputs", "link: right-click a knob \xE2\x80\xBA Modulate", e.owner, e.slot);
   dusk::end(cv);
   ImGui::PopID();
 }
@@ -452,7 +471,7 @@ void xyzEditorB(App& a, const PluginTarget& t, float width) {
   }
   const float y2 = kTop + 348;
   card(cv, "motion", kM, y2, kW - 2 * kM, 112, "Motion", "the smoothing glide after a jump", cv.c.textDim);
-  knob(a, t, cv, XzSmooth, kM + kIn + kP * 0.5f, y2 + kKy, "Smooth", cv.c.textDim, [](double q) { return b21::secText(q); });
+  knob(a, t, cv, XzSmooth, kM + kIn + kP * 0.5f, y2 + kKy, C_("smoothing", "Smooth"), cv.c.textDim, [](double q) { return b21::secText(q); });
   {
     std::vector<std::pair<std::pair<double, double>, ImU32>> lanes;
     for (int i = 0; i < 3; ++i)
@@ -460,7 +479,8 @@ void xyzEditorB(App& a, const PluginTarget& t, float width) {
     const float gx = kM + kIn + kP + 8;
     glideWell(a, cv, gx, y2 + kKy, kW - kM - kIn - gx, 68, k401fx::pv(st, XzSmooth, 0.08f), lanes);
   }
-  outputsStrip(a, cv, kM, y2 + 122, kW - 2 * kM, {{"X", out[0], cols[0]}, {"Y", out[1], cols[1]}, {"Z", out[2], cols[2]}});
+  outputsStrip(a, cv, kM, y2 + 122, kW - 2 * kM, {{"X", out[0], cols[0]}, {"Y", out[1], cols[1]}, {"Z", out[2], cols[2]}}, 0, "Outputs",
+               "link: right-click a knob \xE2\x80\xBA Modulate", e.owner, e.slot);
   dusk::end(cv);
   ImGui::PopID();
 }
@@ -596,6 +616,8 @@ void formulaEditorB(App& a, const PluginTarget& t, float width) {
     ImGui::SetCursorScreenPos(i0);
     ImGui::SetNextItemWidth(f1.x - i0.x - 1);
     enter = ImGui::InputText("##formula", u.buf, sizeof u.buf, ImGuiInputTextFlags_EnterReturnsTrue);
+    gsf::live::item("formula");
+    a11ytree::node(a11y::Role::TextField, i18n::tr("Formula"));  // K-475 A8g
     const ImGuiID iid = ImGui::GetItemID();
     const bool hov = ImGui::IsItemHovered();
     ImGui::PopStyleVar(2);
@@ -653,6 +675,7 @@ void formulaEditorB(App& a, const PluginTarget& t, float width) {
     }
     bx += bwQ + 8;
     apply = lg::button(cv, "##apply", bx, sy, bwAp, kCtl, "Apply", !same && ok, "Use the formula (Enter does the same)", colPaint());
+    gsf::live::item("apply");
   }
   if ((enter || apply) && ok) {
     PluginState ns = st;
@@ -667,11 +690,11 @@ void formulaEditorB(App& a, const PluginTarget& t, float width) {
   knob(a, t, cv, FmA, kM + kIn + kP * 0.5f, y2 + kKy, "a", colA(), three);
   knob(a, t, cv, FmB, kM + kIn + kP * 1.5f, y2 + kKy, "b", colB(), three);
   knob(a, t, cv, FmC, kM + kIn + kP * 2.5f, y2 + kKy, "c", colC(), three);
-  knob(a, t, cv, FmSmooth, kM + kIn + kP * 3.5f, y2 + kKy, "Smooth", cv.c.textDim, [](double v) { return b21::secText(v); });
+  knob(a, t, cv, FmSmooth, kM + kIn + kP * 3.5f, y2 + kKy, C_("smoothing", "Smooth"), cv.c.textDim, [](double v) { return b21::secText(v); });
   {
     const float vx = kM + kw + kG, vw = kW - kM - vx;
     card(cv, "variables", vx, y2, vw, 112, "Variables", live ? "live values" : "values when it runs", colVar());
-    const std::string vals[6] = {fmt("%.2f s", vT), fmt("%.2f", vBeat), fmt("%.2f", vBeat / 4.0), fmt("%.0f", vTempo), fmt("%.2f", vIn), playing ? "1" : "0"};
+    const std::string vals[6] = {fmt("%.2f s", vT), fmt("%.2f", vBeat), fmt("%.2f", MeterMap(a.doc.song()).barsAt(static_cast<Tick>(std::llround(vBeat * a.doc.song().ppq)))), fmt("%.0f", vTempo), fmt("%.2f", vIn), playing ? "1" : "0"};
     static const char* names[6] = {"t", "beat", "bar", "tempo", "in", "playing"};
     const float fw = (vw - 2 * kIn - 16) / 3.0f;
     for (int i = 0; i < 6; ++i) {
@@ -711,13 +734,13 @@ void formulaEditorB(App& a, const PluginTarget& t, float width) {
     if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(xNow, pw.first.y), pw.second)) {
       const double f = std::clamp((ImGui::GetIO().MousePos.x - xNow) / std::max(1.0f, q1.x - xNow), 0.0f, 1.0f);
       const std::string r = fmt("beat +%.2f", 2.0 * f) + fmt("  \xE2\x86\x92  %.0f%%", ahead[static_cast<int>(std::lround(f * kAhead))] * 100.0);
-      dusk::graphReadout(r);
-      a.setHint(r + "   (the formula at the current knobs over the next half bar)");
+      dusk::graphReadout(r, pw.first, pw.second);
+      a.setHint(keycaps::fill(i18n::N_("%s   (the formula at the current knobs over the next half bar)"), {r}));
     }
   }
   {
     const float y4 = y2 + 282;
-    const float ex = outputsStrip(a, cv, kM, y4, cw, {{"Output", e.output(0), colOut()}}, 300);
+    const float ex = outputsStrip(a, cv, kM, y4, cw, {{"Output", e.output(0), colOut()}}, 300, "Outputs", "link: right-click a knob \xE2\x80\xBA Modulate", e.owner, e.slot);
     lg::text(cv, nullptr, lg::kFLabel, ex, y4 + 34, cv.c.textDim, i18n::tr("Clamped to 0..1, evaluated every 16 samples"));
   }
   dusk::end(cv);
@@ -740,7 +763,7 @@ std::map<uint64_t, NameEdit>& deckNames() {
   static std::map<uint64_t, NameEdit> m;
   return m;
 }
-const char* const kKindNames[6] = {"Knob", "Slider", "Button", "Toggle", "Pad X", "Pad Y"};
+const char* const kKindNames[6] = {i18n::N_("Knob"), i18n::N_("Slider"), i18n::N_("Button"), i18n::N_("Toggle"), i18n::N_("Pad X"), i18n::N_("Pad Y")};
 
 constexpr float kRowH = 122.0f, kDeckKnob = 44.0f;
 
@@ -762,7 +785,7 @@ void surfaceEditorB(App& a, const PluginTarget& t, float width) {
   const std::vector<g2::DeckItem> items = g2::deckItems(st.data);
   const int count = static_cast<int>(items.size()), rows = count / 8;
   int& sel = deckSel()[t.key()];
-  sel = std::clamp(sel, 0, count - 1);
+  sel = gl::clampSafe(sel, 0, count - 1);
   constexpr float kW = 680;
   const float kH = kTop + static_cast<float>(rows) * (kRowH + kG) + 106 + kM;
   ImGui::PushID("g2deck");
@@ -827,13 +850,15 @@ void surfaceEditorB(App& a, const PluginTarget& t, float width) {
           const ImVec2 b0 = cv.p(cx - 26, y + 40), b1 = cv.p(cx + 26, y + 70);
           ImGui::SetCursorScreenPos(b0);
           const bool clicked = ImGui::InvisibleButton("##tg", ImVec2(b1.x - b0.x, b1.y - b0.y));
+          if (a11ytree::collecting()) a11ytree::node(a11y::Role::Toggle, it.label), a11ytree::states(on ? a11y::state::Pressed : 0);  // K-475
           const bool hov = ImGui::IsItemHovered();
           pui::devItemHere(t.pid(pk));
           pui::paramMenuItem(a, t.pid(pk));
           if (clicked) a.doc.setParam(t.pid(pk), on ? 0.0 : 1.0, false);
           lg::face(cv, b0, b1, on, hov, colHot());
           lg::faceLabel(cv, b0, b1, on, hov, colHot(), on ? i18n::tr("On") : i18n::tr("Off"));
-          if (hov) a.setHint(it.label + ": " + (on ? "on" : "off") + "   (click to switch, right-click for the menu)");
+          if (hov) a.setHint(keycaps::fill(on ? i18n::N_("%s: on   (click to switch, right-click for the menu)") : i18n::N_("%s: off   (click to switch, right-click for the menu)"),
+                                          {it.label}));
           deckCaption(cv, cx, ly, pitch, it.label, on ? "On" : "Off", isSel);
           lg::geo("btn", it.label.c_str(), cx - 26, y + 40, 52, 30);
           break;
@@ -850,10 +875,18 @@ void surfaceEditorB(App& a, const PluginTarget& t, float width) {
           const ImVec2 dot(wl.first.x + in + static_cast<float>(vx) * (wl.second.x - wl.first.x - 2 * in),
                            wl.second.y - in - static_cast<float>(vy) * (wl.second.y - wl.first.y - 2 * in));
           dusk::glowDot(cv.dl, dot, cv.d(4.5f), colHot(), cv.c.dark);
+          {  // K-538 (--dev-input "ptat surface.pad<k> 0"): the dot where it is drawn (at the values the frame began with)
+            pui::DevPoints dp;
+            dp.x0 = wl.first.x + in, dp.y0 = wl.first.y + in, dp.x1 = wl.second.x - in, dp.y1 = wl.second.y - in;
+            dp.pts.assign(1, {vx, vy, 0.0}), dp.at.assign(1, dot);
+            pui::devPointsSet("surface.pad" + std::to_string(k), dp);
+          }
           // the wheel: Y (a lone X pad: X), Shift + wheel: X on a pad with both
-          dusk::graphPad(a, t, "##dpad", wl.first, wl.second, pxp, pyp, pyp >= 0 ? pyp : pxp, true,
+          // K-538: the pad's travel is the dot's span (inset), so a press puts the dot under the pointer and a drag keeps it there
+          dusk::graphPad(a, t, "##dpad", ImVec2(wl.first.x + in, wl.first.y + in), ImVec2(wl.second.x - in, wl.second.y - in), pxp, pyp, pyp >= 0 ? pyp : pxp, true,
                          [&]() { return (pxp >= 0 ? fmt("X %.0f%%", vx * 100.0) : std::string()) + (pxp >= 0 && pyp >= 0 ? "  \xC2\xB7  " : "") + (pyp >= 0 ? fmt("Y %.0f%%", vy * 100.0) : std::string()); },
                          nullptr, true, false, pxp >= 0 && pyp >= 0 ? pxp : -1);
+          if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID("##dpad"), a11y::Role::Image, it.label.empty() ? i18n::tr("X/Y pad") : it.label);  // K-475: pointer edits
           if (pxp < 0 && pyp >= 0) pui::devItemHere(t.pid(pyp), wl.first, wl.second);
           std::string label = it.label;
           if (pairX) label += fmt(" (Control %.0f", k + 1.0) + fmt(", %.0f)", k + 2.0);
@@ -875,22 +908,35 @@ void surfaceEditorB(App& a, const PluginTarget& t, float width) {
     const g2::DeckItem& it = items[static_cast<size_t>(sel)];
     const std::string note = fmt("output %.0f", sel + 1.0) + " \xC2\xB7 " + i18n::tr("right-click a knob \xE2\x80\xBA Modulate to link it");
     card(cv, "inspector", x, y, cw, 106, "Selected control", note.c_str(), colPaint());
-    lg::text(cv, nullptr, lg::kFLabel, x + kIn, y + 37, cv.c.textDim, i18n::tr("Type"));
+    rowLabel(cv, x + kIn, y + 32, kCtl, i18n::tr("Type"), cv.c.textDim);
     {
-      const float sx = x + 60, sw = cw - 60 - kIn, gw = (sw - 5 * 6) / 6.0f;
+      // K-544 (batch 5): the type is one of six, so one track (six buttons 6 px apart before)
+      const float sx = x + 60, sw = cw - 60 - kIn;
+      const ImVec2 ta = cv.p(sx, y + 32), tb = cv.p(sx + sw, y + 32 + kCtl);
+      dusk::segTrack(cv, ta, tb);
+      const float gw = (tb.x - ta.x) / 6.0f;
       for (int i = 0; i < 6; ++i) {
-        const float bx = sx + static_cast<float>(i) * (gw + 6);
         ImGui::PushID(i + 900);
-        if (lg::button(cv, kKindNames[i], bx, y + 32, gw, kCtl, kKindNames[i], it.kind == i, "The selected control's type", colPaint()) && it.kind != i) {
+        ImGui::SetCursorScreenPos(ImVec2(ta.x + gw * static_cast<float>(i), ta.y));
+        const bool kindHit = ImGui::InvisibleButton(kKindNames[i], ImVec2(gw, tb.y - ta.y));  // named: scripts click it by name
+        a11ytree::node(a11y::Role::Radio, i18n::tr(kKindNames[i]));  // K-475
+        a11ytree::states(it.kind == i ? a11y::state::Selected : 0);
+        const bool khov = ImGui::IsItemHovered();
+        if (khov) a.setHint(i18n::tr("The selected control's type"));
+        dusk::segInTrack(cv, ta, tb, 6, i, it.kind == i, khov, ImGui::IsItemActive(), false, colPaint(), i18n::tr(kKindNames[i]), lg::kFBody,
+                         "surface::kind");
+        if (kindHit && it.kind != i) {
           PluginState ns = st;
           ns.data = g2::deckSetKind(st.data, sel, i);
           setPluginState(a, t, ns, "change control type", 0);
         }
+        lg::geo("btn", kKindNames[i], sx + sw / 6.0f * static_cast<float>(i), y + 32, sw / 6.0f, kCtl);
+        gsf::live::item(("controlType[#option:" + std::to_string(i) + "]").c_str());  // K-482 H1: the selected control's type cells
         ImGui::PopID();
       }
     }
     const float ry = y + 68;
-    lg::text(cv, nullptr, lg::kFLabel, x + kIn, ry + 5, cv.c.textDim, i18n::tr("Name"));
+    rowLabel(cv, x + kIn, ry, kCtl, i18n::tr("Name"), cv.c.textDim);
     {
       NameEdit& ne = deckNames()[t.key()];
       if ((ne.forK != sel || ne.forData != st.data) && !ImGui::IsItemActive()) {
@@ -910,6 +956,7 @@ void surfaceEditorB(App& a, const PluginTarget& t, float width) {
       ImGui::SetCursorScreenPos(n0);
       ImGui::SetNextItemWidth(n1.x - n0.x);
       const bool done = ImGui::InputText("##ctlname", ne.buf, sizeof ne.buf, ImGuiInputTextFlags_EnterReturnsTrue);
+      a11ytree::node(a11y::Role::TextField, i18n::tr("Control name"));  // K-475 A8g
       if ((done || ImGui::IsItemDeactivatedAfterEdit()) && std::string(ne.buf) != it.label) {
         PluginState ns = st;
         ns.data = g2::deckSetLabel(st.data, sel, ne.buf);
@@ -921,11 +968,12 @@ void surfaceEditorB(App& a, const PluginTarget& t, float width) {
       ImGui::PopFont();
       lg::geo("field", "name", x + 60, ry, 170, kCtl);
     }
-    if (lg::button(cv, "##prev", x + 238, ry, 26, kCtl, "\xE2\x80\xB9", false, "Select the previous control")) sel = (sel + count - 1) % count;
-    if (lg::button(cv, "##next", x + 268, ry, 26, kCtl, "\xE2\x80\xBA", false, "Select the next control")) sel = (sel + 1) % count;
+    // K-544 (batch 5): the stepper's two buttons and Add / Remove 8 px apart (4 and 6)
+    const bool prevHit = lg::button(cv, "##prev", x + 238, ry, 26, kCtl, "\xE2\x80\xB9", false, "Select the previous control"); gsf::live::item("previousControl"); if (prevHit) sel = (sel + count - 1) % count;
+    const bool nextHit = lg::button(cv, "##next", x + 272, ry, 26, kCtl, "\xE2\x80\xBA", false, "Select the next control"); gsf::live::item("nextControl"); if (nextHit) sel = (sel + 1) % count;
     {
       const std::string n = fmt("%.0f of 64", static_cast<double>(count));
-      lg::text(cv, app().fontMono, lg::kFValue, x + 304, ry + 6, cv.c.textDim, n.c_str());
+      lg::text(cv, app().fontMono, lg::kFValue, x + 306, ry + 6, cv.c.textDim, n.c_str());
     }
     if (lg::button(cv, "Add 8", x + 370, ry, 76, kCtl, "Add 8", false, count + 8 <= kSurfaceMax ? "Add a row of eight knobs (up to 64 controls)" : "64 controls is the most") &&
         count + 8 <= kSurfaceMax) {
@@ -933,14 +981,16 @@ void surfaceEditorB(App& a, const PluginTarget& t, float width) {
       ns.data = g2::deckAddRow(st.data);
       setPluginState(a, t, ns, "add controls", 0);
     }
-    if (lg::button(cv, "Remove 8", x + 452, ry, 84, kCtl, "Remove 8", false, count > kSurfaceControls ? "Remove the last row of eight" : "16 controls is the fewest") &&
+    gsf::live::item("addRow");  // K-482 H1
+    if (lg::button(cv, "Remove 8", x + 454, ry, 84, kCtl, "Remove 8", false, count > kSurfaceControls ? "Remove the last row of eight" : "16 controls is the fewest") &&
         count > kSurfaceControls) {
       PluginState ns = st;
       ns.data = g2::deckRemoveRow(st.data);
       setPluginState(a, t, ns, "remove controls", 0);
       sel = std::min(sel, count - 9);
     }
-    lg::valueBar(a, t, cv, SfSmooth, x + 544, ry, cw - 544 - kIn, kCtl, "Smooth", colPaint(), [](double v) { return v <= 0.0011 ? std::string("off") : b21::secText(v); });
+    gsf::live::item("removeRow");  // K-482 H1
+    lg::valueBar(a, t, cv, SfSmooth, x + 546, ry, cw - 546 - kIn, kCtl, C_("smoothing", "Smooth"), colPaint(), [](double v) { return v <= 0.0011 ? std::string("off") : b21::secText(v); });
   }
   dusk::end(cv);
   ImGui::PopID();

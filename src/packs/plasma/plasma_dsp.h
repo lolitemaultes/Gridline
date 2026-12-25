@@ -220,6 +220,7 @@ struct FxContext {
   float sideL = 0, sideR = 0;
   bool driveBoost = false;  // filter effect: boost drive (Filter Drive Mode)
   bool noteRetrig = false;  // true on the control block where a note triggered (Hyper RETRIG)
+  bool imported = false;    // K-485: the patch is an import (the source's measured laws apply)
 };
 class FxUnit;  // one effect slot (any type), plasma_fx_dsp.cpp
 struct FxBank {
@@ -277,7 +278,9 @@ class Arp {
   bool held() const { return heldCount_ > 0 || latched_; }
   // Advances one block: emits note on / off events (offsets inside the block).
   void run(const ArpSlot& s, const float* globalOffsets, int n, double sr, double tempo, double beat, bool playing,
-           double swing, int swingDiv, const std::vector<int>& scale, int key, SeqOut& out);
+           double swing, int swingDiv, const std::vector<int>& scale, int key, SeqOut& out,
+           const std::vector<int>* scaleAfter = nullptr, int keyAfter = 0, int changeAt = 1 << 30);
+  // (K-477 H5: from sample `changeAt` of the block the arp snaps to scaleAfter / keyAfter: a song key change.)
   int step() const { return step_; }
  private:
   std::array<int, 128> heldKey_{};
@@ -397,6 +400,9 @@ struct OscSet {
   int vitalSpecType = 0;
   float vitalSpecAmt = 0.5f, vitalSpecSpread = 0.f;
   bool vitalRandPhase = false;
+  // K-485: imported law, a routed initial phase moves the running wavetable phase: cycles added per sample over
+  // this control period (0 = no route)
+  double phaseRamp = 0;
 };
 class OscVoice {
  public:
@@ -411,6 +417,10 @@ class OscVoice {
   void release() { released_ = true; }
   bool finished() const { return finished_; }
   void savePhases(double* out) const;
+  // K-485: moves every unison voice's wavetable phase by d cycles (a routed initial phase at the note's first control)
+  void shiftPhase(double d) {
+    for (double& p : phase_) p = (p + d) - std::floor(p + d);
+  }
   float lastMono() const { return lastMono_; }
   const float* voiceOut() const { return selfFb_; }
   double displayPos() const { return dispPos_; }

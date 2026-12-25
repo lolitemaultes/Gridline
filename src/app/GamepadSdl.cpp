@@ -11,11 +11,16 @@ namespace gl::gamepadui {
 namespace {
 std::map<SDL_JoystickID, SDL_GameController*> gPads;
 bool openUrl(const char* url) { return SDL_OpenURL(url) == 0; }
+bool printUrl(const char* url) {
+  std::printf("gamepad url %s\n", url);
+  std::fflush(stdout);
+  return true;
+}
 }  // namespace
 
-void init(App& a) {
+void init(App& a, bool hidden) {
   initRules(a);
-  setOpenUrl(&openUrl);
+  setOpenUrl(hidden ? &printUrl : &openUrl);
   // 0.7.9 (TASKS.md:1441): keep SDL from polling joysticks in the background when unfocused/hidden,
   // and skip initialising SDL_INIT_GAMECONTROLLER altogether when gamepads are turned off.
   if (gamepad::modeFromSetting(a.settings.getString("input.gamepad")) == gamepad::Mode::Off) return;
@@ -35,6 +40,7 @@ bool handleEvent(App& a, const SDL_Event& e) {
         SDL_GameControllerClose(it->second);
         gPads.erase(it);
       }
+      stickAxis(a, 2, 0), stickAxis(a, 3, 0);  // (a stick held as its controller went would scroll on)
       setControllers(gPads.size());
       return true;
     }
@@ -48,6 +54,8 @@ bool handleEvent(App& a, const SDL_Event& e) {
     case SDL_CONTROLLERAXISMOTION:
       if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) stickAxis(a, 0, e.caxis.value);
       if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) stickAxis(a, 1, e.caxis.value);
+      if (e.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTX) stickAxis(a, 2, e.caxis.value);
+      if (e.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTY) stickAxis(a, 3, e.caxis.value);
       return true;
     default: return false;
   }

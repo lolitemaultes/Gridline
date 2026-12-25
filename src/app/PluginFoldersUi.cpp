@@ -175,9 +175,9 @@ void pluginFoldersSettingsPage(App& a, float fieldW) {
     } else if (ss.running) {
       std::snprintf(line, sizeof line, tr("Scanning %d / %d"), std::min(ss.done + 1, std::max(1, ss.total)), ss.total);
     } else if (ss.failed > 0) {
-      std::snprintf(line, sizeof line, tr("%d plugins found, %d failed to scan"), ss.classes, ss.failed);
+      std::snprintf(line, sizeof line, "%s", i18n::pluralf(ss.classes, "%d plugin found, %d failed to scan", "%d plugins found, %d failed to scan", ss.classes, ss.failed).c_str());
     } else {
-      std::snprintf(line, sizeof line, tr("%d plugins found"), ss.classes);
+      std::snprintf(line, sizeof line, "%s", i18n::plural(ss.classes, "%d plugin found", "%d plugins found").c_str());
     }
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(theme::vec(ss.running ? P.text : P.textDim), "%s", line);
@@ -232,7 +232,7 @@ void pluginFoldersSettingsPage(App& a, float fieldW) {
     const std::set<std::string> forNow = host::netAllowedUntilClose();
     if (!forNow.empty()) {
       char n[160];
-      std::snprintf(n, sizeof n, tr("%d plugins may connect until Gridline closes."), static_cast<int>(forNow.size()));
+      std::snprintf(n, sizeof n, "%s", i18n::plural(static_cast<long>(forNow.size()), "%d plugin may connect until Gridline closes.", "%d plugins may connect until Gridline closes.").c_str());
       ImGui::AlignTextToFramePadding();
       ImGui::TextColored(theme::vec(theme::lit(P.hot)), "%s", n);
       ImGui::SameLine(0, theme::kS2);
@@ -275,7 +275,7 @@ void pluginFoldersSettingsPage(App& a, float fieldW) {
     {
       char n[64];
       const auto it = perFormat.find(id);
-      if (on) std::snprintf(n, sizeof n, tr("%d plugins"), it == perFormat.end() ? 0 : it->second);
+      if (on) std::snprintf(n, sizeof n, "%s", i18n::plural(it == perFormat.end() ? 0 : it->second, "%d plugin", "%d plugins").c_str());
       else std::snprintf(n, sizeof n, "%s", tr("switched off"));
       ImGui::AlignTextToFramePadding();
       ImGui::TextColored(theme::vec(P.textFaint), "%s", n);

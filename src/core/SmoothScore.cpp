@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include "ClampSafe.h"
+#include "I18n.h"
 #include "Meter.h"
 #include "NoteTools.h"
 #include "Params.h"
@@ -332,8 +334,53 @@ std::string keySignatureLabel(int root, int scale) {
   if (static_cast<size_t>(scale) < sc.size()) {
     const std::string name = sc[static_cast<size_t>(scale)].name;
     if (name.find("minor") != std::string::npos || name.find("Minor") != std::string::npos) return std::string(rn) + " min";
+    if (name.find("Major") == std::string::npos) return std::string(rn) + " " + name;  // K-560: a mode by its name
   }
   return std::string(rn) + " maj";
+}
+
+std::string keySigns(std::string name) {
+  // The root is in the first word, its sign last: "Bb", "Sib", "Fa#". (German has none: "Des", "Cis".)
+  for (size_t i = 1; i < name.size() && name[i] != ' ' && name[i] != '-'; ++i) {
+    if (name[i] == '#') return name.replace(i, 1, "\xE2\x99\xAF");
+    if (name[i] == 'b' && (i + 1 == name.size() || !std::isalpha(static_cast<unsigned char>(name[i + 1])))) return name.replace(i, 1, "\xE2\x99\xAD");
+  }
+  return name;
+}
+
+std::string keySignatureName(int root, int scale) {
+  // Whole names, as a language may write them in its own way ("H-Moll"); a mode takes its root's name.
+  static constexpr const char* kKeys[] = {
+      C_("key", "C maj"), C_("key", "C# maj"), C_("key", "Db maj"), C_("key", "D maj"), C_("key", "D# maj"), C_("key", "Eb maj"),
+      C_("key", "E maj"), C_("key", "F maj"), C_("key", "F# maj"), C_("key", "G maj"), C_("key", "G# maj"), C_("key", "Ab maj"),
+      C_("key", "A maj"), C_("key", "A# maj"), C_("key", "Bb maj"), C_("key", "B maj"), C_("key", "C min"), C_("key", "C# min"),
+      C_("key", "D min"), C_("key", "D# min"), C_("key", "E min"), C_("key", "F min"), C_("key", "F# min"), C_("key", "G min"),
+      C_("key", "G# min"), C_("key", "A min"), C_("key", "Bb min"), C_("key", "B min")};
+  static constexpr const char* kModes[] = {
+      C_("key", "%s Dorian"), C_("key", "%s Phrygian"), C_("key", "%s Lydian"), C_("key", "%s Mixolydian"), C_("key", "%s Locrian"),
+      C_("key", "%s Blues"), C_("key", "%s Whole tone"), C_("key", "%s Half-whole"), C_("key", "%s Phrygian dominant")};
+  static constexpr const char* kRoots[] = {
+      C_("key", "C"), C_("key", "C#"), C_("key", "Db"), C_("key", "D"), C_("key", "D#"), C_("key", "Eb"), C_("key", "E"), C_("key", "F"), C_("key", "F#"),
+      C_("key", "Gb"), C_("key", "G"), C_("key", "G#"), C_("key", "Ab"), C_("key", "A"), C_("key", "A#"), C_("key", "Bb"), C_("key", "B")};
+  const std::string plain = keySignatureLabel(root, scale);
+  for (const char* k : kKeys)
+    if (plain == i18n::contextFree(k)) return i18n::tr(k);
+  const size_t space = plain.find(' ');
+  if (space == std::string::npos) return plain;
+  std::string note = plain.substr(0, space);
+  for (const char* k : kRoots)
+    if (note == i18n::contextFree(k)) {
+      note = i18n::tr(k);
+      break;
+    }
+  const std::string mode = "%s" + plain.substr(space);
+  for (const char* k : kModes)
+    if (mode == i18n::contextFree(k)) {
+      std::string text = i18n::tr(k);
+      if (const size_t at = text.find("%s"); at != std::string::npos) text.replace(at, 2, note);
+      return text;
+    }
+  return plain;
 }
 
 std::vector<int> keySigSteps(int fifths, bool treble) {
@@ -364,6 +411,19 @@ int diatonicToMidi(int diatonicStep, int keyFifths) {
   const int letter = diatonicStep - oct * 7;
   const int acc = keySigAccidentalForLetter(letter, keyFifths);
   return std::clamp((oct + 1) * 12 + kDiatonicSemi[letter] + acc, 0, 127);
+}
+
+int movedBySteps(int pitch, int steps, int keyFifths) {
+  return steps == 0 ? pitch : diatonicToMidi(spellPitch(pitch, keyFifths).diatonicStep + steps, keyFifths);
+}
+
+int clampSteps(const std::vector<int>& pitches, int steps, int keyFifths) {
+  constexpr int kLowest = -7, kHighest = 67;  // C-1 = 0 and G9 = 127
+  for (int p : pitches) {
+    const int at = spellPitch(p, keyFifths).diatonicStep;
+    steps = gl::clampSafe(steps, std::min(0, kLowest - at), std::max(0, kHighest - at));
+  }
+  return steps;
 }
 
 NoteValue classifyDuration(Tick ticks, int ppq, QuantGrid grid) {

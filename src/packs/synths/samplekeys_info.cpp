@@ -12,6 +12,7 @@
 #include "../../engine/WavPack.h"
 #include "../Packs.h"
 #include "samplekeys.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -262,9 +263,9 @@ std::shared_ptr<KeySet> load(const SetFile& f) {
     }
     if (k->samples.empty()) k->channels = ch;
     if (total <= 0) return nullptr;
-    pos = std::clamp(pos, 0LL, total - 1);
-    end = std::clamp(std::max(end, pos), pos, total - 1);
-    loop = std::clamp(loop, 0LL, total - pos);
+    pos = gl::clampSafe(pos, 0LL, total - 1);
+    end = gl::clampSafe(std::max(end, pos), pos, total - 1);
+    loop = gl::clampSafe(loop, 0LL, total - pos);
     s.loops = canLoop && truthy(get(ini, sec, "canloop"), true) && loop > 0 && loop <= end - pos + 1;
     s.last = static_cast<int>(end - pos);
     s.loop = s.loops ? static_cast<int>(loop) : s.last;
@@ -273,7 +274,7 @@ std::shared_ptr<KeySet> load(const SetFile& f) {
       for (int c = 0; c < k->channels; ++c) k->data.push_back(src[frame * ch + std::min(c, ch - 1)]);
     };
     for (long long fr = pos; fr <= end; ++fr) put(fr);
-    put(std::clamp(pos + (s.last + 1 - s.loop), pos, end));  // guard frame
+    put(gl::clampSafe(pos + (s.last + 1 - s.loop), pos, end));  // guard frame
     k->samples.push_back(s);
   }
   return k;
@@ -327,6 +328,28 @@ PluginInfo sampleKeysInfo() {
       {"Default", {}},
       {"Bright", {{SkHardness, 400.f}, {SkMuffle, 1000.f}, {SkTreble, 300.f}}},
       {"Tremolo", {{SkPanTrem, 500.f}, {SkLfoRate, 42000.f}}},
+      // K-481 batch 21 (2026-12-16): ways to play whichever sound set is installed (target 24).
+      {"Mellow", {{SkHardness, -400.f}, {SkMuffle, 600.f}, {SkTreble, -300.f}}},
+      {"Warm Ballad", {{SkHardness, -200.f}, {SkDecay, 200.f}, {SkRelease, 200.f}, {SkTreble, -150.f}}},
+      {"Bark", {{SkHardness, 700.f}, {SkOverdrive, 400.f}, {SkVelHardness, 300.f}}},
+      {"Driven", {{SkOverdrive, 700.f}, {SkHardness, 300.f}}},
+      {"Wide Stereo", {{SkStereo, 2000.f}}},
+      {"Mono Centre", {{SkStereo, 0.f}}},
+      {"Slow Tremolo", {{SkPanTrem, 400.f}, {SkLfoRate, 20000.f}}},
+      {"Fast Tremolo", {{SkPanTrem, 700.f}, {SkLfoRate, 60000.f}}},
+      {"Detuned", {{SkDetune, 400.f}}},
+      {"Clean Tuning", {{SkDetune, 0.f}, {SkStretch, 0.f}}},
+      {"Stretched", {{SkStretch, 300.f}}},
+      {"Short Decay", {{SkDecay, -600.f}, {SkRelease, -500.f}}},
+      {"Long Sustain", {{SkDecay, 600.f}, {SkRelease, 500.f}}},
+      {"Soft Touch", {{SkVelSens, -700.f}, {SkHardness, -300.f}}},
+      {"Dynamic Touch", {{SkVelSens, 600.f}, {SkVelHardness, 500.f}}},
+      {"Muffled", {{SkMuffle, 300.f}, {SkVelMuffle, 1500.f}}},
+      {"Open Top", {{SkMuffle, 1000.f}, {SkTreble, 500.f}}},
+      {"Dark Room", {{SkTreble, -700.f}, {SkMuffle, 500.f}}},
+      {"Bright Wobble", {{SkPanTrem, 600.f}, {SkLfoRate, 35000.f}, {SkHardness, 300.f}, {SkTreble, 200.f}}},
+      {"Gentle Drive", {{SkOverdrive, 250.f}, {SkTreble, -100.f}}},
+      {"Bell Tine", {{SkHardness, 800.f}, {SkDecay, -200.f}, {SkTreble, 400.f}}},
   };
   PluginInfo p{"gl.samplekeys", "Sample Keys", "Synth", PluginKind::Generator, std::move(q), false, std::move(presets)};
   p.editorWidth = 640;

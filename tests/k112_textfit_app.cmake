@@ -1,13 +1,13 @@
-# Gridline - K-112: no overlapping or cut text in any layout, at 100% and 200% interface size, on
+# Gridline - K-112: no overlapping or cut text in Studio and Tracker, at 100% and 200% interface size, on
 # a 1280x800 and a 1440x900 screen (2560x1600 and 2880x1800 at 200%).
-#   Each layout (Studio, and the development shells of Live, Logic and Tracker) runs with a
+#   Each layout (Studio, and the development shell of Tracker) runs with a
 #   selection and every new panel open (View > Panels), and the alignment audit (--align-audit)
 #   lists overlapping and cut text on the last frame. Checks:
 #     - no overlapping text in any window more than Studio has at that size (none in new panels);
 #     - no cut text in the docking chrome (region tab labels, title bars): a cut the dock host
 #       reports that no window reports itself;
 #     - text cut by a scrolling list's or canvas's own edge (the last visible row, a clip name at
-#       the clip's end) is how those scroll in every layout: listed, not failed.
+#       the clip's end) is how those scroll in each layout: listed, not failed.
 #   cmake -DAPP=<gridline-app> -DDEMO=<song> -DOUT=<dir> -P k112_textfit_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -29,7 +29,7 @@ endforeach()
 foreach(sz "1440x900;1" "1280x800;1" "2880x1800;2" "2560x1600;2")
   list(GET sz 0 size)
   list(GET sz 1 scale)
-  foreach(L studio live logic tracker)
+  foreach(L studio tracker)
     set(tag "${L}_${size}_${scale}")
     set(cfg "${OUT}/cfg_${tag}")
     file(MAKE_DIRECTORY "${cfg}/gridline" "${cfg}/home")
@@ -79,6 +79,19 @@ foreach(sz "1440x900;1" "1280x800;1" "2880x1800;2" "2560x1600;2")
         endif()
       endif()
     endforeach()
+    # K-475 A3b: the Browser's search placeholder is drawn whole (the full hint or the short one), never cut at
+    # the field's edge (the texts list has the characters actually drawn, spaces dropped).
+    if(EXISTS "${tsv}.texts.tsv")
+      file(STRINGS "${tsv}.texts.tsv" texts)
+      foreach(r IN LISTS texts)
+        if(r MATCHES "^Browser###Browser\t[^\n]*\t(Search[^\t]*)$")
+          set(hint "${CMAKE_MATCH_1}")
+          if(NOT hint STREQUAL "Search" AND NOT hint STREQUAL "Search(bpm:key:tag:)")
+            fail("${tag}: the Browser's search placeholder is cut: '${hint}'")
+          endif()
+        endif()
+      endforeach()
+    endif()
     if(L STREQUAL "studio")
       set(studioOverlaps ${overlaps})
     elseif(overlaps GREATER studioOverlaps)
@@ -90,4 +103,4 @@ endforeach()
 if(failures GREATER 0)
   message(FATAL_ERROR "${failures} failure(s)")
 endif()
-message(STATUS "ok - no overlapping text and no cut chrome in any layout or size")
+message(STATUS "ok - no overlapping text and no cut chrome in Studio or Tracker at any size")

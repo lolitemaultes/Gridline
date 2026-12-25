@@ -1,0 +1,9 @@
+# Gridline - K-660: plugin windows in which no curve, grid line or frame runs through a word and no picture covers one
+# (k539_overlap_crawl's line check). A window joins this list when its graphs are repaired, and never leaves it.
+gl.sampler
+gl.spectro
+gl.granular
+gl.kick
+gl.limiter
+gl.scope
+gl.transplit

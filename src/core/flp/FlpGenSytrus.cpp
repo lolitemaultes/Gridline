@@ -58,6 +58,7 @@
 #include "../../packs/synths/matrixfm_data.h"
 #include "../../packs/synths/mfmref.h"
 #include "FlpGen.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen {
 
@@ -282,7 +283,7 @@ bool walk(const uint8_t* d, size_t n, int ver, RawSytrus& s) {
   return !r.bad && r.at == n;
 }
 
-double clampd(double v, double lo, double hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : lo; }
+double clampd(double v, double lo, double hi) { return std::isfinite(v) ? gl::clampSafe(v, lo, hi) : lo; }
 
 // FL's segment tension bends the opposite way to Matrix FM's: positive FL
 // tension starts fast (most shipped decays use it), positive Matrix FM tension

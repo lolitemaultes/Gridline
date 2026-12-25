@@ -1,20 +1,27 @@
 // Gridline — audio input & recording UI (J-8). See AudioRecordUi.h.
+#include "GsfLive.h"
+#include "ClipLockUi.h"
 #include "ClipEditor.h"
 #include "../engine/TimeStretch.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "../core/ClampSafe.h"
+#include "../core/MixerOps.h"  // K-358 R2: record groups
 #include "../core/ClipWindow.h"
 #include "../core/I18n.h"
 #include "J31Ui.h"
-#include "LiveLook.h"
+#include "ClipGridView.h"
+#include "SessionRecord.h"
 #include "PadsView.h"
 #include "DialogLayout.h"
 #include "LiveTakes.h"
 #include "AudioRecordUi.h"
+#include "CompVersionsUi.h"
+#include "../engine/CompVersions.h"
+#include "RecordSpillUi.h"
 #include "ClipRenderUi.h"
 #include "SilenceUi.h"
 #include "ClipToolsUi.h"
 #include "../engine/TakeLanes.h"
-#include "LogicPlugins.h"
 #include "RecordRowsUi.h"
 #include "AsioUi.h"
 #include "JackUi.h"
@@ -24,6 +31,7 @@
 #include "FreezeUi.h"
 #include "Keys.h"
 #include "Windows.h"
+#include "../core/KeyCaps.h"
 #include "../core/MenuParity.h"
 #include "ClipMultiUi.h"
 #include "StemsUi.h"
@@ -44,9 +52,11 @@
 #include "UrlImportUi.h"
 #include "Widgets.h"
 #include "RecordMoreUi.h"
+#include "RecordSetupUi.h"
 #include "AraUi.h"
 #include "../packs/scribe/scribe_ui.h"
 #include "../engine/Loopback.h"
+#include "../engine/ProvenanceRender.h"
 
 namespace fs = std::filesystem;
 
@@ -208,9 +218,25 @@ std::string inputChoiceMenuLabel(const InputChoice& c) {
 
 // ------------------------------------------------------------------ recording session
 
+namespace {
+// K-321n: the live pass of the recording session (the takes' trail): bound to the engine when the
+// session starts, let go before the takes are committed; read only after the audio thread has left it.
+struct LiveTrail {
+  std::shared_ptr<prov::Recorder> rec;
+  uint64_t doneAt = 0;
+  bool detached = false;
+};
+LiveTrail& liveTrail() {
+  static LiveTrail t;
+  return t;
+}
+}  // namespace
+
 void App::processAudioRecording() {
   devDemo(*this);
+  recspillui::frame(*this);  // K-472 V7: a "Recover recording" read that finished is placed
   recmore::frame(*this);  // K-123 (0.7.7): quick punch, capture while armed, start on the first note, the latency check
+  recsetupui::frame(*this);  // K-524: nothing ready to record audio: ask (before anything starts recording)
   const Song& s = doc.song();
   // K-430: keep automatic latency compensation aligned with any adaptive jitter buffer growth
   // while idle (never shift mid-take), and log once if a live capture device stalls at 0 frames.
@@ -257,24 +283,19 @@ void App::processAudioRecording() {
   const bool qpOpen = recmore::quickPunch(*this) && audioRecSession && !audioRecFinishing && recAudio && !sessAudio;
   const bool want = ((recordArmed && recAudio) || sessAudio || qpOpen) && rolling && armedTracks;
   const bool song = engine.mode() == PlayMode::Song;
-  // Checkpoint 56 (N55-04): Clips loops (and punches) at its loop brace (the song's cycle range), never at
-  // the time selection; the other layouts at the time selection, as before.
-  const bool clipsLook = livelook::active(*this);
+  // Checkpoint 56 (N55-04): loops (and punches) at the time selection, as before.
   Tick punchA = 0, punchB = 0;
   const bool punchRange = livelook::recordRange(*this, punchA, punchB);
-  const bool sel = clipsLook ? livelook::loopOn(*this) : punchRange;
+  const bool sel = punchRange;
   // J-175: what records besides armed tracks: a deck setup's performance passes (Platter)
   const bool packRecords = recordArmed && packs::recordsWithTransport(*this);
   // Song mode without a time selection: keep recording past the song end. Set while the record
   // button is armed and something records, before the transport rolls, so the song never wraps
   // under a recording (J-175: a wrap ends a deck pass there and starts another one); looping
   // comes back once nothing records any more (stopped, disarmed, another mode).
-  // Clips: Arrangement Record takes MIDI too, and a take ends where recording stopped (N50-06).
-  // R06-01: the Tracks layout loops only inside the cycle; without one playback and recording run
-  // on past the song end (a new project's one bar never wraps a take onto itself).
   // K-415: normal Song mode playback wraps (or stops if transport.stopAtEnd is on) at song end in every
   // layout; only an armed recording without a loop selection runs freely past the song end.
-  const bool pastEnd = song && !sel && recordArmed && ((armedTracks && recAudio) || packRecords || livelook::active(*this) || logicplug::active(*this));
+  const bool pastEnd = song && !sel && recordArmed && ((armedTracks && recAudio) || packRecords);
   if (pastEnd && audioRecLoopRestore < 0) {
     engine.setLooping(false);
     audioRecLoopRestore = 1;
@@ -306,9 +327,16 @@ void App::processAudioRecording() {
   recRollingPrev = recRolling;
   if (want && !audioRecSession) {
     audioRec.begin();
+    {  // K-321n
+      LiveTrail& lt = liveTrail();
+      lt.rec = std::make_shared<prov::Recorder>(doc.song(), prov::liveRecordingOptions());
+      lt.detached = false;
+      engine.setLiveTapPass(lt.rec->pass(), lt.rec);
+    }
     audioRecSession = true;
     audioRecFinishing = false;
     setPunch();
+    recspillui::begin(*this);  // K-472 V7: the takes spill to the disk while they record
   }
   // Hosted plugins see "recording" whenever the record button is armed and the
   // transport rolls; armed tracks capture while it is set.
@@ -318,6 +346,7 @@ void App::processAudioRecording() {
     return;
   }
   if (const auto& p = engine.program()) audioRec.pump(engine, ringsOf(*p));
+  recspillui::update(*this);  // K-472 V7
   livetake::update(*this);  // J-217: the takes drawn live on the playlist
   if (!want && !audioRecFinishing) {
     engine.setRecording(false);
@@ -328,6 +357,12 @@ void App::processAudioRecording() {
   // playlist has shown them complete for a frame (J-217: the committed clips
   // look exactly like the last live frame), or after a second.
   if (audioRecFinishing && ((!audioRec.open() && livetake::settled()) || now - audioRecStopTime > 1.0)) {
+    LiveTrail& lt = liveTrail();  // K-321n: the pass is read once the audio thread has let it go
+    if (lt.rec && !lt.detached) {
+      lt.doneAt = engine.setLiveTapPass(nullptr, nullptr);
+      lt.detached = true;
+    }
+    if (lt.rec && !engine.liveTapDone(lt.doneAt) && now - audioRecStopTime < 2.0) return;
     if (const auto& p = engine.program()) audioRec.pump(engine, ringsOf(*p));
     std::vector<RecordedTake> takes = audioRec.release();
     takes.erase(std::remove_if(takes.begin(), takes.end(), [](const RecordedTake& t) { return t.frames() < 64; }), takes.end());
@@ -335,7 +370,8 @@ void App::processAudioRecording() {
     if (j31::takeCancelRequested()) takes.clear();
     recmore::beforeCommit(*this, takes);  // K-123 (0.7.7): punched takes reach into the crossfades
     if (settings.getBool("record.ignoreSilent"))
-      if (const int n = dropSilentTakes(takes, -60.0f); n > 0) notify(std::to_string(n) + " silent take" + (n == 1 ? "" : "s") + " dropped");
+      if (const int n = dropSilentTakes(takes, -60.0f); n > 0) notify(i18n::plural(n, "%d silent take dropped", "%d silent takes dropped"));
+    if (takes.empty()) recspillui::end(*this, {}, false);  // K-472 V7: nothing kept: nor is its spill
     if (!takes.empty()) {
       TakeCommitOptions o;
       o.dir = recordedDir(*this);
@@ -346,21 +382,37 @@ void App::processAudioRecording() {
       o.nameTracks = settings.getBool("record.nameTracks");
       o.lanes = settings.getBool("record.takeLanes");
       o.punchFade = recmore::punchFadeSeconds(*this);  // (only takes still marked as punches crossfade)
+      if (lt.rec && engine.liveTapDone(lt.doneAt)) o.trail = lt.rec.get();  // K-321n
+      o.homes = livetake::homes(*this);  // K-94: takes whose track was deleted while they recorded
       TakeCommitResult r;
       // checkpoint 49: the take and its move into the slot are one undo step (K-100: and into a clip's loop layers)
       const bool clipsTake = livelook::audioTakePending(*this) || padsview::audioLayerTakePending(*this);
       if (clipsTake) doc.beginGroup("Record audio");
+      const Document::PastLocks recorded(doc);  // K-581
       doc.editSong("Record audio", [&](Song& x) { r = commitTakes(x, takes, o); });
       livetake::handoff(takes, r);  // J-217: the clips draw from the live summaries
+      const std::vector<ObjectId> committed = r.clips;  // 0.8.0: Scribe's takes (below, after the grid moves)
       if (!r.error.empty()) notify("Recording: " + r.error, true);
-      if (livelook::audioTakesCommitted(*this, r.clips)) r.clips.clear();  // Clips: into the grid slot (it said so)
+      recspillui::end(*this, r.files, !r.error.empty());  // K-472 V7: the takes are in the project's folder: the spill goes (a failed write keeps it)
+      // K-581: a take for a locked track goes to the slot of the free track it went to.
+      std::vector<ObjectId> grid, elsewhere;
+      std::vector<std::pair<ObjectId, int>> redirected;
+      for (size_t k = 0; k < r.clips.size(); ++k) {
+        (r.lockedFrom[k] >= 0 ? elsewhere : grid).push_back(r.clips[k]);
+        if (r.lockedFrom[k] >= 0) redirected.emplace_back(r.clips[k], r.lockedFrom[k]);
+      }
+      const std::vector<ObjectId> placed = r.clips;
+      const int layerLock = padsview::lockedLayerTrack(*this);
+      if (layerLock >= 0) std::fill(r.lockedFrom.begin(), r.lockedFrom.end(), layerLock);
+      if (livelook::audioTakesCommitted(*this, grid, redirected)) r.clips = elsewhere;  // Clips: into the grid slot (it said so)
       else if (padsview::audioTakesCommitted(*this, r.clips)) r.clips.clear();  // K-100: into the clip's loop layers
       if (clipsTake) doc.endGroup();
-      char b[128];
-      std::snprintf(b, sizeof b, "Recorded %zu audio clip%s into the playlist (%s)", r.clips.size(), r.clips.size() == 1 ? "" : "s",
-                    fs::path(o.dir).filename().string().c_str());
+      packs::scribe::afterRecord(*this, committed);  // 0.8.0: into an armed Scribe, or each take's notes opened
+      const std::string b = i18n::pluralf(static_cast<long>(r.clips.size()), "Recorded %d audio clip into the playlist (%s)", "Recorded %d audio clips into the playlist (%s)",
+                                          static_cast<int>(r.clips.size()), fs::path(o.dir).filename().string().c_str());
       if (!r.clips.empty()) {
-        notify(b);
+        if (!cliplockui::placedElsewhere(*this, placed, r.lockedFrom, layerLock >= 0)) notify(b);
+        if (!r.newTracks.empty()) livelook::notifyTakeOnNewTrack(*this, r.newTracks.front());
         playlist.selected.clear();
         playlist.selected.insert(r.clips.begin(), r.clips.end());
       }
@@ -370,6 +422,7 @@ void App::processAudioRecording() {
         for (auto& m : x.mixer) m.armed = false;
       });
     livetake::reset();
+    liveTrail().rec.reset();  // K-321n (the engine let go of it before the commit)
     audioRecSession = audioRecFinishing = false;  // (looping comes back on the next frame, above)
   }
 }
@@ -380,16 +433,10 @@ void audioEditorRecordItem(App& a) { ImGui::MenuItem(i18n::tr("Audio, into Loupe
 
 void audioRecordFilterMenu(App& a) {
   ImGui::SeparatorText(i18n::tr("What to record"));  // K-123: quiet group headings
-  // N47-13: Clips has no playlist: its arrangement and grid take the clips.
-  // R05-18: the Tracks layout words it as its tracks and regions.
-  ImGui::MenuItem(livelook::active(a)    ? i18n::tr("Audio, as audio clips")
-                  : logicplug::active(a) ? i18n::tr("Audio, into the tracks as audio regions")
-                                         : i18n::tr("Audio, into the playlist as audio clips"),
-                  nullptr, &a.recAudio);
-  if (!livelook::active(a)) {
-    audioEditorRecordItem(a);  // N49-12: Studio's editor (K-314: Clips has it under Advanced)
-  }
-  ImGui::MenuItem(i18n::tr("Notes"), nullptr, &a.recOptions.notes);
+  ImGui::MenuItem(i18n::tr("Audio, into the playlist as audio clips"), nullptr, &a.recAudio);
+  audioEditorRecordItem(a);  // N49-12: Studio's editor
+  packs::scribe::recordFilterItem(a);  // 0.8.0: Audio, then edit notes
+  ImGui::MenuItem(i18n::tr(C_("musical notes", "Notes")), nullptr, &a.recOptions.notes);
   ImGui::MenuItem(i18n::tr("Automation (controller moves)"), nullptr, &a.recOptions.automation);
   recordrows::filterMenuItems(a);  // K-123 (4.1): pitch bend, pressure, program changes
   if (ImGui::MenuItem(i18n::tr("Everything"))) {
@@ -428,23 +475,53 @@ void setRecordSafe(App& a, ObjectId track, bool on) {
   });
 }
 
+// K-358 R2: the record-safe tracks an arming left off, by name.
+static void saySkipped(App& a, const mixops::ArmResult& r) {
+  if (r.skipped.empty()) return;
+  std::string names;
+  for (ObjectId id : r.skipped)
+    if (const MixerTrack* m = a.doc.song().mixerTrack(id)) names += (names.empty() ? "" : ", ") + m->name;
+  a.notify(i18n::plural(static_cast<long>(r.skipped.size()), C_("one", "Record safe, not armed: %s"), C_("many", "Record safe, not armed: %s"), names));
+}
+
 void toggleArm(App& a, ObjectId track) {
-  const MixerTrack* t = a.doc.song().mixerTrack(track);
-  if (!t || track == a.doc.song().masterId()) return;
+  const Song& s = a.doc.song();
+  const MixerTrack* t = s.mixerTrack(track);
+  if (!t || track == s.masterId()) return;
   const bool on = !t->armed;
-  if (on && t->recordSafe) {  // K-123
+  const bool together = t->groupArm && !t->group.empty();  // K-358 R2: a record group arms as one
+  if (on && t->recordSafe && !together) {  // K-123
     a.notify(i18n::tr("This track is record safe: turn Record safe off (right-click its record button) to arm it."));
     return;
   }
-  const int inputs = deviceInputs(a);
-  a.doc.editMixerTrack(track, on ? "arm track for recording" : "disarm track", [&](MixerTrack& m) {
-    m.armed = on;
-    if (on && m.input < 0) {  // no input yet: the first input (pair when there is one)
-      m.input = 0;
-      m.inputStereo = inputs != 1;
-    }
-  });
+  // K-358 R2: one undo step for the track, or for its whole group with "Arm together"; record-safe members stay off
+  saySkipped(a, mixops::armTracks(a.doc, track, on, deviceInputs(a) != 1));
   // (GitHub #89: with no input device chosen yet, armInputCheck opens the default one this frame.)
+}
+
+bool groupArmButton(App& a, const std::string& group, ImVec2 pos) {  // K-358 R2
+  const auto& P = pal();
+  const Song& s = a.doc.song();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImGui::SetCursorScreenPos(pos);
+  const bool clicked = ImGui::InvisibleButton("garm", ImVec2(16, 14));
+  devNoteRectAt("grparm", pos.x, pos.y, pos.x + 16, pos.y + 14);  // (dev: the group arm button drawn last, "sdlat grparm")
+  const bool hov = ImGui::IsItemHovered();
+  const mixops::ArmState st = mixops::groupArmState(s, group);
+  ui::Hint(st == mixops::ArmState::All ? "Every track of the group is armed: click to disarm them"
+           : st == mixops::ArmState::Some ? "Some tracks of the group are armed: click to arm them all"
+                                          : "Click to arm every track of the group for recording (record-safe tracks stay off)");
+  ui::Tooltip(st == mixops::ArmState::All ? "Disarm the group" : "Arm the group");
+  const ImVec2 c(pos.x + 8, pos.y + 7);
+  const bool rolling = a.engine.recordingOn() && st != mixops::ArmState::None;
+  const float pulse = rolling ? 0.55f + 0.45f * static_cast<float>(std::fabs(std::sin(a.now * 4))) : 0.85f;
+  ui::drawIconFitC(dl, ui::Icon::Record, c, ImVec2(10, 10),
+                   st == mixops::ArmState::All ? theme::withAlpha(P.danger, pulse) : st == mixops::ArmState::Some ? theme::withAlpha(P.danger, 0.4f * pulse) : P.field);
+  ui::drawIconFitC(dl, ui::Icon::Ring, c, ImVec2(11.2f, 11.2f), st != mixops::ArmState::None ? P.danger : hov ? P.text : P.textFaint);
+  if (clicked) {
+    saySkipped(a, mixops::toggleGroupArm(a.doc, group, deviceInputs(a) != 1));
+  }
+  return clicked;
 }
 
 void armInputCheck(App& a) {
@@ -515,15 +592,33 @@ void inputPeaks(App& a, ObjectId track, float& l, float& r) {
   l = c.l, r = c.r;
 }
 
-void mixerInputPanel(App& a, const MixerTrack& t, float width) {
+void mixerInputPanel(App& a, const MixerTrack& t, float width, float labelCol, bool recordForm) {
   const auto& P = pal();
   const Song& s = a.doc.song();
   if (t.id == s.masterId()) return;
   ImGui::PushID("input");
-  ui::Label("INPUT");
+  // K-544 (Record window, coordinator 12-18): the Record window's form: "Input", "Monitor" and "Trim" in one fixed label
+  // column, every control starting at it and every row (dropdown | Arm, Trim | polarity, meter | clip) ending at the
+  // panel's right edge. GL_RECORD_FORM reports each track's starts and ends (k544_record_crowd_app).
+  const bool form = recordForm && labelCol > 0;
+  // (in screen space: inside a group, as on the Record page, SameLine(x) already counts from the group's start)
+  const float rowSX = ImGui::GetCursorScreenPos().x;
+  auto toCol = [&] { ImGui::SameLine(0, std::max(0.0f, rowSX + labelCol - ImGui::GetItemRectMax().x)); };
+  float formStart[3] = {0, 0, 0}, formEnd[3] = {0, 0, 0};
+  if (form) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Input"));
+    toCol();
+  } else {
+    ui::Label("INPUT");
+  }
   const int devCh = a.jack.active ? a.jack.inputs : deviceInputs(a);
-  const float comboW = std::max(80.0f, width - 64);
-  if (ui::BeginCombo("##in", inputName(t.input, t.inputStereo).c_str(), comboW)) {
+  // K-544: the source dropdown and Arm, and the Trim field and the polarity button, are separate controls: the group gap
+  // (8) between them, every row ends at the
+  // panel's right edge
+  const float comboW = form ? std::max(80.0f, width - labelCol - theme::kS2 - 56) : std::max(80.0f, width - theme::kS2 - 56);
+  formStart[0] = ImGui::GetCursorScreenPos().x;
+  if (ui::BeginCombo("##source", inputName(t.input, t.inputStereo).c_str(), comboW)) {  // (K-482 H1: path …/input/source)
     auto pick = [&](int first, bool stereo) {
       a.doc.editMixerTrack(t.id, "mixer track input", [&](MixerTrack& m) {
         m.input = first;
@@ -549,12 +644,17 @@ void mixerInputPanel(App& a, const MixerTrack& t, float width) {
   }
   ui::Hint(devCh > 0 ? "Device input feeding this track (stereo pairs or single inputs)"
                      : "Device input feeding this track \xC2\xB7 no input device open: Settings \xE2\x86\x92 Audio");
-  ImGui::SameLine(0, theme::kS1);
+  ImGui::SameLine(0, theme::kS2);
   if (t.recordSafe) {  // K-123
-    if (ui::TextButton("Safe", t.recordSafe, 56, "Record safe: this track can't be armed. Click to allow recording again"))
-      setRecordSafe(a, t.id, false);
-  } else if (ui::TextButton(t.armed ? "Armed" : "Arm", t.armed, 56, "Disk record: arm this track (the record button then records its input). Right-click: record safe"))
-    toggleArm(a, t.id);
+    const bool safeHit = ui::TextButton("Safe", t.recordSafe, 56, "Record safe: this track can't be armed. Click to allow recording again");
+    gsf::live::item("arm");  // K-482 H1: one path whatever its label (Arm, Armed, Safe)
+    if (safeHit) setRecordSafe(a, t.id, false);
+  } else {
+    const bool armHit = ui::TextButton(t.armed ? "Armed" : "Arm", t.armed, 56, "Disk record: arm this track (the record button then records its input). Right-click: record safe");
+    formEnd[0] = ImGui::GetItemRectMax().x;
+    gsf::live::item("arm");
+    if (armHit) toggleArm(a, t.id);
+  }
   if (!t.recordSafe && ImGui::BeginPopupContextItem("armsafe")) {
     if (ImGui::MenuItem(i18n::tr("Record safe"))) setRecordSafe(a, t.id, true);
     ImGui::EndPopup();
@@ -564,25 +664,49 @@ void mixerInputPanel(App& a, const MixerTrack& t, float width) {
   const char* monHints[] = {"Hear the input while the track is armed (around a punch range only inside it, unless Input only monitoring is on), and whenever the transport is stopped",
                             "Always hear the input through the track", "Never hear the input (it is still recorded)"};
   int m = std::clamp(static_cast<int>(t.monitor), 0, 2);
+  // GitHub #93: in the mixer's inspector the labels share one column (labelCol from the row's start), so
+  // the fields line up and never touch their label, also in a 200 px inspector.
+  const float rowX = ImGui::GetCursorPosX();
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Monitor"));
-  ImGui::SameLine(0, theme::kS1);
-  if (ui::Segmented("##mon", mon, 3, &m, 40, 0, monHints))
+  devNoteRect("insp.monlabel");
+  if (form) toCol();
+  else if (labelCol > 0) ImGui::SameLine(rowX + labelCol);
+  else ImGui::SameLine(0, theme::kS1);
+  formStart[1] = ImGui::GetCursorScreenPos().x;
+  ui::SetNextSegmentedNames("monitor");  // K-482 H1: monitor[#option:k] (##mon names other things elsewhere)
+  // (in a narrow inspector the strip ends at the panel's right edge, like the rows around it)
+  if (labelCol > 0 && width - labelCol < 3 * 40.0f + 4) ui::SetNextSegmentedWidth(width - labelCol);
+  if (ui::Segmented("##mon", mon, 3, &m, 40.0f, 0, monHints))
     a.doc.editMixerTrack(t.id, "input monitoring", [m](MixerTrack& x) { x.monitor = static_cast<uint8_t>(m); });
+  devNoteRect("insp.monfield");
   // K-123: input trim and polarity (before the meter, the monitoring and the recording).
   {
     float trim = t.inputTrim;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Trim"));
-    ImGui::SameLine(0, theme::kS1);
-    ImGui::SetNextItemWidth(std::max(60.0f, width - 110));
-    if (ImGui::DragFloat("##trim", &trim, 0.1f, kInputTrimMin, kInputTrimMax, "%+.1f dB", ImGuiSliderFlags_AlwaysClamp))
+    ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr(C_("input gain", "Trim")));
+    devNoteRect("insp.trimlabel");
+    if (form) toCol();
+    else if (labelCol > 0) ImGui::SameLine(rowX + labelCol);
+    else ImGui::SameLine(0, theme::kS1);
+    // in a narrow inspector the polarity button gives way (30 to 22 px) before the number does
+    const float trimRoom = width - labelCol - theme::kS2, trimNeed = std::ceil(ImGui::CalcTextSize("+00.0 dB").x + 2 * ImGui::GetStyle().FramePadding.x);
+    const float polW = labelCol > 0 ? gl::clampSafe(trimRoom - trimNeed, 22.0f, 30.0f) : 30.0f;
+    ImGui::SetNextItemWidth(labelCol > 0 ? std::max(40.0f, trimRoom - polW) : std::max(60.0f, width - 114));
+    formStart[2] = ImGui::GetCursorScreenPos().x;
+    const bool trimCh = ImGui::DragFloat("##trim", &trim, 0.1f, kInputTrimMin, kInputTrimMax, "%+.1f dB", ImGuiSliderFlags_AlwaysClamp);
+    gsf::live::item("trim");  // K-482 H1
+    if (trimCh)
       a.doc.editMixerTrack(t.id, "input trim", [trim](MixerTrack& x) { x.inputTrim = trim; }, (static_cast<uint64_t>(t.id) << 8) ^ 0x123A);
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && t.inputTrim != 0.0f)
       a.doc.editMixerTrack(t.id, "input trim", [](MixerTrack& x) { x.inputTrim = 0.0f; });
+    devNoteRect("insp.trimfield");
     ui::Hint("Input gain before the track's effects, -24 to +24 dB (double-click: 0 dB)");
-    ImGui::SameLine(0, theme::kS1);
-    if (ui::TextButton("\xC3\x98", t.inputInvert, 30, "Invert the input's polarity (before the effects and the recording)"))
+    ImGui::SameLine(0, theme::kS2);
+    const bool invHit = ui::TextButton("\xC3\x98", t.inputInvert, polW, "Invert the input's polarity (before the effects and the recording)");
+    formEnd[1] = ImGui::GetItemRectMax().x;
+    gsf::live::item("polarity");
+    if (invHit)
       a.doc.editMixerTrack(t.id, t.inputInvert ? "input polarity normal" : "invert input polarity", [](MixerTrack& x) { x.inputInvert = !x.inputInvert; });
   }
   float pl = 0, pr = 0;
@@ -590,9 +714,12 @@ void mixerInputPanel(App& a, const MixerTrack& t, float width) {
   if (t.input < 0) pl = pr = 0.f;
   // Input level (horizontal meter on its own row), with K-123's peak hold and clip lamp.
   const float lampW = 12.0f;
-  const float mw = width - lampW - 4;
+  const float meterX = form ? labelCol : 0.0f;  // in the form, the meter starts on the controls' column too
+  const float mw = width - meterX - lampW - 4;
+  if (form) ImGui::SetCursorScreenPos(ImVec2(rowSX + meterX, ImGui::GetCursorScreenPos().y));
   const ImVec2 mp = ImGui::GetCursorScreenPos();
-  ui::Meter(ImGui::GetID("inmeter"), pl, pr, ImVec2(mw, 8), false);
+  ui::Meter(ImGui::GetID("inmeter"), pl, pr, ImVec2(mw, 8), false, i18n::tr("Input level"));
+  gsf::live::item("level");  // K-482 H1 (the input meter)
   ui::Hint("Input level (after the trim, before the track's effects)");
   {
     struct Hold {
@@ -611,14 +738,27 @@ void mixerInputPanel(App& a, const MixerTrack& t, float width) {
       const float x = mp.x + mw * std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
       dl->AddLine(ImVec2(x, mp.y), ImVec2(x, mp.y + 8), h.peak >= 1.0f ? P.danger : P.text, 1.5f);
     }
-    const ImVec2 l0(mp.x + mw + 4, mp.y), l1(mp.x + width, mp.y + 8);
-    dl->AddRectFilled(l0, l1, h.clip ? P.danger : P.field, 2.0f);
+    const ImVec2 l0(mp.x + mw + 4, mp.y), l1(mp.x + mw + 4 + lampW, mp.y + 8);
+    formEnd[2] = l1.x;
+    // K-538 (K-358): unlit, an off lamp of the LED family (a dark lens with a rim); it was the field colour, a
+    // white square at the end of the meter in Light
+    if (h.clip) dl->AddRectFilled(l0, l1, P.danger, 2.0f);
+    else {
+      dl->AddRectFilled(l0, l1, ui::UnlitLampFill(P.danger), 2.0f);
+      dl->AddRect(l0, l1, ui::LampRim(), 2.0f);
+    }
     const ImVec2 back = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos(l0);
-    if (ImGui::InvisibleButton("##clip", ImVec2(lampW, 8))) h.clip = false;
-    ui::Hint(h.clip ? "The input clipped (it reached 0 dBFS): click to clear" : "Clip lamp: lights when the input reaches 0 dBFS");
+    const bool clipHit = ImGui::InvisibleButton("##clip", ImVec2(lampW, 8));
+    gsf::live::item("clip");
+    if (clipHit) h.clip = false;
+    ui::Hint(h.clip ? "The input clipped (it reached 0 dBFS): click to clear" : "Lights when the input reaches 0 dBFS");
     ImGui::SetCursorScreenPos(back);
   }
+  if (recordForm && std::getenv("GL_RECORD_FORM"))
+    std::fprintf(stderr, "record form: track %u starts %.1f %.1f %.1f ends %.1f %.1f %.1f\n", static_cast<unsigned>(t.id), static_cast<double>(formStart[0]),
+                 static_cast<double>(formStart[1]), static_cast<double>(formStart[2]), static_cast<double>(formEnd[0]),
+                 static_cast<double>(formEnd[1]), static_cast<double>(formEnd[2]));
   ImGui::Dummy(ImVec2(0, theme::kS1));
   ImGui::PopID();
 }
@@ -634,14 +774,16 @@ void compMenu(App& a, const Clip& c) {
   if (c.takeGroup == kNoId) return;
   if (!ImGui::BeginMenu(i18n::tr("Takes"))) return;
   const bool sel = a.playlist.selEnd > a.playlist.selStart;
+  const bool locked = comps::locked(s, c.takeGroup);  // K-574: on a locked track the takes stay as they are
   const Tick a0 = sel ? a.playlist.selStart : c.start, b0 = sel ? a.playlist.selEnd : c.start + s.clipLength(c);
   ImGui::TextDisabled(sel ? "Play in the time selection" : "Play in this clip's range");
   for (int k : takesInGroup(s, c.takeGroup)) {
-    std::string n = "Take " + std::to_string(k + 1);
-    if (ImGui::MenuItem(n.c_str(), nullptr, k == c.take && !c.muted)) {
+    const std::string n = keycaps::fill(i18n::N_("Take %s"), {std::to_string(k + 1)});
+    if (ImGui::MenuItem(n.c_str(), nullptr, k == c.take && !c.muted, !locked)) {
       ObjectId g = c.takeGroup;
       a.doc.editSong("comp take", [&](Song& x) { compTakes(x, g, a0, b0, k); });
     }
+    compui::lockedHint(a, locked);
   }
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Select all takes"))) {
@@ -652,22 +794,24 @@ void compMenu(App& a, const Clip& c) {
   // K-123: take lanes.
   const ObjectId g = c.takeGroup;
   if (takes::spreadOverTracks(s, g)) {
-    if (ImGui::MenuItem(i18n::tr("Move the takes into lanes"))) a.doc.editSong("move takes into lanes", [&](Song& x) { takes::gatherIntoLanes(x, g); });
+    if (ImGui::MenuItem(i18n::tr("Move the takes into lanes"), nullptr, false, !locked)) a.doc.editSong("move takes into lanes", [&](Song& x) { takes::gatherIntoLanes(x, g); });
     ui::Hint("Puts every take on the first take's track as lanes to comp from");
+    compui::lockedHint(a, locked);
   } else {
     const int tr = c.track;
     const bool shown = tr >= 0 && static_cast<size_t>(tr) < s.tracks.size() && s.tracks[static_cast<size_t>(tr)].takeLanes;
     if (ImGui::MenuItem(i18n::tr("Show take lanes"), nullptr, shown))
       a.doc.editPlaylistTrack(tr, shown ? "hide take lanes" : "show take lanes", [shown](PlaylistTrack& t) { t.takeLanes = !shown; });
   }
-  if (ImGui::MenuItem(i18n::tr("Flatten the comp"))) {
-    std::string err;
-    ObjectId made = kNoId;
-    const std::string dir = recordedDir(a);
-    a.doc.editSong("flatten comp", [&](Song& x) { made = takes::flatten(x, g, dir, &err); });
-    a.notify(made != kNoId ? std::string("The comp is one clip now (undo brings the takes back)") : "Nothing to flatten: " + err);
+  if (!takes::spreadOverTracks(s, g) && ImGui::BeginMenu(i18n::tr("Comp versions"))) {  // K-358 R4
+    compui::menuItems(a, c.track);
+    ImGui::EndMenu();
   }
-  if (ImGui::MenuItem(i18n::tr("Remove unused takes"))) {
+  if (ImGui::MenuItem(i18n::tr("Flatten the comp"), nullptr, false, !locked)) compui::flatten(a, {g}, recordedDir(a));  // K-358 R4: asks first with other versions
+  compui::lockedHint(a, locked);
+  const bool remove = ImGui::MenuItem(i18n::tr("Remove unused takes"), nullptr, false, !locked);
+  compui::lockedHint(a, locked);
+  if (remove) {
     int n = 0;
     a.doc.editSong("remove unused takes", [&](Song& x) { n = takes::removeUnused(x, g); });
     if (n == 0) a.notify("Every take plays somewhere: nothing removed");
@@ -683,7 +827,7 @@ void audioClipTempoItems(App& a, ObjectId id) {
   if (ImGui::MenuItem(i18n::tr("Fit to tempo"))) {
     int beats = 0;
     editSongClip(a, "fit clip to tempo", [&](Song& x) { beats = fitClipToTempo(x, id); });
-    if (beats > 0) a.notify("Fitted to " + std::to_string(beats) + (beats == 1 ? " beat" : " beats") + "; the clip now follows the tempo");
+    if (beats > 0) a.notify(i18n::plural(beats, "Fitted to %d beat; the clip now follows the tempo", "Fitted to %d beats; the clip now follows the tempo"));
     return;
   }
   if (ImGui::MenuItem(i18n::tr("Normalize"))) editSongClip(a, "normalize clip", [&](Song& x) { normalizeClip(x, id, 0.0); });
@@ -699,6 +843,8 @@ void audioClipMenu(App& a, ObjectId id, bool withEdit) {
     ui::Hint("The Audio clip window: every setting of the clip and its sample, its waveform, warp markers and audio edits (also a double-click)");
   }
   compMenu(a, clip);
+  {
+  const cliplockui::Rows lock(a, id);  // K-581
   if (ImGui::BeginMenu(i18n::tr("Time stretch"))) {
     const Channel* ch = s.channel(clip.source);
     const bool keep = ch && ch->plugin.params.size() > static_cast<size_t>(pp::SmpStretchMode) && ch->plugin.params[pp::SmpStretchMode] >= 0.5f;
@@ -706,15 +852,12 @@ void audioClipMenu(App& a, ObjectId id, bool withEdit) {
                                   ? stretch::choiceOf(stretch::modeOf(ch->plugin.params[pp::SmpStretchMode]))
                                   : stretch::Mode::Resample;
     // J-87 / J-153 / J-157: Stretch (pitch kept), Rubber Band or Resample, the current one checked.
-    // Checkpoint 59 (N58-12): not in Clips (one stretch and pitch engine, no per-material modes).
-    if (!livelook::active(a)) {
-      for (const stretch::Mode m : stretch::kChoices) {
-        if (ImGui::MenuItem(i18n::tr(stretch::modeName(m)), nullptr, m == cur))
-          editSongClip(a, "stretch mode", [&](Song& x) { setClipStretchMode(x, id, clip.stretch, static_cast<int>(m)); });
-        ui::Tooltip(stretch::modeHint(m));
-      }
-      ImGui::Separator();
+    for (const stretch::Mode m : stretch::kChoices) {
+      if (ImGui::MenuItem(i18n::tr(stretch::modeName(m)), nullptr, m == cur))
+        editSongClip(a, "stretch mode", [&](Song& x) { setClipStretchMode(x, id, clip.stretch, static_cast<int>(m)); });
+      ui::Tooltip(stretch::modeHint(m));
     }
+    ImGui::Separator();
     if (ImGui::MenuItem(i18n::tr("Half as long"))) editSongClip(a, "stretch clip", [&](Song& x) { setClipStretch(x, id, clip.stretch * 0.5, keep); });
     if (ImGui::MenuItem(i18n::tr("Twice as long"))) editSongClip(a, "stretch clip", [&](Song& x) { setClipStretch(x, id, clip.stretch * 2.0, keep); });
     if (ImGui::MenuItem(i18n::tr("Original length"), nullptr, false, clip.stretch != 1.0 || clip.tempoLock))
@@ -722,6 +865,7 @@ void audioClipMenu(App& a, ObjectId id, bool withEdit) {
     ImGui::EndMenu();
   }
   stemsui::clipMenuItem(a, id);  // J-191: vocals / drums / bass / other onto new tracks
+  }
   chopui::clipMenu(a, id);  // PL-13: slice at the grid / into parts / at transients, stutter presets
   if (ImGui::BeginMenu(i18n::tr("Silence"))) {  // K-253: trim the ends / remove every silence, side by side
     const bool done = silenceui::clipItems(a, id);
@@ -735,7 +879,9 @@ void audioClipMenu(App& a, ObjectId id, bool withEdit) {
   std::set<ObjectId> sel = a.playlist.selected;
   if (!sel.count(id)) sel = {id};
   if (cliprenderui::menuItems(a, id)) return;  // K-250 / K-251: to audio in place, to a file (each clip its own)
+  const cliplockui::Rows lock(a, id);  // K-581
   if (sel.size() > 1 && ImGui::MenuItem(i18n::tr("Consolidate selected clips to audio"))) {  // several clips into one
+    if (!cliplock::pick(a.doc, sel)) return;
     const std::string dir = renderedDir(a);
     const double sr = a.engine.sampleRate();
     ObjectId nid = kNoId;
@@ -745,6 +891,7 @@ void audioClipMenu(App& a, ObjectId id, bool withEdit) {
     return;
   }
   if (ImGui::MenuItem(i18n::tr("Bounce this track to audio"))) {
+    if (!cliplock::pick(a.doc, id)) return;
     const std::string dir = renderedDir(a);
     const double sr = a.engine.sampleRate();
     const int tr = clip.track;
@@ -752,91 +899,6 @@ void audioClipMenu(App& a, ObjectId id, bool withEdit) {
     editSongClip(a, "bounce track", [&](Song& x) { nid = bounceTrack(x, tr, dir, sr); });
     if (nid != kNoId) a.notify("Track bounced to audio: the original clips are muted");
   }
-}
-
-void clipsAudioClipMenu(App& a, ObjectId id) {
-  const Song& s = a.doc.song();
-  const Clip* c = s.clip(id);
-  if (!c || c->kind != ClipKind::Audio) return;
-  std::set<ObjectId> sel = a.playlist.selected;
-  if (!sel.count(id)) sel = {id};
-  // An item that edits the song returns at once: `s` and `c` point into the song it replaced.
-  if (!gClipMenuFromSlot) {
-    if (ImGui::MenuItem(i18n::tr("Cut"))) {
-      a.playlist.selected = sel;
-      menus::editCut(a);
-      return;
-    }
-    if (ImGui::MenuItem(i18n::tr("Copy"), keys::label("playlist.copy"))) {
-      a.playlist.selected = sel;
-      menus::editCopy(a);
-    }
-    if (ImGui::MenuItem(i18n::tr("Paste"), keys::label("playlist.paste"), false, menus::canPaste(a))) {
-      menus::editPaste(a);
-      return;
-    }
-    if (ImGui::MenuItem(i18n::tr("Duplicate"), keys::label("playlist.duplicate"))) {
-      auto ids = ops::duplicateClips(a.doc, sel);
-      a.playlist.selected = std::set<ObjectId>(ids.begin(), ids.end());
-      return;
-    }
-    if (ImGui::MenuItem(i18n::tr("Delete"), keys::label("playlist.delete"))) {
-      ops::removeClips(a.doc, sel);
-      a.playlist.selected.clear();
-      return;
-    }
-    ImGui::Separator();
-  }
-  // Rename is a command: the clip band shows the clip and its Name field takes the typing.
-  if (ImGui::MenuItem(i18n::tr("Rename"), keys::label("edit.rename"))) {
-    livelook::renameClip(a, id);
-    return;
-  }
-  if (ImGui::BeginMenu(i18n::tr("Colour"))) {  // an audio clip has its source's colour
-    uint32_t col;
-    const ObjectId src = c->source;
-    const bool picked = menus::colorGrid(&col);
-    if (picked) ops::setChannelsColor(a.doc, {src}, col);
-    ImGui::EndMenu();
-    if (picked) return;
-  }
-  if (ImGui::MenuItem(i18n::tr("Deactivate"), keys::label("playlist.mute"), c->muted)) {
-    a.doc.editClip(id, c->muted ? "activate clip" : "deactivate clip", [](Clip& x) { x.muted = !x.muted; });
-    return;
-  }
-  if (cliprenderui::sendToLoupeItem(a, id)) return;  // K-252
-  if (packs::scribe::clipMenuItems(a, id)) return;  // K-84: Edit notes, Note edits
-  if (araui::clipMenuItems(a, id)) return;  // K-91: Edit in <ARA plug-in>, its window, its state
-  c = a.doc.song().clip(id);
-  if (!c) return;
-  ImGui::Separator();  // N49-13: no freeze or hibernate rows: those are the track's (its menu has Freeze track)
-  if (ImGui::MenuItem(i18n::tr("Consolidate"), keys::label("playlist.merge"))) {  // the clips rendered to one new audio clip
-    const std::string dir = renderedDir(a);
-    const double sr = a.engine.sampleRate();
-    ObjectId nid = kNoId;
-    a.doc.editSong("consolidate clips", [&](Song& x) { nid = consolidateClips(x, sel, dir, sr, true); });
-    if (nid != kNoId) a.playlist.selected = {nid};
-    else a.notify("Nothing to render", true);
-    return;
-  }
-  {
-    const Tick pos = static_cast<Tick>(a.engine.position());
-    if (ImGui::MenuItem(i18n::tr("Split"), keys::label("playlist.splitAtSongPos"), false, pos > c->start && pos < c->start + s.clipLength(*c))) {
-      a.playlist.selected = sel;
-      splitClipsAtPlayhead(a);
-      return;
-    }
-  }
-  if (ImGui::MenuItem(i18n::tr("Reverse"), nullptr, c->reverse)) {
-    ops::reverseAudioClips(a.doc, sel);
-    return;
-  }
-  ImGui::Separator();
-  if (silenceui::clipItems(a, id)) return;  // K-253
-  cliptoolsui::clipMenu(a, id);  // Loupe's tools on the clip (each clip a new file, one undo step)
-  ImGui::Separator();
-  if (cliprenderui::menuItems(a, id)) return;  // K-250 / K-251
-  stemsui::clipMenuItem(a, id);  // J-191: vocals, drums, bass and the rest onto new audio tracks
 }
 
 // ------------------------------------------------------------------ settings
@@ -848,13 +910,13 @@ void audioInputSettings(App& a, float fieldW) {
   // J-54: drawn inside the settings section "INPUT & RECORDING" (no second caption).
   if (asioui::inputsFromDriver(a)) {  // K-6: the ASIO driver's inputs feed the mixer
     label("Input device");
-    ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%s, %d inputs (ASIO CHANNELS above)"), a.asio.driver.c_str(), a.asio.inputs);
+    ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::pluralf(a.asio.inputs, "%s, %d input (ASIO CHANNELS above)", "%s, %d inputs (ASIO CHANNELS above)", a.asio.driver.c_str(), a.asio.inputs).c_str());
   } else if (jackui::inputsFromDriver(a)) {  // K-357: JACK / PipeWire named input ports
     label("Input device");
-    ImGui::TextColored(theme::vec(P.textDim), i18n::tr("JACK / PipeWire, %d inputs (ports above)"), a.jack.inputs);
+    ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::plural(a.jack.inputs, "JACK / PipeWire, %d input (ports above)", "JACK / PipeWire, %d inputs (ports above)").c_str());
   } else {
     label("Input device");
-    const char* cur = a.audioInputDevice.empty() ? "None" : a.audioInputDevice == "*" ? "System default" : a.audioInputDevice.c_str();
+    const char* cur = a.audioInputDevice.empty() ? i18n::tr("None") : a.audioInputDevice == "*" ? i18n::tr("System default") : a.audioInputDevice.c_str();
     if (ui::BeginCombo("##indev", cur, fieldW)) {
       auto pick = [&](const std::string& d) {
         a.audioInputDevice = d;
@@ -888,7 +950,7 @@ void audioInputSettings(App& a, float fieldW) {
     // K-123 (0.7.7): a measured round trip (the latency check) replaces the estimate from the buffers.
     const int measured = recmore::measuredRoundTrip(a);
     const int autoLat = (measured > 0 ? measured : a.audioInputLatency) + a.engine.outputLatency();
-    ImGui::PushFont(livelook::numFont(a), theme::kFontNumber + 1);
+    ImGui::PushFont(theme::numFont(a), theme::kFontNumber + 1);
     ImGui::Text(measured > 0 ? i18n::tr("%d smp (%.1f ms) measured") : i18n::tr("%d smp (%.1f ms) auto"), autoLat, 1000.0 * autoLat / sr);
     ImGui::PopFont();
     ui::Hint(measured > 0 ? "The round trip measured with a loopback cable + plugin delay compensation: recorded audio is moved this much earlier"
@@ -911,6 +973,8 @@ void audioInputSettings(App& a, float fieldW) {
     if (ImGui::Checkbox(i18n::tr("Low latency"), &b)) st.set("record.monitor.lowLatency", b);
     ui::Hint("While recording, armed tracks skip their effects that add latency, so the performer hears the input sooner");
   }
+  label("Nothing armed");  // K-524
+  recsetupui::settingsRow(a);
   label("Record format");
   const int bits = static_cast<int>(st.getNumber("audio.recordBits"));
   {
@@ -920,11 +984,8 @@ void audioInputSettings(App& a, float fieldW) {
     if (ui::OptionRow("bits", labels, 3, &idx, 160.0f)) st.set("audio.recordBits", values[idx]);
   }
   label("Recorded files");
-  ImGui::PushFont(livelook::numFont(a), theme::kFontLabel + 1);
-  // K-112c (round 32): in the Clips layout a long path is cut in the middle to fit the page (it ran
-  // past the window's edge); hovering shows it whole.
-  if (livelook::active(a)) ui::PathFit(recordedDir(a).c_str(), std::max(40.0f, ImGui::GetContentRegionAvail().x - 8), P.textDim);
-  else ImGui::TextColored(theme::vec(P.textDim), "%s", recordedDir(a).c_str());
+  ImGui::PushFont(theme::numFont(a), theme::kFontLabel + 1);
+  ImGui::TextColored(theme::vec(P.textDim), "%s", recordedDir(a).c_str());
   ImGui::PopFont();
   if (!a.audioInputDevice.empty() && a.engine.inputChannels() > 0) {
     // K-430: live input signal meter right in Settings > Audio so users can immediately confirm
@@ -947,14 +1008,14 @@ void audioInputSettings(App& a, float fieldW) {
     const float rowH = ImGui::GetFrameHeight();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + std::floor((rowH - 10.0f) * 0.5f)));
-    ui::Meter(ImGui::GetID("settings_inmeter"), sm.l, sm.r, ImVec2(meterW, 10.0f), false);
+    ui::Meter(ImGui::GetID("settings_inmeter"), sm.l, sm.r, ImVec2(meterW, 10.0f), false, i18n::tr("Input level"));
     ui::Hint("Live peak level from the selected input device");
     ImGui::SameLine(0, theme::kS2);
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, p0.y));
     ImGui::AlignTextToFramePadding();
     if (sm.hold > 1e-4f) {
       const float db = 20.0f * std::log10(sm.hold);
-      ImGui::PushFont(livelook::numFont(a), theme::kFontNumber + 1);
+      ImGui::PushFont(theme::numFont(a), theme::kFontNumber + 1);
       ImGui::TextColored(theme::vec(sm.hold >= 1.0f ? P.danger : theme::lit(P.led)), "%+.1f dB", db);
       ImGui::PopFont();
     } else {
@@ -977,7 +1038,7 @@ void audioInputSettings(App& a, float fieldW) {
         ImGui::TextColored(theme::vec(P.danger), "%s",
                            i18n::tr("No audio frames received yet. Check system audio permissions, routing, or buffer size."));
       } else if (ur > 0 && eff > std::max(a.audioInputBuffer, a.audioInputOutFrames)) {
-        ImGui::TextColored(theme::vec(P.accent), i18n::tr("Adaptive jitter buffer expanded to %d frames (%d recovered)."), eff, ur);
+        ImGui::TextColored(theme::vec(P.accent), "%s", i18n::pluralf(eff, "Adaptive jitter buffer expanded to %d frame (%d recovered).", "Adaptive jitter buffer expanded to %d frames (%d recovered).", eff, ur).c_str());
       }
     }
     ImGui::PopTextWrapPos();

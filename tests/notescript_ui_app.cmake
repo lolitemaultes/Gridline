@@ -1,4 +1,4 @@
-# Note Script editor in the real app (hidden, isolated config and HOME, SDL's dummy audio), in each layout:
+# Note Script editor in the real app (hidden, isolated config and HOME, SDL's dummy audio), in Studio and Tracker:
 #   1. completion: typing "sn" offers snap(), Tab inserts it with the caret between the brackets;
 #   2. Apply live: a valid script is written to the processor after the typing pause, one undo step;
 #   3. an invalid line: an error mark on its line (squiggle and gutter dot), not applied, the last valid script runs;
@@ -6,7 +6,8 @@
 #   5. the pop-out window opens on the same script;
 #   6. a right-click on a knob opens its parameter menu; no conflicting ImGui IDs;
 #   7. shots of the editor (and its window) for the record;
-#   8. a knob line's default: applying "knob a 2..5 = 3" starts knob a at 3.
+#   8. a knob line's default: applying "knob a 2..5 = 3" starts knob a at 3;
+#   9. K-563: Ctrl+click puts that knob back at 3 (it went to the middle).
 cmake_minimum_required(VERSION 3.16)
 
 if(APPLE)
@@ -58,7 +59,7 @@ function(found var text)
   endif()
 endfunction()
 
-foreach(layout studio live logic tracker)
+foreach(layout studio tracker)
   set(N "nscript settings 0")
   run(${layout} ${layout} "28 plug 4900
 30 ${N} set on\\snote\\n\\s\\spitch\\s=\\s
@@ -90,7 +91,18 @@ foreach(layout studio live logic tracker)
 410 idconflicts
 412 ${N} set knob\\sa\\s2..5\\s=\\s3\\non\\snote\\n\\s\\spitch\\s=\\spitch
 520 plug 4900
-530 quit discard
+522 atparam 4900
+524 down 0
+526 atparam 4900 0 -20
+528 up 0
+532 plug 4900
+570 atparam 4900
+572 mod ${M} 1
+574 down 0
+576 up 0
+578 mod ${M} 0
+582 plug 4900
+590 quit discard
 ")
   # 1. completion
   found(_f "nscript comp 1 3 snap($)")
@@ -124,6 +136,11 @@ foreach(layout studio live logic tracker)
   # 8. a knob line's default: "knob a 2..5 = 3" starts knob a at 3 (a third of its travel), not the middle
   string(REGEX MATCH "plug frame 520:[^\n]*\n  param 4900 ([0-9.]+)" _m "${out}")
   check("\"${CMAKE_MATCH_1}\" STREQUAL \"0.333333\"" "${layout}: a knob line's default sets the knob (a at ${CMAKE_MATCH_1}, 3 of 2..5 is 0.333333)")
+  # 9. K-563: Ctrl+click puts it back on the script's default, not on the middle
+  string(REGEX MATCH "plug frame 532:[^\n]*\n  param 4900 ([0-9.]+)" _m "${out}")
+  set(_moved "${CMAKE_MATCH_1}")
+  string(REGEX MATCH "plug frame 582:[^\n]*\n  param 4900 ([0-9.]+)" _m "${out}")
+  check("_moved GREATER 0.4 AND \"${CMAKE_MATCH_1}\" STREQUAL \"0.333333\"" "${layout}: dragged to ${_moved}, ${M}+click puts the knob back on the script's default (${CMAKE_MATCH_1})")
   check("EXISTS \"${OUT}/${layout}_inline.ppm\" AND EXISTS \"${OUT}/${layout}_window.ppm\"" "${layout}: shots of the editor and its window")
 endforeach()
 

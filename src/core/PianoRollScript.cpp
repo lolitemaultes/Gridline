@@ -8,9 +8,13 @@
 #include <numeric>
 #include <sstream>
 #include "NoteBend.h"
+#include "NoteSpelling.h"
 #include "NoteTools.h"
+#include "NoteVibrato.h"
 #include "lua/src/lauxlib.h"
 #include "lua/src/lua.h"
+#include "ClampSafe.h"
+#include "SingWords.h"
 
 namespace gl::script {
 
@@ -192,7 +196,7 @@ bool readForm(lua_State* L, int idx, Form& out, std::string* err) {
       if (!finite(p.min) || !finite(p.max) || !finite(p.value)) return bad("values must be finite numbers");
       if (p.max < p.min) std::swap(p.min, p.max);
       if (p.kind == FormKind::KnobInt) p.min = std::round(p.min), p.max = std::round(p.max), p.value = std::round(p.value);
-      p.value = std::clamp(p.value, p.min, p.max);
+      p.value = gl::clampSafe(p.value, p.min, p.max);
       p.def = p.value;
     } else if (kind == "combo") {
       p.kind = FormKind::Combo;
@@ -210,7 +214,7 @@ bool readForm(lua_State* L, int idx, Form& out, std::string* err) {
       p.min = 1;
       p.max = static_cast<double>(p.items.size());
       double v = fieldNumber(L, t, "value", 1);
-      p.value = std::clamp(finite(v) ? std::round(v) : 1.0, 1.0, p.max);
+      p.value = gl::clampSafe(finite(v) ? std::round(v) : 1.0, 1.0, p.max);
     } else if (kind == "check") {
       p.kind = FormKind::Check;
       p.max = 1;
@@ -230,7 +234,7 @@ bool readForm(lua_State* L, int idx, Form& out, std::string* err) {
 }
 
 void pushNote(lua_State* L, const Note& n, bool selected) {
-  lua_createtable(L, 0, 14);
+  lua_createtable(L, 0, 16);
   auto num = [&](const char* k, lua_Integer v) {
     lua_pushinteger(L, v);
     lua_setfield(L, -2, k);
@@ -254,6 +258,10 @@ void pushNote(lua_State* L, const Note& n, bool selected) {
   flag("muted", n.muted);
   flag("selected", selected);
   if (n.step) flag("step", true);  // K-22: a rack step (plays as one while it lasts one step)
+  if (spelling::counts(n)) {  // K-657: how the Score writes it
+    lua_pushstring(L, spelling::text(n.writtenAs).c_str());
+    lua_setfield(L, -2, "written");
+  }
   if (!n.bend.empty()) {  // K-25: { {time = ticks from the note start, semis = semitones, curve = 0..4, tension = -1..1}, ... }
     lua_createtable(L, static_cast<int>(n.bend.size()), 0);
     for (size_t i = 0; i < n.bend.size(); ++i) {
@@ -291,6 +299,51 @@ void pushNote(lua_State* L, const Note& n, bool selected) {
   };
   lane(n.pressure, "pressure", 0.0);
   lane(n.timbre, "timbre", 0.5);
+  if (!n.word.empty()) {  // K-603: what it sings
+    lua_pushlstring(L, n.word.text.data(), n.word.text.size());
+    lua_setfield(L, -2, "word");
+    lua_pushlstring(L, n.word.sounds.data(), n.word.sounds.size());
+    lua_setfield(L, -2, "sounds");
+    lua_pushboolean(L, n.word.goesOn);
+    lua_setfield(L, -2, "wordGoesOn");
+  }
+  // K-687: the rest of the note, so a script gives back what it did not touch.
+  auto real = [&](const char* k, double v) {
+    lua_pushnumber(L, static_cast<lua_Number>(v));
+    lua_setfield(L, -2, k);
+  };
+  if (n.program >= 0) num("program", n.program);
+  if (n.group > 0) num("group", n.group);
+  if (n.vib.active()) {
+    lua_createtable(L, 0, 12);
+    real("depth", n.vib.depth);
+    real("rate", n.vib.rate);
+    flag("sync", n.vib.sync);
+    real("delay", n.vib.delay);
+    real("fadeIn", n.vib.fadeIn);
+    real("fadeOut", n.vib.fadeOut);
+    real("inCurve", n.vib.fadeInCurve);
+    real("outCurve", n.vib.fadeOutCurve);
+    num("shape", n.vib.shape);
+    real("phase", n.vib.phase);
+    real("rateEnd", n.vib.rateEnd);
+    real("centre", n.vib.centre);
+    lua_setfield(L, -2, "vib");
+  }
+  if (!n.tracker.empty()) {
+    lua_pushlstring(L, reinterpret_cast<const char*>(n.tracker.data()), n.tracker.size());
+    lua_setfield(L, -2, "tracker");
+  }
+  if (n.frac != 0.f || n.endFrac != 0.f) {
+    real("frac", n.frac);
+    real("endFrac", n.endFrac);
+    lua_createtable(L, 0, 4);  // what the two belong to: readNote drops them beside another time or length
+    num("time", n.start);
+    num("length", n.length);
+    real("frac", n.frac);
+    real("endFrac", n.endFrac);
+    lua_setfield(L, -2, "_exact");
+  }
 }
 
 namespace {
@@ -312,7 +365,31 @@ bool intField(lua_State* L, int t, const char* key, long long def, long long lo,
     return false;
   }
   double r = std::round(v);
-  *out = static_cast<long long>(std::clamp(r, static_cast<double>(lo), static_cast<double>(hi)));
+  *out = static_cast<long long>(gl::clampSafe(r, static_cast<double>(lo), static_cast<double>(hi)));
+  return true;
+}
+
+// Number field of the table at `t`, `def` when it is missing, no number or not finite.
+double realField(lua_State* L, int t, const char* key, double def) {
+  lua_getfield(L, t, key);
+  const double v = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : def;
+  lua_pop(L, 1);
+  return std::isfinite(v) ? v : def;
+}
+
+// K-687: a note's part of a tick, within (lo, 1). It belongs to the tick it was read with: when the script moved that
+// (`moved`) and left the part as it was, it is dropped, so the note lies exactly where the script put it.
+bool subTick(lua_State* L, int t, const char* key, double lo, bool moved, double was, float* out, std::string* err) {
+  lua_getfield(L, t, key);
+  const bool none = lua_isnil(L, -1), number = lua_isnumber(L, -1);
+  const double v = number ? lua_tonumber(L, -1) : 0.0;
+  lua_pop(L, 1);
+  if (!none && (!number || !std::isfinite(v))) {
+    if (err) *err = std::string("field '") + key + (number ? "' is not a finite number" : "' must be a number");
+    return false;
+  }
+  constexpr float kMost = 0.99999994f;  // the largest float below 1
+  *out = moved && v == was ? 0.f : gl::clampSafe(static_cast<float>(std::clamp(v, -1.0, 1.0)), lo < 0 ? -kMost : 0.f, kMost);
   return true;
 }
 
@@ -346,6 +423,10 @@ bool readNote(lua_State* L, int t, Note& n, bool& selected, std::string* err) {
   n.muted = fieldBool(L, t, "muted", false);
   selected = fieldBool(L, t, "selected", false);
   n.step = fieldBool(L, t, "step", false);  // K-22
+  lua_getfield(L, t, "written");  // K-657 (one that is not the pitch: a script moved the note)
+  n.writtenAs = lua_type(L, -1) == LUA_TSTRING ? spelling::parse(lua_tostring(L, -1)) : uint8_t{0};
+  lua_pop(L, 1);
+  if (!spelling::counts(n)) n.writtenAs = 0;
   n.bend.clear();  // K-25
   t = lua_absindex(L, t);
   lua_getfield(L, t, "bend");
@@ -401,7 +482,62 @@ bool readNote(lua_State* L, int t, Note& n, bool& selected, std::string* err) {
   };
   lane(n.pressure, "pressure", 0.0);
   lane(n.timbre, "timbre", 0.5);
-  return true;
+  const auto text = [&](const char* key) {  // K-603
+    lua_getfield(L, t, key);
+    size_t len = 0;
+    const char* p = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &len) : nullptr;
+    std::string v = p && len <= gl::singing::kMaxText ? std::string(p, len) : std::string();
+    lua_pop(L, 1);
+    return v;
+  };
+  n.word.text = text("word"), n.word.sounds = text("sounds");
+  n.word.goesOn = !n.word.empty() && fieldBool(L, t, "wordGoesOn", false);
+  // K-687
+  if (!intField(L, t, "program", -1, -1, 127, &v, err)) return false;
+  n.program = static_cast<int>(v);
+  if (!intField(L, t, "group", 0, 0, 1000000000, &v, err)) return false;
+  n.group = static_cast<int>(v);
+  n.vib = NoteVibrato{};
+  lua_getfield(L, t, "vib");
+  if (lua_istable(L, -1)) {
+    const int vt = lua_gettop(L);
+    const NoteVibrato d;
+    auto real = [&](const char* k, float def) { return static_cast<float>(std::clamp(realField(L, vt, k, def), -1e6, 1e6)); };
+    n.vib.sync = fieldBool(L, vt, "sync", false);
+    n.vib.depth = real("depth", d.depth);
+    n.vib.rate = real("rate", d.rate);
+    n.vib.delay = real("delay", d.delay);
+    n.vib.fadeIn = real("fadeIn", d.fadeIn);
+    n.vib.fadeOut = real("fadeOut", d.fadeOut);
+    n.vib.fadeInCurve = real("inCurve", d.fadeInCurve);
+    n.vib.fadeOutCurve = real("outCurve", d.fadeOutCurve);
+    n.vib.shape = static_cast<uint8_t>(std::clamp(real("shape", d.shape), 0.f, 255.f));
+    n.vib.phase = real("phase", d.phase);
+    n.vib.rateEnd = real("rateEnd", d.rateEnd);
+    n.vib.centre = real("centre", d.centre);
+    vib::clamp(n.vib);
+  }
+  lua_pop(L, 1);
+  n.tracker.clear();
+  lua_getfield(L, t, "tracker");
+  if (lua_type(L, -1) == LUA_TSTRING) {
+    size_t size = 0;
+    const char* cells = lua_tolstring(L, -1, &size);
+    if (size <= 65536) n.tracker.assign(cells, cells + size);  // (the project file's limit)
+  }
+  lua_pop(L, 1);
+  bool moved = false, resized = false;
+  double frac = 0, endFrac = 0;
+  lua_getfield(L, t, "_exact");
+  if (lua_istable(L, -1)) {
+    const int et = lua_gettop(L);
+    moved = realField(L, et, "time", -1) != static_cast<double>(n.start);
+    resized = realField(L, et, "length", -1) != static_cast<double>(n.length);
+    frac = realField(L, et, "frac", 0);
+    endFrac = realField(L, et, "endFrac", 0);
+  }
+  lua_pop(L, 1);
+  return subTick(L, t, "frac", 0, moved, frac, &n.frac, err) && subTick(L, t, "endFrac", -1, resized, endFrac, &n.endFrac, err);
 }
 
 namespace {
@@ -473,9 +609,9 @@ void pushFormValues(lua_State* L, const Form& form, const std::vector<FormParam>
     for (const auto& v : values)
       if (v.name == d.name && v.kind == d.kind) p = &v;
     switch (d.kind) {
-      case FormKind::Knob: lua_pushnumber(L, std::clamp(p->value, d.min, d.max)); break;
+      case FormKind::Knob: lua_pushnumber(L, gl::clampSafe(p->value, d.min, d.max)); break;
       case FormKind::KnobInt:
-      case FormKind::Combo: lua_pushinteger(L, static_cast<lua_Integer>(std::clamp(std::round(p->value), d.min, d.max))); break;
+      case FormKind::Combo: lua_pushinteger(L, static_cast<lua_Integer>(gl::clampSafe(std::round(p->value), d.min, d.max))); break;
       case FormKind::Check: lua_pushboolean(L, p->value >= 0.5); break;
       case FormKind::Text: lua_pushlstring(L, p->text.data(), p->text.size()); break;
     }

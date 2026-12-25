@@ -1,5 +1,6 @@
 // Gridline - J-191: the Split stems window (see StemsUi.h).
 #include "StemsUi.h"
+#include "ClipLockUi.h"
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
 #include "Keys.h"
@@ -27,6 +28,7 @@
 #include "ProgressUi.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -108,7 +110,7 @@ const std::vector<st::ModelInfo>& models() { return st::catalogue(); }
 
 const st::ModelInfo& currentModel() {
   State& s = S();
-  s.model = std::clamp(s.model, 0, int(models().size()) - 1);
+  s.model = gl::clampSafe(s.model, 0, int(models().size()) - 1);
   return models()[size_t(s.model)];
 }
 
@@ -271,16 +273,16 @@ void finish(App& a) {
   bool placed = false;
   if (s.jobPlace == 0 && s.jobClip != kNoId && a.doc.song().clip(s.jobClip)) {
     std::vector<ObjectId> made;
-    a.doc.editSong("split stems", [&](Song& x) { made = st::placeStems(x, s.jobPart, files, s.jobName, s.jobMute); });
-    if (!made.empty()) {
+    const EditResult done = a.doc.editSong("split stems", [&](Song& x) { made = st::placeStems(x, s.jobPart, files, s.jobName, s.jobMute); });
+    if (done && !made.empty()) {  // (refused: the files stay in the Stems folder, as the notice below says)
       a.playlist.selected.clear();
       for (ObjectId id : made) a.playlist.selected.insert(id);
       placed = true;
     }
   }
   char msg[160];
-  if (placed) std::snprintf(msg, sizeof msg, i18n::tr("Split into %d stems on new tracks"), int(files.size()));
-  else std::snprintf(msg, sizeof msg, i18n::tr("%d stems saved in the Stems folder"), int(files.size()));
+  if (placed) std::snprintf(msg, sizeof msg, "%s", i18n::plural(static_cast<long>(files.size()), "Split into %d stem on a new track", "Split into %d stems on new tracks").c_str());
+  else std::snprintf(msg, sizeof msg, "%s", i18n::plural(static_cast<long>(files.size()), "%d stem saved in the Stems folder", "%d stems saved in the Stems folder").c_str());
   a.notify(msg, false, s.jobDir);
   s.open = false;
   devsig::reach("stems-done");
@@ -384,6 +386,7 @@ void openForClip(App& a, ObjectId clip, Tick t0, Tick t1) {
     a.notify("This clip has no audio file to split", true);
     return;
   }
+  if (!cliplock::pick(a.doc, clip)) return;
   // K-447: only the part the clip plays (inside [t0, t1) when given)
   st::StemPart part;
   if (!st::clipStemPart(s, clip, t0, t1, part)) {

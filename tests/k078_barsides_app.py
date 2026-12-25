@@ -2,7 +2,7 @@
 # Gridline - 0.7.8: parts of the control bar dragged from one side of the bar to the other in the bar list
 # (right-click an empty bit of a bar), in the real app (hidden, an isolated config folder and HOME, SDL's
 # dummy audio driver), with real SDL pointer events sent while the app runs (--dev-input-live):
-#   Studio and Clips: a part of the left side dragged onto the right side, and back. Each drag loses the keys
+#   Studio: a part of the left side dragged onto the right side, and back. Each drag loses the keys
 #   to another window a third of the way through, with the button still down (on macOS every window shown
 #   takes them; a drag that stopped there was the bug of before); it must land all the same. Mid-drag the
 #   list reports the line and the side it lands on (a picture is taken). The bar's model records the side,
@@ -10,10 +10,9 @@
 #   Reset gives the defaults.
 #   The bar's alignment, at window widths 1024 to 2560 (at the scale given): the right group ends at the
 #   bar's right edge, the left group starts at its left edge, the parts of each side are evenly spaced
-#   (Studio: 8 px between panels, 16 beside the menus; Clips: its designed 4 px inside a cluster or the
-#   14 px group gap, always 14 beside a moved part), and no part overlaps another; before the move, with
+#   (8 px between panels, 16 beside the menus), and no part overlaps another; before the move, with
 #   the part on the other side, and after it came back.
-#   Smooth and the Tracker: their bars have no free sides (the list offers no other side; nothing moves).
+#   The Tracker: its bar has no free sides (the list offers no other side; nothing moves).
 #   python3 k078_barsides_app.py <gridline-app> <song> <out dir> [scale] [WxH]
 import json
 import math
@@ -149,8 +148,9 @@ class App:
         t = self.ask("toolbar parts", r"BARPARTS \S+ frame -?\d+ edges [-\d.]+ [-\d.]+ n \d+\n")
         m = re.search(r"BARPARTS \S+ frame -?\d+ edges ([-\d.]+) ([-\d.]+) n (\d+)", t)
         n = int(m.group(3))
-        got = re.findall(r"BARPART (\S+) (\S+) ([-\d.]+) ([-\d.]+)", t[m.end():])[:n]
-        return float(m.group(1)), float(m.group(2)), [(s, i, float(a), float(b)) for s, i, a, b in got]
+        got = re.findall(r"BARPART (\S+) (\S+) ([-\d.]+) ([-\d.]+)( joined)?", t[m.end():])[:n]
+        self.joined = {i for s, i, a, b, j in got if j}  # drawn inside the part before it (K-48: Capture in the transport's panel)
+        return float(m.group(1)), float(m.group(2)), [(s, i, float(a), float(b)) for s, i, a, b, j in got]
 
     def drag(self, x0, y0, x1, y1, mid_shot=None, secs=1.2, rate=120, aim=None):
         # aim: (section, id, dy): the target is that row's top + dy (bottom + dy when dy < 0), read again at the end
@@ -235,28 +235,26 @@ def check_align(a, layout, what):
         right = right or [(R, R, "")]  # (nothing on the right: the edge alone)
         if right and abs(right[-1][1] - R) > 0.6:  # (a narrow window may have sent the whole right side to More)
             bad.append("%d: the right group ends at %.1f, not the edge %.1f" % (w, right[-1][1], R))
-        if layout == "studio":
-            first = left[0]
-            if abs(first[0] - L) > 0.6 and abs(first[0] - (L + 8)) > 0.6:
-                bad.append("%d: the left group starts at %.1f (edge %.1f)" % (w, first[0], L))
-            for grp in (left, right):
-                for (a0, a1, ai), (b0, b1, bi) in zip(grp, grp[1:]):
-                    want = 16 if "menus" in (ai, bi) else 8
-                    if abs((b0 - a1) - want) > 0.6:
-                        bad.append("%d: %s to %s: %.1f px (want %d)" % (w, ai, bi, b0 - a1, want))
-        else:
-            if abs(left[0][0] - L) > 0.6:
-                bad.append("%d: the left group starts at %.1f (edge %.1f)" % (w, left[0][0], L))
-            moved = set(MOVED_CLIPS)
-            for s in sides:
-                grp = sides[s]
-                for (a0, a1, ai), (b0, b1, bi) in zip(grp, grp[1:]):
-                    g = b0 - a1
-                    # K-452: 14 between groups (their Studio panels, 4 px outside the controls, stand 6 px apart)
-                    if ((ai in moved) != (bi in moved)) and abs(g - 14) > 0.6:
-                        bad.append("%d: %s beside the moved %s: %.1f px (want 14)" % (w, ai, bi, g))
-                    elif min(abs(g - 4), abs(g - 14)) > 0.6:
-                        bad.append("%d: %s to %s: %.1f px (want 4 or 14)" % (w, ai, bi, g))
+        first = left[0]
+        if abs(first[0] - L) > 0.6 and abs(first[0] - (L + 8)) > 0.6:
+            bad.append("%d: the left group starts at %.1f (edge %.1f)" % (w, first[0], L))
+        # K-48 (b15): the tight bar step joins Capture to the transport's panel when it stands right after it: the
+        # two then touch (0 px). Only Capture, only after the transport, and never at 1920 or wider, where the bar
+        # has its room. Every other pair keeps its 8 px (16 beside the menus).
+        for j in sorted(a.joined):
+            if j != "capture":
+                bad.append("%d: %s is joined to the part before it (only Capture joins the transport)" % (w, j))
+            elif w >= 1920:
+                bad.append("%d: Capture is joined to the transport at a width with room for its own panel" % w)
+        for grp in (left, right):
+            for (a0, a1, ai), (b0, b1, bi) in zip(grp, grp[1:]):
+                want = 16 if "menus" in (ai, bi) else 8
+                if bi in a.joined:
+                    if ai != "transport":
+                        bad.append("%d: %s is joined to %s, not to the transport" % (w, bi, ai))
+                    want = 0
+                if abs((b0 - a1) - want) > 0.6:
+                    bad.append("%d: %s to %s: %.1f px (want %d)" % (w, ai, bi, b0 - a1, want))
         spans = sorted((x0, x1, i) for s in sides for x0, x1, i in sides[s])
         if spans and spans[-1][1] > R + 0.6:
             bad.append("%d: %s ends at %.1f, past the right edge %.1f" % (w, spans[-1][2], spans[-1][1], R))
@@ -270,7 +268,6 @@ def check_align(a, layout, what):
         ok("%s: alignment %s at %s wide (%gx)" % (layout, what, ", ".join(str(w) for w in WIDTHS), SCALE))
 
 
-MOVED_CLIPS = []
 TAG = "%gx_%dx%d" % (SCALE, W0, H0)
 
 
@@ -312,8 +309,6 @@ def check_layout(layout, part, before_right):
     a = App(layout + "_1", layout, cfg, True)
     try:
         defaults = a.dump(layout)
-        if layout == "live":
-            MOVED_CLIPS[:] = []
         check_align(a, layout, "as designed")
         a.shot("%s_before_%s" % (layout, TAG))
         heads, rows = open_list(a)
@@ -348,8 +343,6 @@ def check_layout(layout, part, before_right):
         a.send("sdlkey escape down", "sdlkey escape up")
         a.frames(6)
         a.move(W0 // 2, H0 // 2, 4)
-        if layout == "live":
-            MOVED_CLIPS[:] = [part]
         check_align(a, layout, "with %s on the right side" % part)
         a.shot("%s_after_%s" % (layout, TAG))
     finally:
@@ -389,21 +382,15 @@ def check_layout(layout, part, before_right):
             ok("%s: dragged back to the left side, the bar is as designed again" % layout)
         a.send("sdlkey escape down", "sdlkey escape up")
         a.frames(6)
-        if layout == "live":
-            MOVED_CLIPS[:] = []
         check_align(a, layout, "after it came back")
         # The other way: every part of the right side moved onto the left (the right side left empty).
         rights = [r[1] for r in rows if r[0] == "right" and r[1] != part]
         for rp in rights:
             a.send("toolbar into %s left" % rp)
             a.frames(2)
-        if layout == "live":
-            MOVED_CLIPS[:] = rights
         check_align(a, layout, "with the right side's parts on the left (%s)" % " ".join(rights))
         a.send("toolbar reset")
         a.frames(4)
-        if layout == "live":
-            MOVED_CLIPS[:] = []
         # Reset after a move: the defaults.
         a.send("toolbar into %s right" % part)
         a.frames(4)
@@ -424,13 +411,6 @@ def check_fixed(layout):
     try:
         before = a.dump(layout)
         heads, rows = open_list(a)
-        switches = [r for r in rows if r[0] == "switches"]
-        if switches:  # Smooth: its switches only move among themselves; a drag far below them stays in their group
-            s = switches[0]
-            far = max(r[5] for r in rows) + 120
-            _, end = a.drag(s[2] + 70, (s[3] + s[5]) // 2, s[2] + 70, far)
-            if end and not end.endswith(" " + s[0]):
-                fail("%s: a part stays in its group (%s)" % (layout, end))
         after = a.dump(layout)
         if any("@" in p for p in after):
             fail("%s: no part names another side (%s)" % (layout, " ".join(after)))
@@ -444,9 +424,7 @@ def check_fixed(layout):
 os.makedirs(OUT, exist_ok=True)
 try:
     check_layout("studio", "pattern", "monitor")
-    check_layout("live", "metronome", "draw")
     if SCALE == 1.0 and (W0, H0) == (1440, 900):
-        check_fixed("logic")
         check_fixed("tracker")
 except RuntimeError as e:
     fail(str(e))

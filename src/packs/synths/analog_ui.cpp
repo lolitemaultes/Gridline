@@ -11,8 +11,10 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include "analog_laws.h"
 #include "synths_dusk_ui.h"
 #include "synths_widgets.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -31,7 +33,7 @@ bool abval(const PluginState& st, int k) { return aval(st, k) >= 0.5f; }
 double evalAnalogOsc(int wave, double ph, double pw, int mod, double modAmt, double syncRatio) {
   double q = ph - std::floor(ph);
   if (mod == ModSync) {
-    const double mult = std::clamp(syncRatio, 1.0, 4.0) + modAmt * 1.8;
+    const double mult = analog::syncPreviewRatio(syncRatio, modAmt);
     q = std::fmod(q * mult, 1.0);
   }
   double v = 0.0;
@@ -48,7 +50,7 @@ double evalAnalogOsc(int wave, double ph, double pw, int mod, double modAmt, dou
 }
 
 float logTimeNorm(double sec, double mn, double mx) {
-  const double s = std::clamp(sec, mn, mx);
+  const double s = gl::clampSafe(sec, mn, mx);
   return static_cast<float>(std::log(s / mn) / std::log(mx / mn));
 }
 
@@ -251,7 +253,7 @@ void drawUnisonFan(const dusk::Canvas& cv, int voices, float detune, float sprea
   const float fsz = cv.font(9.0f);
   char lbuf[20], rbuf[20];
   std::snprintf(lbuf, sizeof lbuf, "%dV UNISON", voices);
-  std::snprintf(rbuf, sizeof rbuf, "+/-%d ct", static_cast<int>(std::lround(detune * 45.0f)));
+  std::snprintf(rbuf, sizeof rbuf, "+/-%d ct", static_cast<int>(std::lround(analog::unisonSpreadCents(detune))));
   ImGui::PushFont(app().fontMonoBold, fsz);
   cv.dl->AddText(ImVec2(p0.x + cv.d(5.0f), p0.y + cv.d(2.0f)), C.textDim, lbuf);
   const ImVec2 rsz = ui::TextSizeExact(rbuf);
@@ -311,8 +313,8 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
   duskx::valueBarCompact(a, t, cv, AnPan, 294, 13, 130, 22, "Pan", C.mod, 9.8f, duskx::fmtPan);
   duskx::valueBarCompact(a, t, cv, AnVolume, 430, 13, 136, 22, "Volume", C.hot, 9.8f, duskx::fmtPct01);
 
-  duskx::valueBarCompact(a, t, cv, AnVelAmp, 22, 39, 174, 22, "Velocity -> Volume", C.led, 9.8f, duskx::fmtPct01);
-  duskx::valueBarCompact(a, t, cv, AnVelFilter, 204, 39, 174, 22, "Velocity -> Cutoff", C.mod, 9.8f, duskx::fmtPct01);
+  duskx::valueBarCompact(a, t, cv, AnVelAmp, 22, 39, 174, 22, "Velocity \xE2\x86\x92 Volume", C.led, 9.8f, duskx::fmtPct01);
+  duskx::valueBarCompact(a, t, cv, AnVelFilter, 204, 39, 174, 22, "Velocity \xE2\x86\x92 Cutoff", C.mod, 9.8f, duskx::fmtPct01);
   {
     int activeOscs = 0;
     for (int k = 0; k < 3; ++k)
@@ -321,7 +323,7 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
     const int fm = std::clamp(aival(st, AnFltMode, FltLp24), 0, 7);
     const bool anyFx = aval(st, AnFxDrive) > 0.01f || abval(st, AnChoOn) || abval(st, AnDlyOn) || abval(st, AnRevOn);
     char chainBuf[48];
-    std::snprintf(chainBuf, sizeof chainBuf, anyFx ? "%d OSC -> %s -> FX" : "%d OSC -> %s", activeOscs, kFltShort[fm]);
+    std::snprintf(chainBuf, sizeof chainBuf, anyFx ? "%d OSC \xE2\x86\x92 %s \xE2\x86\x92 FX" : "%d OSC \xE2\x86\x92 %s", activeOscs, kFltShort[fm]);
     dusk::readout(cv, 386, 39, 180, 22, "Chain", chainBuf, 0.0f, 0, false, C.textDim);
   }
   {
@@ -345,7 +347,7 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
     dusk::card(cv, x, 74, 282, 196, k == 0 && on);
     dusk::cardStripe(cv, x, 74, 282, oscCol[k]);
     duskx::powerTitleToggle(a, t, cv, anOsc(k, OscOn), x + 10, 81, 68, 19, kOscTitles[k], oscCol[k]);
-    duskx::segSwitchTone(a, t, cv, anOsc(k, OscWave), x + 84, 81, 188, 19, kWavePills, 5, oscCol[k], 9.4f);
+    duskx::segSwitchTone(a, t, cv, anOsc(k, OscWave), x + 86, 81, 186, 19, kWavePills, 5, oscCol[k], 9.4f);  // K-544: 8 px from the power title
     {
       auto [op0, op1] = dusk::well(cv, x + 10, 106, 262, 44);
       drawOscPreview(cv, st, k, op0, op1, oscCol[k]);
@@ -380,8 +382,8 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
   dusk::caption(cv, 892, 82, 166, "SOURCE MIXER & SUB");
   static const char* kSubOcts[2] = {"-1 oct", "-2 oct"};
   static const char* kSubWaves[2] = {"Sub Sin", "Sub Sqr"};
-  duskx::segSwitchTone(a, t, cv, AnSubOct, 892, 98, 78, 19, kSubOcts, 2, C.hot, 8.8f);
-  duskx::segSwitchTone(a, t, cv, AnSubWave, 976, 98, 82, 19, kSubWaves, 2, C.mod, 8.8f);
+  duskx::segSwitchTone(a, t, cv, AnSubOct, 892, 98, 79, 19, kSubOcts, 2, C.hot, 8.8f);  // K-544: two choices, a group gap apart
+  duskx::segSwitchTone(a, t, cv, AnSubWave, 979, 98, 79, 19, kSubWaves, 2, C.mod, 8.8f);
   const int mixParams[5] = {anOsc(0, OscLevel), anOsc(1, OscLevel), anOsc(2, OscLevel), AnSubLevel, AnNoise};
   static const char* kMixLbls[5] = {"O1", "O2", "O3", "SUB", "NSE"};
   const ImU32 mixCols[5] = {C.hot, C.mod, C.led, E.purple, C.textDim};
@@ -397,14 +399,12 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
   dusk::card(cv, 12, 278, 280, 204);
   dusk::cardTitle(cv, 22, 285, "Filter", true, true, C.led);
   const int fltMode = std::clamp(aival(st, AnFltMode, FltLp24), 0, 7);
-  static const char* kFltBadges[8] = {"LP 12 dB", "LP 24 dB", "BP 12 dB", "BP 24 dB", "HP 12 dB", "HP 24 dB", "NOTCH", "PEAK"};
-  duskx::badge(cv, 218, 284, 64, 17, kFltBadges[fltMode], C.hot, 8.8f);
   {
     auto [fp0, fp1] = dusk::well(cv, 22, 305, 260, 62);
     const double cutoff = std::clamp(static_cast<double>(aval(st, AnCutoff, 4000.0f)), 20.0, 20000.0);
     const double reso = std::clamp(static_cast<double>(aval(st, AnReso, 0.15f)), 0.0, 1.0);
     const double fenv = aval(st, AnFltEnv, 0.3f);
-    const double envCut = std::clamp(cutoff * std::pow(2.0, fenv * 5.0), 20.0, 20000.0);
+    const double envCut = analog::envPeakCutoffHz(cutoff, fenv);
     auto magFn = [&](double hz) { return dsp::gainToDb(MultiFilter::magnitude(fltMode, hz, cutoff, reso, sr)); };
     auto envFn = [&](double hz) { return dsp::gainToDb(MultiFilter::magnitude(fltMode, hz, envCut, reso, sr)); };
     duskx::drawFilterBodeCurve(cv, fp0, fp1, magFn, envFn, std::fabs(fenv) > 0.02, cutoff, C.hot, C.mod, true);
@@ -452,7 +452,7 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
                     fmt, 9.4f, 8.8f);
     }
     if (i == 0) {
-      dusk::readout(cv, x + 8, 449, 124, 23, "Curve", "Exp VCA", aval(st, AnVolume, 0.7f), C.hot, false, C.hot);
+      dusk::readout(cv, x + 8, 449, 124, 23, "Curve", analog::kAmpCurve, aval(st, AnVolume, 0.7f), C.hot, false, C.hot);
     } else if (i == 1) {
       const float fe = aval(st, AnFltEnv, 0.3f);
       char dbuf[24];
@@ -474,8 +474,8 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
     const bool active = aival(st, anLfo(l, LfoDest)) != AdNone;
     dusk::card(cv, x, 278, 163, 204);
     dusk::cardTitle(cv, x + 8, 285, l == 0 ? "LFO 1" : "LFO 2", active, true, lCol);
-    duskx::toggleTone(a, t, cv, anLfo(l, LfoSync), x + 68, 284, 41, 18, "Sync", false, lCol, 8.8f);
-    duskx::toggleTone(a, t, cv, anLfo(l, LfoRetrig), x + 112, 284, 43, 18, "Retrig", false, lCol, 8.8f);
+    duskx::toggleTone(a, t, cv, anLfo(l, LfoSync), x + 66, 284, 40, 18, "Sync", false, lCol, 8.8f);  // K-544: a group gap apart
+    duskx::toggleTone(a, t, cv, anLfo(l, LfoRetrig), x + 114, 284, 41, 18, "Retrig", false, lCol, 8.8f);
     {
       auto [lp0, lp1] = dusk::well(cv, x + 8, 306, 147, 38);
       drawLfoScope(cv, st, l, lp0, lp1, lCol);
@@ -528,7 +528,7 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
 
   // 4-Slot Mod Matrix (x=408, w=268)
   dusk::card(cv, 408, 490, 268, 198);
-  dusk::caption(cv, 418, 498, 248, "MODULATION MATRIX (4 SLOTS)", "SRC -> DST");
+  dusk::caption(cv, 418, 498, 248, "MODULATION MATRIX (4 SLOTS)", "SRC \xE2\x86\x92 DST");
   for (int r = 0; r < kAnMatrixRows; ++r) {
     ImGui::PushID(r + 500);
     const float ry = 517.0f + static_cast<float>(r) * 40.5f;
@@ -543,7 +543,7 @@ void drawAnalogEditor(App& a, const PluginTarget& t, float width) {
 
   // 4-Stage FX Rack (x=684, w=384)
   dusk::card(cv, 684, 490, 384, 198);
-  dusk::caption(cv, 694, 497, 364, "4-STAGE FX RACK", "DRIVE -> CHORUS -> DELAY -> REVERB");
+  dusk::caption(cv, 694, 497, 364, "4-STAGE FX RACK", "DRIVE \xE2\x86\x92 CHORUS \xE2\x86\x92 DELAY \xE2\x86\x92 REVERB");
   duskx::valueBarCompact(a, t, cv, AnFxDrive, 694, 513, 196, 22, "Master Drive", C.danger, 9.5f, duskx::fmtPct01);
   {
     auto [dp0, dp1] = dusk::well(cv, 898, 513, 160, 22);

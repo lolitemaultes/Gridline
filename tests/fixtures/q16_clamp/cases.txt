@@ -1,0 +1,51 @@
+// Q-16 scanner fixture: every std::clamp call carries an expect tag (const, risky or inverted) on the line the
+// call starts on; test_q16_clamp_audit checks the scanner gives exactly these. Not compiled.
+// A comment with a call is ignored: std::clamp(x, lo, hi - 1), and so is this one /* std::clamp(a, b, c) */
+void f() {
+  a = std::clamp(v, 0, 10);  // expect: const
+  a = std::clamp(v, -1.0f, 1.0f);  // expect: const
+  a = std::clamp(v, 0.0, 1e3);  // expect: const
+  a = std::clamp(v, 0x10, 0xFF);  // expect: const
+  a = std::clamp(v, 1'000, 2'000);  // expect: const
+  a = std::clamp(v, 0, kMaxVoices - 1);  // expect: const
+  a = std::clamp(v, 0, MAX_STEPS);  // expect: const
+  a = std::clamp(v, 0, static_cast<int>(Mode::Count) - 1);  // expect: const
+  a = std::clamp(v, 0, int(ParamCount) - 1);  // expect: const
+  a = std::clamp(v, std::numeric_limits<int>::min(), std::numeric_limits<int>::max());  // expect: const
+  a = std::clamp(v, -std::numeric_limits<float>::infinity(), FLT_MAX);  // expect: const
+  a = std::clamp(v, (float)kLo, (float)kHi);  // expect: const
+  a = std::clamp(v, 0, int(sizeof(buf) / sizeof(buf[0])) - 1);  // expect: const
+  a = std::clamp<int64_t>(v, 0, kTicksPerBar * 4);  // expect: const
+  a = std::clamp(v, cv.d(4.0f), cv.d(16.0f));  // expect: const
+  a = std::clamp(v, gl::packs::kMin, gl::packs::kMax);  // expect: const
+  a = std::clamp(v, 10, 0);  // expect: inverted
+  a = std::clamp(v, 2.0f, 1.0f - 0.5f);  // expect: inverted
+  a = std::clamp(v, cv.d(16.0f), cv.d(4.0f));  // expect: inverted
+  a = std::clamp(v, 0, n - 1);  // expect: risky
+  a = std::clamp(v, 0, static_cast<int>(items.size()) - 1);  // expect: risky
+  a = std::clamp(v, lo, hi);  // expect: risky
+  a = std::clamp(v, 1.0f, cv.d(4));  // expect: risky
+  a = std::clamp(v, cv.d(4), other.d(8));  // expect: risky
+  a = std::clamp(v, 0, N - 1);  // expect: risky
+  a = std::clamp(v, 0, TB - 1);  // expect: risky
+  a = std::clamp(v, 0, INT_MAX);  // expect: const
+  a = std::clamp(v, k1, 10);  // expect: risky
+  a = std::clamp(v, 0.0f, std::max(0.0f, w - 8.0f));  // expect: risky
+  a = std::clamp(v, -x, x);  // expect: risky
+  a = std::clamp(v, 0, this->kMax);  // expect: risky
+  a = std::clamp(v, 0, cfg.kMax);  // expect: risky
+  a = std::clamp(v, 0, kTable[3]);  // expect: risky
+  a = std::clamp(v, 0, count);  // expect: risky
+  a = std::clamp(v, 0, flag ? 1 : 2);  // expect: risky
+  a = std::clamp<Tick>(v, 0, len - 1);  // expect: risky
+  a = std::clamp(  // expect: risky
+      f(x, y),     // a comment, with a comma
+      g(1, 2),
+      h(3, 4));
+  a = std::clamp(v, 0, w - (int)ImGui::CalcTextSize("a, b").x);  // expect: risky
+  a = std::clamp(v, 0, std::string(R"(x, y)").size());  // expect: risky
+  c = ',';
+  a = std::clamp(v, 0, (int)strlen("std::clamp(x, 0, n)"));  // expect: risky
+  a = my.clamp(v, 0, n);
+  a = std::clamped(v);
+}

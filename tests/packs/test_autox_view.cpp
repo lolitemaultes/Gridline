@@ -100,7 +100,7 @@ void testViewParam() {
   expect(d.kind == gl::ParamKind::Choice && d.choices.size() == 2 && d.choices[0] == "Graph" && d.choices[1] == "Needle",
          "view: a choice of Graph and Needle");
   expect(d.def == ax::AvGraph, "view: Graph is the default");
-  expect(ax::AxView == ax::AxCount - 1, "view: appended last (older states are shorter)");
+  expect(ax::AxView == 61 && ax::AxKeyFrom == ax::AxView + 1 && ax::AxKeyFrom == ax::AxCount - 1, "view: appended (older states are shorter; K-477 H5 Key from after it)");
   gl::PluginState fresh = gl::defaultPluginState(ax::kType);
   expect(fresh.params.size() > static_cast<size_t>(ax::AxView) && fresh.params[ax::AxView] == 0, "view: a new instance opens in Graph");
   // a state saved before the view existed (it ends at Harmony humanize) opens in Graph, its values kept

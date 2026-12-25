@@ -148,6 +148,10 @@ Result transpose(std::vector<Note>& notes, const Grid& g, int r0, int r1, int se
 // Expand (x2) or shrink (/2) the notes starting in rows [r0, r1] about row r0: starts and lengths
 // scale; notes pushed past the end are kept. Shrinking a note shorter than one tick keeps one tick.
 Result scaleRows(std::vector<Note>& notes, const Grid& g, int r0, int r1, bool expand);
+// K-499 (GitHub #93): the notes starting in rows r0..r1 stretched in time by `factor` (1/16..16) around
+// row r0, starts and ends rounded to rows (tools::scaleTime on the row grid). Refused, nothing changed,
+// when a note would start past row r1.
+Result stretchRows(std::vector<Note>& notes, const Grid& g, int r0, int r1, double factor);
 
 // Interpolate: the notes starting in rows [r0, r1] get values on a straight line, by start time,
 // from the first of them to the last (the two ends keep theirs). `f`: Volume (velocity), Pan, or

@@ -6,6 +6,7 @@
 // Song edits go through Document (one undo step each); note tools are pure
 // functions on a note list like NoteTools. Tested in tests/test_menu_parity.cpp.
 #pragma once
+#include "PlayedLog.h"
 #include <cstdint>
 #include <deque>
 #include <set>
@@ -136,9 +137,13 @@ struct SmpteRate {
   bool drop;
 };
 const std::vector<SmpteRate>& smpteRates();
+// K-94 V6: a frame rate's name as the rate list has it ("29.97 fps (drop frame)").
+std::string rateName(const tc::Rate& r);
 // Song time at `tick` (tempo automation followed for clock formats). The
-// bar format uses beats, or steps (a quarter of a beat) when `steps`.
-std::string formatSongTime(const Song& s, double tick, TimeFormat f, bool steps = false, int smpteRate = 1);
+// bar format uses beats, or steps (a quarter of a beat) when `steps`. K-489: `origin` > 0 (the song's start
+// after a hidden clip grid's storage): a tick at or after it reads from there, its bars and seconds counted
+// across the song's own meter changes and tempo automation.
+std::string formatSongTime(const Song& s, double tick, TimeFormat f, bool steps = false, int smpteRate = 1, Tick origin = 0);
 
 // ------------------------------------------------------------ score log ----
 // Every note played on MIDI inputs, kept for a while so a performance played
@@ -163,6 +168,12 @@ std::vector<Note> scoreLogNotes(const ScoreLog& log, double now, double seconds,
 // Writes those notes into the pattern's channel (merged with what is there, or
 // replacing it); the pattern grows to hold them. Returns how many notes.
 int dumpScoreLog(Document& d, ObjectId pattern, ObjectId channel, const ScoreLog& log, double now, double seconds,
+                 bool replace);
+// K-479: the same from the played log's notes (played::notesOf): the score logger reads that log now. The notes
+// that started in the last `seconds` before `now` (held ones end at `now`), the first at 0; a recording's notes
+// included, as the score logger always had them.
+std::vector<Note> scoreLogNotes(const std::vector<PlayedNote>& played, double now, double seconds, double bpm, int ppq);
+int dumpScoreLog(Document& d, ObjectId pattern, ObjectId channel, const std::vector<PlayedNote>& played, double now, double seconds,
                  bool replace);
 // A one-track MIDI file of the notes (the first note at tick 0) at the song's
 // PPQ and `bpm` — "save the note clipboard to the browser".

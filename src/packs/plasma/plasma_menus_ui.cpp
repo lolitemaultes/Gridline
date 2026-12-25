@@ -80,7 +80,7 @@ std::string morphDisplayName(int m) {
 
 const std::vector<MenuGroup>& filterMenuGroups() {
   static const std::vector<MenuGroup> g = {
-      {"Smooth", {4, 5, 6, 7, 105, 8, 9, 10, 11, 12, 13, 106, 14, 15, 16, 17, 89}},
+      {C_("curve shape", "Smooth"), {4, 5, 6, 7, 105, 8, 9, 10, 11, 12, 13, 106, 14, 15, 16, 17, 89}},
       {"Vintage", {0, 1, 2, 3, 84, 99, 100, 101, 102}},
       {"Vowel", {86, 87, 88, 96}},
       {"Comb and echo", {39, 40, 41, 42, 43, 44, 45, 46, 104, 47, 48, 49, 50, 51, 52, 53, 54, 80, 90, 91, 92, 93}},
@@ -151,16 +151,22 @@ void previewCurve(Ctx& c, int f, int type) {
 void filterPicker(Ctx& c, int k) {
   static char q[48] = "";
   if (ImGui::IsWindowAppearing()) q[0] = 0, ImGui::SetKeyboardFocusHere();
-  ImGui::SetNextItemWidth(c.s(220));
+  // the search as wide as the list; the list as tall as the room the popup has (popupUnder), so the
+  // popup ends inside the window with its own edge (it ran off the bottom, a group name cut in half)
+  const float lw = c.s(300);
+  ImGui::SetNextItemWidth(lw);
   ImGui::InputTextWithHint("##fq", i18n::tr("Search filter types"), q, sizeof q);
   const int cur = vali(c, k);
   const int f = k >= filtP(1, 0) ? 1 : 0;
-  ImGui::BeginChild("##fl", ImVec2(c.s(300), c.s(380)));
+  float lh = c.s(380);
+  if (const float room = popupRoom(); room > 0)
+    lh = std::max(c.s(120), std::min(lh, room - ImGui::GetFrameHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y * 2 - c.s(4)));
+  ImGui::BeginChild("##fl", ImVec2(lw, lh));
   for (const auto& g : filterMenuGroups()) {
     bool header = false;
     for (int i : g.items) {
       const std::string nm = filterDisplayName(i);
-      if (!matches(nm, q) && !matches(g.name, q)) continue;
+      if (!matches(nm, q) && !matches(i18n::contextFree(g.name), q)) continue;
       if (!header) {
         ImGui::SeparatorText(i18n::tr(g.name));
         header = true;

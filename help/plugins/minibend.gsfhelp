@@ -1,0 +1,66 @@
+--- topic
+id: plugin[gl.minibend]
+kind: window
+title: Bend
+summary: A waveshaper that bends the sound through one of six shapes.
+keywords: [waveshaper, distortion, shape]
+tags: [plugins, effects]
+status: draft
+---
+Drive and Amount set how hard it bends, and Edge sets whether loud sound past the edge is clamped, mirrored or wrapped. The level is not compensated.
+
+--- topic
+id: plugin[gl.minibend]/params/shape
+kind: pluginParam
+param: 0
+title: Shape
+summary: The waveshape: smooth, steep, steps, ripple, lean or bounce.
+keywords: [shape, waveshaper]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibend]/params/amount
+kind: pluginParam
+param: 1
+title: Amount
+summary: How strongly the shape bends the sound.
+keywords: [amount, strength]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibend]/params/drive
+kind: pluginParam
+param: 2
+title: Drive
+summary: Drives the sound into the shape.
+keywords: [drive, gain]
+tags: [plugins, effects]
+status: draft
+---
+The level is not compensated.
+
+--- topic
+id: plugin[gl.minibend]/params/edge
+kind: pluginParam
+param: 3
+title: Edge
+summary: What happens to loud sound past the edge: clamp, mirror or wrap.
+keywords: [edge, clip, fold]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibend]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

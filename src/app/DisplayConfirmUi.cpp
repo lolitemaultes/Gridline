@@ -6,11 +6,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include "../../third_party/imgui/imgui.h"
 #include "../core/I18n.h"
 #include "../core/Settings.h"
 #include "App.h"
-#include "LayoutPresets.h"
 #include "Theme.h"
 #include "ThemeSettings.h"
 #include "Widgets.h"
@@ -34,14 +34,14 @@ constexpr float kAppear = 0.18f;  // s: fade-in of the dialog
 // shows its two styles side by side.
 void mockPanel(App& a, ImDrawList* dl, ImVec2 p, float r, const theme::Palette& P, int style = -1) {
   const float w = std::round(108 * r), h = std::round(70 * r);
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), P.surface800, theme::kRadius * r);
-  dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.lineStrong, theme::kRadius * r);
-  dl->AddRectFilled(ImVec2(p.x + 1, p.y + 1), ImVec2(p.x + w - 1, p.y + std::round(16 * r)), P.surface900, theme::kRadius * r,
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), P.surface800, theme::radius() * r);
+  dl->AddRect(p, ImVec2(p.x + w, p.y + h), P.lineStrong, theme::radius() * r);
+  dl->AddRectFilled(ImVec2(p.x + 1, p.y + 1), ImVec2(p.x + w - 1, p.y + std::round(16 * r)), P.surface900, theme::radius() * r,
                     ImDrawFlags_RoundCornersTop);
   dl->AddText(a.fontBold, theme::kFontCaption * r, ImVec2(p.x + 5 * r, p.y + 2 * r), P.text, tr("Mixer"));
   dl->AddText(a.fontRegular, theme::kFontBody * r, ImVec2(p.x + 6 * r, p.y + 20 * r), P.textDim, "Aa 120");
   const ImVec2 b0(p.x + 6 * r, p.y + 44 * r), b1(p.x + 52 * r, p.y + 62 * r);
-  dl->AddRectFilled(b0, b1, P.surface700, theme::kRadius * r);
+  dl->AddRectFilled(b0, b1, P.surface700, theme::radius() * r);
   dl->AddText(a.fontRegular, theme::kFontCaption * r, ImVec2(b0.x + 7 * r, b0.y + 2 * r), P.text, tr("Play"));
   const ImVec2 kc(p.x + 70 * r, p.y + 53 * r);
   if (style >= 0) {
@@ -80,7 +80,7 @@ void scalePreview(App& a, const dispconf::Change& c) {
   const std::string vals[2] = {c.before, c.after};
   for (int k = 0; k < 2; ++k) {
     const float x = o.x + k * (colW + theme::kS4);
-    dl->AddRectFilled(ImVec2(x, o.y), ImVec2(x + colW, o.y + boxH + 8), P.surface950, theme::kRadiusLg);
+    dl->AddRectFilled(ImVec2(x, o.y), ImVec2(x + colW, o.y + boxH + 8), P.surface950, theme::radiusLg());
     const float r = k == 0 ? rA : rB;
     mockPanel(a, dl, ImVec2(std::round(x + (colW - 108 * r) * 0.5f), std::round(o.y + 4 + (boxH - 70 * r) * 0.5f)), r, P);
     char lbl[64];
@@ -95,8 +95,8 @@ theme::Palette paletteOf(const dispconf::Snapshot& s) {
   Settings tmp;
   dispconf::restore(tmp, s);
   const theme::Mode m = theme::modeFromSettings(tmp);
-  const bool dark = m == theme::Mode::System ? theme::isDark() : m == theme::Mode::Dark;
-  return theme::makePalette(dark, theme::tweaksFromSettings(tmp));
+  const bool dark = m == theme::Mode::System ? theme::isDark() : m == theme::Mode::Dark || m == theme::Mode::HighDark;
+  return theme::makePalette(dark, theme::tweaksFromSettings(tmp), theme::isHigh(m));  // K-475 A3
 }
 
 void themePreview(App& a, const dispconf::Change& c) {
@@ -108,7 +108,7 @@ void themePreview(App& a, const dispconf::Change& c) {
   for (int k = 0; k < 2; ++k) {
     const theme::Palette P = paletteOf(*snaps[k]);
     const float x = o.x + k * (colW + theme::kS4);
-    dl->AddRectFilled(ImVec2(x, o.y), ImVec2(x + colW, o.y + boxH), P.surface950, theme::kRadiusLg);
+    dl->AddRectFilled(ImVec2(x, o.y), ImVec2(x + colW, o.y + boxH), P.surface950, theme::radiusLg());
     // J-137: the real controls in each side's control style when that side's colours are the ones
     // in use (a control style change); a colour change keeps the drawn miniature in its own colours.
     const theme::Palette& now = pal();
@@ -129,14 +129,7 @@ void layoutPreview(const dispconf::Change&) {
     dl->AddRectFilled(ImVec2(x + x0 * w, o.y + y0 * h), ImVec2(x + x1 * w - 2, o.y + y1 * h - 2), c, 2);
     dl->AddText(ImGui::GetFont(), theme::kFontLabel - 1, ImVec2(x + x0 * w + 4, o.y + y0 * h + 3), P.textDim, t);
   };
-  dl->AddRectFilled(ImVec2(x - 4, o.y - 4), ImVec2(x + w + 4, o.y + h + 4), P.surface950, theme::kRadiusLg);
-  if (layoutui::active() == layout::Preset::Logic) {  // R02-05: the Tracks layout's own default
-    box(0, 0, 1, 0.2f, P.surface700, tr("Control bar"));
-    box(0, 0.2f, 0.2f, 1, P.surface800, tr("Inspector"));
-    box(0.2f, 0.2f, 1, 1, P.surface800, tr("Tracks"));
-    ImGui::Dummy(ImVec2(kDialogW, h + 8));
-    return;
-  }
+  dl->AddRectFilled(ImVec2(x - 4, o.y - 4), ImVec2(x + w + 4, o.y + h + 4), P.surface950, theme::radiusLg());
   box(0, 0, 0.18f, 1, P.surface800, tr("Browser"));
   box(0.18f, 0, 0.74f, 1, P.surface800, tr("Playlist"));
   box(0.74f, 0, 1, 1, P.surface800, tr("Mixer"));
@@ -270,7 +263,11 @@ std::string themeText(const dispconf::Snapshot& s) {
   Settings tmp;
   dispconf::restore(tmp, s);
   const theme::Mode m = theme::modeFromSettings(tmp);
-  std::string t = m == theme::Mode::Dark ? tr("Dark") : m == theme::Mode::Light ? tr("Light") : tr("Follow system");
+  std::string t = m == theme::Mode::Dark        ? tr("Dark")
+                  : m == theme::Mode::Light     ? tr(C_("theme", "Light"))
+                  : m == theme::Mode::HighDark  ? tr("High contrast, dark")
+                  : m == theme::Mode::HighLight ? tr("High contrast, light")
+                                                : tr("Follow system");
   const double c = tmp.getNumber("theme.contrast"), b = tmp.getNumber("theme.brightness");
   char buf[48];
   if (std::fabs(c) > 0.005) std::snprintf(buf, sizeof buf, ", %+.0f%% %s", c * 100, tr("contrast")), t += buf;
@@ -291,13 +288,36 @@ void confirmTheme(App& a, const dispconf::Snapshot& before, const char* what) {
                                                    after, dispconf::Preview::Theme, [st]() { theme::applyFromSettings(*st); }));
 }
 
+bool drawsWhole(const std::string& text, ImFont* font) {
+  ImFont* f = font ? font : ImGui::GetFont();
+  if (!f) return false;
+  for (size_t i = 0; i < text.size();) {
+    const auto b = static_cast<unsigned char>(text[i]);
+    const int n = b < 0x80 ? 1 : (b >> 5) == 0x6 ? 2 : (b >> 4) == 0xE ? 3 : (b >> 3) == 0x1E ? 4 : 1;
+    unsigned int ch = n == 1 ? b : b & (0x7Fu >> n);
+    for (int k = 1; k < n && i + static_cast<size_t>(k) < text.size(); ++k) ch = (ch << 6) | (static_cast<unsigned char>(text[i + static_cast<size_t>(k)]) & 0x3Fu);
+    i += static_cast<size_t>(n);
+    if (ch >= 0x80 && (ch > 0xFFFF || !f->IsGlyphInFont(static_cast<ImWchar>(ch)))) return false;
+  }
+  return true;
+}
+
+std::string languageShown(const std::string& code, const std::string& name, ImFont* font) {
+  if (drawsWhole(name, font)) return name;
+  static const std::pair<const char*, const char*> kEnglish[] = {{"de", "German"}, {"es", "Spanish"}, {"fr", "French"}, {"ja", "Japanese"},
+                                                                  {"pt_BR", "Portuguese (Brazil)"}, {"ko", "Korean"}, {"zh", "Chinese"}};
+  for (const auto& [c, e] : kEnglish)
+    if (code == c) return e;
+  return code;
+}
+
 void confirmLanguage(App& a, const std::string& code) {
   const std::string cur = a.settings.getString("general.language");
   if (cur == code) return;
   std::string curName = cur, newName = code;
   for (const auto& l : i18n::available(a.languageDir())) {
-    if (l.code == cur) curName = l.name;
-    if (l.code == code) newName = l.name;
+    if (l.code == cur) curName = languageShown(l.code, l.name);
+    if (l.code == code) newName = languageShown(l.code, l.name);
   }
   const dispconf::Snapshot from = dispconf::take(a.settings, {{"general.language", 's'}});
   Settings tmp;

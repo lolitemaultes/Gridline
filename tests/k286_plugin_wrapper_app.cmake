@@ -1,7 +1,7 @@
 # Gridline - K-286: the plugin window's own frame around a built-in editor, in the real app (hidden,
 # isolated config folders and HOME, SDL's dummy audio driver, the plugin window size at its default):
 #   1. an effect window's bypass button and mix knob end flush with the window's right edge (the
-#      editor's), also when they wrap onto their own row (a small effect) and in the Smooth layout;
+#      editor's), also when they wrap onto their own row (a small effect);
 #   2. an editor narrower than its window (the window's own rows need more room) sits in the middle;
 #   3. a factory preset picked from the window menu shows in the header and the header steps on from
 #      it; bypass from the header is one undo step;
@@ -96,9 +96,6 @@ endif()
 near("small effect: room left and right of the editor" ${CMAKE_MATCH_2} ${CMAKE_MATCH_3} 1)
 message(STATUS "ok - a small effect's editor sits in the middle of its wider window (${CMAKE_MATCH_2} / ${CMAKE_MATCH_3} px)")
 
-run(smooth logic gl.minisieve 40 "32 hdrmix\n34 quit discard\n")
-mixflush("Smooth, a small effect (the mix knob on its own row)")
-
 # (0.7.8: the Sampler's settings are the Audio clip window's now; Finger Bass is an instrument whose
 # editor is narrower than its channel window's rows too, at a saved 75 %.)
 run(chan studio gl.fingerbass 40 "1 setting ui.pluginWindowSize 0.75\n32 edzoom channelsettings\n34 quit discard\n")
@@ -113,12 +110,14 @@ message(STATUS "ok - Finger Bass's editor sits in the middle of its channel wind
 
 # 3 to 5, on the Reverb window found above (the menu button at the row's left, the bypass button
 # left of the mix knob, the title bar, its close button 17 px from the right).
+# The menu drops from under its 22 px button (its left edge, 2 px below it), not from the pointer:
+# its rows sit 11 px left of and 13 px below where they sat when it opened at the button's centre.
 math(EXPR menuX "${ox} + 11")
-math(EXPR presetsX "${menuX} + 55")
-math(EXPR presetsY "${rowY} + 43")
-math(EXPR viaX "${menuX} + 159")
-math(EXPR hallX "${menuX} + 232")
-math(EXPR hallY "${rowY} + 84")
+math(EXPR presetsX "${menuX} + 55 - 11")
+math(EXPR presetsY "${rowY} + 43 + 13")
+math(EXPR viaX "${menuX} + 159 - 11")
+math(EXPR hallX "${menuX} + 232 - 11")
+math(EXPR hallY "${rowY} + 84 + 13")
 math(EXPR bypassX "${kx0} - 6 - 38")
 math(EXPR titleX "${wx} + 200")
 math(EXPR titleY "${wy} + 12")

@@ -6,11 +6,24 @@
 // envelope and a 4-slot matrix are evaluated at control rate (every 16 samples
 // of the voice's own clock, so the output does not depend on block size).
 // Voices are summed, then run through the FX strip (drive, chorus, delay, reverb).
+#include "analog_laws.h"
 #include "synths_common.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
 namespace {
+
+// K-481: the output DC blocker, settling to exact silence: once its input is exactly zero and what is left of the
+// previous sound is below -120 dB, it resets, so a silent engine writes zeros (and resting it changes nothing).
+inline double dcOut(dsp::DcBlock& d, double x) {
+  if (x == 0.0 && std::fabs(d.x1) < 1e-6 && std::fabs(d.y1) < 1e-6) {
+    d.reset();
+    return 0.0;
+  }
+  return d.process(x);
+}
+
 
 using dsp::noteToHz;
 using dsp::polyBlep;
@@ -137,6 +150,7 @@ class AnalogGen final : public Generator {
 
   void configure(const PluginState& s, const ChannelAux&, const ProcessContext& ctx) override {
     sr_ = ctx.sampleRate > 0 ? ctx.sampleRate : 44100.0;
+    dcL_.setFreq(sr_, 5.0), dcR_.setFreq(sr_, 5.0);  // K-481
     tempo_ = ctx.tempo;
     volume_ = prm(s, AnVolume, 0.7f);
     pan_ = prm(s, AnPan);
@@ -229,6 +243,7 @@ class AnalogGen final : public Generator {
     arpNoteOn_ = false;
     lastPitch_ = -1;
     tail_ = 0;
+    dcL_.reset(), dcR_.reset();
   }
 
   // K-193: `note` is the key the voice follows for expression (the arpeggiator's source key).
@@ -394,7 +409,7 @@ class AnalogGen final : public Generator {
         break;
       default: arpIndex_ = (arpIndex_ + 1) % len; break;
     }
-    arpIndex_ = std::clamp(arpIndex_, 0, len - 1);
+    arpIndex_ = gl::clampSafe(arpIndex_, 0, len - 1);
     const ArpNote& nt = arp_[static_cast<size_t>(order[static_cast<size_t>(arpIndex_ % arpCount_)])];
     arpVoiceId_ = kArpIdBase + (++arpSeq_ & 0xFFFFFu);
     startNote(arpVoiceId_, nt.pitch + 12.0 * (arpIndex_ / arpCount_), nt.vel, nt.id);
@@ -441,8 +456,9 @@ class AnalogGen final : public Generator {
     fx_.process(bufL_.data(), bufR_.data(), n);
     double pl = pan_ > 0 ? 1.0 - pan_ : 1.0, pr = pan_ < 0 ? 1.0 + pan_ : 1.0;
     for (int i = 0; i < n; ++i) {
-      L[i] += static_cast<float>(bufL_[static_cast<size_t>(i)] * pl);
-      R[i] += static_cast<float>(bufR_[static_cast<size_t>(i)] * pr);
+      // K-481: off-centre pulse widths and sync left a DC offset on the output (up to 28 % of RMS)
+      L[i] += static_cast<float>(dcOut(dcL_, bufL_[static_cast<size_t>(i)] * pl));
+      R[i] += static_cast<float>(dcOut(dcR_, bufR_[static_cast<size_t>(i)] * pr));
     }
     for (int l = 0; l < 2; ++l) globalLfo_[l].advance(lfoHz_[l] / sr_ * n);
     if (any)
@@ -479,7 +495,7 @@ class AnalogGen final : public Generator {
     for (int l = 0; l < 2; ++l) v.lfoInc[l] = lfoHz_[l] * std::pow(2.0, std::clamp(d[AdLfo1Rate + l], -1.0, 1.0) * 3.0) / sr_;
 
     const double base = v.pitch + transpose_ + d[AdPitch] * 24.0;
-    const double det = std::clamp(uniDetune_ + d[AdDetune], 0.0, 1.0) * 0.6;
+    const double det = std::clamp(uniDetune_ + d[AdDetune], 0.0, 1.0) * analog::kUniDetuneSemis;
     const int N = uni_;
     const double norm = 1.0 / std::sqrt(static_cast<double>(N));
     v.stereo = N > 1 && uniSpread_ > 0.001;
@@ -499,8 +515,8 @@ class AnalogGen final : public Generator {
     }
     v.subDt = std::min(0.45, noteToHz(base + subOct_) / sr_);
     v.noiseLvl = std::clamp(noise_ + d[AdNoise], 0.0, 1.0);
-    double oct = keyTrack_ * (v.target - 60.0) / 12.0 + fltEnv_ * v.fenv.level * 7.0 + velFlt_ * (v.vel - 1.0) * 3.0 + d[AdCutoff] * 6.0;
-    double cut = std::clamp(cutoff_ * std::pow(2.0, oct), 16.0, std::min(20000.0, sr_ * 0.45));
+    double oct = keyTrack_ * (v.target - 60.0) / 12.0 + fltEnv_ * v.fenv.level * analog::kFltEnvOctaves + velFlt_ * (v.vel - 1.0) * 3.0 + d[AdCutoff] * 6.0;
+    double cut = gl::clampSafe(cutoff_ * std::pow(2.0, oct), 16.0, std::min(20000.0, sr_ * 0.45));
     double res = std::clamp(reso_ + d[AdResonance], 0.0, 1.0);
     v.fl.set(sr_, cut, res, fltMode_);
     if (v.stereo) v.fr.set(sr_, cut, res, fltMode_);
@@ -541,7 +557,8 @@ class AnalogGen final : public Generator {
             pm = v.last[u][src] * v.depth[k] * 1.2;
           }
           double o = oscStep(v.ph[u][k], v.dt[u][k], wave_[k], v.pw[k], reset, frac, pm, v.noise, v.wrap[u][k], v.wfrac[u][k]);
-          if (kind == ModRing) o *= (1.0 - v.depth[k]) + v.depth[k] * v.last[u][src];
+          // K-535: Ring from a switched-off oscillator does nothing (its 0 turned this one down by 1 - depth)
+          if (kind == ModRing && oscOn_[src]) o *= (1.0 - v.depth[k]) + v.depth[k] * v.last[u][src];
           v.last[u][k] = o;
           s += o * level_[k];
         }
@@ -592,6 +609,7 @@ class AnalogGen final : public Generator {
  private:
   std::array<Voice, kMaxVoices> voices_{};
   std::array<float, kChunk> bufL_{}, bufR_{};
+  dsp::DcBlock dcL_, dcR_;  // K-481
   FxRack fx_;
   NoteStack stack_;
   LfoPhase globalLfo_[2];

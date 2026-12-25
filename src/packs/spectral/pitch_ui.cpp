@@ -14,11 +14,15 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "../../app/A11yTree.h"  // K-475 A8g
+#include "../../app/GsfLive.h"
 #include "../../app/App.h"
 #include "../../engine/Program.h"
 #include "../spacefx/hb2_row.h"
 #include "../spacefx/k401fx_ui.h"
 #include "spectral.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::spectral {
 
@@ -119,10 +123,12 @@ void editorPitchK401(App& a, const PluginTarget& t, float width) {
     if (yLive) cv.dl->AddLine(ImVec2(g0.x, dot.y), ImVec2(g1.x, dot.y), theme::withAlpha(dc, 0.55f), 1.0f);
     ImGui::SetCursorScreenPos(g0);
     ImGui::InvisibleButton("##pad", ImVec2(g1.x - g0.x, g1.y - g0.y));
+    gsf::live::item("xyPad");  // K-482 H1: the X/Y pad
+    a11ytree::node(a11y::Role::Image, i18n::tr("X/Y pad"));  // K-475 A8g: pointer edits
     if (ImGui::IsItemActive()) {
       const ImGuiIO& io = ImGui::GetIO();
       double nx = std::clamp((io.MousePos.x - g0.x) / (g1.x - g0.x) * 48.0 - 24.0, -24.0, 24.0);
-      const double ny = std::clamp(y1 - (io.MousePos.y - g0.y) / (g1.y - g0.y) * (y1 - y0), y0, y1);
+      const double ny = gl::clampSafe(y1 - (io.MousePos.y - g0.y) / (g1.y - g0.y) * (y1 - y0), y0, y1);
       if (!io.KeyShift) nx = std::round(nx);
       PluginState ns = s0;
       ns.params[PsPitch] = static_cast<float>(nx);
@@ -133,8 +139,9 @@ void editorPitchK401(App& a, const PluginTarget& t, float width) {
     if (ImGui::IsItemDeactivated()) a.doc.endGesture();
     const bool act = ImGui::IsItemActive();
     if (ImGui::IsItemHovered() || act)
-      a.setHint(yLive ? std::string("Drag: pitch across, ") + (music ? "grain length" : "formant") + " up (Shift: no semitone snap)"
-                      : "Drag: pitch across (Shift: no semitone snap); this engine keeps no formant control");
+      a.setHint(!yLive ? i18n::N_("Drag: pitch across (Shift: no semitone snap); this engine keeps no formant control")
+                : music ? i18n::N_("Drag: pitch across, grain length up (Shift: no semitone snap)")
+                        : i18n::N_("Drag: pitch across, formant up (Shift: no semitone snap)"));
     dusk::glowDot(cv.dl, dot, cv.d(act ? 6.5f : 5.5f), dc, C.dark);
     if (voice) {
       const float det = telemetry(a, t, TvDetected);
@@ -168,7 +175,7 @@ void editorPitchK401(App& a, const PluginTarget& t, float width) {
         static const char* kModes[2] = {"Fast", "Spectral"};
         dusk::segSwitch(a, t, cv, PsMode, kRx + 12, kC1 + 86, hw, kRowH, kModes, 2);
         ImGui::BeginDisabled(!spectral);
-        dusk::togglePill(a, t, cv, PsPreserve, kRx + 12 + hw + kGap, kC1 + 86, hw, kRowH, "Keep formants");
+        dusk::togglePill(a, t, cv, PsPreserve, kRx + 12 + hw + kGap, kC1 + 86, hw, kRowH, "Keep formants", false);  // K-542: worded face
         ImGui::EndDisabled();
         if (!spectral) veil(cv, kRx + 12 + hw + kGap, kC1 + 86, hw, kRowH, "");
       }

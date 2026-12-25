@@ -4,12 +4,13 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include "ClampSafe.h"
 
 namespace gl::dly {
 
 // Piecewise-linear table lookup at position x (0..count-1).
 inline double lerpTable(const double* t, int count, double x) {
-  x = std::clamp(x, 0.0, static_cast<double>(count - 1));
+  x = gl::clampSafe(x, 0.0, static_cast<double>(count - 1));
   int i = std::min(static_cast<int>(x), count - 2);
   double f = x - i;
   return t[i] * (1 - f) + t[i + 1] * f;

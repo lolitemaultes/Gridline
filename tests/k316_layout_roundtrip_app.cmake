@@ -1,4 +1,4 @@
-# Gridline - K-106 cp20 (K-316 plan 7.3): a song written in the Tracker alone is the same song in every layout.
+# Gridline - K-106 cp20 (K-316 plan 7.3): a song written in the Tracker alone is the same song in Studio.
 #   1. In the Tracker, from an empty project: six Tracker Sampler tracks, each given an audio file (Load...);
 #      the Sample editor's edits (a range normalised, loops forward and back and forth, a loop pin moved, a
 #      pencil stroke); the Instrument editor's (an envelope preset, a point added, sustain, fadeout, vibrato,
@@ -6,8 +6,8 @@
 #      changed, and arranged 1 2 1 2; saved and rendered. (cp24: also the panning envelope, a synth set in the
 #      Channel frame (pitch, fine, key range, output, volume, pan; the frame folded), its notes, the value
 #      columns typed (volume and pan digits, the G, T and R effects) and a song loop.)
-#   2. That file opened in Studio, Clips and Smooth and saved: byte for byte the Tracker's, and each layout's
-#      render is the Tracker's, sample for sample.
+#   2. That file opened in Studio and saved: byte for byte the Tracker's, and Studio's render is the
+#      Tracker's, sample for sample.
 #   3. Opened in the Tracker again and saved: the same bytes; its Instrument editor reads the same values and
 #      the Song page's Loop block is the one set (K-314 A-06: it is the song's saved loop).
 #   cmake -DAPP=<gridline-app> -DWAVS=<dir of .wav files> -DOUT=<dir> -P k316_layout_roundtrip_app.cmake
@@ -231,16 +231,14 @@ if(NOT nrT EQUAL 1)
   fail("the Tracker's render wrote ${nrT} files")
 endif()
 
-# ---- 2: Studio, Clips and Smooth open it, save it and render it ----
-foreach(lay studio live logic)
+# ---- 2: Studio opens it, saves it and renders it ----
+foreach(lay studio)
   run(${lay} ${lay} "${OUT}/tracker.gridline.json" 160
       "40 save \"${OUT}/${lay}.gridline.json\"\n44 exportstart 1 \"${OUT}/r_${lay}\"\n46 waitfor render-finished 120\n50 quit discard\n")
   if(NOT EXISTS "${OUT}/${lay}.gridline.json")
     fail("${lay}: nothing saved")
     continue()
   endif()
-  # (checkpoint 59: Clips keeps its view in the person's settings, never in the song, so its save is the
-  # same bytes too; a 0.7.7 development build's "live.view" key is read once and never written)
   file(READ "${OUT}/${lay}.gridline.json" h)
   if(NOT h STREQUAL tText)
     fail("${lay}: the save differs from the Tracker's (diff ${OUT}/tracker.gridline.json ${OUT}/${lay}.gridline.json)")
@@ -281,4 +279,4 @@ endif()
 if(failures GREATER 0)
   message(FATAL_ERROR "${failures} failure(s)")
 endif()
-message(STATUS "ok - written in the Tracker; Studio, Clips and Smooth save the same bytes and render the same audio; the Tracker reopens it as it was")
+message(STATUS "ok - written in the Tracker; Studio saves the same bytes and renders the same audio; the Tracker reopens it as it was")

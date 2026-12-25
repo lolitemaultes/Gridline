@@ -244,6 +244,7 @@ PluginInfo::Preset echoKit() {
   }
   DwZone lo = hitZone("Low tom", "tomlo", 65, 1.f, 0.25f, 0.45f), hi = hitZone("High tom", "tomhi", 67, 1.f, 0.25f, 0.45f);
   p.zones = {kick, rim, snA, snB, clap, hat, lo, open, hi};
+  for (DwZone& k : p.zones) k.gain *= 1.3f;  // K-481 batch 3: the whole kit +2.3 dB (it sat at -16.5 LUFS)
   p.trig[1].type = 1;  // round robin
   return preset(p, {{DwDelayTime, 0.5f}, {DwDelayFb, 0.4f}, {DwDelayHighCut, 0.6f}, {DwRevRoom, 0.35f}, {DwRevDecay, 0.3f}});
 }
@@ -257,7 +258,7 @@ PluginInfo::Preset orbitLead() {
   p.delayOn = p.revOn = true;
   p.plfo[1].sync = true;
   DwZone z = toneZone("Bell", "builtin:tomhi", kHighTomLoop, 52, 22);
-  z.gain = 4.f;
+  z.gain = 8.7f;  // K-481 batch 3: was 4 (-19.8 LUFS on the lead phrase; Master volume was already at its top)
   z.amp[0] = 0.12f, z.amp[1] = 0.55f, z.amp[2] = 0.45f, z.amp[3] = 0.45f;
   z.fxOn[0] = true, z.fxA[0] = 0.f, z.fxB[0] = 0.45f;  // ring modulator, 45 % mix
   z.lfo[1].attack = 0.45f;                             // the vibrato fades in over about 0.4 s
@@ -267,6 +268,124 @@ PluginInfo::Preset orbitLead() {
   z.send[0] = 0.7f, z.send[2] = 0.55f;
   p.zones = {z};
   return preset(p, {{DwGlide, 0.25f}, {DwLfo2Rate, 0.25f}, {DwDelayTime, 0.75f}, {DwDelayFb, 0.45f}, {DwRevRoom, 0.5f}, {DwRevDecay, 0.45f}});
+}
+
+// K-481 bank (2026-12-15): more original programs on the same built-in sounds. Each zone's gain is its level
+// (fitted to -13 LUFS on the category phrase), Master volume left at its top.
+PluginInfo::Preset tone(const char* name, std::vector<DwZone> zones, int playMode, bool cho, bool rev, bool delay,
+                        std::vector<std::pair<int, float>> knobs) {
+  DwProgram p;
+  p.name = name, p.playMode = playMode, p.glideAuto = playMode == 2;
+  p.choOn = cho, p.revOn = rev, p.delayOn = delay;
+  p.zones = std::move(zones);
+  return preset(p, std::move(knobs));
+}
+DwZone low(const char* name, float gain, float a, float d, float s, float r) {
+  DwZone z = toneZone(name, "builtin:tomlo", kLowTomLoop, 43, 31);
+  z.gain = gain, z.amp[0] = a, z.amp[1] = d, z.amp[2] = s, z.amp[3] = r;
+  return z;
+}
+DwZone high(const char* name, float gain, float a, float d, float s, float r) {
+  DwZone z = toneZone(name, "builtin:tomhi", kHighTomLoop, 52, 22);
+  z.gain = gain, z.amp[0] = a, z.amp[1] = d, z.amp[2] = s, z.amp[3] = r;
+  return z;
+}
+std::vector<PluginInfo::Preset> bank481() {
+  std::vector<PluginInfo::Preset> v;
+  {  // Keys: two tom bodies an octave apart, a short decay, chorus
+    DwZone a = high("Body", 5.f, 0.f, 0.55f, 0.35f, 0.35f), b = high("Octave", 2.5f, 0.f, 0.45f, 0.2f, 0.3f);
+    b.transpose = 12;
+    a.send[1] = b.send[1] = 0.6f;
+    v.push_back(tone("Tom Glass Keys", {a, b}, 0, true, false, false, {{DwChoDepth, 0.5f}}));
+  }
+  {  // Bass: the low tom body, a low pass that opens with mod envelope 1, mono
+    DwZone z = low("Bass", 7.3f, 0.f, 0.5f, 0.85f, 0.2f);
+    z.f[0] = {1, 0.35f, 0.35f, 0.f};
+    z.menv[0][0] = 0.f, z.menv[0][1] = 0.35f, z.menv[0][2] = 0.f, z.menv[0][3] = 0.2f;
+    slot(z, 3, 9, 7, 0.7f);  // mod env 1 > F1 cutoff
+    v.push_back(tone("Filtered Tom Bass", {z}, 1, false, false, false, {}));
+  }
+  {  // Bass: driven and bit-reduced, no glide
+    DwZone z = low("Grit", 3.f, 0.f, 0.5f, 0.8f, 0.2f);
+    z.fxOn[2] = true, z.fxA[2] = 0.5f, z.fxB[2] = 0.25f;
+    DwProgram p;
+    p.name = "Gritty Tom Bass", p.playMode = 1, p.driveOn[0] = true;
+    p.zones = {z};
+    v.push_back(preset(p, {{DwDriveA, 0.65f}}));
+  }
+  {  // Pad: two detuned high-tom bodies, slow swell, chorus and plate
+    DwZone a = high("Left", 1.7f, 0.5f, 0.5f, 0.9f, 0.6f), b = high("Right", 1.7f, 0.5f, 0.5f, 0.9f, 0.6f);
+    a.fine = 12, b.fine = 32, a.pan = 0.2f, b.pan = 0.8f;
+    a.send[1] = b.send[1] = 0.7f, a.send[2] = b.send[2] = 0.6f;
+    v.push_back(tone("Twin Tom Pad", {a, b}, 0, true, true, false, {{DwRevRoom, 0.65f}, {DwRevDecay, 0.6f}, {DwChoDepth, 0.6f}}));
+  }
+  {  // Pad: the ring-modulated high tom, very slow, into a long plate
+    DwZone z = high("Bell", 3.7f, 0.6f, 0.5f, 0.85f, 0.65f);
+    z.fxOn[0] = true, z.fxA[0] = 0.3f, z.fxB[0] = 0.35f;
+    z.send[2] = 0.8f;
+    v.push_back(tone("Ring Halo Pad", {z}, 0, false, true, false, {{DwRevRoom, 0.8f}, {DwRevDecay, 0.75f}}));
+  }
+  {  // Pluck: the high tom body with a fast decay and a little delay
+    DwZone z = high("Pluck", 12.4f, 0.f, 0.35f, 0.f, 0.3f);
+    z.send[0] = 0.4f;
+    v.push_back(tone("Tom Pluck", {z}, 0, false, false, true, {{DwDelayTime, 0.5f}, {DwDelayFb, 0.35f}}));
+  }
+  {  // Lead: the high tom a fifth up, mono, vibrato, plate
+    DwZone z = high("Lead", 6.f, 0.05f, 0.5f, 0.85f, 0.3f);
+    z.transpose = 7;
+    z.slot[2].amt = 0.5f;
+    z.send[2] = 0.4f;
+    DwProgram p;
+    p.name = "Fifth Tom Lead", p.playMode = 1, p.glideAuto = true, p.revOn = true;
+    p.zones = {z};
+    v.push_back(preset(p, {{DwGlide, 0.2f}, {DwRevRoom, 0.4f}}));
+  }
+  {  // Texture: the open hat bounced through a band pass swept by program LFO 1
+    DwZone air;
+    air.name = "Wind", air.path = "builtin:openhat";
+    air.keytrack = 0, air.loopMode = 4, air.loopStart = 2000, air.loopEnd = 14000, air.sampleStart = 2000;
+    air.gain = 2.4f;
+    air.f[0] = {3, 0.8f, 0.45f, 0.f};
+    air.amp[0] = 0.25f, air.amp[1] = 0.5f, air.amp[2] = 0.85f, air.amp[3] = 0.6f;
+    air.send[2] = 0.8f;
+    slot(air, 4, 5, 7, 0.5f);  // program LFO 1 > F1 cutoff
+    DwProgram p;
+    p.name = "Hat Wind", p.revOn = true;
+    p.plfo[0].wave = 2;
+    p.zones = {air};
+    v.push_back(preset(p, {{DwLfo1Rate, 0.12f}, {DwRevRoom, 0.7f}, {DwRevDecay, 0.65f}}));
+  }
+  {  // Sequence: the high tom body cut short, into a ping-pong echo
+    DwZone z = high("Step", 14.5f, 0.f, 0.32f, 0.f, 0.15f);
+    z.send[0] = 0.55f;
+    DwProgram p;
+    p.name = "Tom Echo Steps", p.delayOn = p.pingPong = true;
+    p.zones = {z};
+    v.push_back(preset(p, {{DwDelayTime, 0.5f}, {DwDelayFb, 0.4f}}));
+  }
+  {  // FX: the clap into a long ping-pong echo and plate
+    DwZone clap = hitZone("Clap", "clap", 60, 2.f, 0.85f, 0.7f);
+    clap.lo = 0, clap.hi = 127;
+    DwProgram p;
+    p.name = "Clap Canyon", p.delayOn = p.pingPong = p.revOn = true;
+    p.zones = {clap};
+    v.push_back(preset(p, {{DwDelayTime, 0.75f}, {DwDelayFb, 0.6f}, {DwRevRoom, 0.8f}, {DwRevDecay, 0.7f}}));
+  }
+  {  // Bell: high tom ring-modulated by a key-tracked carrier, a long decay, delay
+    DwZone z = high("Chime", 7.f, 0.f, 0.65f, 0.f, 0.55f);
+    z.fxOn[0] = true, z.fxA[0] = 0.f, z.fxB[0] = 0.55f;
+    slot(z, 3, 1, 17, 1.f);  // key > ring carrier
+    z.send[0] = 0.4f, z.send[2] = 0.5f;
+    v.push_back(tone("Ring Tom Chime", {z}, 0, false, true, true, {{DwDelayTime, 0.75f}, {DwDelayFb, 0.3f}, {DwRevRoom, 0.5f}}));
+  }
+  {  // Brass & Strings: both tom bodies stacked an octave apart, slow attack, chorus
+    DwZone a = low("Low", 2.f, 0.35f, 0.5f, 0.9f, 0.45f), b = high("High", 3.f, 0.4f, 0.5f, 0.9f, 0.45f);
+    b.transpose = -7;
+    a.f[0] = {2, 0.15f, 0.2f, 0.f};  // a gentle high pass: the low tom's loop carries a little DC
+    a.send[1] = b.send[1] = 0.7f;
+    v.push_back(tone("Tom Ensemble", {a, b}, 0, true, true, false, {{DwChoDepth, 0.7f}, {DwRevRoom, 0.5f}}));
+  }
+  return v;
 }
 
 }  // namespace
@@ -289,8 +408,22 @@ PluginInfo waveProgramInfo() {
   q[DwDriveA] = pct("Drive A", 0), q[DwDriveB] = pct("Drive B", 0);
   PluginInfo p{"gl.waveprogram", "Folio", "Sampler", PluginKind::Generator, std::move(q), false, {}};
   p.presets = {harborPad(), rubberBass(), echoKit(), orbitLead()};
+  for (auto& pr : bank481()) p.presets.push_back(std::move(pr));  // K-481 bank (2026-12-15)
   p.editorWidth = 980;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
+  // K-481 batch 3 (2026-12-12): each failing preset's level, fitted to -13 LUFS on its category phrase (true
+  // peak at most -0.5 dBTP): replaces the preset's own value, or adds one.
+  for (const auto& [name, level] : std::initializer_list<std::pair<const char*, float>>{
+      {"Rubber Legato Bass", 0.5766f}})
+    for (auto& pr : p.presets)
+      if (pr.name == name) {
+        bool set = false;
+        for (auto& kv : pr.values)
+          if (kv.first == DwMaster) kv.second = level, set = true;
+        if (!set) pr.values.push_back({DwMaster, level});
+      }
+  for (auto& d : p.params)  // K-535: the program layout's gap slots are no controls
+    if (d.name == "(unused)") d.hidden = true;
   return p;
 }
 

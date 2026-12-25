@@ -27,8 +27,6 @@ class App;
 
 namespace gl::layoutparts {
 
-// K-112b: the Logic layout's mixer body (a legend column and lined-up strips), drawn in the Mixer window.
-void logicMixer(App& a);
 // Draws the open parts (call once per frame with the other windows).
 void draw(App& a);
 // View > Panels: one item per part (checked when open). `tracker`: the Tracker layout leaves out
@@ -36,16 +34,13 @@ void draw(App& a);
 void panelsMenu(App& a, bool tracker = false);
 // The Info box is open in a layout that homes it in the status line (it has no window there).
 bool infoInBar(App& a);
-// Dev ("parts ..."): notes set <file> | dump <file> | focus | blur; chain instrument | fx <slot> | master;
-// card (Smooth's channel card prints what it shows on its next draw).
+// K-534 D1: whether the parts draw this window (Smooth's Smart controls left with D1: its row has none).
+bool partDrawn(const char* window);
+// Dev ("parts ..."): notes set <file> | dump <file> | focus | blur; chain instrument | fx <slot> | master.
 void devCommand(App& a, const std::vector<std::string>& args);
 // D9 (R14-08): Smooth's pane headers share the arrange toolbar's band (the pane's top 36 px, its foot line
 // on the toolbar's): the first heading row's top and height, from the current window's top, and the y of
 // a title of font size `fs` centred in that row. One title style: bold, the body size, the text colour.
 constexpr float kPaneHeadTop = 1.0f, kPaneHeadH = 35.0f;
-float paneTitleY(float fs);
-// Smooth: the inspector's Region card opens (an audio region opened in the audio editor: its own
-// settings are the card's rows).
-void openRegionCard();
 
 }  // namespace gl::layoutparts

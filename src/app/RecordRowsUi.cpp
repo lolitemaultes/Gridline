@@ -1,5 +1,6 @@
 // Gridline - K-123 (0.7.7 recording rows). See RecordRowsUi.h.
 #include "RecordRowsUi.h"
+#include "CompVersionsUi.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -12,12 +13,14 @@
 #include "../core/TrackModes.h"
 #include "../engine/TakeLanes.h"
 #include "App.h"
-#include "LiveLook.h"
+#include "CaptureUi.h"
+#include "Keys.h"
 #include "MidiArm.h"
 #include "RecordCard.h"
 #include "RecordLook.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/KeyCaps.h"
 
 namespace gl::recordrows {
 
@@ -189,7 +192,7 @@ float drawLaneHeader(App& a, ImDrawList* dl, int track, int take, ImVec2 h0, ImV
     gLaneHit = LaneHit{track, take, sHot ? 4 : over, ImGui::GetFrameCount()};
     if (sHot) a.setHint(solo ? "Solo: only this take plays on the track (listening only, the comp stays) \xC2\xB7 click: back to the comp"
                               : "Solo this take: hear it alone on the track without changing the comp");
-    else if (over > 0) a.setHint("Rate this take " + std::to_string(over) + " of 3 (click the lit last dot again: no rating)");
+    else if (over > 0) a.setHint(keycaps::fill(i18n::N_("Rate this take %s of 3 (click the lit last dot again: no rating)"), {std::to_string(over)}));
   }
   return dx0 - 4;
 }
@@ -248,11 +251,12 @@ void takesList(App& a, bool recording) {
     {  // the track's name
       const ImVec2 p = ImGui::GetCursorScreenPos();
       dl->AddText(a.fontBold, fs, ImVec2(p.x, p.y + 1), P.text, trackLabel(s, tr).c_str());
-      const std::string n = std::to_string(list.size()) + (list.size() == 1 ? " take" : " takes");
+      const std::string n = i18n::plural(static_cast<long>(list.size()), "%d take", "%d takes");
       const float nx = p.x + a.fontBold->CalcTextSizeA(fs, FLT_MAX, 0, trackLabel(s, tr).c_str()).x + 8;
       dl->AddText(a.fontRegular, cs, ImVec2(nx, p.y + 1 + fs - cs), P.textFaint, n.c_str());
       ImGui::Dummy(ImVec2(0, std::ceil(fs + 4)));
     }
+    compui::takesRow(a, tr, recording);  // K-358 R4: the track's comp versions
     for (const takes::TakeInfo& t : list) {
       ImGui::PushID(t.take);
       const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -267,6 +271,7 @@ void takesList(App& a, bool recording) {
       const std::string range = "bar " + barText(s, t.start) + " to " + barText(s, t.end) + (t.inComp ? "  \xC2\xB7  in the comp" : "");
       const float bx1 = p.x + W - 4, ax = bx1 - bw, sx = ax - 8 - bw;  // Audition, then Solo, from the right
       const float dx = sx - 16 - dotsW;                                  // the dots' left edge
+      compui::noteInfoX(p.x + 80);  // K-358 R4 (dev: the Comp row starts on this column)
       theme::textEllipsis(dl, a.fontRegular, cs, ImVec2(p.x + 80, std::round(cy - cs * 0.5f - 1)), std::max(20.0f, dx - 16 - (p.x + 80)), P.textFaint, range.c_str());
       // The rating dots (click: rate; the lit last dot again: none).
       const int over = ratingDots(dl, ImVec2(dx, cy), cy, t.rating, hovRow, dotStep, dotR);
@@ -311,31 +316,17 @@ void filterMenuItems(App& a) {
   ImGui::EndMenu();
 }
 
-int recoverPlayed(App& a) {
-  if (livelook::active(a)) return livelook::captureNow(a);  // Clips: its Capture (into the clip grid)
-  if (a.capture.size() == 0) {
-    a.notify(i18n::tr("Nothing to recover: play some notes first (while not recording)"));
-    return 0;
-  }
-  RecordOptions o = a.recOptions;
-  const Tick g = a.piano.effGrid > 0 ? a.piano.effGrid : snapTicks(a.doc.song(), a.piano.snap);
-  o.grid = std::max<Tick>(1, g);
-  const NoteCapture::Recovered r = a.capture.recover(a.doc, a.curPattern, a.doc.song().tempo, o, a.now);
-  gLastTimed = r.timed;
-  if (r.notes <= 0) {
-    a.notify(i18n::tr("Nothing to recover: play some notes first (while not recording)"));
-    return 0;
-  }
-  if (r.pattern != kNoId && r.pattern != a.curPattern) a.selectPattern(r.pattern);
-  const Pattern* p = a.doc.song().pattern(r.pattern);
-  a.notify(std::to_string(r.notes) + (r.notes == 1 ? " note" : " notes") + (r.timed ? " put back where they were played in " : " placed in ") +
-           (p ? p->name : std::string("the pattern")));
-  return r.notes;
+// K-479: Capture what I just played (capture::run: where it was heard, else from bar 1 at the tempo played).
+int capturePlayed(App& a) {
+  const int n = capture::run(a);
+  gLastTimed = capture::last().timed;
+  return n;
 }
 
-void recoverMenuItem(App& a) {
-  if (ImGui::MenuItem(i18n::tr("Recover what I just played"), nullptr, false, a.capture.size() > 0)) recoverPlayed(a);
-  ui::Hint("The notes played in the last two minutes while nothing recorded: the last phrase goes in where it was played (or at the pattern's start when the transport was stopped)");
+void captureMenuItem(App& a) {  // K-479: the Record menu's row (transport.capture)
+  if (ImGui::MenuItem(i18n::tr("Capture what I just played"), keys::label("transport.capture"), false, capture::hasNew(a) && !a.projectLoadBlocking()))
+    capturePlayed(a);
+  ui::Hint("What you just played becomes notes: the last phrase goes where it was heard, or from bar 1 at the tempo you played when the transport stood still");
 }
 
 // ---------------------------------------------------------------- dev ----
@@ -432,10 +423,10 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
   }
   if (cmd == "recover") {
     if (arg(0) == "show") {
-      std::printf("recover frame %d: kept %d playing %d mode %d\n", frame, a.capture.size(), a.engine.playing() ? 1 : 0,
+      std::printf("recover frame %d: kept %d playing %d mode %d\n", frame, capture::keptNotes(a), a.engine.playing() ? 1 : 0,
                   static_cast<int>(a.engine.mode()));
     } else {
-      const int n = recoverPlayed(a);
+      const int n = capturePlayed(a);
       std::printf("recover frame %d: placed %d timed %d pattern %d undo \"%s\"\n", frame, n, gLastTimed ? 1 : 0, s.patternIndex(a.curPattern),
                   a.doc.history().undoLabel().c_str());
     }
@@ -445,7 +436,7 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
   if (cmd == "midiarm") {
     const std::string w = arg(0);
     if (w == "show") {
-      std::printf("midiarm frame %d: applies %d live %d armed", frame, midiarm::applies(a) ? 1 : 0, s.channelIndex(midiarm::liveChannel(a)));
+      std::printf("midiarm frame %d: applies %d live %d armed", frame, 1, s.channelIndex(midiarm::liveChannel(a)));
       for (ObjectId id : midiarm::armedChannels(a)) std::printf(" %d", s.channelIndex(id));
       std::printf(" | lives");
       for (ObjectId id : midiarm::liveChannels(a)) std::printf(" %d", s.channelIndex(id));

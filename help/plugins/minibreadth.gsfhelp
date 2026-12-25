@@ -1,0 +1,54 @@
+--- topic
+id: plugin[gl.minibreadth]
+kind: window
+title: Breadth
+summary: A stereo width control, from mono to extra wide.
+keywords: [stereo, width, mono, imaging]
+tags: [plugins, effects]
+status: draft
+---
+Width runs from mono to 200%, Mid sets the level of the centre, and Pan turns one side down. Mono below makes everything under a chosen frequency mono.
+
+--- topic
+id: plugin[gl.minibreadth]/params/width
+kind: pluginParam
+param: 0
+title: Width
+summary: How wide the stereo image is: 0 is mono, 200% is extra wide.
+keywords: [width, stereo, side]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibreadth]/params/mid
+kind: pluginParam
+param: 1
+title: Mid
+summary: The level of the centre of the image.
+keywords: [mid, centre, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibreadth]/params/pan
+kind: pluginParam
+param: 2
+title: Pan
+summary: Turns the left or right side down.
+keywords: [pan, balance]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minibreadth]/params/monoBelow
+kind: pluginParam
+param: 3
+title: Mono below
+summary: Makes everything below this frequency mono; below 20 Hz it is off.
+keywords: [mono, bass, low end]
+tags: [plugins, effects]
+status: draft
+---

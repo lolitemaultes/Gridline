@@ -16,6 +16,7 @@
 #include "../core/ThreadName.h"
 #include "../engine/AudioEngine.h"
 #include "../engine/Program.h"
+#include "../host/HostedPlugins.h"
 #include "App.h"
 #include "GridlineVersion.h"
 #include "LayoutPresets.h"
@@ -128,6 +129,7 @@ struct Run {
   uint64_t graphBlocks0 = 0, poolWakes0 = 0, counted0 = 0, audible0 = 0, slept0 = 0, longRest0 = 0;
   std::map<NodeKey, NodeStart> nodes0;
   MainLoop main0;
+  uint64_t latencyAsks0 = 0;  // K-546: host::latencyTailAsks() at the start
 };
 
 enum class Phase { WaitLoad, Settle, Record, Done };
@@ -189,6 +191,7 @@ void beginRecord(App& a) {
   r.graphBlocks0 = a.engine.serialBlocks() + a.engine.parallelBlocks();
   r.poolWakes0 = a.engine.workerWakeups();
   r.main0 = mainLoop();
+  r.latencyAsks0 = host::latencyTailAsks();  // K-546
   r.slept0 = a.engine.sleptBlocks();  // K-142 (follow-up)
   r.longRest0 = a.engine.longRestBlocks();
   r.counted0 = a.engine.countedBlocks();
@@ -415,6 +418,8 @@ void endRecord(App& a) {
     ml.object["pokes_per_s"] = rate(m.pokes, m0.pokes);
     ml.object["busy_per_s"] = rate(m.busy, m0.busy);
     ml.object["turns_per_s"] = rate(m.turns, m0.turns);
+    ml.object["plugin_ticks_per_s"] = rate(m.pluginTicks, m0.pluginTicks);  // K-546
+    ml.object["plugin_latency_asks_per_s"] = rate(host::latencyTailAsks(), r.latencyAsks0);  // K-546: GitHub #92's poll and others
     ml.object["wait_cpu_percent"] = num(static_cast<double>(m.waitCpuNs - m0.waitCpuNs) * 1e-9 / span * 100.0);
     run.object["main_loop"] = ml;
   }

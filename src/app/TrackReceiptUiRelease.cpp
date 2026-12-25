@@ -31,9 +31,7 @@ void releaseSection(App& a) {
     ImGui::PushID(static_cast<int>(i));
     if (i % 2) ImGui::SameLine(x0 + half + theme::kS2);
     const float bx = i % 2 ? x0 + half + theme::kS2 : x0;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(theme::vec(P.textDim), "%s", rows[i].label);
-    ImGui::SameLine(bx + lw);
+    label(rows[i].label, bx + lw);
     if (field("##rel", *rows[i].v, half - lw - theme::kS2, rows[i].hint)) commit(a);
     ImGui::PopID();
   }
@@ -58,6 +56,7 @@ void releaseSection(App& a) {
         if (i) ImGui::SameLine(x0 + cw * cols[i]);
         ImGui::PushID(i);
         const float next = i < 4 ? cols[i + 1] : 1.0f;
+        a11ytree::formLabel((k ? hdr[i] + (" " + std::to_string(k + 1)) : std::string(hdr[i])).c_str());  // ("Name", "Name 2")
         if (field("##w", *v[i], cw * (next - cols[i]) - theme::kS1)) commit(a);
         ImGui::PopID();
       }

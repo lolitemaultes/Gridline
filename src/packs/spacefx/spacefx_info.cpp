@@ -59,9 +59,28 @@ PluginInfo convolver() {
   p.presets = {{"Concert space", {}},
                {"Tight room", {{CvSource, SrcRoom}, {CvSize, 0.35f}, {CvWet, 0.3f}}},
                {"Bright plate", {{CvSource, SrcPlate}, {CvSize, 0.55f}, {CvTone, 0.85f}, {CvLowCut, 180.f}, {CvWet, 0.3f}}},
-               {"Spring tank", {{CvSource, SrcSpring}, {CvSize, 0.5f}, {CvWet, 0.4f}, {CvStereo, 0.f}}},
-               {"Speaker box", {{CvSource, SrcCabinet}, {CvSize, 0.4f}, {CvDry, 0.f}, {CvWet, 1.f}, {CvStereo, 2.f}}},
+               {"Spring tank", {{CvSource, SrcSpring}, {CvSize, 0.5f}, {CvWet, 0.33f}, {CvStereo, 0.f}}},
+               {"Speaker box", {{CvSource, SrcCabinet}, {CvSize, 0.4f}, {CvDry, 0.f}, {CvWet, 0.42f}, {CvStereo, 2.f}}},
                {"Backwards swell", {{CvSource, SrcReverse}, {CvSize, 0.6f}, {CvPreDelay, 0.f}, {CvWet, 0.45f}}}};
+  // K-481 batch 12 (2026-12-15): more across the effect categories (target 24).
+  p.presets.push_back({"Faint hall", {{CvSource, SrcHall}, {CvSize, 0.4f}, {CvWet, 0.15f}}});
+  p.presets.push_back({"Close room", {{CvSource, SrcRoom}, {CvSize, 0.2f}, {CvWet, 0.2f}}});
+  p.presets.push_back({"Kit room", {{CvSource, SrcRoom}, {CvSize, 0.45f}, {CvTone, 0.7f}, {CvWet, 0.3f}}});
+  p.presets.push_back({"Gated impulse", {{CvSource, SrcGated}, {CvSize, 0.5f}, {CvWet, 0.35f}}});
+  p.presets.push_back({"Snare chamber", {{CvSource, SrcChamber}, {CvSize, 0.4f}, {CvLowCut, 200.f}, {CvWet, 0.3f}}});
+  p.presets.push_back({"Voice chamber", {{CvSource, SrcChamber}, {CvSize, 0.55f}, {CvPreDelay, 25.f}, {CvLowCut, 150.f}, {CvWet, 0.3f}}});
+  p.presets.push_back({"Soft plate", {{CvSource, SrcPlate}, {CvSize, 0.45f}, {CvTone, 0.45f}, {CvWet, 0.28f}}});
+  p.presets.push_back({"Long vocal hall", {{CvSource, SrcHall}, {CvSize, 0.7f}, {CvPreDelay, 40.f}, {CvLowCut, 180.f}, {CvWet, 0.28f}}});
+  p.presets.push_back({"Bass cabinet", {{CvSource, SrcCabinet}, {CvSize, 0.5f}, {CvDry, 0.5f}, {CvWet, 0.3f}, {CvStereo, 2.f}}});
+  p.presets.push_back({"Mix room", {{CvSource, SrcRoom}, {CvSize, 0.35f}, {CvTone, 0.55f}, {CvWet, 0.1f}}});
+  p.presets.push_back({"Mix hall", {{CvSource, SrcHall}, {CvSize, 0.5f}, {CvLowCut, 250.f}, {CvWet, 0.1f}}});
+  p.presets.push_back({"Dark hall", {{CvSource, SrcHall}, {CvSize, 0.85f}, {CvTone, 0.2f}, {CvWet, 0.35f}}});
+  p.presets.push_back({"Stretched spring", {{CvSource, SrcSpring}, {CvSize, 0.6f}, {CvStretch, 1.8f}, {CvWet, 0.14f}}});
+  p.presets.push_back({"Reverse hall", {{CvSource, SrcHall}, {CvSize, 0.6f}, {CvReverse, 1.f}, {CvWet, 0.35f}}});
+  p.presets.push_back({"Short reverse", {{CvSource, SrcReverse}, {CvSize, 0.3f}, {CvWet, 0.4f}}});
+  p.presets.push_back({"Wide chamber", {{CvSource, SrcChamber}, {CvSize, 0.6f}, {CvWidth, 2.f}, {CvWet, 0.3f}}});
+  p.presets.push_back({"Mono plate", {{CvSource, SrcPlate}, {CvSize, 0.5f}, {CvStereo, 2.f}, {CvWet, 0.3f}}});
+  p.presets.push_back({"Bar length room", {{CvSource, SrcRoom}, {CvSize, 0.6f}, {CvSync, 1.f}, {CvSyncLen, 3.f}, {CvWet, 0.3f}}});
   p.editorWidth = 920;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   return p;
@@ -128,12 +147,32 @@ PluginInfo multiDelay() {
                          F(0, MdDiffuse, 0.35f), F(0, MdModDepth, 0.2f)}},
       {"Stutter grains", {F(0, MdGateDiv, 4.f), F(0, MdGateShape, -0.6f), F(1, MdGateDiv, 3.f), F(1, MdGateShape, 0.5f), F(0, MdFeedback, 0.5f),
                           F(1, MdFeedback, 0.5f)}},
-      {"Rhythm bank", {F(2, MdOn, 1), F(3, MdOn, 1), F(4, MdOn, 1), F(0, MdFeedback, 0.f), F(1, MdFeedback, 0.f), F(2, MdFeedback, 0.f),
+      {"Rhythm bank", {{MdDry, 0.95f}, {MdWet, 0.475f},  // K-481: 0.5 dB down (true peak)
+                       F(2, MdOn, 1), F(3, MdOn, 1), F(4, MdOn, 1), F(0, MdFeedback, 0.f), F(1, MdFeedback, 0.f), F(2, MdFeedback, 0.f),
                        F(3, MdFeedback, 0.f), F(4, MdFeedback, 0.f), F(2, MdOutLevel, 0.6f), F(3, MdOutLevel, 0.45f), F(4, MdOutLevel, 0.3f),
                        F(2, MdOutPan, -0.3f), F(3, MdOutPan, 0.3f), {mdExt(0, MdxLeaveFirst), 1.f}, {mdExt(1, MdxLeaveFirst), 1.f},
                        {mdExt(2, MdxLeaveFirst), 1.f}, {mdExt(3, MdxLeaveFirst), 1.f}, {mdExt(4, MdxLeaveFirst), 1.f}}},
       {"Filtered bank", {F(0, MdFbMode, 1), F(0, MdFbFType, 3), F(0, MdFbCut, 1200.f), F(0, MdFbRes, 0.45f), {mdExt(0, MdxFbStages), 2.f},
                          F(1, MdFbFType, 6), F(1, MdFbCut, 3000.f), {mdExt(1, MdxFbGain), 1.6f}, F(1, MdSep, -0.5f), {MdOversample, 1.f}}}};
+  // K-481 batch 12 (2026-12-15): more across the effect categories (target 24).
+  p.presets.push_back({"Quarter pair", {F(0, MdSteps, 4.f), F(1, MdSteps, 8.f), F(0, MdFeedback, 0.35f), F(1, MdFeedback, 0.35f)}});
+  p.presets.push_back({"Dotted taps", {F(0, MdSteps, 3.f), F(1, MdSteps, 6.f), F(0, MdFeedback, 0.35f), F(1, MdFeedback, 0.35f)}});
+  p.presets.push_back({"Triplet pair", {F(0, MdSteps, 2.667f), F(1, MdSteps, 5.333f), F(0, MdFeedback, 0.4f), F(1, MdFeedback, 0.4f)}});
+  p.presets.push_back({"Four step bank", {F(2, MdOn, 1), F(3, MdOn, 1), F(0, MdSteps, 4.f), F(1, MdSteps, 8.f), F(2, MdSteps, 12.f), F(3, MdSteps, 16.f), F(0, MdFeedback, 0.f), F(1, MdFeedback, 0.f), F(2, MdFeedback, 0.f), F(3, MdFeedback, 0.f), F(1, MdOutLevel, 0.6f), F(2, MdOutLevel, 0.45f), F(3, MdOutLevel, 0.3f), {MdDry, 0.9f}, {MdWet, 0.38f}, {mdExt(0, MdxLeaveFirst), 1.f}, {mdExt(1, MdxLeaveFirst), 1.f}, {mdExt(2, MdxLeaveFirst), 1.f}, {mdExt(3, MdxLeaveFirst), 1.f}}});
+  p.presets.push_back({"Long cascade", {F(0, MdSteps, 8.f), F(1, MdSteps, 8.f), F(0, MdToNext, 0.5f), F(0, MdFeedback, 0.2f), F(1, MdFeedback, 0.3f), {MdWet, 0.4f}}});
+  p.presets.push_back({"Vocal doubler", {{mdExt(0, MdxTempo), 0.f}, {mdExt(1, MdxTempo), 0.f}, F(0, MdTimeMs, 25.f), F(1, MdTimeMs, 40.f), F(0, MdFeedback, 0.f), F(1, MdFeedback, 0.f), {MdWet, 0.4f}, {mdExt(0, MdxLeaveFirst), 1.f}, {mdExt(1, MdxLeaveFirst), 1.f}}});
+  p.presets.push_back({"Slap pair", {{mdExt(0, MdxTempo), 0.f}, {mdExt(1, MdxTempo), 0.f}, F(0, MdTimeMs, 110.f), F(1, MdTimeMs, 160.f), F(0, MdFeedback, 0.1f), F(1, MdFeedback, 0.1f), {MdWet, 0.4f}}});
+  p.presets.push_back({"Soft throws", {F(0, MdFeedback, 0.4f), F(1, MdFeedback, 0.4f), F(0, MdFbCut, 2500.f), F(1, MdFbCut, 2500.f), {MdWet, 0.35f}}});
+  p.presets.push_back({"Flam taps", {F(0, MdSteps, 0.5f), F(1, MdSteps, 1.f), F(0, MdFeedback, 0.f), F(1, MdFeedback, 0.f), {MdWet, 0.4f}, {mdExt(0, MdxLeaveFirst), 1.f}, {mdExt(1, MdxLeaveFirst), 1.f}}});
+  p.presets.push_back({"Gated echoes", {F(0, MdGateDiv, 8.f), F(1, MdGateDiv, 8.f), F(0, MdFeedback, 0.5f), F(1, MdFeedback, 0.5f), {MdWet, 0.45f}}});
+  p.presets.push_back({"Low safe echo", {F(0, MdFbCut, 800.f), F(1, MdFbCut, 800.f), F(0, MdFeedback, 0.3f), F(1, MdFeedback, 0.3f), {MdWet, 0.35f}}});
+  p.presets.push_back({"Quiet pair", {{MdWet, 0.2f}}});
+  p.presets.push_back({"Narrow pair", {F(0, MdOutPan, -0.15f), F(1, MdOutPan, 0.15f), F(0, MdFeedback, 0.3f), F(1, MdFeedback, 0.3f), {MdWet, 0.3f}}});
+  p.presets.push_back({"Inverted echoes", {F(0, MdFbMode, 2), F(1, MdFbMode, 2), F(0, MdFeedback, 0.6f), F(1, MdFeedback, 0.6f), {MdWet, 0.45f}}});
+  p.presets.push_back({"Wobble taps", {F(0, MdModDepth, 0.6f), F(1, MdModDepth, 0.6f), F(0, MdModRate, 1.5f), F(1, MdModRate, 1.1f), {MdWet, 0.45f}}});
+  p.presets.push_back({"Diffuse cloud", {F(0, MdDiffuse, 0.9f), F(1, MdDiffuse, 0.9f), F(0, MdFeedback, 0.6f), F(1, MdFeedback, 0.6f), {MdWet, 0.4f}}});
+  p.presets.push_back({"Eight tap spread", {F(2, MdOn, 1), F(3, MdOn, 1), F(4, MdOn, 1), F(5, MdOn, 1), F(6, MdOn, 1), F(7, MdOn, 1), F(0, MdFeedback, 0.f), F(1, MdFeedback, 0.f), F(2, MdFeedback, 0.f), F(3, MdFeedback, 0.f), F(4, MdFeedback, 0.f), F(5, MdFeedback, 0.f), F(6, MdFeedback, 0.f), F(7, MdFeedback, 0.f), F(2, MdOutLevel, 0.4f), F(3, MdOutLevel, 0.4f), F(4, MdOutLevel, 0.35f), F(5, MdOutLevel, 0.3f), F(6, MdOutLevel, 0.4f), F(7, MdOutLevel, 0.25f), F(2, MdOutPan, -0.9f), F(3, MdOutPan, 0.9f), F(4, MdOutPan, -0.6f), F(5, MdOutPan, 0.6f), F(6, MdOutPan, 0.2f), F(7, MdOutPan, -0.2f), {MdDry, 0.9f}, {MdWet, 0.33f}, {mdExt(0, MdxLeaveFirst), 1.f}, {mdExt(1, MdxLeaveFirst), 1.f}, {mdExt(2, MdxLeaveFirst), 1.f}, {mdExt(3, MdxLeaveFirst), 1.f}, {mdExt(4, MdxLeaveFirst), 1.f}, {mdExt(5, MdxLeaveFirst), 1.f}, {mdExt(6, MdxLeaveFirst), 1.f}, {mdExt(7, MdxLeaveFirst), 1.f}}});
+  p.presets.push_back({"Pan sweep", {F(0, MdFbMode, 1), F(1, MdFbMode, 1), F(0, MdOutPan, -1.f), F(1, MdOutPan, 1.f), F(0, MdFbPan, -0.8f), F(1, MdFbPan, 0.8f), F(0, MdFeedback, 0.5f), F(1, MdFeedback, 0.5f), {MdWet, 0.4f}}});
   p.editorWidth = 960;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   // K-2 round 3: new instances start at the reference plugin's defaults (one centred tap at 3 steps, full wet,
@@ -188,6 +227,26 @@ PluginInfo bandDelay() {
                {"Halfway morph", {{BdMorph, 0.5f}, {BdFeedback, 0.75f}}},
                {"Synced shimmer", {{BdSync, 1.f}, {BdSyncTime, 5.f}, {BdFeedback, 0.8f}, {BdSmooth, 0.6f}, {BdKeepPitch, 0.f}}},
                {"Short smear", {{BdMaxTime, 0.12f}, {BdFeedback, 0.4f}, {BdWet, 0.6f}}}};
+  // K-481 batch 12 (2026-12-15): more across the effect categories (target 24).
+  p.presets.push_back({"Light spread", {{BdFeedback, 0.3f}, {BdWet, 0.2f}}});
+  p.presets.push_back({"Short shimmer", {{BdMaxTime, 0.2f}, {BdFeedback, 0.3f}, {BdWet, 0.25f}}});
+  p.presets.push_back({"Quarter bands", {{BdSync, 1.f}, {BdSyncTime, 3.f}, {BdFeedback, 0.5f}, {BdWet, 0.4f}}});
+  p.presets.push_back({"Eighth bands", {{BdSync, 1.f}, {BdSyncTime, 1.f}, {BdFeedback, 0.45f}, {BdWet, 0.4f}}});
+  p.presets.push_back({"Dotted morph", {{BdSync, 1.f}, {BdSyncTime, 2.f}, {BdMorph, 0.7f}, {BdFeedback, 0.5f}, {BdWet, 0.4f}}});
+  p.presets.push_back({"Vocal smear", {{BdMaxTime, 0.3f}, {BdLowCut, 300.f}, {BdFeedback, 0.4f}, {BdWet, 0.3f}}});
+  p.presets.push_back({"Airy bands", {{BdLowCut, 800.f}, {BdFeedback, 0.5f}, {BdWet, 0.35f}}});
+  p.presets.push_back({"Drum scatter", {{BdMaxTime, 0.25f}, {BdFeedback, 0.35f}, {BdLowCut, 200.f}, {BdWet, 0.35f}}});
+  p.presets.push_back({"Clean low bands", {{BdLowCut, 400.f}, {BdFeedback, 0.4f}, {BdWet, 0.3f}}});
+  p.presets.push_back({"Bus sparkle", {{BdLowCut, 1500.f}, {BdMaxTime, 0.3f}, {BdFeedback, 0.3f}, {BdWet, 0.12f}}});
+  p.presets.push_back({"Saturated smear", {{BdSat, 1.f}, {BdFeedback, 0.7f}, {BdWet, 0.4f}}});
+  p.presets.push_back({"Hard bands", {{BdSat, 2.f}, {BdMorph, 1.f}, {BdFeedback, 0.6f}, {BdWet, 0.35f}}});
+  p.presets.push_back({"Pitch drift", {{BdKeepPitch, 0.f}, {BdSmooth, 1.2f}, {BdFeedback, 0.6f}, {BdWet, 0.4f}}});
+  p.presets.push_back({"Long tail bands", {{BdMaxTime, 2.f}, {BdFeedback, 0.75f}, {BdWet, 0.35f}}});
+  p.presets.push_back({"Filter bank echo", {{BdModel, 1.f}, {BdRFeedback, 0.4f}, {BdRMix, 0.38f}}});
+  p.presets.push_back({"Steep bank", {{BdModel, 1.f}, {BdRMode, 1.f}, {BdRFeedback, 0.35f}, {BdRMix, 0.45f}}});
+  p.presets.push_back({"Harmonic bank", {{BdModel, 1.f}, {BdRHarmonic, 1.f}, {BdRFeedback, 0.45f}, {BdRMix, 0.45f}}});
+  p.presets.push_back({"Short bank", {{BdModel, 1.f}, {BdRTenth, 1.f}, {BdRFeedback, 0.35f}, {BdRMix, 0.3f}}});
+  p.presets.push_back({"Long bank", {{BdModel, 1.f}, {BdRScale, 0.9f}, {BdRHp, 0.3f}, {BdRFeedback, 0.4f}, {BdRMix, 0.38f}}});
   p.editorWidth = 780;
   p.ownTitleBand = true;
   return p;
@@ -264,11 +323,30 @@ PluginInfo hall() {
   p.presets = {{"Grand hall", {}},
                {"Vocal plate", {{HvSize, 0.3f}, {HvDecay, 1.8f}, {HvCharacter, 0.15f}, {HvBright, 0.95f}, {HvInLowCut, 150.f}, {HvEnvRoute, HeWet},
                                 {HvEnvScale, -0.5f}, {HvEnvThresh, -30.f}}},
-               {"Shimmer cloud", {{HvSize, 0.9f}, {HvDecay, 9.f}, {HvFbOn, 1.f}, {HvFbGain, 0.55f}, {HvModDepth, 0.45f}, {HvWet, -6.f}}},
+               {"Shimmer cloud", {{HvSize, 0.9f}, {HvDecay, 9.f}, {HvFbOn, 1.f}, {HvFbGain, 0.55f}, {HvModDepth, 0.45f}, {HvWet, -20.f}}},
                {"Gated burst", {{HvSize, 0.5f}, {HvDecay, 0.3f}, {HvEnvRoute, HeDecay}, {HvEnvScale, 0.12f}, {HvEnvThresh, -36.f}, {HvWet, -4.f}}},
                {"Frozen pad", {{HvSize, 1.f}, {HvDecay, 20.f}, {HvFreeze, HfSustain}, {HvModDepth, 0.5f}, {HvWet, -10.f}}},
                {"Choir voices", {{HvFbOn, 1.f}, {HvFbMode, 1.f}, {HvFfDirect, 0.6f}, {HvFfPitch1, 12.f}, {HvFfAmp1, 0.35f}, {HvFfPitch2, 7.f},
                                  {HvFfAmp2, 0.25f}, {HvDecay, 5.f}, {HvSize, 0.7f}}}};
+  // K-481 batch 12 (2026-12-15): more across the effect categories (target 24).
+  p.presets.push_back({"Light hall", {{HvDecay, 1.4f}, {HvWet, -16.f}}});
+  p.presets.push_back({"Small studio", {{HvSize, 0.25f}, {HvDecay, 0.6f}, {HvWet, -14.f}}});
+  p.presets.push_back({"Drum hall", {{HvSize, 0.5f}, {HvDecay, 1.2f}, {HvInLowCut, 200.f}, {HvWet, -10.f}}});
+  p.presets.push_back({"Tight live room", {{HvSize, 0.3f}, {HvDecay, 0.5f}, {HvCharacter, 0.7f}, {HvWet, -9.f}}});
+  p.presets.push_back({"Ducked vocal hall", {{HvDecay, 2.2f}, {HvPreDelay, 30.f}, {HvInLowCut, 160.f}, {HvEnvRoute, HeWet}, {HvEnvScale, -0.6f}, {HvEnvThresh, -30.f}, {HvWet, -10.f}}});
+  p.presets.push_back({"Velvet hall", {{HvDecay, 3.f}, {HvBright, 0.6f}, {HvHighMult, 0.4f}, {HvWet, -12.f}}});
+  p.presets.push_back({"Airy space", {{HvSize, 0.7f}, {HvDecay, 2.f}, {HvBright, 1.f}, {HvEqFreq, 8000.f}, {HvEqGain, 4.f}, {HvWet, -13.f}}});
+  p.presets.push_back({"Clean low hall", {{HvInLowCut, 300.f}, {HvLowMult, 0.5f}, {HvDecay, 1.5f}, {HvWet, -14.f}}});
+  p.presets.push_back({"Bus glue hall", {{HvSize, 0.4f}, {HvDecay, 1.f}, {HvWet, -18.f}}});
+  p.presets.push_back({"Wide bus space", {{HvWidth, 2.f}, {HvDecay, 1.6f}, {HvWet, -18.f}}});
+  p.presets.push_back({"Swell bloom", {{HvEnvMode, 3.f}, {HvDecay, 4.f}, {HvSize, 0.8f}, {HvWet, -10.f}}});
+  p.presets.push_back({"Octave down shimmer", {{HvFbOn, 1.f}, {HvFbPitch, -12.f}, {HvFbGain, 0.4f}, {HvDecay, 5.f}, {HvWet, -16.f}}});
+  p.presets.push_back({"Dark cathedral", {{HvSize, 1.f}, {HvDecay, 7.f}, {HvBright, 0.3f}, {HvHighMult, 0.25f}, {HvWet, -14.f}}});
+  p.presets.push_back({"Wobble hall", {{HvModDepth, 0.8f}, {HvModRate, 2.5f}, {HvDecay, 3.f}, {HvWet, -12.f}}});
+  p.presets.push_back({"Ducked room", {{HvSize, 0.35f}, {HvDecay, 0.9f}, {HvEnvMode, 1.f}, {HvEnvAmount, 0.8f}, {HvWet, -9.f}}});
+  p.presets.push_back({"Gate room", {{HvSize, 0.45f}, {HvDecay, 1.f}, {HvEnvMode, 2.f}, {HvEnvThresh, -36.f}, {HvWet, -8.f}}});
+  p.presets.push_back({"Fifth voices", {{HvFbOn, 1.f}, {HvFbMode, 1.f}, {HvFfDirect, 0.6f}, {HvFfPitch1, 7.f}, {HvFfAmp1, 0.3f}, {HvFfPitch2, -5.f}, {HvFfAmp2, 0.2f}, {HvDecay, 3.f}}});
+  p.presets.push_back({"Synced pre-delay", {{HvPreSync, 1.f}, {HvPreSyncTime, 3.f}, {HvDecay, 2.f}, {HvWet, -11.f}}});
   p.editorWidth = 980;
   p.ownTitleBand = true;  // the editor draws the title band (wordmark and tagline)
   // K-2: new instances start at the reference plugin's defaults.
@@ -303,11 +381,27 @@ PluginInfo ensemble() {
     for (int k = 0; k < 11; ++k) p.params[EnK0 + k] = k == 6 ? ch(names[k], {"4", "8"}, 0) : lin(names[k], "%", 0, 1, defs[k]);
   }
   p.legacyModelParam = EnModel;
-  p.presets = {{"Lush", {}},
+  p.presets = {{"Lush", {{EnK9, 0.3f}}},
                {"Wide doubler", {{EnK0, 0.2f}, {EnK1, 0.f}, {EnK3, 0.3f}, {EnK4, 0.8f}, {EnK9, 0.8f}, {EnK10, 0.8f}}},
                {"Deep ensemble", {{EnK6, 1.f}, {EnK0, 0.9f}, {EnK3, 0.4f}, {EnK2, 0.2f}, {EnK9, 0.4f}, {EnK10, 0.75f}}},
                {"Bright shimmer", {{EnK8, 0.55f}, {EnK1, 0.7f}, {EnK2, 0.3f}, {EnK9, 0.5f}}},
-               {"Legacy metal swirl", {{EnModel, 0.f}, {EnDelay, 3.f}, {EnFeedback, 0.7f}, {EnModAmount, 0.5f}, {EnModRate, 0.15f}}}};
+               {"Legacy metal swirl", {{EnModel, 0.f}, {EnDelay, 3.f}, {EnFeedback, 0.7f}, {EnModAmount, 0.5f}, {EnModRate, 0.15f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Subtle shimmer", {{EnK9, 0.2f}}},
+               {"Eight lines", {{EnK6, 1.f}, {EnK9, 0.4f}}},
+               {"Slow movement", {{EnK4, 0.8f}, {EnK5, 0.2f}, {EnK9, 0.3f}}},
+               {"Fast warble", {{EnK2, 0.8f}, {EnK3, 0.6f}, {EnK9, 0.3f}}},
+               {"Dark ensemble", {{EnK7, 0.5f}, {EnK9, 0.3f}}},
+               {"Thin ensemble", {{EnK8, 0.5f}, {EnK9, 0.4f}}},
+               {"Short delay", {{EnK0, 0.1f}, {EnK9, 0.4f}}},
+               {"Long delay", {{EnK0, 0.9f}, {EnK9, 0.4f}}},
+               {"Feedback swirl", {{EnK1, 0.8f}, {EnK9, 0.3f}}},
+               {"Negative swirl", {{EnK1, 0.2f}, {EnK9, 0.4f}}},
+               {"Narrow", {{EnK10, 0.f}, {EnK9, 0.3f}}},
+               {"String machine", {{EnK6, 1.f}, {EnK2, 0.4f}, {EnK3, 0.6f}, {EnK9, 0.5f}}},
+               {"Vocal width", {{EnK0, 0.3f}, {EnK8, 0.3f}, {EnK9, 0.3f}}},
+               {"Gentle eight lines", {{EnK6, 1.f}, {EnK9, 0.25f}}},
+               {"Pad bloom", {{EnK4, 1.f}, {EnK5, 0.1f}, {EnK6, 1.f}, {EnK9, 0.5f}}}};
   p.editorWidth = 760;
   p.ownTitleBand = true;
   return p;
@@ -341,7 +435,22 @@ PluginInfo bbdChorus() {
                {"Fast shimmer", {{BcMode, 2.f}}},
                {"Slow wide", {{BcMode, 3.f}, {BcRate, 0.18f}, {BcTime1, 3.f}, {BcTime2, 12.f}, {BcWave, 0.f}, {BcMonoIn, 0.f}}},
                {"Clean", {{BcHiss, 0.f}, {BcMode, 1.f}}},
-               {"Static doubler", {{BcMode, 3.f}, {BcRate, 0.f}, {BcTime1, 7.5f}, {BcTime2, 7.5f}, {BcMix, 0.5f}, {BcMonoIn, 0.f}}}};
+               {"Static doubler", {{BcMode, 3.f}, {BcRate, 0.f}, {BcTime1, 7.5f}, {BcTime2, 7.5f}, {BcMix, 0.5f}, {BcMonoIn, 0.f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Light custom", {{BcMode, 3.f}, {BcMix, 0.3f}}},
+               {"Light slow custom", {{BcMode, 3.f}, {BcRate, 0.25f}, {BcTime1, 3.f}, {BcTime2, 7.f}, {BcMix, 0.3f}}},
+               {"Rich custom", {{BcMode, 3.f}, {BcRate, 0.9f}, {BcMix, 0.6f}}},
+               {"Slow sine", {{BcMode, 3.f}, {BcRate, 0.3f}, {BcWave, 0.f}, {BcTime1, 2.5f}, {BcTime2, 6.f}}},
+               {"Fast vibrato", {{BcMode, 3.f}, {BcRate, 5.f}, {BcTime1, 2.f}, {BcTime2, 2.f}, {BcMix, 1.f}}},
+               {"Synced sweep", {{BcMode, 3.f}, {BcSync, 1.f}, {BcSyncTicks, 384.f}, {BcMix, 0.5f}}},
+               {"Feedback flange", {{BcMode, 3.f}, {BcTime1, 0.8f}, {BcTime2, 1.2f}, {BcFeedback, 0.6f}, {BcRate, 0.2f}}},
+               {"Thin chorus", {{BcMode, 3.f}, {BcHighPass, 400.f}, {BcMix, 0.3f}}},
+               {"Inverted wet", {{BcMode, 3.f}, {BcInvertWet, 1.f}}},
+               {"Stereo input", {{BcMode, 2.f}, {BcMonoIn, 0.f}}},
+               {"Wide doubler", {{BcMode, 3.f}, {BcRate, 0.1f}, {BcTime1, 12.f}, {BcTime2, 20.f}, {BcMix, 0.45f}}},
+               {"Warm push", {{BcGain, 1.5f}}},
+               {"Vintage noise", {{BcMode, 1.f}, {BcHiss, 1.f}}},
+               {"Seasick", {{BcMode, 3.f}, {BcRate, 1.5f}, {BcTime1, 5.f}, {BcTime2, 15.f}, {BcMix, 0.5f}}}};
   p.editorWidth = 780;
   p.ownTitleBand = true;
   // K-2: new instances start at the reference plugin's defaults.
@@ -370,12 +479,28 @@ PluginInfo swirl() {
   p.params[SwDryK] = lin("Dry", "%", -1, 1, 0.75);
   p.params[SwWetK] = lin("Wet", "%", -1, 1, 0.75);
   p.params[SwModel] = tog("Reference engine", 1);
-  p.presets = {{"Smooth", {}},
+  p.presets = {{"Smooth", {{SwDryK, 0.85f}, {SwWetK, 0.85f}}},
                {"Wide flange", {{SwOrder, 6.f}, {SwDepthK, 0.55f}, {SwSpeedK, 0.83f}, {SwDelayK, 0.f}, {SwSpreadK, 0.f}, {SwCrossK, 0.3f},
-                                {SwDryK, 0.f}, {SwWetK, 0.9f}}},
+                                {SwDryK, 0.f}, {SwWetK, 0.85f}}},
                {"Deep ensemble", {{SwOrder, 7.f}, {SwSpeedK, 0.5f}, {SwDelayK, 1.f}, {SwCrossK, 0.4f}, {SwDryK, 0.95f}, {SwWetK, 0.7f}}},
                {"Wobble", {{SwOrder, 1.f}, {SwDepthK, 0.05f}, {SwSpeedK, 0.95f}, {SwDelayK, 0.f}, {SwSpreadK, 0.f}, {SwDryK, 0.f}, {SwWetK, 1.f}}},
-               {"Legacy swirl", {{SwModel, 0.f}}}};
+               {"Legacy swirl", {{SwModel, 0.f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Gentle", {{SwDryK, 0.9f}, {SwWetK, 0.5f}}},
+               {"Two voices", {{SwOrder, 2.f}}},
+               {"Nine voices", {{SwOrder, 9.f}, {SwDryK, 0.9f}, {SwWetK, 0.85f}}},
+               {"Slow", {{SwSpeedK, 0.5f}}},
+               {"Fast", {{SwSpeedK, 0.95f}, {SwDryK, 0.85f}, {SwWetK, 0.85f}}},
+               {"Deep", {{SwDepthK, 0.9f}, {SwDryK, 0.85f}, {SwWetK, 0.85f}}},
+               {"Shallow", {{SwDepthK, 0.2f}}},
+               {"Long delay", {{SwDelayK, 0.6f}, {SwDryK, 0.85f}, {SwWetK, 0.85f}}},
+               {"Narrow", {{SwSpreadK, 0.f}}},
+               {"Cross feed", {{SwCrossK, 0.5f}, {SwDryK, 0.9f}, {SwWetK, 0.85f}}},
+               {"Negative cross", {{SwCrossK, -0.6f}, {SwDryK, 0.85f}, {SwWetK, 0.85f}}},
+               {"Wet only", {{SwDryK, 0.f}, {SwWetK, 1.f}}},
+               {"Inverted wet", {{SwDryK, 0.85f}, {SwWetK, -0.85f}}},
+               {"Vibrato", {{SwOrder, 1.f}, {SwDryK, 0.f}, {SwWetK, 1.f}, {SwSpeedK, 0.85f}, {SwDepthK, 0.3f}}},
+               {"Choir", {{SwOrder, 8.f}, {SwSpeedK, 0.6f}, {SwDelayK, 0.4f}, {SwDryK, 0.95f}, {SwWetK, 0.9f}}}};
   p.editorWidth = 640;
   p.ownTitleBand = true;
   return p;
@@ -430,11 +555,26 @@ PluginInfo phaser() {
   p.params[VpEchoLaw] = ch("Echo law", {"1", "2"}, 0);
   p.params[VpLatencyLaw] = ch("Latency law", {"1", "2"}, 0);
   p.presets = {{"Classic four", {}},
-               {"Deep twelve", {{VpModel, 0.f}, {VpStages, 4.f}, {VpFeedback, 0.6f}, {VpRate, 0.12f}}},
-               {"Jet sweep", {{VpModel, 0.f}, {VpStages, 3.f}, {VpFeedback, 0.85f}, {VpWave, 1.f}, {VpRate, 0.08f}, {VpFreqMin, 120.f}, {VpFreqMax, 6000.f}}},
+               {"Deep twelve", {{VpModel, 0.f}, {VpStages, 4.f}, {VpFeedback, 0.6f}, {VpRate, 0.12f}, {VpMix, 0.7f}}},
+               {"Jet sweep", {{VpModel, 0.f}, {VpStages, 3.f}, {VpFeedback, 0.85f}, {VpWave, 1.f}, {VpRate, 0.08f}, {VpFreqMin, 120.f}, {VpFreqMax, 6000.f}, {VpMix, 0.4f}}},
                {"Synced pulse", {{VpModel, 0.f}, {VpSync, 1.f}, {VpSyncRate, 4.f}, {VpWave, 2.f}, {VpTension, 0.7f}}},
                {"Echo phase", {{VpDelayOn, 1.f}, {VpFeedback, 0.5f}, {VpDelayKeep, 1.f}}},
-               {"Hot analog", {{VpEngine, 1.f}, {VpHq, 1.f}, {VpDrive, 9.f}, {VpFeedback, 0.7f}, {VpColorGain, 6.f}, {VpRate, 0.2f}}}};
+               {"Hot analog", {{VpEngine, 1.f}, {VpHq, 1.f}, {VpDrive, 9.f}, {VpFeedback, 0.7f}, {VpColorGain, 2.f}, {VpRate, 0.2f}}},
+               // K-481 batch 22 (2026-12-16): more by use (target 20).
+               {"Slow sweep", {{VpRate, 0.1f}}},
+               {"Fast sweep", {{VpRate, 3.f}}},
+               {"Legacy eight", {{VpModel, 0.f}, {VpStages, 2.f}, {VpMix, 0.7f}}},
+               {"Legacy twelve", {{VpModel, 0.f}, {VpStages, 4.f}, {VpRate, 0.25f}, {VpMix, 0.7f}}},
+               {"Deep feedback", {{VpFeedback, 0.8f}}},
+               {"Inverted feedback", {{VpInvertFb, 1.f}, {VpFeedback, 0.6f}, {VpMix, 0.4f}}},
+               {"Synced eighths", {{VpSync, 1.f}, {VpSyncRate, 3.f}}},
+               {"Manual notch", {{VpManual, 1.f}, {VpManualFreq, 4000.f}, {VpMix, 0.3f}}},
+               {"Square steps", {{VpWave, 2.f}, {VpRate, 0.5f}}},
+               {"Random steps", {{VpWave, 5.f}, {VpRate, 2.f}}},
+               {"Light mix", {{VpMix, 0.25f}}},
+               {"Full wet", {{VpMix, 1.f}}},
+               {"Driven", {{VpDrive, 6.f}, {VpFeedback, 0.6f}}},
+               {"Echo sweep", {{VpDelayOn, 1.f}, {VpDelayMix, 0.3f}, {VpRate, 0.2f}}}};
   p.editorWidth = 820;
   p.ownTitleBand = true;
   // K-2: new instances start at the reference plugin's defaults (echo time and mix keep

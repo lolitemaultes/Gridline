@@ -1,5 +1,10 @@
 // Gridline — AI assistants in the app (SC-07, see McpUi.h).
+#include "A11yTree.h"  // K-475 A6
+#include "CaptureUi.h"
 #include "McpUi.h"
+#include "GsfControls.h"
+#include "../core/GsfCommands.h"
+#include "CaptureUi.h"
 #include "LayoutShellUi.h"
 #include <algorithm>
 #include <cstdio>
@@ -10,6 +15,8 @@
 #include "../../third_party/imgui/imgui.h"
 #include "../core/BrowserIndex.h"
 #include "../core/I18n.h"
+#include "../host/SafeMode.h"
+#include "../host/HostedPlugins.h"
 #include "../core/LayoutPreset.h"
 #include "../core/Log.h"
 #include "../core/Mcp.h"
@@ -20,14 +27,18 @@
 #include "../core/Secrets.h"
 #include "../host/PluginScan.h"
 #include "App.h"
+#include "AudioRecordUi.h"
 #include "BrowserUi.h"
 #include "CommandPaletteUi.h"
 #include "LayoutPresets.h"
 #include "ExportUi.h"
+#include "HostedUi.h"
 #include "ProgressUi.h"
 #include "ScriptUi.h"
 #include "Theme.h"
 #include "UiWake.h"
+#include "PluginReportUi.h"
+#include "VersionsUi.h"
 #include "Widgets.h"
 
 namespace gl::mcpui {
@@ -121,25 +132,24 @@ void ensureEnv(App& a) {
   e.editsOffMessage =
       "Changes are switched off: the user can enable \"Allow assistants to change the project and write files\" in Gridline's "
       "Settings > Integrations.";
+  // The state installed plugins have now, not the one they had when the project was last saved.
+  e.songSnapshot = [&a] {
+    captureHostedStates(a);
+    return a.doc.song();
+  };
   // J-61: renders, loudness and exports run on worker threads; projects with
   // hosted plugins render on this thread (their offline instances need it).
   e.jobs.background = true;
-  e.jobs.runInline = [&a] {
-    const Song& s = a.doc.song();
-    for (const auto& c : s.channels)
-      if (isHostedType(c.plugin.type)) return true;
-    for (const auto& m : s.mixer)
-      for (const auto& sl : m.slots)
-        if (isHostedType(sl.plugin.type)) return true;
-    return false;
-  };
+  e.jobs.runInline = [&a] { return host::mayMakeHosted(a.doc.song()); };
   // K-281: what only the app can do: the command palette's rows, the windows, the settings.
   e.app.commands = [&a] {
     std::vector<mcp::AppBridge::Command> v;
     for (const auto& c : cmdpalette::commandList(a)) {
       mcp::AppBridge::Command r;
       r.id = c.id;
-      r.kind = c.kind == cmdpal::Kind::Window ? "window" : c.kind == cmdpal::Kind::Setting ? "setting" : c.kind == cmdpal::Kind::Plugin ? "plugin" : "command";
+      // K-535: a help topic row says so (list_commands leaves those to the help tool; they read as commands before)
+      r.kind = c.kind == cmdpal::Kind::Window ? "window" : c.kind == cmdpal::Kind::Setting ? "setting" : c.kind == cmdpal::Kind::Plugin ? "plugin"
+               : c.kind == cmdpal::Kind::Help ? "help" : "command";
       r.label = c.label;
       r.path = c.path;
       r.shortcut = c.shortcut;
@@ -149,9 +159,35 @@ void ensureEnv(App& a) {
       r.checked = c.checked;
       v.push_back(std::move(r));
     }
+    // GSF G3: the commands GSF parts registered, by path (one undo step each)
+    for (const gsf::Command* c : gsf::listCommands()) {
+      mcp::AppBridge::Command r;
+      r.id = "gsf:" + c->path;
+      r.kind = "command";
+      r.label = c->label;
+      r.path = c->path;
+      r.hint = c->hint;
+      r.enabled = gsf::commandEnabled(*c, a.doc);
+      v.push_back(std::move(r));
+    }
     return v;
   };
-  e.app.runCommand = [&a](const std::string& id, bool& queued, std::string& err) { return cmdpalette::runNow(a, id, queued, err); };
+  e.app.runCommand = [&a](const std::string& id, bool& queued, std::string& err) {
+    if (id.rfind("gsf:", 0) == 0) {  // GSF G3: a part's command by its path
+      queued = false;
+      return gsf::runCommand(a.doc, id.substr(4), &err);
+    }
+    a.assistantStopped = false;
+    a.assistantFrames = 2;
+    bool ran = cmdpalette::runNow(a, id, queued, err);
+    if (a.quitRequested && a.stopsAssistant()) a.quitRequested = false;
+    a.assistantFrames = queued ? 16 : 0;  // (a key press is sent within the next frames, once its window has the keys)
+    if (a.assistantStopped) {
+      ran = false;
+      err = "that would close Gridline or replace the open project: ask the user to do it in Gridline";
+    }
+    return ran;
+  };
   e.app.windows = [&a] {
     std::vector<mcp::AppBridge::Window> v;
     for (const auto& w : cmdpalette::windowList(a)) v.push_back({w.name, w.open});
@@ -164,6 +200,11 @@ void ensureEnv(App& a) {
   e.app.layout = [] { return std::string(layout::id(layoutui::active())); };
   e.app.setLayout = [&a](const std::string& id, std::string& err) {
     const layout::Preset p = layout::fromId(id);
+    if (layout::retiredId(id)) {  // K-534: say so plainly (the data stays)
+      err = "Clips and Smooth are not in this version of Gridline (they are being rebuilt). The project's clips and track data are kept. "
+            "Available layouts: Studio, Tracker";
+      return false;
+    }
     if (std::string(layout::id(p)) != id || !layout::available(p, a.settings)) {
       err = "no layout \"" + id + "\"";
       return false;
@@ -174,15 +215,33 @@ void ensureEnv(App& a) {
   };
   e.app.browse = [&a](const std::string& query, size_t limit) {
     browserui::ensureIndex(a);
-    std::vector<mcp::AppBridge::LibraryFile> v;
-    for (const browse::FileMeta& m : browserui::index().search(browse::parseQuery(query), limit)) {
-      mcp::AppBridge::LibraryFile f;
-      f.path = m.path, f.kind = browse::kindName(m.kind), f.seconds = m.seconds, f.bpm = m.bpm, f.key = m.key, f.minor = m.minor;
-      f.tags = m.tags;
-      for (const auto& t : m.fileTags) f.tags.push_back(t);
-      v.push_back(std::move(f));
-    }
-    return v;
+    if (browse::parseQuery(query).fitsMin >= 0) browserui::fitToSong(a);  // K-478 L5: fits: scores against the song at the playhead
+    return mcp::librarySearch(browserui::index(), query, limit);
+  };
+  e.app.similar = [&a](const std::string& path, size_t count, bool samePack, bool anyType) {  // K-478 L5
+    browserui::ensureIndex(a);
+    return mcp::librarySimilar(browserui::index(), path, count, samePack, anyType);
+  };
+  e.app.libraryStatus = [&a] {  // K-478 L5
+    browserui::ensureIndex(a);
+    std::vector<std::string> roots;
+    for (const auto& r : browserui::indexRoots(a)) roots.push_back(r.first);
+    return mcp::libraryStatus(browserui::index(), roots);
+  };
+  // K-472 V2: the project's versions.
+  e.app.versions = [&a] { return versionsui::listJson(a); };
+  e.app.capture = [&a](const std::string& action, const Json& args, std::string& err) { return capture::mcpCall(a, action, args, err); };  // K-479 P6b
+  e.app.pluginReport = [&a] { return pluginreportui::liveJson(a); };  // K-473
+  e.app.ui = [&a](const std::string& action, const Json& args, std::string& err) { return gsf::mcpUi(a, action, args, err); };  // GSF G7
+  e.app.uiTree = [](const Json& args, std::string& err) { return a11ytree::uiTree(args, err); };  // K-475 A6
+  e.app.keepVersion = [&a](const std::string& note, std::string& err) {
+    return versionsui::keepNow(a, note.empty() ? "kept by an assistant" : "kept by an assistant: " + note, err);
+  };
+  e.app.restoreVersion = [&a](const std::string& id, bool keepCurrent, std::string& err) {
+    a.assistantFrames = 0;  // (a tool of its own, allowed by the user's switch: not a command that ends in it)
+    const bool ok = versionsui::restore(a, id, &err, keepCurrent);
+    if (!ok && err.empty()) err = "the version is damaged (a card offers the nearest good version)";  // K-472 V8
+    return ok;
   };
   e.app.libraryRoots = [&a] {
     std::vector<std::string> v;
@@ -296,7 +355,7 @@ std::string desktopConfig() {
 }  // namespace
 
 void tick(App& a) {
-  if (!a.settings.getBool("mcp.enabled")) {
+  if (!a.settings.getBool("mcp.enabled") || host::safemode::on()) {  // K-473: off in safe mode
     if (M.ep && M.ep->running()) stopServer();
     if (M.env) mcp::pollJobs(*M.env);  // jobs still finishing after the switch went off
     M.error.clear();
@@ -308,6 +367,8 @@ void tick(App& a) {
   e.propose = a.settings.getBool("mcp.propose");  // K-92
   e.allowScripts = a.settings.getBool("scripts.enabled");
   e.projectPath = a.projectFile();
+  e.renderedDir = renderedDir(a);
+  e.renderRate = std::max(8000, static_cast<int>(std::lround(a.engine.sampleRate())));
   e.exportDir = a.settings.getString("mcp.exportFolder");
   e.factoryData = a.settings.getString("import.flData");
   e.scriptLimits = projectScriptLimits(a);
@@ -344,6 +405,7 @@ void tick(App& a) {
   }
   // An editor holding an undo group open (live script preview, a drag) keeps
   // requests waiting: an assistant step must never land inside the user's.
+  a11ytree::setClientConnected(M.ep->running() && M.ep->sessionCount() > 0);  // K-475 A6: keep the tree fresh for ui_tree
   if (M.ep->running() && a.doc.groupDepth() == 0) M.ep->poll(0);
   else mcp::pollJobs(e);
 }
@@ -366,11 +428,22 @@ void shutdown() {
 // K-281 (tests): "mcp call <tool> <json arguments>" runs one tool call through an in-app session
 // (edits allowed) and prints "MCP RESULT <tool> <reply>" on one line. JSON in single quotes.
 bool devCommand(App& a, const std::vector<std::string>& args) {
-  if (args.size() < 2 || args[0] != "call") return false;
+  if (args.size() < 2 || (args[0] != "call" && args[0] != "run")) return false;
   ensureEnv(a);
   mcp::Environment& e = *M.env;
+  if (args[0] == "run") {  // K-483: "mcp run <command id>": as run_command, without its list of refused names
+    std::string id = args[1], err;
+    for (size_t i = 2; i < args.size(); ++i) id += " " + args[i];
+    bool queued = false;
+    const bool ran = e.app.runCommand(id, queued, err);
+    std::printf("MCP RUN %s: %s%s\n", id.c_str(), ran ? (queued ? "queued" : "ran") : "refused: ", err.c_str());
+    std::fflush(stdout);
+    return true;
+  }
   e.allowEdits = true;
   e.projectPath = a.projectFile();
+  e.renderedDir = renderedDir(a);
+  e.renderRate = std::max(8000, static_cast<int>(std::lround(a.engine.sampleRate())));
   static std::unique_ptr<mcp::Session> session;
   if (!session) {
     session = std::make_unique<mcp::Session>(e);
@@ -419,13 +492,15 @@ void settingsPage(App& a, float fieldW) {
   label("Changes");
   bool edits = st.getBool("mcp.allowEdits");
   if (ImGui::Checkbox(tr("Allow assistants to change the project and write files"), &edits)) st.set("mcp.allowEdits", edits);
+  ui::Hint("Off: assistants can only look at the project and measure it. Every change is one undo step labelled AI");
   {  // K-92: the Propose level
     bool prop = st.getBool("mcp.propose");
+    label("");  // (K-677: in the column of the switches above)
     if (!edits) ImGui::BeginDisabled();
-    if (ImGui::Checkbox(tr("Propose changes first (accept or discard each in the AI assistant panel)"), &prop)) st.set("mcp.propose", prop);
+    if (ImGui::Checkbox(tr("Propose changes first"), &prop)) st.set("mcp.propose", prop);
     if (!edits) ImGui::EndDisabled();
+    ui::Hint("Each change waits until you accept or discard it in Tools > AI assistant activity");
   }
-  ui::Hint("Off: assistants can only look at the project and measure it. Every change is one undo step labelled AI");
   label("Status");
   {
     std::string s;
@@ -460,10 +535,10 @@ void settingsPage(App& a, float fieldW) {
   label("Listen on");
   {
     namespace L = mcp::listen;
-    static const char* names[4] = {"This computer only", "This computer, WSL and virtual machines", "A specific address", "All networks"};
+    static const char* names[4] = {i18n::N_("This computer only"), i18n::N_("This computer, WSL and virtual machines"), i18n::N_("A specific address"),
+                                   i18n::N_("All networks")};
     const L::Mode cur = L::modeFromId(st.getString("mcp.listen"));
-    ImGui::SetNextItemWidth(fieldW);
-    if (ImGui::BeginCombo("##mcplisten", tr(names[static_cast<int>(cur)]))) {
+    if (ui::BeginCombo("##mcplisten", tr(names[static_cast<int>(cur)]), fieldW)) {
       for (int i = 0; i < 4; ++i) {
         if (i > 0) ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.danger));
         if (ImGui::Selectable(tr(names[i]), i == static_cast<int>(cur))) {
@@ -527,19 +602,22 @@ void settingsPage(App& a, float fieldW) {
     // pressed): opening the page, hovering it or the command palette reading it never reads the
     // Keychain, which can wait on a macOS password prompt.
     const bool known = tokenKnown();
-    std::string shown = !known ? std::string(tr("(not read yet: Show or Copy reads it)"))
+    std::string shown = !known ? std::string(tr("Not read yet"))
                         : M.revealToken ? M.token
                                         : std::string(M.token.size(), '*').substr(0, 24);
-    ui::TextFit(shown.c_str(), std::max(80.0f, fieldW - 150), known ? P.text : P.textFaint, false);
+    // K-545: the three buttons take the width of their words; Show keeps the wider of Show and Hide.
+    const float showW = std::max({50.0f, ui::TextButtonWidth("Show"), ui::TextButtonWidth("Hide")});
+    const float copyW = std::max(50.0f, ui::TextButtonWidth("Copy")), newW = std::max(50.0f, ui::TextButtonWidth("New"));
+    ui::TextFit(shown.c_str(), std::max(80.0f, fieldW - (showW + copyW + newW)), known ? P.text : P.textFaint, false);
     ImGui::SameLine();
-    if (ui::TextButton(M.revealToken ? tr("Hide") : tr("Show"), false, 50)) {
+    if (ui::TextButton(M.revealToken ? tr("Hide") : tr("Show"), false, showW)) {
       if (!M.revealToken) token(a);
       M.revealToken = !M.revealToken;
     }
     ImGui::SameLine();
-    if (ui::TextButton(tr("Copy"), false, 50, "Copy the token to the clipboard")) ImGui::SetClipboardText(token(a).c_str());
+    if (ui::TextButton(tr("Copy"), false, copyW, "Copy the token to the clipboard")) ImGui::SetClipboardText(token(a).c_str());
     ImGui::SameLine();
-    if (ui::TextButton(tr("New"), false, 50, "Make a new token: assistants with the old one are refused")) newToken(a);
+    if (ui::TextButton(tr("New"), false, newW, "Make a new token: assistants with the old one are refused")) newToken(a);
   }
   label("");
   ImGui::TextColored(theme::vec(P.textFaint), "%s %s", tr("Token kept in:"),
@@ -605,18 +683,16 @@ void drawActivityWindow(App& a) {
   // K-92: the permission level, the proposals waiting for an answer and the conversation.
   {
     static const char* levels[] = {i18n::N_("Read only"), i18n::N_("Propose"), i18n::N_("Allow changes")};
-    const int cur = !a.settings.getBool("mcp.allowEdits") ? 0 : a.settings.getBool("mcp.propose") ? 1 : 2;
+    static const char* hints[] = {i18n::N_("Assistants read the project; every change is refused"),
+                                  i18n::N_("Each change waits here for you to accept or discard it"),
+                                  i18n::N_("Assistants change the project and write files; each change is one undo step")};
+    int level = !a.settings.getBool("mcp.allowEdits") ? 0 : a.settings.getBool("mcp.propose") ? 1 : 2;
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(theme::vec(P.textDim), "%s", tr("Assistants may"));
-    for (int k = 0; k < 3; ++k) {
-      ImGui::SameLine(0, k ? 2.0f : theme::kS2);
-      if (ui::TextButton(tr(levels[k]), k == cur, 0,
-                         k == 0   ? tr("Assistants read the project; every change is refused")
-                         : k == 1 ? tr("Each change waits here for you to accept or discard it")
-                                  : tr("Assistants change the project and write files; each change is one undo step"))) {
-        a.settings.set("mcp.allowEdits", k > 0);
-        a.settings.set("mcp.propose", k == 1);
-      }
+    ImGui::SameLine(0, theme::kS2);
+    if (ui::Segmented("assistantsmay", levels, 3, &level, 0, 0, hints)) {  // K-570 b: one choice, one joined bar
+      a.settings.set("mcp.allowEdits", level > 0);
+      a.settings.set("mcp.propose", level == 1);
     }
   }
   if (M.env && !M.env->proposals.empty()) {
@@ -668,9 +744,9 @@ void drawActivityWindow(App& a) {
   ImGui::SameLine();
   if (ui::TextButton(tr("Clear")) && M.env) M.env->log.clear();
   ImGui::Separator();
-  if (ImGui::BeginTable("##mcplog", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
+  if (ui::BeginRowTable("##mcplog", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, 64);
+    ImGui::TableSetupColumn(tr(C_("clock time", "Time")), ImGuiTableColumnFlags_WidthFixed, 64);
     ImGui::TableSetupColumn(tr("Assistant"), ImGuiTableColumnFlags_WidthFixed, 110);
     ImGui::TableSetupColumn(tr("Action"), ImGuiTableColumnFlags_WidthFixed, 130);
     ImGui::TableSetupColumn(tr("Result"), ImGuiTableColumnFlags_WidthStretch);

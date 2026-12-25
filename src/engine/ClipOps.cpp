@@ -1,11 +1,14 @@
 // Gridline — audio clip workflow (J-8). See ClipOps.h.
 #include "ClipOps.h"
+#include "../core/ClipLock.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <unordered_map>
+#include "../core/Arrangements.h"
 #include "../core/ClipLoop.h"
 #include "../core/ClipRate.h"
 #include "../core/Meter.h"
@@ -15,10 +18,12 @@
 #include "ClipSource.h"
 #include "LoopFile.h"
 #include "PlaylistTools.h"
+#include "ProvenanceRender.h"
 #include "Render.h"
 #include "Sample.h"
 #include "TimeStretch.h"
 #include "WarpOps.h"
+#include "../core/ClampSafe.h"
 
 namespace fs = std::filesystem;
 
@@ -75,7 +80,7 @@ bool writeAudio(const std::string& dir, const std::string& name, const ed::Audio
   std::error_code ec;
   fs::create_directories(dir, ec);
   path = ed::renderPath(dir, cleanFileName(name), ed::audioHash(a));
-  return ed::writeWavFile(path, ed::makeContent(a), 32);
+  return ed::writeWavFile(path, ed::makeContent(a), 32);  // origin: caller (renders: prov; stretch: an exact map)
 }
 
 }  // namespace
@@ -224,7 +229,7 @@ std::vector<Clip> audioLoopPasses(const Song& song, const Clip& c, const TempoMa
     x.length = p.len;
     x.audioEnd = b;
     x.audioStart = a;
-    if (p.content > 0) x.audioStart = std::clamp(clipSourceAt(song, c, map, static_cast<double>(c.start + p.content)), a, b);
+    if (p.content > 0) x.audioStart = gl::clampSafe(clipSourceAt(song, c, map, static_cast<double>(c.start + p.content)), a, b);
     if (k > 0) x.fadeIn = 0, x.fadeInManual = true, x.fadeInTension = 0;  // the clip's fades: at its own edges only
     if (k + 1 < passes.size()) x.fadeOut = 0, x.fadeOutManual = true, x.fadeOutTension = 0;
     out.push_back(x);
@@ -257,7 +262,7 @@ std::vector<AudibleSpan> clipAudibleSpans(const Song& song, const Clip& c, const
 
 double clipHeardSourceAt(const std::vector<AudibleSpan>& spans, const Song& song, const TempoMap& map, double tick) {
   for (const AudibleSpan& sp : spans)
-    if (tick >= sp.t0 && tick < sp.t1) return std::clamp(clipSourceAt(song, sp.pass, map, tick), sp.s0, sp.s1);
+    if (tick >= sp.t0 && tick < sp.t1) return gl::clampSafe(clipSourceAt(song, sp.pass, map, tick), sp.s0, sp.s1);
   return std::numeric_limits<double>::quiet_NaN();
 }
 
@@ -560,8 +565,8 @@ float normalizeClip(Song& song, ObjectId id, double targetDb) {
   double a = 0, b = 0;
   if (!c || !sourceWindow(song, *c, smp, a, b) || !std::isfinite(targetDb)) return 0.f;
   const auto n = static_cast<int64_t>(smp->frames());
-  const auto f0 = std::clamp<int64_t>(static_cast<int64_t>(std::llround(a * smp->sampleRate)), 0, n);
-  const auto f1 = std::clamp<int64_t>(static_cast<int64_t>(std::llround(b * smp->sampleRate)), f0, n);
+  const auto f0 = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(a * smp->sampleRate)), 0, n);
+  const auto f1 = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(b * smp->sampleRate)), f0, n);
   const auto i0 = static_cast<size_t>(f0);
   const auto i1 = static_cast<size_t>(f1);
   if (i1 <= i0) return 0.f;
@@ -672,7 +677,7 @@ bool resetClipStretch(Song& song, ObjectId id) {
 int refitClipsToTempo(Song& song, const std::vector<Clip>& before, const TempoMap& oldMap, const TempoMap& newMap) {
   int changed = 0;
   for (const Clip& b : before) {
-    if (b.kind != ClipKind::Audio || b.syncBpm > 0) continue;
+    if (b.kind != ClipKind::Audio || b.syncBpm > 0 || b.withVideo) continue;  // (K-94: those have a place of their own)
     Clip* c = song.clip(b.id);
     if (!c || !(*c == b)) continue;  // gone, or changed by the same edit (already placed for the new tempo)
     const Channel* ch = song.channel(b.source);
@@ -699,6 +704,103 @@ int refitClipsToTempo(Song& song, const std::vector<Clip>& before, const TempoMa
     n.length = std::max<Tick>(1, static_cast<Tick>(std::llround(t1 - static_cast<double>(b.start))));
     if (n == b) continue;
     *c = n;
+    ++changed;
+  }
+  return changed;
+}
+
+VideoHold videoHold(const Song& song) {
+  VideoHold h;
+  h.ppq = song.ppq, h.arrangement = song.currentArrangement;
+  if (const VideoSource* v = song.video.shown()) {
+    h.video = v->fingerprint.empty() ? v->name : v->fingerprint;
+    h.start = static_cast<double>(song.video.startFrame) * v->rate.den / std::max<double>(1, v->rate.num);
+    if (const Tick zero = songZero(song); zero > 0) {  // (a clip grid lies before the song)
+      TempoMap map;
+      map.build(song);
+      h.start += map.secondsAt(static_cast<double>(zero));
+    }
+  }
+  return h;
+}
+
+bool hasVideoClips(const Song& song) {
+  return std::any_of(song.playlist.begin(), song.playlist.end(), [](const Clip& c) { return c.withVideo; });
+}
+
+namespace {
+// Does the clip run at the picture's own speed, forwards, once?
+bool atVideoSpeed(const Song& song, const Clip& c) {
+  const Channel* ch = song.channel(c.source);
+  return ch && c.kind == ClipKind::Audio && !c.loop && !c.reverse && c.syncBpm <= 0 && c.warp.empty() && std::fabs(clipRate(*ch, c).speed - 1.0) < 1e-9 &&
+         !clipPlaysReversed(*ch, c);
+}
+
+Clip placedWithVideo(const Song& song, const Clip& b, double videoStart, const TempoMap& oldMap, const TempoMap& map) {
+  Clip n = b;
+  // Its left edge: the wanted one while the clip still starts where that put it (within the tick, or cut by the song's
+  // start); trimmed since, where it starts now.
+  const Tick first = songZero(song);
+  const double start = static_cast<double>(b.start);
+  const double tick = b.start > first ? oldMap.secondsAt(start) - oldMap.secondsAt(start - 1) : 0;
+  const double over = b.audioStart - b.videoEdge;
+  if (over < -1e-9 || (b.start > first && over > tick * (1 - 1e-6))) n.videoEdge = b.audioStart;
+  // Its right edge: the second of the sound it played to; all of it when that is within about a tick of the end.
+  const double zero = oldMap.secondsAt(start) - b.audioStart, last = start + static_cast<double>(song.clipLength(b));
+  double cut = oldMap.secondsAt(last) - zero, a = 0, end = 0;
+  SamplePtr smp;
+  if (sourceWindow(song, b, smp, a, end) || (b.audioEnd > b.audioStart && (end = b.audioEnd) > 0)) {
+    if (end - cut <= 0.51 * (oldMap.secondsAt(last) - oldMap.secondsAt(std::max(0.0, last - 1)))) cut = end;
+    else n.audioEnd = cut;
+  }
+  const double at = videoStart + n.videoEdge;
+  n.start = at <= map.secondsAt(static_cast<double>(first)) ? first : static_cast<Tick>(std::ceil(map.tickAtSeconds(at) - 1e-6));
+  n.audioStart = std::max(n.videoEdge, map.secondsAt(static_cast<double>(n.start)) - videoStart);
+  if (n.audioStart >= cut) {  // all of it before the song's start: nothing to hear, and it comes back with the video
+    n.audioEnd = cut, n.audioStart = std::max(0.0, cut - 1e-6);
+  }
+  n.length = std::max<Tick>(1, static_cast<Tick>(std::llround(map.tickAtSeconds(std::max(0.0, videoStart + cut)) - static_cast<double>(n.start))));
+  return n;
+}
+}  // namespace
+
+void placeWithVideo(const Song& song, Clip& clip, double seconds) {
+  TempoMap map;
+  map.build(song);
+  const double zero = videoHold(song).start, first = map.secondsAt(static_cast<double>(songZero(song)));
+  clip.withVideo = true, clip.videoEdge = 0;
+  clip.start = zero <= first ? songZero(song) : static_cast<Tick>(std::ceil(map.tickAtSeconds(zero) - 1e-6));
+  clip.audioStart = std::max(0.0, map.secondsAt(static_cast<double>(clip.start)) - zero), clip.audioEnd = 0;
+  if (clip.audioStart >= seconds) clip.audioEnd = seconds, clip.audioStart = std::max(0.0, seconds - 1e-6);  // all of it before the song
+  clip.length = std::max<Tick>(1, static_cast<Tick>(std::llround(map.tickAtSeconds(std::max(0.0, zero + seconds)) - static_cast<double>(clip.start))));
+}
+
+int keepClipsWithVideo(Song& song, const std::vector<Clip>& before, const VideoHold& was, const TempoMap& oldMap, const TempoMap& newMap) {
+  if (!hasVideoClips(song)) return 0;
+  const VideoHold now = videoHold(song);
+  const bool gone = song.video.shown() == nullptr;
+  // Another arrangement, or another resolution: every clip is put in its place, whatever it was.
+  const bool all = now.arrangement != was.arrangement || now.ppq != was.ppq;
+  const bool moved = all || oldMap.signature() != newMap.signature() || (now.video == was.video && now.start != was.start);
+  std::unordered_map<ObjectId, const Clip*> old;
+  for (const Clip& b : before) old.emplace(b.id, &b);
+  int changed = 0;
+  for (Clip& c : song.playlist) {
+    if (!c.withVideo) continue;
+    const auto it = old.find(c.id);
+    const bool untouched = it != old.end() && *it->second == c;
+    Clip n = c;
+    if (gone || !atVideoSpeed(song, c)) {
+      n.withVideo = false;
+    } else if (all || untouched) {
+      if (moved) n = placedWithVideo(song, c, now.start, all ? newMap : oldMap, newMap);
+    } else {
+      const double at = newMap.secondsAt(static_cast<double>(c.start)) - c.audioStart;
+      n.withVideo = std::fabs(at - now.start) < 1e-4;
+    }
+    if (!n.withVideo) n.videoEdge = 0;
+    if (n == c) continue;
+    c = n;
     ++changed;
   }
   return changed;
@@ -835,8 +937,8 @@ std::string renderClipStretch(Song& song, ObjectId id, double timeFactor, double
   double a = 0, b = 0;
   if (!c || !sourceWindow(song, *c, smp, a, b) || !std::isfinite(timeFactor) || !(timeFactor > 0) || !std::isfinite(semitones)) return "";
   ed::Audio src = ed::fromSample(*smp);
-  const auto f0 = std::clamp<int64_t>(static_cast<int64_t>(std::llround(a * smp->sampleRate)), 0, src.frames());
-  const auto f1 = std::clamp<int64_t>(static_cast<int64_t>(std::llround(b * smp->sampleRate)), f0, src.frames());
+  const auto f0 = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(a * smp->sampleRate)), 0, src.frames());
+  const auto f1 = gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(b * smp->sampleRate)), f0, src.frames());
   if (f1 <= f0) return "";
   ed::Audio win = ed::makeAudio(src.rate, src.channels, f1 - f0);
   std::copy(src.L.begin() + f0, src.L.begin() + f1, win.L.begin());
@@ -847,14 +949,12 @@ std::string renderClipStretch(Song& song, ObjectId id, double timeFactor, double
   const Channel old = *song.channel(c->source);
   std::string path;
   if (!writeAudio(dir, old.name + " stretched", out, path)) return "";
-  {  // J-219: the stretched file is [a, b) of the original (Track Receipt)
-    receipt::Origin o;
-    o.source = old.plugin.data;
-    o.start = a, o.end = b;
-    o.speed = out.frames() > 0 ? (b - a) / (static_cast<double>(out.frames()) / out.rate) : 1.0;
-    o.reverse = c->reverse;
-    o.kind = "stretch";
-    receipt::writeOrigin(path, o);
+  {  // J-219 / K-321 c: the stretched file is [a, b) of the original, forward, as an exact map
+    // (the clip stays reversed and plays the new file backwards, as it played the old one).
+    const receipt::OriginV2 o = prov::linear(old.plugin.data.substr(0, old.plugin.data.find('\n')), a, b,
+                                             static_cast<double>(out.frames()) / out.rate, false, "stretch");
+    prov::write(path, o);
+    prov::remember(song, path, o);
   }
   // K-85: the markers follow into the stretched file ([a, b) scaled by its
   // length), so the rendered clip keeps its warp.
@@ -888,32 +988,9 @@ std::string renderClipStretch(Song& song, ObjectId id, double timeFactor, double
 }
 
 namespace {
-// J-219: a render names the files that went into it (Track Receipt maps its
-// uses back to them; which parts of them is not known).
-void noteRender(const Song& song, const std::set<ObjectId>& keep, const std::string& path) {
-  receipt::Origin o;
-  o.rangeKnown = false;
-  o.kind = "render";
-  std::set<std::string> seen;
-  for (const auto& c : song.playlist) {
-    if (!keep.count(c.id) || c.muted) continue;
-    std::vector<ObjectId> chans;
-    if (c.kind == ClipKind::Audio) chans.push_back(c.source);
-    else if (const Pattern* p = song.pattern(c.pattern)) {
-      for (const auto& [ch, st] : p->steps) chans.push_back(ch);
-      for (const auto& [ch, n] : p->notes) chans.push_back(ch);
-    }
-    for (ObjectId id : chans)
-      if (const Channel* ch = song.channel(id); ch && !ch->plugin.data.empty() && ch->plugin.data.front() == '/' && seen.insert(ch->plugin.data).second)
-        o.sources.push_back(ch->plugin.data);
-  }
-  if (o.sources.empty()) return;
-  o.source = o.sources.front();
-  receipt::writeOrigin(path, o);
-}
-
-// Renders `keep` clips over [a, b) with a neutral master. Empty on failure.
-bool renderSpan(const Song& song, const std::set<ObjectId>& keep, Tick a, Tick b, double sr, ed::Audio& out) {
+// Renders `keep` clips over [a, b) with a neutral master. Empty on failure. K-321 c: `origin`
+// gets the exact trail of the render (which seconds of which file sound where in it).
+bool renderSpan(const Song& song, const std::set<ObjectId>& keep, Tick a, Tick b, double sr, ed::Audio& out, receipt::OriginV2& origin) {
   Song r = song;
   std::vector<Clip> kept;
   for (const auto& c : r.playlist)
@@ -937,13 +1014,16 @@ bool renderSpan(const Song& song, const std::set<ObjectId>& keep, Tick a, Tick b
     m.eqGain = {0.0f, 0.0f, 0.0f};
     for (auto& s : m.slots) s.enabled = false;
   }
+  const prov::Recorder rec(r);
   RenderOptions opt;
   opt.sampleRate = static_cast<int>(sr);
+  opt.tapPass = rec.pass();
   AudioBuffer buf = renderSong(r, opt);
   TempoMap map;
   map.build(r);
   const auto n = static_cast<int64_t>(std::llround(map.secondsAt(static_cast<double>(b - a)) * sr));
   if (n <= 0) return false;
+  origin = rec.origin(static_cast<double>(n) / sr);
   out = ed::makeAudio(sr, 2, n);
   for (int64_t i = 0; i < n && static_cast<size_t>(i) < buf.frames; ++i) {
     out.L[static_cast<size_t>(i)] = buf.at(0, static_cast<size_t>(i));
@@ -956,10 +1036,11 @@ bool renderSpan(const Song& song, const std::set<ObjectId>& keep, Tick a, Tick b
 std::string renderClipsToWav(const Song& song, const std::set<ObjectId>& keep, Tick a, Tick b, double sr, const std::string& dir,
                              const std::string& name) {
   ed::Audio au;
-  if (b <= a || !renderSpan(song, keep, a, b, sr, au)) return "";
+  receipt::OriginV2 og;
+  if (b <= a || !renderSpan(song, keep, a, b, sr, au, og)) return "";
   std::string path;
   if (!writeAudio(dir, name, au, path)) return std::string();
-  noteRender(song, keep, path);
+  prov::write(path, og);
   return path;
 }
 
@@ -983,10 +1064,12 @@ ObjectId consolidateClips(Song& song, const std::set<ObjectId>& clips, const std
   }
   if (first || b <= a) return kNoId;
   ed::Audio au;
-  if (!renderSpan(song, clips, a, b, sr, au)) return kNoId;
+  receipt::OriginV2 og;
+  if (!renderSpan(song, clips, a, b, sr, au, og)) return kNoId;
   std::string path;
   if (!writeAudio(dir, name + " consolidated", au, path)) return kNoId;
-  noteRender(song, clips, path);
+  prov::write(path, og);
+  prov::remember(song, path, og);  // K-321 c: the project keeps the trail (same edit)
   ObjectId ch = addSamplerChannel(song, name + " (rendered)", path, kNoId, 0x8A9BA8);
   if (replace) song.playlist.erase(std::remove_if(song.playlist.begin(), song.playlist.end(), [&](const Clip& c) {
                                      return clips.count(c.id) && c.kind != ClipKind::Automation;
@@ -1013,7 +1096,7 @@ ObjectId bounceTrack(Song& song, int track, const std::string& dir, double sr) {
   // First empty track below the source.
   int dest = -1;
   for (int t = track + 1; t < kMaxPlaylistTracks && dest < 0; ++t) {
-    bool used = false;
+    bool used = cliplock::locked(song, t);  // K-581
     for (const auto& c : song.playlist) used = used || (c.track == t && c.id != id);
     if (!used) dest = t;
   }

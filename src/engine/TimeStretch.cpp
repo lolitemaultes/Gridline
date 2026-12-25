@@ -6,6 +6,7 @@
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
 #include "TimeStretch.h"
+#include "../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
@@ -55,7 +56,7 @@ constexpr double kLiveIntervalSec = 0.03;
 // K-431: finite / range guards for all stretch entry points (offline & realtime).
 inline double finiteOr(double v, double fallback) { return std::isfinite(v) ? v : fallback; }
 inline double clampFinite(double v, double lo, double hi, double fallback) {
-  return std::clamp(std::isfinite(v) ? v : fallback, lo, hi);
+  return gl::clampSafe(std::isfinite(v) ? v : fallback, lo, hi);
 }
 inline double safeSampleRate(double sr) { return clampFinite(sr, 8000.0, 384000.0, 44100.0); }
 inline constexpr int64_t kMaxRenderClipFrames = int64_t{64} * 1024 * 1024;  // ~24 min stereo @ 44.1 kHz (~512 MiB)
@@ -240,7 +241,7 @@ struct StreamRun {
     // Start-up input: to where the map is one output latency in (the engine
     // infers its starting rate from it), plus the input latency.
     const int64_t seekRaw = static_cast<int64_t>(std::llround(xq(q + outLat) + inLat)) - base;
-    const int seekLength = static_cast<int>(std::clamp<int64_t>(seekRaw, inLat, kMaxStreamGive));
+    const int seekLength = static_cast<int>(gl::clampSafe<int64_t>(seekRaw, inLat, kMaxStreamGive));
     e.outputSeek(PaddedIn{in, n, base}, seekLength);
     fed = base + seekLength;  // input frames given to the engine so far
     scratch.assign(static_cast<size_t>(nch), std::vector<float>(static_cast<size_t>(blk), 0.0f));
@@ -357,7 +358,7 @@ void stretchPitched(const float* const* in, int nch, int64_t n, float* const* ou
   // intermediate frames up to j · pitch + hw.
   int64_t done = 0;
   auto resampleTo = [&](int64_t upTo) {
-    upTo = std::clamp<int64_t>(upTo, done, outLen);
+    upTo = gl::clampSafe<int64_t>(upTo, done, outLen);
     for (int64_t j = done; j < upTo; ++j) {
       const double p = static_cast<double>(j) * pitch;
       if (nch == 2)
@@ -757,8 +758,8 @@ void renderInto(RenderedClip& rc, const ClipRequest& r) {
   const double warpBase = finiteOr(r.warpBase, 0.0);
   const auto total = static_cast<int64_t>(s.frames());
   // Source window in frames; reversed clips read the reversed sample.
-  const auto a1 = std::clamp<int64_t>(static_cast<int64_t>(std::floor(srcStart * sr)), 0, total);
-  const auto b1 = std::clamp<int64_t>(static_cast<int64_t>(std::ceil(srcEnd * sr)), a1, total);
+  const auto a1 = gl::clampSafe<int64_t>(static_cast<int64_t>(std::floor(srcStart * sr)), 0, total);
+  const auto b1 = gl::clampSafe<int64_t>(static_cast<int64_t>(std::ceil(srcEnd * sr)), a1, total);
   // rc.L / rc.R are sized (and silent) already: the audio thread may read
   // them up to rc.readyFrames while this runs.
   if (b1 - a1 <= 1 || rc.frames() <= 0) return;
@@ -774,7 +775,7 @@ void renderInto(RenderedClip& rc, const ClipRequest& r) {
   std::vector<float> L(static_cast<size_t>(n)), R(static_cast<size_t>(n));
   for (int64_t i = 0; i < n; ++i) {
     const int64_t k = r.reverse ? (total - 1 - (a + i)) : a + i;
-    const auto kk = static_cast<size_t>(std::clamp<int64_t>(k, 0, total - 1));
+    const auto kk = static_cast<size_t>(gl::clampSafe<int64_t>(k, 0, total - 1));
     L[static_cast<size_t>(i)] = s.left[kk];
     R[static_cast<size_t>(i)] = s.right[kk];
   }
@@ -830,7 +831,7 @@ void renderInto(RenderedClip& rc, const ClipRequest& r) {
   // playback uses it while the rest renders.
   int64_t published = 0;
   const Progress pr = [&](int64_t done) {
-    const int64_t upTo = std::clamp<int64_t>(done, 0, len);
+    const int64_t upTo = gl::clampSafe<int64_t>(done, 0, len);
     if (upTo <= published) return;
     if (nch == 1) std::copy(out[0] + published, out[0] + upTo, rc.R.begin() + published);
     published = upTo;
@@ -1221,7 +1222,7 @@ struct Voice::Impl {
   int rbStep(Reader rd, void* ctx, double speed, double target) {
     rbSet(speed, glideBy(target, kChunk));
     inAcc += std::max(kRbMinRate, speed) * kChunk;
-    const int k = std::clamp(static_cast<int>(std::floor(inAcc)), 0, inCap);
+    const int k = gl::clampSafe(static_cast<int>(std::floor(inAcc)), 0, inCap);
     inAcc -= k;
     rbFeed(rd, ctx, k);
     return k;
@@ -1309,7 +1310,7 @@ struct Voice::Impl {
       if (filled + kChunk > midCap) break;
       inAcc += perMid * kChunk;
       int k = static_cast<int>(std::floor(inAcc));
-      k = std::clamp(k, 0, inCap);
+      k = gl::clampSafe(k, 0, inCap);
       inAcc -= k;
       pull(rd, ctx, k);
       const float* ip[2] = {in[0].data(), in[1].data()};
@@ -1370,7 +1371,7 @@ void Voice::prepare(int channels, double sampleRate, double maxPitch, double max
   m.sampleRate = sampleRate;
   m.glideCoef = 1.0 - std::exp(-1.0 / (Impl::kGlideSec * sampleRate));
   m.maxPitch = clampFinite(maxPitch, 1.0, 16.0, 8.0);
-  m.minPitch = (std::isfinite(minPitch) && minPitch > 0 && engine != Engine::RubberBand) ? std::clamp(minPitch, 1.0 / 16.0, m.maxPitch) : 1.0 / m.maxPitch;
+  m.minPitch = (std::isfinite(minPitch) && minPitch > 0 && engine != Engine::RubberBand) ? gl::clampSafe(minPitch, 1.0 / 16.0, m.maxPitch) : 1.0 / m.maxPitch;
   m.maxSpeed = clampFinite(maxSpeed, 1.0, 16.0, 8.0);
   m.kind = engine;
   if (engine == Engine::RubberBand) {
@@ -1381,7 +1382,7 @@ void Voice::prepare(int channels, double sampleRate, double maxPitch, double max
     m.rbPad = static_cast<int>(m.rb->getPreferredStartPad());
     const int wantIn = std::max(1024, static_cast<int>(std::ceil(m.maxSpeed * Impl::kChunk)) + 16);
     const int rbLimit = static_cast<int>(std::min<size_t>(m.rb->getProcessSizeLimit(), 65536));
-    m.inCap = rbLimit > 0 ? std::clamp(wantIn, 256, rbLimit) : std::min(wantIn, 65536);
+    m.inCap = rbLimit > 0 ? gl::clampSafe(wantIn, 256, rbLimit) : std::min(wantIn, 65536);
     m.rb->setMaxProcessSize(static_cast<size_t>(m.inCap));
     for (int c = 0; c < 2; ++c) {
       m.in[c].allocate(static_cast<size_t>(m.inCap));
@@ -1413,9 +1414,9 @@ void Voice::prepare(int channels, double sampleRate, double maxPitch, double max
   // in: the engine's start-up input, or one chunk at the top input rate.
   const double perMid = std::clamp(m.maxSpeed / m.minPitch, 1e-3, 256.0);  // speed / pitch at the lowest pitch
   const int maxIn = static_cast<int>(kMaxStreamGive);
-  const int seekLen = std::clamp(m.engine.outputSeekLength(static_cast<float>(perMid)), 0, maxIn);
-  const int chunkLen = std::clamp(static_cast<int>(std::ceil(perMid * Impl::kChunk)), 0, maxIn);
-  m.inCap = std::clamp(std::max(seekLen, chunkLen) + 16, 256, maxIn);
+  const int seekLen = gl::clampSafe(m.engine.outputSeekLength(static_cast<float>(perMid)), 0, maxIn);
+  const int chunkLen = gl::clampSafe(static_cast<int>(std::ceil(perMid * Impl::kChunk)), 0, maxIn);
+  m.inCap = gl::clampSafe(std::max(seekLen, chunkLen) + 16, 256, maxIn);
   for (int c = 0; c < 2; ++c) {
     m.mid[c].allocate(static_cast<size_t>(m.midCap));
     m.in[c].allocate(static_cast<size_t>(m.inCap));
@@ -1512,7 +1513,7 @@ int Voice::primeLeft(double speed) const {
   if (m.rbReady()) return 0;
   const double s = std::max(kRbMinRate, clampFinite(speed, 0.0, m.maxSpeed, 1.0));
   const int64_t need = m.rbNeed + static_cast<int64_t>(std::ceil(s * Impl::kChunk));
-  return static_cast<int>(std::clamp<int64_t>(need - m.rbFed, 1, int64_t{1} << 30));
+  return static_cast<int>(gl::clampSafe<int64_t>(need - m.rbFed, 1, int64_t{1} << 30));
 }
 
 int64_t Voice::fedFrames() const { return impl_->rb ? impl_->rbFed : impl_->inRead; }
@@ -1556,7 +1557,7 @@ void Voice::startLater(Reader rd, void* ctx, double speed, double pitch, int pre
   if (m.spread) {
     // K-64: no engine step in this call. The engine starts where its seek would start, and the frames that seek makes
     // and throws away (its output latency, at this speed) are made and passed over like the pre-roll.
-    const int lat = std::clamp(m.engine.inputLatency(), 0, m.inCap);
+    const int lat = gl::clampSafe(m.engine.inputLatency(), 0, m.inCap);
     m.pull(rd, ctx, lat);
     m.engine.reset();
     m.engine.seek(ip, lat, static_cast<float>(std::max(1e-3, perMid)));
@@ -1568,7 +1569,7 @@ void Voice::startLater(Reader rd, void* ctx, double speed, double pitch, int pre
     m.stPre = true;
     return;
   }
-  const int seek = std::clamp(m.engine.outputSeekLength(static_cast<float>(std::max(1e-3, perMid))), 0, m.inCap);
+  const int seek = gl::clampSafe(m.engine.outputSeekLength(static_cast<float>(std::max(1e-3, perMid))), 0, m.inCap);
   m.pull(rd, ctx, seek);
   m.engine.outputSeek(ip, seek);
   // The stream starts `preroll` input frames before the start point: the

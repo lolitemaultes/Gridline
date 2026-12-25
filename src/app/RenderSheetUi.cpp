@@ -1,11 +1,16 @@
 // Gridline: render MIDI to audio (K-254), the interface. See RenderSheetUi.h.
 #include "RenderSheetUi.h"
-#include "LiveLook.h"
+#include "ButtonFace.h"
+#include "ClipRenderUi.h"
+#include "DevSignal.h"
+#include "../core/ClipLock.h"
+#include "../engine/ProvenanceRender.h"
 #include "../core/ThreadJoin.h"
 #include "../core/ThreadName.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <set>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -16,10 +21,13 @@
 #include "../collab/Session.h"
 #include "../core/I18n.h"
 #include "../core/PluginParams.h"
+#include "../core/StepNotes.h"
 #include "../engine/ClipOps.h"
 #include "../engine/Export.h"
+#include "../engine/Freeze.h"
 #include "../engine/SampledInstrument.h"
 #include "../host/HostedPlugins.h"
+#include "../host/PluginReport.h"
 #include "../packs/PacksUi.h"
 #include "App.h"
 #include "AudioRecordUi.h"
@@ -27,10 +35,10 @@
 #include "ContextMenus.h"
 #include "DialogLayout.h"
 #include "ExportUi.h"
+#include "FreezeUi.h"
 #include "HostedUi.h"
 #include "LayoutShellUi.h"
 #include "LayoutStyleUi.h"
-#include "LogicPlugins.h"
 #include "Theme.h"
 #include "TrackerPages.h"
 #include "Widgets.h"
@@ -53,7 +61,7 @@ constexpr int kBits[] = {16, 24, 32};
 // ---- the remembered options (the quick rows use them; the sheet starts from them) ----
 struct Mem {
   bool loaded = false;
-  int through[static_cast<int>(Kind::Count)] = {-1, -1, -1, -1};  // -1: the source's default
+  int through[static_cast<int>(Kind::Count)] = {-1, -1, -1, -1, -1, -1};  // -1: the source's default
   int tail = -1;                // -1: the source's default (one-shots ring out)
   double maxTail = 4.0;
   int trim = -1;                // -1: one-shots trim, the rest not
@@ -102,7 +110,35 @@ void saveMem(App& a) {
   a.settings.set("render.lastOptions", std::string(b));
 }
 
-int projectRate(const App& a) { return a.audioSampleRate > 0 ? a.audioSampleRate : 44100; }
+// The rate the song plays at (K-547: the audio device's, as a freeze renders; the setting is only what was asked
+// for: Windows' shared audio, for one, runs at its own rate whatever the setting says). With no device open: the
+// setting's (the engine then stands at whatever rate it had last).
+int projectRate(const App& a) {
+  const int r = static_cast<int>(std::lround(a.audioDeviceOpen ? a.engine.sampleRate() : a.settings.getNumber("audio.sampleRate")));
+  return r > 0 ? r : 44100;
+}
+
+// Why a render has the rate it has (the Format dropdown's hint).
+std::string rateHint(const App& a, int rate) {
+  char khz[24], b[256];
+  const bool same = rate == projectRate(a);
+  if (!a.audioDeviceOpen && !same) return i18n::tr("No sound device is open. This render is made at the rate chosen here");
+  std::snprintf(khz, sizeof khz, "%g kHz", projectRate(a) / 1000.0);
+  std::snprintf(b, sizeof b, !a.audioDeviceOpen ? i18n::tr("No sound device is open, so the render is made at the rate chosen in Settings, %s")
+                          : same ? i18n::tr("%s is the rate your sound device runs at, so the render sounds as it plays here")
+                                 : i18n::tr("Your sound device runs at %s. This render is made at the rate chosen here"), khz);
+  return b;
+}
+
+// K-547: installed instruments whose live instance adds no delay: a render that cannot hear them need not load
+// them a second time (sr::Options::unloadSilent).
+std::set<ObjectId> undelayedInstruments(const App& a) {
+  std::set<ObjectId> out;
+  if (const auto& prog = a.engine.program())
+    for (const auto& pc : prog->channels)
+      if (pc.hosted && pc.rt && pc.rt->gen && pc.latency == 0 && pc.rt->gen->latencySamples() == 0) out.insert(pc.id);
+  return out;
+}
 
 // The options a source renders with, from the remembered ones.
 sr::Options optionsFor(const App& a, const sr::Source& src) {
@@ -117,9 +153,8 @@ sr::Options optionsFor(const App& a, const sr::Source& src) {
 }
 
 // ---- layout words ----
-bool smooth(const App& a) { return logicplug::active(a); }
 bool tracker(const App& a) { return trackerpages::active(a); }
-const char* clipWord(const App& a) { return smooth(a) ? i18n::tr("audio region") : tracker(a) ? i18n::tr("sample in the song") : i18n::tr("audio clip"); }
+const char* clipWord(const App& a) { return tracker(a) ? i18n::tr("sample in the song") : i18n::tr("audio clip"); }
 
 std::string fmt(const char* f, const std::string& a) {
   char b[512];
@@ -133,7 +168,7 @@ std::string fmt2(const char* f, const std::string& a, const std::string& b2) {
 }
 
 std::string upper(std::string s) {
-  for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  s = i18n::upper(s);
   return s;
 }
 
@@ -203,24 +238,105 @@ Busy busyOf(const sr::Source& src) {
 // ---- the background job ----
 struct JobExtra {
   bool normalize = false;
+  bool unload = false;   // K-547: then the source's instruments freeze (their plugins unload)
   std::string filePath;  // Dest::File
   int bits = 32;
   int libTag = -1;  // Dest::Library: -1 the automatic tag (sr::tagsAsLoop), 0 loop, 1 one-shot
   sr::PlaceOptions place;
 };
 bool gJobRunning = false;
+// K-547: Replace with the render (unloads the plugin), remembered per project (settings: its uid).
+// The project's key: its uid, else its file (a project never saved and without a uid has none: the sheet
+// keeps the choice for this session only).
+std::string projectKey(const App& a) {
+  if (!a.doc.song().info.uid.empty()) return a.doc.song().info.uid;
+  if (a.projectPath.empty()) return std::string();
+  std::string k = "file:" + a.projectPath;
+  for (char& c : k)
+    if (c == ' ') c = '\x1f';  // (the list is space separated)
+  return k;
+}
+bool unloadOn(const App& a) {
+  const std::string uid = projectKey(a);
+  const std::string list = " " + a.settings.getString("render.unloadProjects") + " ";
+  return !uid.empty() && list.find(" " + uid + " ") != std::string::npos;
+}
+void setUnloadOn(App& a, bool on) {
+  const std::string uid = projectKey(a);
+  if (uid.empty() || unloadOn(a) == on) return;
+  std::string list = a.settings.getString("render.unloadProjects");
+  if (on) {
+    list = list.empty() ? uid : list + " " + uid;
+  } else {
+    std::string out;
+    size_t at = 0;
+    while (at < list.size()) {
+      size_t e = list.find(' ', at);
+      if (e == std::string::npos) e = list.size();
+      const std::string w = list.substr(at, e - at);
+      if (!w.empty() && w != uid) out += (out.empty() ? "" : " ") + w;
+      at = e + 1;
+    }
+    list = out;
+  }
+  a.settings.set("render.unloadProjects", list);
+}
+// The source's channels freeze: their plugins unload (the same path as Freeze; Unfreeze brings them back).
+int freezeSources(App& a, const std::vector<ObjectId>& chans) {
+  std::vector<freeze::Unit> units;
+  for (ObjectId ch : chans)
+    if (a.doc.song().channel(ch) && !freeze::frozen(a.doc.song(), freeze::channelUnit(ch))) units.push_back(freeze::channelUnit(ch));
+  if (!units.empty()) freezeui::freezeUnits(a, units);
+  return static_cast<int>(units.size());
+}
 ImVec4 devTagRect;    // the library tag chip last drawn (screen: x0 y0 x1 y1)
+ImVec4 devPreviewFit;  // K-547: the preview's captions' lowest edge, the drawn wave's highest (screen y), -1 when not drawn
+ImVec4 devFormatFit;  // K-547: the Format dropdowns as drawn: rate width, rate need, bits width, bits need
+
+// The width a dropdown needs to show its widest value whole: the value, the frame padding on both
+// sides of it and the arrow box (as wide as the frame is tall).
+float comboNeed(const char* const* items, int n) {
+  float w = 0;
+  for (int i = 0; i < n; ++i) w = std::max(w, ImGui::CalcTextSize(items[i]).x);
+  return w + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetFrameHeight();
+}
 bool gDevGo = false;  // dev: press the sheet's Render button next frame
 int gDevFinished = 0;
 std::string gDevLast;
+int gDevUnloaded = 0;  // K-547: channels the last render froze
+int gDevMono = 0;      // K-547 c-ii: instruments with a one-channel output the last render's note named
+
+// K-547 c-ii: a note when instruments that played the render have a one-channel output (their render is
+// stereo with both sides identical). Read before they freeze (a frozen instrument has no instance).
+std::string monoNote(App& a, const std::vector<ObjectId>& chans) {
+  gDevMono = 0;
+  const auto& prog = a.engine.program();
+  if (!prog) return {};
+  const std::vector<std::string> names = host::report::monoInstruments(a.doc.song(), *prog, chans);
+  gDevMono = static_cast<int>(names.size());
+  if (names.empty()) return {};
+  if (names.size() == 1) return fmt(i18n::tr("%s plays in mono (its plugin set up a one-channel output), so both sides are the same"), names[0]);
+  return i18n::plural(static_cast<long>(names.size()), "%d instrument plays in mono (its plugin set up a one-channel output), so both sides are the same",
+                      "%d instruments play in mono (their plugins set up a one-channel output), so both sides are the same");
+}
 
 void finish(App& a, const sr::Source& src, const sr::Options& opts, const std::shared_ptr<sr::Output>& outp, const std::string& path, const JobExtra& ex);
+
+// K-581: the locked playlist track the source is on; -1: none.
+int lockedTrackOf(const App& a, const sr::Source& src) {
+  const Song& s = a.doc.song();
+  const int track = src.kind == Kind::PlaylistTrack ? src.track : s.clip(src.clip) ? s.clip(src.clip)->track : -1;
+  return cliplock::locked(s, track) ? track : -1;
+}
 
 void start(App& a, const sr::Source& src, const sr::Options& opts, const JobExtra& ex) {
   std::string why;
   if (!sr::renderable(a.doc.song(), src, &why)) {
     a.notify(why, true);
     return;
+  }
+  if (sr::editsSong(ex.place.dest) && (ex.place.dest == Dest::Replace || ex.place.muteSource)) {  // K-581: before a file is written
+    if (const int track = lockedTrackOf(a, src); track >= 0) return a.doc.refuseLocked(track);
   }
   const std::string other = peerRendering(a, src);
   if (!other.empty()) {
@@ -231,8 +347,9 @@ void start(App& a, const sr::Source& src, const sr::Options& opts, const JobExtr
   const Song song = a.doc.song();
   const std::string dir = renderedDir(a);
   const Busy busy = busyOf(src);
-  const bool started = exportui::startFileJob(a, i18n::N_("Rendering to audio"), song, [song, src, opts, ex, dir](const ExportControl& c) -> exportui::FileJobDone {
+  const bool started = exportui::startFileJob(a, i18n::N_("Rendering to audio"), song, [song, src, opts, ex, dir, quiet = undelayedInstruments(a)](const ExportControl& c) -> exportui::FileJobDone {
     sr::Options o = opts;
+    o.unloadSilent = quiet;
     o.cancel = c.cancel;
     o.progress = [&c](double p) {
       if (c.progress) c.progress(0.95 * p, i18n::N_("Rendering"));
@@ -272,12 +389,13 @@ void start(App& a, const sr::Source& src, const sr::Options& opts, const JobExtr
       fo.meta.loop = !out->oneShot;
       fo.cancel = c.cancel;
       std::string ferr;
-      if (!writeAudioFile(ex.filePath, out->audio, out->sampleRate, fo, &ferr))
+      if (!writeAudioFile(ex.filePath, out->audio, out->sampleRate, fo, &ferr))  // origin: prov
         return [ferr](App& app) {
           gBusy = {};
           gJobRunning = false;
           app.notify("Export failed: " + ferr, true);
         };
+      prov::write(ex.filePath, out->origin);  // K-321 c
     }
     return [src, opts, out, path, ex](App& app) { finish(app, src, opts, out, path, ex); };
   });
@@ -286,6 +404,80 @@ void start(App& a, const sr::Source& src, const sr::Options& opts, const JobExtr
     gJobRunning = true;
   }
 }
+
+// K-547: each selected row (a2: mixer track, playlist track) rendered on its own and placed as an audio clip
+// (a background job, then one undo step for all of them).
+void startBatch(App& a, const std::vector<sr::Source>& each) {
+  if (each.empty()) return a.notify(i18n::tr("Nothing to render"), true);
+  std::string why;
+  for (const auto& src : each)
+    if (!sr::renderable(a.doc.song(), src, &why)) {
+      a.notify(why, true);
+      return;
+    }
+  captureHostedStates(a);  // instruments hosted from installed plugins: their state now
+  const Song song = a.doc.song();
+  const std::string dir = renderedDir(a);
+  sr::Options opts = optionsFor(a, each.front());
+  opts.unloadSilent = undelayedInstruments(a);
+  const bool unload = unloadOn(a);  // K-547: as the render sheet's Replace with the render (unloads the plugin)
+  const sr::Kind kind = each.front().kind;
+  const bool started = exportui::startFileJob(a, i18n::N_("Rendering to audio"), song, [song, each, opts, dir, unload, kind](const ExportControl& c) -> exportui::FileJobDone {
+    sr::Options o = opts;
+    o.cancel = c.cancel;
+    o.progress = [&c](double p) {
+      if (c.progress) c.progress(0.97 * p, i18n::N_("Rendering"));
+    };
+    std::string err;
+    bool cancelled = false;
+    auto rs = std::make_shared<std::vector<sr::Rendered>>(sr::renderEach(song, each, o, dir, &err, &cancelled));
+    return [rs, err, cancelled, unload, kind, n = each.size()](App& app) {
+      gJobRunning = false;
+      if (cancelled) return app.notify("Render cancelled");
+      if (rs->size() != n) return app.notify(err.empty() ? std::string(i18n::tr("The render could not be written")) : err, true);
+      std::vector<sr::Placed> placed;
+      sr::PlaceOptions po;
+      po.muteSource = unload;  // (replaced: the renders play in the rows' place)
+      std::vector<ObjectId> rowsDone;  // the instruments that played them (read before the edit: the sources as they were)
+      {
+        std::set<ObjectId> seen;
+        for (const auto& r : *rs)
+          for (ObjectId ch : sr::playedChannels(app.doc.song(), r.src))
+            if (seen.insert(ch).second) rowsDone.push_back(ch);
+      }
+      app.doc.editSong(kind == sr::Kind::MixerTrack      ? "render mixer tracks to audio"
+                       : kind == sr::Kind::PlaylistTrack ? "render playlist tracks to audio"
+                                                         : "render selected to audio",
+                       [&](Song& x) { placed = sr::placeEach(x, *rs, po); });
+      const std::string mono = monoNote(app, rowsDone);
+      if (unload) gDevUnloaded = freezeSources(app, rowsDone);
+      std::set<ObjectId> clips;
+      for (const auto& p : placed)
+        if (p.clip != kNoId) clips.insert(p.clip);
+      ++gDevFinished;
+      gDevLast = "each " + std::to_string(placed.size()) + " clips " + std::to_string(clips.size());
+      if (!clips.empty()) app.playlist.selected = clips;
+      // (the plugins that played them stay loaded: Freeze frees them)
+      const long np = static_cast<long>(placed.size());
+      std::string head;
+      if (sr::spansSong(kind)) {
+        head = (kind == sr::Kind::MixerTrack ? i18n::plural(np, "Rendered %d mixer track as an audio clip", "Rendered %d mixer tracks as audio clips")
+                                             : i18n::plural(np, "Rendered %d playlist track as an audio clip", "Rendered %d playlist tracks as audio clips")) +
+               ". " +
+               (unload ? i18n::tr("The tracks are muted and their instruments freeze: their plugins unload (Unfreeze brings them back).")
+                       : i18n::tr("The tracks still play: mute them, and Freeze or Hibernate their instruments to free their memory."));
+      } else {
+        head = i18n::plural(np, "Rendered %d channel as an audio clip", "Rendered %d channels as audio clips") + ". " +
+               (unload ? i18n::tr("Their instruments freeze: their plugins unload (Unfreeze brings them back).")
+                       : i18n::tr("Their plugins stay loaded: Freeze or Hibernate them to free their memory."));
+      }
+      app.notify(head + (mono.empty() ? std::string() : " " + mono + "."));
+    };
+  });
+  if (started) gJobRunning = true;
+}
+
+void startEach(App& a, const sr::Source& rows) { startBatch(a, sr::eachRow(rows)); }
 
 std::string resultText(const App& a, const Song& s, const sr::Source& src, const sr::Output& out, const sr::Placed& r, const JobExtra& ex) {
   const std::string what = src.kind == Kind::Channel && src.channels.size() == 1 ? channelName(s, src.channels[0]) : out.name;
@@ -317,11 +509,6 @@ std::string resultText(const App& a, const Song& s, const sr::Source& src, const
 }
 
 void openInLoupe(App& a, const std::string& path, ObjectId channel) {
-  if (logicplug::active(a)) {  // the Smooth layout edits audio in its lower pane
-    a.settings.set("ui.loupePinned", true);
-    layoutui::setRegionVisible(a, "logic.lower", true);
-    a.showPiano = a.showRack = a.showMixer = false;
-  }
   packs::openAudioEditor(a, path, channel);
 }
 
@@ -332,13 +519,18 @@ void finish(App& a, const sr::Source& src, const sr::Options& opts, const std::s
   const sr::Output& out = *outp;
   sr::Placed r;
   uint64_t serial = 0;
+  devsig::reach("render-to-audio");
+  std::string mono;  // K-547 c-ii
   if (sr::editsSong(ex.place.dest)) {
     std::string why;
     if (!sr::renderable(a.doc.song(), src, &why) && src.kind != Kind::Notes) {
       a.notify(i18n::tr("The source changed while it rendered; nothing was placed"), true);
       return;
     }
-    a.doc.editSong("render to audio", [&](Song& x) { r = sr::place(x, src, out, path, ex.place); });
+    if (!a.doc.editSong("render to audio", [&](Song& x) { r = sr::place(x, src, out, path, ex.place); })) {  // K-581: a locked track
+      gDevLast = "refused";
+      return;
+    }
     if (!r.error.empty()) {
       a.doc.undo();  // nothing to keep (the edit made no change)
       a.notify(r.error, true);
@@ -346,6 +538,8 @@ void finish(App& a, const sr::Source& src, const sr::Options& opts, const std::s
       return;
     }
     serial = a.doc.history().stateSerial();
+    mono = monoNote(a, sr::playedChannels(a.doc.song(), src));
+    if (ex.unload) gDevUnloaded = freezeSources(a, sr::playedChannels(a.doc.song(), src));  // K-547
     if (r.channel != kNoId && ex.place.dest != Dest::AudioClip && ex.place.dest != Dest::Replace) a.selectChannel(r.channel);
     if (!r.clips.empty()) a.playlist.selected = std::set<ObjectId>(r.clips.begin(), r.clips.end());
     else if (r.clip != kNoId) a.playlist.selected = {r.clip};
@@ -356,7 +550,9 @@ void finish(App& a, const sr::Source& src, const sr::Options& opts, const std::s
   }
   gDevLast = std::string("done ") + kDestIds[static_cast<int>(ex.place.dest)] + " channel " + std::to_string(r.channel) + " clip " + std::to_string(r.clip) +
              " slices " + std::to_string(r.slices) + " frames " + std::to_string(out.audio.frames) + (out.oneShot ? " tag oneshot" : " tag loop");
-  const std::string text = resultText(a, a.doc.song(), src, out, r, ex);
+  std::string text = resultText(a, a.doc.song(), src, out, r, ex);
+  if (ex.unload && sr::editsSong(ex.place.dest)) text += std::string(". ") + i18n::tr("Its instruments freeze: their plugins unload (Unfreeze brings them back).");
+  if (!mono.empty()) text += ". " + mono;
   std::vector<Toast::Action> acts;
   if (serial != 0)
     acts.push_back({i18n::N_("Undo"), [&a, serial] {
@@ -403,11 +599,21 @@ struct Sheet {
   bool normalize = false;
   bool remember = false;
   int rate = 0, bits = 2;
+  int ownRate = 44100;      // the device's rate, followed until one is picked (rate 4: none of kRates)
+  bool ratePicked = false;  // picked here, or a remembered one: a device change leaves it alone
   int lengthMode = 0;       // 0 the span, 1 loops
   int loops = 1;
   int libTag = -1;          // the library's tag: -1 automatic, 0 loop, 1 one-shot (the chip flipped)
+  bool unload = false;      // K-547: Replace with the render (unloads the plugin), per project
 };
 Sheet gSheet;
+
+void sheetRate(Sheet& sh, int rate) {
+  sh.opts.sampleRate = sh.ownRate = rate;
+  sh.rate = 4;  // the song's own rate, listed only when it is none of the four (K-547: 192 kHz rendered at 44.1)
+  for (int i = 0; i < 4; ++i)
+    if (kRates[i] == rate) sh.rate = i;
+}
 
 void stopPreview() {
   Preview& p = preview();
@@ -415,6 +621,16 @@ void stopPreview() {
   if (p.worker.joinable() && p.worker.get_id() != std::this_thread::get_id() && p.running.load()) host::serveUiThreadTasksWhile(p.running);
   gl::threads::safeJoin(p.worker);
   p.cancel = false;
+}
+
+// K-547: the sheet is closed: its preview's audio goes too (a long render's stayed in memory until the next one).
+void dropPreview() {
+  stopPreview();
+  Preview& p = preview();
+  std::lock_guard<std::mutex> lk(p.mu);
+  p.out.reset();
+  p.key.clear();
+  p.want.clear();
 }
 
 std::string previewKey(const Sheet& sh) {
@@ -440,6 +656,7 @@ void startPreview(App& a, const Sheet& sh) {
   captureHostedStates(a);
   const Song song = a.doc.song();
   sr::Options o = sh.opts;
+  o.unloadSilent = undelayedInstruments(a);
   o.cancel = &p.cancel;
   o.progress = {};
   const sr::Source src = sh.shown;
@@ -468,6 +685,7 @@ void initSheet(App& a, const sr::Source& src) {
   sh.src = src;
   sh.shown = src;
   sh.scope = 0;
+  sh.unload = unloadOn(a) || (sh.unload && projectKey(a).empty());  // (no key: the session's choice)
   sh.opts = optionsFor(a, src);
   sh.dest = static_cast<Dest>(gMem.dest);
   if (sh.dest == Dest::DrumPad && sr::drumPadChannel(a.doc.song()) == kNoId) sh.dest = Dest::Slicer;
@@ -476,11 +694,8 @@ void initSheet(App& a, const sr::Source& src) {
   sh.mute = gMem.mute;
   sh.normalize = gMem.normalize;
   sh.remember = false;
-  sh.rate = gMem.rate >= 0 ? gMem.rate : 0;
-  if (gMem.rate < 0)
-    for (int i = 0; i < 4; ++i)
-      if (kRates[i] == projectRate(a)) sh.rate = i;
-  sh.opts.sampleRate = kRates[sh.rate];
+  sh.ratePicked = gMem.rate >= 0;
+  sheetRate(sh, sh.opts.sampleRate);
   sh.bits = gMem.bits;
   sh.lengthMode = sh.opts.loops > 1 ? 1 : 0;
   sh.loops = std::max(1, sh.opts.loops);
@@ -501,17 +716,17 @@ bool sheetTagsLoop(const Song& s, const Sheet& sh) {
 }
 
 const char* destTitle(const App& a, Dest d) {
-  if (d == Dest::AudioClip) return smooth(a) ? i18n::tr("Audio region") : tracker(a) ? i18n::tr("Sample in the song") : i18n::tr("Audio clip");
+  if (d == Dest::AudioClip) return tracker(a) ? i18n::tr("Sample in the song") : i18n::tr("Audio clip");
   return i18n::tr(sr::destName(d));
 }
 
-std::string destSub(const App& a, const Song& s, const Sheet& sh, Dest d) {
+std::string destSub(const App&, const Song& s, const Sheet& sh, Dest d) {
   const sr::Source& src = sh.shown;
   switch (d) {
     case Dest::AudioClip: {
       const Tick at = sr::sourceSongStart(s, src);
       const long bar = static_cast<long>(at / std::max<Tick>(1, s.barTicks())) + 1;
-      return fmt(smooth(a) ? i18n::tr("On a free track at bar %s") : i18n::tr("On a free playlist track at bar %s"), std::to_string(bar));
+      return fmt(i18n::tr("On a free playlist track at bar %s"), std::to_string(bar));
     }
     case Dest::Replace:
       switch (src.kind) {
@@ -526,8 +741,8 @@ std::string destSub(const App& a, const Song& s, const Sheet& sh, Dest d) {
     case Dest::OneShot: {
       int root = 60;
       if (src.kind == Kind::Notes)
-        if (const Pattern* p = s.pattern(src.pattern); p && !src.channels.empty() && p->notes.count(src.channels[0]) && !src.notes.empty()) {
-          const auto& ns = p->notes.at(src.channels[0]);
+        if (!src.channels.empty() && !src.notes.empty()) {
+          const std::vector<Note> ns = stepnotes::view(s, src.pattern, src.channels[0]);
           int best = -1;
           for (int i : src.notes)
             if (i >= 0 && i < static_cast<int>(ns.size()) && (best < 0 || ns[static_cast<size_t>(i)].start < ns[static_cast<size_t>(best)].start)) best = i;
@@ -576,9 +791,9 @@ ui::Icon destIcon(Dest d) {
   }
 }
 
-const char* renderLabel(const App& a, Dest d) {
+const char* renderLabel(const App&, Dest d) {
   switch (d) {
-    case Dest::AudioClip: return smooth(a) ? i18n::tr("Render to an audio region") : i18n::tr("Render to an audio clip");
+    case Dest::AudioClip: return i18n::tr("Render to an audio clip");
     case Dest::Replace: return i18n::tr("Render and replace");
     case Dest::Slicer: return i18n::tr("Render to slicer");
     case Dest::OneShot: return i18n::tr("Render to a one-shot");
@@ -639,12 +854,11 @@ float pillsWidth(const char* const* labels, int n) {
   return w;
 }
 bool pills(const char* id, const char* const* labels, int n, int* index, const char* const* hints = nullptr, bool enabled = true) {
-  const theme::Palette& P = theme::pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float fh = ImGui::GetFrameHeight();
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
   const float W = pillsWidth(labels, n);
-  dl->AddRectFilled(p0, ImVec2(p0.x + W, p0.y + fh), P.field, 4.0f);
+  ui::face::track(dl, p0, ImVec2(p0.x + W, p0.y + fh), 4.0f);
   bool changed = false;
   ImGui::PushID(id);
   float x = p0.x + 2;
@@ -653,20 +867,14 @@ bool pills(const char* id, const char* const* labels, int n, int* index, const c
     ImGui::SetCursorScreenPos(ImVec2(x, p0.y));
     ImGui::PushID(i);
     const bool click = ImGui::InvisibleButton("##pill", ImVec2(w, fh)) && enabled;
-    const bool hov = ImGui::IsItemHovered() && enabled;
+    const bool hov = ImGui::IsItemHovered() && enabled, held = ImGui::IsItemActive() && enabled;
     ImGui::PopID();
     if (click && *index != i) *index = i, changed = true;
     if (hints && hints[i] && ImGui::IsItemHovered()) ui::Tooltip(hints[i]);
     const bool on = *index == i;
     const ImVec2 a(x, p0.y + 2), b(x + w, p0.y + fh - 2);
-    if (on) {
-      dl->AddRectFilled(a, b, withAlpha(P.hot, enabled ? 0.12f : 0.05f), 3.0f);
-      dl->AddRect(a, b, enabled ? P.hot : withAlpha(P.hot, 0.4f), 3.0f);
-    } else if (hov) {
-      dl->AddRectFilled(a, b, P.surface600, 3.0f);
-    }
-    const ImU32 tc = !enabled ? P.textFaint : on ? P.hot : P.textDim;
-    dl->AddText(ImVec2(x + 8, std::round(p0.y + (fh - ImGui::GetFontSize()) * 0.5f)), tc, labels[i]);
+    const theme::FaceLook look = ui::face::segment(dl, a, b, 3.0f, on, hov, held, !enabled, 0, "renderSheet::pills");  // K-633: the one face
+    dl->AddText(ImVec2(x + 8, std::round(p0.y + (fh - ImGui::GetFontSize()) * 0.5f)), look.text, labels[i]);
     x += w;
   }
   ImGui::PopID();
@@ -685,6 +893,7 @@ void drawPreview(App& a, const Sheet& sh, ImVec2 size) {
   ImFont* mono = a.fontMono ? a.fontMono : ImGui::GetFont();
   const float fs = ImGui::GetFontSize() * 0.82f;
   dl->AddText(mono, fs, ImVec2(p0.x + 8, p0.y + 6), P.textFaint, i18n::tr("PREVIEW"));
+  devPreviewFit = ImVec4(p0.y + 6 + fs, -1, 0, 0);
   Preview& pv = preview();
   std::shared_ptr<sr::Output> out;
   {
@@ -704,7 +913,9 @@ void drawPreview(App& a, const Sheet& sh, ImVec2 size) {
     return;
   }
   const double n = static_cast<double>(out->audio.frames);
-  const float x0 = p0.x + 2, x1 = p1.x - 2, mid = (p0.y + p1.y) * 0.5f, half = size.y * 0.42f;
+  // K-547: the captions (PREVIEW, the tail) have a line of their own; the wave is drawn under it.
+  const float waveTop = p0.y + 6 + fs + 4, waveBottom = p1.y - 4;
+  const float x0 = p0.x + 2, x1 = p1.x - 2, mid = (waveTop + waveBottom) * 0.5f, half = std::max(1.0f, (waveBottom - waveTop) * 0.5f);
   const float w = x1 - x0;
   // the tail (after the span) shaded
   if (out->bodyFrames > 0 && static_cast<double>(out->bodyFrames) < n) {
@@ -714,6 +925,7 @@ void drawPreview(App& a, const Sheet& sh, ImVec2 size) {
     std::snprintf(b, sizeof b, "%s %.2f s", i18n::tr("tail"), (n - static_cast<double>(out->bodyFrames)) / std::max(1, out->sampleRate));
     const float tw = mono->CalcTextSizeA(fs, FLT_MAX, 0, b).x;
     dl->AddText(mono, fs, ImVec2(p1.x - tw - 8, p0.y + 6), P.textFaint, b);
+    devPreviewFit.x = std::max(devPreviewFit.x, p0.y + 6 + fs);
   }
   const float peak = std::max(1e-6f, out->audio.peak());
   const float scale = 1.0f / std::max(peak, 0.25f);
@@ -728,6 +940,7 @@ void drawPreview(App& a, const Sheet& sh, ImVec2 size) {
     }
     const float x = x0 + static_cast<float>(c) + 0.5f;
     dl->AddLine(ImVec2(x, mid - hi * scale * half), ImVec2(x, mid - lo * scale * half + 1.0f), wave);
+    devPreviewFit.y = devPreviewFit.y < 0 ? mid - hi * scale * half : std::min(devPreviewFit.y, mid - hi * scale * half);
   }
   dl->AddLine(ImVec2(x0, mid), ImVec2(x1, mid), withAlpha(wave, 0.5f));
   // slice points (Kerf)
@@ -736,8 +949,9 @@ void drawPreview(App& a, const Sheet& sh, ImVec2 size) {
     const ImU32 mk = ImGui::ColorConvertFloat4ToU32(ImVec4(0.50f, 0.67f, 1.0f, 1.0f));
     for (int64_t f : cuts) {
       const float x = std::round(x0 + w * static_cast<float>(static_cast<double>(f) / n)) + 0.5f;
-      for (float y = p0.y + 8; y < p1.y - 2; y += 6) dl->AddLine(ImVec2(x, y), ImVec2(x, std::min(y + 3, p1.y - 2)), mk);
-      dl->AddRectFilled(ImVec2(x - 3, p0.y + 1), ImVec2(x + 3, p0.y + 7), mk, 1.0f);
+      for (float y = waveTop + 6; y < p1.y - 2; y += 6) dl->AddLine(ImVec2(x, y), ImVec2(x, std::min(y + 3, p1.y - 2)), mk);
+      dl->AddRectFilled(ImVec2(x - 3, waveTop), ImVec2(x + 3, waveTop + 6), mk, 1.0f);
+      devPreviewFit.y = std::min(devPreviewFit.y < 0 ? waveTop : devPreviewFit.y, waveTop);
     }
   }
 }
@@ -759,9 +973,8 @@ void drawCards(App& a, Sheet& sh) {
     const bool hov = ImGui::IsItemHovered();
     if (clicked && enabled) sh.dest = d;
     const ImVec2 p1(p0.x + cw, p0.y + ch);
-    dl->AddRectFilled(p0, p1, on ? withAlpha(P.hot, 0.10f) : hov && enabled ? P.surface600 : P.surface700, 5.0f);
-    dl->AddRect(p0, p1, on ? P.hot : P.line, 5.0f, 0, on ? 1.5f : 1.0f);
-    const ImU32 tc = !enabled ? P.textFaint : on ? P.hot : P.text;
+    const theme::FaceLook look = ui::face::toggle(dl, p0, p1, 5.0f, on, hov, ImGui::IsItemActive(), !enabled, 0, "renderSheet::card");  // K-633
+    const ImU32 tc = look.text;
     const float fs = ImGui::GetFontSize();
     ui::drawIconBox(dl, destIcon(d), ImVec2(p0.x + 10 + fs * 0.5f, p0.y + 10 + fs * 0.5f), fs, tc);
     ImFont* bold = a.fontBold ? a.fontBold : ImGui::GetFont();
@@ -837,7 +1050,7 @@ void drawSheet(App& a) {
   std::string why;
   if (!sr::renderable(s, sh.src, &why) && sh.src.kind != Kind::Notes) {  // the source went away (undo, a collaborator)
     sh.open = false;
-    stopPreview();
+    dropPreview();
     return;
   }
   const float fs = ImGui::GetFontSize();
@@ -928,7 +1141,7 @@ void drawSheet(App& a) {
       const Tick span = sr::sourceSpan(s, sh.shown);
       const double bars = static_cast<double>(span) / std::max<Tick>(1, s.barTicks());
       char b0[96];
-      const char* what = sh.shown.kind == Kind::Clip ? i18n::tr("Clip") : sh.shown.kind == Kind::Notes ? i18n::tr("Notes") : i18n::tr("Pattern");
+      const char* what = sh.shown.kind == Kind::Clip ? i18n::tr("Clip") : sh.shown.kind == Kind::Notes ? i18n::tr(C_("musical notes", "Notes")) : i18n::tr("Pattern");
       std::snprintf(b0, sizeof b0, "%s (%.4g %s)", what, bars, bars == 1.0 ? i18n::tr("bar") : i18n::tr("bars"));
       const char* lm[] = {b0, i18n::tr("Loops")};
       if (pills("##lenmode", lm, 2, &sh.lengthMode)) sh.opts.loops = sh.lengthMode == 1 ? sh.loops : 1;
@@ -941,7 +1154,7 @@ void drawSheet(App& a) {
       }
       ImGui::EndDisabled();
       label(i18n::tr("Tail"));
-      const char* tails[] = {i18n::tr("Cut"), i18n::tr("Let ring"), i18n::tr("Wrap to start")};
+      const char* tails[] = {i18n::tr(C_("render tail", "Cut")), i18n::tr("Let ring"), i18n::tr("Wrap to start")};
       const char* tailHints[] = {i18n::tr("Stop at the end of the span"), i18n::tr("Let the sound ring out after the span, up to the longest tail"),
                                  i18n::tr("Fold the tail back over the start, so the render loops without a gap")};
       int tm = static_cast<int>(sh.opts.tail);
@@ -965,7 +1178,7 @@ void drawSheet(App& a) {
     {
       const bool slicing = sh.dest == Dest::Slicer;
       label(i18n::tr("Slice at"));
-      const char* at[] = {i18n::tr("Each step hit"), i18n::tr("Notes"), i18n::tr("Beats"), i18n::tr("Transients")};
+      const char* at[] = {i18n::tr("Each step hit"), i18n::tr(C_("musical notes", "Notes")), i18n::tr("Beats"), i18n::tr("Transients")};
       pills("##sliceat", at, 4, &sh.sliceAt, nullptr, slicing);
       ImGui::BeginDisabled(!slicing);
       label(i18n::tr("Slices"));
@@ -986,13 +1199,23 @@ void drawSheet(App& a) {
       }
       ImGui::EndDisabled();
       label(i18n::tr("Format"));
-      const char* rates[] = {"44.1 kHz", "48 kHz", "88.2 kHz", "96 kHz"};
-      ImGui::SetNextItemWidth(fs * 5.6f);
-      if (ImGui::Combo("##rate", &sh.rate, rates, 4)) sh.opts.sampleRate = kRates[sh.rate];
+      if (!sh.ratePicked && projectRate(a) != sh.opts.sampleRate) sheetRate(sh, projectRate(a));  // the device changed
+      if (sh.ratePicked && sh.rate < 4) sh.ownRate = projectRate(a);                              // (what else the list offers)
+      char own[24];
+      std::snprintf(own, sizeof own, "%g kHz", sh.ownRate / 1000.0);
+      const char* rates[] = {"44.1 kHz", "48 kHz", "88.2 kHz", "96 kHz", own};
+      const int nRates = std::find(std::begin(kRates), std::end(kRates), sh.ownRate) == std::end(kRates) ? 5 : 4;
+      ImGui::SetNextItemWidth(std::max(fs * 5.6f, comboNeed(rates, nRates)));  // K-547: the widest value whole
+      if (ui::FitCombo("##rate", &sh.rate, rates, nRates)) sh.opts.sampleRate = sh.rate < 4 ? kRates[sh.rate] : sh.ownRate, sh.ratePicked = true;
+      devFormatFit.x = ImGui::GetItemRectSize().x;
+      if (ImGui::IsItemHovered()) ui::Tooltip(rateHint(a, sh.opts.sampleRate).c_str());
+      devFormatFit.y = comboNeed(rates, nRates);
       ImGui::SameLine();
       const char* bits[] = {i18n::tr("16 bit"), i18n::tr("24 bit"), i18n::tr("32 bit float")};
-      ImGui::SetNextItemWidth(fs * 6.6f);
-      ImGui::Combo("##bits", &sh.bits, bits, 3);
+      ImGui::SetNextItemWidth(std::max(fs * 6.6f, comboNeed(bits, 3)));
+      ui::FitCombo("##bits", &sh.bits, bits, 3);
+      devFormatFit.z = ImGui::GetItemRectSize().x;
+      devFormatFit.w = comboNeed(bits, 3);
       if (ImGui::IsItemHovered()) ui::Tooltip(i18n::tr("The file you pick is written at this depth; the project's own copy is always 32 bit float"));
       label(i18n::tr("Normalize"));
       ImGui::Checkbox("##norm", &sh.normalize);
@@ -1004,6 +1227,21 @@ void drawSheet(App& a) {
     // ---- footer ----
     ImGui::Dummy(ImVec2(1, 4));
     const bool canMute = sr::editsSong(sh.dest) && sh.dest != Dest::Replace;
+    {  // K-547: its own row, above the buttons (always there, so the sheet keeps its height; audio clip and replace only)
+      const bool applies = sh.dest == Dest::AudioClip || sh.dest == Dest::Replace;
+      ImGui::BeginDisabled(!applies);
+      bool v = applies && sh.unload;
+      if (ImGui::Checkbox(i18n::tr("Replace with the render (unloads the plugin)"), &v) && applies) {
+        sh.unload = v;
+        setUnloadOn(a, sh.unload);
+      }
+      ImGui::EndDisabled();
+      if (applies)
+        ui::Hint("The source is muted and its instruments freeze, so their plugins unload and free their memory. "
+                 "Unfreeze brings them back. Remembered for this project");
+      else
+        ui::Hint("For the audio clip and replace destinations");
+    }
     if (sh.dest == Dest::Library) {
       // The library's tag as a chip: automatic (a whole number of bars ending on a bar is a loop),
       // flipped with a click before it is saved.
@@ -1047,7 +1285,7 @@ void drawSheet(App& a) {
         gMem.trim = sr::isOneShot(sh.shown) ? -1 : (sh.opts.oneShotTrim ? 1 : -1);
         gMem.mute = sh.mute;
         gMem.normalize = sh.normalize;
-        gMem.rate = sh.rate;
+        gMem.rate = !sh.ratePicked || sh.opts.sampleRate == projectRate(a) || sh.rate > 3 ? -1 : sh.rate;  // (-1: the song's rate, whatever it is then)
         gMem.bits = sh.bits;
         gMem.sliceAt = sh.sliceAt;
         gMem.dest = static_cast<int>(sh.dest);
@@ -1060,6 +1298,8 @@ void drawSheet(App& a) {
       ex.place.sliceAt = static_cast<sr::SliceAt>(sh.sliceAt);
       ex.place.muteSource = canMute && sh.mute;
       ex.libTag = sh.libTag;
+      ex.unload = sh.unload && (sh.dest == Dest::AudioClip || sh.dest == Dest::Replace);
+      if (ex.unload && sh.dest == Dest::AudioClip) ex.place.muteSource = true;  // (the render plays in the source's place)
       const sr::Source src = sh.shown;
       const sr::Options o = sh.opts;
       if (sh.dest == Dest::File) {
@@ -1082,7 +1322,7 @@ void drawSheet(App& a) {
   if (sh.fitFrames > 0) --sh.fitFrames;
   if (!open) {
     sh.open = false;
-    stopPreview();
+    dropPreview();
     return;
   }
   // The preview follows the options.
@@ -1105,11 +1345,20 @@ srcrender::Source rowsSource(const App& a, ObjectId pattern, ObjectId channel) {
   return sr::channelSource(pattern, channel);
 }
 
+void renderChannels(App& a, const std::vector<ObjectId>& channels) {
+  if (!channelsRenderable(a, channels)) return;
+  loadMem(a);
+  startEach(a, sr::rowsSource(a.curPattern, channels));
+}
+
+bool channelsRenderable(const App& a, const std::vector<ObjectId>& channels) {
+  return !channels.empty() && !gJobRunning && sr::renderable(a.doc.song(), sr::rowsSource(a.curPattern, channels));
+}
+
 srcrender::Source pianoNotesSource(const App& a) {
   const ObjectId pat = a.curPattern, ch = a.selChannel;
   std::vector<int> idx;
-  if (const Pattern* p = a.doc.song().pattern(pat); p && p->notes.count(ch)) {
-    const size_t n = p->notes.at(ch).size();
+  if (const size_t n = stepnotes::view(a.doc.song(), pat, ch).size()) {  // K-560: the piano roll's list, rack steps too
     if (a.piano.selPattern == pat && a.piano.selChannel == ch)
       for (size_t i : a.piano.selected)
         if (i < n) idx.push_back(static_cast<int>(i));
@@ -1127,15 +1376,25 @@ bool menuBody(App& a, const srcrender::Source& src) {
   layoutui::menuHeading(menuHeadingText(s, src).c_str());
   if (!why.empty()) ImGui::TextDisabled("%s", i18n::tr(why.c_str()));
   bool chosen = false;
+  const bool held = gMem.mute && lockedTrackOf(a, src) >= 0;  // K-581: these mute the source
   auto row = [&](const char* label, Dest d, const char* hint, bool enabled = true) {
-    if (ImGui::MenuItem(label, nullptr, false, ok && enabled)) {
+    const bool locked = held && (d == Dest::Slicer || d == Dest::OneShot || d == Dest::DrumPad);
+    if (locked) hint = i18n::tr("Track locked");
+    if (ImGui::MenuItem(label, nullptr, false, ok && enabled && !locked)) {
       quick(a, src, d);
       chosen = true;
     }
     ui::Hint(hint);
   };
-  row(smooth(a) ? i18n::tr("As an audio region") : tracker(a) ? i18n::tr("As a sample in the song") : i18n::tr("As an audio clip"), Dest::AudioClip,
+  row(tracker(a) ? i18n::tr("As a sample in the song") : i18n::tr("As an audio clip"), Dest::AudioClip,
       i18n::tr("The render on a free track where the source plays"));
+  if (src.kind == Kind::Channel && src.channels.size() > 1) {  // K-547: one render each
+    if (ImGui::MenuItem(i18n::tr("Each as its own audio clip"), nullptr, false, ok)) {
+      a.later([&a, src] { startEach(a, src); });
+      chosen = true;
+    }
+    ui::Hint("One render per selected channel, each on its own track where the pattern plays (one undo step)");
+  }
   row(i18n::tr("Into a slicer channel"), Dest::Slicer, i18n::tr("Kerf, one slice per hit, with notes that play the slices"));
   row(i18n::tr("As a one-shot sampler channel"), Dest::OneShot, i18n::tr("A new sampler channel below, trimmed, its root key the note's"));
   if (sr::drumPadChannel(s) != kNoId)
@@ -1151,8 +1410,7 @@ bool menuBody(App& a, const srcrender::Source& src) {
   ui::Hint("Every destination and option: through what, length, tail, slices and format");
   if (src.kind == Kind::Channel) {
     ImGui::Separator();
-    // clips-audit (F11): Clips has clips and tracks, not patterns and channels
-    if (ImGui::MenuItem(livelook::active(a) ? i18n::tr("The whole clip (every track in it)...") : i18n::tr("The whole pattern (every channel)..."), nullptr,
+    if (ImGui::MenuItem(i18n::tr("The whole pattern (every channel)..."), nullptr,
                         false, !gJobRunning)) {
       openSheet(a, sr::patternSource(src.pattern));
       chosen = true;
@@ -1250,6 +1508,10 @@ void localBusy(uint32_t& kind, uint32_t& id) {
 //   render sheet rows <channel index> | notes | clip <i> | pattern   opens the sheet
 //   render state                                    "render state job <0|1> sheet <0|1> finished <n> last <...>"
 // dest: audioclip, replace, slicer, oneshot, drumpad, loupe, library (file needs the dialog).
+void renderMixerTracks(App& a, const std::vector<ObjectId>& tracks) { startBatch(a, sr::eachMixerTrack(a.doc.song(), tracks)); }
+
+void renderPlaylistTracks(App& a, const std::vector<int>& tracks) { startBatch(a, sr::eachPlaylistTrack(a.doc.song(), tracks)); }
+
 bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& args, int /*frame*/) {
   if (cmd != "render" || args.empty()) return false;
   const Song& s = a.doc.song();
@@ -1261,11 +1523,37 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
   size_t k = 0;
   const bool sheet = args[0] == "sheet";
   if (sheet) k = 1;
+  if (args[0] == "inplace" && args.size() > 1) {  // K-547: the clip menu's Render clip to audio, a playlist clip by its number
+    if (const int k = std::atoi(args[1].c_str()); k >= 0 && k < static_cast<int>(s.playlist.size())) cliprenderui::renderInPlace(a, {s.playlist[static_cast<size_t>(k)].id});
+    return true;
+  }
+  if (args[0] == "remember" && args.size() > 2 && args[1] == "rate") {  // K-547: as Remember for the quick menu rows, 0..3
+    loadMem(a);
+    gMem.rate = std::clamp(std::atoi(args[2].c_str()), -1, 3);
+    return true;
+  }
+  if (args[0] == "rate" && args.size() > 1) {  // K-547: the sheet's rate picked from its list: render rate <0..3>
+    gSheet.rate = std::clamp(std::atoi(args[1].c_str()), 0, 3);
+    gSheet.opts.sampleRate = kRates[gSheet.rate];
+    gSheet.ratePicked = true;
+    return true;
+  }
   if (args[0] == "state") {
-    std::printf("render state job %d sheet %d finished %d last %s\n", gJobRunning ? 1 : 0, gSheet.open ? 1 : 0, gDevFinished, gDevLast.c_str());
+    std::printf("render state job %d sheet %d finished %d last %s unload %d unloaded %d mono %d\n", gJobRunning ? 1 : 0, gSheet.open ? 1 : 0, gDevFinished,
+                gDevLast.c_str(), unloadOn(a) ? 1 : 0, gDevUnloaded, gDevMono);
+    {
+      Preview& pv = preview();
+      std::lock_guard<std::mutex> lk(pv.mu);
+      std::printf("render preview frames %zu\n", pv.out ? pv.out->audio.frames : size_t{0});  // K-547
+    }
+    std::printf("render rate %d hint %s\n", gSheet.open ? gSheet.opts.sampleRate : optionsFor(a, sr::Source{}).sampleRate,
+                rateHint(a, gSheet.open ? gSheet.opts.sampleRate : projectRate(a)).c_str());
     if (gSheet.open)
       std::printf("render sheet dest %s tag %s %s chip %.0f %.0f %.0f %.0f\n", kDestIds[static_cast<int>(gSheet.dest)], sheetTagsLoop(s, gSheet) ? "loop" : "oneshot",
                   gSheet.libTag < 0 ? "auto" : "chosen", devTagRect.x, devTagRect.y, devTagRect.z, devTagRect.w);
+    if (gSheet.open)
+      std::printf("render sheet format rate %.1f need %.1f bits %.1f need %.1f preview captions to %.1f wave from %.1f\n", devFormatFit.x, devFormatFit.y,
+                  devFormatFit.z, devFormatFit.w, devPreviewFit.x, devPreviewFit.y);
     std::fflush(stdout);
     return true;
   }
@@ -1273,8 +1561,39 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
     gSheet.dest = destOf(args[1]);
     return true;
   }
+  if (args[0] == "select" && args.size() > 1) {  // K-547: render select <row>...: the rack selection (for devmenu renderrows)
+    a.selChannels.clear();
+    for (size_t i = 1; i < args.size(); ++i)
+      if (const int r = std::atoi(args[i].c_str()); r >= 0 && r < static_cast<int>(s.channels.size())) a.selChannels.insert(s.channels[static_cast<size_t>(r)].id);
+    if (!a.selChannels.empty()) a.selChannel = *a.selChannels.begin();
+    return true;
+  }
+  if (args[0] == "unload" && args.size() > 1) {  // K-547: render unload on|off: the sheet's Replace with the render (this project)
+    setUnloadOn(a, args[1] == "on");
+    gSheet.unload = args[1] == "on";
+    return true;
+  }
   if (args[0] == "go") {  // render go: the sheet's Render button, next frame
     gDevGo = true;
+    return true;
+  }
+  if ((args[0] == "mixer" || args[0] == "tracks") && args.size() > 1) {  // K-547 a2: render mixer <insert>... / render tracks <track>... (0-based)
+    std::vector<ObjectId> ms;
+    std::vector<int> ts;
+    for (size_t k = 1; k < args.size(); ++k) {
+      const int i = std::atoi(args[k].c_str());
+      if (args[0] == "tracks") ts.push_back(i);
+      else if (i >= 0 && static_cast<size_t>(i) < a.doc.song().mixer.size()) ms.push_back(a.doc.song().mixer[static_cast<size_t>(i)].id);
+    }
+    if (args[0] == "tracks") renderPlaylistTracks(a, ts);
+    else renderMixerTracks(a, ms);
+    return true;
+  }
+  if (args[0] == "each" && args.size() > 2) {  // K-547: render each <row> <row>...: Each as its own audio clip
+    std::vector<ObjectId> rows;
+    for (size_t i = 1; i < args.size(); ++i)
+      if (const int r = std::atoi(args[i].c_str()); r >= 0 && r < static_cast<int>(s.channels.size())) rows.push_back(s.channels[static_cast<size_t>(r)].id);
+    startEach(a, sr::rowsSource(a.curPattern, rows));
     return true;
   }
   if (k >= args.size()) return true;

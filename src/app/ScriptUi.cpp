@@ -1,6 +1,8 @@
 // Gridline — scripting in the app (see ScriptUi.h).
+#include "RecordSetupUi.h"
 #include "../core/Presets.h"
 #include "../core/I18n.h"
+#include "../host/SafeMode.h"
 #include "Keys.h"
 #include "ScriptUi.h"
 #include "../core/StepNotes.h"
@@ -23,7 +25,7 @@
 #include "ContextMenus.h"
 #include "Theme.h"
 #include "Widgets.h"
-#include "LiveLook.h"
+#include "../core/ClampSafe.h"
 #include <cstring>
 
 namespace gl {
@@ -204,7 +206,7 @@ bool knobCell(const char* id, script::FormParam& p) {
     devKnobs += line;
   }
   if (changed) {
-    const double next = std::clamp(isInt ? std::round(v) : v, p.min, p.max);
+    const double next = gl::clampSafe(isInt ? std::round(v) : v, p.min, p.max);
     changed = next != p.value;
     p.value = next;
   }
@@ -262,7 +264,7 @@ bool drawForm(std::vector<script::FormParam>& vals) {
       ImGui::TextColored(theme::vec(pal().textDim), "%s", p.name.c_str());
       ImGui::SameLine(150);
       if (p.kind == script::FormKind::Combo) {
-        int idx = std::clamp(static_cast<int>(std::lround(p.value)) - 1, 0, static_cast<int>(p.items.size()) - 1);
+        int idx = gl::clampSafe(static_cast<int>(std::lround(p.value)) - 1, 0, static_cast<int>(p.items.size()) - 1);
         if (ui::BeginCombo("##c", p.items[static_cast<size_t>(idx)].c_str(), 220)) {
           for (size_t k = 0; k < p.items.size(); ++k)
             if (ImGui::Selectable(p.items[k].c_str(), static_cast<int>(k) == idx)) p.value = static_cast<double>(k + 1), changed = true;
@@ -361,7 +363,11 @@ struct DeviceScript {
   bool reported = false;
   double lastIdle = 0;
 };
-std::map<std::string, DeviceScript> devices;
+// K-484: made on first use: a map made at start-up kept this whole file in every single-plugin file.
+std::map<std::string, DeviceScript>& devices() {
+  static std::map<std::string, DeviceScript> m;
+  return m;
+}
 std::vector<script::ScriptInfo> ctlList;
 bool ctlScanned = false;
 
@@ -380,11 +386,12 @@ const script::ScriptInfo* findCtl(App& a, const std::string& id) {
 }
 
 DeviceScript* ensure(App& a, const std::string& device, const std::string& id) {
-  auto it = devices.find(device);
-  if (it != devices.end() && it->second.id == id) return it->second.script && it->second.script->active() ? &it->second : nullptr;
-  if (it != devices.end()) devices.erase(it);
+  if (host::safemode::on()) return nullptr;  // K-473: controller scripts are off in safe mode
+  auto it = devices().find(device);
+  if (it != devices().end() && it->second.id == id) return it->second.script && it->second.script->active() ? &it->second : nullptr;
+  if (it != devices().end()) devices().erase(it);
   const script::ScriptInfo* info = findCtl(a, id);
-  DeviceScript& d = devices[device];
+  DeviceScript& d = devices()[device];
   d.id = id;
   d.host = std::make_unique<AppHost>(a, device);
   d.script = std::make_unique<script::ControllerScript>();
@@ -435,6 +442,7 @@ class AppProjectHost final : public script::ProjectHost {
   bool songMode() const override { return a_.engine.mode() == PlayMode::Song; }
   Tick position() const override { return static_cast<Tick>(a_.engine.position()); }
   void play(bool on) override {
+    if (on) recsetupui::markQuiet(a_);  // K-524: an MCP or script start never asks
     if (on != a_.engine.playing()) a_.runAction(RemoteAction::PlayPause);
   }
   void setPosition(Tick t) override { a_.engine.setPosition(t); }
@@ -522,7 +530,7 @@ void scriptsMenuItems(App& a) {
       cat = s.category;
       ImGui::SeparatorText(cat.c_str());
     }
-    std::string l = s.name + (s.user ? "  (yours)" : "") + "##" + s.path;
+    std::string l = s.name + (s.user ? "  " + std::string(i18n::tr("(yours)")) : std::string()) + "##" + s.path;
     if (ImGui::MenuItem(l.c_str(), nullptr, false, ok)) openPianoRollScript(a, s.path);
     if (!s.description.empty()) ui::Hint(s.description);
   }
@@ -572,7 +580,7 @@ void openPianoRollScript(App& a, const std::string& path) {
   if (auto it = remembered.find(S.id); it != remembered.end())
     for (auto& v : S.values)
       for (const auto& r : it->second)
-        if (r.name == v.name && r.kind == v.kind) v.value = std::clamp(r.value, v.min, v.max), v.text = r.text;
+        if (r.name == v.name && r.kind == v.kind) v.value = gl::clampSafe(r.value, v.min, v.max), v.text = r.text;
   if (auto it = rememberedSeed.find(S.id); it != rememberedSeed.end()) S.seed = it->second;
   a.showPiano = true;
 }
@@ -709,16 +717,16 @@ void controllerScriptsTick(App& a) {
     for (const auto& name : a.midi->inputs)
       if (const MidiInputConfig* c = a.midi->inputConfig(name); c && c->enabled)
         if (std::string id = scriptIdOf(c->controllerType); !id.empty()) want[name] = id;
-  for (auto it = devices.begin(); it != devices.end();) {
+  for (auto it = devices().begin(); it != devices().end();) {
     auto w = want.find(it->first);
     if (w == want.end() || w->second != it->second.id)
-      it = devices.erase(it);
+      it = devices().erase(it);
     else
       ++it;
   }
   for (const auto& [dev, id] : want)
-    if (!devices.count(dev)) ensure(a, dev, id);
-  if (devices.empty()) return;
+    if (!devices().count(dev)) ensure(a, dev, id);
+  if (devices().empty()) return;
   // What changed since the last frame.
   script::RefreshFlags f;
   const Song& s = a.doc.song();
@@ -732,7 +740,7 @@ void controllerScriptsTick(App& a) {
   watch.plugOwner = a.focusPluginOwner, watch.plugSlot = a.focusPluginSlot;
   (void)s;
   const double t = wallNow();
-  for (auto& [dev, d] : devices) {
+  for (auto& [dev, d] : devices()) {
     if (!d.script || !d.script->active()) {
       if (d.script) reportFailure(a, dev, d);
       continue;
@@ -749,13 +757,13 @@ void controllerScriptsTick(App& a) {
 }
 
 void shutdownControllerScripts() {
-  devices.clear();
+  devices().clear();
   ctlScanned = false;
 }
 
 std::string controllerScriptStatus(const std::string& device) {
-  auto it = devices.find(device);
-  if (it == devices.end() || !it->second.script) return "";
+  auto it = devices().find(device);
+  if (it == devices().end() || !it->second.script) return "";
   return it->second.script->active() ? "running" : it->second.script->error();
 }
 
@@ -829,21 +837,12 @@ void projectScriptsMenuItems(App& a) {
   const bool ok = a.settings.getBool("scripts.enabled");
   const auto& list = projectScripts(a);
   std::string cat = "\x01";
-  // N50-09: in Clips, Gridline's own scripts speak of the arrangement, not Studio's playlist.
-  auto words = [&a](std::string t, bool user) {
-    if (user || !livelook::active(a)) return t;
-    // Checkpoint 56 (N55-10): Clips has MIDI clips, never patterns.
-    for (const auto& [from, to] : {std::pair<const char*, const char*>{"Playlist", "Arrangement"}, {"playlist", "arrangement"}, {"Patterns", "MIDI clips"},
-                                   {"patterns", "MIDI clips"}, {"Pattern", "MIDI clip"}, {"pattern", "MIDI clip"}})
-      for (size_t at = t.find(from); at != std::string::npos; at = t.find(from, at + std::strlen(to))) t.replace(at, std::strlen(from), to);
-    return t;
-  };
   for (const auto& s : list) {
     if (s.category != cat) {
       cat = s.category;
-      ImGui::SeparatorText(words(cat, false).c_str());
+      ImGui::SeparatorText(cat.c_str());
     }
-    std::string l = words(s.name, s.user) + (s.user ? "  (yours)" : "") + "...##" + s.path;
+    std::string l = s.name + (s.user ? "  " + std::string(i18n::tr("(yours)")) : std::string()) + "...##" + s.path;
     if (ImGui::MenuItem(l.c_str(), nullptr, false, ok)) openProjectScript(a, s.path);
     if (!s.description.empty()) ui::Hint(s.description);
   }
@@ -871,7 +870,7 @@ void openProjectScript(App& a, const std::string& path) {
   if (auto it = remembered.find("project:" + n.id); it != remembered.end())
     for (auto& v : n.values)
       for (const auto& r : it->second)
-        if (r.name == v.name && r.kind == v.kind) v.value = std::clamp(r.value, v.min, v.max), v.text = r.text;
+        if (r.name == v.name && r.kind == v.kind) v.value = gl::clampSafe(r.value, v.min, v.max), v.text = r.text;
   n.open = n.focus = true;
   // A script without settings runs straight away.
   const bool direct = n.values.empty();

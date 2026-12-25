@@ -5,12 +5,13 @@
 #include <algorithm>
 #include <cmath>
 #include "plasma_dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
 namespace {
 double rateBeats(int div, bool trip, bool dot, double offset) {
-  const int d = std::clamp(div + static_cast<int>(std::lround(offset * 8)), 0, static_cast<int>(divisionNames().size()) - 1);
+  const int d = gl::clampSafe(div + static_cast<int>(std::lround(offset * 8)), 0, static_cast<int>(divisionNames().size()) - 1);
   double b = divisionBeats(d);
   if (trip) b *= 2.0 / 3.0;
   if (dot) b *= 1.5;
@@ -94,7 +95,8 @@ void Arp::allOff() {
 }
 
 void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo, double beat, bool playing, double swing,
-              int swingDiv, const std::vector<int>& scale, int key, SeqOut& out) {
+              int swingDiv, const std::vector<int>& scale, int key, SeqOut& out, const std::vector<int>* scaleAfter, int keyAfter,
+              int changeAt) {
   latchArmed_ = s.latch;
   if (!s.latch && latched_) {
     latched_ = false;
@@ -304,7 +306,7 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
     const int tshift = shift == 0 ? 12 : shift;
     auto emit = [&](int k, float v, double noteGate = 1.0) {
       int kk = k + transStep_ * tshift + transpose;
-      kk = snapToScale(kk, scale, key);
+      kk = scaleAfter && i >= changeAt ? snapToScale(kk, *scaleAfter, keyAfter) : snapToScale(kk, scale, key);
       if (kk < 0 || kk > 127) return;
       if (s.srcGrid) {
         emitAt(kk, v, noteGate, i);
@@ -373,7 +375,8 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
             if (strumSpan > 1e-4 && count > 1) {
               const int ord = strumDown ? (count - 1 - j) : j;
               const double dly = strumSpan * static_cast<double>(ord) / static_cast<double>(count - 1);
-              int kk = snapToScale(note + transStep_ * tshift + transpose, scale, key);
+              const int nk = note + transStep_ * tshift + transpose;
+              int kk = scaleAfter && i >= changeAt ? snapToScale(nk, *scaleAfter, keyAfter) : snapToScale(nk, scale, key);
               if (dly <= 1e-6) emitAt(kk, nv, g, i);
               else if (kk >= 0 && kk <= 127 && strumN_ < 16) strumQ_[strumN_++] = {kk, nv, dly, g};
             } else {
@@ -412,7 +415,7 @@ void Arp::run(const ArpSlot& s, const float* off, int n, double sr, double tempo
       gateLeft_ = gate;
     } else {
       if (s.srcGrid) stopAll(i);
-      const int k = sorted_[static_cast<size_t>(std::clamp(idx, 0, count - 1))];
+      const int k = sorted_[static_cast<size_t>(gl::clampSafe(idx, 0, count - 1))];
       emit(k, s.velo ? vel : heldVel_[static_cast<size_t>(k)], gate);
       gateLeft_ = gate;
     }
@@ -555,7 +558,7 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
   };
   if (pos_ < 0 && waitBeats_ < 0 && playing && c.launchQuant >= 0 && !song_) {
     // launch quantize: start on the next multiple of the launch division
-    const double q = divisionBeats(std::clamp(c.launchQuant, 0, static_cast<int>(divisionNames().size()) - 1));
+    const double q = divisionBeats(gl::clampSafe(c.launchQuant, 0, static_cast<int>(divisionNames().size()) - 1));
     const double next = std::ceil(beat / q - 1e-9) * q;
     waitBeats_ = std::max(0.0, next - beat);
   }
@@ -600,7 +603,7 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
         int k = 0;
         float v = 0;
         if (startNote(i, nt, k, v)) {
-          const int at = std::clamp(static_cast<int>(base + std::fabs(s0 - lo) / beatsPerSample), 0, n - 1);
+          const int at = gl::clampSafe(static_cast<int>(base + std::fabs(s0 - lo) / beatsPerSample), 0, n - 1);
           if (on_[static_cast<size_t>(k)]) out.push({k, 0, false, at});
           out.push({k, noteVel(v), true, at, clipSlot, static_cast<int>(i)});
           on_[static_cast<size_t>(k)] = 1;
@@ -608,7 +611,7 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
       }
       const int k = noteKey(i, nt);
       if (k >= 0 && on_[static_cast<size_t>(k)] && inWindow(e0, lo, hi)) {
-        const int at = std::clamp(static_cast<int>(base + std::fabs(e0 - lo) / beatsPerSample), 0, n - 1);
+        const int at = gl::clampSafe(static_cast<int>(base + std::fabs(e0 - lo) / beatsPerSample), 0, n - 1);
         out.push({k, 0, false, at});
         on_[static_cast<size_t>(k)] = 0;
       }
@@ -635,7 +638,7 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
   }
   pos_ = b;
   if (c.mode == 8) {  // static: loops the first slice (mode time)
-    const double slice = std::clamp(static_cast<double>(c.modeTime), 0.0625, len);
+    const double slice = gl::clampSafe(static_cast<double>(c.modeTime), 0.0625, len);
     if (pos_ >= slice) {
       stopAll(n - 1);
       pos_ = std::fmod(pos_, slice);
@@ -647,7 +650,7 @@ void ClipPlayer::run(const ClipSlot& c, const float* off, int n, double sr, doub
     // end and the next pass's first notes play in the rest of the block (they
     // used to be skipped whenever the loop did not end on a block boundary).
     const bool wrapFwd = c.mode == 0 && dir_ > 0 && !finishing_ && pos_ >= len && pos_ - len < len;
-    const double wrapAt = std::clamp((len - a) / beatsPerSample, 0.0, static_cast<double>(n - 1));
+    const double wrapAt = gl::clampSafe((len - a) / beatsPerSample, 0.0, static_cast<double>(n - 1));
     stopAll(wrapFwd ? static_cast<int>(wrapAt) : n - 1);
     if (wrapFwd) {
       pos_ -= len;

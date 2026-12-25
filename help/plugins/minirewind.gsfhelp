@@ -1,0 +1,66 @@
+--- topic
+id: plugin[gl.minirewind]
+kind: window
+title: Rewind
+summary: Plays the sound back in short reversed pieces.
+keywords: [reverse, rewind, backwards, glitch]
+tags: [plugins, effects]
+status: draft
+---
+Length sets how long each piece is, or Sync and Note set it from the song tempo. Fade smooths the edges of each piece to avoid clicks.
+
+--- topic
+id: plugin[gl.minirewind]/params/length
+kind: pluginParam
+param: 0
+title: Length
+summary: How long each reversed piece is, when not synced.
+keywords: [length, reverse]
+tags: [plugins, effects]
+status: draft
+---
+Sync on ignores it.
+
+--- topic
+id: plugin[gl.minirewind]/params/sync
+kind: pluginParam
+param: 1
+title: Sync
+summary: Sets the length from a note value at the song tempo.
+keywords: [sync, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minirewind]/params/note
+kind: pluginParam
+param: 2
+title: Note
+summary: The length as a note value when synced.
+keywords: [note, length, tempo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minirewind]/params/fade
+kind: pluginParam
+param: 3
+title: Fade
+summary: Fades the edges of each piece to avoid clicks.
+keywords: [fade, crossfade]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minirewind]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

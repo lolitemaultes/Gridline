@@ -5,6 +5,7 @@
 // per-track stem renders. Every edit is one undo step.
 #pragma once
 #include <set>
+#include <functional>
 #include <string>
 #include <vector>
 #include "Document.h"
@@ -150,6 +151,23 @@ std::vector<ObjectId> linkedPartners(const Song& s, ObjectId track);
 // Solo / mute on a strip: with its linked partners, one undo step.
 bool toggleSolo(Document& d, ObjectId track);
 bool toggleMute(Document& d, ObjectId track);
+// K-358 R2: record groups. "Arm together" on a group (every member alike); whether it is on.
+bool setGroupArm(Document& d, const std::string& group, bool on);
+bool groupArmed(const Song& s, const std::string& group);
+// How many of the group's members are armed: none, some or all of those that can arm (record-safe ones do not
+// count): the group's arm button.
+enum class ArmState { None, Some, All };
+ArmState groupArmState(const Song& s, const std::string& group);
+// Arms (on) or disarms `track`, and with "Arm together" every member of its group, as one undo step. Record-safe
+// tracks are not armed: they are listed in `skipped` (`track` itself too). A track armed without an input gets
+// the first one (a pair when `stereoInput`), as arming one track does. Returns whether anything changed.
+struct ArmResult {
+  bool changed = false;
+  std::vector<ObjectId> skipped;
+};
+ArmResult armTracks(Document& d, ObjectId track, bool on, bool stereoInput);
+// The group's one arm button: every member that can arm is armed: disarms them all; else arms them (armTracks).
+ArmResult toggleGroupArm(Document& d, const std::string& group, bool stereoInput);
 // A group name not used yet ("Group 1", "Group 2", …).
 std::string newGroupName(const Song& s);
 // Strip order on screen: master, left-docked, middle, right-docked inserts
@@ -165,6 +183,10 @@ std::vector<ObjectId> insertTracks(Document& d, int index, int count);
 int growTo(Document& d, int inserts);
 
 // ------------------------------------------------------------------ slots ----
+// A track's whole effect chain replaced (cleared, pasted, loaded) as one step: `fn` changes the slots. What
+// belongs to an effect that goes with it, its Smart Controls (K-112D D7, R13-01) and Front panel knobs (K-641),
+// is dropped, never handed to the effect that comes to its slot.
+bool replaceChain(Document& d, ObjectId track, const char* label, const std::function<void(MixerTrack&)>& fn);
 // Moves (or copies) an effect to another slot, on the same or another track.
 // The target slot must be free, or the effects from it down shift by one
 // (refused when the last slot is taken). Controller links follow a moved
@@ -177,6 +199,10 @@ bool moveSlotTo(Document& d, ObjectId fromTrack, int fromSlot, ObjectId toTrack,
 // sidechains and delay compensation belong to the track and stay. Returns
 // the slot it ends in (== slot when nothing moved). One undo step.
 int stepSlot(Document& d, ObjectId track, int slot, int steps);
+// K-525: the effect list's wheel (the Slots view shows effects, no empty slots): moves the effect in
+// `slot` past `steps` neighbouring effects (negative = up), over any empty slots between them, stopping
+// at the first / last effect. Returns the slot it ends in (== slot when nothing moved). One undo step.
+int stepEffect(Document& d, ObjectId track, int slot, int steps);
 
 // ------------------------------------------------------------ track state ----
 // Mixer track state file: everything but identity and routing (name, colour,

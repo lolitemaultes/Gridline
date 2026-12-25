@@ -146,4 +146,14 @@ float effectiveScale(double userScale, bool followSystem, float system, int winW
 void setDetected(float s) { gDetected = std::max(1.0f, s); }
 float detected() { return gDetected; }
 
+Display displayAt(int winW, int winH, int fbW, int fbH, float scale) {
+  Display d;
+  if (!(scale > 0)) scale = 1.0f;
+  d.w = static_cast<float>(winW) / scale;
+  d.h = static_cast<float>(winH) / scale;
+  d.fbScaleX = d.w > 0 ? static_cast<float>(fbW) / d.w : 1.0f;
+  d.fbScaleY = d.h > 0 ? static_cast<float>(fbH) / d.h : 1.0f;
+  return d;
+}
+
 }  // namespace gl::uiscale

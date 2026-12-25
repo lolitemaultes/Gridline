@@ -1,0 +1,471 @@
+--- topic
+id: cmd:playlist.cancelDrag
+kind: command
+title: Cancel the clip drag
+summary: Cancels the clip drag in progress: clips go back and copies are removed.
+keywords: [cancel, drag]
+tags: [playlist]
+status: draft
+---
+Works only while dragging clips or track headers.
+
+--- topic
+id: cmd:playlist.chopWindow
+kind: command
+title: Chop and stutter window
+summary: Opens Chop and stutter on the selected clips or the time selection.
+keywords: [chop, stutter]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.consolidateTime
+kind: command
+title: Consolidate the time selection to audio
+summary: Renders the time selection into one audio clip on a free track.
+keywords: [consolidate, render, bounce]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.copy
+kind: command
+title: Copy clips
+summary: Copies the selected clips.
+keywords: [copy, clips]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.cut
+kind: command
+title: Cut clips
+summary: Copies the selected clips, then deletes them.
+keywords: [cut, clips]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.delete
+kind: command
+title: Delete selected clips
+summary: Deletes the selected clips, except on locked tracks.
+keywords: [delete, clips]
+tags: [playlist]
+status: draft
+---
+With the picker panel focused, it deletes the selected sources instead, asking first when they are used.
+
+--- topic
+id: cmd:playlist.deleteSpace
+kind: command
+title: Delete space
+summary: Removes the selected time and closes the gap.
+keywords: [delete, time, gap]
+tags: [playlist]
+status: draft
+---
+On the selected clips' tracks, or on all tracks.
+
+--- topic
+id: cmd:playlist.deselect
+kind: command
+title: Deselect
+summary: Clears the clip selection.
+keywords: [deselect]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.duplicate
+kind: command
+title: Duplicate selected clips
+summary: Copies the selected clips right after themselves and selects the copies.
+keywords: [duplicate, clips]
+tags: [playlist]
+status: draft
+---
+With no clips selected, it duplicates the time selection.
+
+--- topic
+id: cmd:playlist.duplicateTime
+kind: command
+title: Duplicate the time selection
+summary: Copies the selected time right after itself, and moves the selection on.
+keywords: [duplicate, time]
+tags: [playlist]
+status: draft
+---
+Repeating it keeps extending the music.
+
+--- topic
+id: cmd:playlist.fades
+kind: command
+title: Fade and volume handles
+summary: Shows or hides the fade and volume handles on audio clips.
+keywords: [fades, volume, audio clips]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.insertSpace
+kind: command
+title: Insert space
+summary: Moves everything from the selection's start later by its length.
+keywords: [insert, time, space]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.loopMarkers
+kind: command
+title: Place loop or loop marker
+summary: Sets the loop around the time selection, or adds a loop marker at the song position.
+keywords: [loop, marker]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.marker
+kind: command
+title: Add a marker at the song position
+summary: Adds a named marker at the song position.
+keywords: [marker]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.merge
+kind: command
+title: Merge selected clips
+summary: Merges the selected pattern clips into one new pattern clip.
+keywords: [merge, pattern clips]
+tags: [playlist]
+status: draft
+---
+Needs two or more. Audio and automation clips are left as they are.
+
+--- topic
+id: cmd:playlist.meterChange
+kind: command
+title: Add a meter change
+summary: Adds a time signature change at the bar at the song position.
+keywords: [meter, time signature]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.moveTrackDown
+kind: command
+title: Move selected tracks down
+summary: Moves the selected playlist tracks one place down.
+keywords: [move, tracks]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.moveTrackUp
+kind: command
+title: Move selected tracks up
+summary: Moves the selected playlist tracks one place up.
+keywords: [move, tracks]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.mute
+kind: command
+title: Mute / unmute selected clips
+summary: Mutes or unmutes each selected clip.
+keywords: [mute, clips]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.paste
+kind: command
+title: Paste clips
+summary: Pastes the copied clips right after where they were copied from.
+keywords: [paste, clips]
+tags: [playlist]
+status: draft
+---
+Each paste goes further along; it does not paste at the song position.
+
+--- topic
+id: cmd:playlist.picker
+kind: command
+title: Picker panel
+summary: Shows or hides the playlist's picker panel.
+keywords: [picker, panel]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.quickZoom1
+kind: command
+title: Quick zoom 1
+summary: Zooms so 4 bars from the song position fill the view.
+keywords: [zoom]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.quickZoom2
+kind: command
+title: Quick zoom 2
+summary: Zooms so 16 bars from the song position fill the view.
+keywords: [zoom]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.quickZoom3
+kind: command
+title: Quick zoom 3
+summary: Zooms so 64 bars from the song position fill the view.
+keywords: [zoom]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.selectAll
+kind: command
+title: Select all clips
+summary: Selects every clip in the arrangement.
+keywords: [select, clips]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.sliceGrid
+kind: command
+title: Slice at the snap grid
+summary: Cuts the selected clips at every grid line and selects the pieces.
+keywords: [slice, grid]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.splitAtSongPos
+kind: command
+title: Split selected clips at the song position
+summary: Splits the clips under the song position there: the selected ones, or all.
+keywords: [split, song position]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.stretchResize
+kind: command
+title: Stretch clips when resizing
+summary: Switches resizing audio clips between stretching and trimming.
+keywords: [stretch, resize]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolDelete
+kind: command
+title: Delete tool
+summary: Switches to the delete tool: click or drag over clips to delete them.
+keywords: [delete, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolDraw
+kind: command
+title: Draw tool
+summary: Switches to the draw tool: click places the current source, drag moves it.
+keywords: [draw, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolMute
+kind: command
+title: Mute tool
+summary: Switches to the mute tool: click or drag over clips to mute or unmute them.
+keywords: [mute, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolPaint
+kind: command
+title: Paint tool
+summary: Switches to the paint tool: drag to paint the current source as clips.
+keywords: [paint, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolPlay
+kind: command
+title: Playback tool
+summary: Switches to the playback tool: hold to play from the pointer, drag to scrub.
+keywords: [playback, scrub, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolSelect
+kind: command
+title: Select tool
+summary: Switches to the select tool: drag a box to select clips.
+keywords: [select, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolSlice
+kind: command
+title: Slice tool
+summary: Switches to the slice tool: click a clip to cut it, or drag across clips.
+keywords: [slice, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolSlip
+kind: command
+title: Slip tool
+summary: Switches to the slip tool: drag inside a clip to move its content.
+keywords: [slip, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolWarp
+kind: command
+title: Warp tool
+summary: Switches to the warp tool: add warp markers and drag them to stretch audio.
+keywords: [warp, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.toolZoom
+kind: command
+title: Zoom tool
+summary: Switches to the zoom tool: drag a range to fill the view.
+keywords: [zoom, tool]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.uniqueCopy
+kind: command
+title: Make dragged copies unique
+summary: While copying clips by dragging, gives each copied pattern clip its own new pattern.
+keywords: [unique, copy, patterns]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.zeroCross
+kind: command
+title: Edits on zero crossings
+summary: Switches whether audio clip edits snap to zero crossings.
+keywords: [zero crossing, audio clips]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.zoomFit
+kind: command
+title: Zoom to fit the song
+summary: Zooms the playlist so the whole song fits the view.
+keywords: [zoom, fit]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.zoomIn
+kind: command
+title: Zoom in
+summary: Zooms the playlist in around the pointer or the song position.
+keywords: [zoom]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.zoomOut
+kind: command
+title: Zoom out
+summary: Zooms the playlist out around the pointer or the song position.
+keywords: [zoom]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:playlist.zoomSelection
+kind: command
+title: Zoom to the selection
+summary: Zooms so the time selection, or the selected clips, fill the view.
+keywords: [zoom, selection]
+tags: [playlist]
+status: draft
+---
+
+--- topic
+id: cmd:comp.next
+kind: command
+title: Next comp version
+summary: Switches a take group to its next comp version (after the last: the first).
+keywords: [comp, takes, version, lanes]
+tags: [playlist]
+status: draft
+---
+Works on the take group of the selected clip, else on the first take group with comp versions. Make versions with New
+comp version in the take lanes' menu, the comp chip on the track header, or the Comp row of the Record window's Takes
+page. One undo step. No key is set: bind one in Settings > Keys.
+
+--- topic
+id: cmd:comp.previous
+kind: command
+title: Previous comp version
+summary: Switches a take group to its previous comp version (before the first: the last).
+keywords: [comp, takes, version, lanes]
+tags: [playlist]
+status: draft
+---
+Works on the take group of the selected clip, else on the first take group with comp versions. One undo step. No key
+is set: bind one in Settings > Keys.

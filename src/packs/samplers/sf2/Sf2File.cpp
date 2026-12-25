@@ -10,6 +10,7 @@
 #include <set>
 #include "../../../engine/Sample.h"
 #include "../../../engine/WavPack.h"
+#include "../../../core/ClampSafe.h"
 
 namespace gl::packs::samplers {
 
@@ -392,7 +393,7 @@ struct GenSet {
 };
 std::pair<size_t, size_t> range(size_t start, size_t next, size_t size) {
   start = std::min(start, size);
-  return {start, std::clamp(next, start, size)};
+  return {start, gl::clampSafe(next, start, size)};
 }
 // A zone's local modulators replace identical ones from the global zone.
 void addMods(std::vector<Sf2Mod>& into, const std::vector<Sf2Mod>& all, size_t a, size_t e) {

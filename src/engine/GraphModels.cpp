@@ -7,6 +7,7 @@
 #include "Dsp.h"
 #include "Delay3Ref.h"
 #include "FullReverbRef.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::graphmodel {
 
@@ -186,7 +187,7 @@ struct SvfTaps {
   cplx low, band, high;
 };
 SvfTaps svfAt(double fc, double reso01, double hz, double sr) {
-  fc = std::clamp(fc, 10.0, sr * 0.49);
+  fc = gl::clampSafe(fc, 10.0, sr * 0.49);
   const double k = 2.0 - 1.98 * std::clamp(reso01, 0.0, 1.0);
   const double w = std::tan(kPi * std::min(hz, sr * 0.4999) / sr) / std::tan(kPi * fc / sr);
   const cplx s(0, w), den = s * s + k * s + 1.0;
@@ -265,7 +266,7 @@ double delay3Transfer(int distType, double thrN, double hard, double sym, double
   const float M = d3ref::makeUp(tn), T = std::pow(10.f, d3ref::threshDb(tn) / 20.f);
   if (distType == 0) {  // envelope limiter, steady state: |y| = min(|x|, T·M)
     const double lim = static_cast<double>(T) * M;
-    return std::clamp(x, -lim, lim);
+    return gl::clampSafe(x, -lim, lim);
   }
   return static_cast<double>(d3ref::kneeApply(d3ref::kneeFor(tn, static_cast<float>(hard), static_cast<float>(sym)), static_cast<float>(x))) * M;
 }

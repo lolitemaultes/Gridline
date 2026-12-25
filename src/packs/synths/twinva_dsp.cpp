@@ -25,10 +25,22 @@
 #include "va.h"
 #include "va_fx.h"
 #include "va_voice.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths::va {
 
 namespace {
+
+// K-481: the output DC blocker, settling to exact silence: once its input is exactly zero and what is left of the
+// previous sound is below -120 dB, it resets, so a silent engine writes zeros (and resting it changes nothing).
+inline double dcOut(dsp::DcBlock& d, double x) {
+  if (x == 0.0 && std::fabs(d.x1) < 1e-6 && std::fabs(d.y1) < 1e-6) {
+    d.reset();
+    return 0.0;
+  }
+  return d.process(x);
+}
+
 
 constexpr int kVoices = 16;
 constexpr int kUni = 7;
@@ -43,7 +55,7 @@ inline double glideS(double v) { return 2.0 * v * v; }
 // position⁴ time law (ms) clamped to [lo, hi].
 inline double quartMs(double v, double span, double lo, double hi) {
   v = std::clamp(v, 0.0, 1.0);
-  return std::clamp(v * v * v * v * span + lo, lo, hi) / 1000.0;
+  return gl::clampSafe(v * v * v * v * span + lo, lo, hi) / 1000.0;
 }
 // Tempo delay: 1..8 sixteenths.
 inline double delaySixteenths(double v) { return std::floor(std::clamp(v, 0.0, 1.0) * 7.0) + 1.0; }
@@ -102,6 +114,28 @@ class TwinVa final : public Generator {
   }
 
  protected:
+  // K-481 (K-277 rest): the free-running clocks keep time while the instrument rests, so the next note meets
+  // the global LFO, the trance gate and the chorus sweep where they would have been. Before this, a preset
+  // with a free LFO or the chorus played differently after a rest (k142_rested_same: Bright Sync -6.7 dBFS,
+  // Octaver Lead -8.5 dBFS). Per sample, as render() steps them, so the result is bit-identical.
+  void rested(int n) override {
+    const int lfoSync = std::clamp(static_cast<int>(std::lround(P(TwLfoSync))), 0, 10);
+    const double lfoHz = lfoSync > 0 ? sixteenthsToHz(kLfoSync[lfoSync], tempo_) : lfoHzLaw(P(TwLfoRate));
+    const double lfoInc = lfoHz / sr_, beatInc = tempo_ / 60.0 / sr_;
+    const int gateSync = std::clamp(static_cast<int>(std::lround(P(TwGateSync))), 0, 6);
+    const double gateStepBeats = kGateSteps[gateSync] / 4.0;
+    const double gateCoef = 1.0 - std::exp(-1.0 / ((0.0005 + 0.05 * P(TwGateSmooth)) * sr_));
+    for (int i = 0; i < n; ++i) {
+      gLfoPh_ += lfoInc;
+      if (gLfoPh_ >= 1) gLfoPh_ -= 1, ++gLfoCycle_;
+      const double beat = playing_ ? songBeat_ : freeBeat_;
+      const int step = static_cast<int>(std::floor(beat / gateStepBeats)) & 15;
+      gate_ += ((P(TwGate1 + step) >= 0.5f ? 1.0 : 0.0) - gate_) * gateCoef;
+      songBeat_ += beatInc;
+      freeBeat_ += beatInc;
+    }
+    cho_.rest(n);
+  }
   void onNoteOn(uint32_t id, double pitch, float vel) override {
     held_.add(id, pitch, vel);
     if (arpMode_ > 0) {
@@ -150,10 +184,12 @@ class TwinVa final : public Generator {
     held_.count = 0;
     for (auto& v : v_) v.on = false;
     dly_.clear();
+    dcL_.reset(), dcR_.reset();
   }
 
   void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
     sr_ = ctx.sampleRate;
+    dcL_.setFreq(sr_, 5.0), dcR_.setFreq(sr_, 5.0);
     tempo_ = ctx.tempo;
     if (ctx.playing) songBeat_ = ctx.tick / std::max(1, ctx.ppq);
     playing_ = ctx.playing;
@@ -335,8 +371,10 @@ class TwinVa final : public Generator {
         }
       }
       const double gateGain = 1.0 - gateMix * (1.0 - gate_);
-      L[i] += static_cast<float>(outL * gain * gateGain);
-      R[i] += static_cast<float>(outR * gain * gateGain);
+      // K-481: AC-coupled output. Off-centre pulses (Rubber Bass: 42 % and 25 %) and synced waves carry a
+      // mean that the filter passes; a 5 Hz DC blocker takes it out (10.9 % of full scale before).
+      L[i] += static_cast<float>(dcOut(dcL_, outL * gain * gateGain));
+      R[i] += static_cast<float>(dcOut(dcR_, outR * gain * gateGain));
     }
     cho_.process(L, R, n);
     dly_.process(L, R, n);
@@ -463,6 +501,7 @@ class TwinVa final : public Generator {
   Arp arp_;
   StereoDelay dly_;
   Chorus cho_;
+  dsp::DcBlock dcL_, dcR_;  // K-481
   double sr_ = 44100, tempo_ = 120, songBeat_ = 0, freeBeat_ = 0, gate_ = 1, gLfoPh_ = 0, midiWheel_ = 0, bend_ = 0;
   uint32_t gLfoCycle_ = 0;
   bool playing_ = false, mono_ = false;

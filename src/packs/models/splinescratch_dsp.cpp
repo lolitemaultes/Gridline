@@ -10,6 +10,7 @@
 #include "../../engine/pitch/Kernel.h"
 #include "metal.h"
 #include "metal_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::models::metal {
 
@@ -37,6 +38,7 @@ class SplineScratchGen final : public Generator {
     float vel = 1;
     double lastPos = -1;  // previous read point (frames)
     uint64_t age = 0;
+    dsp::DcBlock dcL, dcR;  // K-535: a stopped head reads one level: the voice's own DC is taken off (5 Hz)
   };
 
   void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
@@ -71,6 +73,7 @@ class SplineScratchGen final : public Generator {
     v.key = std::clamp(static_cast<int>(std::lround(pitch)), 0, kSsKeys - 1);
     v.vel = vel;
     v.age = ++clock_;
+    v.dcL.setFreq(sr_, 5.0), v.dcR.setFreq(sr_, 5.0);
   }
   void onNoteOff(uint32_t id) override {
     for (auto& v : v_)
@@ -116,7 +119,7 @@ class SplineScratchGen final : public Generator {
           const double rate = (ssEval(p.pos, static_cast<float>(x)) - 0.5) * 4.0 * srcRate;
           pos = (v.lastPos < 0 ? a * (frames - 1) : v.lastPos + rate);
           const double lo = std::min(a, b) * (frames - 1), hi = std::max(a, b) * (frames - 1);
-          pos = std::clamp(pos, lo, hi);
+          pos = gl::clampSafe(pos, lo, hi);
         }
         const double speed = v.lastPos < 0 ? 1.0 : std::fabs(pos - v.lastPos);  // source frames per output frame
         v.lastPos = pos;
@@ -127,11 +130,11 @@ class SplineScratchGen final : public Generator {
         // J-140: band-limited read at the head's speed (was linear: scratches
         // faster than 1:1 aliased).
         float l, r;
-        if (vol > 0) run.at(std::clamp(pos, 0.0, frames - 1));
-        pitch::read2(smp->left.data(), smp->right.data(), static_cast<int64_t>(smp->frames()), std::clamp(pos, 0.0, frames - 1), speed,
+        if (vol > 0) run.at(gl::clampSafe(pos, 0.0, frames - 1));
+        pitch::read2(smp->left.data(), smp->right.data(), static_cast<int64_t>(smp->frames()), gl::clampSafe(pos, 0.0, frames - 1), speed,
                      pitch::table(pitch::Quality::Realtime), l, r);
-        L[i] += l * vol;
-        R[i] += r * vol;
+        L[i] += static_cast<float>(v.dcL.process(static_cast<double>(l * vol)));
+        R[i] += static_cast<float>(v.dcR.process(static_cast<double>(r * vol)));
         v.t += 1.0 / sr_;
         if (v.released && v.env < 1e-4f) {
           v.on = false;

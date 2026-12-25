@@ -9,6 +9,7 @@
 #include "AudioRecord.h"
 #include "ClipOps.h"
 #include "ClipSource.h"
+#include "CompVersions.h"
 
 namespace fs = std::filesystem;
 
@@ -129,8 +130,14 @@ std::vector<char> takesInComp(const Song& song, int track) {
 int removeUnused(Song& song, ObjectId group) {
   if (group == kNoId) return 0;
   const size_t n = song.playlist.size();
-  song.playlist.erase(std::remove_if(song.playlist.begin(), song.playlist.end(), [&](const Clip& c) { return c.takeGroup == group && c.muted; }),
-                      song.playlist.end());
+  // K-358 R4: a muted clip another comp version plays is kept (its audio is needed when switching to it).
+  const auto unused = [&](const Clip& c) {
+    return c.takeGroup == group && c.muted && !comps::usedByAVersion(song, group, c.take, c.start, c.start + song.clipLength(c));
+  };
+  std::vector<char> drop(song.playlist.size(), 0);
+  for (size_t i = 0; i < song.playlist.size(); ++i) drop[i] = unused(song.playlist[i]) ? 1 : 0;
+  size_t k = 0;
+  song.playlist.erase(std::remove_if(song.playlist.begin(), song.playlist.end(), [&](const Clip&) { return drop[k++] != 0; }), song.playlist.end());
   return static_cast<int>(n - song.playlist.size());
 }
 
@@ -168,6 +175,10 @@ ObjectId flatten(Song& song, ObjectId group, const std::string& dir, std::string
   // Crossfade at a join between two pieces: each piece reads on into its take for
   // half of it, so the two overlap and their gains sum to one.
   const int64_t half = std::max<int64_t>(1, std::llround(0.005 * sr));
+  // K-321n: each piece's part of its take's trail, where it lands in the comp (a piece that plays its
+  // take backwards leaves the comp's trail not known).
+  std::vector<ed::TrailLayer> trail;
+  bool trailKnown = true;
   for (size_t i = 0; i < pieces.size(); ++i) {
     const Clip& c = pieces[i];
     if (!src[i].ok()) continue;
@@ -181,6 +192,13 @@ ObjectId flatten(Song& song, ObjectId group, const std::string& dir, std::string
     const double perFrame = (s1 - s0) / static_cast<double>(f1 - f0);  // source seconds per output frame
     const bool joinIn = c.start > a, joinOut = end < b;
     const int64_t r0 = joinIn ? std::max<int64_t>(0, f0 - half) : f0, r1 = joinOut ? std::min(n, f1 + half) : f1;
+    if (perFrame > 0) {
+      const ed::TrailPiece pc{s0 + perFrame * static_cast<double>(r0 - f0), s0 + perFrame * static_cast<double>(r1 - f0), static_cast<double>(r0) / sr,
+                              static_cast<double>(r1) / sr};
+      trail.push_back({ed::pieceTrail(ed::provOfFile(smp.path, smp.seconds()), {pc}, static_cast<double>(n) / sr), static_cast<double>(n) / sr, 0.0});
+    } else {
+      trailKnown = false;
+    }
     const float g = c.gain;
     for (int64_t f = r0; f < r1; ++f) {
       double w = 1.0;
@@ -207,7 +225,10 @@ ObjectId flatten(Song& song, ObjectId group, const std::string& dir, std::string
   fs::create_directories(dir, ec);
   const std::string path = ed::renderPath(dir, cleanFileName(name), ed::audioHash(out));
   std::string werr;
-  if (!ed::writeWavFile(path, ed::makeContent(out), 32, &werr)) {
+  ed::Content comp = ed::makeContent(std::move(out));
+  if (trailKnown) ed::setProv(comp, ed::layerTrails(trail, static_cast<double>(n) / sr, "Comp"));
+  // origin: map (the pieces' parts of their takes' trails)
+  if (!ed::writeWavFile(path, comp, 32, &werr)) {
     if (err) *err = werr.empty() ? "could not write " + path : werr;
     return kNoId;
   }
@@ -230,6 +251,7 @@ ObjectId flatten(Song& song, ObjectId group, const std::string& dir, std::string
   c.start = a;
   c.length = b - a;
   song.playlist.push_back(c);
+  comps::drop(song, group);  // K-358 R4: one comp is left, so its versions go (same edit, same undo step)
   return c.id;
 }
 

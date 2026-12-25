@@ -1,0 +1,10 @@
+--- topic
+id: settings/harmony/noAudition
+kind: setting
+title: Play chords when clicked
+summary: Clicking a chord in the chord lane does not play it when this is on.
+keywords: [chords, audition]
+tags: [settings]
+status: draft
+---
+The menu shows the opposite: Play chords when clicked.

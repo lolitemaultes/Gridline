@@ -14,6 +14,7 @@
 #include "../../engine/Effects.h"
 #include "creative.h"
 #include "octafilter_ref.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::creative::ref {
 
@@ -60,7 +61,7 @@ struct LfoShape {
     E = w > 0 ? static_cast<uint32_t>(static_cast<int64_t>(std::nearbyint(static_cast<double>(static_cast<float>((1 - w) * two32)) - 1.0)))
               : 0xFFFFFFFFu;
     double m = static_cast<double>(static_cast<float>(((1 - w) * 0.5f - (1 - std::fabs(w)) * s) * static_cast<float>(two32)));
-    m = std::clamp(m, 1.0, static_cast<double>(E) - 1.0);
+    m = gl::clampSafe(m, 1.0, static_cast<double>(E) - 1.0);
     M = static_cast<uint32_t>(std::nearbyint(m));
     R = w < 0 ? static_cast<uint32_t>(std::max(1.0, std::nearbyint(static_cast<double>(w) * two32 + M))) : M;
     slopeR = static_cast<float>(2.0 / R);
@@ -220,7 +221,7 @@ class RefEngine {
         v = target, step = 0;
         return;
       }
-      step = std::clamp((target - v) / len, -cap, cap);
+      step = gl::clampSafe((target - v) / len, -cap, cap);
     }
     double next() {
       const double r = v;
@@ -291,7 +292,9 @@ class RefEngine {
       di.alt = P(s, unitParam(u, UAlt)) >= 0.5f;
       di.c = P(s, unitParam(u, UCut), 0.5f) + v[TCut];
       di.r = P(s, unitParam(u, URes), 0.5f) + v[TRes];
-      di.lowRaw = P(s, unitParam(u, ULow), 1.f) * 128.0;
+      // (K-535: the knob × its articulation, as DesignIn documents and the Legacy engine does; the shelf / peak gain and
+      // the ladder drive read the knob alone, so modulating Low did nothing on those types)
+      di.lowRaw = std::clamp(static_cast<double>(P(s, unitParam(u, ULow), 1.f)) * static_cast<double>(v[TLow]), 0.0, 1.0) * 128.0;
       di.gLow = volLaw(P(s, unitParam(u, ULow), 1.f)) * v[TLow];
       di.gBand = volLaw(P(s, unitParam(u, UBand))) * v[TBand];
       di.gHigh = volLaw(P(s, unitParam(u, UHigh))) * v[THigh];
@@ -364,7 +367,7 @@ class RefEngine {
     // J-46: a runaway (huge / inf / NaN) input made lrint return LONG_MIN and
     // -k overflow. Past the table ends the output is flat (T[-1] = T[0],
     // T[M + 1] = T[M]), so clamping just outside them changes nothing else.
-    auto lim = [M](double v) { return std::isnan(v) ? 0.0 : std::clamp(v, -(M + 2.0), M + 2.0); };
+    auto lim = [M](double v) { return std::isnan(v) ? 0.0 : gl::clampSafe(v, -(M + 2.0), M + 2.0); };
     if (!run_[u].wsBip) {
       const double val = lim(x * G * M);
       if (!run_[u].wsHq) {
@@ -382,9 +385,9 @@ class RefEngine {
     }
     const double val = lim(x * G * M / 2 + M / 2.0);
     long k = std::lrint(val);
-    if (!run_[u].wsHq) return T[std::clamp<long>(k, 0, M)] / 32768.0;
+    if (!run_[u].wsHq) return T[gl::clampSafe<long>(k, 0, M)] / 32768.0;
     const double f = val - static_cast<double>(k);
-    k = std::clamp<long>(k, -1, M);
+    k = gl::clampSafe<long>(k, -1, M);
     return (T[k] + (T[k + 1] - T[k]) * f) / 32768.0;
   }
 

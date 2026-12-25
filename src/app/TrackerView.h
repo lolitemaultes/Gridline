@@ -47,6 +47,11 @@ NewPatternSize newPatternSize(const App& a);
 void showNewPattern(App& a, ObjectId id);
 
 // The Pattern editor part's body.
+// Where the pattern bar's own text ends and its zoom starts, as drawn last (tests: they do not meet).
+struct BarText {
+  float infoEnd = 0, zoomStart = 0;
+};
+BarText patternBarText();
 void patternEditor(App& a);
 // The Order list part's body: in the Tracker layout the classic header band (order list, song box,
 // scopes, buttons, instrument and sample lists, page strip); elsewhere the order list alone.
@@ -99,7 +104,13 @@ void setEditMode(bool on);
 // Block tools on the selection (or the cursor's row on its track): transpose by semitones, and
 // expand / shrink (rows spread twice as far apart, or every other row kept closer).
 void transposeBlock(App& a, int semis);
+// K-477 H3: Fit to chords on the marked block (or the cursor's row): the notes starting in its rows, on its tracks.
+void fitBlock(App& a);
 void scaleBlock(App& a, bool expand);
+// K-499 (GitHub #93): the block (none: the whole pattern) stretched by `factor` around its first row,
+// rows rounded; "Stretch selection..." asks for the factor (a typed prompt).
+void stretchBlock(App& a, double factor);
+void stretchPrompt(App& a);
 // Transpose by scope: the cursor's track, every track of the pattern, every pattern of the song, or
 // the block. `current`: only the current instrument's notes (the selected channel's track), as the
 // classic Transpose box's "current instrument" half; otherwise every instrument's.
@@ -133,6 +144,10 @@ bool follow();
 void setFollow(bool on);
 // The editor's cursor field: true on an effect or value field (the menu words Interpolate by it).
 int cursorField();
+// K-472 V3: the pattern cursor's track and row (the live copy's sidecar), and putting it back after a recovery.
+int cursorTrack();
+int cursorRow();
+void setCursor(int track, int row);
 
 // cp17 (user): the pattern's sideways zoom, a view preference in the settings (tracker.patternZoom,
 // tracker.patternFit; never in the song). d > 0: wider tracks (fewer in view); d < 0: narrower
@@ -178,6 +193,7 @@ void setHeaderSwap(int which);
 void openAbout(App& a);
 // Ctrl+Alt+8, as the Audio editor button: the audio editor in front, or (in front already) the pattern.
 void toggleAudioPage(App& a);
+bool audioPageFront(App& a);  // the Audio page is in view
 // K-297: Esc (when nothing else took it) or Cmd+W (Ctrl+W) on a page docked in the centre, other
 // than the pattern: a page of the page strip does what its Exit does (the pattern in front); any
 // other window docked there (Settings, the browser) closes, and the pattern comes to the front.

@@ -8,6 +8,8 @@
 // tool Shift + drag moves the nearest point finely, the wheel nudges it (Shift: finer), a double-click sets
 // it back to 0 dB, and the readout shows the point under the pointer. Each stroke, ramp, drag or wheel run
 // is one undo step. The snapshot and tool shown are this person's view (not parameters).
+#include "../../app/A11yGraphUi.h"  // K-475
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -15,6 +17,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "../../core/KeyCaps.h"  // K-475 A8g
 #include "../../app/DrawSmoothUi.h"
 #include "../../app/DuskGridUi.h"
 #include "../../core/I18n.h"
@@ -22,6 +25,8 @@
 #include "../synths/synths_dusk_ui.h"
 #include "utility_widgets.h"
 #include "../dynamics/hb2_parts.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::utility {
 
@@ -102,11 +107,11 @@ void curveMenu(App& a, const PluginTarget& t, const PluginState& st, CeView& v) 
     for (int b = 0; b < kCeBands; ++b) pt(b) = 0;
     apply = true, label = "flatten curve";
   }
-  if (ImGui::MenuItem(i18n::tr("Invert"))) {
+  if (ImGui::MenuItem(i18n::tr(C_("flip", "Invert")))) {
     for (int b = 0; b < kCeBands; ++b) pt(b) = -pt(b);
     apply = true, label = "invert curve";
   }
-  if (ImGui::MenuItem(i18n::tr("Smooth"))) {
+  if (ImGui::MenuItem(i18n::tr(C_("smoothing", "Smooth")))) {
     float tmp[kCeBands];
     for (int b = 0; b < kCeBands; ++b) tmp[b] = 0.25f * pt(std::max(0, b - 1)) + 0.5f * pt(b) + 0.25f * pt(std::min(kCeBands - 1, b + 1));
     for (int b = 0; b < kCeBands; ++b) pt(b) = tmp[b];
@@ -179,10 +184,23 @@ void editorCurveEqB21(App& a, const PluginTarget& t, float width) {
     static const char* const modes[3] = {"Draw", "Line", "Points"};
     static const char* const hints[3] = {"Draw: drag to paint the curve, right-drag to flatten", "Line: drag a straight ramp across the points",
                                          "Points: drag the nearest point up or down"};
-    for (int m = 0; m < 3; ++m) {
-      ImGui::PushID(100 + m);
-      if (lg::button(cv, "##mode", M + P + 42 + 88.0f * m, ty, 84, C, modes[m], v.mode == m, hints[m], tint)) v.mode = m;
-      ImGui::PopID();
+    {  // K-544 (batch 4): the three tools are one choice, so one track, 8 px after the menu button
+      const ImVec2 ta = cv.p(M + P + 40, ty), tb = cv.p(M + P + 40 + 264, ty + C);
+      dusk::segTrack(cv, ta, tb);
+      const float cw3 = (tb.x - ta.x) / 3.0f;
+      for (int m = 0; m < 3; ++m) {
+        ImGui::PushID(100 + m);
+        ImGui::SetCursorScreenPos(ImVec2(ta.x + cw3 * static_cast<float>(m), ta.y));
+        const bool modeHit = ImGui::InvisibleButton("##mode", ImVec2(cw3, tb.y - ta.y));
+        gsf::live::item(("mode[#option:" + std::to_string(m) + "]").c_str());
+        a11ytree::node(a11y::Role::Radio, i18n::tr(modes[m]));  // K-475
+        a11ytree::states(v.mode == m ? a11y::state::Selected : 0);
+        const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+        if (hov) a.setHint(i18n::tr(hints[m]));
+        dusk::segInTrack(cv, ta, tb, 3, m, v.mode == m, hov, held, false, tint, i18n::tr(modes[m]), lg::kFBody, "curveeq::tool");
+        if (modeHit) v.mode = m;
+        ImGui::PopID();
+      }
     }
     char lat[64];
     if (val(st, CePhase) >= 0.5f) std::snprintf(lat, sizeof lat, i18n::tr("latency %.0f ms"), kCeLinearLatency * 1000.0 / sr);
@@ -193,45 +211,65 @@ void editorCurveEqB21(App& a, const PluginTarget& t, float width) {
   // The graph.
   const float gx = M + P, gy = cy + P + C + 12, gw = cw - 2 * P, gh = chh - 2 * (P + C + 12);
   const auto g0g1w = dusk::well(cv, gx, gy, gw, gh);
-  const ImVec2 g0 = g0g1w.first, g1 = g0g1w.second;
+  // K-539 (user 12-16): the frequency and dB axes sit a point's width inside the well, so the 20 Hz and 20 kHz
+  // points show whole (they sat on its edges, cut in half by the clip) and a point at +-18 dB clears the well's
+  // border; the well (w0..w1) stays the clip and the hit area.
+  const ImVec2 w0 = g0g1w.first, w1 = g0g1w.second;
+  const float inset = cv.d(7.0f);
+  const ImVec2 g0(w0.x + inset, w0.y + inset), g1(w1.x - inset, w1.y - inset);
   lg::geo("display", "curve", gx, gy, gw, gh);
   const float pw = g1.x - g0.x, ph = g1.y - g0.y;
   auto bandX = [&](int b) { return g0.x + pw * static_cast<float>(b) / (kCeBands - 1); };
-  auto dbY = [&](double db) { return g0.y + ph * 0.5f - static_cast<float>(std::clamp(db, -range * 1.1, range * 1.1) / range) * ph * 0.5f; };
-  auto yDb = [&](float y) { return std::clamp((g0.y + ph * 0.5f - y) / (ph * 0.5f) * range, -range, range); };
+  auto dbY = [&](double db) { return g0.y + ph * 0.5f - static_cast<float>(gl::clampSafe(db, -range * 1.1, range * 1.1) / range) * ph * 0.5f; };
+  auto yDb = [&](float y) { return gl::clampSafe((g0.y + ph * 0.5f - y) / (ph * 0.5f) * range, -range, range); };
   {  // live output spectrum, grid and labels inside the plot
     constexpr int N = 140;
     float db[N];
     pui::spectrum(t.tap(a), t.key(), N, db, sr);
     for (int k = 0; k < N; ++k) {
-      const float hh = std::clamp((db[k] + 90.0f) / 90.0f, 0.0f, 1.0f) * ph;
-      if (hh > 0.5f) cv.dl->AddRectFilled(ImVec2(g0.x + pw * k / N, g1.y - hh), ImVec2(g0.x + pw * (k + 1) / N, g1.y), theme::withAlpha(cv.c.text, 0.05f));
+      const float hh = std::clamp((db[k] + 90.0f) / 90.0f, 0.0f, 1.0f) * (w1.y - w0.y);
+      if (hh > 0.5f) cv.dl->AddRectFilled(ImVec2(k == 0 ? w0.x : g0.x + pw * k / N, w1.y - hh), ImVec2(k == N - 1 ? w1.x : g0.x + pw * (k + 1) / N, w1.y), theme::withAlpha(cv.c.text, 0.05f));
     }
     for (int dec = 1; dec <= 4; ++dec)
       for (int m = 1; m <= 9; ++m) {
         const double hz = std::pow(10.0, dec) * m;
         if (hz <= 20.0 || hz >= 20000.0) continue;
         const float x = k401fx::hzX(hz, g0.x, g1.x);
-        cv.dl->AddLine(ImVec2(x, g0.y + 1), ImVec2(x, g1.y - 1), m == 1 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
+        cv.dl->AddLine(ImVec2(x, w0.y + 1), ImVec2(x, w1.y - 1), m == 1 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
       }
+    for (int db : {12, 6, 0, -6, -12})
+      cv.dl->AddLine(ImVec2(w0.x + 1, dbY(db)), ImVec2(w1.x - 1, dbY(db)), db == 0 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
+  }
+  // K-539: the scale's labels and the snapshot letter go over the curve, its fill and its points (drawn last below),
+  // each on a plate of the plot's own background: a curve raised past +12 dB at the low end ran through "+12" and "+6".
+  auto plate = [&](ImVec2 at, ImVec2 size) {
+    const float px = cv.d(2.0f), py = cv.d(1.0f);  // (none below: a plate stops short of its own grid line and a curve on it)
+    cv.dl->AddRectFilled(ImVec2(at.x - px, at.y - py), ImVec2(at.x + size.x + px, at.y + size.y), cv.c.wellBg, cv.d(2.0f));  // opaque: the ground the words sit on
+  };
+  auto axisLabels = [&] {
     ImGui::PushFont(app().fontMono, cv.font(lg::kFCap));
     const float fh = ImGui::GetFontSize();
+    auto label = [&](ImVec2 at, const char* s) {
+      plate(at, ImGui::CalcTextSize(s));
+      cv.dl->AddText(at, cv.c.textDim, s);
+    };
     for (int db : {12, 6, 0, -6, -12}) {
-      cv.dl->AddLine(ImVec2(g0.x + 1, dbY(db)), ImVec2(g1.x - 1, dbY(db)), db == 0 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
       char b[8];
       std::snprintf(b, sizeof b, db > 0 ? "+%d" : "%d", db);
-      cv.dl->AddText(ImVec2(g0.x + cv.d(6.0f), dbY(db) - fh - cv.d(1.0f)), cv.c.textDim, b);
+      label(ImVec2(g0.x + cv.d(6.0f), dbY(db) - fh - cv.d(4.0f)), b);  // clear of a curve's glow on the line (2.4 px)
     }
     for (double hz : {100.0, 1000.0, 10000.0}) {
       const char* s = hz < 1000 ? "100" : hz < 10000 ? "1k" : "10k";
-      cv.dl->AddText(ImVec2(k401fx::hzX(hz, g0.x, g1.x) + cv.d(4.0f), g1.y - fh - cv.d(4.0f)), cv.c.textDim, s);
+      label(ImVec2(k401fx::hzX(hz, g0.x, g1.x) + cv.d(4.0f), w1.y - fh - cv.d(4.0f)), s);
     }
     ImGui::PopFont();
-    lg::text(cv, app().fontBold, lg::kFTitle, gx + gw - 10 - lg::textW(cv, app().fontBold, lg::kFTitle, snapNames[v.snap]), gy + 8, cv.c.textHi,
-             snapNames[v.snap]);
-  }
-  ImGui::SetCursorScreenPos(g0);
-  ImGui::InvisibleButton("##cegraph", ImVec2(pw, ph), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    const float sw = lg::textW(cv, app().fontBold, lg::kFTitle, snapNames[v.snap]);
+    plate(cv.p(gx + gw - 10 - sw, gy + 8), ImVec2(cv.d(sw), cv.font(lg::kFTitle)));
+    lg::text(cv, app().fontBold, lg::kFTitle, gx + gw - 10 - sw, gy + 8, cv.c.textHi, snapNames[v.snap]);
+  };
+  ImGui::SetCursorScreenPos(w0);
+  ImGui::InvisibleButton("##cegraph", ImVec2(w1.x - w0.x, w1.y - w0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  const ImGuiID graphItem = ImGui::GetItemID();
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   {
     pui::DevPoints dp;
@@ -241,7 +279,7 @@ void editorCurveEqB21(App& a, const PluginTarget& t, float width) {
       dp.pts.push_back({static_cast<double>(b) / (kCeBands - 1), 0.5 + 0.5 * st.params[static_cast<size_t>(cePoint(v.snap, b))] / range, 0.0});
     pui::devPointsSet("ce.graph", dp);
   }
-  cv.dl->PushClipRect(g0, g1, true);
+  cv.dl->PushClipRect(w0, w1, true);
   for (int k = 0; k < kCeSnaps; ++k) {
     if (k == v.snap) continue;
     const float* pts = &st.params[static_cast<size_t>(cePoint(k, 0))];
@@ -280,7 +318,7 @@ void editorCurveEqB21(App& a, const PluginTarget& t, float width) {
       const float bx = bandX(b), half = pw / (kCeBands - 1) * 0.5f;
       if (bx < x0 - half || bx > x1 + half) continue;
       const float tt = x1 - x0 > 1e-3f ? std::clamp((bx - x0) / (x1 - x0), 0.f, 1.f) : 0.f;
-      ns.params[static_cast<size_t>(cePoint(v.snap, b))] = std::clamp(db0 + (db1 - db0) * tt, -static_cast<float>(range), static_cast<float>(range));
+      ns.params[static_cast<size_t>(cePoint(v.snap, b))] = gl::clampSafe(db0 + (db1 - db0) * tt, -static_cast<float>(range), static_cast<float>(range));
     }
   };
   if (ImGui::IsItemActivated() && !(hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) v.pressPos = a.doc.history().position();
@@ -295,7 +333,7 @@ void editorCurveEqB21(App& a, const PluginTarget& t, float width) {
     spec.chipCorner = 1;
     spec.axis.resize(kCeBands);
     for (int b = 0; b < kCeBands; ++b) spec.axis[static_cast<size_t>(b)] = static_cast<double>(b) / (kCeBands - 1);
-    if (const std::vector<float>* res = drawui::stroke(a, ImGui::GetItemID(), pencil, (io.MousePos.x - g0.x) / pw, yDb(io.MousePos.y), cur, kCeBands, spec)) {
+    if (const std::vector<float>* res = drawui::stroke(a, ImGui::GetItemID(), pencil, std::clamp((io.MousePos.x - g0.x) / pw, 0.0f, 1.0f), yDb(io.MousePos.y), cur, kCeBands, spec)) {
       PluginState ns = st;
       for (int b = 0; b < kCeBands; ++b) ns.params[static_cast<size_t>(cePoint(v.snap, b))] = (*res)[static_cast<size_t>(b)];
       if (ns.params != st.params) setPluginState(a, t, ns, "draw EQ curve", 0x4345514400000000ull ^ (t.key() << 4));
@@ -319,7 +357,7 @@ void editorCurveEqB21(App& a, const PluginTarget& t, float width) {
     bool edit = false;
     if (v.fine && v.point >= 0 && io.MouseDelta.y != 0) {  // Shift: the point moves a sixth of the pointer's travel
       float& p = ns.params[static_cast<size_t>(cePoint(v.snap, v.point))];
-      p = std::clamp(p - io.MouseDelta.y * static_cast<float>(2 * range / ph) / 6.0f, -static_cast<float>(range), static_cast<float>(range));
+      p = gl::clampSafe(p - io.MouseDelta.y * static_cast<float>(2 * range / ph) / 6.0f, -static_cast<float>(range), static_cast<float>(range));
       edit = true;
     } else if (!v.fine && v.mode == DmFree && v.erasing && (io.MousePos.x != v.last.x || io.MousePos.y != v.last.y)) {
       setPoints(ns, v.last.x, 0.f, io.MousePos.x, 0.f);
@@ -356,25 +394,62 @@ void editorCurveEqB21(App& a, const PluginTarget& t, float width) {
   if (hov && !act && io.MouseWheel != 0) {
     PluginState ns = st;
     float& p = ns.params[static_cast<size_t>(cePoint(v.snap, nearest))];
-    p = std::clamp(p + io.MouseWheel * (io.KeyShift ? 0.1f : 0.5f), -static_cast<float>(range), static_cast<float>(range));
+    p = gl::clampSafe(p + io.MouseWheel * (io.KeyShift ? 0.1f : 0.5f), -static_cast<float>(range), static_cast<float>(range));
     setPluginState(a, t, ns, "nudge EQ point", 0x4345575700000000ull ^ (t.key() << 4) ^ static_cast<uint64_t>(nearest));
   }
+  if (a11ygraph::on()) {  // K-475: the points from the keyboard
+    a11ygraph::Graph g;
+    g.name = i18n::tr("Equalizer curve");
+    for (int b = 0; b < kCeBands; ++b) {
+      a11y::GraphPoint p;
+      p.x = static_cast<double>(b) / (kCeBands - 1), p.y = static_cast<double>(cur[b]) / (2 * range) + 0.5, p.moveX = false;
+      g.pts.push_back(p);
+    }
+    g.shape.stepY = 0.5 / (2 * range);  // half a decibel
+    g.shape.minPoints = g.shape.maxPoints = kCeBands;
+    g.words = [&](int b, const a11y::GraphPoint&) {
+      char s[64];
+      std::snprintf(s, sizeof s, "%s, %+.1f dB", hzText(ceBandHz(b)).c_str(), static_cast<double>(cur[b]));
+      return std::string(s);
+    };
+    g.at = [&](int b, const a11y::GraphPoint&) { return ImVec2(bandX(b), dbY(cur[b])); };
+    a11ygraph::run(a, graphItem, w0, w1, g, [&](const a11ygraph::Edit& e) {
+      PluginState ns = st;
+      ns.params[static_cast<size_t>(cePoint(v.snap, e.sel))] = static_cast<float>((e.pts[static_cast<size_t>(e.sel)].y - 0.5) * 2 * range);
+      setPluginState(a, t, ns, "draw EQ curve", 0x4345512000000000ull ^ (t.key() << 4));
+    });
+  }
   cv.dl->PopClipRect();
+  axisLabels();
   if (hov || act) {
     const int b = hot >= 0 ? hot : nearest;
     char rd[96];
     std::snprintf(rd, sizeof rd, "%s %s  %+.1f dB", snapNames[v.snap], hzText(ceBandHz(b)).c_str(), cur[b]);
-    dusk::graphReadout(rd);
-    static const char* const toolHint[3] = {"drag: paint \xC2\xB7 right-drag: flatten", "drag: a ramp", "drag: the nearest point"};
-    a.setHint(std::string(rd) + "   (" + toolHint[v.mode] + " \xC2\xB7 Shift+drag: fine \xC2\xB7 wheel: nudge \xC2\xB7 double-click: 0 dB)");
+    dusk::graphReadout(rd, w0, w1);
+    static const char* const toolHint[3] = {
+        i18n::N_("%s   (drag: paint \xC2\xB7 right-drag: flatten \xC2\xB7 Shift+drag: fine \xC2\xB7 wheel: nudge \xC2\xB7 double-click: 0 dB)"),
+        i18n::N_("%s   (drag: a ramp \xC2\xB7 Shift+drag: fine \xC2\xB7 wheel: nudge \xC2\xB7 double-click: 0 dB)"),
+        i18n::N_("%s   (drag: the nearest point \xC2\xB7 Shift+drag: fine \xC2\xB7 wheel: nudge \xC2\xB7 double-click: 0 dB)")};
+    a.setHint(keycaps::fill(toolHint[v.mode], {std::string(rd)}));
   }
-  if (v.mode == DmFree) drawui::chip(a, "curveeq", g0, g1, 1);
+  if (v.mode == DmFree) drawui::chip(a, "curveeq", w0, w1, 1);
   {  // snapshot row and phase
     const float by = cy + chh - P - C;
     lg::text(cv, app().fontBold, lg::kFCap, M + P, by + 7, cv.c.textDim, lg::upper(i18n::tr("Bank")).c_str());
+    // K-544 (batch 4): the snapshots are one choice, so one track (they were loose boxes 4 px apart)
+    const ImVec2 sa = cv.p(M + P + 44, by), sb = cv.p(M + P + 44 + 66.0f * kCeSnaps - 4, by + C);
+    dusk::segTrack(cv, sa, sb);
+    const float scw = (sb.x - sa.x) / static_cast<float>(kCeSnaps);
     for (int k = 0; k < kCeSnaps; ++k) {
       ImGui::PushID(k);
-      if (lg::button(cv, "##snap", M + P + 44 + 66.0f * k, by, 62, C, snapNames[k], v.snap == k, "Snapshot to draw (Shift+click: move the morph here)", tint)) {
+      ImGui::SetCursorScreenPos(ImVec2(sa.x + scw * static_cast<float>(k), sa.y));
+      const bool snapHit = ImGui::InvisibleButton("##snap", ImVec2(scw, sb.y - sa.y));
+      gsf::live::item(("snapshots/snapshot[#snapshot:" + std::to_string(k + 1) + "]").c_str());
+      a11ytree::node(a11y::Role::Button, keycaps::fill(i18n::N_("Snapshot %s"), {snapNames[k]}));
+      const bool shov = ImGui::IsItemHovered(), sheld = ImGui::IsItemActive();
+      if (shov) a.setHint(i18n::tr("Snapshot to draw (Shift+click: move the morph here)"));
+      dusk::segInTrack(cv, sa, sb, kCeSnaps, k, v.snap == k, shov, sheld, false, tint, snapNames[k], lg::kFBody, "curveeq::snapshot");
+      if (snapHit) {
         v.snap = k;
         if (io.KeyShift) {
           PluginState ns = st;
@@ -418,7 +493,11 @@ void editorCurveEqB21(App& a, const PluginTarget& t, float width) {
     const auto p0p1w = dusk::well(cv, px, py, pwd, phd);
   const ImVec2 p0 = p0p1w.first, p1 = p0p1w.second;
     lg::geo("display", "morph", px, py, pwd, phd);
-    const float in = cv.d(14.0f);
+    // K-539: the point's travel stays clear of the corner letters (at a corner it covered its A / B / C / D):
+    // the letters reach 4 + their size in, the point is 6 in radius
+    ImGui::PushFont(app().fontBold, cv.font(lg::kFLabel));
+    const float in = std::max(cv.d(14.0f), ImGui::GetFontSize() + cv.d(4.0f + 6.0f + 3.0f));
+    ImGui::PopFont();
     const ImVec2 q0(p0.x + in, p0.y + in), q1(p1.x - in, p1.y - in);
     cv.dl->AddLine(ImVec2((q0.x + q1.x) * 0.5f, q0.y), ImVec2((q0.x + q1.x) * 0.5f, q1.y), cv.c.gridSub, 1.0f);
     cv.dl->AddLine(ImVec2(q0.x, (q0.y + q1.y) * 0.5f), ImVec2(q1.x, (q0.y + q1.y) * 0.5f), cv.c.gridSub, 1.0f);

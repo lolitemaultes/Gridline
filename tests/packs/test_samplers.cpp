@@ -251,8 +251,8 @@ int main() {
   const PluginInfo* sc = findPlugin("gl.scratch");
   expect(ms && ms->params.size() == MsCount && ms->kind == PluginKind::Generator, "multisampler in catalogue");
   expect(sc && sc->params.size() == ScCount && sc->usesSample, "scratch sampler in catalogue");
-  expect(ms && ms->presets.size() >= 2 && ms->presets.size() <= 6 && ms->editorWidth > 0, "multisampler presets + editor width");
-  expect(sc && sc->presets.size() >= 2 && sc->presets.size() <= 6, "scratch presets");
+  expect(ms && ms->presets.size() == 16 && ms->editorWidth > 0, "multisampler: 16 presets (K-481 batch 10) + editor width");
+  expect(sc && sc->presets.size() == 16, "scratch: 16 presets (K-481 batch 10)");
   expect(createGenerator("gl.multisampler") != nullptr && createGenerator("gl.scratch") != nullptr, "generators created");
   {
     PluginState s;

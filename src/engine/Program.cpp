@@ -1,6 +1,9 @@
+#include "../core/TrackOrder.h"
+#include "../core/SingSong.h"
 #include "../core/ClipPlayback.h"
 #include "../packs/Packs.h"
 #include "../core/Groove.h"
+#include "../core/HeldFeatures.h"
 #include "../core/Lanes.h"
 #include "Program.h"
 #include "ArmedRing.h"
@@ -11,8 +14,11 @@
 #include "ChannelIns.h"
 #include "ClipOps.h"
 #include "SampleTap.h"
+#include "StableOrder.h"
 #include "../packs/edison/edison.h"
 #include <algorithm>
+#include <limits>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
@@ -23,10 +29,14 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "../core/Arrangements.h"
+#include "../core/SongTools.h"
+#include "pitch/ScribeLink.h"
 #include "../core/TrackModes.h"
 #include "../core/ClipGain.h"
 #include "../core/ClipLoop.h"
 #include "../core/StageRooms.h"
+#include "../core/ClampSafe.h"
+#include "../core/SurroundOps.h"
 #include "../core/ClipRate.h"
 #include "../core/Lfo.h"
 #include "../core/PatternAutomation.h"
@@ -35,6 +45,7 @@
 #include "Delay3Ref.h"
 #include "Dsp.h"
 #include "Slicing.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -61,13 +72,16 @@ LiveTargets liveTargets(const Song& song) {
   return t;
 }
 
-// What prepareHost sees: automated parameters at their maximum, so a section
+// What prepareHost sees (built-in plugins): automated parameters at their maximum, so a section
 // that automation may switch on mid-song (Matrix FM delay / reverb / pluck,
 // Multi Delay units: lazily allocated) has its memory before it plays.
 // `base` = ParamId index of the plugin's parameter 0 on `owner`.
 void prepareForHost(const PluginState& st, const LiveTargets& live, ObjectId owner, uint32_t base,
                     const std::function<void(const PluginState&)>& prepare) {
-  const PluginInfo* info = live.empty() ? nullptr : findPlugin(st.type);
+  // K-476 M3 fix: never for an installed plugin. It allocates for itself, and a new instance (no state
+  // yet) reports the values it was prepared with as the song's (its first read-back, which the app takes
+  // into the song): a linked or automated parameter's value became its maximum.
+  const PluginInfo* info = live.empty() || isHostedType(st.type) ? nullptr : findPlugin(st.type);
   if (!info) return prepare(st);
   auto lo = live.lower_bound({owner, base});
   if (lo == live.end() || lo->first != owner || lo->second >= base + static_cast<uint32_t>(st.params.size())) return prepare(st);
@@ -79,6 +93,34 @@ void prepareForHost(const PluginState& st, const LiveTargets& live, ObjectId own
     s.params[k] = static_cast<float>(info->params[k].max);
   }
   prepare(s);
+}
+
+// K-471 P2: the strip gains a build gives a mixer track and a channel (the parameter patches compute
+// them the same way, so a patched Program holds the very values a build would).
+depth::PanGains mixerStripGains(int panLaw, const ProgRoom& room, float roomW, const MixerTrack& m) {
+  double g = dsp::faderGain(m.volume, 0.8);
+  // Stage distance (none at 0 or with no room: old projects render as before)
+  if (room.on && m.depth > 0) g *= depth::gain(m.depth, room.depthK);
+  return depth::panGains(panLaw, g, roomPan(m.pan, roomW), roomSep(m.stereoSep, roomW));
+}
+// K-480: a placed track's strip: the fader (and the Stage distance), no pan and no stereo width (its
+// place is the surround panners').
+depth::PanGains placedStripGains(const ProgRoom& room, const MixerTrack& m) {
+  double g = dsp::faderGain(m.volume, 0.8);
+  if (room.on && m.depth > 0) g *= depth::gain(m.depth, room.depthK);
+  depth::PanGains pg;
+  pg.gl = pg.gr = g;
+  return pg;
+}
+void channelStripGains(bool muted, float volume, float pan, float& gainL, float& gainR) {
+  double g = muted ? 0.0 : dsp::faderGain(volume, 0.78), l, r;
+  dsp::panGains(pan, l, r);
+  gainL = static_cast<float>(g * l);
+  gainR = static_cast<float>(g * r);
+}
+uint64_t nextProgramSerial() {
+  static std::atomic<uint64_t> serial{0};
+  return serial.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
 // Effects that move audio between mixer tracks (see ProgSlot). Parameter 0
@@ -100,6 +142,8 @@ std::shared_ptr<EffectRuntime> newEffectRuntime(const std::string& type) {
   auto rt = std::make_shared<EffectRuntime>();
   rt->type = type;
   rt->fx = std::move(fx);
+  float mb[4];  // what it shows before its first block (0 would read as full level in the Analyzer's meters)
+  for (int i = 0, k = rt->fx->meters(mb, 4); i < k; ++i) rt->bands[i].store(mb[i], std::memory_order_relaxed);
   if (type == kMixerSendType || type == kBusSendType) {  // pulled by the destination
     rt->sendL.assign(kEngineMaxBlock, 0.f);
     rt->sendR.assign(kEngineMaxBlock, 0.f);
@@ -273,13 +317,14 @@ ProcessContext warmUpContext(double sampleRate) {
   ctx.sampleRate = sampleRate;
   return ctx;
 }
-void warmUp(EffectRuntime& rt, const PluginState& state, const ChannelAux& aux, double sampleRate) {
-  if (rt.warmed) return;
+bool warmUp(EffectRuntime& rt, const PluginState& state, const ChannelAux& aux, double sampleRate) {  // (true: it ran a block)
+  if (rt.warmed) return false;
   rt.warmed = true;
-  if (!rt.fx || !allocatesInFirstBlock(rt.type)) return;
+  if (!rt.fx || !allocatesInFirstBlock(rt.type)) return false;
   float l = 0, r = 0;
   rt.fx->processAux(state, aux, warmUpContext(sampleRate), &l, &r, 0);
   rt.fx->reset();
+  return true;
 }
 void warmUp(ChannelRuntime& rt, const PluginState& state, const ChannelAux& aux, double sampleRate) {
   if (rt.warmed) return;
@@ -378,7 +423,14 @@ bool resolveTarget(const Song& song, Program& prog, ParamId target, ProgLink& pl
   if (ci >= 0) {
     pl.chan = ci;
     ProgChannel& pc = prog.channels[static_cast<size_t>(ci)];
-    if (target.index >= kNoteFxBase) {
+    if (isChannelCc(target.index)) {
+      const uint8_t cc = static_cast<uint8_t>(target.index - kChannelCcBase);
+      auto it = std::find_if(pc.cc.begin(), pc.cc.end(), [cc](const ProgChannel::Cc& x) { return x.cc == cc; });
+      if (it == pc.cc.end()) return false;
+      it->moves = prog.movesCc = true;
+      pl.kind = ProgLink::ChanCc;
+      pl.param = static_cast<int>(it - pc.cc.begin());
+    } else if (target.index >= kNoteFxBase) {
       pl.kind = ProgLink::ChanNoteFx;
       pl.fx = static_cast<int>((target.index - kNoteFxBase) / kNoteFxStride);
       pl.param = static_cast<int>((target.index - kNoteFxBase) % kNoteFxStride);
@@ -456,6 +508,9 @@ bool resolveTarget(const Song& song, Program& prog, ParamId target, ProgLink& pl
           pm.stripLinked = true;
           break;
         case MixerParam::Focus: pl.kind = ProgLink::MixFocus; break;
+        case MixerParam::Azimuth: pl.kind = ProgLink::MixAzimuth; break;  // K-480 (the panners follow)
+        case MixerParam::Spread: pl.kind = ProgLink::MixSpread; break;
+        case MixerParam::SubSend: pl.kind = ProgLink::MixSubSend; break;
         case MixerParam::Mute:
           pl.kind = ProgLink::MixMute;
           pm.muteLinked = true;
@@ -530,6 +585,9 @@ void setClipLevels(const ProgAudioClip& out, const Clip& c, const ClipFades* fad
 
 bool compileAudioClip(const Song& song, const Channel& ch, const Clip& c, const TempoMap& map, ProgAudioClip& out,
                       const ClipFades* fades = nullptr, const ClipRenderCtx* rctx = nullptr) {
+#ifdef GRIDLINE_PLUGIN_SHELL  // K-484: a single-plugin file's project has no audio clips (cmake/GridlineSingles.cmake)
+  return false;
+#endif
   // K-85: the sound the channel's sample page makes (handles, precomputed effects, processing).
   const ClipSource src = clipSource(ch, c);  // K-84: a Scribe take in place of the file
   if (!src.ok()) return false;
@@ -711,11 +769,7 @@ NoteEv makeEv(Tick on, Tick off, float pitch, float velocity) {
 // Start order: by tick; at the same tick ordinary notes come before slide
 // notes, so a slide that starts with its note glides that note.
 void sortEvents(std::vector<NoteEv>& v) {
-  std::stable_sort(v.begin(), v.end(), [](const NoteEv& a, const NoteEv& b) {
-    if (a.on != b.on) return a.on < b.on;
-    if (a.onFrac != b.onFrac) return a.onFrac < b.onFrac;
-    return (a.flags & kNoteSlide) < (b.flags & kNoteSlide);
-  });
+  stableOrder(v, [](const NoteEv& e) { return std::make_tuple(e.on, e.onFrac, e.flags & kNoteSlide); });
 }
 
 // GitHub #87: each 0% note gets the loudest velocity of the slide notes that start while it sounds
@@ -810,9 +864,13 @@ void addRackNotes(const Song& song, const Channel& l, size_t self, float shift, 
   }
 }
 
+// K-471 (tests: noteRowsCompiled): rows compiled and searches for layer channels, per thread.
+thread_local uint64_t gNoteRowsCompiled = 0;
+
 // Notes that reach `target` through layer channels (nested up to 4 deep).
 void addLayerNotes(const Song& song, const Pattern& p, const Channel& target, int depth, std::vector<NoteEv>& out) {
   if (depth > 4) return;
+  ++gNoteRowsCompiled;
   for (const auto& l : song.channels) {
     if (l.id == target.id || l.layer.empty()) continue;
     auto pos = std::find(l.layer.begin(), l.layer.end(), target.id);
@@ -910,7 +968,7 @@ struct PlaceWarp {
     x = std::max(0.0, x);
     const double bi = std::floor(x / one.bar);
     const int64_t c = std::min<int64_t>(full - 1, static_cast<int64_t>(std::floor((x - bi * one.bar) / cyc)));
-    const int64_t j = std::clamp<int64_t>(static_cast<int64_t>(bi) * full + c, 0, static_cast<int64_t>(per.size()) - 1);
+    const int64_t j = gl::clampSafe<int64_t>(static_cast<int64_t>(bi) * full + c, 0, static_cast<int64_t>(per.size()) - 1);
     return per[static_cast<size_t>(j)];
   }
   double map(double x) const { return per.empty() ? one.map(x) : at(x).map(x); }
@@ -935,9 +993,15 @@ CellGrid cellGrid(const Song& song, const Pattern& p) {
 }
 }  // namespace
 
+uint64_t noteRowsCompiled() { return gNoteRowsCompiled; }
+
 std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, const Channel& c) {
   std::vector<NoteEv> out;
   const ObjectId channel = c.id;
+  // K-471: only steps and notes make events. Most channels have neither in most patterns (98 % on the
+  // benchmark project L), and every build compiles every channel of every pattern.
+  if (p.steps.find(channel) == p.steps.end() && p.notes.find(channel) == p.notes.end()) return out;
+  ++gNoteRowsCompiled;
   Tick stepTicks = song.ticksPerStep(p);
   const size_t total = static_cast<size_t>(p.bars) * static_cast<size_t>(p.stepsPerBar);
   // J-31: per-channel step loop: the first `loop` steps (and the notes that
@@ -1064,6 +1128,7 @@ std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, cons
   const Tick patLen = static_cast<Tick>(total) * stepTicks;
   std::shared_ptr<const std::vector<BendPoint>> bendShared;  // K-25: one copy per note (step loop repeats share it)
   const Note* bendOf = nullptr;
+  const auto sung = singing::songOf(song, p, c);  // K-603: what an instrument that sings gets for each note; empty for every other
   // One played copy of note `n`, `rep` ticks later (a step loop's repeat).
   auto emitNote = [&](const Note& n, Tick rep) {
       NoteEv e = makeEv(n.start + rep, n.start + rep + n.length, static_cast<float>(n.pitch) + static_cast<float>(n.fine) / 100.0f,
@@ -1124,6 +1189,10 @@ std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, cons
           e.props.timbre = static_cast<float>(std::clamp(0.5 + bend::value(n.timbre, 0.0), 0.0, 1.0));
         }
       }
+      if (!sung.empty()) {  // K-603
+        e.sung = sung[static_cast<size_t>(&n - p.notes.at(channel).data())];
+        e.props.sung = e.sung.get();
+      }
       if (!n.tracker.empty()) {  // K-76
         e.tracker = std::make_shared<const std::vector<uint8_t>>(n.tracker);
         e.props.tracker = e.tracker->data();
@@ -1133,6 +1202,7 @@ std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, cons
   };
   if (auto it = p.notes.find(channel); it != p.notes.end()) {
     if (!laneWay) {
+      out.reserve(out.size() + it->second.size());
       for (const auto& n : it->second)
         for (Tick rep = 0;; rep += loopTicks) {  // one pass, or the step loop's repeats (J-31)
           if (n.muted) break;  // J-11: muted notes stay in the pattern but do not play
@@ -1189,12 +1259,15 @@ std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, cons
   return out;
 }
 
-std::vector<NoteEv> compilePatternChannel(const Song& song, const Pattern& p, ObjectId channel) {
-  const Channel* c = song.channel(channel);
-  if (!c) return {};
+static bool anyLayers(const Song& song) {
+  return std::any_of(song.channels.begin(), song.channels.end(), [](const Channel& c) { return !c.layer.empty(); });
+}
+
+static std::vector<NoteEv> compileRow(const Song& song, const Pattern& p, const Channel& ch, bool layers) {
+  const Channel* c = &ch;
   std::vector<NoteEv> out = compileChannelNotes(song, p, *c);
   size_t own = out.size();
-  addLayerNotes(song, p, *c, 0, out);
+  if (layers) addLayerNotes(song, p, *c, 0, out);
   if (out.size() != own) sortEvents(out);
   if (!c->fullKeyRange()) {  // J-31: the channel's key range (layer splits)
     out.erase(std::remove_if(out.begin(), out.end(),
@@ -1207,10 +1280,73 @@ std::vector<NoteEv> compilePatternChannel(const Song& song, const Pattern& p, Ob
   return out;
 }
 
+std::vector<NoteEv> compilePatternChannel(const Song& song, const Pattern& p, ObjectId channel) {
+  const Channel* c = song.channel(channel);
+  return c ? compileRow(song, p, *c, anyLayers(song)) : std::vector<NoteEv>{};
+}
+
 void prepareChannelAux(const PluginState& state, ChannelAux& aux) {
   if (packs::prepareAux(state, aux)) return;  // pack instrument: aux prepared by its pack
   // Built-in sample instruments (sampler, drum pads with velocity layers, slicer).
-  prepareBuiltinAux(state, aux);
+  packs::prepareBuiltin(state, aux);
+}
+
+// K-94: the video's own sound, on a channel of its own straight into the Master (as a frozen mixer track's render). Mute,
+// volume and another track's solo reach the player as one level it moves to; the Master itself is never silenced by a solo.
+void ProgramBuilder::addVideoSound(const Song& song, Program& prog, std::map<ObjectId, std::shared_ptr<ChannelRuntime>>& chans) {
+  const VideoSource* v = videoSound_ && held::video() ? song.video.shown() : nullptr;
+  const video::SoundFile file = v && song.video.heard() ? video::soundFile(v->fingerprint, song.video.sound) : video::SoundFile{};
+  const int master = song.mixerIndex(song.masterId());
+  if (!file.ok() || master < 0 || song.channel(kVideoSoundChannel)) {
+    video_.reset();
+    return;
+  }
+  if (video_ && video_->plays(file, sampleRate_)) video_->setReady(file.ready);
+  else video_ = std::make_shared<VideoSoundPlayer>(file, sampleRate_, !videoLive_);
+  if (!video_->ok()) {
+    video_.reset();
+    return;
+  }
+  const bool solo = std::any_of(song.mixer.begin(), song.mixer.end(), [&](const MixerTrack& m) { return m.solo && m.id != song.masterId(); });
+  const bool silent = song.video.muted || solo || song.video.gainDb <= video::kMinGainDb;
+  video_->setGain(silent ? 0.0f : std::pow(10.0f, song.video.gainDb / 20.0f));
+  ProgChannel pc;
+  pc.id = kVideoSoundChannel;
+  auto it = channels_.find(kVideoSoundChannel);
+  pc.rt = it != channels_.end() ? it->second : newChannelRuntime("gl.sampler");
+  if (!pc.rt) return;
+  chans[pc.id] = pc.rt;
+  pc.plugin = defaultPluginState("gl.sampler");
+  pc.plugin.data.clear();
+  if (pc.rt->gen) pc.rt->gen->setClipOnly(true);
+  pc.gainL = pc.gainR = 1.0f;
+  pc.volume = pc.modVolume = 0.78f;
+  pc.mixer = master;
+  pc.video = video_;
+  pc.videoStart = video::sampleOf(song.video, 0, std::llround(sampleRate_));
+  if (const Tick zero = songZero(song); zero > 0) {  // a clip grid lies before the song
+    TempoMap map;
+    map.build(song);
+    pc.videoStart += std::llround(map.samplesBetween(0.0, static_cast<double>(zero), sampleRate_));
+  }
+  prog.channels.push_back(std::move(pc));
+}
+
+void ProgramBuilder::keepTrackKeys(const Song& song) {
+  static std::atomic<uint32_t> next{0};
+  const auto fresh = [] { return next.fetch_add(1, std::memory_order_relaxed) + 1; };
+  std::vector<uint64_t> now = trackorder::trackTrace(song.tracks, song.playlist);
+  if (trackEpoch_ != originEpoch_) trackKeys_.clear(), trackTrace_.clear();  // another project
+  if (now != trackTrace_ || trackKeys_.size() != now.size()) {
+    const std::vector<int> to = trackArrangement_ == song.currentArrangement ? trackorder::trackPlaces(trackTrace_, now) : std::vector<int>{};
+    std::vector<uint32_t> keys(now.size(), 0);
+    for (size_t i = 0; i < trackKeys_.size(); ++i)
+      if (const int t = to.empty() ? static_cast<int>(i) : to[i]; t >= 0 && static_cast<size_t>(t) < keys.size()) keys[static_cast<size_t>(t)] = trackKeys_[i];
+    for (uint32_t& k : keys)
+      if (k == 0) k = fresh();
+    trackKeys_ = std::move(keys), trackTrace_ = std::move(now);
+  }
+  trackArrangement_ = song.currentArrangement, trackEpoch_ = originEpoch_;
 }
 
 std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
@@ -1219,6 +1355,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   // build finds them decoded.
   std::optional<SampleCache::NonBlocking> nonBlocking;
   if (asyncSamples_) nonBlocking.emplace();
+  const SampleCache::FoldScope fold(song.surround.foldFiles);  // K-480 Q6: this song's files play folded as it says
   // J-87: interpolation tables built here, never on the audio thread.
   stretch::sincTable(stretch::Quality::Realtime);
   stretch::sincTable(stretch::Quality::Offline);
@@ -1232,10 +1369,16 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     else
       sampleCache().prefetch(paths);
   }
+  // K-477 H5: Scribe takes that take their key from the song read it while this program is built
+  const pitch::link::SongKeysScope scribeKeys(ops::harmonyTimeline(song, std::numeric_limits<int32_t>::max()), song.ppq);
   auto prog = std::make_shared<Program>();
+  prog->serial = nextProgramSerial();
   prog->tempo = song.tempo;
   prog->masterPitch = song.masterPitch;
   prog->ppq = song.ppq;
+  prog->mtc = mtcSong(song);
+  keepTrackKeys(song);
+  prog->trackKeys = trackKeys_;
   prog->slidesAnyColour = song.slidesAnyColour;  // K-5
   prog->slidesVelocity = song.slidesVelocity;    // GitHub #87
   prog->barTicks = song.barTicks();
@@ -1304,6 +1447,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     std::stable_sort(prog->markerEvents.begin(), prog->markerEvents.end(),
                      [](const ProgMarkerEvent& a, const ProgMarkerEvent& b) { return a.tick < b.tick; });
   }
+  prog->harmony = ops::harmonyTimeline(song, prog->songLoopEnd);  // K-477 H1 (UI thread, with the program)
 
   // --- mixer ---
   std::set<ObjectId> soloSet;
@@ -1331,7 +1475,9 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   std::map<ObjectId, std::shared_ptr<MixerRuntime>> mixers;
   std::map<std::pair<ObjectId, int>, std::shared_ptr<EffectRuntime>> effects;
   const std::shared_ptr<const Program> prevProg = last_.lock();
-  const std::map<std::pair<ObjectId, int>, std::shared_ptr<EffectRuntime>> matched = matchEffectRuntimes(song, effects_, effectByUid_, prevProg.get());
+  const Program* compareWith = ignorePrevStates_ ? nullptr : prevProg.get();  // K-471 P2: patches still being stored
+  ignorePrevStates_ = false;
+  const std::map<std::pair<ObjectId, int>, std::shared_ptr<EffectRuntime>> matched = matchEffectRuntimes(song, effects_, effectByUid_, compareWith);
   prog->panLaw = static_cast<int>(song.panLaw);
   prog->rooms.clear();
   for (int r = 0; r < roomops::roomCount(song); ++r) {
@@ -1356,10 +1502,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     pm.room = static_cast<size_t>(roomops::trackRoom(song, m));
     pm.roomW = m.id == song.masterId() ? 1.0f : roomops::roomAt(song, static_cast<int>(pm.room)).width;
     const ProgRoom& room = prog->roomOf(pm);
-    double g = dsp::faderGain(m.volume, 0.8);
-    // Stage distance (none at 0 or with no room: old projects render as before)
-    if (room.on && m.depth > 0) g *= depth::gain(m.depth, room.depthK);
-    const depth::PanGains pg = depth::panGains(prog->panLaw, g, roomPan(m.pan, pm.roomW), roomSep(m.stereoSep, pm.roomW));
+    const depth::PanGains pg = mixerStripGains(prog->panLaw, room, pm.roomW, m);
     pm.gainL = static_cast<float>(pg.gl);
     pm.gainR = static_cast<float>(pg.gr);
     pm.xlr = static_cast<float>(pg.xlr);
@@ -1428,13 +1571,18 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
                          [&](const PluginState& st) { ps.rt->fx->prepareHost(st, sampleRate_); });
         }
         packs::prepareAux(es.plugin, ps.aux);
-        if (ps.rt && warmUp_) warmUp(*ps.rt, es.plugin, ps.aux, sampleRate_);
+        if (ps.rt && ps.rt->preloadRate > 0) {  // K-471 P7: warmed up ahead for this first build
+          if (ps.rt->preloadRate != sampleRate_) ps.rt->warmed = false;  // (the device's rate changed since)
+          ps.rt->preloadRate = 0;
+        }
+        if (ps.rt && warmUp_ && warmUp(*ps.rt, es.plugin, ps.aux, sampleRate_)) ++buildFxWarmUps_;
         ps.controller = hasOutputs(es.plugin.type);
         ps.restFrames = static_cast<int>(restSeconds(es.plugin) * sampleRate_);
         ps.builtinRest = restsWhenStopped(es.plugin.type);  // GitHub #66
         // K-142 (0.7.8): every built-in effect too; one not in that list rests only while it says
         // restsWhenFaint(), which the engine asks every block (the answer may change as it plays).
         ps.hostedRest = isHostedType(es.plugin.type) || ps.builtinRest || (ps.rt && ps.rt->fx);
+        ps.playRest = isHostedType(es.plugin.type);  // K-546
         if (const PluginInfo* pi = findPlugin(es.plugin.type); pi && pi->sideInParam >= 0) {  // J-45 side input
           const int v = paramInt(es.plugin, static_cast<size_t>(pi->sideInParam), -1);
           if (v >= 0) {
@@ -1477,6 +1625,51 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       }
       prog->mixer[i].hasPreSend = prog->mixer[i].hasPreSend || s.preFader;
     }
+  // K-480: surround. With a layout, the Master and each surround bus hold a bed; a track is placed in
+  // the beds when it is placed (MixerTrack::placed) and every one of its sends (not a sidechain, not the
+  // Stage room's) goes into a bed: its strip then keeps the fader only (no pan), and its panners put it
+  // in. With no layout nothing here is set: the engine runs the stereo path exactly as before.
+  {
+    const SurroundSettings& ss = song.surround;
+    prog->layout = ss.layout == SurroundLayout::S71 ? spatial::Layout::S71 : ss.layout == SurroundLayout::S51 ? spatial::Layout::S51 : spatial::Layout::Stereo;
+    prog->centre = ss.centre == SurroundCentre::Voice ? spatial::Centre::Voice : spatial::Centre::All;
+    prog->lfeHz = gl::clampSafe(static_cast<double>(ss.lfeLowpass), static_cast<double>(surround::kLfeMin), static_cast<double>(surround::kLfeMax));
+    std::map<ObjectId, std::shared_ptr<SurroundState>> surr;
+    if (prog->layout != spatial::Layout::Stereo) {
+      const int mi = song.mixerIndex(song.masterId());
+      for (size_t i = 0; i < song.mixer.size(); ++i)
+        prog->mixer[i].bed = static_cast<int>(i) == mi || song.mixer[i].sbus;
+      for (size_t i = 0; i < song.mixer.size(); ++i) {
+        ProgMixer& pm = prog->mixer[i];
+        const MixerTrack& m = song.mixer[i];
+        if (pm.bed || !m.placed) continue;
+        int into = 0;
+        bool all = true;
+        for (size_t k = 0; k < pm.sends.size(); ++k) {
+          if (k < pm.sendRoom.size() && pm.sendRoom[k]) continue;
+          const int to = pm.sends[k].first;
+          if (to < 0 || static_cast<size_t>(to) >= prog->mixer.size() || !prog->mixer[static_cast<size_t>(to)].bed || k >= SurroundState::kSends) all = false;
+          else ++into;
+        }
+        pm.placed = all && into > 0;
+        pm.az = surround::wrapDeg(m.az);
+        pm.spread = gl::clampSafe(m.spread, 0.0f, 1.0f);
+        pm.sub = gl::clampSafe(m.sub, 0.0f, 1.0f);
+      }
+      for (size_t i = 0; i < song.mixer.size(); ++i) {
+        ProgMixer& pm = prog->mixer[i];
+        if (!pm.placed && !pm.bed) continue;
+        auto it = surr_.find(pm.id);
+        pm.surr = surr.emplace(pm.id, it != surr_.end() ? it->second : std::make_shared<SurroundState>()).first->second;
+        if (pm.placed) {  // the fader alone: the place is the panners'
+          const depth::PanGains pg = placedStripGains(prog->roomOf(pm), song.mixer[i]);
+          pm.gainL = static_cast<float>(pg.gl), pm.gainR = static_cast<float>(pg.gr);
+          pm.xlr = pm.xrl = 0;
+        }
+      }
+    }
+    surr_ = std::move(surr);
+  }
   // Slot sends and audio buses add ordering edges (source track before destination).
   {
     struct Ref {
@@ -1586,10 +1779,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       if (pc.rt->gen && allocatesInFirstBlock(pc.rt->type)) pc.rt->configuredIn.store(prog.get());  // K-288: it took this aux (not shared yet)
     }
     pc.controller = hasOutputs(c.plugin.type);
-    double g = c.muted ? 0.0 : dsp::faderGain(c.gain, 0.78), l, r;
-    dsp::panGains(c.pan, l, r);
-    pc.gainL = static_cast<float>(g * l);
-    pc.gainR = static_cast<float>(g * r);
+    channelStripGains(c.muted, c.gain, c.pan, pc.gainL, pc.gainR);
     pc.volume = pc.modVolume = c.gain;
     pc.pan = pc.modPan = c.pan;
     pc.muted = pc.modMuted = c.muted;
@@ -1616,6 +1806,15 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     pc.keyLo = c.keyLo;
     pc.keyHi = c.keyHi;
     pc.sustain = pc.sustainLive = c.sustainPedal;
+    for (const ChannelCc& x : c.midiCc) {
+      ProgChannel::Cc k;
+      k.cc = x.cc;
+      k.base = k.live = x.value;
+      const ParamId id = channelCcParam(c.id, x.cc);  // a MIDI knob linked to it writes the value itself
+      k.moves = std::any_of(song.links.begin(), song.links.end(), [&](const ControllerLink& l) { return l.owner == id.owner && l.index == id.index; });
+      prog->movesCc = prog->movesCc || k.moves;
+      pc.cc.push_back(k);
+    }
     if (c.plugin.type == "gl.midiout")  // J-165: the port its notes go out on (note triggers)
       pc.midiPort = std::clamp(static_cast<int>(std::lround(c.plugin.params.size() > static_cast<size_t>(pp::MoPort)
                                                                   ? c.plugin.params[static_cast<size_t>(pp::MoPort)]
@@ -1637,6 +1836,10 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       const PluginState& st = c.noteFx[k];
       ProgNoteFx nf;
       nf.state = st;
+      if (!c.noteFxOn(k)) {  // K-630: switched off: keeps its place (links count effects), no runtime: the engine passes it by
+        pc.noteFx.push_back(std::move(nf));
+        continue;
+      }
       auto key = std::make_pair(c.id, static_cast<int>(k));
       auto f = noteFx_.find(key);
       if (f != noteFx_.end() && f->second->type == st.type) {
@@ -1700,6 +1903,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       pc.frozenDelay = std::lround(static_cast<double>(mt.freeze.latency) * sampleRate_ / mt.freeze.sampleRate);
     prog->channels.push_back(std::move(pc));
   }
+  addVideoSound(song, *prog, chans);  // K-94
 
   // --- K-247: the board's LFOs (before the links: their settings are link targets) ---
   std::map<ObjectId, std::shared_ptr<LfoRuntime>> lfoRts;
@@ -1725,6 +1929,9 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     pf.noteChannel = song.channelIndex(l.noteChannel);
     pf.live[0] = l.depth, pf.live[1] = l.offset, pf.live[2] = l.phase, pf.live[3] = l.smoothMs;
     pf.live[4] = l.rateHz, pf.live[5] = static_cast<float>(l.rateNote), pf.live[6] = l.character;
+    pf.live[7] = l.attackMs, pf.live[8] = l.decayMs, pf.live[9] = l.sustain, pf.live[10] = l.releaseMs;  // K-476 M2
+    pf.legato = l.legato;
+    pf.velAmount = l.velAmount;
     pf.kind = l.kind;
     pf.trigger = l.trigger;
     pf.centred = l.centred;
@@ -1734,6 +1941,8 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       if (l.trigger == RandomTrigger::Tempo) pf.tempoSync = true, pf.restart = LfoRestart::OnPlay;
       else if (l.trigger == RandomTrigger::Hz) pf.tempoSync = false, pf.restart = LfoRestart::Free;
       else pf.restart = l.trigger == RandomTrigger::Note ? LfoRestart::EachNote : LfoRestart::Free;
+    } else if (l.kind == LfoKind::Envelope) {  // K-476 M2: its notes restart it; up from the knob
+      pf.restart = LfoRestart::EachNote, pf.unipolar = true;
     } else if (l.kind == LfoKind::Lfo && pf.restart == LfoRestart::EachBar) {
       pf.restart = LfoRestart::OnPlay;  // (a bar restart is Chaos's)
     }
@@ -1844,6 +2053,16 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   // --- automation clips (arrangement): one lane per automated parameter ---
   // Tempo automation becomes the tempo map instead (song mode).
   prog->tempoMap.build(song);
+  if (videoSound_ && held::video() && song.projectEnd <= 0) {  // K-94: a video longer than the music plays to its end (whole bars)
+    if (const VideoSource* v = song.video.shown(); v && v->frames > 0) {
+      const int64_t sr = std::llround(sampleRate_);
+      const Tick end = static_cast<Tick>(std::ceil(prog->tempoMap.tickAfterSamples(static_cast<double>(songZero(song)), static_cast<double>(video::sampleOf(song.video, v->frames, sr)), sampleRate_) - 1e-6));
+      if (end > prog->songLoopEnd) {
+        const Tick b = prog->meter.barStartAt(end);
+        prog->songLoopEnd = b == end ? b : prog->meter.nextBar(end);
+      }
+    }
+  }
   prog->flatMap.setConstant(song.tempo, song.ppq);
   // Compiles one lane (false: target not automatable, e.g. song parameters).
   auto compileLane = [&](AutomationLane&& lane, std::vector<ProgAutoLane>& out) {
@@ -1857,6 +2076,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     auto lr = links_.find(key);
     al.target.rt = linkRts.count(key) ? linkRts[key] : lr != links_.end() ? lr->second : std::make_shared<LinkRuntime>();
     linkRts[key] = al.target.rt;
+    takeShortArcs(song, lane);  // K-480: a pattern's or a live clip's curve round the stage
     al.lane = std::move(lane);
     al.events = al.lane.hasEvents();  // J-210
     prog->hasEventLanes |= al.events;
@@ -1919,12 +2139,35 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     for (auto& ps : pm.slots) {
       if (ps.modded) ps.live = ps.plugin;
       // K-64: an effect taking sound from elsewhere or passing it on keeps running.
-      if (ps.controller || ps.sideOwn || ps.sendTo >= 0 || ps.busSend >= 0 || ps.busRecv >= 0) ps.restFrames = 0, ps.hostedRest = false;
+      if (ps.controller || ps.sideOwn || ps.sendTo >= 0 || ps.busSend >= 0 || ps.busRecv >= 0) ps.restFrames = 0, ps.hostedRest = false, ps.playRest = false;
       for (int k : ps.multiSend)
-        if (k >= 0) ps.restFrames = 0, ps.hostedRest = false;
+        if (k >= 0) ps.restFrames = 0, ps.hostedRest = false, ps.playRest = false;
       // GitHub #66: what a hosted effect does with a side input is its own. K-142 (0.7.8): a built-in
       // one rests only while its side input is silent too (AudioEngine::runMixer).
       if (pm.hasSidechain && !ps.builtinRest) ps.hostedRest = false;
+      // K-480 S6a: how a bed track's effect takes the bed (BedFx). Made here on the UI thread: a linked
+      // effect's bed storage, a paired one's copies (kept with its runtime).
+      if (pm.bed && ps.rt && ps.rt->fx) {
+        bool routed = ps.controller || ps.sideOwn || ps.sendTo >= 0 || ps.busSend >= 0 || ps.busRecv >= 0;
+        for (int k : ps.multiSend) routed = routed || k >= 0;
+        if (isHostedType(ps.plugin.type)) ps.bedMode = BedFx::Bypassed;
+        else if (routed) ps.bedMode = BedFx::Front;
+        else if (ps.rt->fx->prepareBed()) ps.bedMode = BedFx::Linked;
+        else {
+          bool all = true;
+          for (auto& cp : ps.rt->bedCopy)
+            if (!cp) {
+              cp = createEffect(ps.plugin.type);
+              if (cp) {
+                cp->prepareHost(ps.plugin, sampleRate_);
+                warmUpBuiltin(*cp, ps.plugin.type, ps.plugin, ps.aux, sampleRate_);
+                cp->reset();
+              }
+              all = all && cp != nullptr;
+            }
+          ps.bedMode = all ? BedFx::Pairs : BedFx::Front;
+        }
+      }
     }
 
   // --- patterns (pattern mode) and song events ---
@@ -1935,14 +2178,17 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   struct LiveGrooveGuard {
     ~LiveGrooveGuard() { gLiveSwing = gLiveAccent = false; }
   } liveGrooveGuard;
+  const bool layers = anyLayers(song);  // K-471: without one, no row searches every channel for layers above it
+  prog->patterns.reserve(song.patterns.size());
   for (const auto& p : song.patterns) {
     ProgPattern pp;
+    pp.perChannel.reserve(song.channels.size());
     pp.id = p.id;
     pp.length = std::max<Tick>(1, song.patternContentLength(p));
     pp.bar = std::max<Tick>(1, song.patternBarTicks(p));
     pp.beat = std::max<Tick>(1, song.patternBeatTicks(p));
     pp.group = meterGroup(song.patternMeterNum(p), song.patternMeterDen(p));
-    for (const auto& c : song.channels) pp.perChannel.push_back(compilePatternChannel(song, p, c.id));
+    for (const auto& c : song.channels) pp.perChannel.push_back(compileRow(song, p, c, layers));
     if (auto it = patternAutos.find(p.id); it != patternAutos.end()) pp.autos = std::move(it->second);
     prog->patterns.push_back(std::move(pp));
   }
@@ -1983,7 +2229,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       if (const Pattern* pat = song.pattern(pattern)) {
         if (qs != baseSwing || qa != baseAccent) gSwingOverride = qs / 1000.0, gAccentOverride = qa / 1000.0;
         gLanePass = lp;
-        for (const auto& c : song.channels) v.push_back(compilePatternChannel(song, *pat, c.id));
+        for (const auto& c : song.channels) v.push_back(compileRow(song, *pat, c, layers));
         gSwingOverride = gAccentOverride = -1.0;
         gLanePass = 0;
       }
@@ -1999,6 +2245,19 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   ExternalClipProvider* external = song.ara.empty() ? nullptr : externalClipProvider();
   std::vector<std::pair<ObjectId, std::vector<ObjectId>>> externalClips;  // channel, its clips
   if (external) external->beginBuild(song, !asyncSamples_);
+  {  // K-471 P7: room for the song's events, so that a long list is not copied each time it grows. An
+     // estimate (the notes evenly spread over the pattern); a wrong one only costs what it costs without.
+    std::vector<double> events(prog->channels.size(), 0.0);
+    for (const Clip& clip : song.playlist) {
+      if (clip.kind != ClipKind::Pattern || clip.muted) continue;
+      const ProgPattern* pp = prog->pattern(clip.pattern);
+      if (!pp) continue;
+      double part = static_cast<double>(song.clipLength(clip)) / static_cast<double>(pp->length);
+      if (!clip.loop) part = std::min(part, 1.0);
+      for (size_t ci = 0; ci < pp->perChannel.size() && ci < events.size(); ++ci) events[ci] += part * static_cast<double>(pp->perChannel[ci].size());
+    }
+    for (size_t ci = 0; ci < events.size(); ++ci) prog->channels[ci].song.reserve(static_cast<size_t>(std::ceil(std::clamp(events[ci], 0.0, 1e6))));
+  }
   for (size_t clipIdx = 0; clipIdx < song.playlist.size(); ++clipIdx) {
     const Clip& clip = song.playlist[clipIdx];
     if (clip.track >= 0 && static_cast<size_t>(clip.track) < song.tracks.size() &&
@@ -2062,7 +2321,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
             for (int64_t b = 0; b < bars; ++b)
               for (int64_t j = 0; j < g.full; ++j)
                 for (int k = 0; k < g.cycle; ++k) {
-                  const double pt = std::clamp(static_cast<double>(b) * g.bar + static_cast<double>(j) * cyc + static_cast<double>(k) * g.cell, lo, hi);
+                  const double pt = gl::clampSafe(static_cast<double>(b) * g.bar + static_cast<double>(j) * cyc + static_cast<double>(k) * g.cell, lo, hi);
                   const double st = static_cast<double>(clip.start + ps.at) + (pt - lo);
                   cells.swing.push_back(swingLane ? milli(swingLane->valueAt(st)) : baseSwing);
                   cells.accent.push_back(accentLane ? milli(accentLane->valueAt(st)) : baseAccent);
@@ -2080,7 +2339,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
           if (const Pattern* pat = song.pattern(clip.pattern)) {
             gSwingCells = &cells;
             gLanePass = lp;
-            for (const auto& c : song.channels) v.push_back(compilePatternChannel(song, *pat, c.id));
+            for (const auto& c : song.channels) v.push_back(compileRow(song, *pat, c, layers));
             gSwingCells = nullptr;
             gLanePass = 0;
           }
@@ -2098,7 +2357,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
           if (play) clipplay::apply(clip, clip.start, x.on, x.off, x.onFrac, x.offFrac, x.pitch, x.velocity);  // K-112b3
           if (noteOffTick(x) > static_cast<double>(clip.start + len)) x.off = clip.start + len, x.offFrac = 0;
           x.track = static_cast<int16_t>(clip.track);  // grid-1118
-          prog->channels[ci].song.push_back(x);
+          prog->channels[ci].song.push_back(std::move(x));
         }
     }
   }
@@ -2136,7 +2395,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
               if (noteOffTick(x.e) > static_cast<double>(lc.length)) x.e.off = lc.length, x.e.offFrac = 0;
               lc.notes.push_back(x);
             }
-      std::stable_sort(lc.notes.begin(), lc.notes.end(), [](const ProgLiveClip::Ev& a, const ProgLiveClip::Ev& b) { return noteOnTick(a.e) < noteOnTick(b.e); });
+      stableOrder(lc.notes, [](const ProgLiveClip::Ev& e) { return noteOnTick(e.e); });
     } else if (clip.kind == ClipKind::Audio) {
       int ci = song.channelIndex(clip.source);
       Clip at0 = clip;
@@ -2196,7 +2455,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
       }
     }
     if (layerNotes)
-      std::stable_sort(lc.notes.begin(), lc.notes.end(), [](const ProgLiveClip::Ev& a, const ProgLiveClip::Ev& b) { return noteOnTick(a.e) < noteOnTick(b.e); });
+      stableOrder(lc.notes, [](const ProgLiveClip::Ev& e) { return noteOnTick(e.e); });
     int ti = prog->liveTrackIndex(clip.track);
     if (ti < 0) {
       ProgLiveTrack lt;
@@ -2263,8 +2522,8 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     if (pc.external) pc.restable = false;
   }
   for (auto& pc : prog->channels) {
-    std::stable_sort(pc.song.begin(), pc.song.end(), [](const NoteEv& a, const NoteEv& b) { return noteOnTick(a) < noteOnTick(b); });
-    std::stable_sort(pc.audio.begin(), pc.audio.end(), [](const ProgAudioClip& a, const ProgAudioClip& b) { return a.start < b.start; });
+    stableOrder(pc.song, noteOnTick);
+    stableOrder(pc.audio, [](const ProgAudioClip& a) { return a.start; });
   }
 
   // J-153: the realtime stretch for the clips that may need it: while their
@@ -2363,7 +2622,51 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   deferred_ = deferred;
   voicesPending_ = voicesPending;
 
+  if (prog->movesCc) {  // a layer's controllers reach the channels it plays, as its notes do; a channel's own come first
+    const size_t n = prog->channels.size();
+    for (size_t top = 0; top < n; ++top) {
+      const size_t own = song.channels.size() > top ? song.channels[top].midiCc.size() : 0;
+      if (own == 0 || prog->channels[top].layer.empty()) continue;
+      std::vector<bool> seen(n, false);
+      seen[top] = true;
+      std::vector<size_t> stack = {top};
+      while (!stack.empty()) {
+        const size_t at = stack.back();
+        stack.pop_back();
+        for (int child : prog->channels[at].layer) {
+          const size_t c = static_cast<size_t>(child);
+          if (seen[c]) continue;
+          seen[c] = true;
+          stack.push_back(c);
+          std::vector<ProgChannel::Cc>& to = prog->channels[c].cc;
+          for (size_t k = 0; k < own; ++k) {
+            const ProgChannel::Cc& x = prog->channels[top].cc[k];
+            const auto it = std::find_if(to.begin(), to.end(), [&](const ProgChannel::Cc& y) { return y.cc == x.cc; });
+            if (!x.moves || (it != to.end() && it->moves)) continue;
+            ProgChannel::Cc y = x;
+            y.from = static_cast<int>(top), y.fromCc = static_cast<int>(k);
+            if (it != to.end()) *it = y;
+            else to.push_back(y);
+          }
+        }
+      }
+    }
+  }
+
   compileGraph(*prog);
+  // K-480 S6a: a bypassed (stereo-only) plugin's latency still counts in the delay compensation, so the bed
+  // it leaves out is held back by as much (its delay line kept across builds while the latency holds).
+  for (auto& pm : prog->mixer)
+    for (auto& ps : pm.slots) {
+      if (ps.bedMode != BedFx::Bypassed || ps.latency <= 0 || !ps.rt) continue;
+      std::shared_ptr<BedDelay>& keep = ps.rt->bedDelayKeep;
+      if (!keep || keep->len != ps.latency) {
+        keep = std::make_shared<BedDelay>();
+        keep->len = ps.latency;
+        keep->buf.assign(static_cast<size_t>(ps.latency) * spatial::kMaxBed, 0.0f);
+      }
+      ps.bedDelay = keep;
+    }
 
   // Keep only live runtimes so deleted channels/tracks free their DSP state
   // once the last Program that references them is retired.
@@ -2423,6 +2726,132 @@ bool ProgramBuilder::patchClipLevels(const Song& song) {
   return true;
 }
 
+namespace {
+// K-471 P2: the prepared data of a state equals what a Program holds (the same samples, slices and
+// pack data; the channel envelope settings come from PluginState::ins, which no parameter changes).
+bool sameAux(const ChannelAux& a, const ChannelAux& b) {
+  return a.samples == b.samples && a.slices == b.slices && (a.custom == b.custom || (a.custom && b.custom && a.custom->same(*b.custom)));
+}
+int clampLatencyP2(int v) { return std::clamp(v, 0, 1 << 20); }  // (as ProgramGraph.cpp's clampLatency)
+}  // namespace
+
+bool ProgramBuilder::patchParams(const Song& song, const std::vector<ParamId>& ids, std::vector<ParamWrite>& out) {
+  out.clear();
+  const std::shared_ptr<const Program> held = last_.lock();
+  if (!held || ids.empty()) return false;
+  // K-87: frozen, unloaded and hibernating units: the program plays a view of the song (freeze::playView).
+  if (!frozenChannels_.empty() || !frozenMixers_.empty() || !unloadedChannels_.empty()) return false;
+  // build() made this Program (not const); the writes below are only handed out, the audio thread makes them.
+  Program& prog = const_cast<Program&>(*held);
+  if (prog.channels.size() < song.channels.size() || prog.mixer.size() != song.mixer.size()) return false;
+  std::optional<SampleCache::NonBlocking> nonBlocking;
+  if (asyncSamples_) nonBlocking.emplace();
+  const LiveTargets live = liveTargets(song);
+  // A parameter automation, a link, an LFO, a host macro or the host bank drives: its value is the
+  // audio thread's (and prepareForHost prepares it at its maximum), so a build handles it.
+  auto driven = [&](ParamId id) {
+    if (live.count({id.owner, id.index}) || links_.count(id.packed())) return true;
+    for (const auto& kv : lfoLinks_)
+      if (kv.first.second == id.packed()) return true;
+    for (const ParamId& m : macroTargets_)
+      if (m == id) return true;
+    return bankTarget_.owner != kNoId && bankTarget_.owner == id.owner;
+  };
+  std::vector<std::function<void()>> prepares;  // run once every parameter passed its checks
+  auto put = [&](float& at, float v, int wake = -1) { out.push_back({&at, v, wake}); };
+  for (const ParamId& id : ids) {
+    if (driven(id)) return false;
+    if (const int ci = song.channelIndex(id.owner); ci >= 0) {
+      const Channel& c = song.channels[static_cast<size_t>(ci)];
+      ProgChannel& pc = prog.channels[static_cast<size_t>(ci)];
+      if (pc.id != c.id || pc.frozen || pc.unloaded) return false;
+      if (id.index == static_cast<uint32_t>(ChannelParam::Volume) || id.index == static_cast<uint32_t>(ChannelParam::Pan)) {
+        float gl = 0, gr = 0;
+        channelStripGains(pc.muted, c.gain, c.pan, gl, gr);  // (pc.muted: the played song's mute)
+        put(pc.volume, c.gain), put(pc.modVolume, c.gain), put(pc.pan, c.pan), put(pc.modPan, c.pan);
+        put(pc.gainL, gl), put(pc.gainR, gr);
+        continue;
+      }
+      if (id.index < kChannelPluginBase || id.index >= kNoteFxBase) return false;
+      const size_t k = id.index - kChannelPluginBase;
+      const PluginState& st = c.plugin;
+      if (k >= st.params.size() || !pc.rt || !pc.rt->gen || pc.plugin.type != st.type || pc.plugin.params.size() != st.params.size()) return false;
+      if (st.type == "gl.midiout") return false;  // its port routes MIDI (linkMidiPorts)
+      // Audio clips are compiled with their channel's sampler settings (compileAudioClip).
+      if (!pc.audio.empty() || pc.external || c.audioClip) return false;
+      for (const ProgLiveClip& lc : prog.liveClips) {
+        if (lc.audioChannel == ci) return false;
+        for (const auto& la : lc.layerAudio)
+          if (la.channel == ci) return false;
+      }
+      for (const Clip& cl : song.playlist)
+        if (cl.kind == ClipKind::Audio && cl.source == c.id) return false;
+      ChannelAux aux;
+      prepareChannelAux(st, aux);
+      if (!sameAux(aux, pc.aux)) return false;
+      if (clampLatencyP2(pc.rt->gen->latencyFor(st, sampleRate_)) != pc.latency) return false;
+      Generator* g = pc.rt->gen.get();
+      const double sr = sampleRate_;
+      prepares.push_back([g, &st, sr] { g->prepareHost(st, sr); });  // (as build's prepareForHost: no driven parameter)
+      put(pc.plugin.params[k], st.params[k], ci);
+      if (pc.modded) put(pc.live.params[k], st.params[k], ci);
+      continue;
+    }
+    const int mi = song.mixerIndex(id.owner);
+    if (mi < 0) return false;  // (the song's own parameters move the tempo map, swing, pitch: a build)
+    const MixerTrack& m = song.mixer[static_cast<size_t>(mi)];
+    ProgMixer& pm = prog.mixer[static_cast<size_t>(mi)];
+    if (pm.id != m.id) return false;
+    if (id.index == static_cast<uint32_t>(MixerParam::Volume) || id.index == static_cast<uint32_t>(MixerParam::Pan) ||
+        id.index == static_cast<uint32_t>(MixerParam::StereoSep)) {
+      if (pm.xfSide != 0) return false;  // K-100: the crossfader's gain is in the strip gains
+      const depth::PanGains pg = pm.placed ? placedStripGains(prog.roomOf(pm), m) : mixerStripGains(prog.panLaw, prog.roomOf(pm), pm.roomW, m);
+      put(pm.volume, m.volume), put(pm.modVolume, m.volume), put(pm.pan, m.pan), put(pm.modPan, m.pan);
+      put(pm.sep, m.stereoSep), put(pm.sepBase, m.stereoSep);
+      put(pm.gainL, static_cast<float>(pg.gl)), put(pm.gainR, static_cast<float>(pg.gr));
+      put(pm.xlr, static_cast<float>(pg.xlr)), put(pm.xrl, static_cast<float>(pg.xrl));
+      continue;
+    }
+    if (id.index >= static_cast<uint32_t>(MixerParam::EqLowGain) && id.index <= static_cast<uint32_t>(MixerParam::EqHighQ)) {
+      for (size_t b = 0; b < 3; ++b) put(pm.eq.gain[b], m.eqGain[b]), put(pm.eq.freq[b], m.eqFreq[b]), put(pm.eq.q[b], m.eqQ[b]);
+      continue;
+    }
+    if (id.index < kSlotBase) return false;  // mute, Stage distance and focus: a build
+    const size_t s = (id.index - kSlotBase) / kSlotStride, k = (id.index - kSlotBase) % kSlotStride;
+    if (s >= m.slots.size() || s >= pm.slots.size()) return false;
+    const EffectSlot& es = m.slots[s];
+    ProgSlot& ps = pm.slots[s];
+    if (k == kSlotMix) {
+      put(ps.mix, es.mix);
+      continue;
+    }
+    const PluginState& st = es.plugin;
+    if (k >= st.params.size() || !ps.rt || !ps.rt->fx || ps.plugin.type != st.type || ps.plugin.params.size() != st.params.size()) return false;
+    if (st.type == kMixerSendType || st.type == kBusSendType || st.type == kBusReturnType) return false;  // routing
+    if (const PluginInfo* pi = findPlugin(st.type)) {
+      const int ki = static_cast<int>(k);
+      if (ki == pi->sideInParam || ki == pi->routeModeParam || std::find(pi->sendParams.begin(), pi->sendParams.end(), ki) != pi->sendParams.end())
+        return false;
+    }
+    ChannelAux aux;
+    packs::prepareAux(st, aux);
+    if (!sameAux(aux, ps.aux)) return false;
+    if (ps.liveSafe != ps.rt->fx->liveMonitorSafe(st, sampleRate_)) return false;
+    if (ps.enabled && clampLatencyP2(ps.rt->fx->latencyFor(st, sampleRate_)) != ps.latency) return false;
+    bool keepsRunning = ps.controller || ps.sideOwn || ps.sendTo >= 0 || ps.busSend >= 0 || ps.busRecv >= 0;
+    for (int to : ps.multiSend) keepsRunning = keepsRunning || to >= 0;
+    if ((keepsRunning ? 0 : static_cast<int>(restSeconds(st) * sampleRate_)) != ps.restFrames) return false;
+    Effect* fx = ps.rt->fx.get();
+    const double sr = sampleRate_;
+    prepares.push_back([fx, &st, sr] { fx->prepareHost(st, sr); });
+    put(ps.plugin.params[k], st.params[k]);
+    if (ps.modded) put(ps.live.params[k], st.params[k]);
+  }
+  for (const auto& p : prepares) p();
+  ++paramPatches_;
+  return true;
+}
+
 std::vector<ProgramBuilder::PreloadItem> ProgramBuilder::preloadItems(const Song& song) {
   std::vector<PreloadItem> out;
   const freeze::Plan plan = freeze::makePlan(song);  // K-87: frozen and hibernating units load nothing
@@ -2448,6 +2877,17 @@ bool ProgramBuilder::preload(const Song& song, const PreloadItem& item) {
     if (!rt) return false;
     prepareForHost(es.plugin, live, m->id, slotParam(m->id, item.slot, 0).index,
                    [&](const PluginState& st) { rt->fx->prepareHost(st, sampleRate_); });
+    if (warmUp_ && rt->fx && allocatesInFirstBlock(rt->type)) {
+      // K-471 P7: its first block here, one of the loader's units, not in the swap's build
+      ChannelAux aux;  // (as build() prepares it; the build that adopts this runtime finds it warmed)
+      packs::prepareAux(es.plugin, aux);
+      ++preloadFxAux_;
+      rt->preloadRate = sampleRate_;
+      if (deferWarm_)  // (on a loader warm thread: runWarmJob)
+        warmJobs_.push_back({rt, es.plugin, std::move(aux), sampleRate_});
+      else if (warmUp(*rt, es.plugin, aux, sampleRate_))
+        ++preloadFxWarmUps_;
+    }
     effects_[{m->id, item.slot}] = std::move(rt);
     return true;
   }
@@ -2470,6 +2910,10 @@ bool ProgramBuilder::preload(const Song& song, const PreloadItem& item) {
   const bool ok = rt->gen != nullptr;
   channels_[c->id] = std::move(rt);
   return ok;
+}
+
+void runWarmJob(std::shared_ptr<EffectRuntime>& rt, const PluginState& state, const ChannelAux& aux, double sampleRate) {
+  if (rt) warmUp(*rt, state, aux, sampleRate);
 }
 
 void ProgramBuilder::adoptPreloaded(ProgramBuilder&& from) {

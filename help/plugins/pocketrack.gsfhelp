@@ -1,0 +1,80 @@
+--- topic
+id: plugin[gl.pocketrack]
+kind: window
+title: Pocket FX
+summary: A rack of four effect slots, each holding one of many small effect modules.
+keywords: [multi, rack, effects, chain]
+tags: [plugins, effects]
+status: draft
+---
+Each slot picks a module and has an on switch, the module's own controls, post gain, mix and wet balance.
+
+--- topic
+id: plugin[gl.pocketrack]/params/slot{n}Module
+kind: pluginParam
+param: 0
+title: Slot {n} module
+summary: Which effect slot {n} holds, or empty.
+keywords: [slot, module, effect]
+tags: [plugins, effects]
+status: draft
+---
+Choosing one loads its default settings.
+
+--- topic
+id: plugin[gl.pocketrack]/params/slot{n}On
+kind: pluginParam
+param: 1
+title: Slot {n} on
+summary: Turns slot {n} on.
+keywords: [slot, on]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.pocketrack]/params/slot{n}Control{m}
+kind: pluginParam
+param: 2
+title: Slot {n} control {m}
+summary: Control {m} of the effect in slot {n}.
+keywords: [slot, control]
+tags: [plugins, effects]
+status: draft
+---
+What it does depends on the effect; it shows under that effect's own name.
+
+--- topic
+id: plugin[gl.pocketrack]/params/slot{n}PostGain
+kind: pluginParam
+param: 32
+title: Slot {n} post gain
+summary: Boosts or cuts slot {n}'s effect by up to 20 dB.
+keywords: [slot, gain, output]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Out.
+
+--- topic
+id: plugin[gl.pocketrack]/params/slot{n}Mix
+kind: pluginParam
+param: 33
+title: Slot {n} mix
+summary: How much of slot {n}'s effect is heard.
+keywords: [slot, mix]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Dry / wet. At 0 the slot is skipped.
+
+--- topic
+id: plugin[gl.pocketrack]/params/slot{n}WetBalance
+kind: pluginParam
+param: 34
+title: Slot {n} wet balance
+summary: Turns slot {n}'s effect down on the left or right.
+keywords: [slot, balance]
+tags: [plugins, effects]
+status: draft
+---

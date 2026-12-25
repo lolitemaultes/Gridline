@@ -1,5 +1,6 @@
 // Gridline - Scribe edit ops (see ScribeOps.h and analysis/reports/k084-scribe/MODEL.md section 4).
 #include "ScribeOps.h"
+#include "../../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -227,7 +228,7 @@ float fieldValue(const NoteEdit& n, Field f) {
 int setField(Model& m, const std::vector<std::string>& ids, Field f, float v) {
   if (!std::isfinite(v)) return 0;
   const FieldInfo& fi = info(f);
-  v = std::clamp(v, fi.lo, fi.hi);
+  v = gl::clampSafe(v, fi.lo, fi.hi);
   if (f == Field::VibRate && v > 0 && v < 1) v = 1;  // the renderer's floor (normalize)
   int k = 0;
   for (NoteEdit& n : m.notes) {
@@ -258,7 +259,7 @@ int64_t moveTime(Model& m, const std::vector<std::string>& ids, int64_t samples)
     if (k + 1 < o.size() && !picked(ids, m.notes[o[k + 1]].id)) hi = std::min(hi, static_cast<int64_t>(outStart(m.notes[o[k + 1]])) - s1);
     lo = std::max(lo, -lim - std::min(n.o0, n.o1));
     hi = std::min(hi, lim - std::max(n.o0, n.o1));
-    d = std::clamp(d, std::min<int64_t>(0, lo), std::max<int64_t>(0, hi));
+    d = gl::clampSafe(d, std::min<int64_t>(0, lo), std::max<int64_t>(0, hi));
   }
   if (!any || !d) return 0;
   for (NoteEdit& n : m.notes)
@@ -293,7 +294,7 @@ int64_t stretch(Model& m, const std::string& id, int edge, int64_t samples) {
     lo = std::max(lo, -lim - n.o1);
     hi = std::min(hi, lim - n.o1);
   }
-  const int64_t d = std::clamp(samples, std::min<int64_t>(0, lo), std::max<int64_t>(0, hi));
+  const int64_t d = gl::clampSafe(samples, std::min<int64_t>(0, lo), std::max<int64_t>(0, hi));
   if (!d) return 0;
   (edge == 0 ? n.o0 : n.o1) += d;
   return d;
@@ -331,7 +332,7 @@ int quantize(Model& m, const std::vector<std::string>& ids, const std::function<
     }
     if (k + 1 < K && !sel[k + 1]) hi = std::min(hi, s0[k + 1] - mn);
     if (lo > hi) continue;
-    n0[k] = std::clamp(want, lo, hi);
+    n0[k] = gl::clampSafe(want, lo, hi);
   }
   // Ends: a joined note follows the next note's new start; a moved note keeps its length.
   for (size_t k = 0; k < K; ++k) {
@@ -347,7 +348,7 @@ int quantize(Model& m, const std::vector<std::string>& ids, const std::function<
     if (k + 1 < K) hi = std::min(hi, n0[k + 1]);
     lo = std::max(lo, n.t1 - lim), hi = std::min(hi, n.t1 + lim);
     if (lo > hi) continue;
-    n1[k] = std::clamp(e, lo, hi);
+    n1[k] = gl::clampSafe(e, lo, hi);
   }
   int changed = 0;
   for (size_t k = 0; k < K; ++k) {
@@ -367,7 +368,7 @@ bool moveBorder(Model& m, const std::string& aId, const std::string& bId, int64_
   NoteEdit& b = m.notes[static_cast<size_t>(ib)];
   const int64_t mn = minLen(m);
   if (a.locked || b.locked || a.t1 != b.t0 || b.t1 - a.t0 < 2 * mn) return false;
-  s = std::clamp(s, a.t0 + mn, b.t1 - mn);
+  s = gl::clampSafe(s, a.t0 + mn, b.t1 - mn);
   if (s == a.t1) return false;
   const int64_t old = a.t1;
   a.t1 = s;

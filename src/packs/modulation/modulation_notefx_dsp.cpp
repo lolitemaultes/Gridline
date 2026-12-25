@@ -6,10 +6,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include "../../core/HarmonySpan.h"
 #include "../../engine/NoteFx.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
 #include "notescript_engine.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::modulation {
 
@@ -42,8 +44,12 @@ struct IdMap {
   static constexpr int kCap = 512;
   E e[kCap];
   int n = 0;
-  void add(uint32_t in, uint32_t out, int16_t target) {
-    if (n < kCap) e[n++] = {in, out, target};
+  // K-538: says whether it kept the pair; callers start no note it could not end (a full map used to
+  // drop the pair while the note-on still went out: a stuck note).
+  bool add(uint32_t in, uint32_t out, int16_t target) {
+    if (n >= kCap) return false;
+    e[n++] = {in, out, target};
+    return true;
   }
   // Emits note-offs for every output of `in` at `offset` and forgets them.
   void release(uint32_t in, int offset, NoteBuffer& out) {
@@ -138,17 +144,39 @@ struct HeldNotes {
   }
 };
 
+// K-477 H4: the arp's notes from the chord lane: the chord's tones (pcMask, bit k = pitch class k) from the
+// lowest held key up over the whole octaves the held keys span (`heldRange`: up to the highest held key,
+// at least an octave), each with the lowest key's velocity and colour. `notes` holds the held keys
+// (any order) and receives the tones in ascending pitch; returns their count (<= HeldNotes::kCap).
+int laneNotes(HeldNotes::N* notes, int cnt, uint16_t pcMask, bool heldRange) {
+  int lowest = 0;
+  for (int i = 1; i < cnt; ++i)
+    if (notes[i].pitch < notes[lowest].pitch) lowest = i;
+  const HeldNotes::N base = notes[lowest];
+  int lo = static_cast<int>(std::lround(base.pitch)), hi = lo;
+  for (int i = 0; i < cnt; ++i) hi = std::max(hi, static_cast<int>(std::lround(notes[i].pitch)));
+  const int top = heldRange ? std::max(hi, lo + 11) : lo + 12 * ((hi - lo) / 12 + 1) - 1;
+  int n = 0;
+  for (int p = std::max(0, lo); p <= std::min(127, top) && n < HeldNotes::kCap; ++p)
+    if ((pcMask >> (p % 12)) & 1u) notes[n++] = {base.id, static_cast<float>(p), base.vel, base.color, static_cast<uint32_t>(n)};
+  return n;
+}
+
 // Notes sounding from a stepped processor, each with its scheduled end.
 struct Sounding {
   struct S {
     uint32_t id;
     int64_t offAt;  // processor clock
   };
-  static constexpr int kCap = 32;
+  // K-535: every note one step can play (a chord of 32 held notes in 4 octaves); add() says whether it kept
+  // the note, so a note it could not end is never started.
+  static constexpr int kCap = 128;
   S v[kCap];
   int n = 0;
-  void add(uint32_t id, int64_t offAt) {
-    if (n < kCap) v[n++] = {id, offAt};
+  bool add(uint32_t id, int64_t offAt) {
+    if (n >= kCap) return false;
+    v[n++] = {id, offAt};
+    return true;
   }
   void endAll(int offset, NoteBuffer& out) {
     for (int i = 0; i < n; ++i) out.push(noteOff(offset, v[i].id));
@@ -189,6 +217,16 @@ class Stepper : public NoteFx {
     (void)aux;
     state_ = &s;
     ctx_ = &ctx;
+    // K-535: Latch switched off: the latched notes no key holds any more are let go (the arpeggio stops
+    // when none is left), as a release would have done with Latch off.
+    if (!latchOn() && held_.n > 0) {
+      for (int i = held_.n - 1; i >= 0; --i)
+        if (!phys_.has(held_.v[i].id)) held_.remove(held_.v[i].id);
+      if (held_.n == 0 && running_) {
+        sounding_.endAll(ctx.from, out);
+        running_ = false;
+      }
+    }
     const double stepTicks = std::max(1e-6, rateBeats(prm(s, rateParam(), 4)) * ctx.ppq);
     stepSamples_ = std::max(1.0, stepTicks * ctx.spt);
     int idx = 0;
@@ -318,6 +356,17 @@ class Arpeggiator final : public Stepper {
     HeldNotes::N notes[HeldNotes::kCap];
     int cnt = held_.sorted(notes, dir != AdOrder);
     if (cnt == 0) return;
+    // K-477 H4: Notes from the chord lane: the chord at this step's grid tick (so a change between two
+    // steps sounds from the next step); the held keys where the lane has no chord (or outside song mode).
+    const int from = iprm(s, ArNotesFrom);
+    if (from != AnHeld && ctx_->harmony) {
+      const HarmonySpan* sp = ctx_->harmonyAt(slotTick_);
+      if (sp && sp->hasChord()) {
+        const int lane = laneNotes(notes, cnt, sp->pcMask, from == AnLaneRange);
+        if (lane > 0) cnt = lane;
+        else cnt = held_.sorted(notes, dir != AdOrder);
+      }
+    }
     sounding_.endAll(off, out);  // previous step ends where the next begins (gate 100%)
     int64_t len = std::max<int64_t>(1, static_cast<int64_t>(std::ceil(stepSamples_ * gate - 1e-9)));
     int velMode = iprm(s, ArVelMode);
@@ -333,8 +382,8 @@ class Arpeggiator final : public Stepper {
           const float v = vel(notes[i], k);  // J-138: accents follow the steps (they used to accent every chord)
           if (!(v > 0.0f)) continue;         // velocity 0 rests
           uint32_t id = ctx_->newId();
+          if (!sounding_.add(id, t + len)) continue;  // K-535: no note it could not end
           out.push(noteOn(off, id, notes[i].pitch + 12.0f * oct + transpose, v, notes[i].color));
-          sounding_.add(id, t + len);
         }
       displayStep_ = static_cast<int>(k % 16);
       return;
@@ -451,8 +500,8 @@ class ChordGenerator final : public NoteFx {
       int off = ctx.from + static_cast<int>(t - segStart);
       for (int i = 0; i < pend_;) {  // strummed notes now due
         if (pending_[i].at <= t) {
-          out.push(noteOn(off, pending_[i].out, pending_[i].pitch, pending_[i].vel, pending_[i].color));
-          map_.add(pending_[i].in, pending_[i].out, -1);
+          if (map_.add(pending_[i].in, pending_[i].out, -1))
+            out.push(noteOn(off, pending_[i].out, pending_[i].pitch, pending_[i].vel, pending_[i].color));
           pending_[i] = pending_[--pend_];
         } else {
           ++i;
@@ -486,7 +535,14 @@ class ChordGenerator final : public NoteFx {
  private:
   void chord(const PluginState& s, const NoteFxContext& ctx, const NoteMsg& m, int64_t t, int off, NoteBuffer& out) {
     float notes[8];
-    int cnt = chordVoicing(s, notes);
+    int cnt;
+    if (iprm(s, ChType) == kChLaneChord) {  // K-477 H4: the lane's chord at this note, voiced from the key
+      const HarmonySpan* sp = ctx.harmonyAt(ctx.tickAt(off));
+      cnt = sp && sp->hasChord() ? laneChordVoicing(s, static_cast<int>(std::lround(m.pitch)), sp->pcMask, sp->bass, notes) : 0;
+      if (cnt == 0) notes[cnt++] = 0;  // no chord here: the key itself
+    } else {
+      cnt = chordVoicing(s, notes);
+    }
     float root = m.pitch + static_cast<float>(iprm(s, ChTranspose));
     double strum = prm(s, ChStrum);
     int dir = iprm(s, ChStrumDir);
@@ -501,8 +557,7 @@ class ChordGenerator final : public NoteFx {
       uint32_t id = ctx.newId();
       int64_t delay = static_cast<int64_t>(std::llround(strum * k * ctx.sampleRate));
       if (delay <= 0) {
-        out.push(noteOn(off, id, root + notes[i], vel, m.color));
-        map_.add(m.id, id, -1);
+        if (map_.add(m.id, id, -1)) out.push(noteOn(off, id, root + notes[i], vel, m.color));
       } else if (pend_ < kPend) {
         pending_[pend_++] = {m.id, id, t + delay, root + notes[i], vel, m.color};
       }
@@ -514,7 +569,7 @@ class ChordGenerator final : public NoteFx {
     float pitch, vel;
     int16_t color;
   };
-  static constexpr int kPend = 128;
+  static constexpr int kPend = IdMap::kCap;  // K-538: was 128, dropping strummed notes of fast chords
   Pend pending_[kPend];
   int pend_ = 0;
   IdMap map_;
@@ -527,16 +582,29 @@ class KeyMapper final : public NoteFx {
  public:
   void process(const PluginState& s, const NoteFxAux&, const NoteFxContext& ctx, const NoteBuffer& in,
                NoteBuffer& out) override {
-    int root = iprm(s, KmRoot);
+    const int ownRoot = iprm(s, KmRoot);
     const auto& sc = scales();
-    unsigned mask = sc[static_cast<size_t>(std::clamp(iprm(s, KmScale), 0, static_cast<int>(sc.size()) - 1))].mask;
-    int snap = iprm(s, KmSnap);
+    const unsigned ownMask = sc[static_cast<size_t>(gl::clampSafe(iprm(s, KmScale), 0, static_cast<int>(sc.size()) - 1))].mask;
+    const int ownSnap = iprm(s, KmSnap);
+    const int source = iprm(s, KmSource);
+    int root = ownRoot, snap = ownSnap;
+    unsigned mask = ownMask;
     float shift = static_cast<float>(iprm(s, KmTranspose) + 12 * iprm(s, KmOctave));
     bool both = iprm(s, KmMulti) == 1;
     auto inScale = [&](int p) { return (mask >> (((p - root) % 12 + 12) % 12)) & 1u; };
     for (int i = 0; i < in.count; ++i) {
       const NoteMsg& m = in.ev[i];
       if (m.kind == NoteMsg::On) {
+        // K-477 H4: Key from the song: the key (or the chord's tones) where this note starts; its own
+        // key where the song has none. A song source snaps to the nearest tone when Snap is Off.
+        root = ownRoot, mask = ownMask, snap = ownSnap;
+        if (source != KsOwn && ctx.harmony) {
+          const HarmonySpan* sp = ctx.harmonyAt(ctx.tickAt(m.offset));
+          uint16_t song = 0;
+          if (sp && source == KsChordTones && sp->hasChord()) song = sp->pcMask;
+          else if (sp && sp->hasKey()) song = sp->keyMask;
+          if (song) root = 0, mask = song, snap = snap == 0 ? 1 : snap;
+        }
         int pc = ((static_cast<int>(std::lround(m.pitch)) % 12) + 12) % 12;
         int ofs = iprm(s, KmMap + pc);
         if (ofs <= -13) continue;  // muted key
@@ -561,8 +629,7 @@ class KeyMapper final : public NoteFx {
           out.push(m);  // original keeps its id
           if (std::fabs(mapped - m.pitch) > 0.01f) {
             uint32_t id = ctx.newId();
-            out.push(noteOn(m.offset, id, mapped, m.velocity, m.color));
-            map_.add(m.id, id, -1);
+            if (map_.add(m.id, id, -1)) out.push(noteOn(m.offset, id, mapped, m.velocity, m.color));
           }
         } else {
           out.push(noteOn(m.offset, m.id, mapped, m.velocity, m.color));
@@ -598,9 +665,9 @@ class KeySplitter final : public NoteFx {
           if (m.pitch < lo - 0.5f || m.pitch > hi + 0.5f || m.velocity < vlo - 1e-6f || m.velocity > vhi + 1e-6f) continue;
           int16_t target = static_cast<int16_t>(aux.targets[z]);
           uint32_t id = ctx.newId();
+          if (!map_.add(m.id, id, target)) break;
           out.push(noteOn(m.offset, id, m.pitch + static_cast<float>(iprm(s, splitParam(z, SpTranspose))), m.velocity, m.color,
                           target));
-          map_.add(m.id, id, target);
           if (first) break;
         }
       } else if (m.kind == NoteMsg::Off) {
@@ -656,7 +723,7 @@ class LevelScaler final : public NoteFx {
           double r = rng_.next();
           y += hmode == 0 ? -hum * r : (hmode == 2 ? hum * r : hum * (2.0 * r - 1.0));
         }
-        y = std::clamp(y, lo, hi);
+        y = gl::clampSafe(y, lo, hi);
         if (pitch)
           m.pitch = static_cast<float>(std::clamp(y * 127.0, 0.0, 127.0)), m.detune = 0;
         else
@@ -684,7 +751,7 @@ class LevelScaler final : public NoteFx {
           const double key = std::nearbyint(m.pitch - m.detune);  // J-180: the written key (fine pitch apart)
           double v = t == 0 ? m.velocity : t == 1 ? m.release : t == 2 ? (m.pitch - key) / 12.0 : t == 3 ? m.pan : t == 4 ? m.modX * 2.0 - 1.0 : m.modY * 2.0 - 1.0;
           const double x = std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
-          double r = std::clamp(lo + vsRefCurve(x, c, mul, o, ten) * (hi - lo), lo, hi);
+          double r = gl::clampSafe(lo + vsRefCurve(x, c, mul, o, ten) * (hi - lo), lo, hi);
           if (J > 0) {
             const int mode = std::clamp(iprm(s, vsRef(t, VfMode), 1), 0, 2);
             const double down = r - J * (r - lo), up = r + J * (hi - r);
@@ -728,8 +795,7 @@ class ColourRouter final : public NoteFx {
         int16_t target = dest == 0 ? int16_t{-1} : static_cast<int16_t>(aux.targets[dest - 1]);
         NoteMsg o = m;
         o.target = target;
-        out.push(o);
-        map_.add(m.id, m.id, target);
+        if (map_.add(m.id, m.id, target)) out.push(o);
       } else if (m.kind == NoteMsg::Off) {
         map_.release(m.id, m.offset, out);
       } else {
@@ -747,9 +813,31 @@ class ColourRouter final : public NoteFx {
 
 }  // namespace
 
+namespace {
+// Voicing (ChSpread) on sorted intervals.
+void spreadVoicing(int spread, float* notes, int cnt) {
+  switch (spread) {
+    case 1:  // drop 2: second-highest down an octave
+      if (cnt >= 3) notes[cnt - 2] -= 12;
+      break;
+    case 2:  // open: every other note up an octave
+      for (int i = 1; i < cnt; i += 2) notes[i] += 12;
+      break;
+    case 3:  // wide: the notes above the root rise in pairs, the 2nd and 3rd an octave, the 4th and 5th two, ...
+      for (int i = 1; i < cnt; ++i) notes[i] += 12.0f * static_cast<float>(i / 2 + (i % 2));
+      break;
+    default: break;
+  }
+}
+}  // namespace
+
 int chordVoicing(const PluginState& s, float* notes) {
+  if (iprm(s, ChType) == kChLaneChord) {  // the lane's chord is known only while playing (laneChordVoicing)
+    notes[0] = 0;
+    return 1;
+  }
   const auto& shapes = chordShapes();
-  const ChordShape& sh = shapes[static_cast<size_t>(std::clamp(iprm(s, ChType), 0, static_cast<int>(shapes.size()) - 1))];
+  const ChordShape& sh = shapes[static_cast<size_t>(gl::clampSafe(iprm(s, ChType), 0, static_cast<int>(shapes.size()) - 1))];
   int cnt = 0;
   for (int i = 0; i < sh.count; ++i) notes[cnt++] = static_cast<float>(sh.notes[i]);
   int inv = std::clamp(iprm(s, ChInversion), 0, 3);
@@ -758,19 +846,25 @@ int chordVoicing(const PluginState& s, float* notes) {
     notes[0] += 12;
   }
   std::sort(notes, notes + cnt);
-  switch (iprm(s, ChSpread)) {
-    case 1:  // drop 2: second-highest down an octave
-      if (cnt >= 3) notes[cnt - 2] -= 12;
-      break;
-    case 2:  // open: every other note up an octave
-      for (int i = 1; i < cnt; i += 2) notes[i] += 12;
-      break;
-    case 3:  // wide: each note a further octave apart
-      for (int i = 1; i < cnt; ++i) notes[i] += 12.0f * static_cast<float>(i / 2 + (i % 2));
-      break;
-    default: break;
-  }
+  spreadVoicing(iprm(s, ChSpread), notes, cnt);
   if (iprm(s, ChBass) == 1 && cnt < 8) notes[cnt++] = -12;
+  std::sort(notes, notes + cnt);
+  return cnt;
+}
+
+int laneChordVoicing(const PluginState& s, int key, uint16_t pcMask, int bass, float* notes) {
+  if ((pcMask & 0x0FFF) == 0) return 0;
+  int bassPc = bass >= 0 ? bass % 12 : -1;
+  if (bassPc < 0 || !((pcMask >> bassPc) & 1u))
+    for (int k = 0; k < 12 && bassPc < 0; ++k)
+      if ((pcMask >> k) & 1u) bassPc = k;
+  int low = key;  // the bass at or below the key (as harmony::voiceFrom)
+  while (((low % 12) + 12) % 12 != bassPc) --low;
+  int cnt = 0;
+  for (int p = low; p < low + 12 && cnt < 7; ++p)
+    if (p == low || ((pcMask >> (((p % 12) + 12) % 12)) & 1u)) notes[cnt++] = static_cast<float>(p - key);
+  spreadVoicing(iprm(s, ChSpread), notes, cnt);
+  if (iprm(s, ChBass) == 1 && cnt < 8) notes[cnt++] = static_cast<float>(low - 12 - key);
   std::sort(notes, notes + cnt);
   return cnt;
 }

@@ -43,6 +43,10 @@ bool anyRunOn(const Pattern& p);
 double stepTick(const Song& song, const Pattern& p, ObjectId channel, int64_t s);
 // One step of the row in ticks (exact).
 double stepTicks(const Song& song, const Pattern& p, ObjectId channel);
+// The grid (steps a bar) that plays a note value: 1/`division` notes straight (`tuplet` 1), as triplets
+// (3: three in the time of two) or quintuplets (5: five in the time of four). 0 when a bar of the pattern
+// holds no whole number of them, or more than kMaxLaneGrid.
+int noteValueGrid(const Song& song, const Pattern& p, int division, int tuplet);
 // Steps of the row in one pass of the pattern (its content length, whole bars, x the grid).
 int64_t stepsPerPass(const Song& song, const Pattern& p, ObjectId channel);
 // Where a run-on lane starts in pass `pass` of a looping clip (0 for every other lane).

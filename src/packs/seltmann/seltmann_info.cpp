@@ -30,6 +30,7 @@ void appendInfos(std::vector<PluginInfo>& v) {
   p.params[SmKeyMap] = ch("Key map", {"Slices", "Slot letters"}, KeySlices);
   p.params[SmSync] = ch("Tempo sync", {"Original", "Resample", "Stretch"}, SyncStretch);
   p.params[SmStretchMode] = ch("Stretch mode", {"Auto", "Transient", "Mono", "Rubber Band"}, 0);  // J-157: 0..2 the stretch, 3 Rubber Band
+  p.params[SmStretchMode].hidden = true;  // K-535: one stretch since 0.7.8; kept so older projects load
   p.params[SmLock] = tog("Lock to song", 1);
   p.params[SmMono] = tog("Monophonic", 0);
   p.params[SmAttack] = lin("Attack", "ms", 0, 500, 0);
@@ -58,6 +59,17 @@ void appendInfos(std::vector<PluginInfo>& v) {
   p.presets.push_back({"Tight Gate", {{SmGate, 0.55f}, {SmRelease, 4.f}, {SmMono, 1.f}}});
   p.presets.push_back({"Soft Pads", {{SmAttack, 60.f}, {SmRelease, 400.f}, {SmDeclick, 12.f}}});
   p.presets.push_back({"Half-Time Feel", {{SmSpeed, SpeedHalf}, {SmGate, 0.9f}}});
+  // K-481 bank (2026-12-15): new presets (sample-shaping: unity gain against the source).
+  p.presets.push_back({"Reverse Chops", {{SmReverse, 1.f}, {SmDeclick, 8.f}, {SmVolume, 0.7556f}}});
+  p.presets.push_back({"Low Chops", {{SmPitch, -12.f}, {SmSync, SyncResample}, {SmVolume, 0.8491f}}});
+  p.presets.push_back({"Bright Pitch Up", {{SmPitch, 5.f}, {SmCutoff, 16000.f}, {SmVolume, 0.9073f}}});
+  p.presets.push_back({"Dark Lowpass", {{SmCutoff, 1500.f}, {SmReso, 0.25f}, {SmVolume, 0.8393f}}});
+  p.presets.push_back({"Resonant Chops", {{SmCutoff, 2500.f}, {SmReso, 0.6f}, {SmVolume, 0.8268f}}});
+  p.presets.push_back({"Stretch Sync", {{SmSync, SyncStretch}, {SmVolume, 0.8290f}}});
+  p.presets.push_back({"Short Decay Chops", {{SmDecay, 180.f}, {SmSustain, 0.f}, {SmRelease, 20.f}, {SmVolume, 1.2500f}}});
+  p.presets.push_back({"Slow Swell Chops", {{SmAttack, 250.f}, {SmRelease, 600.f}, {SmDeclick, 15.f}, {SmVolume, 0.9648f}}});
+  p.presets.push_back({"Double-Time Stutter", {{SmSpeed, SpeedDouble}, {SmGate, 0.4f}, {SmMono, 1.f}, {SmVolume, 0.8290f}}});
+  p.presets.push_back({"Swung Groove", {{SmSwing, 0.55f}, {SmGate, 0.75f}, {SmVolume, 0.8290f}}});
   v.push_back(std::move(p));
 }
 

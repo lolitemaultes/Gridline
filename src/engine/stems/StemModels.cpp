@@ -1,5 +1,6 @@
 // Gridline - J-191: stem-splitter model catalogue, installation and the file-level job.
 #include "StemModels.h"
+#include "../ProvenanceRender.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include "../../core/Sha256.h"
 #include "../Export.h"
 #include "../Sample.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::stems {
 
@@ -244,7 +246,7 @@ std::string stemTitle(const std::string& s) {
 void extractRange(const ExtractRequest& req, double rate, int64_t frames, int64_t& from, int64_t& to) {
   from = 0, to = frames;
   if (!(req.end > req.start) || !(rate > 0)) return;
-  auto frame = [&](double sec) { return std::clamp<int64_t>(static_cast<int64_t>(std::llround(std::max(0.0, sec) * rate)), 0, frames); };
+  auto frame = [&](double sec) { return gl::clampSafe<int64_t>(static_cast<int64_t>(std::llround(std::max(0.0, sec) * rate)), 0, frames); };
   from = frame(req.start);
   to = frame(req.end);
 }
@@ -272,6 +274,7 @@ bool extractStems(const ExtractRequest& req, const std::function<void(double)>& 
   in.resize(mono ? 1 : 2, size_t(to - from));
   std::copy(sm.left.begin() + from, sm.left.begin() + to, in.plane(0));
   if (!mono) std::copy(sm.right.data() + from, sm.right.data() + to, in.plane(1));
+  const double inputSeconds = rate > 0 ? double(sm.frames()) / rate : 0.0;  // K-321 c (the trail)
   smp.reset();
   SplitRequest sr;
   for (const ModelFile& f : m->files) sr.modelFiles.push_back(modelFilePath(f));
@@ -294,14 +297,11 @@ bool extractStems(const ExtractRequest& req, const std::function<void(double)>& 
       p = fs::u8path(req.outDir) / fs::u8path(base + " - " + stemTitle(id) + " " + std::to_string(k) + ".wav");
     AudioFileOptions o;
     o.bits = 32;
-    if (!writeAudioFile(p.u8string(), res.stems[s], int(std::lround(rate)), o, err)) return false;
-    {  // J-219: a stem covers its part of the input, second for second (Track Receipt)
-      receipt::Origin og;
-      og.source = req.input;
-      og.kind = "stem";
-      og.start = double(from) / rate;
-      og.end = double(to) / rate;
-      receipt::writeOrigin(p.u8string(), og);
+    if (!writeAudioFile(p.u8string(), res.stems[s], int(std::lround(rate)), o, err)) return false;  // origin: map
+    {  // J-219 / K-321 c: a stem covers its part of the input, second for second (an exact map,
+       // with the input's hash and name so the trail survives a move)
+      const double len = res.stems[s].frames > 0 ? double(res.stems[s].frames) / rate : double(to - from) / rate;
+      prov::write(p.u8string(), prov::linear(req.input, double(from) / rate, double(to) / rate, len, false, "stem", nullptr, inputSeconds));
     }
     if (written) written->emplace_back(id, p.u8string());
   }

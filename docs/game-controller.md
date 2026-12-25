@@ -31,6 +31,7 @@ In Game mode a note appears once: "Controller: press the Menu button for the com
 | R1 | Note entry on / off | |
 | L3 (left stick click) | Typing keyboard on / off | |
 | R3 (right stick click) | Steam's on-screen keyboard | |
+| Right stick (Game mode) | Scrolls what is under the pointer | |
 
 The windows the D-pad steps through are the playlist, channel rack, piano roll, mixer and
 browser. A window that is already open comes to the front; it never closes. The trackpads and
@@ -38,6 +39,17 @@ the touch screen move the pointer as usual.
 
 While a menu, a pop-up, a dialog or the command palette is in front, the D-pad moves in it as
 the arrow keys do, A picks (Enter) and B closes it (Escape).
+
+## Scrolling and typing in Game mode
+
+The right stick is the mouse wheel: hold it up, down or sideways and what is under the pointer
+scrolls, faster the further you push it. Over a knob or a slider it steps the value, as the wheel does.
+
+Steam's on-screen keyboard opens when you tap a text field and closes when you leave it. If you
+close it yourself while the field is open it stays closed; R3 opens it again. With Controller set
+to `off`, neither happens.
+
+## The button list
 
 **Settings > Shortcuts** lists the buttons: with a controller in use, the **Controller** button
 at the top of the page shows them in place of the key list (in Game mode they show first).
@@ -73,7 +85,7 @@ The D-pad or the left stick moves the lit tile, A runs it, and B or Menu closes 
 also tap a tile. Undo and Redo keep the pad open so you can press them again; every other tile
 closes it.
 
-The command palette lists every command by name, and the on-screen keyboard types into it.
+The command palette lists every command by name; its search field opens the on-screen keyboard in Game mode.
 
 ## Plugin windows
 

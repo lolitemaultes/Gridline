@@ -45,7 +45,7 @@ like what you heard.
 ## Macros
 
 The layer has eight macro knobs. Each can turn any number of controls of its children at once:
-their instrument's controls, their note processors, their level, pan and pitch, and the effects of
+their instrument's controls, their note effects, their level, pan and pitch, and the effects of
 a mixer track only that child plays into.
 
 - Press **Map** under a knob and move a control, or pick one from the knob's list.

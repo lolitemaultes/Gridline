@@ -71,6 +71,9 @@ void save(const Store& s) {
   if (!s.prefs.noDefaultFolders.empty()) j.object["noDefaultFolders"] = strings(s.prefs.noDefaultFolders);
   j.object["disabledFormats"] = strings(s.prefs.disabledFormats);
   j.object["sandbox"] = strings(s.prefs.sandbox);
+  if (!s.prefs.autoSandbox.empty()) j.object["autoSandbox"] = strings(s.prefs.autoSandbox);  // K-473
+  if (!s.prefs.keepInside.empty()) j.object["keepInside"] = strings(s.prefs.keepInside);
+  if (!s.prefs.disabled.empty()) j.object["disabled"] = strings(s.prefs.disabled);
   if (!s.prefs.netBlock.empty()) j.object["netBlock"] = strings(s.prefs.netBlock);
   if (s.prefs.netBlockNew) j.object["netBlockNew"] = jbool(true);
   j.object["favourites"] = strings(s.prefs.favourites);
@@ -91,6 +94,8 @@ void save(const Store& s) {
     if (o.mpeBendRange != 48) x.object["mpeBendRange"] = Json::makeNumber(o.mpeBendRange);
     if (o.window != 0) x.object["window"] = Json::makeNumber(o.window);
     if (o.keepRunning) x.object["keepRunning"] = jbool(true);  // GitHub #92
+    if (!o.sendChords) x.object["sendChords"] = jbool(false);  // K-477 H5 (R13)
+    if (!o.boardModulation) x.object["boardModulation"] = jbool(false);  // K-476 (on by default)
     opts.object[k] = std::move(x);
   }
   j.object["options"] = std::move(opts);
@@ -144,6 +149,12 @@ void readFile(Store& s, const std::string& file) {
       for (auto& x : readStrings(j, "noDefaultFolders")) s.prefs.noDefaultFolders.insert(x);
       for (auto& x : readStrings(j, "disabledFormats")) s.prefs.disabledFormats.insert(x);
       for (auto& x : readStrings(j, "sandbox")) s.prefs.sandbox.insert(x);
+      for (auto& x : readStrings(j, "autoSandbox"))  // K-473
+        if (!x.empty()) s.prefs.autoSandbox.insert(x);
+      for (auto& x : readStrings(j, "keepInside"))
+        if (!x.empty()) s.prefs.keepInside.insert(x);
+      for (auto& x : readStrings(j, "disabled"))
+        if (!x.empty()) s.prefs.disabled.insert(x);
       for (auto& x : readStrings(j, "netBlock"))
         if (!x.empty()) s.prefs.netBlock.insert(x);
       s.prefs.netBlockNew = readBool(j, "netBlockNew", false);
@@ -165,6 +176,8 @@ void readFile(Store& s, const std::string& file) {
           h.mpeBendRange = jsonInt<int>(std::clamp(v.num("mpeBendRange", h.mpeBendRange), 1.0, 96.0));
           h.window = jsonInt<int>(std::clamp(v.num("window", h.window), 0.0, 2.0));
           h.keepRunning = readBool(v, "keepRunning", false);  // GitHub #92
+          h.sendChords = readBool(v, "sendChords", true);  // K-477 H5 (R13)
+          h.boardModulation = readBool(v, "boardModulation", true);  // K-476
           s.prefs.options[k] = h;
         }
       s.prefs.preferredFormat = j.text("preferredFormat");
@@ -223,7 +236,7 @@ bool runsInSandbox(const std::string& type) {
   if (all) return true;
   Store& s = store();
   std::lock_guard<std::mutex> g(s.lock);
-  return s.prefs.sandbox.count(type) > 0 || (s.prefs.netBlock.count(type) > 0 && !s.netSession.count(type));
+  return s.prefs.sandbox.count(type) > 0 || s.prefs.autoSandbox.count(type) > 0 || (s.prefs.netBlock.count(type) > 0 && !s.netSession.count(type));
 }
 
 NetAccess netAccess(const std::string& type) {
@@ -301,6 +314,33 @@ void setRunInSandbox(const std::string& type, bool on) {
     p.sandbox.insert(type);
   else
     p.sandbox.erase(type);
+  setPluginPrefs(p);
+}
+
+void setAutoSandbox(const std::string& type, bool on) {
+  if (type.empty()) return;
+  PluginPrefs p = pluginPrefs();
+  if (on) {
+    p.autoSandbox.insert(type);
+    p.keepInside.erase(type);
+  } else {
+    p.autoSandbox.erase(type);
+    p.keepInside.insert(type);
+  }
+  setPluginPrefs(p);
+}
+
+bool pluginDisabled(const std::string& type) {
+  Store& s = store();
+  std::lock_guard<std::mutex> g(s.lock);
+  return s.prefs.disabled.count(type) > 0;
+}
+
+void setPluginDisabled(const std::string& type, bool on) {
+  if (type.empty()) return;
+  PluginPrefs p = pluginPrefs();
+  if (on) p.disabled.insert(type);
+  else p.disabled.erase(type);
   setPluginPrefs(p);
 }
 

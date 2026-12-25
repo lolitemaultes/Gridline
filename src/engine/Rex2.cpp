@@ -15,6 +15,7 @@
 // codes the left channel and the difference right minus left, with one
 // shared bit reader.
 #include "Rex2.h"
+#include "../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -236,7 +237,7 @@ bool decodeOne(Channel& ch, BitReader& br, int32_t& out) {
 
 int32_t clampBits(int64_t v, int bits) {
   const int64_t hi = (int64_t{1} << (bits - 1)) - 1, lo = -(int64_t{1} << (bits - 1));
-  return static_cast<int32_t>(std::clamp(v, lo, hi));
+  return static_cast<int32_t>(gl::clampSafe(v, lo, hi));
 }
 
 }  // namespace

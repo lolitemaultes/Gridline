@@ -1,0 +1,617 @@
+--- topic
+id: plugin[gl.drawneq]
+kind: window
+title: Curve EQ
+summary: An EQ with a drawn curve, and four snapshots to morph between.
+keywords: [eq, curve, morph, draw]
+tags: [plugins, effects]
+status: draft
+---
+Each snapshot holds 23 points from 20 Hz to 20 kHz, each ±18 dB. Morph X and Y blend the four snapshots, and depth, shift and glide scale, move and smooth the curve. Phase picks minimum phase, or linear phase with latency.
+
+--- topic
+id: plugin[gl.drawneq]/params/a{n}Hz
+kind: pluginParam
+param: 0
+title: Snapshot A at {n} Hz
+summary: Snapshot A's gain at this point of the curve, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a12KHz
+kind: pluginParam
+param: 13
+title: Snapshot A at 1.2 kHz
+summary: Snapshot A's gain at 1.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a16KHz
+kind: pluginParam
+param: 14
+title: Snapshot A at 1.6 kHz
+summary: Snapshot A's gain at 1.6 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a22KHz
+kind: pluginParam
+param: 15
+title: Snapshot A at 2.2 kHz
+summary: Snapshot A's gain at 2.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a30KHz
+kind: pluginParam
+param: 16
+title: Snapshot A at 3.0 kHz
+summary: Snapshot A's gain at 3.0 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a42KHz
+kind: pluginParam
+param: 17
+title: Snapshot A at 4.2 kHz
+summary: Snapshot A's gain at 4.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a57KHz
+kind: pluginParam
+param: 18
+title: Snapshot A at 5.7 kHz
+summary: Snapshot A's gain at 5.7 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a78KHz
+kind: pluginParam
+param: 19
+title: Snapshot A at 7.8 kHz
+summary: Snapshot A's gain at 7.8 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a107KHz
+kind: pluginParam
+param: 20
+title: Snapshot A at 10.7 kHz
+summary: Snapshot A's gain at 10.7 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a146KHz
+kind: pluginParam
+param: 21
+title: Snapshot A at 14.6 kHz
+summary: Snapshot A's gain at 14.6 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/a200KHz
+kind: pluginParam
+param: 22
+title: Snapshot A at 20.0 kHz
+summary: Snapshot A's gain at 20.0 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot A sits in the top left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b{n}Hz
+kind: pluginParam
+param: 23
+title: Snapshot B at {n} Hz
+summary: Snapshot B's gain at this point of the curve, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b12KHz
+kind: pluginParam
+param: 36
+title: Snapshot B at 1.2 kHz
+summary: Snapshot B's gain at 1.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b16KHz
+kind: pluginParam
+param: 37
+title: Snapshot B at 1.6 kHz
+summary: Snapshot B's gain at 1.6 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b22KHz
+kind: pluginParam
+param: 38
+title: Snapshot B at 2.2 kHz
+summary: Snapshot B's gain at 2.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b30KHz
+kind: pluginParam
+param: 39
+title: Snapshot B at 3.0 kHz
+summary: Snapshot B's gain at 3.0 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b42KHz
+kind: pluginParam
+param: 40
+title: Snapshot B at 4.2 kHz
+summary: Snapshot B's gain at 4.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b57KHz
+kind: pluginParam
+param: 41
+title: Snapshot B at 5.7 kHz
+summary: Snapshot B's gain at 5.7 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b78KHz
+kind: pluginParam
+param: 42
+title: Snapshot B at 7.8 kHz
+summary: Snapshot B's gain at 7.8 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b107KHz
+kind: pluginParam
+param: 43
+title: Snapshot B at 10.7 kHz
+summary: Snapshot B's gain at 10.7 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b146KHz
+kind: pluginParam
+param: 44
+title: Snapshot B at 14.6 kHz
+summary: Snapshot B's gain at 14.6 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/b200KHz
+kind: pluginParam
+param: 45
+title: Snapshot B at 20.0 kHz
+summary: Snapshot B's gain at 20.0 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot B sits in the top right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c{n}Hz
+kind: pluginParam
+param: 46
+title: Snapshot C at {n} Hz
+summary: Snapshot C's gain at this point of the curve, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c12KHz
+kind: pluginParam
+param: 59
+title: Snapshot C at 1.2 kHz
+summary: Snapshot C's gain at 1.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c16KHz
+kind: pluginParam
+param: 60
+title: Snapshot C at 1.6 kHz
+summary: Snapshot C's gain at 1.6 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c22KHz
+kind: pluginParam
+param: 61
+title: Snapshot C at 2.2 kHz
+summary: Snapshot C's gain at 2.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c30KHz
+kind: pluginParam
+param: 62
+title: Snapshot C at 3.0 kHz
+summary: Snapshot C's gain at 3.0 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c42KHz
+kind: pluginParam
+param: 63
+title: Snapshot C at 4.2 kHz
+summary: Snapshot C's gain at 4.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c57KHz
+kind: pluginParam
+param: 64
+title: Snapshot C at 5.7 kHz
+summary: Snapshot C's gain at 5.7 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c78KHz
+kind: pluginParam
+param: 65
+title: Snapshot C at 7.8 kHz
+summary: Snapshot C's gain at 7.8 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c107KHz
+kind: pluginParam
+param: 66
+title: Snapshot C at 10.7 kHz
+summary: Snapshot C's gain at 10.7 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c146KHz
+kind: pluginParam
+param: 67
+title: Snapshot C at 14.6 kHz
+summary: Snapshot C's gain at 14.6 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/c200KHz
+kind: pluginParam
+param: 68
+title: Snapshot C at 20.0 kHz
+summary: Snapshot C's gain at 20.0 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot C sits in the bottom left corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d{n}Hz
+kind: pluginParam
+param: 69
+title: Snapshot D at {n} Hz
+summary: Snapshot D's gain at this point of the curve, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d12KHz
+kind: pluginParam
+param: 82
+title: Snapshot D at 1.2 kHz
+summary: Snapshot D's gain at 1.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d16KHz
+kind: pluginParam
+param: 83
+title: Snapshot D at 1.6 kHz
+summary: Snapshot D's gain at 1.6 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d22KHz
+kind: pluginParam
+param: 84
+title: Snapshot D at 2.2 kHz
+summary: Snapshot D's gain at 2.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d30KHz
+kind: pluginParam
+param: 85
+title: Snapshot D at 3.0 kHz
+summary: Snapshot D's gain at 3.0 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d42KHz
+kind: pluginParam
+param: 86
+title: Snapshot D at 4.2 kHz
+summary: Snapshot D's gain at 4.2 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d57KHz
+kind: pluginParam
+param: 87
+title: Snapshot D at 5.7 kHz
+summary: Snapshot D's gain at 5.7 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d78KHz
+kind: pluginParam
+param: 88
+title: Snapshot D at 7.8 kHz
+summary: Snapshot D's gain at 7.8 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d107KHz
+kind: pluginParam
+param: 89
+title: Snapshot D at 10.7 kHz
+summary: Snapshot D's gain at 10.7 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d146KHz
+kind: pluginParam
+param: 90
+title: Snapshot D at 14.6 kHz
+summary: Snapshot D's gain at 14.6 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/d200KHz
+kind: pluginParam
+param: 91
+title: Snapshot D at 20.0 kHz
+summary: Snapshot D's gain at 20.0 kHz, ±18 dB.
+keywords: [curve, point, gain, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Snapshot D sits in the bottom right corner of the morph pad. Points are joined by a smooth curve. Draw, use the Line tool, or drag a point; scroll over it to nudge it by 0.5 dB, double-click to reset it.
+
+--- topic
+id: plugin[gl.drawneq]/params/morphX
+kind: pluginParam
+param: 92
+title: Morph X
+summary: Blends the snapshots from left (A and C) to right (B and D).
+keywords: [morph, blend, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+Drag the dot on the morph pad; click a snapshot button with Shift held to move it to that corner. Changes glide over Smoothing.
+
+--- topic
+id: plugin[gl.drawneq]/params/morphY
+kind: pluginParam
+param: 93
+title: Morph Y
+summary: Blends the snapshots from top (A and B) to bottom (C and D).
+keywords: [morph, blend, snapshot]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drawneq]/params/depth
+kind: pluginParam
+param: 94
+title: Depth
+summary: Scales the whole curve: 100 % as drawn, 0 flat, negative turns it upside down.
+keywords: [depth, scale, invert, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drawneq]/params/shift
+kind: pluginParam
+param: 95
+title: Shift
+summary: Moves the whole curve up or down in frequency, by up to two octaves.
+keywords: [shift, frequency, octave, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drawneq]/params/smoothing
+kind: pluginParam
+param: 96
+title: Glide
+summary: How long morph, depth and shift changes take to settle, up to 2 s.
+keywords: [glide, smoothing, morph]
+tags: [plugins, effects]
+status: draft
+---
+Moving a single point does not glide.
+
+--- topic
+id: plugin[gl.drawneq]/params/output
+kind: pluginParam
+param: 97
+title: Output
+summary: The output level after the curve, from −24 to +12 dB.
+keywords: [output, level, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.drawneq]/params/phase
+kind: pluginParam
+param: 98
+title: Phase
+summary: Minimum phase (no latency), or linear phase (no phase shift; 2,048 samples of latency).
+keywords: [phase, linear, minimum, latency]
+tags: [plugins, effects]
+status: draft
+---

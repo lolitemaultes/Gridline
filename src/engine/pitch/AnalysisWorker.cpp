@@ -5,6 +5,7 @@
 #include <utility>
 #include "../../core/SerialWorker.h"
 #include "AnalysisFile.h"
+#include "ScribeEngine.h"
 
 namespace gl::pitch {
 
@@ -43,8 +44,8 @@ std::string AnalysisWorker::cachePath(const std::string& key) const {
   return sh_->dir + (last == '/' || last == '\\' ? "" : "/") + key + ".glpitch";
 }
 
-std::shared_ptr<const MelodicAnalysis> AnalysisWorker::cached(const std::string& sourceId, const MelodicSettings& s) const {
-  const std::string key = analysisKey(sourceId, s);
+std::shared_ptr<const MelodicAnalysis> AnalysisWorker::cached(const std::string& sourceId, const MelodicSettings& s, uint32_t version) const {
+  const std::string key = analysisKey(sourceId, s, analyserToRun(version, s.mode));
   std::lock_guard<std::mutex> lk(sh_->mu);
   for (const auto& e : sh_->mem)
     if (e.first == key) return e.second;
@@ -52,9 +53,10 @@ std::shared_ptr<const MelodicAnalysis> AnalysisWorker::cached(const std::string&
 }
 
 std::shared_ptr<AnalysisJob> AnalysisWorker::request(const std::string& sourceId, std::shared_ptr<const std::vector<float>> mono, double sampleRate,
-                                                     const MelodicSettings& s) {
+                                                     const MelodicSettings& s, uint32_t version) {
   auto job = std::make_shared<AnalysisJob>();
-  job->key_ = analysisKey(sourceId, s);
+  job->version_ = analyserToRun(version, s.mode);
+  job->key_ = analysisKey(sourceId, s, job->version_);
   job->sourceId_ = sourceId;
   job->sampleRate_ = sampleRate;
   job->settings_ = s;
@@ -86,14 +88,15 @@ std::shared_ptr<AnalysisJob> AnalysisWorker::request(const std::string& sourceId
     bool ok = false;
     if (!path.empty()) {
       AnalysisFileInfo info;
-      if (readAnalysisFile(path, *res, &info) && info.analyserVersion == kMelodicAnalyserVersion && info.sourceId == job->sourceId_) {
+      if (readAnalysisFile(path, *res, &info) && info.analyserVersion == job->version_ && info.sourceId == job->sourceId_ &&
+          res->mode == job->settings_.mode) {  // (K-470 K6: never a file of the other mode)
         ok = true;
         job->fromDisk_.store(true);
       }
     }
-    if (!ok && job->mono_) {
-      ok = analyseMelodic(job->mono_->data(), static_cast<int64_t>(job->mono_->size()), job->sampleRate_, job->settings_, *res,
-                          [&](float f) { job->progress_.store(f, std::memory_order_relaxed); }, &job->cancel_);
+    if (!ok && job->mono_ && job->version_ != 0) {  // (0: an analyser newer than this build: it cannot be made here)
+      ok = analyseVersion(job->version_, job->mono_->data(), static_cast<int64_t>(job->mono_->size()), job->sampleRate_, job->settings_, *res,
+                                 [&](float f) { job->progress_.store(f, std::memory_order_relaxed); }, &job->cancel_);
       if (ok) {
         computed->fetch_add(1);
         if (!path.empty()) writeAnalysisFile(path, *res, job->sourceId_);

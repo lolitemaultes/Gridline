@@ -1,5 +1,6 @@
 // Gridline — "mini" pack: time family (Echo, Volley, Vault, Rewind, Halt, Pulse).
 #include "mini_rt.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::mini::rt {
 
@@ -19,7 +20,7 @@ class Echo final : public MiniFx {
     return zeroRun_ >= static_cast<int64_t>(d_[0].b.size()) && tone_[0].lp.z == 0 && tone_[0].hp.z == 0 && tone_[1].lp.z == 0 && tone_[1].hp.z == 0;
   }
   void clocks(const PluginState& s, const ProcessContext& c, int n) override {
-    const double tT = std::clamp(echoSamples(s, c, sr_), 1.0, d_[0].maxDelay()), mT = pv(s, echo::Mix);
+    const double tT = gl::clampSafe(echoSamples(s, c, sr_), 1.0, d_[0].maxDelay()), mT = pv(s, echo::Mix);
     duck_.set(sr_, 5.0, 250.0);
     for (int i = 0; i < n; ++i) {
       t_.next(tT), mix_.next(mT);
@@ -51,7 +52,7 @@ class Echo final : public MiniFx {
     t_.init = mix_.init = false;
   }
   void run(const PluginState& s, const ProcessContext& c, float* L, float* R, int n) override {
-    const double tT = std::clamp(echoSamples(s, c, sr_), 1.0, d_[0].maxDelay());
+    const double tT = gl::clampSafe(echoSamples(s, c, sr_), 1.0, d_[0].maxDelay());
     const double fb = std::clamp(static_cast<double>(pv(s, echo::Feedback)), 0.0, 1.0);
     const bool pp = pb(s, echo::PingPong);
     const double duck = pv(s, echo::Duck), mT = pv(s, echo::Mix);
@@ -86,7 +87,7 @@ class Volley final : public MiniFx {
   }
   void clocks(const PluginState& s, const ProcessContext&, int n) override {
     const double tl = pv(s, volley::Time) * 0.001 * sr_, tr = tl * pv(s, volley::Ratio);
-    const double target[2] = {std::clamp(tl, 1.0, d_[0].maxDelay()), std::clamp(tr, 1.0, d_[1].maxDelay())};
+    const double target[2] = {gl::clampSafe(tl, 1.0, d_[0].maxDelay()), gl::clampSafe(tr, 1.0, d_[1].maxDelay())};
     const double mT = pv(s, volley::Mix);
     mix_.advance(mT, n), t_[0].advance(target[0], n), t_[1].advance(target[1], n);  // K-142 (0.7.8 close): O(1) once settled
     d_[0].w += static_cast<size_t>(n), d_[1].w += static_cast<size_t>(n);
@@ -99,7 +100,7 @@ class Volley final : public MiniFx {
 
  public:
   Volley() {
-    for (auto& d : d_) d.init(static_cast<size_t>(2.6 * kBufRate));
+    for (auto& d : d_) d.init(kVolleyRing);  // K-535: one size with the editor's read-out (volleyHeldMs)
   }
 
  private:
@@ -115,7 +116,7 @@ class Volley final : public MiniFx {
   }
   void run(const PluginState& s, const ProcessContext&, float* L, float* R, int n) override {
     const double tl = pv(s, volley::Time) * 0.001 * sr_, tr = tl * pv(s, volley::Ratio);
-    const double target[2] = {std::clamp(tl, 1.0, d_[0].maxDelay()), std::clamp(tr, 1.0, d_[1].maxDelay())};
+    const double target[2] = {gl::clampSafe(tl, 1.0, d_[0].maxDelay()), gl::clampSafe(tr, 1.0, d_[1].maxDelay())};
     const double fb = std::clamp(static_cast<double>(pv(s, volley::Feedback)), 0.0, 1.0);
     const double cross = std::clamp(static_cast<double>(pv(s, volley::Cross)), 0.0, 1.0), mT = pv(s, volley::Mix);
     for (auto& t : tone_) t.set(sr_, pv(s, volley::Tone));
@@ -177,11 +178,11 @@ class Vault final : public MiniFx {
     const double dampHz = 20000.0 * std::pow(0.05, std::clamp(static_cast<double>(pv(s, vault::Damp)), 0.0, 1.0));
     double len[kLines], g[kLines];
     for (int k = 0; k < kLines; ++k) {
-      len[k] = std::clamp(kBase[k] * scale, 8.0, line_[k].maxDelay());
+      len[k] = gl::clampSafe(kBase[k] * scale, 8.0, line_[k].maxDelay());
       g[k] = std::pow(10.0, -3.0 * len[k] / (sr_ * decay));
       damp_[k].setFreq(sr_, dampHz);
     }
-    const double pd = std::clamp(pv(s, vault::PreDelay) * 0.001 * sr_, 1.0, pre_[0].maxDelay() * 0.7);
+    const double pd = gl::clampSafe(pv(s, vault::PreDelay) * 0.001 * sr_, 1.0, pre_[0].maxDelay() * 0.7);
     double early[6];
     for (int j = 0; j < 6; ++j) early[j] = std::min(pre_[0].maxDelay(), pd + kEarlyMs[j] * (0.5 + size) * 0.001 * sr_);
     const double width = std::clamp(static_cast<double>(pv(s, vault::Width)), 0.0, 1.0);
@@ -232,7 +233,7 @@ class Rewind final : public MiniFx {
     const bool sync = pb(s, rewind::Sync);
     const double beats = kRewindBeats[std::clamp(pi(s, rewind::Steps), 0, 4)];
     const double maxLen = d_[0].maxDelay() * 0.5 - 4.0;
-    const double len = std::clamp(sync ? beatsToSamples(beats, tempoOf(c), sr_) : pv(s, rewind::Length) * 0.001 * sr_, 16.0, maxLen);
+    const double len = gl::clampSafe(sync ? beatsToSamples(beats, tempoOf(c), sr_) : pv(s, rewind::Length) * 0.001 * sr_, 16.0, maxLen);
     const double mT = pv(s, rewind::Mix);
     for (int i = 0; i < n; ++i) {
       mix_.next(mT);
@@ -256,7 +257,7 @@ class Rewind final : public MiniFx {
 
  public:
   Rewind() {
-    for (auto& d : d_) d.init(static_cast<size_t>(2.7 * kBufRate));
+    for (auto& d : d_) d.init(kRewindRing);  // K-535: one size with the editor's read-out (rewindHeldMs)
   }
 
  private:
@@ -272,7 +273,7 @@ class Rewind final : public MiniFx {
     const bool sync = pb(s, rewind::Sync);
     const double beats = kRewindBeats[std::clamp(pi(s, rewind::Steps), 0, 4)];
     const double maxLen = d_[0].maxDelay() * 0.5 - 4.0;
-    const double len = std::clamp(sync ? beatsToSamples(beats, tempoOf(c), sr_) : pv(s, rewind::Length) * 0.001 * sr_, 16.0, maxLen);
+    const double len = gl::clampSafe(sync ? beatsToSamples(beats, tempoOf(c), sr_) : pv(s, rewind::Length) * 0.001 * sr_, 16.0, maxLen);
     const double fade = std::clamp(static_cast<double>(pv(s, rewind::Fade)), 0.0, 0.5) * len;
     const double mT = pv(s, rewind::Mix);
     gap_ = static_cast<int>(2.0 * len) + 8;

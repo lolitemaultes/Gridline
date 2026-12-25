@@ -1,6 +1,10 @@
 // Gridline - keyboard commands in the UI (see Keys.h).
 #include "Keys.h"
+#include "A11yKeys.h"
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -14,13 +18,30 @@ namespace {
 Context gFocus = Context::Global;
 bool gCapturing = false;
 int gEscClaimFrame = -10;  // K-124: frame in which something used Esc
+int gEscHoldFrame = -10;   // 0.8.0: last frame an editor held Esc for something it closes
 bool gEscBusyAtStart = false;
 int gCaptureFrame = -10;  // capture lapses when the shortcut editor stops refreshing it (window closed)
 int gReleaseFrame = -10;  // frame a capture ended in
 std::string gInjected;    // K-93: a command the command palette runs (as if its key was pressed)
 int gInjectFrame = -10;
 
-bool injectedNow(const char* id) { return gInjectFrame == ImGui::GetFrameCount() && gInjected == id; }
+// K-534 D1b (dev): GRIDLINE_DEV_KEYPOLL, read once at start-up, records each injected command some
+// code asked for on its frame (a palette command with a handler in this layout). Off: nothing kept.
+bool keyPollOn() {
+  static const bool on = std::getenv("GRIDLINE_DEV_KEYPOLL") != nullptr;
+  return on;
+}
+std::set<std::string>& keyPolled() {
+  static std::set<std::string> s;
+  return s;
+}
+bool gInjectOver = false, gOnlyInjected = false;
+bool gInjectDone = false;  // K-707: a window has run it
+bool injectedNow(const char* id) {
+  const bool now = !gInjectDone && gInjectFrame == ImGui::GetFrameCount() && gInjected == id;
+  if (now && keyPollOn()) keyPolled().insert(gInjected);
+  return now;
+}
 
 bool gTyping = false;  // K-175
 bool gTypingARow = false;  // R09-10
@@ -41,7 +62,7 @@ bool aRowKey(Key k) {
 // The typing keyboard plays this chord: its command does not run.
 bool typingTakes(const char* id, const Chord& c) {
   return (gTyping && playsOnTypingKeyboard(c) && (!gTypingARow || aRowKey(c.key)) && std::strcmp(id, "options.typingKeyboard") != 0) ||
-         editorTakes(c);
+         editorTakes(c) || a11ykeys::takes(c);  // K-475 A4: control focus keeps its keys
 }
 
 const ImGuiKey kMap[] = {
@@ -66,10 +87,6 @@ static_assert(sizeof(kMap) / sizeof(kMap[0]) == static_cast<size_t>(Key::Count),
 uint8_t modsNow() {
   const ImGuiIO& io = ImGui::GetIO();
   const uint8_t rest = static_cast<uint8_t>((io.KeyShift ? kShift : 0) | (io.KeyAlt ? kAlt : 0));
-  if (keymap().separateCmd()) {
-    // K-79 (tracks shortcut set, macOS): ImGui reports Command as KeyCtrl and Control as KeySuper there.
-    return static_cast<uint8_t>(rest | (io.KeyCtrl ? kCmd : 0) | (io.KeySuper ? kCtrl : 0));
-  }
   return static_cast<uint8_t>(((io.KeyCtrl || io.KeySuper) ? kCtrl : 0) | rest);
 }
 
@@ -174,7 +191,7 @@ Context focusContext() { return gFocus; }
 
 bool pressed(const char* id) {
   if (injectedNow(id)) return true;
-  if (capturing() || ImGui::GetIO().WantTextInput) return false;
+  if (gOnlyInjected || capturing() || ImGui::GetIO().WantTextInput) return false;
   const Command* cmd = findCommand(id);
   if (!cmd) return false;
   const uint8_t mods = modsNow();
@@ -234,7 +251,7 @@ void escapeFrameBegin() {
   const ImGuiIO& io = ImGui::GetIO();
   gEscBusyAtStart = io.WantTextInput || capturing() || ImGui::IsAnyMouseDown() || ImGui::GetActiveID() != 0 ||
                     ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) ||
-                    ImGui::GetDragDropPayload() != nullptr;
+                    ImGui::GetDragDropPayload() != nullptr || gEscHoldFrame >= ImGui::GetFrameCount() - 1;
   // K-297: Esc closes the open menu or popup with its submenus, as a click outside it does. Keyboard
   // navigation is off, so ImGui never did: a menu stayed open, and the next click on another menu
   // title only closed it (K-301 R02-07). Not a modal dialog (it answers Esc itself) nor what it
@@ -245,7 +262,10 @@ void escapeFrameBegin() {
       ImGui::GetActiveID() == 0) {
     int level = g.OpenPopupStack.Size;
     while (level > 0 && g.OpenPopupStack[level - 1].Window && !(g.OpenPopupStack[level - 1].Window->Flags & ImGuiWindowFlags_Modal)) --level;
-    if (level < g.OpenPopupStack.Size) ImGui::ClosePopupToLevel(level, true);
+    if (level < g.OpenPopupStack.Size) {
+      ImGui::ClosePopupToLevel(level, true);
+      if (level > 0) ImGui::SetKeyOwner(ImGuiKey_Escape, ImHashStr("##esclist"), ImGuiInputFlags_LockThisFrame);  // K-637: the dialog under it closed too
+    }
   }
 }
 
@@ -256,6 +276,7 @@ bool escapePressed(bool repeat) {
 }
 
 void claimEscape() { gEscClaimFrame = ImGui::GetFrameCount(); }
+void holdEscape() { gEscHoldFrame = ImGui::GetFrameCount(); }
 
 bool escapeBusy() { return gEscBusyAtStart || gEscClaimFrame == ImGui::GetFrameCount(); }
 
@@ -277,6 +298,17 @@ bool pressedHeld(const char* id) {
   if (!cmd) return false;
   for (const Chord& c : keymap().bindings(id))
     if (!typingTakes(id, Chord{c.key, 0}) && ImGui::IsKeyPressed(toImGui(c.key), cmd->repeat)) return true;
+  return false;
+}
+
+bool pressedIncluding(const char* id) {
+  if (injectedNow(id)) return true;
+  if (capturing() || ImGui::GetIO().WantTextInput) return false;
+  const Command* cmd = findCommand(id);
+  if (!cmd) return false;
+  const uint8_t mods = modsNow();
+  for (const Chord& c : keymap().bindings(id))
+    if ((mods & c.mods) == c.mods && !typingTakes(id, c) && ImGui::IsKeyPressed(toImGui(c.key), cmd->repeat)) return true;
   return false;
 }
 
@@ -343,9 +375,30 @@ const char* commandForLabel(const char* text) {
   return nullptr;
 }
 
-void inject(const char* id, int frame) {
+bool injectedOverDialogs() { return gInjectOver && !gInjected.empty() && gInjectFrame == ImGui::GetFrameCount(); }
+void onlyInjected(bool on) { gOnlyInjected = on; }
+void injectedDone(std::initializer_list<const char*> ids) {
+  if (gInjectFrame != ImGui::GetFrameCount()) return;
+  for (const char* id : ids)
+    if (gInjected == id) gInjectDone = true;
+}
+
+void inject(const char* id, int frame, bool overDialogs) {
+  gInjectOver = overDialogs;
+  gInjectDone = false;
   gInjected = id ? id : "";
   gInjectFrame = frame;
+}
+
+void devKeyPoll(const std::vector<std::string>& args) {
+  if (!args.empty() && args[0] == "clear") {
+    keyPolled().clear();
+    return;
+  }
+  std::printf("keypoll: %s", keyPollOn() ? "on" : "off (set GRIDLINE_DEV_KEYPOLL)");
+  for (const std::string& id : keyPolled()) std::printf(" %s", id.c_str());
+  std::printf("\n");
+  std::fflush(stdout);
 }
 
 std::string labels(const char* id) {

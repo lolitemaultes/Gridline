@@ -1,6 +1,7 @@
 // Gridline — Kerf's time and marker settings (see KerfMarks.h).
 #include "KerfMarks.h"
 #include "../packs/seltmann/seltmann.h"
+#include "../core/ClampSafe.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -21,7 +22,7 @@ bool crossesAt(const Sample& smp, int64_t s) {
 }
 int64_t clampFrame(const Sample* smp, int64_t f) {
   const int64_t n = smp ? static_cast<int64_t>(smp->frames()) : 0;
-  return n > 0 ? std::clamp<int64_t>(f, 0, n - 1) : 0;
+  return n > 0 ? gl::clampSafe<int64_t>(f, 0, n - 1) : 0;
 }
 int64_t reachOf(const Sample& smp, double seconds) { return std::max<int64_t>(1, static_cast<int64_t>(smp.sampleRate * seconds)); }
 std::string trim(const std::string& s) {

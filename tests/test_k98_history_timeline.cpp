@@ -39,6 +39,8 @@ void testCheckpointCaptureAndRoundTrip() {
   doc.addClip(pat, 0, 0, 384);
 
   expect(saveCheckpoint(doc, "Verse Draft", "2026-11-25T12:00:00Z"), "checkpoint: save succeeds");
+  // K-538: the undo step names the checkpoint (the name was read after the checkpoint had been moved away).
+  expect(doc.history().undoLabel() == "save checkpoint: Verse Draft", ("checkpoint: the undo step names it (" + doc.history().undoLabel() + ")").c_str());
   expect(doc.song().historyCheckpoints.size() == 1, "checkpoint: stored in Song::historyCheckpoints");
   const HistoryCheckpoint& cp = doc.song().historyCheckpoints[0];
   expect(!cp.id.empty(), "checkpoint: non-empty id");
@@ -191,6 +193,21 @@ void testSessionJumpAndCategoryTagging() {
   expect(doc.song().tempo == 132.0 && doc.song().playlist.size() == 1, "jumpTo(end): latest state restored");
 }
 
+// K-566: what an FL Studio import keeps for the exporter is not in a checkpoint: restoring one keeps it (it was dropped).
+void testRestoreKeepsImportData() {
+  Song s = makeEmptySong();
+  s.flOrigin.blobs["proj"] = std::string("an FL project's settings\0\1", 26);
+  const FlOrigin origin = s.flOrigin;
+  Document doc;
+  doc.reset(s);
+  saveCheckpoint(doc, "As imported", "2026-12-21T12:00:00Z");
+  doc.editSong("set tempo", [](Song& x) { x.tempo = 99.0; });
+  std::string err;
+  expect(restoreCheckpoint(doc, doc.song().historyCheckpoints.at(0).id, &err) && doc.song().tempo != 99.0, "import data: the checkpoint is restored");
+  expect(doc.song().flOrigin == origin, "import data: restoring a checkpoint keeps what the FL Studio import kept");
+  expect(doc.undo() && doc.song().tempo == 99.0 && doc.song().flOrigin == origin, "import data: undoing the restore keeps it too");
+}
+
 }  // namespace
 
 int main() {
@@ -200,5 +217,6 @@ int main() {
   testDiffSummaryAccuracy();
   testSingleUndoStepCheckpointRestore();
   testSessionJumpAndCategoryTagging();
+  testRestoreKeepsImportData();
   return finish();
 }

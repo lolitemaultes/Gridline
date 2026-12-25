@@ -8,6 +8,7 @@
 #include <cmath>
 #include "../../app/DevSignal.h"
 #include "edison_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -31,9 +32,9 @@ bool levelIn(const SpecLayer& L, double frame, double hz, float& db) {
   if (v.empty() || frame < static_cast<double>(v.req.from) || frame >= static_cast<double>(v.req.to)) return false;
   const double ny = v.rate * 0.5, top = v.req.maxHz > 0 ? v.req.maxHz : ny;
   if (hz < v.req.minHz || hz > top) return false;
-  const int c = std::clamp(static_cast<int>((frame - static_cast<double>(v.req.from)) / static_cast<double>(v.req.to - v.req.from) * v.req.cols), 0, v.req.cols - 1);
+  const int c = gl::clampSafe(static_cast<int>((frame - static_cast<double>(v.req.from)) / static_cast<double>(v.req.to - v.req.from) * v.req.cols), 0, v.req.cols - 1);
   const double t = std::log(hz / v.req.minHz) / std::log(top / v.req.minHz);
-  const int r = std::clamp(static_cast<int>((1.0 - t) * v.req.rows), 0, v.req.rows - 1);
+  const int r = gl::clampSafe(static_cast<int>((1.0 - t) * v.req.rows), 0, v.req.rows - 1);
   db = v.at(c, r);
   return true;
 }

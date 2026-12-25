@@ -201,7 +201,9 @@ class X11View final : public View {
       XFreeColormap(s.dpy, colormap_);
       colormap_ = 0;
     }
-    if (s.dpy) XFlush(s.dpy);
+    // (done before the host goes on: it may destroy its own window next, over its own connection, and a
+    // window already gone would be an X error here, which ends the host by default)
+    if (s.dpy) XSync(s.dpy, False);
     glReady_ = false;
   }
 
@@ -231,6 +233,7 @@ class X11View final : public View {
   int frames() const override { return frames_; }
   Frame* frame() override { return glReady_ ? own_.get() : nullptr; }
   Window xid() const { return win_; }
+  bool ownsGl(const GlBinding& g) const { return ctx_ && g.b == ctx_; }
 
   void tick() override {
     pump();
@@ -482,6 +485,7 @@ class X11HostWindow final : public HostWindow {
     bar_.render();
   }
   int barFrames() const override { return bar_.frames(); }
+  bool ownsGl(const GlBinding& g) const override { return bar_.ownsGl(g); }
   bool ownedByEditor() const override {
     Window t = 0;
     return top_ && XGetTransientForHint(shared().dpy, top_, &t) && t == owner_;

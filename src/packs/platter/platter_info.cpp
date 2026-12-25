@@ -96,6 +96,24 @@ void appendInfos(std::vector<PluginInfo>& v) {
                                       {deckParam(1, DKeyLock), 0.f}, {PTempoRangeB, Tr16}}});
   p.presets.push_back({"Deck to Deck", {{PSyncTo, SyncDeck}, {PSync, 0.f}, {deckParam(1, DSync), 1.f}}});
   p.presets.push_back({"Trigger Pads", {{PNoteMode, NoteTrigger}, {PXfSide, XfThru}, {bXf, XfThru}}});
+  // K-481 batch 10 (2026-12-15): four more set-ups, each with its own tone on both decks.
+  auto both = [](std::vector<std::pair<int, float>> d) {
+    std::vector<std::pair<int, float>> v;
+    for (int k = 0; k < kDecks; ++k)
+      for (const auto& [dp, x] : d) v.push_back({deckParam(k, dp), x});
+    return v;
+  };
+  p.presets.push_back({"Warm Booth", both({{DEqHigh, -7.f}, {DEqLow, 3.f}, {DStartTime, 0.3f}, {DStopTime, 0.5f}})});
+  p.presets.push_back({"Low Pass Decks", both({{DFilter, -0.45f}, {DFilterRes, 0.4f}})});
+  p.presets.push_back({"High Pass Decks", both({{DFilter, 0.4f}, {DFilterRes, 0.3f}})});
+  p.presets.push_back({"Mid Scoop", both({{DEqMid, -9.f}, {DEqHigh, 2.f}, {DTempoRange, static_cast<float>(TrWide)}})});
+  // K-481 (2026-12-16): six more (target 16).
+  p.presets.push_back({"Bass Boost Decks", both({{DEqLow, 5.f}, {DEqHigh, -1.f}})});
+  p.presets.push_back({"Bright Decks", both({{DEqHigh, 4.f}, {DEqLow, -2.f}})});
+  p.presets.push_back({"Resonant Low Pass", both({{DFilter, -0.3f}, {DFilterRes, 0.8f}})});
+  p.presets.push_back({"Slow Brake", both({{DStartTime, 1.2f}, {DStopTime, 2.5f}, {DEqHigh, -2.f}})});
+  p.presets.push_back({"Thin Telephone", both({{DFilter, 0.4f}, {DEqLow, -8.f}})});
+  p.presets.push_back({"Quick Hands", both({{DFeel, 0.9f}, {DStartTime, 0.05f}, {DStopTime, 0.15f}, {DEqLow, -2.f}})});
   v.push_back(std::move(p));
 }
 

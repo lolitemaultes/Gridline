@@ -116,10 +116,16 @@ enum SurfaceKind { SkKnob, SkSlider, SkButton, SkToggle, SkPadX, SkPadY };
 
 // --------------------------------------------------------- note processors
 // "gl.arp" — Arpeggiator.
-enum Arp { ArDirection, ArRange, ArRate, ArGate, ArRepeat, ArSwing, ArVelMode, ArVelocity, ArLatch, ArTranspose, ArCount };
+// K-477 H4: ArNotesFrom (appended; the default plays the held keys, as before).
+enum Arp { ArDirection, ArRange, ArRate, ArGate, ArRepeat, ArSwing, ArVelMode, ArVelocity, ArLatch, ArTranspose, ArNotesFrom, ArCount };
 enum ArpDirection { AdUp, AdDown, AdUpDown, AdDownUp, AdRandom, AdOrder, AdChord };
+// K-477 H4: where the arp's notes come from. Lane choices play the song's chord tones (song mode, where the
+// lane has a chord; the held keys otherwise) over the held keys' octaves, or exactly the held range.
+enum ArpNotesFrom { AnHeld, AnLane, AnLaneRange };
 // "gl.chord" — Chord Generator.
 enum Chord { ChType, ChInversion, ChSpread, ChStrum, ChStrumDir, ChVelSpread, ChTranspose, ChBass, ChCount };
+// K-477 H4: the ChType after the shapes: the chord lane's chord, voiced from the held key (bass at or below it).
+inline constexpr int kChLaneChord = 18;
 // "gl.notesq" — Note Sequencer (16-step grid over held notes).
 inline constexpr int kSeqSteps = 16;
 enum SeqStepField { SqOn, SqNote, SqOctave, SqVelocity, SqGate, SqTie, SqFields };
@@ -132,7 +138,11 @@ enum SeqVelMode { SvScale, SvStep };  // step x played velocity, or the step vel
 inline constexpr int SqCount = SqLength + 6;
 // "gl.keymap" — Key Mapper (per pitch class offset, scale snap, transpose).
 inline constexpr int KmMap = 0;  // 12 offsets (-13 = muted .. +12)
-enum KeyMap { KmRoot = 12, KmScale, KmSnap, KmTranspose, KmOctave, KmMulti, KmCount };
+// K-477 H4: KmSource (appended; Own key by default, as before).
+enum KeyMap { KmRoot = 12, KmScale, KmSnap, KmTranspose, KmOctave, KmMulti, KmSource, KmCount };
+// K-477 H4: the key Key Remap snaps to: its own Root and Scale, the song's key, or the lane's chord tones
+// (song mode; its own key where the song has none). Snap Off snaps to the nearest with a song source.
+enum KeyMapSource { KsOwn, KsSongKey, KsChordTones };
 // "gl.split" — Key Splitter: four zones, each routed to this or another channel.
 inline constexpr int kSplitZones = 4;
 enum SplitField { SpOn, SpLow, SpHigh, SpTranspose, SpVelLow, SpVelHigh, SpFields };

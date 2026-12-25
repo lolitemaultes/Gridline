@@ -58,4 +58,17 @@ bool movePlaylistTracks(Document& d, const std::vector<int>& tracks, int before,
 // neighbour heads a folded group). One undo step.
 bool stepPlaylistTracks(Document& d, const std::vector<int>& tracks, int dir, std::vector<int>* newIndexes = nullptr);
 
+// ------------------------------------------- what counts tracks by number ----
+// Tracks have no ids. A trace says of each track what it is (its links, its colour, its clips), enough to see which old
+// track is which new one after tracks were inserted or deleted, by whatever did it (undo and collaborators too).
+using TrackTrace = std::vector<uint64_t>;
+TrackTrace trackTrace(const std::vector<PlaylistTrack>& tracks, const std::vector<Clip>& clips);
+// to[old index] = new index, -1: gone. Empty when every track is where it was, or when it cannot be told.
+std::vector<int> trackMoves(const TrackTrace& before, const TrackTrace& after);
+// As trackMoves, and also when tracks changed places (one or several moved); tracks that look the same keep their order.
+std::vector<int> trackPlaces(const TrackTrace& before, const TrackTrace& after);
+inline int movedTrack(const std::vector<int>& to, int track) {
+  return track >= 0 && track < static_cast<int>(to.size()) ? to[static_cast<size_t>(track)] : track;
+}
+
 }  // namespace gl::trackorder

@@ -1,0 +1,87 @@
+--- topic
+id: channelRack/row[#channel:*]/mute
+kind: control
+title: Channel mute
+summary: Mutes or solos this channel.
+hint: runtime (state: Click: mute this channel · right-click: solo it, again: back to normal · Shift+click: select/Muted · click: unmute · right-click: solo this channel, again: back to normal · Shift+click: select/Soloed: every other channel is muted · right-click: back to normal · click: mute)
+keywords: [mute, solo, channel]
+tags: [channels]
+status: draft
+---
+Click to mute or unmute the channel. Right-click, or click with Ctrl held, to solo it: every other channel is muted. Do it again to go back to how it was. Click with Shift held to add the channel to the selection. The light glows with the channel's sound.
+
+--- topic
+id: channelRack/row[#channel:*]/name
+kind: control
+title: Channel name
+summary: Click to open the channel's window, double-click for its piano roll.
+hint: runtime (built from the channel's name)
+keywords: [channel, name, instrument, settings]
+tags: [channels]
+status: draft
+---
+Click to select the channel and open or close its window, and double-click to open it in the piano roll. Click with Ctrl held to add it to the selection. Drag to move the channel in the rack, and right-click for the channel menu.
+
+--- topic
+id: channelRack/row[#channel:*]/pan
+kind: control
+type: knob.bipolar
+title: Channel pan
+summary: Pans this channel left or right.
+hint: runtime (built from value)
+keywords: [pan, balance, channel]
+tags: [channels]
+status: draft
+---
+Where the channel sits between left and right. Drag up or down to change it; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu: type a value, automate it or link it to a controller.
+
+--- topic
+id: channelRack/row[#channel:*]/volume
+kind: control
+type: knob.unipolar
+title: Channel volume
+summary: Sets this channel's volume.
+hint: runtime (built from value)
+keywords: [volume, level, channel]
+tags: [channels]
+status: draft
+---
+The channel's level, up to 125%; it starts at 78%. Drag up or down to change it; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu: type a value, automate it or link it to a controller.
+
+--- topic
+id: channelRack/row[#channel:*]/step[#step:*]
+kind: control
+title: Step
+summary: One step of the pattern; click or drag to paint, right-drag to erase.
+hint: runtime (built from the step's number and velocity)
+keywords: [step, sequencer, velocity, paint]
+tags: [channels]
+status: draft
+---
+Click or drag to turn steps on, and right-drag to turn them off. Scroll over a lit step to change its velocity; in a rack that scrolls, click the step first or hold Ctrl. Shaded steps lie past the loop and repeat earlier steps. A small triangle marks a step with its own note or settings.
+
+--- topic
+id: channelRack/swing
+kind: control
+type: knob.unipolar
+title: Swing
+summary: How much swing the pattern's steps play with.
+hint: runtime (built from value)
+keywords: [swing, groove, shuffle]
+tags: [channels]
+status: draft
+---
+How much the song's off-beat steps are pushed late. Drag up or down to change it; hold Shift for finer steps. Double-click or click with Ctrl held to reset it, and right-click for the menu: type a value, automate it or link it to a controller. Right-click the Swing label next to it to choose whether piano roll notes swing too.
+
+--- topic
+id: channelRack/swingpreset
+kind: control
+title: Swing preset
+summary: Picks a swing feel, saves one, or opens the groove editor.
+hint: runtime (built from the chosen feel)
+keywords: [swing, groove, preset, feel]
+tags: [channels]
+status: draft
+---
+Click to pick a swing preset, save the current feel as one, import or export one, or open the groove editor. You can also drop a preset from the browser on it.
+

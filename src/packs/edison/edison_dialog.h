@@ -6,9 +6,13 @@
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <string>
 #include <vector>
+#include "../../app/GraphPoint.h"
+#include "../../app/PluginUI.h"
 #include "../../app/Theme.h"
 #include "edison_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison::dlg {
 
@@ -47,7 +51,7 @@ void pointGraph(const char* id, std::vector<P>& pts, ImVec2 size, ToScreen toS, 
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p0 = ImGui::GetCursorScreenPos(), p1(p0.x + size.x, p0.y + size.y);
   ImGui::InvisibleButton(id, size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-  skin::insetField(dl, p0, p1, C(col::WaveBg), theme::kRadius);
+  skin::insetField(dl, p0, p1, C(col::WaveBg), theme::kRadiusBase);
   grid(dl, p0, p1);
   const ImVec2 m = ImGui::GetIO().MousePos;
   int hot = -1;
@@ -57,7 +61,7 @@ void pointGraph(const char* id, std::vector<P>& pts, ImVec2 size, ToScreen toS, 
   }
   if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) drag = hot;
   if (ImGui::IsItemActive() && drag >= 0 && drag < static_cast<int>(pts.size())) {
-    P np = fromS(ImVec2(std::clamp(m.x, p0.x, p1.x), std::clamp(m.y, p0.y, p1.y)), p0, p1);
+    P np = fromS(ImVec2(gl::clampSafe(m.x, p0.x, p1.x), gl::clampSafe(m.y, p0.y, p1.y)), p0, p1);
     if (pinEnds && (drag == 0 || drag + 1 == static_cast<int>(pts.size()))) np.first = pts[static_cast<size_t>(drag)].first;
     pts[static_cast<size_t>(drag)] = np;
   }
@@ -66,10 +70,22 @@ void pointGraph(const char* id, std::vector<P>& pts, ImVec2 size, ToScreen toS, 
     pts.push_back(fromS(m, p0, p1));
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && hot >= 0 && pts.size() > 2 && !(pinEnds && (hot == 0 || hot + 1 == static_cast<int>(pts.size()))))
     pts.erase(pts.begin() + hot);
-  std::stable_sort(pts.begin(), pts.end(), [](const P& a, const P& b) { return a.first < b.first; });
+  // K-538: the dragged point stays the dragged one when it passes a neighbour (sorted with the index kept: the
+  // neighbour used to take its index and follow the pointer instead).
+  drag = graphpt::sortKeeping(pts, drag, [](const P& a, const P& b) { return a.first < b.first; });
   // Curve.
   std::vector<ImVec2> line;
   for (const auto& q : pts) line.push_back(toS(q, p0, p1));
+  {  // K-538 (--dev-input "pts / sdlpt / ptat edison.<id>"): the points where they are drawn
+    pui::DevPoints dp;
+    dp.x0 = p0.x, dp.y0 = p0.y, dp.x1 = p1.x, dp.y1 = p1.y, dp.drag = ImGui::IsItemActive() ? drag : -1, dp.hot = hot;
+    const float w = std::max(1.0f, p1.x - p0.x), h = std::max(1.0f, p1.y - p0.y);
+    for (const ImVec2& q : line) {
+      dp.pts.push_back({static_cast<double>((q.x - p0.x) / w), static_cast<double>((p1.y - q.y) / h), 0.0});
+      dp.at.push_back(q);
+    }
+    pui::devPointsSet(std::string("edison.") + id, dp);
+  }
   if (line.size() > 1) dl->AddPolyline(line.data(), static_cast<int>(line.size()), C(col::Wave), 0, 2.f);
   for (size_t i = 0; i < line.size(); ++i) dl->AddCircleFilled(line[i], static_cast<int>(i) == hot ? 6.f : 4.5f, static_cast<int>(i) == hot ? C(col::WaveSel) : C(col::Wave));
 }

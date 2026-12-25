@@ -3,6 +3,8 @@
 // title. Used by Loupe's stage-and-inspector form and Kerf's stage-region-tabs form. Every
 // colour comes from the canvas palette (theme roles), so Dark and Light both follow the theme.
 #pragma once
+#include "A11yTree.h"  // K-475 A8b
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -15,25 +17,14 @@ using dusk::Canvas;
 // The top for `font` at `size` so its baseline is the box's shared baseline: the mono face's
 // cap-centred line (dusk's value read-outs sit on it), so a caption, a value and a toggle's word in
 // one row share one baseline whatever their face.
-inline float rowTop(ImFont* font, float size, float top, float h) {
-  ImFont* mono = app().fontMono ? app().fontMono : font;
-  ImFontBaked* mb = mono ? mono->GetFontBaked(size) : nullptr;
-  ImFontBaked* fb = font ? font->GetFontBaked(size) : nullptr;
-  const ImFontGlyph* mc = mb ? mb->FindGlyph('H') : nullptr;
-  const ImFontGlyph* fc = fb ? fb->FindGlyph('H') : nullptr;
-  if (!mc || !fc) return theme::textTop(font, size, top, h);
-  const float baseline = theme::textTop(mono, size, top, h) + mc->Y1;
-  return std::round(baseline - fc->Y1);
-}
+inline float rowTop(ImFont* font, float size, float top, float h) { return dusk::rowTextTop(font, size, top, h); }
 
 // Raised (or lit) face of a button.
-inline void face(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool lit, bool hov, bool act, ImU32 litCol = 0) {
+// K-542: a lit face is the one switch face (the soft tint, no lit edge); returns its colours (text: the label's ink).
+inline theme::FaceLook face(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool lit, bool hov, bool act, ImU32 litCol = 0) {
   const float r = cv.d(3.0f);
-  if (lit) {
-    const ImU32 lc = litCol ? litCol : cv.c.hot;
-    dusk::vgradRect(cv.dl, p0, p1, theme::mix(cv.c.raisedTop, lc, cv.c.dark ? 0.20f : 0.14f), theme::mix(cv.c.raisedBot, lc, cv.c.dark ? 0.12f : 0.08f), r);
-    cv.dl->AddRect(p0, p1, theme::withAlpha(lc, cv.c.dark ? 0.68f : 0.80f), r, 0, 1.0f);
-  } else if (act) {
+  if (lit) return ui::face::toggle(cv.dl, p0, p1, r, true, hov, act, false, litCol ? litCol : cv.c.hot, "duskfree::face");
+  if (act) {
     cv.dl->AddRectFilled(p0, p1, cv.c.fieldBg, r);
     cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
   } else {
@@ -41,6 +32,7 @@ inline void face(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool lit, bool hov, boo
     cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
     cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
   }
+  return theme::FaceLook{0, 0, hov ? cv.c.textHi : cv.c.text};
 }
 
 // Icon button. `right` is set on a right click. Returns true on a left click.
@@ -50,6 +42,11 @@ inline bool iconBtn(const Canvas& cv, const char* id, float x, float y, float w,
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)),
                          ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  if (a11ytree::collecting()) {  // K-475 A8b: named by its hint (shown on hover); lit = pressed
+    a11ytree::node(a11y::Role::Button, "");
+    a11ytree::hint(hint);
+    a11ytree::states(static_cast<uint16_t>((lit ? a11y::state::Pressed : 0) | (enabled ? 0 : a11y::state::Disabled)));
+  }
   const bool hov = ImGui::IsItemHovered() && enabled, act = ImGui::IsItemActive() && enabled && ImGui::IsMouseDown(ImGuiMouseButton_Left);
   if (right) *right = enabled && ImGui::IsItemClicked(ImGuiMouseButton_Right);
   face(cv, p0, p1, lit, hov, act, litCol);
@@ -65,9 +62,15 @@ inline bool textBtn(const Canvas& cv, const char* id, float x, float y, float w,
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+  if (a11ytree::collecting()) {  // K-475 A8b: named by its text; the hint describes it
+    a11ytree::node(a11y::Role::Button, a11y::labelText(label));
+    a11ytree::hint(hint);
+    a11ytree::states(static_cast<uint16_t>((lit ? a11y::state::Pressed : 0) | (enabled ? 0 : a11y::state::Disabled)));
+  }
   const bool hov = ImGui::IsItemHovered() && enabled, act = ImGui::IsItemActive() && enabled;
-  if (!flat || lit || hov || act) face(cv, p0, p1, lit && !flat, hov, act);
-  const ImU32 tc = !enabled ? cv.c.textFaint : lit ? cv.c.hot : hov ? cv.c.textHi : cv.c.text;
+  theme::FaceLook fl{0, 0, 0};
+  if (!flat || lit || hov || act) fl = face(cv, p0, p1, lit && !flat, hov, act);
+  const ImU32 tc = !enabled ? cv.c.textFaint : lit ? (fl.text ? fl.text : cv.c.hotText) : hov ? cv.c.textHi : cv.c.text;
   ImGui::PushFont(nullptr, cv.font(pt));
   if (lead != ui::Icon::Count) {
     const float tw = ui::TextSizeExact(label).x, gw = cv.d(14.0f), gap = cv.d(6.0f);
@@ -88,21 +91,27 @@ inline int seg(const Canvas& cv, const char* id, float x, float y, float w, floa
   int out = -1;
   ImGui::PushID(id);
   const float cw = w / static_cast<float>(n);
+  dusk::segTrack(cv, cv.p(x, y), cv.p(x + w, y + h));  // K-544: one track, its cells inside (not boxes butted together)
   for (int i = 0; i < n; ++i) {
     const float sx = x + cw * static_cast<float>(i);
     const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < n ? 1.0f : 0.0f), y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##s", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y))) && enabled && i != cur) out = i;
+    const bool cellHit = ImGui::InvisibleButton("##s", ImVec2(std::max(1.0f, cv.p(sx + cw, 0).x - p0.x), std::max(1.0f, p1.y - p0.y))); gsf::live::autoItem(id, {}, "#option:" + std::to_string(i)); if (cellHit && enabled && i != cur) out = i;
+    if (a11ytree::collecting()) {  // K-475 A8b: an option named by its text, selected when chosen
+      a11ytree::node(a11y::Role::Radio, a11y::labelText(labels[i]));
+      a11ytree::states(static_cast<uint16_t>((i == cur ? a11y::state::Selected : 0) | (enabled ? 0 : a11y::state::Disabled)));
+      if (hints) a11ytree::hint(hints[i]);
+    }
     const bool hov = ImGui::IsItemHovered() && enabled;
     const bool on = i == cur && enabled;
-    dusk::segFace(cv, p0, p1, on, hov, "", pt);  // the face; the word on the row's shared baseline
+    const theme::FaceLook look = dusk::segCell(cv, p0, p1, on, hov, 0, "duskfree::seg");  // the face; the word on the row's shared baseline
     {
       const float fsz = cv.font(pt);
       ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
       const float tw = ImGui::GetFont()->CalcTextSizeA(fsz, FLT_MAX, 0.0f, labels[i]).x;
       cv.dl->AddText(ImVec2(std::round((p0.x + p1.x - tw) * 0.5f), rowTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y)),
-                     !enabled ? cv.c.textFaint : on ? cv.c.hot : hov ? cv.c.text : cv.c.textDim, labels[i]);
+                     !enabled ? cv.c.textFaint : look.text, labels[i]);  // K-542: the face's own ink
       ImGui::PopFont();
     }
     if (ImGui::IsItemHovered() && hints && hints[i]) app().setHint(i18n::tr(hints[i]));
@@ -112,33 +121,20 @@ inline int seg(const Canvas& cv, const char* id, float x, float y, float w, floa
   return out;
 }
 
-// LED toggle over free state; true on click.
+// An on/off switch over free state (K-542: the [Off | On] pair); true on click.
 inline bool toggle(const Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, bool on, bool enabled, const char* hint,
                    ImU32 ledCol = 0) {
-  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
-  ImGui::SetCursorScreenPos(p0);
-  const bool clicked = ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y))) && enabled;
-  const bool hov = ImGui::IsItemHovered() && enabled;
-  face(cv, p0, p1, on, hov, false);
-  const ImVec2 lc(p0.x + cv.d(10.0f), (p0.y + p1.y) * 0.5f);
-  const float lr = cv.d(3.0f);
-  const ImU32 lcc = ledCol ? ledCol : cv.c.led;
-  if (on) {
-    if (cv.c.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(lcc, 0.25f), 14);
-    cv.dl->AddCircleFilled(lc, lr, lcc, 14);
-  } else {
-    cv.dl->AddCircleFilled(lc, lr, cv.c.fieldBg, 14);
-    cv.dl->AddCircle(lc, lr, cv.c.textFaint, 14, 1.0f);
+  {  // K-542 (user 2026-12-17): no LED-dot switch: an [Off | On] pair beside the name (true: the caller flips the state)
+    dusk::OnOffOpts o;
+    o.accent = ledCol, o.dimmed = !enabled, o.textTop = &rowTop;  // the row baseline of the other duskfree fields
+    ImGui::BeginDisabled(!enabled);
+    const int pick = dusk::onOffDraw(cv, id, x, y, w, h, label, on, o, [&](int side) {
+      if (side < 0) gsf::live::autoItem(id);
+      if (ImGui::IsItemHovered() && hint) app().setHint(i18n::tr(hint));
+    });
+    ImGui::EndDisabled();
+    return pick >= 0 && enabled;
   }
-  const float fsz = cv.font(10.0f);
-  ImGui::PushFont(on ? app().fontBold : nullptr, fsz);
-  cv.dl->PushClipRect(ImVec2(p0.x + cv.d(17.0f), p0.y), ImVec2(p1.x - cv.d(4.0f), p1.y), true);
-  cv.dl->AddText(ImVec2(p0.x + cv.d(19.0f), rowTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y)),
-                 !enabled ? cv.c.textFaint : on ? cv.c.textHi : hov ? cv.c.text : cv.c.textDim, label);
-  cv.dl->PopClipRect();
-  ImGui::PopFont();
-  if (ImGui::IsItemHovered() && hint && *hint) app().setHint(i18n::tr(hint));
-  return clicked;
 }
 
 // Read-out field: the caption on the left (cut with "..." when it would meet the value), the value on
@@ -152,6 +148,11 @@ inline bool field(const Canvas& cv, const char* id, float x, float y, float w, f
     hit = ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y))) && clickable;
     hov = ImGui::IsItemHovered();
     if (hov && hint && *hint) app().setHint(i18n::tr(hint));
+    if (a11ytree::collecting()) {  // K-475 A8b: a read-out named by its caption (else its hint), its value as value
+      a11ytree::node(clickable ? (chevron ? a11y::Role::ComboBox : a11y::Role::Button) : a11y::Role::Status, label ? a11y::labelText(label) : std::string(),
+                     value ? std::string(value) : std::string());
+      a11ytree::hint(hint);
+    }
   }
   const float r = cv.d(3.0f);
   cv.dl->AddRectFilled(p0, p1, hov && clickable ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.28f) : cv.c.fieldBg, r);
@@ -166,7 +167,12 @@ inline bool field(const Canvas& cv, const char* id, float x, float y, float w, f
   const ImVec2 vsz = ui::TextSizeExact(value);
   const float vx = hasLabel ? rx - std::min(vsz.x, valRoom) : p0.x + cv.d(8.0f);
   theme::textEllipsis(cv.dl, ImGui::GetFont(), fsz, ImVec2(std::round(vx), rowTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y)),
-                      hasLabel ? valRoom : std::max(0.0f, rx - vx), valCol ? valCol : cv.c.text, value);
+                      hasLabel ? valRoom : std::max(0.0f, rx - vx),
+                      // K-492: a value in a role colour (a slice's blue, the lit colour) reads at AA in the field and its hover
+                      // (a disabled grey, the faint colour, stays quiet)
+                      !valCol ? cv.c.text : valCol == cv.c.textFaint ? valCol
+                              : theme::readableOnEach(valCol, {cv.c.fieldBg, theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.28f)}),
+                      value);
   ImGui::PopFont();
   if (hasLabel) {
     ImGui::PushFont(nullptr, fsz);
@@ -193,7 +199,8 @@ inline void label(const Canvas& cv, float x, float y, float w, float h, const ch
   const ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(fsz, FLT_MAX, 0.0f, text);
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   const float tx = align == 0 ? p0.x : align == 1 ? std::round((p0.x + p1.x - sz.x) * 0.5f) : p1.x - sz.x;
-  cv.dl->PushClipRect(p0, p1, true);
+  // A text that fits its box is never cut: the clip ends on a whole pixel, which took the last letter's right edge.
+  cv.dl->PushClipRect(p0, ImVec2(p1.x + (sz.x <= p1.x - p0.x ? 2.0f : 0.0f), p1.y), true);
   cv.dl->AddText(ImGui::GetFont(), fsz, ImVec2(std::max(p0.x, tx), rowTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y)), col, text);
   cv.dl->PopClipRect();
   ImGui::PopFont();
@@ -212,6 +219,7 @@ inline void titledCard(const Canvas& cv, float x, float y, float w, float h, con
 // Horizontal level meter (lv linear): green to amber to red, from the meter roles.
 inline void hMeter(const Canvas& cv, float x, float y, float w, float h, float lv) {
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  colourlog::keep(p0, p1, "meter");
   cv.dl->AddRectFilled(p0, p1, cv.c.fieldBg, cv.d(2.0f));
   cv.dl->AddRect(p0, p1, cv.c.fieldBorder, cv.d(2.0f), 0, 1.0f);
   const float db = lv > 1e-6f ? 20.f * std::log10(lv) : -90.f;
@@ -225,7 +233,7 @@ inline void hMeter(const Canvas& cv, float x, float y, float w, float h, float l
 
 // A slot parameter as a value bar (drag sideways; double-click / right-click as every parameter
 // control): the caption left, the value right, both on the row's shared baseline (a field's look),
-// the value's position as a thin bar along the bottom edge.
+// the value's position as the shared level (dusk::barField).
 inline bool paramBar(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* label) {
   const Song& s = a.doc.song();
   const ParamId pid = t.pid(param);
@@ -243,25 +251,17 @@ inline bool paramBar(App& a, const PluginTarget& t, const Canvas& cv, int param,
   const double disp = changed ? val : shown;
   const float norm = static_cast<float>(std::clamp(desc->toNormalized(disp), 0.0, 1.0));
   const float r = cv.d(3.0f);
-  cv.dl->AddRectFilled(p0, p1, hov || act ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.28f) : cv.c.fieldBg, r);
-  cv.dl->AddRect(p0, p1, act ? cv.c.onBorder : cv.c.fieldBorder, r, 0, 1.0f);
-  const float bx0 = p0.x + cv.d(2.0f), bw = std::max(1.0f, p1.x - p0.x - cv.d(4.0f));
-  const float by0 = p1.y - cv.d(3.0f), by1 = p1.y - cv.d(1.0f);
-  if (desc->min < 0.0 && desc->max > 0.0) {
-    const float z = bx0 + bw * static_cast<float>(desc->toNormalized(0.0)), vx = bx0 + bw * norm;
-    cv.dl->AddRectFilled(ImVec2(std::min(z, vx), by0), ImVec2(std::max(z, vx) + 1.0f, by1), theme::withAlpha(cv.c.hot, 0.85f), 1.0f);
-  } else if (norm > 0.002f) {
-    cv.dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * norm, by1), theme::withAlpha(cv.c.hot, 0.85f), 1.0f);
-  }
+  const theme::BarLook look = dusk::barField(cv, p0, p1, r, *desc, norm, 0, hov, act);
   const std::string vs = desc->format(disp);
   const float fsz = cv.font(10.0f);
   cv.dl->PushClipRect(ImVec2(p0.x + 2.0f, p0.y), ImVec2(p1.x - 2.0f, p1.y), true);
   ImGui::PushFont(nullptr, fsz);
-  cv.dl->AddText(ImVec2(p0.x + cv.d(8.0f), rowTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y)), cv.c.textDim, label ? label : desc->name.c_str());
+  cv.dl->AddText(ImVec2(p0.x + cv.d(dusk::kBarPad), rowTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y)), look.name, label ? label : desc->name.c_str());
   ImGui::PopFont();
   ImGui::PushFont(app().fontMono, fsz);
   const float vw = ImGui::GetFont()->CalcTextSizeA(fsz, FLT_MAX, 0.0f, vs.c_str()).x;
-  cv.dl->AddText(ImVec2(std::round(p1.x - cv.d(8.0f) - vw), rowTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y)), act ? cv.c.textHi : cv.c.hot,
+  dusk::noteBar(cv, p0, p1, label ? label : desc->name.c_str(), 10.0f, vw);
+  cv.dl->AddText(ImVec2(std::round(p1.x - cv.d(dusk::kBarPad) - vw), rowTop(ImGui::GetFont(), fsz, p0.y, p1.y - p0.y)), look.value,
                  vs.c_str());
   ImGui::PopFont();
   cv.dl->PopClipRect();

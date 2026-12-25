@@ -263,9 +263,11 @@ void mixerLayoutTests() {
     expect(L.showInspector && L.rowH >= mixlayout::minRowHeight(in), "thin mixer: 760 px high: inspector below, strips at a comfortable height");
     in.width = 900;
     expect(!mixlayout::compute(in).column, "thin mixer: wide panes keep the normal layout");
-    in.width = 100, in.strips = 3;
+    in.width = 99, in.strips = 3;  // (one strip of 75 px in a row; K-629: 100 before)
     const auto T = mixlayout::compute(in);
     expect(!T.masterScale && T.cells[0].w <= T.contentW, "thin mixer: the master drops its dB scale first when the pane is very thin");
+    in.width = 100;  // (76 px: the scale has room)
+    expect(mixlayout::compute(in).masterScale, "thin mixer: 1 px wider, the master shows its dB scale");
   }
   {  // J-46: thin toolbar. "Routing" was drawn (and clipped) in every thin pane:
      // its room was measured after "Hold" had ended the line. Groups drop in
@@ -273,13 +275,13 @@ void mixerLayoutTests() {
     const float mw = 120, hw = 44, rw = 86;
     bool ordered = true, fitsRoom = true;
     for (float room = 0; room <= 400; room += 1) {
-      const auto f = mixlayout::toolbarFit(room, mw, hw, rw);
-      ordered = ordered && (!f.hold || f.meters) && (!f.routing || f.hold);
-      const float used = (f.meters ? mw : 0) + (f.hold ? hw : 0) + (f.routing ? rw : 0);
+      const std::vector<bool> f = mixlayout::toolbarFit(room, {{mw, 0}, {hw, 1}, {rw, 2}});  // meters, Hold, Routing
+      ordered = ordered && (!f[1] || f[0]) && (!f[2] || f[1]);
+      const float used = (f[0] ? mw : 0) + (f[1] ? hw : 0) + (f[2] ? rw : 0);
       fitsRoom = fitsRoom && used <= room;
     }
-    const auto at1440 = mixlayout::toolbarFit(200, mw, hw, rw);  // the default layout's pane at 1440 x 900
+    const auto at1440 = mixlayout::toolbarFit(200, {{mw, 0}, {hw, 1}, {rw, 2}});  // the default layout's pane at 1440 x 900
     expect(ordered && fitsRoom, "thin mixer toolbar: optional groups drop in order and always fit the room");
-    expect(at1440.meters && at1440.hold && !at1440.routing, "thin mixer toolbar: routing drops when only meters + hold fit");
+    expect(at1440[0] && at1440[1] && !at1440[2], "thin mixer toolbar: routing drops when only meters + hold fit");
   }
 }

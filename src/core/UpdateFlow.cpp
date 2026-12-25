@@ -257,7 +257,7 @@ Env systemEnv(const std::string& configDir, const std::string& currentVersion, b
   if (const char* k = std::getenv("GRIDLINE_UPDATE_TEST_KEY"); k && *k) {
     const char* srv = std::getenv("GRIDLINE_UPDATE_TEST_SERVER");
     MinisignKey key;
-    if (srv && std::strncmp(srv, "http://127.0.0.1:", 17) == 0 && parseMinisignKey(k, key)) e.keys = {key};
+    if (srv && std::strncmp(srv, "http://127.0.0.1:", 17) == 0 && parseMinisignKey(k, key)) e.keys.assign(1, key);
   }
   return e;
 }

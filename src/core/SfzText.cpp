@@ -22,6 +22,7 @@ struct Reader {
   std::map<std::string, std::string> defines;
   std::set<std::string> reading;  // the files being read now: the guard against include loops
   Expanded* out = nullptr;
+  bool stored = false;  // storedMap: nothing outside the map is looked at
 };
 
 bool isBlank(char c) { return c == ' ' || c == '\t'; }
@@ -113,6 +114,11 @@ bool read(Reader& r, const fs::path& file, std::string& sink, int depth) {
             name += text[k++];
           }
           std::replace(name.begin(), name.end(), '\\', '/');
+          if (r.stored) {
+            r.out->missing.push_back(name.substr(name.rfind('/') + 1));
+            i = close + 1;
+            continue;
+          }
           fs::path inc = fs::u8path(name);
           if (!inc.is_absolute()) {
             const fs::path beside = (r.top / inc).lexically_normal();
@@ -151,13 +157,23 @@ bool read(Reader& r, const fs::path& file, std::string& sink, int depth) {
 
 }  // namespace
 
+bool storedMap(const std::string& path) {
+  const fs::path p = fs::u8path(path);
+  const std::string stem = p.stem().u8string();
+  return p.parent_path().filename().u8string() == "Audio" && stem.size() == 64 &&
+         std::all_of(stem.begin(), stem.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
 bool expand(const std::string& path, Expanded& out) {
   out = Expanded{};
   Reader r;
   const fs::path file = fs::u8path(path);
   r.top = file.parent_path();
   r.out = &out;
-  return read(r, file, out.text, 0);
+  r.stored = storedMap(path);
+  const bool ok = read(r, file, out.text, 0);
+  if (r.stored) std::replace_if(out.text.begin(), out.text.end(), [](char c) { return c == '/' || c == '\\' || c == ':'; }, '_');
+  return ok;
 }
 
 }  // namespace gl::sfz

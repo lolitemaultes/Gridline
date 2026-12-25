@@ -76,7 +76,9 @@ in the background, without holding up the start:
   a day, and whenever you press **Update now** there. Gridline starts as usual while the check
   runs; the job stops by itself after 15 minutes, and quitting Gridline stops it too.
 * **What**: only Gridline's own copies, the ones that came with the app and the ones it installed.
-  A program it has not set up yet is set up on first use, not at start-up. Copies named by
+  A program that is not there yet (the release packages no longer carry them, GitHub #95) is set
+  up at the same start-up check, whatever the day's check did, so it is there before Import from URL
+  is first used; it is also set up on first use. Copies named by
   `GRIDLINE_YTDLP` / `GRIDLINE_FFMPEG`, and the system's own copies (a package manager's yt-dlp or
   ffmpeg, the BSD packages), are never replaced; Settings says that the system updates them.
 * **Where from**: yt-dlp from yt-dlp's newest GitHub release (`yt-dlp_macos`, `yt-dlp.exe` /

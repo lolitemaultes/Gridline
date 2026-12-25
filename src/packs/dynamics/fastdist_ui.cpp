@@ -4,6 +4,7 @@
 //   threshold, mix and post gain, from the engine's own curves; the type in use is bright, click a curve to use it;
 //   one knob row: Pre amp, Threshold, Mix, Post (bound to the reference or the legacy parameters by the switch).
 // Grid: cards 12 px from the edges and 8 px apart.
+#include "app/PluginUI.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -85,7 +86,18 @@ void editorFastDistK401(App& a, const PluginTarget& t, float width) {
     const bool on = k == type;
     const ImU32 col = k == 0 ? colA : colB;
     auto [w0, w1] = dusk::well(cv, gx, gy, gw, gh);
-    if (on) cv.dl->AddRect(w0, w1, col, cv.d(6.0f), 0, cv.d(1.5f));
+    // K-544 (batch 4): the two cards are one choice; the chosen one is the shared segment face (the soft tint of its
+    // colour, inset 2 px in its well) and a hovered one lifts, instead of a lit ring round the chosen card
+    ImGui::PushID(k);
+    ImGui::SetCursorScreenPos(w0);
+    const bool typeHit = ImGui::InvisibleButton("##type", ImVec2(w1.x - w0.x, w1.y - w0.y)); pui::nameParamItem(t.pid(FdType), k); if (typeHit && !on) a.doc.setParam(t.pid(FdType), k, false);
+    const bool hov = ImGui::IsItemHovered();
+    if (hov) a.setHint(on ? "This type is in use (input across, output up)" : "Click to use this type (input across, output up)");
+    if (k == 0) pui::devItemHere(t.pid(FdType));
+    pui::paramMenuItem(a, t.pid(FdType));
+    ImGui::PopID();
+    gl::ui::face::segment(cv.dl, ImVec2(w0.x + cv.d(2.0f), w0.y + cv.d(2.0f)), ImVec2(w1.x - cv.d(2.0f), w1.y - cv.d(2.0f)), cv.d(5.0f), on, hov,
+                          ImGui::IsItemActive(), false, col, "fastdist::type");
     static const char* kRef[2] = {"TYPE A", "TYPE B"};
     static const char* kOld[2] = {"TYPE A \xC2\xB7 CLIP", "TYPE B \xC2\xB7 FOLD"};
     heading(cv, gx + 10, gy + 8, gw - 20, ref ? kRef[k] : kOld[k], on ? "in use" : "click to use", on ? col : C.textDim);
@@ -110,19 +122,11 @@ void editorFastDistK401(App& a, const PluginTarget& t, float width) {
     if (on) dusk::glowPoly(cv.dl, pts.data(), kN + 1, col, cv.d(1.8f), C.dark);
     else cv.dl->AddPolyline(pts.data(), kN + 1, theme::withAlpha(col, 0.55f), 0, cv.d(1.3f));
     ImGui::PushFont(app().fontMono, cv.font(9.0f));
-    cv.dl->AddText(ImVec2(g1.x - ui::TextSizeExact("in").x, g1.y + cv.d(2.0f)), C.textDim, "in");
+    // K-539: "in" inside the grid's lower right corner (the curve never goes there; under the grid it sat on
+    // the card's selection ring)
+    cv.dl->AddText(ImVec2(g1.x - ui::TextSizeExact("in").x - cv.d(3.0f), g1.y - ImGui::GetFontSize() - cv.d(2.0f)), C.textDim, "in");
     cv.dl->AddText(ImVec2(g0.x - ui::TextSizeExact("out").x - cv.d(4.0f), g0.y - cv.d(2.0f)), C.textDim, "out");
     ImGui::PopFont();
-    ImGui::PushID(k);
-    ImGui::SetCursorScreenPos(w0);
-    if (ImGui::InvisibleButton("##type", ImVec2(w1.x - w0.x, w1.y - w0.y)) && !on) a.doc.setParam(t.pid(FdType), k, false);
-    if (ImGui::IsItemHovered()) {
-      a.setHint(on ? "This type is in use (input across, output up)" : "Click to use this type (input across, output up)");
-      if (!on) cv.dl->AddRect(w0, w1, theme::withAlpha(col, 0.5f), cv.d(6.0f), 0, 1.0f);
-    }
-    if (k == 0) pui::devItemHere(t.pid(FdType));
-    pui::paramMenuItem(a, t.pid(FdType));
-    ImGui::PopID();
   }
 
   // ---- knob row (y 242..312)

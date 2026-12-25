@@ -1,8 +1,7 @@
-# Gridline: K-262, the piano roll's Vibrato tool, driven by scripted input in the real app, in each of
-# the four layouts. Runs the app hidden (isolated config and HOME, fixed frame time) on a copy of the
+# Gridline: K-262, the piano roll's Vibrato tool, driven by scripted input in the real app, in Studio
+# and Tracker. Runs the app hidden (isolated config and HOME, fixed frame time) on a copy of the
 # test song, editing pattern 0 ("Beat") on channel 6 ("Chords", no notes in that pattern):
-#   1. four notes on C5; the tool goes on (V in Studio and Tracker, the tool list elsewhere: the
-#      pianotool command); a drag up one row from the middle of the third note gives that note a
+#   1. four notes on C5; the tool goes on (V); a drag up one row from the middle of the third note gives that note a
 #      vibrato of 100 cents and no other note any, in one undo step;
 #   2. undo takes it away; a second drag sideways on it sets the rate of the default vibrato;
 #   3. Studio: a screenshot with the tool on (the wave and its handles drawn on the note).
@@ -39,14 +38,10 @@ function(run layout tag script)
 endfunction()
 
 set(make0 "2 mknotes 4 96 96\n3 typing off\n")
-foreach(layout studio tracker live logic)
+foreach(layout studio tracker)
   set(make "${make0}")
   if(layout STREQUAL "tracker")
     string(APPEND make "4 tracker page Roll\n")  # the Tracker shows the piano roll on its Roll page
-  elseif(layout STREQUAL "live")
-    string(APPEND make "4 clipsel 31\n5 layout open Piano roll\n6 focus \"Piano roll\"\n")  # Clips: the clip band shows the selected clip (the fixture's first, pattern 0)
-  elseif(NOT layout STREQUAL "studio")
-    string(APPEND make "4 layout open Piano roll\n5 focus \"Piano roll\"\n")  # Smooth: in its bottom band
   endif()
   run(${layout} geo "${make}14 lane\n15 notes\n17 quit discard\n")
   if(NOT run_out MATCHES "lane frame [0-9]+: x0 ([-0-9.]+) pxPerTick ([0-9.]+) yTop ([-0-9.]+) [^\n]* valid 1 pitchY0 ([-0-9.]+) rowH ([0-9.]+)")
@@ -71,11 +66,7 @@ foreach(layout studio tracker live logic)
   math(EXPR xr "${xd} + 120")
   math(EXPR keyX "${x0} - 20")
   math(EXPR y1 "${cy} - ${rowH}")
-  if(layout STREQUAL "studio" OR layout STREQUAL "tracker")
-    set(tool "18 key v\n")
-  else()
-    set(tool "18 pianotool vibrato\n")
-  endif()
+  set(tool "18 key v\n")
   set(drag "${make}14 move ${keyX} ${cy}\n15 down 0\n16 up 0\n17 dump\n${tool}20 move ${xd} ${cy}\n21 down 0\n23 move ${xd} ${cy}\n24 move ${xd} ${y1}\n26 move ${xd} ${y1}\n27 up 0\n29 notes\n30 dump\n")
   run(${layout} drag "${drag}32 shot \"${OUT}/${layout}_on.ppm\"\n34 undo\n36 notes\n38 quit discard\n")
   if(NOT run_out MATCHES "notes frame [0-9]+: 4 notes[^\n]*\n  note 0 [^\n]* bend 0\n  note 1 [^\n]* bend 0\n  note 2 [^\n]* bend 0 vib ([0-9]+) ([0-9.]+) 0 [^\n]*\n  note 3 [^\n]* bend 0\n")

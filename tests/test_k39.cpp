@@ -353,6 +353,60 @@ void testInside() {
   expect(crash::insideNow().empty(), "inside: deep nesting unwound");
 }
 
+// #37 (K-482): the interface element in play, by GSF path, in every report: the window under the pointer, the
+// element held now, the last one pressed (with how long ago) and the part being drawn when the frame was named.
+void testUi() {
+  using crash::UiRole;
+  expect(crash::uiNow().empty(), "ui: nothing at first");
+  crash::setUiPath(UiRole::Window, "mixer");
+  crash::setUiPath(UiRole::LastPressed, "mixer/strips/strip[#mixer:4]/pan");
+  expect(crash::uiNow() == "ui window: mixer\nui last pressed: mixer/strips/strip[#mixer:4]/pan (0 s ago)\n", ("ui: window and last pressed (" + crash::uiNow() + ")").c_str());
+  crash::setUiPath(UiRole::Held, "fxEditor[#mixer:3/slot:2]/params/band2Gain");
+  crash::setUiPath(UiRole::Drawing, "fxEditor[#mixer:3/slot:2]/params");
+  const std::string all = crash::uiNow();
+  expect(all.find("ui window: mixer\nui held: fxEditor[#mixer:3/slot:2]/params/band2Gain\nui last pressed: ") == 0 &&
+             all.find("ui drawing: fxEditor[#mixer:3/slot:2]/params\n") != std::string::npos,
+         ("ui: every role, in order (" + all + ")").c_str());
+  crash::setUiPath(UiRole::Held, nullptr);
+  crash::setUiPath(UiRole::Drawing, "");
+  expect(crash::uiNow().find("held") == std::string::npos && crash::uiNow().find("drawing") == std::string::npos, "ui: a role cleared");
+  const std::string longPath(600, 'x');
+  crash::setUiPath(UiRole::Drawing, longPath.c_str());
+  expect(crash::uiNow().size() < 600 + 200 && crash::uiNow().find("ui drawing: xxx") != std::string::npos, "ui: a long path is cut, safely");
+  crash::setUiPath(UiRole::Drawing, nullptr);
+  std::thread([&] { crash::setUiPath(UiRole::Window, "playlist"); }).join();
+  expect(crash::uiNow().find("ui window: mixer\n") == 0, "ui: other threads do not record");
+  // the reports carry them: a recoverable failure's report names the element
+  auto fail = [] {  // (one place, so both reports share the stack)
+    try {
+      throw std::runtime_error("ui path test");
+    } catch (...) {
+      return crash::reportCurrentException("Testing the element");
+    }
+  };
+  std::string ids[2];
+  crash::Recoverable r;
+  for (int i = 0; i < 2; ++i) {  // the same failure, with the pointer elsewhere the second time
+    if (i == 1) crash::setUiPath(UiRole::Window, "playlist");
+    ids[i] = fail();
+    if (i == 0)
+      expect(crash::takeRecoverable(r) && r.code.find("\nui window: mixer\nui last pressed: mixer/strips/strip[#mixer:4]/pan (") != std::string::npos,
+             "ui: a recoverable report names the window and the element");
+  }
+  expect(!ids[0].empty() && ids[0] == ids[1], "ui: the report id is the failure's, not the element's");
+  while (crash::takeRecoverable(r)) {}
+  for (UiRole role : {UiRole::Window, UiRole::Held, UiRole::LastPressed, UiRole::Drawing}) crash::setUiPath(role, nullptr);
+  expect(crash::uiNow().empty(), "ui: all cleared");
+  {  // recording costs nothing to speak of: the same path again is a compare
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 1000000; ++i) crash::setUiPath(UiRole::Window, "mixer");
+    const double ns = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() * 1000.0;
+    std::printf("# setUiPath (unchanged) %.1f ns\n", ns);
+    expect(ns < 200.0, "ui: unchanged path is cheap");
+    crash::setUiPath(UiRole::Window, nullptr);
+  }
+}
+
 // FRZ-1118: a project on a network drive: the interface thread never reads a file there itself (a
 // mount that stops answering held it in the kernel); it asks, and a background decoder reads.
 void testRemoteReads(const fs::path& dir) {
@@ -419,6 +473,7 @@ int main(int argc, char** argv) {
   testCode();
   testDisk(fs::u8path(argc > 1 ? argv[1] : "k39_config"));
   testInside();
+  testUi();
   testRemoteReads(fs::u8path(argc > 1 ? argv[1] : "k39_config") / "frz1118");
   {  // The heartbeat and crumb cost nothing to speak of: a crumb is one per user action, and a slow virtual machine's clock takes 13 us.
     const auto t0 = std::chrono::steady_clock::now();

@@ -15,6 +15,7 @@
 // control value (unit "%") so automation follows the same taper as the
 // editor; the runtime converts with the functions below.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -281,11 +282,16 @@ inline constexpr int kFxBase = kModBase + kModSlots * M_Count;
 // J-203i: LFO law (rise / delay as times, fixed-time smoothing).
 // J-215: the noise oscillator's key range (and FOLD: keys outside it wrap into it), noise pitch law.
 enum TailP : int { T_NoiseTone = 0, T_UniMix, T_DriveMode, T_KeyCentre, T_MsLaw, T_EnvLaw, T_OscLaw, T_ModLaw, T_Pad1, T_Pad2, T_LfoLaw, T_BusChain, T_GranLaw, T_RawA, T_RawB, T_RawC, T_RawN, T_RawS, T_RawF1, T_RawF2,
-                 T_NKeyMin, T_NKeyMax, T_NKeyFold, T_NoiseLaw, T_Count };
+                 T_NKeyMin, T_NKeyMax, T_NKeyFold, T_NoiseLaw,
+                 T_KeyFrom,  // K-477 H5 (appended): Own (Key + Scale) or the song's key (song mode)
+                 T_Count };
 // LFO rise / delay on the imported LFO law: 16 v^2 (seconds on a free LFO, beats on a synced one).
 inline double lfoLawTime(double v) { return 16.0 * v * v; }
 inline constexpr int kTailBase = kFxBase + kFxSlots * X_Count;
 inline constexpr int kParamCount = kTailBase + T_Count;
+// The largest matrix destination (parameter index + 1). Hosts store automation as a share of a parameter's range, so
+// this stays what 0.7.9 had; a parameter added since is no destination.
+inline constexpr int kDestMax = 2216;
 
 constexpr int oscP(int osc, int p) { return kOscBase + osc * O_Count + p; }
 constexpr int subP(int p) { return kSubBase + p; }
@@ -342,6 +348,18 @@ inline double envTime(double v) { return 32.0 * std::pow(v < 0 ? 0 : v, 5.0); } 
 inline double envTimeInv(double s) { return s <= 0 ? 0 : std::pow(s / 32.0, 0.2); }
 inline double portaTime(double v) { return 8.0 * std::pow(v < 0 ? 0 : v, 5.0); }
 inline double portaTimeInv(double s) { return s <= 0 ? 0 : std::pow(s / 8.0, 0.2); }
+// K-583: a filter's Stereo (stored 0..1, centred at 0.5): semitones the right side's cutoff sits above the set one, the
+// left side as far below. The voice's own span is a straight +-24; the Boost drive mode's filters bend it (measured:
+// cubic, +-32 at the ends, +-4 halfway). A .vital patch's own filter keeps the straight span whatever the drive mode.
+inline double filterStereoSpan(double v) { return (v - 0.5) * 48.0; }
+inline double filterBoostSpan(double st) {
+  const double u = std::clamp(st / 24.0, -1.0, 1.0);
+  return 32.0 * u * u * u;
+}
+inline double filterStereoSemis(double v, bool boost, bool vitalFilter) {
+  const double st = filterStereoSpan(v);
+  return boost && !vitalFilter ? filterBoostSpan(st) : st;
+}
 inline double cutoffHz(double v) { return 440.0 * std::pow(2.0, (v * 136.9282 - 69.0) / 12.0); }
 inline double cutoffNorm(double hz) { return (12.0 * std::log2(hz / 440.0) + 69.0) / 136.9282; }
 inline double lfoHz(double v, bool x10) { return (x10 ? 1000.0 : 100.0) * std::pow(v < 0 ? 0 : v, 4.0); }
@@ -362,6 +380,8 @@ using Curve = std::vector<CurvePt>;
 double curveAt(const Curve& c, double x);
 Curve linearCurve();                  // (0,0) .. (1,1)
 Curve lfoFactoryShape(int shape);     // shape index from lfoShapeNames() (>= 1)
+// K-538: an LFO shape's value as the engine reads it (bankLaw: the imported segment bend, tail T_LfoLaw).
+double lfoCurveAt(const Curve& c, double x, bool bankLaw);
 double bendCurve(double t, double c); // 0..1 -> 0..1 bent by c (-1..1)
 
 struct LfoData {
@@ -419,6 +439,9 @@ struct FxExtra {       // per-slot data that is not a parameter
   PzBank pz;           // pole-zero filter snapshots for FxFilter (PZ_SVF)
   bool hasHyperPh = false;
   std::array<std::array<float, 7>, 2> hyperPh{};  // Hyper chorus per-voice initial LFO phases
+  // K-611: which version of its effect the slot plays. 2 (a frequency shifter added since 0.8.0 b18): the clean pair of
+  // filters; 0 (every slot saved before): the pair that lets a second tone through above about 1 kHz.
+  int v = 0;
 };
 struct ArpSlot {
   int shape = 1;                 // ArpShape
@@ -681,6 +704,10 @@ std::string mediaCacheDir();
 Model defaultModel();
 bool modelFromData(const std::string& data, Model& m);   // false: not Plasma data (m = defaults)
 std::string modelToData(const Model& m);
+// K-611: the data after a preset is loaded into an instance with the data `current`. A preset with tables, samples or
+// shapes of its own brings all of its data. Any other leaves those in place and brings only which of its frequency
+// shifters are clean (none, for a preset from before).
+std::string dataForPreset(const std::string& preset, const std::string& current);
 // Racks with the effect order the runtime uses: every slot with a type that is
 // not listed in m.fx is appended to the Main rack.
 std::vector<FxNode> resolvedFx(const Model& m, const std::vector<float>& params);
@@ -760,7 +787,9 @@ struct LiveView {
   float env[kEnvs] = {};                // envelope levels (lead note)
   int envStage[kEnvs] = {};             // 0 idle, 1 attack, 2 hold, 3 decay, 4 sustain, 5 release
   float envTime[kEnvs] = {};            // seconds in the current stage
+  float envProgress[kEnvs] = {};        // K-538: progress through the current stage (0..1)
   float lfo[kLfos] = {}, lfoPhase[kLfos] = {};
+  float lfoRead[kLfos] = {};           // K-538: where the shape is read (after phase offset, swing, direction): the editors' dot
   float macro[kMacros] = {};
   float fxMeter[kFxSlots] = {};
   float outL = 0, outR = 0;             // output peak

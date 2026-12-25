@@ -24,7 +24,7 @@ using layout::Preset;
 
 namespace {
 
-const Preset kAll[] = {Preset::Studio, Preset::Live, Preset::Logic};
+const Preset kAll[] = {Preset::Studio, Preset::Tracker};  // (K-534: Clips and Smooth went)
 
 std::string tempDir(const char* name) {
   const fs::path d = fs::temp_directory_path() / name;
@@ -39,22 +39,22 @@ void testSettingRoundTrip() {
   expect(layout::current(st) == Preset::Studio, "default: the studio layout");
   expect(layout::keyProfile(st) == Preset::Studio && layout::menuStyle(st) == Preset::Studio, "default: studio shortcuts and menus");
   layout::Linked all;
-  layout::choose(st, Preset::Logic, all);
-  expect(layout::current(st) == Preset::Logic && layout::keyProfile(st) == Preset::Logic && layout::menuStyle(st) == Preset::Logic,
+  layout::choose(st, Preset::Tracker, all);
+  expect(layout::current(st) == Preset::Tracker && layout::keyProfile(st) == Preset::Tracker && layout::menuStyle(st) == Preset::Tracker,
          "choosing a preset with every tick switches the shortcuts and menus too");
-  expect(st.getString("theme.controls") == "slate", "the control style stays the user's in the logic layout");
+  expect(st.getString("theme.controls") == "slate", "the control style stays the user's in the tracker layout");
   const std::string dir = tempDir("gridline_k79_settings");
   const std::string path = (fs::path(dir) / "settings.json").string();
   expect(st.save(path), "settings saved");
   Settings back;
   expect(back.load(path), "settings loaded");
-  expect(layout::current(back) == Preset::Logic && back.getString("ui.layout") == "logic", "the preset is kept across a restart");
-  expect(layout::keyProfile(back) == Preset::Logic && layout::menuStyle(back) == Preset::Logic, "the linked items are kept too");
+  expect(layout::current(back) == Preset::Tracker && back.getString("ui.layout") == "tracker", "the preset is kept across a restart");
+  expect(layout::keyProfile(back) == Preset::Tracker && layout::menuStyle(back) == Preset::Tracker, "the linked items are kept too");
   // Opting out: only the window layout changes.
   layout::Linked none;
   none.keys = none.menus = false;
-  layout::choose(back, Preset::Live, none);
-  expect(layout::current(back) == Preset::Live && layout::keyProfile(back) == Preset::Logic && layout::menuStyle(back) == Preset::Logic,
+  layout::choose(back, Preset::Studio, none);
+  expect(layout::current(back) == Preset::Studio && layout::keyProfile(back) == Preset::Tracker && layout::menuStyle(back) == Preset::Tracker,
          "with the ticks cleared only the layout changes");
   expect(!layout::linkedFromSettings(back).keys && !layout::linkedFromSettings(back).menus, "the cleared ticks are remembered");
   layout::choose(back, Preset::Studio, all);
@@ -75,13 +75,9 @@ void testLayoutFiles() {
     expect(layout::fromId(layout::id(p)) == p, (std::string("id round trip: ") + layout::id(p)).c_str());
     expect(layout::displayName(p) && *layout::displayName(p) && layout::blurb(p) && *layout::blurb(p), "every preset has a name and a line");
   }
-  expect(files.size() == 3 && versions.size() == 3 && bindings.size() == 3, "each preset has its own layout file, version and overrides");
-  expect(std::string(layout::displayName(Preset::Studio)) == "Studio" && std::string(layout::displayName(Preset::Live)) == "Clips" &&
-             std::string(layout::displayName(Preset::Logic)) == "Smooth",
+  expect(files.size() == 2 && versions.size() == 2 && bindings.size() == 2, "each preset has its own layout file, version and overrides");
+  expect(std::string(layout::displayName(Preset::Studio)) == "Studio" && std::string(layout::displayName(Preset::Tracker)) == "Tracker",
          "display names");
-  // Clips and Smooth are still being finished: the interface tags them Beta; Studio and Tracker are not.
-  expect(layout::isBeta(Preset::Live) && layout::isBeta(Preset::Logic) && !layout::isBeta(Preset::Studio) && !layout::isBeta(Preset::Tracker),
-         "Beta: Clips and Smooth only");
   expect(std::string(layout::betaTag()) == "Beta" && layout::betaHint() && *layout::betaHint(), "Beta: the tag and its tooltip");
 }
 
@@ -90,26 +86,26 @@ void testNormalise() {
   const std::string path = (fs::path(dir) / "settings.json").string();
   {
     std::ofstream f(path);
-    f << R"({"format":"gridline-settings","version":1,"values":{"ui.layout":"tracks","keys.profile":"nonsense","ui.menuStyle":"PERFORMANCE"}})";
+    f << R"({"format":"gridline-settings","version":1,"values":{"ui.layout":"TRACKER","keys.profile":"nonsense","ui.menuStyle":"Studio"}})";
   }
   Settings st;
   expect(st.load(path), "a short settings file loads");
   expect(layout::normalize(st), "normalising repairs it");
-  expect(st.getString("ui.layout") == "logic", "the earlier id 'tracks' reads as logic");
+  expect(st.getString("ui.layout") == "tracker", "case is repaired ('TRACKER' -> tracker)");
   expect(st.getString("keys.profile") == "studio", "an unknown shortcut set falls back to studio");
-  expect(st.getString("ui.menuStyle") == "live", "case and earlier ids are repaired ('PERFORMANCE' -> live)");
+  expect(st.getString("ui.menuStyle") == "studio", "case is repaired ('Studio' -> studio)");
   expect(st.getBool("ui.layoutLinkKeys") && st.getBool("ui.layoutLinkMenus"), "missing ticks default to on");
   expect(!layout::normalize(st), "a normal file is left alone");
   Settings fresh;
   expect(!layout::normalize(fresh), "defaults need no repair");
 }
 
-// The layout names people see are Studio, Clips, Smooth and Tracker; the saved ids stay
-// "studio", "live", "logic" and "tracker", so a layout chosen under an earlier name loads as
-// the same layout under its new one.
+// The layout names people see are Studio and Tracker; the saved ids stay "studio" and "tracker", so a
+// layout chosen under an earlier name loads as the same layout under its new one. (K-534: Clips and
+// Smooth, "live" and "logic", are not in 0.8.0.)
 void testLayoutNames() {
-  const char* const want[] = {"Studio", "Clips", "Smooth", "Tracker"};
-  expect(layout::kLayoutCount == 4, "four layouts");
+  const char* const want[] = {"Studio", "Tracker"};
+  expect(layout::kLayoutCount == 2, "two layouts");
   std::string listed;
   for (int i = 0; i < layout::kLayoutCount; ++i) {
     const std::string name = layout::displayName(static_cast<Preset>(i));
@@ -117,13 +113,13 @@ void testLayoutNames() {
     expect(name == want[i], (std::string("layout ") + std::to_string(i) + " is named " + want[i] + " (got " + name + ")").c_str());
     expect(name != "Live" && name != "Logic" && name != "Tracks", "no layout keeps an earlier name");
   }
-  expect(listed == "Studio, Clips, Smooth, Tracker", ("the layouts in order: " + listed).c_str());
+  expect(listed == "Studio, Tracker", ("the layouts in order: " + listed).c_str());
   // The chooser cards, View > Window layout and the shortcut set list show every layout, with no
-  // development setting (K-329: all four are complete, none is tagged a preview).
-  expect(layout::kPresetCount == 4, "the chooser shows Studio, Clips, Smooth and Tracker");
+  // development setting (K-329: both are complete, none is tagged a preview).
+  expect(layout::kPresetCount == 2, "the chooser shows Studio and Tracker");
   Settings plain;
-  for (int i = 0; i < layout::kPresetCount; ++i)
-    expect(layout::available(static_cast<Preset>(i), plain), (std::string(want[i]) + " can be chosen").c_str());
+  for (Preset p : {Preset::Studio, Preset::Tracker})
+    expect(layout::available(p, plain), (std::string(want[static_cast<int>(p)]) + " can be chosen").c_str());
 
   // An earlier saved value for each layout (and the research notes' working names) loads that layout.
   struct Old {
@@ -132,9 +128,8 @@ void testLayoutNames() {
     const char* name;
     const char* id;
   };
-  const Old olds[] = {{"studio", Preset::Studio, "Studio", "studio"}, {"live", Preset::Live, "Clips", "live"},
-                      {"performance", Preset::Live, "Clips", "live"}, {"logic", Preset::Logic, "Smooth", "logic"},
-                      {"tracks", Preset::Logic, "Smooth", "logic"},   {"tracker", Preset::Tracker, "Tracker", "tracker"}};
+  // (K-534: the Clips and Smooth ids open Studio; tests/test_k534_redirect.cpp.)
+  const Old olds[] = {{"studio", Preset::Studio, "Studio", "studio"}, {"tracker", Preset::Tracker, "Tracker", "tracker"}};
   const std::string dir = tempDir("gridline_k283_names");
   const std::string path = (fs::path(dir) / "settings.json").string();
   for (const Old& o : olds) {
@@ -195,7 +190,7 @@ void testLayoutsKeepTheme() {
          "no layout palette settings are written");
   layout::Linked all, none;
   none.keys = none.menus = false;
-  const Preset order[] = {Preset::Live, Preset::Logic, Preset::Studio, Preset::Logic, Preset::Live, Preset::Studio};
+  const Preset order[] = {Preset::Tracker, Preset::Studio, Preset::Tracker, Preset::Studio};
   bool same = true;
   for (const layout::Linked& l : {all, none})
     for (Preset p : order) {
@@ -216,13 +211,13 @@ void testOldPaletteLink() {
     std::ofstream f(path, std::ios::binary);
     f << R"({"format":"gridline-settings","version":1,"values":{)" << values << "}}";
   };
-  write(R"("ui.layout":"logic","ui.layoutLinkPalette":true,"theme.palette":"logic","theme.controls":"graphite",)"
+  write(R"("ui.layout":"tracker","ui.layoutLinkPalette":true,"theme.palette":"logic","theme.controls":"graphite",)"
         R"("theme.controlsFor.studio":"lumen","theme.controlsFor.live":"hairline","theme.controlsFor.logic":"graphite",)"
         R"("theme.accent":"#3D63DD","ui.layoutLinkKeys":false)");
   Settings st;
   std::string err;
   expect(st.load(path, &err) && err.empty(), "an old file with the palette link loads");
-  expect(layout::current(st) == Preset::Logic && !st.getBool("ui.layoutLinkKeys"), "its layout and other ticks are kept");
+  expect(layout::current(st) == Preset::Tracker && !st.getBool("ui.layoutLinkKeys"), "its layout and other ticks are kept");
   expect(st.getString("theme.controls") == "lumen", "left on the logic palette: the user's own control style comes back");
   expect(st.getString("theme.accent") == "#3D63DD", "the user's accent is kept");
   expect(!st.set("ui.layoutLinkPalette", true) && !st.set("theme.palette", "logic"), "the palette keys are no longer settings");
@@ -265,19 +260,7 @@ void testMenus() {
       if (m.name) s += std::string(s.empty() ? "" : " ") + m.name;
     return s;
   };
-  expect(names(Preset::Live) == "File Edit Create View Options Navigate Tools Help", "live menu order");
-  expect(names(Preset::Logic) == "File Edit Track Navigate Record Mix View Window Help", "logic menu order");  // R01-16: no Patterns or Tools menu (in Track and Window)
   expect(names(Preset::Tracker) == "File Edit View Pattern Song Options Tools Help", "tracker menu order");
-  int programs = 0;
-  for (const auto& m : menustyle::menus(Preset::Logic)) programs += m.name ? 0 : 1;
-  expect(programs == 1, "logic has one program menu (on the mark)");
-}
-
-bool hasCmd(const std::map<std::string, std::vector<keys::Chord>>& m) {
-  for (const auto& [id, chords] : m)
-    for (const auto& c : chords)
-      if (c.mods & keys::kCmd) return true;
-  return false;
 }
 
 std::string first(const keys::Keymap& km, const char* id) {
@@ -291,7 +274,7 @@ void testKeys() {
   bool same = true;
   for (const auto& c : keys::commands()) same &= studio.at(c.id) == c.defaults;
   expect(same, "studio shortcut set is the default table");
-  for (keys::Profile p : {keys::Profile::Studio, keys::Profile::Live, keys::Profile::Logic})
+  for (keys::Profile p : {keys::Profile::Studio})
     for (bool sep : {false, true}) {
       keys::Keymap km;
       km.setProfile(p, sep);
@@ -305,88 +288,47 @@ void testKeys() {
       // every set keeps both, so the labels never name a key that does nothing.
       std::snprintf(name, sizeof name, "%s set (Cmd %s): Alt+L and Ctrl+Alt+L select what is routed to the mixer track",
                     keys::profileId(p), sep ? "separate" : "folded");
-      const bool cmd = km.separateCmd();
-      // K-112C checkpoint 48: the Clips set gives Ctrl+Alt+L to the clip and device bands (view.detail),
-      // as the reference does; its mixer item then shows no key (the label reads the set).
-      const bool clips = p == keys::Profile::Live;
-      expect(first(km, "mixer.selectRoutedChannels") == "Alt+L" &&
-                 (clips ? km.bindings("mixer.selectRoutedTo").empty() && first(km, "view.detail") == (cmd ? "Cmd+Alt+L" : "Ctrl+Alt+L")
-                        : first(km, "mixer.selectRoutedTo") == (cmd ? "Cmd+Alt+L" : "Ctrl+Alt+L")) &&
+      const bool cmd = false;  // (K-534: Command is folded into Ctrl in every set)
+      // (K-534 D1b: the Clips set's Ctrl+Alt+L for the clip and device bands, view.detail, is gone with the
+      // command; that set binds the mixer item as the others do.)
+      expect(first(km, "mixer.selectRoutedChannels") == "Alt+L" && first(km, "mixer.selectRoutedTo") == (cmd ? "Cmd+Alt+L" : "Ctrl+Alt+L") &&
                  km.lookup(keys::Context::Mixer, keys::parse("Alt+L")).size() == 1 &&
-                 km.lookup(keys::Context::Mixer, keys::parse(cmd ? "Cmd+Alt+L" : "Ctrl+Alt+L")).size() == (clips ? 0u : 1u),
+                 km.lookup(keys::Context::Mixer, keys::parse(cmd ? "Cmd+Alt+L" : "Ctrl+Alt+L")).size() == 1u,
              name);
     }
-  expect(!hasCmd(keys::profileDefaults(keys::Profile::Logic, false)), "logic on Linux and Windows: no Cmd chords");
-  expect(!hasCmd(keys::profileDefaults(keys::Profile::Live, false)) && !hasCmd(keys::profileDefaults(keys::Profile::Live, true)),
-         "live never separates Cmd");
-  expect(hasCmd(keys::profileDefaults(keys::Profile::Logic, true)), "logic on macOS uses Cmd");
-  {
-    keys::Keymap km;
-    km.setProfile(keys::Profile::Live, true);
-    expect(!km.separateCmd(), "only the logic set separates Cmd");
-    expect(first(km, "view.toggleMain") == "Tab", "live: Tab switches the main view");
-    expect(first(km, "view.mixer") == "Ctrl+Alt+M" && first(km, "view.browser") == "Ctrl+Alt+B", "live: view keys on Ctrl+Alt");
-    expect(first(km, "options.metronome") == "O" && first(km, "options.typingKeyboard") == "M", "live: O metronome, M typing keyboard");
-    expect(first(km, "playlist.duplicate") == "Ctrl+D" && first(km, "playlist.merge") == "Ctrl+J", "live: Ctrl+D duplicate, Ctrl+J join");
-    expect(first(km, "playlist.toolDraw") == "B" && km.bindings("playlist.toolSlip").empty(), "live: B draws, the other tool letters are free");
-    expect(first(km, "transport.record") == "F9", "live: F9 records");
-  }
-  {
-    keys::Keymap km;
-    km.setProfile(keys::Profile::Logic, false);
-    expect(first(km, "view.library") == "B" && first(km, "view.mixer") == "X" && first(km, "view.editors") == "E" && first(km, "view.pianoRoll") == "P",
-           "logic: B (library) X E P open the panes");
-    expect(first(km, "transport.record") == "R" && first(km, "transport.toStart") == "Enter" && first(km, "options.metronome") == "K",
-           "logic: R records, Return goes to the start, K metronome");
-    expect(km.bindings("playlist.toolPaint").empty() && km.bindings("piano.toolDraw").empty(), "logic: tool letters are unbound");
-    expect(first(km, "playlist.mute") == "Ctrl+Alt+M", "logic on Linux: the control chords are Ctrl+Alt");
-    expect(first(km, "file.save") == "Ctrl+S", "logic on Linux: command chords stay Ctrl");
-    keys::Keymap mac;
-    mac.setProfile(keys::Profile::Logic, true);
-    expect(mac.separateCmd() && first(mac, "file.save") == "Cmd+S", "logic on macOS: Save is Cmd+S");
-    expect(first(mac, "playlist.mute") == "Ctrl+M", "logic on macOS: Control is its own modifier");
-    expect(keys::parse("Cmd+S") == mac.bindings("file.save").front(), "Cmd chords parse");
-  }
+  // K-534: the Clips and Smooth sets' own keys and Smooth's Cmd split went with those layouts.
   // Overrides belong to one set.
   keys::Keymap km;
-  km.setProfile(keys::Profile::Logic, false);
+  km.setProfile(keys::Profile::Tracker, false);
   km.set("view.mixer", {keys::parse("F3")});
   const std::string tracksOverrides = km.serialize();
-  expect(tracksOverrides.find("view.mixer") != std::string::npos, "an override in the logic set");
+  expect(tracksOverrides.find("view.mixer") != std::string::npos, "an override in the tracker set");
   km.setProfile(keys::Profile::Studio, false);
   km.load("");  // the studio set's own (none)
-  expect(first(km, "view.mixer") == "F9", "the studio set does not see the logic override");
-  km.setProfile(keys::Profile::Logic, false);
+  expect(first(km, "view.mixer") == "F9", "the studio set does not see the tracker override");
+  km.setProfile(keys::Profile::Tracker, false);
   km.load(tracksOverrides);
-  expect(first(km, "view.mixer") == "F3", "the logic override comes back with its set");
-  km.set("view.library", {keys::parse("B")});
-  expect(!km.customized("view.library"), "a set's own default is not an override");
+  expect(first(km, "view.mixer") == "F3", "the tracker override comes back with its set");
 }
 
-void testGeometry() {
-  const float sizes[][2] = {{952, 526}, {1016, 558}, {1272, 638}, {1432, 818}, {1912, 998}, {2552, 1358}, {3832, 2078}};
-  for (const auto& sz : sizes) {
-    const float w = sz[0], h = sz[1];
-    char name[128];
-    const layout::LiveLayout P = layout::liveLayout(w, h);
-    bool okP = P.area.contains(P.browser) && P.area.contains(P.main) && P.area.contains(P.mixer) && P.area.contains(P.bottom) &&
-               !P.browser.overlaps(P.main) && !P.main.overlaps(P.mixer) && !P.mixer.overlaps(P.bottom) && !P.browser.overlaps(P.bottom);
-    okP = okP && P.bottomFrac > 0 && P.bottomFrac < 0.5f && P.browserFrac > 0 && P.browserFrac < 0.5f && P.mixerFrac > 0 && P.mixerFrac < 0.7f;
-    okP = okP && P.main.h >= 0.25f * h && P.main.w >= 0.6f * w && P.browser.w >= 240 && P.browser.w <= 340;
-    std::snprintf(name, sizeof name, "live layout at %.0fx%.0f: panes inside, no overlap, main view keeps room", static_cast<double>(w), static_cast<double>(h));
-    expect(okP, name);
-    const layout::LogicLayout T = layout::logicLayout(w, h);
-    bool okT = T.area.contains(T.browser) && T.area.contains(T.main) && T.area.contains(T.bottom) && T.area.contains(T.right) &&
-               !T.browser.overlaps(T.main) && !T.main.overlaps(T.bottom) && !T.main.overlaps(T.right) && !T.bottom.overlaps(T.right);
-    okT = okT && T.browserFrac > 0 && T.browserFrac < 1 && T.rightFrac > 0 && T.rightFrac < 1 && T.bottomFrac > 0 && T.bottomFrac < 1;
-    okT = okT && T.main.w >= 0.45f * w && T.main.h >= 0.45f * h && T.browser.w >= 238 && T.browser.w <= 320;
-    std::snprintf(name, sizeof name, "logic layout at %.0fx%.0f: panes inside, no overlap, the playlist keeps room", static_cast<double>(w), static_cast<double>(h));
-    expect(okT, name);
-  }
-  const layout::LiveLayout P = layout::liveLayout(1432, 818);
-  expect(P.browser.w == 300 && P.bottom.h == 245, "live at 1440x900: browser 300, bottom panel 245");
-  const layout::LogicLayout T = layout::logicLayout(1912, 998);
-  expect(T.browser.w == 320 && T.right.w == 340, "logic at 1920x1080: browser 320, right column 340");
+// The Tracker's shortcut changes are saved under their own key and come back after a restart
+// (keys.bindings.tracker was missing from the registered settings, so they were dropped).
+void testTrackerOverridesKept() {
+  keys::Keymap km;
+  km.setProfile(keys::Profile::Tracker, false);
+  km.set("view.mixer", {keys::parse("F3")});
+  Settings st;
+  expect(st.set(layout::bindingsKey(Preset::Tracker), km.serialize()), "a tracker shortcut change is accepted by the settings");
+  const std::string dir = tempDir("gridline_k79_tracker_keys");
+  const std::string path = (fs::path(dir) / "settings.json").string();
+  expect(st.save(path), "settings with a tracker shortcut change saved");
+  Settings back;
+  expect(back.load(path), "settings with a tracker shortcut change loaded");
+  keys::Keymap again;
+  again.setProfile(keys::Profile::Tracker, false);
+  again.load(back.getString(layout::bindingsKey(Preset::Tracker)));
+  expect(first(again, "view.mixer") == "F3", "the tracker shortcut change is back after a restart");
+  expect(back.getString(layout::bindingsKey(Preset::Studio)).empty(), "the studio set's own changes are untouched");
 }
 
 }  // namespace
@@ -400,6 +342,6 @@ int main() {
   testOldPaletteLink();
   testMenus();
   testKeys();
-  testGeometry();
+  testTrackerOverridesKept();
   return finish();
 }

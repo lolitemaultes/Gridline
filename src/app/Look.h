@@ -85,6 +85,10 @@ struct Meter {
   bool vertical = true;
 };
 void meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Meter& m);
+// K-475 A2: the clip mark beside a meter [p0, p1] while it is over 0 dB: a small filled triangle pointing at the meter's
+// end (above a vertical meter, right of a horizontal one), so an over is told by a shape, not the colour alone. Every
+// style and the Classic meter draw this one mark (`col`: the style's danger colour).
+void clipMark(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool vertical, ImU32 col);
 // Gain-reduction needle / arc readout (compressors): db 0..-24.
 void grNeedle(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float grDb, float inDb, float outDb);
 
@@ -155,6 +159,7 @@ void hookPanel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint);
 void hookSection(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint);
 void hookWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint);
 void hookRaised(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint, int state);
+void hookHandle(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint, int state);  // K-628: a handle keeps the control style's own face
 void hookInset(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint);
 // Button face under a caller's glyph or text (flat icon / tool / text buttons,
 // segments): state Hover / Active (pressed) / On (lit) / Disabled; role = the

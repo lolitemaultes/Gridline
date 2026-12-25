@@ -80,7 +80,8 @@ case "${1:?platform}" in
     ;;
   openbsd)
     # X11 (Xlib, Mesa's libGL, Xvfb) and sndio are part of the base system.
-    pkg_add -I cmake ninja sdl2 git bash python3 || pkg_add -I cmake ninja sdl2 git bash python%3
+    # xz: packs the plugin files for the release (tools/ci/bsd-build.sh); OpenBSD has it only as a package.
+    pkg_add -I cmake ninja sdl2 git bash python3 xz || pkg_add -I cmake ninja sdl2 git bash python%3 xz
     ;;
   netbsd)
     # X11 (Xlib, Mesa's libGL, Xvfb) is part of the base sets; sndio from pkgsrc.

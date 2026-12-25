@@ -173,6 +173,7 @@ struct Live {
   float play[kBands][kLanes] = {};  // where each lane plays: (step + fraction) / steps, -1 stopped
   float level[kBands] = {};         // each band's output peak (decaying)
   float lfo[kLfos] = {}, follower = 0, sidechain = 0;
+  float lfoAt[kLfos] = {};  // K-538: where each LFO reads its shape (cycles before its Phase, 0 .. 2)
   int pattern = 0, chainSlot = -1;
   bool playing = false;
 };

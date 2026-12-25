@@ -1,0 +1,43 @@
+--- topic
+id: plugin[gl.busreturn]
+kind: window
+title: Bus Return
+summary: Mixes one of eight audio buses into this track.
+keywords: [bus, return, routing, mix]
+tags: [plugins, effects]
+status: draft
+---
+Bus picks which bus is heard, Return level sets how loud it is (up to 125%), and Own signal sets how much of the track's own sound is kept. It is the other half of Bus Send.
+
+--- topic
+id: plugin[gl.busreturn]/params/bus
+kind: pluginParam
+param: 0
+title: Bus
+summary: Which of the 8 buses is mixed into this track.
+keywords: [bus, route]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.busreturn]/params/returnLevel
+kind: pluginParam
+param: 1
+title: Return level
+summary: How loud the bus is mixed in, up to 125%.
+keywords: [return, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.busreturn]/params/ownSignal
+kind: pluginParam
+param: 2
+title: Own signal
+summary: How much of this track's own sound is kept.
+keywords: [own, dry, level]
+tags: [plugins, effects]
+status: draft
+---

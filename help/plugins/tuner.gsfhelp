@@ -1,0 +1,67 @@
+--- topic
+id: plugin[gl.tuner]
+kind: window
+title: Tuner
+summary: A tuner that reads the pitch of the input and shows it as a needle, strip or ring.
+keywords: [tuner, pitch, tuning, reference]
+tags: [plugins, effects]
+status: draft
+---
+You can set the A4 reference between 410 and 470 Hz, and bass mode reads notes down to about 20 Hz. The reading can be averaged so it settles.
+
+--- topic
+id: plugin[gl.tuner]/params/referenceA4
+kind: pluginParam
+param: 0
+title: Reference A4
+summary: The pitch A4 is tuned to, from 410 to 470 Hz.
+keywords: [reference, a4, tuning]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tuner]/params/reactivity
+kind: pluginParam
+param: 1
+title: Reactivity
+summary: How fast the reading follows the pitch.
+keywords: [reactivity, speed]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tuner]/params/bassMode
+kind: pluginParam
+param: 2
+title: Bass mode
+summary: Reads lower notes, down to about 20 Hz.
+keywords: [bass, low notes]
+tags: [plugins, effects]
+status: draft
+---
+At very high sample rates the lowest note it can read goes up.
+
+--- topic
+id: plugin[gl.tuner]/params/display
+kind: pluginParam
+param: 3
+title: Display
+summary: Shows the reading as a needle, a strip or a ring.
+keywords: [display, needle]
+tags: [plugins, effects]
+status: draft
+---
+It only changes the display; the sound passes unchanged.
+
+--- topic
+id: plugin[gl.tuner]/params/averageReading
+kind: pluginParam
+param: 4
+title: Average reading
+summary: Smooths the reading so it settles.
+keywords: [average, smooth]
+tags: [plugins, effects]
+status: draft
+---

@@ -5,6 +5,7 @@
 #include "../../engine/EffectRest.h"
 #include "sfx_vintage.h"
 #include "hyperchorus_ref.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::spacefx::detail {
 
@@ -33,13 +34,29 @@ class EnsembleFx final : public Effect {
   }
   void process(const PluginState& s, const ProcessContext& ctx, float* L, float* R, int n) override {
     const double sr = ctx.sampleRate;
-    if (pi(s, EnModel, 0) == 1) {  // J-26 reference engine
+    // K-535: switching engines starts the one switched to clean (it held the audio of its last run).
+    const int model = pi(s, EnModel, 0) == 1 ? 1 : 0;
+    if (lastModel_ >= 0 && model != lastModel_) {
+      if (model == 1) {
+        ref_->reset();
+      } else {
+        for (auto& v : voice_) v.line.clear();
+        for (auto& f : hp_) f.clear();
+        for (auto& f : lp_) f.clear();
+        lastNv_ = kEnsVoices;
+      }
+    }
+    lastModel_ = model;
+    if (model == 1) {  // J-26 reference engine
       float k[11];
       for (int i = 0; i < 11; ++i) k[i] = static_cast<float>(pv(s, EnK0 + i, 0.5));
       ref_->process(k, sr, L, R, n);
       return;
     }
     const int nv = pi(s, EnLines, 0) == 1 ? 8 : 4;
+    // K-535: lines that start running again start empty (they held the audio of their last run).
+    for (int v = std::max(0, lastNv_); v < nv; ++v) voice_[v].line.clear();
+    lastNv_ = nv;
     const double delay = pv(s, EnDelay, 14) * 0.001 * sr;
     const double fb = pv(s, EnFeedback, 0) * 0.8;
     const double modAmt = pv(s, EnModAmount, 0.4f), modDepth = modAmt * modAmt * 0.6;  // fraction of the delay
@@ -88,6 +105,7 @@ class EnsembleFx final : public Effect {
   }
   void reset() override {
     if (ref_) ref_->reset();
+    lastModel_ = -1, lastNv_ = kEnsVoices;
     dsp::Noise r;
     r.seed(0xC0FFEEu);
     for (int v = 0; v < kEnsVoices; ++v) {
@@ -110,6 +128,7 @@ class EnsembleFx final : public Effect {
   std::unique_ptr<hcref::Engine> ref_;  // ≈ 0.5 MB of lines
   Voice voice_[kEnsVoices];
   dsp::Biquad hp_[2], lp_[2];
+  int lastModel_ = -1, lastNv_ = kEnsVoices;  // K-535: the engine and line count of the last block
 };
 
 // ============================================================= Bucket Chorus
@@ -334,7 +353,7 @@ class SwirlFx final : public Effect {
     if (!started_) dry_ = dryT, wet_ = wetT, started_ = true;
     const double norm = 1.0 - (std::pow(1001.0, 1.0 - 1.0 / std::max(1.0, sumG)) - 1.0) / 1000.0;
     const double maxStep = 0.001 * 44100.0 / sr;
-    auto slew = [maxStep](double& v, double tgt) { v += std::clamp(tgt - v, -maxStep, maxStep); };
+    auto slew = [maxStep](double& v, double tgt) { v += gl::clampSafe(tgt - v, -maxStep, maxStep); };
     for (int i = 0; i < n; ++i) {
       double xl = L[i], xr = R[i];
       line_[0].push(flush(static_cast<float>(xl)));
@@ -490,7 +509,8 @@ class RetroPhaserFx final : public Effect {
       double nz = noise_.next() * noise * (gate ? clampd(env_ * 300.0, 0.0, 1.0) : 1.0);
       double out[2];
       for (int c = 0; c < 2; ++c) {
-        double v = manual ? 0.0 : phaserLfo(wave, ph_ + start + (c ? lr : 0.0), tension);
+        // (K-535: ph_ already starts at the start phase; adding it again started the sweep at twice the setting)
+        double v = manual ? 0.0 : phaserLfo(wave, ph_ + (c ? lr : 0.0), tension);
         double f = manual ? fman : fmin * std::pow(fmax / fmin, v);
         double t = std::tan(kPi * clampd(f, 10.0, sr * 0.45) / sr);
         double a = (t - 1.0) / (t + 1.0);

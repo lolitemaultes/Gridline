@@ -1,0 +1,65 @@
+--- topic
+id: plugin[gl.minipunch]
+kind: window
+title: Punch
+summary: A transient shaper that boosts or softens each hit and its tail.
+keywords: [transient, punch, attack, sustain]
+tags: [plugins, effects]
+status: draft
+---
+Attack shapes the start of each hit and Sustain shapes the tail, and Speed stretches the shaping in time. Clip softly keeps the output under full level.
+
+--- topic
+id: plugin[gl.minipunch]/params/attack
+kind: pluginParam
+param: 0
+title: Attack
+summary: Boosts or softens the start of each hit.
+keywords: [attack, transient]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipunch]/params/sustain
+kind: pluginParam
+param: 1
+title: Sustain
+summary: Boosts or shortens the tail after each hit.
+keywords: [sustain, tail]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipunch]/params/speed
+kind: pluginParam
+param: 2
+title: Speed
+summary: Stretches the shaping in time; higher is slower and longer.
+keywords: [speed, time]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipunch]/params/output
+kind: pluginParam
+param: 3
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipunch]/params/clip
+kind: pluginParam
+param: 4
+title: Clip
+summary: Softly clips the output so it stays under full level.
+keywords: [clip, limit]
+tags: [plugins, effects]
+status: draft
+---

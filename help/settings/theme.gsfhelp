@@ -1,0 +1,130 @@
+--- topic
+id: settings/theme/accent
+kind: setting
+title: Accent colour
+summary: The colour of selection, focus and value arcs; empty uses the theme's.
+keywords: [theme, accent, colour]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/brightness
+kind: setting
+title: Brightness
+summary: Panels, fields and grids lighter or darker, down to pitch black.
+keywords: [theme, brightness]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/contrast
+kind: setting
+title: Contrast
+summary: The contrast of text and lines against the panels.
+keywords: [theme, contrast]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/controls
+kind: setting
+title: Controls style
+summary: The style of knobs and controls: Slate, Graphite, Hairline, Lumen or Classic.
+keywords: [theme, controls, knobs]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/hot
+kind: setting
+title: Lit glyphs colour
+summary: The colour of active tools, toggles, tab marks and display digits.
+keywords: [theme, colour]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/hue
+kind: setting
+title: Hue
+summary: Turns the colour of panels, fields and grids around the colour wheel.
+keywords: [theme, hue]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/led
+kind: setting
+title: LED colour
+summary: The colour of mute, select and effect lamps and the meters' low range.
+keywords: [theme, led, colour]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/mode
+kind: setting
+title: Theme
+summary: Dark, light, high contrast (dark or light) or the system's; a change asks to keep it.
+keywords: [theme, dark, light, high contrast, accessibility]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/playhead
+kind: setting
+title: Song position colour
+summary: The colour of the playback line in the playlist and editors.
+keywords: [theme, playhead, colour]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/saturation
+kind: setting
+title: Saturation
+summary: More colour in the panels, or none.
+keywords: [theme, saturation]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/stepEven
+kind: setting
+title: Steps colour
+summary: The colour of off steps on every first beat of a pair in the channel rack.
+keywords: [theme, steps, colour]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/stepOdd
+kind: setting
+title: Steps between colour
+summary: The colour of off steps on every second beat of a pair in the channel rack.
+keywords: [theme, steps, colour]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/theme/whiteText
+kind: setting
+title: White text and glyphs
+summary: Pure white text, folders and idle icons on dark panels.
+keywords: [theme, text, white]
+tags: [settings]
+status: draft
+---
+Light panels keep dark text.

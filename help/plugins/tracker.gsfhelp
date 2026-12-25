@@ -1,0 +1,88 @@
+--- topic
+id: plugin[gl.tracker]
+kind: window
+title: Tracker Sampler
+summary: The Tracker's sample instrument, playing samples, loops and envelopes as a tracker does.
+keywords: [tracker, sampler, module, samples]
+tags: [plugins, instruments]
+status: draft
+---
+The pitch table can be linear or old-machine periods, which bend slides like classic trackers do. It sets rows per beat and ticks per row, and it can play a built-in sound while no sample is loaded.
+
+--- topic
+id: plugin[gl.tracker]/params/interpolation
+kind: pluginParam
+param: 0
+title: Interpolation
+summary: How smoothly samples play at other pitches.
+keywords: [interpolation, quality]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tracker]/params/pitchTable
+kind: pluginParam
+param: 1
+title: Pitch table
+summary: Linear pitches, or old-machine periods that bend slides like classic trackers.
+keywords: [pitch, periods, slide]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tracker]/params/rowsPerBeat
+kind: pluginParam
+param: 2
+title: Rows per beat
+summary: How many tracker rows make a beat.
+keywords: [rows, beat]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tracker]/params/ticksPerRow
+kind: pluginParam
+param: 3
+title: Ticks per row
+summary: How many ticks each row has, for notes without tracker cells.
+keywords: [ticks, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tracker]/params/level
+kind: pluginParam
+param: 4
+title: Level
+summary: The output level, up to twice as loud.
+keywords: [level, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tracker]/params/clickRemoval
+kind: pluginParam
+param: 5
+title: Click removal
+summary: Smooths note starts and ends to avoid clicks.
+keywords: [click, declick]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.tracker]/params/builtInSound
+kind: pluginParam
+param: 6
+title: Built-in sound
+summary: A sound to play while no sample is loaded, or none.
+keywords: [sound, built-in]
+tags: [plugins, instruments]
+status: draft
+---
+A new instance is silent until it has a sample or a sound.

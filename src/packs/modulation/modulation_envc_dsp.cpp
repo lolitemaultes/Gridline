@@ -357,6 +357,12 @@ void EnvcRuntime::render(int n) {
     tick();
     untilTick_ += spt;
   }
+  for (int a = 0; a < kArts; ++a) {  // K-538: the envelopes' positions for the editor
+    const flart::EnvState& e = run_[static_cast<size_t>(a)].env;
+    const bool on = run_[static_cast<size_t>(a)].attached && e.started && !e.ended;
+    uiK_[static_cast<size_t>(a)].store(on ? e.k : -1, std::memory_order_relaxed);
+    uiPhi_[static_cast<size_t>(a)].store(static_cast<float>(std::clamp(e.phi, 0.0, 1.0)), std::memory_order_relaxed);
+  }
 }
 
 void EnvcRuntime::tick() {

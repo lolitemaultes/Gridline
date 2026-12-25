@@ -2,6 +2,7 @@
 // 1-3 (engine, table or sample display with the table map, position, morph,
 // engine card, pitch, stack, out), Root and Texture, and Filters (both, with
 // their response graphs and inputs), plus the rail's mini displays.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cctype>
 #include <initializer_list>
@@ -13,8 +14,11 @@
 #include "../../app/UrlImportUi.h"
 #include "../../core/I18n.h"
 #include "plasma_dsp.h"
+#include "plasma_filter_node.h"
 #include "plasma_ui.h"
 #include "plasma_vital.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -55,7 +59,7 @@ const std::vector<float>& cycleOf(const Ctx& c, const Aux& aux, int o, float pos
   s.mip = s.src->mip.get();
   if (!s.mip) {
     const auto& fm = factoryMips();
-    s.mip = fm[static_cast<size_t>(std::clamp(vali(c, oscP(o, O_Table)) - 1, 0, static_cast<int>(fm.size()) - 1))].get();
+    s.mip = fm[static_cast<size_t>(gl::clampSafe(vali(c, oscP(o, O_Table)) - 1, 0, static_cast<int>(fm.size()) - 1))].get();
   }
   s.srv = N;
   s.hz = 1;
@@ -201,7 +205,7 @@ void tableMenu(Ctx& c, int o) {
     ImGui::SetNextItemWidth(c.s(220));
     ImGui::InputTextWithHint("##tfind", i18n::tr("Search every table"), find, sizeof find);
     char total[64];
-    std::snprintf(total, sizeof total, i18n::tr("%d tables"), static_cast<int>(cat.entries.size()));
+    std::snprintf(total, sizeof total, "%s", i18n::plural(static_cast<long>(cat.entries.size()), "%d table", "%d tables").c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("%s", total);
     if (find[0]) {
@@ -266,10 +270,12 @@ void tableMenu(Ctx& c, int o) {
 // Source routed into filter f (balance not fully on the other filter)?
 bool feeds(const Ctx& c, int r, int f) {
   if (vali(c, routeP(r, R_Dest)) != RouteFilter) return false;
+  if (r >= RtF1) return f != r - RtF1;  // a filter goes whole into the other one: its balance changes nothing (K-583)
   const double b = val(c, routeP(r, R_Balance));
   return f == 0 ? b < 0.99 : b > -0.99;
 }
 void toggleFeed(Ctx& c, int r, int f) {
+  if (r >= RtF1) return setv(c, routeP(r, R_Dest), feeds(c, r, f) ? RouteMain : RouteFilter);
   const bool me = feeds(c, r, f), other = feeds(c, r, 1 - f);
   if (me && other) setv(c, routeP(r, R_Balance), f == 0 ? 1.0 : -1.0);  // keep the other only
   else if (me) setv(c, routeP(r, R_Dest), RouteMain);
@@ -311,8 +317,9 @@ float routeCompact(Ctx& c, int r, float x, float y, float w) {
   if (ImGui::IsItemHovered()) c.a.setHint("Where it goes: the filters, out through the effects, direct (past them), or nowhere");
   const bool toFilters = vali(c, routeP(r, R_Dest)) == RouteFilter;
   const float bw = w - 150;
-  bar(c, routeP(r, R_Balance), x, y + 34, bw, 26, "Filter 1 / 2", BarCentre | (toFilters ? 0 : BarDim));
-  moreLink(c, "sends", x + bw + 10, y + 34, w - bw - 10, 26, "Sends...", {routeP(r, R_Bus1), routeP(r, R_Bus2), tailP(T_RawA + r)}, {},
+  const bool fromFilter = r >= RtF1;  // K-583: a filter goes whole into the other one, so there is nothing to balance
+  if (!fromFilter) bar(c, routeP(r, R_Balance), x, y + 34, bw, 26, "Filter 1 / 2", BarCentre | (toFilters ? 0 : BarDim));
+  moreLink(c, "sends", fromFilter ? x : x + bw + 10, y + 34, w - bw - 10, 26, "Sends...", {routeP(r, R_Bus1), routeP(r, R_Bus2), tailP(T_RawA + r)}, {},
            "Send A, Send B, and leaving Envelope 1 out");
   ImGui::PopID();
   return y + 60;
@@ -328,7 +335,7 @@ bool showsTable(const Ctx& c, const OscAux* oa, int o) {
 const MipTable* mipOf(const Ctx& c, const OscAux* oa, int o) {
   if (oa && oa->mip) return oa->mip.get();
   const auto& fm = factoryMips();
-  return fm[static_cast<size_t>(std::clamp(vali(c, oscP(o, O_Table)) - 1, 0, static_cast<int>(fm.size()) - 1))].get();
+  return fm[static_cast<size_t>(gl::clampSafe(vali(c, oscP(o, O_Table)) - 1, 0, static_cast<int>(fm.size()) - 1))].get();
 }
 float livePos(const Ctx& c, int o) { return c.hasLive && c.live.voices > 0 && c.live.oscOn[o] ? c.live.oscPos[o] : -1.f; }
 // A morph's amount as it plays: the setting plus what its links add now (the lead note), -1 when
@@ -355,7 +362,7 @@ void tableDepth(Ctx& c, int o, const MipTable* mip, float x, float y, float w, f
   auto proj = [&](float d) { return Pr{x + w * 0.06f + d * w * 0.27f, w * 0.64f * (1.f - 0.16f * d), y + h * 0.74f - d * h * 0.5f, h * 0.17f * (1.f - 0.22f * d)}; };
   auto line = [&](float fpos, int np, std::vector<ImVec2>& pts) {
     const Pr p = proj(fpos);
-    const int f = std::clamp(static_cast<int>(std::lround(fpos * (frames - 1))), 0, frames - 1);
+    const int f = gl::clampSafe(static_cast<int>(std::lround(fpos * (frames - 1))), 0, frames - 1);
     const float* data = mip->frame(lv, f);
     pts.resize(static_cast<size_t>(np));
     for (int j = 0; j < np; ++j) {
@@ -570,51 +577,97 @@ void filterCurve(Ctx& c, int f, float x, float y, float w, float h, bool interac
   constexpr int N = 120;
   float hz[N], mag[N];
   for (int i = 0; i < N; ++i) hz[i] = 20.f * std::pow(1000.f, static_cast<float>(i) / (N - 1));
-  double cut = cutoffHz(val(c, filtP(f, F_Freq)));
+  const int type = vali(c, filtP(f, F_Type));
+  const double setCut = cutoffHz(val(c, filtP(f, F_Freq))), res = val(c, filtP(f, F_Res)), var = val(c, filtP(f, F_Var));
+  double cut = setCut;
   if (c.hasLive && c.live.voices > 0 && c.live.filterCut[f] > 0) cut = c.live.filterCut[f];
-  Filter::responseCurve(vali(c, filtP(f, F_Type)), 48000, cut, val(c, filtP(f, F_Res)), val(c, filtP(f, F_Var)), hz, mag, N);
-  std::vector<ImVec2> pts(N);
-  for (int i = 0; i < N; ++i) {
-    const float db = mag[i] > 1e-6f ? 20.f * std::log10(mag[i]) : -60.f;
-    const float yn = std::clamp((db + 36.f) / 60.f, 0.f, 1.f);
-    pts[static_cast<size_t>(i)] = c.p(x + w * i / (N - 1), y + h - 2 - yn * (h - 4));
+  Filter::responseCurve(type, 48000, cut, res, var, hz, mag, N);
+  // the plot: 20 Hz .. 20 kHz across, -36 .. +24 dB up (2 px in from the top and the bottom)
+  auto xOf = [&](double fhz) { return x + w * static_cast<float>(std::clamp(std::log(fhz / 20.0) / std::log(1000.0), 0.0, 1.0)); };
+  auto yOf = [&](double db) { return y + h - 2 - std::clamp(static_cast<float>(db + 36.0) / 60.f, 0.f, 1.f) * (h - 4); };
+  std::vector<ImVec2> pts;
+  pts.reserve(N + 1);
+  for (int i = 0; i < N; ++i) pts.push_back(c.p(x + w * i / (N - 1), yOf(graph::filterMagDb(mag[i]))));
+  // the cutoff / resonance point: on the line at the cutoff; a vertex of the line, so the line passes
+  // through it however sharp a resonant peak
+  const graph::FilterNode node = graph::filterNode(type, 48000, cut, res, var);
+  const ImVec2 np = c.p(xOf(node.hz), yOf(node.db));
+  if (np.x > pts.front().x && np.x < pts.back().x) {
+    auto at = std::lower_bound(pts.begin(), pts.end(), np.x, [](const ImVec2& q, float vx) { return q.x < vx; });
+    if (at->x == np.x) *at = np;
+    else pts.insert(at, np);
   }
   const ImVec2 a = c.p(x, y), b = c.p(x + w, y + h);
   const bool on = val(c, filtP(f, F_Enable)) >= 0.5;
   c.dl->PushClipRect(a, b, true);
-  c.dl->AddPolyline(pts.data(), N, on ? c.P.knob : c.P.textFaint, 0, std::max(1.4f, c.s(interactive ? 2.0f : 1.4f)));
+  c.dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), on ? c.P.knob : c.P.textFaint, 0, std::max(1.4f, c.s(interactive ? 2.0f : 1.4f)));
   c.dl->PopClipRect();
   if (!interactive) return;
-  // the handle: x = cutoff, y = resonance (Shift: morph X / Y)
-  const float hx = x + w * static_cast<float>(std::clamp(std::log(cutoffHz(val(c, filtP(f, F_Freq))) / 20.0) / std::log(1000.0), 0.0, 1.0));
-  const float hy = y + h - valf(c, filtP(f, F_Res)) * h;
   ImGui::SetCursorScreenPos(a);
   ImGui::InvisibleButton("##fg", ImVec2(b.x - a.x, b.y - a.y));
   const bool act = ImGui::IsItemActive(), hv = ImGui::IsItemHovered();
-  if (act && (ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0)) {
-    const ImVec2 m = ImGui::GetIO().MousePos;
-    const double fx = std::clamp((m.x - a.x) / (b.x - a.x), 0.f, 1.f), fy = std::clamp(1.0 - (m.y - a.y) / (b.y - a.y), 0.0, 1.0);
-    if (ImGui::GetIO().KeyShift) {
-      setv(c, filtP(f, F_X), fx, true);
-      setv(c, filtP(f, F_Y), fy, true);
-    } else {
-      setv(c, filtP(f, F_Freq), std::clamp(cutoffNorm(20.0 * std::pow(1000.0, fx)), 0.0, 1.0), true);
-      setv(c, filtP(f, F_Res), fy, true);
+  {
+    // Left / right: the cutoff, the press keeping its offset from the point (the plot's own log scale).
+    // Up / down: the resonance
+    // whose point is at the pointer's height (graph::filterResFor); a shape it barely moves: relative.
+    // Shift: morph X / Y over the whole plot, as before.
+    static float grabDx = 0, grabDy = 0, relY = 0;
+    static double relRes = 0;
+    static bool rel = false;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsItemActivated()) {
+      grabDx = np.x - io.MouseClickedPos[ImGuiMouseButton_Left].x;
+      grabDy = np.y - io.MouseClickedPos[ImGuiMouseButton_Left].y;
+      rel = false;
+    }
+    if (act && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
+      const ImVec2 m = io.MousePos;
+      if (io.KeyShift) {
+        const double fx = std::clamp((m.x - a.x) / (b.x - a.x), 0.f, 1.f), fy = std::clamp(1.0 - (m.y - a.y) / (b.y - a.y), 0.0, 1.0);
+        setv(c, filtP(f, F_X), fx, true);
+        setv(c, filtP(f, F_Y), fy, true);
+      } else {
+        const double u = std::clamp((m.x + grabDx - a.x) / std::max(1.f, b.x - a.x), 0.f, 1.f);
+        const double newCut = std::clamp(20.0 * std::pow(1000.0, u), 20.0, 20000.0);
+        setv(c, filtP(f, F_Freq), std::clamp(cutoffNorm(newCut), 0.0, 1.0), true);
+        // the height wanted, as dB on the plot (kept inside it)
+        const float sy = gl::clampSafe(m.y + grabDy, a.y + c.s(2.f), b.y - c.s(2.f));
+        const float t = (sy - a.y) / std::max(1.f, b.y - a.y) * h;  // design px from the top
+        const double want = (h - 2 - t) / std::max(1.f, h - 4) * 60.0 - 36.0;
+        bool flat = false;
+        const double r = graph::filterResFor(type, 48000, cutoffHz(std::clamp(cutoffNorm(newCut), 0.0, 1.0)), var, want, flat);
+        if (flat) {
+          if (!rel) rel = true, relRes = res, relY = m.y;
+          setv(c, filtP(f, F_Res), std::clamp(relRes + (relY - m.y) / std::max(1.f, b.y - a.y), 0.0, 1.0), true);
+        } else {
+          rel = false;
+          setv(c, filtP(f, F_Res), r, true);
+        }
+      }
     }
   }
   if (ImGui::IsItemDeactivated()) c.a.doc.endGesture();
-  {  // the cutoff as a line with its value at the top, the resonance as the handle's height
+  {  // the cutoff as a line with its value at the top
     const bool hk = c.u.hoverK == filtP(f, F_Freq) || act, hr = c.u.hoverK == filtP(f, F_Res);
-    vline(c, hx, y + 18, y + h, theme::withAlpha(hk ? c.P.hot : c.P.knob, hk ? 0.8f : 0.35f));
-    if (hr) hline(c, x, x + w, hy, theme::withAlpha(c.P.hot, 0.6f));
+    vline(c, xOf(setCut), y + 18, y + h, theme::withAlpha(hk ? c.P.hot : c.P.knob, hk ? 0.8f : 0.35f));
+    if (hr) c.dl->AddCircle(np, c.s(9.f), theme::withAlpha(c.P.hot, 0.6f), 20, std::max(1.0f, c.s(1.2f)));
     const std::string cs = paramText(filtP(f, F_Freq), val(c, filtP(f, F_Freq)), &c.st.params);
     MonoText mono;
     const float tw = textW(c, cs.c_str(), 10.5f, false);
-    const float lx = std::clamp(hx - tw * 0.5f, x + 4, x + w - tw - 4);
+    const float lx = gl::clampSafe(xOf(setCut) - tw * 0.5f, x + 4.f, x + w - tw - 4.f);
     text(c, lx, y + 4, cs.c_str(), hk ? c.P.hot : c.P.textDim, 10.5f, false);
   }
-  c.dl->AddCircleFilled(c.p(hx, hy), c.s(act ? 6.f : 5.f), act || hv ? c.P.hot : theme::withAlpha(c.P.hot, 0.85f), 16);
-  c.dl->AddCircle(c.p(hx, hy), c.s(act ? 6.f : 5.f), c.P.frame, 16, std::max(1.0f, c.s(1.0f)));
+  {  // dev / tests: "ptat plasma.fnode<f> 0", "dot plasma.fnodeline<f>"
+    pui::DevPoints dp;
+    dp.x0 = a.x, dp.y0 = a.y, dp.x1 = b.x, dp.y1 = b.y;
+    dp.pts.assign(1, {static_cast<double>((np.x - a.x) / std::max(1.f, b.x - a.x)), static_cast<double>((b.y - np.y) / std::max(1.f, b.y - a.y)), 0.0});
+    dp.at.assign(1, np);
+    dp.drag = act ? 0 : -1;
+    pui::devPointsSet("plasma.fnode" + std::to_string(f), dp);
+    pui::devDotSet("plasma.fnodeline" + std::to_string(f), np, pts.data(), static_cast<int>(pts.size()), true);
+  }
+  c.dl->AddCircleFilled(np, c.s(act ? 6.f : 5.f), act || hv ? c.P.hot : theme::withAlpha(c.P.hot, 0.85f), 16);
+  c.dl->AddCircle(np, c.s(act ? 6.f : 5.f), c.P.frame, 16, std::max(1.0f, c.s(1.0f)));
   if (hv) c.a.setHint("Drag the point: cutoff (left / right) and resonance (up / down) \xC2\xB7 Shift+drag: morph X / Y");
 }
 
@@ -628,7 +681,7 @@ void layerView(Ctx& c) {
   std::snprintf(title, sizeof title, "Layer %d", o + 1);
   const float hx = stageHead(c, title);
   segments(c, oscP(o, O_Type), hx, kStageHeadY + 3, 500, 24, {"Wavetable", "Multisample", "Sample", "Grains", "Spectral"});
-  if (button(c, "zones", 888, kStageHeadY + 3, 100, 24, "Key zones", false, 11.0f)) c.u.view = VZones;
+  if (button(c, "zones", 888, kStageHeadY + 3, 100, 26, "Key zones", false, 11.0f)) c.u.view = VZones;
   if (ImGui::IsItemHovered()) c.a.setHint("Key zones: the key and velocity range of this layer");
   const auto aux = auxOf(c);
   const OscAux* oa = oscAux(aux.get(), o);
@@ -734,7 +787,7 @@ void layerView(Ctx& c) {
           if (order[q] == mode) at = static_cast<int>(q);
         setv(c, km, order[static_cast<size_t>((at + step + static_cast<int>(order.size())) % static_cast<int>(order.size()))]);
       }
-      if (ImGui::IsItemHovered()) c.a.setHint(std::string("Morph ") + (i == 0 ? "1" : "2") + ": " + nm + " (click: choose, arrows: step)");
+      if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("Morph %s: %s (click: choose, arrows: step)"), {i == 0 ? "1" : "2", trs(nm)}));
       const int dim = mode > 0 ? 0 : BarDim;
       bar(c, ka, L + 10, sy + 34, cw - 20, 28, "Amount", dim);
       const float hw = (cw - 28) * 0.5f;
@@ -787,7 +840,7 @@ void layerView(Ctx& c) {
       tab = std::clamp(tab, 0, 2);
       if (tab == 0)
         items = {{oscP(o, O_SCut), "Shift"},  {oscP(o, O_SMix), "Mix"},          {oscP(o, O_SLo), "Low"},
-                 {oscP(o, O_SHi), "High"},    {oscP(o, O_SPhaseLock), "Phase lock"}, {oscP(o, O_STransients), "Transients"}};
+                 {oscP(o, O_SHi), C_("frequency band", "High")},    {oscP(o, O_SPhaseLock), "Phase lock"}, {oscP(o, O_STransients), "Transients"}};
       else items = tab == 1 ? region : loop;
     }
     float y = card(c, x, cy0, w, ch, tabsN.empty() ? title2 : "");
@@ -806,15 +859,15 @@ void layerView(Ctx& c) {
   }
   // right: Out, Pitch, Stack (each card's secondary settings behind its More... button)
   {
-    const float y0 = kStageY + 10, h = 200;
+    const float y0 = kStageY + 10, h = 204;
     const float y = card(c, R - 3, y0, RW + 6, h, "Out", oscP(o, O_Enable));
     knob(c, oscP(o, O_Level), R + 60, y + 36, 26, "Level");
     knob(c, oscP(o, O_Pan), R + 160, y + 36, 26, "Pan");
     routeCompact(c, o, R + 10, y + 92, RW - 20);
   }
   {
-    const float y0 = kStageY + 222, h = 112;
-    const float y = card(c, R - 3, y0, RW + 6, h, "Pitch");
+    const float y0 = kStageY + 226, h = 118;
+    const float y = card(c, R - 3, y0, RW + 6, h, "Pitch", -1, true);
     if (!cardMore(c, "pitchmore", R - 3, y0, RW + 6, h,
                   {{oscP(o, O_Coarse), "Offset"}, {oscP(o, O_HzOffset), "Shift in Hz"}, {oscP(o, O_Ratio), "Ratio"}, {oscP(o, O_PitchMode), "Pitch steps"}},
                   "More pitch settings: offset, shift in Hz, ratio, pitch steps")) {
@@ -823,8 +876,8 @@ void layerView(Ctx& c) {
     }
   }
   {
-    const float y0 = kStageY + 346, h = kStageB - 12 - y0;
-    const float y = card(c, R - 3, y0, RW + 6, h, "Stack");
+    const float y0 = kStageY + 356, h = kStageB - 12 - y0;
+    const float y = card(c, R - 3, y0, RW + 6, h, "Stack", -1, true);
     if (cardMore(c, "stackmore", R - 3, y0, RW + 6, h,
                  {{oscP(o, O_UniSpan), "Tilt"}, {oscP(o, O_UniRange), "Range"}, {oscP(o, O_UniRotate), "Order turn"},
                   {oscP(o, O_UniRandStart), "Start scatter"}, {oscP(o, O_UniWtPos), "Position spread"}, {tailP(T_UniMix), "Voice pan"}},
@@ -843,6 +896,16 @@ void layerView(Ctx& c) {
   ImGui::PopID();
 }
 
+// A Root shape's tile: the chosen one the soft tint, the others a well with a hairline.
+static void tile(const Ctx& c, ImVec2 a, ImVec2 b, bool on, bool hv, float rad) {
+  if (on) {
+    onFace(c, a, b, c.s(rad), c.P.hot, underFace(c), "plasma::tile");
+    return;
+  }
+  c.dl->AddRectFilled(a, b, hv ? c.P.panelHi : c.P.well, c.s(rad));
+  c.dl->AddRect(a, b, c.P.line, c.s(rad), 0, 1.f);
+}
+
 // ================================================================== Root and Texture
 void rootTextureView(Ctx& c) {
   // two equal cards (x 12..494, 506..988): the picture first, main dials, then fields and routing
@@ -851,7 +914,7 @@ void rootTextureView(Ctx& c) {
   const float W = 482, T = kStageY + 10, H = kStageB - 12 - T;
   {  // Root
     const float x = 12;
-    const float y = card(c, x - 3, T, W + 6, H, "Root", subP(S_Enable));
+    const float y = card(c, x - 3, T, W + 6, H, C_("plasma part", "Root"), subP(S_Enable));
     const bool turned = cardMore(c, "rootmore", x - 3, T, W + 6, H - 120, {{subP(S_Phase), "Start phase"}, {subP(S_ContPhase), "Free running"}},
                                  "More Root settings: start phase, free running");
     if (!turned) {
@@ -865,8 +928,7 @@ void rootTextureView(Ctx& c) {
       ImGui::SetCursorScreenPos(c.p(bx, by));
       if (ImGui::InvisibleButton("##sh", c.F.sz(tw, 172))) setv(c, subP(S_Shape), i);
       const bool hv = ImGui::IsItemHovered(), on = i == cur;
-      c.dl->AddRectFilled(c.p(bx, by), c.p(bx + tw, by + 150), on ? c.P.headOn : (hv ? c.P.panelHi : c.P.well), c.s(5));
-      c.dl->AddRect(c.p(bx, by), c.p(bx + tw, by + 150), on ? c.P.accent : c.P.line, c.s(5), 0, std::max(1.f, c.s(on ? 1.6f : 1.f)));
+      tile(c, c.p(bx, by), c.p(bx + tw, by + 150), on, hv, 5);
       ImVec2 prev;
       for (int q = 0; q <= 32; ++q) {
         const float t = q / 32.f;
@@ -924,7 +986,7 @@ void rootTextureView(Ctx& c) {
                            });
               },
               true, &step);
-    if (step) setv(c, noiseP(N_Type), std::clamp(t + step, 1, static_cast<int>(names.size()) - 1));
+    if (step) setv(c, noiseP(N_Type), gl::clampSafe(t + step, 1, static_cast<int>(names.size()) - 1));
     const float dy = y + 38;
     display(c, x + 10, dy, W - 20, 150, 8, 2);
     {
@@ -961,8 +1023,8 @@ void filtersView(Ctx& c) {
   // inputs and routing
   const float hx = stageHead(c, "Filters");
   (void)hx;
-  field(c, tailP(T_KeyCentre), 536, kStageHeadY + 3, 220, 24, "Key follow centre");
-  field(c, tailP(T_DriveMode), 766, kStageHeadY + 3, 222, 24, "Drive");
+  field(c, tailP(T_KeyCentre), 536, kStageHeadY + 3, 220, 26, "Key follow centre");
+  field(c, tailP(T_DriveMode), 766, kStageHeadY + 3, 222, 26, "Drive");
   const float W = 482, T = kStageY + 10, H = kStageB - 12 - T;
   for (int f = 0; f < kFilters; ++f) {
     ImGui::PushID(f + 10);
@@ -973,8 +1035,8 @@ void filtersView(Ctx& c) {
       reach(filtP(f, F_Type));
       int step = 0;
       const std::string nm = filterDisplayName(t);
-      dropField(c, "ft", x + 110, T + 5, W - 120, 26, nm.c_str(), [&] { filterPicker(c, filtP(f, F_Type)); }, true, &step);
-      if (ImGui::IsItemHovered()) c.a.setHint("Filter type: " + nm + " (click: choose, arrows: step)");
+      dropField(c, "ft", x + 176, T + kCardHeadMid - 13, W - 186, 26, nm.c_str(), [&] { filterPicker(c, filtP(f, F_Type)); }, true, &step);  // K-542: after the On/Off pair
+      if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("Filter type: %s (click: choose, arrows: step)"), {trs(nm)}));
       if (step) {
         std::vector<int> order;
         for (const auto& g : filterMenuGroups())
@@ -998,22 +1060,28 @@ void filtersView(Ctx& c) {
     const float dx = (W - 20) / 6;
     const int ks[6] = {F_Freq, F_Res, F_Drive, F_Var, F_Stereo, F_Wet};
     const char* ls[6] = {"Cutoff", "Resonance", "Drive", charName, "Stereo", "Wet"};
-    for (int i = 0; i < 6; ++i) knob(c, filtP(f, ks[i]), x + 10 + dx * (i + 0.5f), y + 30, i < 2 ? 26 : 22, ls[i], i == 4 ? KnobBipolar : 0);
+    for (int i = 0; i < 6; ++i) knob(c, filtP(f, ks[i]), x + 10 + dx * (i + 0.5f), i < 2 ? y + 26 : y + 30, i < 2 ? 26 : 22,  // one line under all six: the names on one line
+                                      ls[i], i == 4 ? KnobBipolar : 0);
     y += 82;
-    y = fieldGrid(c, x + 10, y, W - 20, 3, 34,
-                  {{filtP(f, F_X), "Morph X"}, {filtP(f, F_Y), "Morph Y"}, {filtP(f, F_Level), "Level"},
-                   {filtP(f, F_KeyTrack), "Follows keys"}, {tailP(f == 0 ? T_Pad1 : T_Pad2), "Input pad"}}, 26);
+    y = fieldGrid(c, x + 10, y, W - 20, 3, 34, {{filtP(f, F_X), "Morph X"}, {filtP(f, F_Y), "Morph Y"}, {filtP(f, F_Level), "Level"}}, 26);
+    {  // K-542: the two switches in a row of their own, two equal halves across the fields above (Morph X's left
+       // edge to Level's right), the full names and the pairs at the fields' height
+      const float hw = (W - 20 - 8) * 0.5f;
+      switchCell(c, filtP(f, F_KeyTrack), x + 10, y, hw, 26, "Follows keys");
+      switchCell(c, tailP(f == 0 ? T_Pad1 : T_Pad2), x + 10 + hw + 8, y, hw, 26, "Input pad");
+      y += 34;
+    }
     hline(c, x + 10, x + W - 10, y + 2, c.P.line);
-    text(c, x + 10, y + 12, "Inputs", c.P.label, 11.5f, true);
+    textL(c, x + 10, y + 21, "Inputs", c.P.label, 11.5f, true);
     {
-      const char* lab[5] = {"Layer 1", "Layer 2", "Layer 3", "Root", "Texture"};
+      const char* lab[5] = {"Layer 1", "Layer 2", "Layer 3", C_("plasma part", "Root"), "Texture"};
       const int rs[5] = {RtA, RtB, RtC, RtSub, RtNoise};
-      const float bw = (W - 20 - 64) / 5;
+      const float bw = (W - 20 - 64 + 4) / 5;  // the last one ends on the fields' right edge
       for (int i = 0; i < 5; ++i) {
         ImGui::PushID(i + 60);
         const bool on = feeds(c, rs[i], f);
         if (button(c, "src", x + 74 + bw * i, y + 8, bw - 4, 26, lab[i], on, 11.0f)) toggleFeed(c, rs[i], f);
-        if (ImGui::IsItemHovered()) c.a.setHint(std::string(lab[i]) + (on ? " feeds this filter (click: take it out)" : " does not feed this filter (click: add it)"));
+        if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(on ? i18n::N_("%s feeds this filter (click: take it out)") : i18n::N_("%s does not feed this filter (click: add it)"), {trs(lab[i])}));
         ImGui::PopID();
       }
     }
@@ -1021,7 +1089,7 @@ void filtersView(Ctx& c) {
     text(c, x + 10, y + 6, "Goes to", c.P.label, 11.5f, true);
     routeCompact(c, f == 0 ? RtF1 : RtF2, x + 10, y + 28, W - 20);
     if (val(c, filtP(f, F_Enable)) < 0.5)
-      c.dl->AddRectFilled(c.p(x, T + 36), c.p(x + W, kStageB - 16), theme::withAlpha(c.P.frame, 0.35f), c.s(5));
+      c.dl->AddRectFilled(c.p(x, T + 41), c.p(x + W, kStageB - 16), theme::withAlpha(c.P.frame, 0.35f), c.s(5));
     ImGui::PopID();
   }
 }
@@ -1059,7 +1127,7 @@ void textureMini(Ctx& c, float x, float y, float w, float h) {
 // The five sources as chips: on / off light, name and a live picture; a click shows that source.
 void sourceChips(Ctx& c, float x, float y, float w) {
   const float gap = 6, cw = (w - gap * 4) / 5, ch = 52;
-  static const char* const names[5] = {"Layer 1", "Layer 2", "Layer 3", "Root", "Texture"};
+  static const char* const names[5] = {"Layer 1", "Layer 2", "Layer 3", C_("plasma part", "Root"), "Texture"};
   const int en[5] = {oscP(0, O_Enable), oscP(1, O_Enable), oscP(2, O_Enable), subP(S_Enable), noiseP(N_Enable)};
   for (int i = 0; i < 5; ++i) {
     const float bx = x + i * (cw + gap);
@@ -1068,7 +1136,7 @@ void sourceChips(Ctx& c, float x, float y, float w) {
     reach(en[i]);
     ImGui::SetCursorScreenPos(c.p(bx, y));
     if (ImGui::InvisibleButton("##on", c.F.sz(20, 22))) setv(c, en[i], on ? 0 : 1);
-    if (ImGui::IsItemHovered()) c.a.setHint(std::string(names[i]) + (on ? ": on (click: off)" : ": off (click: on)"));
+    if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(on ? i18n::N_("%s: on (click: off)") : i18n::N_("%s: off (click: on)"), {trs(names[i])}));
     ImGui::SetCursorScreenPos(c.p(bx, y));
     const bool click = ImGui::InvisibleButton("##chip", c.F.sz(cw, ch));
     const bool hv = ImGui::IsItemHovered();
@@ -1077,14 +1145,19 @@ void sourceChips(Ctx& c, float x, float y, float w) {
       if (i < 3) c.u.layer = i, c.u.view = VLayer;
       else c.u.view = VRootTex;
     }
-    if (hv) c.a.setHint(std::string(names[i]) + ": click to show it");
+    if (hv) c.a.setHint(keycaps::fill(i18n::N_("%s: click to show it"), {trs(names[i])}));
     const ImVec2 a = c.p(bx, y), b = c.p(bx + cw, y + ch);
-    c.dl->AddRectFilled(a, b, sel ? c.P.headOn : (hv ? c.P.panelHi : c.P.field), c.s(5));
-    c.dl->AddRect(a, b, sel ? c.P.accent : c.P.line, c.s(5), 0, std::max(1.f, c.s(sel ? 1.6f : 1.f)));
+    ImU32 ink = on ? c.P.text : c.P.textDim;
+    if (sel) {
+      ink = onFace(c, a, b, c.s(5), c.P.hot, underFace(c), "plasma::sourceChip");
+    } else {
+      c.dl->AddRectFilled(a, b, hv ? c.P.panelHi : c.P.field, c.s(5));
+      c.dl->AddRect(a, b, c.P.line, c.s(5), 0, 1.f);
+    }
     const ImVec2 dc = c.p(bx + 10, y + 11);
     if (on) c.dl->AddCircleFilled(dc, c.s(3.5f), c.P.good, 12);
     else c.dl->AddCircle(dc, c.s(3.5f), c.P.boxEdge, 12, std::max(1.f, c.s(1.1f)));
-    text(c, bx + 18, y + 4, names[i], on ? c.P.text : c.P.textDim, 11.0f, true);
+    text(c, bx + 18, y + 4, names[i], ink, 11.0f, true);
     const float px = bx + 5, py = y + 24, pw = cw - 10, ph = ch - 29;
     c.dl->AddRectFilled(c.p(px, py), c.p(px + pw, py + ph), c.P.well, c.s(3));
     c.dl->PushClipRect(c.p(px, py), c.p(px + pw, py + ph), true);
@@ -1146,7 +1219,7 @@ std::vector<FieldItem> engineItems(int o, int type, const char*& title) {
   } else {
     title = "Spectral bands";
     v = {{oscP(o, O_SCut), "Shift"},  {oscP(o, O_SMix), "Mix"},          {oscP(o, O_SLo), "Low"},
-         {oscP(o, O_SHi), "High"},    {oscP(o, O_SPhaseLock), "Phase lock"}, {oscP(o, O_STransients), "Transients"}};
+         {oscP(o, O_SHi), C_("frequency band", "High")},    {oscP(o, O_SPhaseLock), "Phase lock"}, {oscP(o, O_STransients), "Transients"}};
     add(region), add(loop);
   }
   return v;
@@ -1324,7 +1397,7 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
             if (order[q] == mode) at = static_cast<int>(q);
           setv(c, km, order[static_cast<size_t>((at + step + static_cast<int>(order.size())) % static_cast<int>(order.size()))]);
         }
-        if (ImGui::IsItemHovered()) c.a.setHint(std::string("Morph ") + (i == 0 ? "1" : "2") + ": " + nm + " (click: choose, arrows: step)");
+        if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("Morph %s: %s (click: choose, arrows: step)"), {i == 0 ? "1" : "2", trs(nm)}));
         bar(c, ka, x + pw + 6, y, w - pw - 6, 26, "Amount", mode > 0 ? 0 : BarDim);
         y += 32;
         ImGui::PopID();
@@ -1396,9 +1469,8 @@ float rootColumn(Ctx& c, float x, float y, float w) {
       ImGui::SetCursorScreenPos(c.p(bx, y));
       if (ImGui::InvisibleButton("##sh", c.F.sz(tw, th))) setv(c, subP(S_Shape), i);
       const bool hv = ImGui::IsItemHovered(), on = i == cur;
-      if (hv) c.a.setHint(std::string("Root shape: ") + names[i]);
-      c.dl->AddRectFilled(c.p(bx, y), c.p(bx + tw, y + th), on ? c.P.headOn : (hv ? c.P.panelHi : c.P.well), c.s(4));
-      c.dl->AddRect(c.p(bx, y), c.p(bx + tw, y + th), on ? c.P.accent : c.P.line, c.s(4), 0, std::max(1.f, c.s(on ? 1.6f : 1.f)));
+      if (hv) c.a.setHint(keycaps::fill(i18n::N_("Root shape: %s"), {trs(names[i])}));
+      tile(c, c.p(bx, y), c.p(bx + tw, y + th), on, hv, 4);
       waveLine(c, i, bx + 5, y + 6, tw - 10, th - 12, on ? c.P.hot : c.P.knob, 1.4f);
       ImGui::PopID();
     }
@@ -1427,11 +1499,10 @@ float rootColumn(Ctx& c, float x, float y, float w) {
       ImGui::SetCursorScreenPos(c.p(bx, by));
       if (ImGui::InvisibleButton("##sh", c.F.sz(tw, th))) setv(c, subP(S_Shape), i);
       const bool hv = ImGui::IsItemHovered(), on = i == cur;
-      if (hv) c.a.setHint(std::string("Root shape: ") + names[i]);
-      c.dl->AddRectFilled(c.p(bx, by), c.p(bx + tw, by + th), on ? c.P.headOn : (hv ? c.P.panelHi : c.P.well), c.s(5));
-      c.dl->AddRect(c.p(bx, by), c.p(bx + tw, by + th), on ? c.P.accent : c.P.line, c.s(5), 0, std::max(1.f, c.s(on ? 1.6f : 1.f)));
+      if (hv) c.a.setHint(keycaps::fill(i18n::N_("Root shape: %s"), {trs(names[i])}));
+      tile(c, c.p(bx, by), c.p(bx + tw, by + th), on, hv, 5);
       waveLine(c, i, bx + 10, by + 4, tw - 20, th - 22, on ? c.P.hot : c.P.knob, 1.6f);
-      textC(c, bx + tw * 0.5f, by + th - 17, names[i], on ? c.P.text : c.P.label, 11.0f, false);
+      textC(c, bx + tw * 0.5f, by + th - 17, names[i], on ? onFaceInk(c, c.P.hot, underFace(c)) : c.P.label, 11.0f, false);
       ImGui::PopID();
     }
     y += 2 * th + gap;
@@ -1473,7 +1544,7 @@ float textureColumn(Ctx& c, float x, float y, float w) {
                          });
             },
             true, &step);
-  if (step) setv(c, noiseP(N_Type), std::clamp(t + step, 1, static_cast<int>(names.size()) - 1));
+  if (step) setv(c, noiseP(N_Type), gl::clampSafe(t + step, 1, static_cast<int>(names.size()) - 1));
   y += 36;
   const bool simple = !showDetails(c);
   {
@@ -1537,7 +1608,7 @@ float filterColumn(Ctx& c, int f, float x, float y, float w) {
     int step = 0;
     const std::string nm = filterDisplayName(t);
     dropField(c, "ft", x, y, w, 26, nm.c_str(), [&] { filterPicker(c, filtP(f, F_Type)); }, true, &step);
-    if (ImGui::IsItemHovered()) c.a.setHint("Filter type: " + nm + " (click: choose, arrows: step)");
+    if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("Filter type: %s (click: choose, arrows: step)"), {trs(nm)}));
     if (step) {
       std::vector<int> order;
       for (const auto& g : filterMenuGroups())
@@ -1568,14 +1639,14 @@ float filterColumn(Ctx& c, int f, float x, float y, float w) {
                   26);
     text(c, x, y + 4, "Inputs", c.P.label, 11.0f, true);
     y += 24;
-    const char* lab[5] = {"Layer 1", "Layer 2", "Layer 3", "Root", "Texture"};
+    const char* lab[5] = {"Layer 1", "Layer 2", "Layer 3", C_("plasma part", "Root"), "Texture"};
     const int rs[5] = {RtA, RtB, RtC, RtSub, RtNoise};
     const float bw = (w - 8) / 3;
     for (int i = 0; i < 5; ++i) {
       ImGui::PushID(i + 60);
       const bool fed = feeds(c, rs[i], f);
       if (button(c, "src", x + (bw + 4) * (i % 3), y + (i / 3) * 30, bw, 26, lab[i], fed, 11.0f)) toggleFeed(c, rs[i], f);
-      if (ImGui::IsItemHovered()) c.a.setHint(std::string(lab[i]) + (fed ? " feeds this filter (click: take it out)" : " does not feed this filter (click: add it)"));
+      if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(fed ? i18n::N_("%s feeds this filter (click: take it out)") : i18n::N_("%s does not feed this filter (click: add it)"), {trs(lab[i])}));
       ImGui::PopID();
     }
     y += 62;
@@ -1703,7 +1774,7 @@ void layerPicture(Ctx& c, int o, float x, float y, float w, float h) {
       c.dl->AddRect(c.p(px, py), c.p(px + pw, py + ph), c.P.lineHi, c.s(M(12)));
       c.dl->AddRect(c.p(px + M(10), py + M(5)), c.p(px + M(18.5f), py + M(17.5f)), c.P.text, c.s(M(4.25f)), 0, 1.f);
       c.dl->AddLine(c.p(px + M(14.25f), py + M(8)), c.p(px + M(14.25f), py + M(11)), c.P.accent, c.s(M(1.6f)));
-      text(c, px + M(10 + 8.5f + 7), py + ph * 0.5f - T(11) * 0.68f, hs, c.P.text, T(11), false);
+      textL(c, px + M(10 + 8.5f + 7), py + ph * 0.5f, hs, c.P.text, T(11), false);
     }
   }
   c.dl->PopClipRect();
@@ -1777,7 +1848,7 @@ void drawLayerTable3D(Ctx& c, int o, float x, float y, float w, float h, bool co
   const float dyp = -h * 0.45f;
   const float ww = compact ? w * 0.58f : w * 0.65f;
   const float hh = h * 0.17f;
-  const int F = std::clamp(frames, 2, compact ? 28 : 38);
+  const int F = gl::clampSafe(frames, 2, compact ? 28 : 38);
   const int N = compact ? 64 : 96;
   const float setK = valf(c, oscP(o, O_WtPos));
   const float lp = livePos(c, o), playK = lp >= 0 ? lp : setK;
@@ -1793,7 +1864,7 @@ void drawLayerTable3D(Ctx& c, int o, float x, float y, float w, float h, bool co
   for (int f = F - 1; f >= 0; --f) {
     const float k = f / static_cast<float>(F - 1);
     const float X0 = fx0 + k * dxp, Y0 = fy0 + k * dyp;
-    const int fi = std::clamp(static_cast<int>(std::lround(k * (frames - 1))), 0, frames - 1);
+    const int fi = gl::clampSafe(static_cast<int>(std::lround(k * (frames - 1))), 0, frames - 1);
     const float* data = mip->frame(lv, fi);
     for (int j = 0; j <= N; ++j) {
       const float t = j / static_cast<float>(N);
@@ -1840,7 +1911,7 @@ void drawLayerFrameMap(Ctx& c, int o, float x, float y, float w, float h) {
   if (mip && mip->frames > 0) {
     const int lv = 4, len = mip->len[static_cast<size_t>(lv)];
     for (int i = 0; i < n; ++i) {
-      const int f = std::clamp(i * mip->frames / n, 0, mip->frames - 1);
+      const int f = gl::clampSafe(i * mip->frames / n, 0, mip->frames - 1);
       const float* d = mip->frame(lv, f);
       float acc = 0;
       for (int j = 0; j < len; j += 8) acc += std::fabs(d[j]);
@@ -1861,6 +1932,8 @@ void drawLayerFrameMap(Ctx& c, int o, float x, float y, float w, float h) {
   ImGui::PushID(o + 9420);
   ImGui::SetCursorScreenPos(c.p(x, y));
   ImGui::InvisibleButton("##fmap", c.F.sz(w, h));
+  gsf::live::item(("layers/layer[#layer:" + std::to_string(o + 1) + "]/positionStrip").c_str());
+  sgA11y(i18n::N_("Frame map, layer"), std::to_string(o + 1), ptext(c, kPos));
   if (ImGui::IsItemActive()) {
     const float u = (ImGui::GetIO().MousePos.x - c.p(x + 4, 0).x) / c.s(std::max(1.f, w - 8));
     setv(c, kPos, std::clamp(static_cast<double>(u), 0.0, 1.0), true);

@@ -10,7 +10,7 @@
 // signed, so updates go to <data folder>/gridline/tools. An ffmpeg there without a version record,
 // such as one installed by an older Gridline, comes after the app's own.)
 //
-// The copy inside the app: release packages carry both in a "tools" folder
+// The copy inside the app (the Flatpak; release packages up to 0.7.9, K-498): a "tools" folder
 // (macOS Gridline.app/Contents/Resources/tools, Windows <install folder>/tools, Linux
 // share/gridline/tools), made by tools/release/fetch-media-tools.py from pinned, checked sources.
 // The automatic install (builds without that folder) and the updates: yt-dlp from yt-dlp's GitHub
@@ -28,6 +28,10 @@
 // for updates and Settings > Files > Keep yt-dlp and FFmpeg up to date both on; ToolsUpdater, in the
 // background with a time limit, never holding up the start) and when Import from URL is used.
 // A failed update keeps the copies in use and is tried again at the next start. docs/updates.md.
+// K-498 (0.8.0): the release packages no longer carry the tools. On the systems Gridline has
+// downloads for (macOS, Windows, Linux with glibc), the same start-up check also sets up a tool that
+// is missing (no copy of Gridline's, none the system has, none an environment variable names), with
+// the same checks, at every start until it is there; Import from URL still offers the set-up too.
 //
 // The network is injected (update::Fetcher / update::Downloader), so the tests run offline.
 #pragma once
@@ -166,11 +170,21 @@ struct ToolsPlan {
   FfmpegRecord ffmpegNow;    // the ffmpeg in use
   update::Target target;
   std::string ytdlpAsset;  // "" = ytdlpAsset(target)
+  // K-498: the tool is not there yet and is set up (with `ytdlp` / `ffmpeg` on).
+  bool setupYtdlp = false, setupFfmpeg = false;
+  bool setsUp() const { return setupYtdlp || setupFfmpeg; }
 };
+// `setupMissing` (K-498, the start-up check): a tool that is found nowhere is set up too, on the
+// systems Gridline has downloads for (macOS, Windows, Linux with glibc); off, a missing tool waits
+// for Import from URL.
 ToolsPlan planToolsUpdate(const Tool& yt, const Tool& ff, const std::string& installDir, const std::string& appVersion,
-                          const update::Target& target);
+                          const update::Target& target, bool setupMissing = false);
+// The start-up check with tools to set up (K-498): due whenever both switches are on and the run
+// may use the network, whatever the day's check did (a set-up that failed is tried at the next start).
+bool startupDue(bool updateAuto, bool toolsAuto, int64_t lastCheck, int64_t now, bool disabled, bool setsUp);
 struct ToolsResult {
   bool ranYtdlp = false, ranFfmpeg = false;
+  bool setupYtdlp = false, setupFfmpeg = false;  // K-498: these were set up (not there before)
   UpdateResult ytdlp, ffmpeg;
   bool cancelled = false, timedOut = false;
   // Every check that ran finished without an error: the day's check is done (else the next

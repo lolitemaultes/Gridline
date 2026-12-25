@@ -70,8 +70,21 @@ void HwInsertFx::process(const PluginState& state, const ProcessContext& ctx, fl
   connected_.store(ok, std::memory_order_relaxed);
   sendPair_ = ok && haveSend ? send : -1;
   fresh_ = sendPair_ >= 0;
-  if (!ok) {  // nothing to send to or listen on: pass the input on (and nothing is delayed)
+  if (!ok) {  // nothing to send to or listen on: pass the input on
     pingLeft_ = 0;
+    // K-535: latencyFor() reports the round trip to delay compensation whatever the device does, so the
+    // input passed on waits as long (undelayed, it came out early and the other tracks were shifted for nothing).
+    const int lat = latencyFor(state, ctx.sampleRate);
+    if (lat > 0)
+      for (int i = 0; i < n; ++i) {
+        const size_t u = static_cast<size_t>(i);
+        dryL_[dryPos_] = L[u];
+        dryR_[dryPos_] = R[u];
+        const size_t at = (dryPos_ + kRing - static_cast<size_t>(lat)) & (kRing - 1);
+        dryPos_ = (dryPos_ + 1) & (kRing - 1);
+        L[u] = dryL_[at];
+        R[u] = dryR_[at];
+      }
     return;
   }
   const float sg = db(param(state, HwSendGain, 0)), rg = db(param(state, HwReturnGain, 0));

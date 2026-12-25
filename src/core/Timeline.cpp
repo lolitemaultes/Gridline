@@ -1,5 +1,6 @@
 // Gridline — timeline maths (see Timeline.h).
 #include "Timeline.h"
+#include "ClampSafe.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -152,7 +153,7 @@ namespace {
 std::vector<Tick> ladder(const Sizes& z) {
   const Tick bar = z.bar, beat = z.beat, step = z.step;
   std::vector<Tick> v;
-  for (Tick k : {64, 32, 16, 8, 4, 2}) v.push_back(bar * k);
+  for (Tick k : {1024, 512, 256, 128, 64, 32, 16, 8, 4, 2}) v.push_back(bar * k);  // (K-519: past 64 bars for long songs zoomed out)
   v.push_back(bar);
   if (beat < bar) v.push_back(beat);
   if (step < beat) v.push_back(step);
@@ -238,17 +239,32 @@ Tick tickAtPx(float px, float pxPerTick) {
   return static_cast<Tick>(std::clamp(t, -kLim, kLim));
 }
 
-double clampZoom(const Song& s, double pxPerTick) { return std::clamp(pxPerTick, minPxPerTick(s), maxPxPerTick(s)); }
+double clampZoom(const Song& s, double pxPerTick) { return gl::clampSafe(pxPerTick, minPxPerTick(s), maxPxPerTick(s)); }
 
-void zoomAt(const Song& s, float& pxPerTick, float& scrollX, double factor, float anchorPx) {
+double clampZoom(const Song& s, double pxPerTick, double farPxPerTick) {
+  double lo = minPxPerTick(s);
+  if (farPxPerTick > 0 && std::isfinite(farPxPerTick)) lo = std::min(lo, farPxPerTick);
+  if (std::isnan(pxPerTick)) return lo;
+  return gl::clampSafe(pxPerTick, lo, maxPxPerTick(s));
+}
+
+double songFarZoom(const Song& s, Tick songTicks, float widthPx) {
+  // The song plus a quarter more (at least 4 bars) past its end: room to place the next clip.
+  const Tick bar = std::max<Tick>(1, s.barTicks());
+  const double span = static_cast<double>(std::max<Tick>(0, songTicks)) * 1.25 + static_cast<double>(4 * bar);
+  const double fit = static_cast<double>(std::max(1.0f, widthPx)) / span;
+  return std::min(minPxPerTick(s), fit);
+}
+
+void zoomAt(const Song& s, float& pxPerTick, float& scrollX, double factor, float anchorPx, double farPxPerTick) {
   const double tickAtAnchor = (static_cast<double>(anchorPx) + scrollX) / pxPerTick;
-  const double z = clampZoom(s, pxPerTick * factor);
+  const double z = clampZoom(s, pxPerTick * factor, farPxPerTick);
   pxPerTick = static_cast<float>(z);
   scrollX = static_cast<float>(std::max(0.0, tickAtAnchor * z - anchorPx));
 }
 
-double fitZoom(const Song& s, Tick ticks, float widthPx) {
-  return clampZoom(s, static_cast<double>(std::max(1.0f, widthPx)) / static_cast<double>(std::max<Tick>(1, ticks)));
+double fitZoom(const Song& s, Tick ticks, float widthPx, double farPxPerTick) {
+  return clampZoom(s, static_cast<double>(std::max(1.0f, widthPx)) / static_cast<double>(std::max<Tick>(1, ticks)), farPxPerTick);
 }
 
 std::string rulerLabel(const Song& s, Tick t, Tick grid) {

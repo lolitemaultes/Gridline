@@ -1,0 +1,897 @@
+--- topic
+id: plugin[gl.delay]
+kind: window
+title: Tracer
+summary: An echo with feedback filter, diffusion, distortion and lo-fi in the repeats.
+keywords: [delay, echo, feedback, ping-pong]
+tags: [plugins, effects]
+status: draft
+---
+Delay type spreads the echoes as fake stereo, true stereo or ping-pong, timed by the tempo or in milliseconds. The feedback path holds a filter, diffusion, saturation or a limiter, and bit and rate reduction. Older delays keep the first engine with its own controls, and there is no control to change the engine.
+
+--- topic
+id: plugin[gl.delay]/params/tempoSync
+kind: pluginParam
+param: 0
+title: Tempo sync
+summary: Locks the delay time to the song tempo.
+keywords: [sync, tempo, time, delay]
+tags: [plugins, effects]
+status: draft
+---
+Off, the time is set in milliseconds.
+
+--- topic
+id: plugin[gl.delay]/params/time
+kind: pluginParam
+param: 1
+title: Time (first engine)
+summary: The synced delay time as a note value, for delays saved with the first engine.
+keywords: [time, note, sync, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/timeFree
+kind: pluginParam
+param: 2
+title: Time (free)
+summary: The delay time in milliseconds when Tempo sync is off, up to 3 s.
+keywords: [time, ms, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/feedback
+kind: pluginParam
+param: 3
+title: Feedback
+summary: How much of each echo is fed back: how many repeats there are.
+keywords: [feedback, repeats, delay]
+tags: [plugins, effects]
+status: draft
+---
+Above 100 % the echoes grow louder unless the distortion holds them.
+
+--- topic
+id: plugin[gl.delay]/params/feedbackMode
+kind: pluginParam
+param: 4
+title: Feedback mode (first engine)
+summary: How the first engine feeds back: normal, ping-pong, inverted, mono or once.
+keywords: [feedback, ping pong, mode, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+
+--- topic
+id: plugin[gl.delay]/params/stereoOffset
+kind: pluginParam
+param: 5
+title: Stereo offset (first engine)
+summary: Makes one side's delay longer, by up to 500 ms.
+keywords: [offset, stereo, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+
+--- topic
+id: plugin[gl.delay]/params/feedbackCutoff
+kind: pluginParam
+param: 6
+title: Feedback cutoff (first engine)
+summary: The frequency of the filter in the first engine's feedback.
+keywords: [cutoff, filter, feedback, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+
+--- topic
+id: plugin[gl.delay]/params/feedbackLowCut
+kind: pluginParam
+param: 7
+title: Feedback low cut (first engine)
+summary: Thins the echoes below this frequency, with the first engine's Soft filter.
+keywords: [low cut, filter, feedback, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+It has no control in the editor.
+
+--- topic
+id: plugin[gl.delay]/params/modRate
+kind: pluginParam
+param: 8
+title: Mod rate (first engine)
+summary: How fast the first engine's modulation moves.
+keywords: [modulation, rate, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+
+--- topic
+id: plugin[gl.delay]/params/modDepth
+kind: pluginParam
+param: 9
+title: Mod time
+summary: How far modulation moves the delay time, for chorus-like wobble.
+keywords: [modulation, depth, wobble, delay]
+tags: [plugins, effects]
+status: draft
+---
+The first engine moves it by up to 3 ms; the current engine by up to a tenth of the delay time.
+
+--- topic
+id: plugin[gl.delay]/params/saturation
+kind: pluginParam
+param: 10
+title: Saturation (first engine)
+summary: Softly saturates the first engine's echoes when its distortion is off.
+keywords: [saturation, warmth, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+It has no control in the editor.
+
+--- topic
+id: plugin[gl.delay]/params/dry
+kind: pluginParam
+param: 11
+title: Dry
+summary: The level of the dry signal.
+keywords: [dry, level, mix, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/wet
+kind: pluginParam
+param: 12
+title: Wet
+summary: The level of the echoes.
+keywords: [wet, level, mix, delay]
+tags: [plugins, effects]
+status: draft
+---
+The classic tempo engine has a fixed wet level.
+
+--- topic
+id: plugin[gl.delay]/params/feedbackFilter
+kind: pluginParam
+param: 13
+title: Feedback filter (first engine)
+summary: The filter in the first engine's feedback: soft, low, high or band pass, or off.
+keywords: [filter, feedback, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+
+--- topic
+id: plugin[gl.delay]/params/feedbackResonance
+kind: pluginParam
+param: 14
+title: Resonance
+summary: How much the feedback filter emphasises its cutoff.
+keywords: [resonance, filter, feedback, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/diffusion
+kind: pluginParam
+param: 15
+title: Diffusion
+summary: Smears the echoes in the feedback, towards a reverb-like wash.
+keywords: [diffusion, smear, wash, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/diffusionSpread
+kind: pluginParam
+param: 16
+title: Diffusion spread
+summary: How long the diffusion's smear is.
+keywords: [diffusion, spread, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/distortion
+kind: pluginParam
+param: 17
+title: Distortion
+summary: The distortion in the feedback: off, a limiter, or saturation (the default).
+keywords: [distortion, limit, saturate, delay]
+tags: [plugins, effects]
+status: draft
+---
+New delays start on Saturate, which gently saturates the input and the echoes even at the default settings.
+
+--- topic
+id: plugin[gl.delay]/params/threshold
+kind: pluginParam
+param: 18
+title: Threshold
+summary: Where the feedback's limiter or saturation starts, from −28.5 to 0 dB.
+keywords: [threshold, distortion, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/hardness
+kind: pluginParam
+param: 19
+title: Hardness
+summary: How sharply the saturation starts: higher keeps the echoes clean longer.
+keywords: [hardness, saturation, knee, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/symmetry
+kind: pluginParam
+param: 20
+title: Symmetry
+summary: Makes the saturation lopsided, for even harmonics.
+keywords: [symmetry, saturation, harmonics, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/bitDepth
+kind: pluginParam
+param: 21
+title: Bit depth
+summary: Reduces the echoes' bit depth, from 16 (off) down to 2, for a lo-fi grit.
+keywords: [bits, lo-fi, crush, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/sampleRate
+kind: pluginParam
+param: 22
+title: Sample rate (first engine)
+summary: The first engine's lo-fi sample rate; at 48 kHz it is off.
+keywords: [sample rate, lo-fi, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+
+--- topic
+id: plugin[gl.delay]/params/keepPitch
+kind: pluginParam
+param: 23
+title: Keep pitch
+summary: Off, changing the time bends the echoes' pitch like tape; on, it crossfades instead.
+keywords: [pitch, tape, time, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/timeSmooth
+kind: pluginParam
+param: 24
+title: Time smooth
+summary: How long a change of delay time takes, up to 1 s.
+keywords: [smooth, glide, time, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/modCutoff
+kind: pluginParam
+param: 25
+title: Mod cutoff
+summary: How far modulation moves the feedback filter's cutoff.
+keywords: [modulation, cutoff, filter, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/stereoSpread
+kind: pluginParam
+param: 26
+title: Stereo spread (first engine)
+summary: How wide the first engine's echoes are; 0 is mono.
+keywords: [spread, width, stereo, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+
+--- topic
+id: plugin[gl.delay]/params/outputTone
+kind: pluginParam
+param: 27
+title: Tone
+summary: Darkens (negative) or thins (positive) the echoes only.
+keywords: [tone, filter, wet, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/inputSend
+kind: pluginParam
+param: 28
+title: Input
+summary: How much of the signal goes into the delay.
+keywords: [input, send, level, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/inputPan
+kind: pluginParam
+param: 29
+title: Input pan (first engine)
+summary: Pans what the first engine sends into the delay.
+keywords: [pan, input, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the first engine.
+It has no control in the editor.
+
+--- topic
+id: plugin[gl.delay]/params/delayModel
+kind: pluginParam
+param: 30
+title: Delay engine
+summary: Which engine this delay plays: kept from when it was made; there is no control.
+keywords: [engine, model, delay]
+tags: [plugins, effects]
+status: draft
+---
+New delays use the current engine. Delays from older projects or imports keep the first, the classic tempo or the stereo reference engine; the editor says which and dims what that engine lacks.
+
+--- topic
+id: plugin[gl.delay]/params/delayType
+kind: pluginParam
+param: 31
+title: Delay type
+summary: How the echoes are spread: fake stereo, true stereo, ping-pong, or off (dry only).
+keywords: [stereo, ping pong, type, delay]
+tags: [plugins, effects]
+status: draft
+---
+Ping-pong bounces the echoes between left and right.
+
+--- topic
+id: plugin[gl.delay]/params/timeTicks
+kind: pluginParam
+param: 32
+title: Time
+summary: The synced delay time; the menu beside it picks a note value.
+keywords: [time, sync, note, delay]
+tags: [plugins, effects]
+status: draft
+---
+From a 192nd of a beat up to four beats.
+
+--- topic
+id: plugin[gl.delay]/params/timeRLOffset
+kind: pluginParam
+param: 33
+title: R/L offset
+summary: Makes one side's delay longer than the other's.
+keywords: [offset, stereo, time, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/stereoSpread[#param:34]
+kind: pluginParam
+param: 34
+title: Stereo spread
+summary: How wide the echoes are; with fake stereo, how far apart the two taps are.
+keywords: [spread, width, stereo, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/modulationRate
+kind: pluginParam
+param: 35
+title: Mod rate
+summary: How fast the modulation moves, from 0.11 to 20 Hz.
+keywords: [modulation, rate, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/filterMode
+kind: pluginParam
+param: 36
+title: Filter mode
+summary: The filter in the feedback: low pass, high pass, band pass, or off.
+keywords: [filter, feedback, mode, delay]
+tags: [plugins, effects]
+status: draft
+---
+Each repeat passes the filter again, so the echoes darken or thin as they fade.
+
+--- topic
+id: plugin[gl.delay]/params/feedbackCutoff[#param:37]
+kind: pluginParam
+param: 37
+title: Cutoff
+summary: The frequency of the feedback filter.
+keywords: [cutoff, filter, feedback, delay]
+tags: [plugins, effects]
+status: draft
+---
+Each mode has its own range: low pass reaches down to 270 Hz, high pass up to 4.2 kHz.
+
+--- topic
+id: plugin[gl.delay]/params/rateReduction
+kind: pluginParam
+param: 38
+title: Lo-fi rate
+summary: Lowers the echoes' sample rate for a lo-fi sound; at the top it is off.
+keywords: [sample rate, lo-fi, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.delay]/params/wholeStepRounding
+kind: pluginParam
+param: 39
+title: Whole-step rounding (classic)
+summary: Rounds the classic engine's delay length to whole steps.
+keywords: [rounding, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+It has no control in the editor.
+
+--- topic
+id: plugin[gl.delay]/params/ownTempo
+kind: pluginParam
+param: 40
+title: Own tempo (classic)
+summary: A tempo of the classic engine's own; 0 follows the song.
+keywords: [tempo, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+It has no control in the editor.
+
+--- topic
+id: plugin[gl.delay]/params/feedbackFilter[#param:41]
+kind: pluginParam
+param: 41
+title: Feedback filter (classic)
+summary: Darkens the classic engine's echoes; 100 % leaves them unfiltered.
+keywords: [filter, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+
+--- topic
+id: plugin[gl.delay]/params/filterFollowsTheSampleRate
+kind: pluginParam
+param: 42
+title: Filter follows the sample rate (classic)
+summary: Keeps the classic engine's filter the same at any sample rate.
+keywords: [filter, sample rate, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+It has no control in the editor.
+
+--- topic
+id: plugin[gl.delay]/params/feedback[#param:43]
+kind: pluginParam
+param: 43
+title: Feedback (classic)
+summary: How many repeats the classic engine makes.
+keywords: [feedback, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+
+--- topic
+id: plugin[gl.delay]/params/mode
+kind: pluginParam
+param: 44
+title: Mode (classic)
+summary: The classic engine's stereo: normal, outputs swapped, or ping-pong.
+keywords: [mode, ping pong, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+
+--- topic
+id: plugin[gl.delay]/params/stereoOffset[#param:45]
+kind: pluginParam
+param: 45
+title: Stereo offset (classic)
+summary: Delays one side of the classic engine's input, by up to 500 ms.
+keywords: [offset, stereo, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+
+--- topic
+id: plugin[gl.delay]/params/input
+kind: pluginParam
+param: 46
+title: Input (classic)
+summary: How much signal goes into the classic engine.
+keywords: [input, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+
+--- topic
+id: plugin[gl.delay]/params/inputPan[#param:47]
+kind: pluginParam
+param: 47
+title: Input pan (classic)
+summary: Pans what goes into the classic engine; shown as Pan in the Tone place.
+keywords: [pan, input, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+
+--- topic
+id: plugin[gl.delay]/params/dry[#param:48]
+kind: pluginParam
+param: 48
+title: Dry (classic)
+summary: The classic engine's dry level.
+keywords: [dry, classic, delay]
+tags: [plugins, effects]
+status: draft
+---
+Used by delays saved with the classic tempo engine.
+
+--- topic
+id: plugin[gl.delay]/params/inputLevelStereoRef
+kind: pluginParam
+param: 49
+title: Input (stereo reference)
+summary: Input, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Input on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/stereoTypeStereoRef
+kind: pluginParam
+param: 50
+title: Stereo type (stereo reference)
+summary: Stereo type, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Stereo type on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/tempoSyncStereoRef
+kind: pluginParam
+param: 51
+title: Tempo sync (stereo reference)
+summary: Tempo sync, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Tempo sync on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/keepPitchStereoRef
+kind: pluginParam
+param: 52
+title: Keep pitch (stereo reference)
+summary: Keep pitch, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Keep pitch on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/timeStereoRef
+kind: pluginParam
+param: 53
+title: Time (stereo reference)
+summary: Time, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Time on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/rLOffsetStereoRef
+kind: pluginParam
+param: 54
+title: R/L offset (stereo reference)
+summary: R/L offset, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as R/L offset on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/timeSmoothingStereoRef
+kind: pluginParam
+param: 55
+title: Time smoothing (stereo reference)
+summary: Time smoothing, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Time smoothing on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/stereoSpreadStereoRef
+kind: pluginParam
+param: 56
+title: Stereo spread (stereo reference)
+summary: Stereo spread, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Stereo spread on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/modRateStereoRef
+kind: pluginParam
+param: 57
+title: Mod rate (stereo reference)
+summary: Mod rate, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Mod rate on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/modTimeStereoRef
+kind: pluginParam
+param: 58
+title: Mod time (stereo reference)
+summary: Mod time, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Mod time on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/modCutoffStereoRef
+kind: pluginParam
+param: 59
+title: Mod cutoff (stereo reference)
+summary: Mod cutoff, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Mod cutoff on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/diffusionLevelStereoRef
+kind: pluginParam
+param: 60
+title: Diffusion (stereo reference)
+summary: Diffusion, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Diffusion on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/diffusionSpreadStereoRef
+kind: pluginParam
+param: 61
+title: Diffusion spread (stereo reference)
+summary: Diffusion spread, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Diffusion spread on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/distortionTypeStereoRef
+kind: pluginParam
+param: 62
+title: Distortion (stereo reference)
+summary: Distortion, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Distortion on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/feedbackStereoRef
+kind: pluginParam
+param: 63
+title: Feedback (stereo reference)
+summary: Feedback, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Feedback on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/filterTypeStereoRef
+kind: pluginParam
+param: 64
+title: Filter mode (stereo reference)
+summary: Filter mode, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Filter mode on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/cutoffStereoRef
+kind: pluginParam
+param: 65
+title: Cutoff (stereo reference)
+summary: Cutoff, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Cutoff on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/resonanceStereoRef
+kind: pluginParam
+param: 66
+title: Resonance (stereo reference)
+summary: Resonance, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Resonance on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/thresholdStereoRef
+kind: pluginParam
+param: 67
+title: Threshold (stereo reference)
+summary: Threshold, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Threshold on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/hardnessStereoRef
+kind: pluginParam
+param: 68
+title: Hardness (stereo reference)
+summary: Hardness, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Hardness on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/symmetryStereoRef
+kind: pluginParam
+param: 69
+title: Symmetry (stereo reference)
+summary: Symmetry, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Symmetry on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/rateReductionStereoRef
+kind: pluginParam
+param: 70
+title: Lo-fi rate (stereo reference)
+summary: Lo-fi rate, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Lo-fi rate on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/bitReductionStereoRef
+kind: pluginParam
+param: 71
+title: Bit depth (stereo reference)
+summary: Bit depth, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Bit depth on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/wetStereoRef
+kind: pluginParam
+param: 72
+title: Wet (stereo reference)
+summary: Wet, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Wet on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/toneStereoRef
+kind: pluginParam
+param: 73
+title: Tone (stereo reference)
+summary: Tone, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Tone on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.
+
+--- topic
+id: plugin[gl.delay]/params/dryStereoRef
+kind: pluginParam
+param: 74
+title: Dry (stereo reference)
+summary: Dry, for delays saved with the stereo reference engine.
+keywords: [stereo reference, delay]
+tags: [plugins, effects]
+status: draft
+---
+The same control as Dry on the current engine, in the stereo reference engine's own scale. The editor shows it in that control's place.

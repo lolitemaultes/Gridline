@@ -1,6 +1,6 @@
 # Gridline - the Suite Mini editors (Strip layout) in the real app (hidden, isolated config and HOME, SDL's dummy
 # audio):
-#   in each layout (Studio, Clips, Smooth, Tracker), for Press, Echo, Sieve and Trim:
+#   in Studio and the Tracker, for Press, Echo, Sieve and Trim:
 #   1. a right-click on one of the editor's options and on one of its knobs opens the parameter menu;
 #   2. a real pointer drag on the knob changes its value as one undo step, and Ctrl+Z takes it back;
 #   3. a click on the option (a switch, or a segment of a choice) changes it;
@@ -82,7 +82,7 @@ set(editors
   "gl.miniecho 4 0 3"
   "gl.minisieve 4 137 1"
   "gl.minitrim 1 0 0")
-set(layouts studio live logic tracker)
+set(layouts studio tracker)
 
 foreach(e IN LISTS editors)
   separate_arguments(e)

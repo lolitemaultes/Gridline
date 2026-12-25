@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <set>
 #include "../core/ChordTools.h"
+#include "../core/Motion.h"
 #include "../core/I18n.h"
 #include "../core/Meter.h"
 #include "../core/MidiFile.h"
@@ -18,6 +19,7 @@
 #include "ContextMenus.h"
 #include "CursorAnchor.h"
 #include "ExportUi.h"
+#include "GsfLive.h"
 #include "J31Ui.h"
 #include "MelodyUi.h"
 #include "../core/ChordRead.h"
@@ -27,6 +29,7 @@
 #include "../engine/Sample.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::harmonyui {
 
@@ -102,8 +105,24 @@ struct State {
   int menuFor = 0;  // 0 none, 1 chord, 2 empty
   ObjectId menuChord = kNoId;
   Tick menuAt = 0;
+  // K-477 H6: suggestions for the next chord (the "+" after the last chord, or the lane's menu)
+  struct Suggest {
+    bool open = false, plusShown = false, raise = false;
+    ImVec2 at{0, 0}, plusMin{0, 0}, plusMax{0, 0}, min{0, 0}, max{0, 0};
+    std::vector<ops::ChordSuggestion> list;
+    Tick start = 0, length = 0;
+    ImVec2 rowMin[3] = {}, rowMax[3] = {};
+  } sug;
 };
 State S;
+
+// K-477 H6: opens the next-chord suggestions at `at` (screen); nothing when the lane has no chord.
+void openSuggest(App& a, ImVec2 at) {
+  S.sug.list = ops::suggestNextChords(a.doc.song(), &S.sug.start, &S.sug.length);
+  S.sug.open = !S.sug.list.empty();
+  S.sug.raise = S.sug.open;  // in front of every window, the frame it opens
+  S.sug.at = at;
+}
 // (dev) the Tracker's chord column and order-list keys, as last drawn
 struct DevTrk {
   int frame = -10;
@@ -113,6 +132,7 @@ struct DevTrk {
   std::string head;
   int keyFrame = -10;
   std::vector<std::string> keys;
+  int nextRow = -1, nextFrame = -10;  // K-477 H6: the row whose chord cell is outlined as the next chord
 } gDevTrk;
 
 bool has(const std::vector<ObjectId>& v, ObjectId id) { return std::find(v.begin(), v.end(), id) != v.end(); }
@@ -507,7 +527,7 @@ void chordMenuBody(App& a, ObjectId id) {
     rootMenu(a, id);
     ImGui::EndMenu();
   }
-  if (ImGui::BeginMenu(i18n::tr("Quality"))) {
+  if (ImGui::BeginMenu(i18n::tr(C_("chord", "Quality")))) {
     qualityMenu(a, id);
     ImGui::EndMenu();
   }
@@ -551,6 +571,8 @@ void emptyMenuBody(App& a, Tick at) {
   const std::string head = std::string(i18n::tr("Chord lane")) + "  ·  " + i18n::tr("bar") + " " + barText(s, bar);
   ImGui::TextDisabled("%s", head.c_str());
   if (ImGui::MenuItem(i18n::tr("Type chords here..."), "K")) openTyping(a, bar);
+  if (ImGui::MenuItem(i18n::tr("Suggest a next chord..."), nullptr, false, !s.harmony.chords.empty()))  // K-477 H6
+    openSuggest(a, S.sug.plusShown ? ImVec2(S.sug.plusMin.x, S.sug.plusMax.y + 4) : ImGui::GetMousePos());
   if (ImGui::MenuItem(i18n::tr("Paste"), nullptr, false, !S.clipboard.empty())) paste(a, bar);
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Set key here..."))) openKeyEditor(a, bar);
@@ -576,6 +598,26 @@ void emptyMenuBody(App& a, Tick at) {
 }
 
 }  // namespace
+
+NextChord nextChord(App& a) {
+  NextChord r;
+  const Song& s = a.doc.song();
+  if (!a.settings.getBool("view.nextChord") || !a.engine.playing() || a.engine.mode() != PlayMode::Song || s.harmony.chords.empty()) return r;
+  const double pos = a.engine.position();
+  const Tick beat = std::max<Tick>(1, MeterMap(s).beatLenAt(static_cast<Tick>(pos)));
+  const HarmonyChord* now = hm::chordAt(s.harmony, static_cast<Tick>(pos));
+  for (const hm::Span& sp : hm::resolvedChords(s.harmony)) {
+    if (static_cast<double>(sp.start) <= pos) continue;
+    const double left = static_cast<double>(sp.start) - pos;
+    if (left <= static_cast<double>(beat) && (!now || sp.chord->id != now->id)) {
+      r.id = sp.chord->id;
+      r.start = sp.start;
+      r.progress = static_cast<float>(std::clamp(1.0 - left / static_cast<double>(beat), 0.0, 1.0));
+    }
+    break;
+  }
+  return r;
+}
 
 bool lane(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, float originX, float pxPerTick, bool hovered, Tick snapTicks) {
   const auto& P = theme::pal();
@@ -633,6 +675,10 @@ bool lane(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, float originX, float pxP
   for (const collabui::PeerLane& pl : collabui::peerLanePointers(a))
     if (const HarmonyChord* c = hm::chordAt(s.harmony, static_cast<Tick>(pl.tick))) peers.push_back({c->id, pl.color});
 
+  // K-477 H6: the next chord, in the last beat before it starts (song mode, playing; View > Chord lane > Show
+  // next chord). Its pill gets a thin outline that does not move: it fades in over the beat, or with reduced
+  // motion it is steady from that beat.
+  const NextChord next = nextChord(a);
   // Hover target.
   ObjectId hoverId = kNoId;
   int hoverEdge = 0;  // -1 left, 1 right
@@ -668,7 +714,7 @@ bool lane(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, float originX, float pxP
     pr.max = ImVec2(x1 - 1, p1.y - 2);
     const bool sel = has(S.sel, c.id);
     const bool hov = hoverId == c.id;
-    pr.state = sel ? "selected" : hov ? "hover" : "rest";
+    pr.state = sel ? "selected" : hov ? "hover" : c.id == next.id ? "next" : "rest";
     S.pills.push_back(pr);
     if (x1 < p0.x || x0 > p1.x) continue;
     ImU32 fill, ink;
@@ -682,12 +728,17 @@ bool lane(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, float originX, float pxP
       fill = P.dark ? P.surface800 : theme::mix(P.surface800, P.surface950, 0.4f);
       ink = P.textDim;
     }
+    if (c.id == sounding && !sel) {  // K-542: the current-state look (the soft accent tint, label in the accent), no underline
+      fill = theme::onTint(P, 0, fill);
+      ink = theme::accentInk(P, 0, {fill});
+    }
     dl->AddRectFilled(pr.min, pr.max, fill, 3.0f);
     if (sel) dl->AddRect(pr.min, pr.max, selectCol(0.85f), 3.0f);
     else if (hov) dl->AddRect(pr.min, pr.max, P.lineStrong, 3.0f);
     for (const auto& [pid, col] : peers)
       if (pid == c.id) dl->AddRect(ImVec2(pr.min.x - 0.5f, pr.min.y - 0.5f), ImVec2(pr.max.x + 0.5f, pr.max.y + 0.5f), theme::rgb(col), 3.0f, 0, 1.5f);
-    if (c.id == sounding) dl->AddRectFilled(ImVec2(pr.min.x + 2, pr.max.y - 2), ImVec2(pr.max.x - 2, pr.max.y), theme::lit(P.hot), 1.0f);
+    if (c.id == next.id && !sel && !hov)
+      dl->AddRect(pr.min, pr.max, theme::withAlpha(theme::lit(P.hot), motion::animationsOn() ? 0.35f + 0.65f * next.progress : 1.0f), 3.0f, 0, 1.0f);
     // the symbol, then (hover, room enough) the numeral; a key change at the chord's start as a faint tag
     const std::string sym = c.symbol();
     dl->PushClipRect(ImVec2(pr.min.x + 2, pr.min.y), ImVec2(pr.max.x - 2, pr.max.y), true);
@@ -721,6 +772,24 @@ bool lane(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, float originX, float pxP
     dl->AddRectFilled(ImVec2(x, p0.y + 1), ImVec2(x + 2, p1.y - 1), theme::litRole(theme::role::kSnap, 0.85f));
     if (bx1 - x > kw + 60) dl->AddText(a.fontRegular, theme::kFontLabel - 1, ImVec2(tx, std::round(p0.y + (h - theme::kFontLabel + 1) * 0.5f)), P.textFaint, kt.c_str());
   }
+  // K-477 H6: after the last chord, on hover, a faint "+" (suggest a next chord); nothing is suggested unasked.
+  bool plusHot = false;
+  S.sug.plusShown = false;
+  if (!spans.empty() && S.drag.kind == Drag::None) {
+    const float xe = xOf(spans.back().end), ph = std::min(16.0f, h - 6.0f);
+    S.sug.plusMin = ImVec2(xe + 6, std::round(p0.y + (h - ph) * 0.5f));
+    S.sug.plusMax = ImVec2(S.sug.plusMin.x + ph, S.sug.plusMin.y + ph);
+    if (in && m.x >= xe && S.sug.plusMax.x < p1.x) {
+      S.sug.plusShown = true;
+      plusHot = m.x >= S.sug.plusMin.x && m.x < S.sug.plusMax.x && m.y >= S.sug.plusMin.y && m.y < S.sug.plusMax.y;
+      const ImVec2 c((S.sug.plusMin.x + S.sug.plusMax.x) * 0.5f, (S.sug.plusMin.y + S.sug.plusMax.y) * 0.5f);
+      const ImU32 col = plusHot ? P.text : theme::withAlpha(P.textFaint, 0.7f);
+      if (plusHot) dl->AddRect(S.sug.plusMin, S.sug.plusMax, P.lineStrong, 3.0f);
+      const float r = std::round(ph * 0.28f);
+      dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r + 1, c.y), col, 1.0f);
+      dl->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r + 1), col, 1.0f);
+    }
+  }
   // Band selection.
   if (S.drag.kind == Drag::Band && S.drag.moved) {
     const float bx0 = xOf(std::min(S.drag.bandA, S.drag.bandB)), bx1 = xOf(std::max(S.drag.bandA, S.drag.bandB));
@@ -750,7 +819,10 @@ bool lane(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, float originX, float pxP
       S.tookClick = true;
       S.focus = true;
     }
-    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (plusHot) a.setHint(i18n::tr("Suggest a next chord: three chords that could come next, each with a word on what it does"));
+    if (plusHot && l) {
+      openSuggest(a, ImVec2(S.sug.plusMin.x, S.sug.plusMax.y + 4));
+    } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       if (hoverId != kNoId) {
         if (const HarmonyChord* c = findChord(s, hoverId)) {
           openTyping(a, c->start, c->length, c->symbol());
@@ -1020,7 +1092,7 @@ void drawTyping(App& a) {
   ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(T.err.empty() ? P.textFaint : P.danger));
   ImGui::TextWrapped("%s", T.err.empty() ? i18n::tr("One chord a bar (the dragged length when retyping); - or % repeats the last chord") : T.err.c_str());
   ImGui::PopStyleColor();
-  const bool ok = ui::PrimaryButton(i18n::tr("Place"), 96.0f);
+  const bool ok = ui::PrimaryButton(i18n::tr(C_("put in", "Place")), 96.0f);
   ImGui::SameLine();
   const bool cancel = ui::TextButton(i18n::tr("Cancel"), false, 96.0f) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   if ((enter || ok) && T.buf[0]) {
@@ -1135,7 +1207,7 @@ void drawPopover(App& a) {
       }
     }
     // Quality
-    caption(i18n::tr("Quality"));
+    caption(i18n::tr(C_("chord", "Quality")));
     {
       const int qi = qualityIndex(sp);
       const std::string prev = qi >= 0 ? i18n::tr(qualities()[static_cast<size_t>(qi)].label) : hm::qualityText(sp);
@@ -1273,9 +1345,9 @@ void drawKeyEditor(App& a) {
   }
   caption(i18n::tr("Scale"));
   const auto& sc = tools::scales();
-  if (ui::BeginCombo("##kscale", sc[static_cast<size_t>(std::clamp(K.scale, 1, static_cast<int>(sc.size()) - 1))].name, cw)) {
+  if (ui::BeginCombo("##kscale", i18n::tr(sc[static_cast<size_t>(gl::clampSafe(K.scale, 1, static_cast<int>(sc.size()) - 1))].name), cw)) {
     for (size_t i = 1; i < sc.size(); ++i)
-      if (ImGui::Selectable(sc[i].name, K.scale == static_cast<int>(i))) K.scale = static_cast<int>(i);
+      if (ImGui::Selectable(i18n::tr(sc[i].name), K.scale == static_cast<int>(i))) K.scale = static_cast<int>(i);
     ImGui::EndCombo();
   }
   if (ui::TextButton(i18n::tr("Detect from the chords"), false, cw)) {
@@ -1306,7 +1378,58 @@ void drawKeyEditor(App& a) {
 
 }  // namespace
 
+// K-477 H6: the three suggestions: the chord (bold) and its plain line; a click writes it after the last chord.
+void drawSuggest(App& a) {
+  if (!S.sug.open) return;
+  const auto& P = theme::pal();
+  if (S.sug.raise) ImGui::OpenPopup("##nextchord"), S.sug.raise = false;  // a popup: in front of every window
+  ImGui::SetNextWindowPos(S.sug.at, ImGuiCond_Always);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(240, 0), ImVec2(420, 400));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, P.surface900);
+  if (ImGui::BeginPopup("##nextchord", ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav)) {
+    gsf::live::Scope scope("nextChord");
+    ImGui::TextDisabled("%s", i18n::tr("Next chord"));
+    gsf::live::itemAbs("nextChord/title");
+    const float w = std::max(220.0f, ImGui::GetContentRegionAvail().x);
+    for (size_t i = 0; i < S.sug.list.size() && i < 3; ++i) {
+      const ops::ChordSuggestion& c = S.sug.list[i];
+      const std::string sym = hm::format(c.spell);
+      ImGui::PushID(static_cast<int>(i));
+      const ImVec2 p0 = ImGui::GetCursorScreenPos();
+      const float rh = ImGui::GetTextLineHeight() + 10;
+      if (ImGui::InvisibleButton("##row", ImVec2(w, rh))) {
+        const Tick st = S.sug.start, len = S.sug.length;
+        const hm::ChordSpell sp = c.spell;
+        ObjectId made = kNoId;
+        a.doc.editHarmony("suggested chord", [&](Harmony& h, Song& ids) { made = hm::placeChord(h, ids, st, len, sp); });
+        if (made != kNoId) S.sel = {made};
+        S.sug.open = false;
+        ImGui::CloseCurrentPopup();
+      }
+      char path[32];
+      std::snprintf(path, sizeof path, "nextChord/option%zu", i + 1);
+      gsf::live::itemAbs(path);
+      const bool hov = ImGui::IsItemHovered();
+      S.sug.rowMin[i] = p0, S.sug.rowMax[i] = ImVec2(p0.x + w, p0.y + rh);
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      if (hov) dl->AddRectFilled(p0, S.sug.rowMax[i], P.surface700, 3.0f);
+      const float ty = std::round(p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f);
+      dl->AddText(a.fontBold, ImGui::GetFontSize(), ImVec2(p0.x + 6, ty), P.text, sym.c_str());
+      dl->AddText(a.fontRegular, ImGui::GetFontSize(), ImVec2(p0.x + 70, ty), P.textDim, i18n::tr(c.line));
+      if (hov) a.setHint(std::string(i18n::tr("Write")) + " " + sym + " " + i18n::tr("after the last chord"));
+      ImGui::PopID();
+    }
+    S.sug.min = ImGui::GetWindowPos();
+    S.sug.max = ImVec2(S.sug.min.x + ImGui::GetWindowSize().x, S.sug.min.y + ImGui::GetWindowSize().y);
+    ImGui::EndPopup();
+  } else {
+    S.sug.open = false;  // closed (Esc, a click outside)
+  }
+  ImGui::PopStyleColor();
+}
+
 void drawWindows(App& a) {
+  drawSuggest(a);
   drawTyping(a);
   drawPopover(a);
   drawKeyEditor(a);
@@ -1397,9 +1520,25 @@ int readFromSelection(App& a) {
     for (const hm::ChordReading& r : got) hm::placeChord(h, ids, r.start, r.length, r.spell);
   });
   char b[96];
-  std::snprintf(b, sizeof b, i18n::tr("%zu chords read into the chord lane%s"), got.size(), notes.empty() ? i18n::tr(" (from audio: check them)") : "");
+  std::snprintf(b, sizeof b, "%s", i18n::pluralf(static_cast<long>(got.size()), "%zu chord read into the chord lane%s", "%zu chords read into the chord lane%s", got.size(), notes.empty() ? i18n::tr(" (from audio: check them)") : "").c_str());
   a.notify(b);
   return static_cast<int>(got.size());
+}
+
+bool chordTonesAt(const Song& s, Tick songTick, bool tones[12]) {
+  const HarmonyChord* c = hm::chordAt(s.harmony, songTick);
+  if (!c) return false;
+  const auto pcs = hm::pitchClasses(c->spell);
+  for (size_t i = 0; i < 12; ++i) tones[i] = pcs[i];
+  return true;
+}
+
+Tick patternAt(App& a, ObjectId pattern) {
+  return ops::patternSongPosition(a.doc.song(), pattern, a.pianoFromClip, static_cast<Tick>(a.engine.position()));
+}
+
+Tick patternOrigin(App& a, ObjectId pattern) {
+  return ops::patternOrigin(a.doc.song(), pattern, a.pianoFromClip, static_cast<Tick>(a.engine.position()));
 }
 
 void pianoItems(App& a) {
@@ -1409,17 +1548,9 @@ void pianoItems(App& a) {
   ui::Hint("Tint the rows of the tones of the song's chord over them (the chord lane)");
   bool sn = a.settings.getBool("piano.snapChordTones");
   if (ImGui::MenuItem(i18n::tr("Snap to chord tones"), nullptr, &sn, has)) a.settings.set("piano.snapChordTones", sn);
-  ui::Hint("Drawn notes land on the nearest tone of the chord over them");
+  ui::Hint("Drawn, moved and played notes land on the nearest tone of the chord over them");
   if (ImGui::MenuItem(i18n::tr("Melody..."), nullptr, false, a.doc.song().pattern(a.curPattern) && a.doc.song().channel(a.selChannel))) melodyui::open(a);
   ui::Hint("Write a melody over the song's chords: try ideas as ghost notes, Keep the one you like");
-}
-
-bool chordTonesAt(const Song& s, Tick songTick, bool tones[12]) {
-  const HarmonyChord* c = hm::chordAt(s.harmony, songTick);
-  if (!c) return false;
-  const auto pcs = hm::pitchClasses(c->spell);
-  for (size_t i = 0; i < 12; ++i) tones[i] = pcs[i];
-  return true;
 }
 
 int snapToChordTone(const Song& s, Tick songTick, int pitch) {
@@ -1448,6 +1579,9 @@ void viewItems(App& a) {
   bool shown = a.settings.getBool("view.chordLane") || a.doc.song().harmony.showsLane();
   if (ImGui::MenuItem(i18n::tr("Show the chord lane"), nullptr, &shown, !a.doc.song().harmony.showsLane())) a.settings.set("view.chordLane", shown);
   ui::Hint("The song's chords under the ruler (always shown once the song has a chord)");
+  bool nx = a.settings.getBool("view.nextChord");
+  if (ImGui::MenuItem(i18n::tr("Show next chord"), nullptr, &nx)) a.settings.set("view.nextChord", nx);
+  ui::Hint("While the song plays, outline the next chord in its last beat (and its tones on the piano keyboard)");
   bool f = folded(a);
   if (ImGui::MenuItem(i18n::tr("Fold the chord lane"), nullptr, &f, laneHeight(a, a.doc.song()) > 0)) a.settings.set("view.chordLaneFolded", f);
   ImGui::EndMenu();
@@ -1502,6 +1636,10 @@ std::string devReport(App& a) {
     std::snprintf(buf, sizeof buf, "  trackercol 1 chords %d width %.1f cut %d head \"%s\"\n", gDevTrk.chords, gDevTrk.x1 - gDevTrk.x0, gDevTrk.cut,
                   gDevTrk.head.c_str());
     r += buf;
+    if (ImGui::GetFrameCount() - gDevTrk.nextFrame <= 2) {  // K-477 H6
+      std::snprintf(buf, sizeof buf, "  trackernext %d\n", gDevTrk.nextRow);
+      r += buf;
+    }
   }
   if (ImGui::GetFrameCount() - gDevTrk.keyFrame <= 2)
     for (const std::string& k : gDevTrk.keys) r += "  orderkey " + k + "\n";
@@ -1512,6 +1650,16 @@ std::string devReport(App& a) {
   if (S.pop.open) {
     std::snprintf(buf, sizeof buf, "  popover %.1f %.1f %.1f %.1f\n", S.pop.min.x, S.pop.min.y, S.pop.max.x, S.pop.max.y);
     r += buf;
+  }
+  if (S.sug.plusShown) {  // K-477 H6
+    std::snprintf(buf, sizeof buf, "  plus %.1f %.1f %.1f %.1f\n", S.sug.plusMin.x, S.sug.plusMin.y, S.sug.plusMax.x, S.sug.plusMax.y);
+    r += buf;
+  }
+  if (S.sug.open) {
+    std::snprintf(buf, sizeof buf, "  suggest %.1f %.1f %.1f %.1f", S.sug.min.x, S.sug.min.y, S.sug.max.x, S.sug.max.y);
+    r += buf;
+    for (size_t i = 0; i < S.sug.list.size(); ++i) r += std::string(" | ") + hm::format(S.sug.list[i].spell) + ": " + S.sug.list[i].line;
+    r += "\n";
   }
   int i = 0;
   for (const HarmonyChord& c : s.harmony.chords) {
@@ -1535,6 +1683,11 @@ std::string devReport(App& a) {
   return r;
 }
 
+void devTrackerNext(int row) {
+  gDevTrk.nextRow = row;
+  gDevTrk.nextFrame = ImGui::GetFrameCount();
+}
+
 void devTrackerColumn(float x0, float x1, float body0, float rowH, int firstRow, int chords, int cut, const std::string& head) {
   gDevTrk.frame = ImGui::GetFrameCount();
   gDevTrk.x0 = x0, gDevTrk.x1 = x1, gDevTrk.body0 = body0, gDevTrk.rowH = rowH, gDevTrk.firstRow = firstRow, gDevTrk.chords = chords;
@@ -1551,6 +1704,17 @@ void devOrderKey(const std::string& key) {
 bool trackerChordPoint(int row, ImVec2& out) {
   if (ImGui::GetFrameCount() - gDevTrk.frame > 2) return false;
   out = ImVec2(std::round((gDevTrk.x0 + gDevTrk.x1) * 0.5f), std::round(gDevTrk.body0 + (static_cast<float>(row - gDevTrk.firstRow) + 0.5f) * gDevTrk.rowH));
+  return true;
+}
+
+bool plusCentre(ImVec2& out) {  // K-477 H6 (dev)
+  if (!S.sug.plusShown) return false;
+  out = ImVec2((S.sug.plusMin.x + S.sug.plusMax.x) * 0.5f, (S.sug.plusMin.y + S.sug.plusMax.y) * 0.5f);
+  return true;
+}
+bool suggestRowCentre(int i, ImVec2& out) {  // K-477 H6 (dev): option i (1-based)
+  if (!S.sug.open || i < 1 || i > static_cast<int>(S.sug.list.size()) || i > 3) return false;
+  out = ImVec2((S.sug.rowMin[i - 1].x + S.sug.rowMax[i - 1].x) * 0.5f, (S.sug.rowMin[i - 1].y + S.sug.rowMax[i - 1].y) * 0.5f);
   return true;
 }
 

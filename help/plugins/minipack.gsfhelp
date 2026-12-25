@@ -1,0 +1,77 @@
+--- topic
+id: plugin[gl.minipack]
+kind: window
+title: Pack
+summary: A leveller that pulls the level towards a set threshold.
+keywords: [leveller, compressor, dynamics, level]
+tags: [plugins, effects]
+status: draft
+---
+Amount sets how strongly it pulls, and above 100% louder parts end up quieter. Attack and Release set the timing and Detect reacts to peaks or RMS; both sides always share one level.
+
+--- topic
+id: plugin[gl.minipack]/params/threshold
+kind: pluginParam
+param: 0
+title: Threshold
+summary: The level the leveller pulls the sound towards.
+keywords: [threshold, target, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipack]/params/amount
+kind: pluginParam
+param: 1
+title: Amount
+summary: How strongly the level is pulled; above 100% louder parts end up quieter.
+keywords: [amount, strength]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipack]/params/attack
+kind: pluginParam
+param: 2
+title: Attack
+summary: How fast the level is turned down.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipack]/params/release
+kind: pluginParam
+param: 3
+title: Release
+summary: How fast the level comes back up.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipack]/params/link
+kind: pluginParam
+param: 4
+title: Link
+summary: How much the louder side drives the level of both.
+keywords: [link, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Both sides always share one level.
+
+--- topic
+id: plugin[gl.minipack]/params/detect
+kind: pluginParam
+param: 5
+title: Detect
+summary: Reacts to peaks or to average level (RMS).
+keywords: [detect, peak, rms]
+tags: [plugins, effects]
+status: draft
+---

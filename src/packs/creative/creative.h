@@ -15,6 +15,7 @@
 #include <cstring>
 #include <string>
 #include "../../engine/MEnv.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::creative {
 
@@ -162,8 +163,8 @@ inline void parse(const char* data, OctaBank& b) {
       if (e && e->n > 0) {
         b.index[v[0]][v[1]][v[2]] = static_cast<int16_t>(e - b.pool);
         if (v[2] < kPatterns) {
-          b.loopS[v[0]][v[1]][v[2]] = static_cast<int8_t>(std::clamp(v[3], -1L, static_cast<long>(e->n - 1)));
-          b.loopE[v[0]][v[1]][v[2]] = static_cast<int8_t>(std::clamp(v[4], -1L, static_cast<long>(e->n - 1)));
+          b.loopS[v[0]][v[1]][v[2]] = static_cast<int8_t>(gl::clampSafe(v[3], -1L, static_cast<long>(e->n - 1)));
+          b.loopE[v[0]][v[1]][v[2]] = static_cast<int8_t>(gl::clampSafe(v[4], -1L, static_cast<long>(e->n - 1)));
         }
       } else if (e) {
         --b.used;

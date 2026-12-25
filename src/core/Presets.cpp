@@ -2,6 +2,7 @@
 #include "Presets.h"
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -10,6 +11,7 @@
 #include "Project.h"
 #include "ProjectInterop.h"
 #include "../host/PresetFormats.h"
+#include "../packs/Packs.h"
 #include "../packs/plasma/plasma.h"
 
 namespace gl {
@@ -99,19 +101,59 @@ std::string safePresetName(const std::string& name) {
   return s.empty() ? "Preset" : s;
 }
 
+std::string presetTypeFolder(const std::string& type) {
+  static const char kHex[] = "0123456789ABCDEF";
+  std::string out;
+  for (unsigned char ch : type) {
+    if (ch < 0x20 || ch == 0x7F || std::strchr("<>:\"/\\|?*%", ch)) {
+      out += '%';
+      out += kHex[ch >> 4];
+      out += kHex[ch & 15];
+    } else {
+      out += static_cast<char>(ch);
+    }
+  }
+  return out;
+}
+
+std::string presetTypeOfFolder(const std::string& folder) {
+  const auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+  std::string out;
+  for (size_t i = 0; i < folder.size(); ++i) {
+    if (folder[i] == '%' && i + 2 < folder.size() && hex(folder[i + 1]) >= 0 && hex(folder[i + 2]) >= 0) {
+      out += static_cast<char>(hex(folder[i + 1]) * 16 + hex(folder[i + 2]));
+      i += 2;
+    } else {
+      out += folder[i];
+    }
+  }
+  return out;
+}
+
 std::vector<PresetEntry> listPresets(const std::string& root, const std::string& type) {
-  return listDir(fs::path(root) / type, type == packs::plasma::kType);
+  const bool plasma = type == packs::plasma::kType;
+  std::vector<PresetEntry> out = listDir(fs::u8path(root) / fs::u8path(presetTypeFolder(type)), plasma);
+  // Presets saved before in a folder named the type itself (where the system allowed it) stay listed.
+  if (presetTypeFolder(type) != type) {
+    std::vector<PresetEntry> older = listDir(fs::u8path(root) / fs::u8path(type), plasma);
+    if (!older.empty()) {
+      out.insert(out.end(), std::make_move_iterator(older.begin()), std::make_move_iterator(older.end()));
+      std::stable_sort(out.begin(), out.end(), [](const PresetEntry& a, const PresetEntry& b) {
+        if (a.folder.empty() != b.folder.empty()) return a.folder.empty();
+        return a.folder != b.folder ? a.folder < b.folder : a.name < b.name;
+      });
+    }
+  }
+  return out;
 }
 
 bool loadPreset(const std::string& file, const std::string& type, PluginState& out) {
   const std::string ext = lowerExt(fs::u8path(file));
-  if (type == packs::plasma::kType && (ext == ".serumpreset" || ext == ".fxp" || ext == ".vital" || ext == ".vitalbank")) {
-    packs::plasma::ImportReport rep;
-    return packs::plasma::openPresetFile(file, out, rep);
-  }
-  if (isHostedType(type) && host::presets::isPluginPresetExtension(file)) {
-    return host::presets::importForPlugin(file, type, out);
-  }
+  // K-484: Plasma's Serum / Vital presets and third-party plugins' own preset files, through the
+  // registry (a single-plugin file links only its own plugin's readers).
+  bool handled = false;
+  const bool ok = packs::loadForeignPreset(file, ext, type, out, handled);
+  if (handled) return ok;
   Json j;
   if (!readJson(file, j)) return false;
   const std::string ftype = j.text("type");
@@ -137,7 +179,7 @@ std::string presetSamplesFolder(const std::string& file) {
 }
 
 bool savePreset(const std::string& root, const PluginState& st, const std::string& relName, const std::string& source, bool exact) {
-  return savePresetFile((fs::u8path(root) / fs::u8path(st.type) / fs::u8path(relName + ".json")).u8string(), st, source, exact);
+  return savePresetFile((fs::u8path(root) / fs::u8path(presetTypeFolder(st.type)) / fs::u8path(relName + ".json")).u8string(), st, source, exact);
 }
 
 bool savePresetFile(const std::string& path, const PluginState& stIn, const std::string& source, bool exact, int* carried) {
@@ -148,6 +190,7 @@ bool savePresetFile(const std::string& path, const PluginState& stIn, const std:
   // it, named relative to it: the preset keeps its sound after the cache is cleared or the project
   // is gone. Files from the person's own folders are only referred to.
   PluginState st = stIn;
+  if (const PluginInfo* info = findPlugin(st.type)) st.data = withInstanceData(*info, st.data, "");  // (K-541: Furrow's locks)
   const int n = bundleStateFiles(st, presetSamplesFolder(path), file.parent_path().u8string(), gridlineFileRoots());
   if (carried) *carried = n;
   Json j = stateJson(st);

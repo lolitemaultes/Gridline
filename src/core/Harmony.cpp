@@ -4,10 +4,12 @@
 #include <cmath>
 #include <set>
 #include "ChordTools.h"
+#include "I18n.h"
 #include "Json.h"
 #include "MidiFile.h"
 #include "NoteTools.h"
 #include "Song.h"
+#include "ClampSafe.h"
 
 namespace gl::harmony {
 
@@ -185,7 +187,7 @@ bool moveChord(Harmony& h, ObjectId id, Tick start, Tick length) {
 ObjectId setKey(Harmony& h, Song& ids, Tick pos, int root, int scale) {
   pos = std::max<Tick>(0, pos);
   root = ((root % 12) + 12) % 12;
-  scale = std::clamp(scale, 0, scaleCount() - 1);
+  scale = gl::clampSafe(scale, 0, scaleCount() - 1);
   for (auto& k : h.keys)
     if (k.pos == pos) {
       k.root = root;
@@ -267,7 +269,7 @@ void normalize(Harmony& h) {
   for (auto& k : h.keys) {
     if (k.id == kNoId || k.pos < 0 || !seen.insert(k.id).second) continue;
     k.root = ((k.root % 12) + 12) % 12;
-    k.scale = std::clamp(k.scale, 0, scaleCount() - 1);
+    k.scale = gl::clampSafe(k.scale, 0, scaleCount() - 1);
     keys.push_back(k);
   }
   std::stable_sort(chords.begin(), chords.end(), chordLess);
@@ -338,7 +340,7 @@ void fromJson(const Json& j, Harmony& out) {
       k.id = idOf(jk);
       k.pos = tickOf(jk, "pos");
       k.root = jsonInt<int>(std::clamp(jk.num("root", 0), 0.0, 11.0));
-      k.scale = jsonInt<int>(std::clamp(jk.num("scale", 1), 0.0, static_cast<double>(scaleCount() - 1)));
+      k.scale = jsonInt<int>(gl::clampSafe(jk.num("scale", 1), 0.0, static_cast<double>(scaleCount() - 1)));
       out.keys.push_back(k);
     }
   if (const Json* chords = j.find("chords"); chords && chords->is(Json::Type::Array))
@@ -375,11 +377,14 @@ MidiFileData chordTrackMidi(const Song& song, const MidiOptions& o) {
   Tick end = song.lengthTicks();
   for (const auto& sp : spans) end = std::max(end, sp.end);
   for (const auto& k : song.harmony.keys) end = std::max(end, k.pos + 1);
-  MidiFileData d = songRangeToMidi(song, 0, std::max<Tick>(end, 1), mo);
+  // K-489: from the song's start (after the live area, a clip grid's storage), as the song's MIDI export
+  const Tick org = std::max<Tick>(0, song.live.areaEnd);
+  MidiFileData d = songRangeToMidi(song, org, std::max<Tick>(end, org + 1), mo);
   d.tracks.clear();
   d.markers.clear();
   if (o.keys)
-    for (const auto& k : song.harmony.keys) d.markers.push_back({k.pos, "Key: " + keyName(k)});
+    for (const auto& k : song.harmony.keys)
+      if (k.pos >= org) d.markers.push_back({k.pos - org, "Key: " + keyName(k)});
   MidiTrack tr;
   tr.name = "Chords";
   tr.channel = 0;
@@ -387,7 +392,8 @@ MidiFileData chordTrackMidi(const Song& song, const MidiOptions& o) {
   const int vel = std::clamp(o.velocity, 1, 127);
   for (const auto& sp : spans) {
     const HarmonyChord& c = *sp.chord;
-    if (o.symbols) d.markers.push_back({sp.start, c.symbol()});
+    if (sp.start < org) continue;
+    if (o.symbols) d.markers.push_back({sp.start - org, c.symbol()});
     const int root = base + c.spell.root;
     std::set<int> pitches;
     for (int st : tones(c.spell)) {
@@ -398,7 +404,7 @@ MidiFileData chordTrackMidi(const Song& song, const MidiOptions& o) {
       const int b = (c.spell.bass >= 0 ? c.spell.bass : c.spell.root) + base - 12;
       if (b >= 0 && b <= 127) pitches.insert(b);
     }
-    for (int p : pitches) tr.notes.push_back({sp.start, sp.end - sp.start, p, vel, 0});
+    for (int p : pitches) tr.notes.push_back({sp.start - org, sp.end - sp.start, p, vel, 0});
   }
   std::stable_sort(d.markers.begin(), d.markers.end(), [](const MidiMarker& a, const MidiMarker& b) { return a.tick < b.tick; });
   if (!tr.notes.empty()) d.tracks.push_back(std::move(tr));
@@ -460,12 +466,13 @@ chord::Chord chordOf(const ChordSpell& in) {
   return c;
 }
 
-std::vector<ObjectId> placeProgression(Harmony& h, Song& ids, const chord::ChordProgression& p, Tick start) {
+std::vector<ObjectId> placeProgression(Harmony& h, Song& ids, const chord::ChordProgression& p, Tick start, Tick notBefore) {
   std::vector<ObjectId> out;
   for (size_t i = 0; i < p.chords.size(); ++i) {
     const Tick len = chord::chordLength(p, i);
-    if (len <= 0) continue;
-    out.push_back(placeChord(h, ids, start + chord::chordStart(p, i), len, spellOf(p.chords[i], p.key, p.scale)));
+    const Tick at = start + chord::chordStart(p, i), from = std::max(at, notBefore);
+    if (len <= 0 || at + len <= from) continue;
+    out.push_back(placeChord(h, ids, from, at + len - from, spellOf(p.chords[i], p.key, p.scale)));
   }
   return out;
 }
@@ -491,6 +498,50 @@ chord::ChordProgression progressionOf(const Harmony& h, Tick from, Tick to, int 
   }
   if (!p.chords.empty()) p.chordLength = p.chords.front().length;
   return p;
+}
+
+// ---------------------------------------------------------------- K-477 H2 ----
+
+std::string toneRole(const harmony::ChordSpell& c, int pitch) {
+  const int iv = (((pitch - c.root) % 12) + 12) % 12;
+  for (int t : harmony::tones(c)) {
+    if (t % 12 != iv) continue;
+    switch (t) {
+      case 0: return i18n::N_("root");
+      case 2: return i18n::N_("2nd");
+      case 3:
+      case 4: return i18n::N_("3rd");
+      case 5: return i18n::N_("4th");
+      case 6: return i18n::N_("flat 5th");
+      case 7: return i18n::N_("5th");
+      case 8: return i18n::N_("sharp 5th");
+      case 9: return i18n::N_("6th");
+      case 10:
+      case 11: return i18n::N_("7th");
+      case 13: return i18n::N_("flat 9th");
+      case 14: return i18n::N_("9th");
+      case 15: return i18n::N_("sharp 9th");
+      case 17: return i18n::N_("11th");
+      case 18: return i18n::N_("sharp 11th");
+      case 20: return i18n::N_("flat 13th");
+      case 21: return i18n::N_("13th");
+      default: return "";
+    }
+  }
+  if (c.bass >= 0 && ((pitch % 12) + 12) % 12 == c.bass % 12) return i18n::N_("bass");
+  return "";
+}
+
+std::vector<int> voiceFrom(const harmony::ChordSpell& c, int pitch) {
+  std::vector<int> out;
+  const int bassPc = ((c.bass >= 0 ? c.bass : c.root) % 12 + 12) % 12;
+  int low = pitch;
+  while (low >= 0 && ((low % 12) + 12) % 12 != bassPc) --low;
+  if (low < 0) low = bassPc;
+  const auto pcs = harmony::pitchClasses(c);
+  for (int p = low; p <= 127 && p < low + 12; ++p)
+    if (p == low || pcs[static_cast<size_t>(p % 12)]) out.push_back(p);
+  return out;
 }
 
 }  // namespace gl::harmony

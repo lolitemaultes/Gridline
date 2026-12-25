@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include "../core/Automation.h"
+#include "../core/ClipGain.h"
 #include "../core/PluginParams.h"
 #include "ClipOps.h"
 #include "ClipSource.h"
 #include "TimeStretch.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::cliptosampler {
 
@@ -47,8 +49,8 @@ Window fileWindow(double a, double b, double seconds, bool reversed) {
     w.start = a;
     w.end = b;
   }
-  w.start = std::clamp(w.start, 0.0, seconds);
-  w.end = std::clamp(w.end, w.start, seconds);
+  w.start = gl::clampSafe(w.start, 0.0, seconds);
+  w.end = gl::clampSafe(w.end, w.start, seconds);
   return w;
 }
 
@@ -109,6 +111,25 @@ PluginState samplerFor(const Clip& c, const Channel& src, const Window& w) {
   }
   if (keepPitch && resamples) set(st, pp::SmpStretchMode, 1);
   return st;
+}
+
+void applyLevels(Channel& ch, float gain, float pan, const Song& song, const Clip& c, const Window& w) {
+  ch.gain = std::clamp(gain * clipgain::playGain(c.gain), 0.0f, 2.0f);
+  ch.pan = std::clamp(pan + (std::isfinite(c.pan) ? c.pan : 0.0f), -1.0f, 1.0f);
+  double seconds = w.end - w.start;  // how long it plays: the clip's length (a looping clip: one pass)
+  const Tick len = song.clipLength(c);
+  if (!c.loop && len > 0) {
+    TempoMap map;
+    map.build(song);
+    seconds = map.secondsAt(static_cast<double>(c.start + len)) - map.secondsAt(static_cast<double>(c.start));
+  }
+  if (!(seconds > 0)) return;
+  if (c.fadeIn > 0) set(ch.plugin, pp::SmpFadeIn, std::min(0.5, c.fadeIn / seconds));
+  if (c.fadeOut > 0) set(ch.plugin, pp::SmpFadeOut, std::min(0.5, c.fadeOut / seconds));
+}
+
+void applyOutput(Channel& ch, const Song& song, ObjectId track) {
+  if (song.mixerTrack(track)) ch.mixerTrack = track;
 }
 
 std::string channelName(const Song& song, const Clip& c) {

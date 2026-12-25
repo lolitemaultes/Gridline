@@ -21,9 +21,11 @@ enum PocketParam {
   PkDelay, PkDelayTime, PkDelayFeedback, PkDelayFilter, PkDelayMix,
   PkChorus, PkChorusRate, PkChorusDepth, PkChorusMix,
   PkPhaser, PkPhaserRate, PkPhaserWidth, PkPhaserFeedback, PkPhaserMix, PkPhaserFreq,
+  PkLevel,  // K-481: the output level (100 %: as before; older states read the default)
   PkCount
 };
-static_assert(PkCount == 43, "reference layout");
+constexpr int kPkRefCount = PkLevel;  // the reference layout (an FL state carries these 43; Level is Gridline's own)
+static_assert(kPkRefCount == 43, "reference layout");
 
 // The oscillator kind's reader stack (pocket_dsp.cpp, used by the voices and the editor's picture): for kind
 // 0..9, mod position m and base frequency f, fills each reader's frequency, level (a negative level is an

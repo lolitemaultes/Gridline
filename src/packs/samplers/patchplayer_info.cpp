@@ -12,6 +12,7 @@ ParamDesc lin(const char* n, const char* u, double mn, double mx, double d) {
 ParamDesc lg(const char* n, const char* u, double mn, double mx, double d) {
   return ParamDesc{n, u, mn, mx, d, ParamKind::Continuous, ParamScale::Log, {}};
 }
+ParamDesc tog(const char* n, double d) { return ParamDesc{n, "", 0, 1, d, ParamKind::Toggle, ParamScale::Linear, {}}; }
 ParamDesc ch(const char* n, std::vector<std::string> c, double d) {
   double mx = static_cast<double>(c.size() - 1);
   return ParamDesc{n, "", 0, mx, d, ParamKind::Choice, ParamScale::Linear, std::move(c)};
@@ -69,6 +70,20 @@ PluginInfo patchPlayerInfo() {
   p.params[PpVibRate] = lg("Vibrato rate", "Hz", 0.1, 20, 5);
   p.params[PpVibDelay] = lin("Vibrato delay", "ms", 0, 5000, 0);
   p.params[PpModWheel] = lin("Mod wheel", "ct", 0, 200, 50);
+  // K-499 batch 4: the built-in effects. Amount scales the SoundFont's own sends (100 %: as the file sets them).
+  p.params[PpRevOn] = tog("Reverb on", 1);
+  p.params[PpRevRoute] = ch("Reverb route", {"Built-in", "To mixer"}, PpRouteBuiltIn);
+  p.params[PpRevAmount] = lin("Reverb amount", "%", 0, 2, 1);
+  p.params[PpRevRoom] = lin("Reverb room", "%", 0, 1, 0.5);
+  p.params[PpChoOn] = tog("Chorus on", 1);
+  p.params[PpChoRoute] = ch("Chorus route", {"Built-in", "To mixer"}, PpRouteBuiltIn);
+  p.params[PpChoAmount] = lin("Chorus amount", "%", 0, 2, 1);
+  p.params[PpChoRate] = lg("Chorus rate", "Hz", 0.05, 5, 0.6);
+  p.params[PpChoDepth] = lin("Chorus depth", "%", 0, 1, 0.5);
+  p.params[PpRevTone] = lin("Reverb tone", "%", 0, 1, 0.5);  // the tail's brightness (damping in the combs)
+  // States saved before the built-in effects keep today's routing (their sends on outputs 2 and 3).
+  p.legacyDefaults.push_back({PpRevRoute, static_cast<float>(PpRouteMixer)});
+  p.legacyDefaults.push_back({PpChoRoute, static_cast<float>(PpRouteMixer)});
   p.presets = {
       {"As the file plays it", {}},
       {"Soft and wide", {{PpVelocity, 1.f}, {PpReverb, 0.35f}, {PpChorus, 0.25f}, {PpEnvMode, 1.f}, {PpReleaseScale, 1.6f}}},
@@ -76,6 +91,18 @@ PluginInfo patchPlayerInfo() {
                            {PpVibRate, 5.5f}, {PpVibDelay, 250.f}}},
       {"Darker", {{PpCutoff, -0.35f}, {PpResonance, 0.15f}}},
       {"Slow swell", {{PpEnvMode, 1.f}, {PpAttackScale, 6.f}, {PpReleaseScale, 2.5f}, {PpReverb, 0.3f}}},
+      // K-481 (2026-12-16): eleven more ways to play whichever SoundFont is loaded (target 16).
+      {"Brighter", {{PpCutoff, 0.3f}}},
+      {"Hall wash", {{PpReverb, 0.6f}, {PpRevRoom, 0.85f}}},
+      {"Dry and close", {{PpRevOn, 0.f}, {PpChoOn, 0.f}}},
+      {"Octave down", {{PpTranspose, -12.f}}},
+      {"Octave up", {{PpTranspose, 12.f}}},
+      {"Short pluck", {{PpEnvMode, 2.f}, {PpAttack, 0.001f}, {PpDecay, 0.3f}, {PpSustain, 0.f}, {PpRelease, 0.2f}}},
+      {"Pad envelope", {{PpEnvMode, 2.f}, {PpAttack, 0.8f}, {PpDecay, 2.f}, {PpSustain, 0.8f}, {PpRelease, 2.f}, {PpReverb, 0.3f}}},
+      {"Hard velocity", {{PpVelocity, 2.f}}},
+      {"Even velocity", {{PpVelocity, 3.f}}},
+      {"Detuned chorus", {{PpFine, 8.f}, {PpChorus, 0.6f}, {PpChoDepth, 0.7f}}},
+      {"Late vibrato", {{PpVibMode, 1.f}, {PpVibDepth, 40.f}, {PpVibRate, 4.f}, {PpVibDelay, 400.f}}},
   };
   return p;
 }

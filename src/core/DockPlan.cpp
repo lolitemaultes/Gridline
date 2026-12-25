@@ -4,6 +4,7 @@
 #include <cmath>
 #include <set>
 #include "Json.h"
+#include "ClampSafe.h"
 
 namespace gl::dockplan {
 
@@ -226,8 +227,8 @@ Float fitInto(const Float& f, float w, float h) {
   Float r = f;
   r.w = std::max(60.0f, std::min(r.w, w));
   r.h = std::max(60.0f, std::min(r.h, h));
-  r.x = std::clamp(r.x, 0.0f, std::max(0.0f, w - r.w));
-  r.y = std::clamp(r.y, 0.0f, std::max(0.0f, h - r.h));
+  r.x = gl::clampSafe(r.x, 0.0f, std::max(0.0f, w - r.w));
+  r.y = gl::clampSafe(r.y, 0.0f, std::max(0.0f, h - r.h));
   return r;
 }
 

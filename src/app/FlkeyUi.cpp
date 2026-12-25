@@ -14,6 +14,7 @@
 #include <memory>
 #include <sstream>
 #include "App.h"
+#include "CaptureUi.h"
 #include "MenuParityUi.h"
 #include "Midi.h"
 #include "PluginUI.h"
@@ -60,11 +61,7 @@ class Host final : public flkey::Host {
       a_.playedNoteOff(ch, pitch);
     }
   }
-  int scoreLog() override {
-    const int n = menuparity::dumpScoreLogNow(a_, 5 * 60.0);  // the last five minutes
-    if (n > 0) a_.notify(std::to_string(n) + " notes put into the pattern");
-    return n;
-  }
+  int scoreLog() override { return capture::run(a_); }  // K-479: the score-log button is Capture what I just played
   double now() const override { return wallNow(); }
   std::string stepPreset(int by) override {  // the plugin window's preset arrows, on the selected channel
     const Channel* c = a_.doc.song().channel(a_.selChannel);
@@ -88,7 +85,11 @@ struct Device {
   std::unique_ptr<script::ControllerHost> huiHost;
   std::unique_ptr<mackie::Surface> hui;
 };
-std::map<std::string, Device> devices;  // by input port name
+// By input port name. K-484: made on first use: a map made at start-up kept this whole file in every single-plugin file.
+std::map<std::string, Device>& devices() {
+  static std::map<std::string, Device> m;
+  return m;
+}
 
 // The model a configured input drives, nullptr when it is not an FLkey's DAW port.
 const flkey::Model* modelFor(const std::string& name, const std::string& type) {
@@ -138,7 +139,7 @@ void flkeyTick(App& a) {
     if (const MidiInputConfig* c = a.midi->inputConfig(name); c && c->enabled && c->controllerType != "none")
       if (const flkey::Model* m = modelFor(name, c->controllerType)) want[name] = m;
   // Gone or changed: a keyboard still plugged in goes back to standalone.
-  for (auto it = devices.begin(); it != devices.end();) {
+  for (auto it = devices().begin(); it != devices().end();) {
     auto w = want.find(it->first);
     if (w != want.end() && w->second == it->second.model) {
       ++it;
@@ -147,13 +148,13 @@ void flkeyTick(App& a) {
     const bool present = std::find(a.midi->inputs.begin(), a.midi->inputs.end(), it->first) != a.midi->inputs.end();
     if (present && it->second.surface) it->second.surface->disconnect();
     logging::info("midi", it->first + ": " + it->second.model->name + (present ? " released" : " unplugged"));
-    it = devices.erase(it);
+    it = devices().erase(it);
   }
   // New: the handshake.
   std::string overrides;
   bool overridesRead = false;
   for (const auto& [name, model] : want) {
-    if (devices.count(name)) continue;
+    if (devices().count(name)) continue;
     if (!overridesRead) overrides = readFile(a.configDir() + "/controllers/flkey.json"), overridesRead = true;
     Device d;
     d.model = model;
@@ -169,11 +170,11 @@ void flkeyTick(App& a) {
     logging::info("midi", name + ": " + model->name + " (DAW port), replies to " + (out.empty() ? std::string("no output found") : out));
     if (flkey::matchPort(name).sizeGuessed && !flkey::modelById(a.midi->inputConfig(name)->controllerType))
       logging::info("midi", name + ": the port name has no size; taken for the 49 (pick the model in Settings > MIDI)");
-    devices.emplace(name, std::move(d));
+    devices().emplace(name, std::move(d));
   }
   // Feedback, about 30 times a second (the surfaces throttle and send only changes).
   const double t = wallNow();
-  for (auto& [name, d] : devices) {
+  for (auto& [name, d] : devices()) {
     if (d.surface && d.surface->huiSeen() && !d.hui) {  // FLkey 2 in HUI: the HUI surface takes the port
       d.huiHost = makeAppControllerHost(a, name);
       const std::string out = d.output;
@@ -192,8 +193,8 @@ void flkeyTick(App& a) {
 
 bool flkeyMidi(App& a, const std::string& device, const MidiMessage& m) {
   (void)a;
-  auto it = devices.find(device);
-  if (it == devices.end()) return false;
+  auto it = devices().find(device);
+  if (it == devices().end()) return false;
   if (it->second.hui) {
     it->second.hui->onMidi(0, m);
     return true;
@@ -205,17 +206,17 @@ bool flkeyMidi(App& a, const std::string& device, const MidiMessage& m) {
   return true;  // the DAW port carries no notes to play
 }
 
-bool flkeyOwns(const std::string& device) { return devices.count(device) != 0; }
+bool flkeyOwns(const std::string& device) { return devices().count(device) != 0; }
 
 void flkeyShutdown() {
-  for (auto& [name, d] : devices)
+  for (auto& [name, d] : devices())
     if (d.surface) d.surface->disconnect();
-  devices.clear();
+  devices().clear();
 }
 
 std::vector<std::string> flkeyDescribe() {
   std::vector<std::string> out;
-  for (const auto& [name, d] : devices) {
+  for (const auto& [name, d] : devices()) {
     const flkey::Surface& s = *d.surface;
     char buf[512];
     std::snprintf(buf, sizeof buf, "\"%s\" model %s output \"%s\" connected %d hui %d page %s knobs \"%s\" step-page %d channel-bank %d mixer-bank %d pads",
@@ -227,7 +228,7 @@ std::vector<std::string> flkeyDescribe() {
       line += buf;
     }
     const auto k1 = s.controlText(0), f1 = s.controlText(8);
-    line += " channel " + std::to_string(d.host->selectedChannel()) + " knob1 \"" + k1.first + "=" + k1.second + "\" fader1 \"" + f1.first + "=" + f1.second + "\"";
+    line += " channel " + std::to_string(d.host->selectedChannel()) + " knob1 \"" + k1.first + "=" + k1.second + "\" fader1 \"" + f1.first + "=" + f1.second + "\"";  // count-ok: a channel number in a diagnostic line
     out.push_back(line);
   }
   return out;

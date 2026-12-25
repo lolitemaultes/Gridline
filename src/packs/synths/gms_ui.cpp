@@ -21,6 +21,7 @@
 #include "gms.h"
 #include "synths_dusk_ui.h"
 #include "hdr_parts.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::synths {
 
@@ -46,7 +47,7 @@ float pv(const PluginState& st, int k, float def = 0.0f) {
   audit::stateRead(k);
   return k >= 0 && static_cast<size_t>(k) < st.params.size() ? st.params[static_cast<size_t>(k)] : def;
 }
-int pint(const PluginState& st, int k, int def, int n) { return std::clamp(static_cast<int>(std::lround(pv(st, k, static_cast<float>(def)))), 0, n - 1); }
+int pint(const PluginState& st, int k, int def, int n) { return gl::clampSafe(static_cast<int>(std::lround(pv(st, k, static_cast<float>(def)))), 0, n - 1); }
 bool on(const PluginState& st, int k) { return pv(st, k) >= 0.5f; }
 
 struct Cols {
@@ -130,7 +131,7 @@ void filterDisplay(const dusk::Canvas& cv, const PluginState& st, ImVec2 p0, ImV
   const float padX = cv.d(6.0f), padT = cv.d(8.0f), padB = cv.d(15.0f);
   const float plotW = p1.x - p0.x - padX * 2.0f, top = p0.y + padT, bot = p1.y - padB;
   const float y0 = top + (bot - top) * 0.3f;
-  auto dbY = [&](double db) { return std::clamp(y0 - static_cast<float>(db) * ((bot - top) * 0.7f / 48.0f), top, bot); };
+  auto dbY = [&](double db) { return gl::clampSafe(y0 - static_cast<float>(db) * ((bot - top) * 0.7f / 48.0f), top, bot); };
   auto fx = [&](double hz) { return p0.x + padX + static_cast<float>(std::log(hz / 20.0) / std::log(1000.0)) * plotW; };
   static const double kHz[3] = {100.0, 1000.0, 10000.0};
   static const char* kLbl[3] = {"100", "1k", "10k"};
@@ -296,8 +297,9 @@ void synthPage(App& a, const PluginTarget& t, const dusk::Canvas& cv, const Plug
         std::snprintf(b, sizeof b, "%.2f", v);
         return std::string(b);
       });
-      duskx::toggleTone(a, t, cv, GOsc2Retrig, x + 60, ry + 2, 92, 22, tr("Phase reset"), true, K.osc, 9.4f);
-      duskx::toggleTone(a, t, cv, GOsc2Invert, x + 60, ry + 28, 92, 22, tr("Invert"), true, K.osc, 9.4f);
+      // K-542: worded switch faces (Phase reset was cut beside its pair)
+      duskx::toggleTone(a, t, cv, GOsc2Retrig, x + 60, ry + 2, 92, 22, tr("Phase reset"), false, K.osc, 9.4f);
+      duskx::toggleTone(a, t, cv, GOsc2Invert, x + 60, ry + 28, 92, 22, tr(C_("flip", "Invert")), false, K.osc, 9.4f);
     } else {
       duskx::knobCompact(a, t, cv, GNoise, x + 28, ry + 2, 24, tr("Noise"), 48, K.osc, false, false, fmtPct);
       // The engine's mix: osc 1 x (1 - mix 2)(1 - mix 3)(1 - noise), osc 2 x mix 2 (1 - mix 3)(1 - noise), ...
@@ -323,8 +325,9 @@ void synthPage(App& a, const PluginTarget& t, const dusk::Canvas& cv, const Plug
   }
   static const int up[4] = {GUniVoices, GUniDetune, GUniStereo, GUniPhase};
   static const char* un[4] = {"Voices", "Detune", "Stereo", "Phase"};
+  const auto uc = dusk::cellsByName(cv, un, 550.0f, 44.0f, nullptr, 9.4f, 0.0f);
   for (int i = 0; i < 4; ++i)
-    duskx::knobCompact(a, t, cv, up[i], 572 + 44.0f * static_cast<float>(i), 200, 22, tr(un[i]), 44, K.env, false, false,
+    duskx::knobCompact(a, t, cv, up[i], uc[static_cast<size_t>(i)].cx(), 200, 22, tr(un[i]), uc[static_cast<size_t>(i)].w, K.env, false, false,
                        i == 0 ? std::function<std::string(double)>(fmtInt) : std::function<std::string(double)>(fmtPct), 9.4f, 9.0f);
   duskx::toggleTone(a, t, cv, GUniRetrig, 550, 280, 176, 24, tr("Unison phase reset"), true, K.env, 9.4f);
   // ---- master and voice
@@ -344,14 +347,13 @@ void synthPage(App& a, const PluginTarget& t, const dusk::Canvas& cv, const Plug
                                                      return std::string(b);
                                                    }),
                        9.4f, 9.0f);
-  duskx::toggleTone(a, t, cv, GMono, 754, 172, 84, 22, tr("Mono"), true, K.osc, 9.4f);
+  dusk::voiceModeBar(a, t, cv, GMono, -1, 754, 172, 84, 22, K.osc, 9.4f);  // K-544 (user 12-18): Poly | Mono, one joined bar
   duskx::toggleTone(a, t, cv, GSlide, 754, 200, 84, 22, tr("Slide"), true, K.osc, 9.4f);
   duskx::knobCompact(a, t, cv, GSlideTime, 876, 170, 24, tr("Slide time"), 64, K.osc, false, !on(st, GSlide), fmtSec, 9.4f, 9.0f);
-  duskx::toggleTone(a, t, cv, GVelVol, 918, 172, 120, 22, tr("Velocity to level"), true, K.osc, 9.4f);
+  duskx::toggleTone(a, t, cv, GVelVol, 918, 172, 120, 22, tr("Velocity to level"), false, K.osc, 9.4f);  // K-542: a worded face (cut beside its pair)
   {
     auto [s0, s1] = dusk::well(cv, 754, 236, 284, 70);
-    duskx::outputScope(a, t, cv, s0, s1, K.osc);
-    duskx::tag(cv, 760, 239, tr("output"), cv.c.textDim);
+    duskx::outputScope(a, t, cv, s0, s1, K.osc, true);
   }
 
   // ---- ladder filter
@@ -412,19 +414,23 @@ void synthPage(App& a, const PluginTarget& t, const dusk::Canvas& cv, const Plug
     char nm[16];
     std::snprintf(nm, sizeof nm, "LFO %d", k + 1);
     dusk::cardTitle(cv, x + 10, y + 9, nm, true, false);
+    // K-545: the right column is as wide as the switch's name and its [Off | On] pair need in the interface language
+    // (ja: "Retrigger" was cut beside the wider pair), at least 96; the wave and the two dials give up that much
+    const float more = gl::clampSafe(dusk::onOffNeedW(cv, "Retrigger", 9.4f) - 96.0f, 0.0f, 24.0f);
+    const float cx = x + 130 - more, cw = 96 + more;
     {
-      auto [l0, l1] = dusk::well(cv, x + 10, y + 32, 112, 42);
+      auto [l0, l1] = dusk::well(cv, x + 10, y + 32, 112 - more, 42);
       lfoDisplay(cv, st, k, l0, l1, K.lfo);
     }
     static const int lg[4] = {0, 1, 6, 3};  // sine, triangle, saw down, square
-    duskx::glyphSwitch(a, t, cv, lfo(k, LfShape), x + 130, y + 32, 96, 20, lg, 4, K.lfo);
-    duskx::comboFieldCompact(a, t, cv, lfo(k, LfSync), x + 130, y + 56, 96, 20, nullptr, K.lfo, 9.4f);
+    duskx::glyphSwitch(a, t, cv, lfo(k, LfShape), cx, y + 32, cw, 20, lg, 4, K.lfo);
+    duskx::comboFieldCompact(a, t, cv, lfo(k, LfSync), cx, y + 56, cw, 20, nullptr, K.lfo, 9.4f);
     const int sync = pint(st, lfo(k, LfSync), 0, 3);
-    duskx::knobCompact(a, t, cv, lfo(k, LfAmt), x + 38, y + 80, 24, tr("Amount"), 56, K.lfo, true, false, fmtSPct, 9.4f, 9.0f);
-    duskx::knobCompact(a, t, cv, lfo(k, LfRate), x + 96, y + 80, 24, tr("Rate"), 56, K.lfo, false, sync != LyFree,
+    duskx::knobCompact(a, t, cv, lfo(k, LfAmt), x + 38 - more * 0.25f, y + 80, 24, tr("Amount"), 56 - more * 0.5f, K.lfo, true, false, fmtSPct, 9.4f, 9.0f);
+    duskx::knobCompact(a, t, cv, lfo(k, LfRate), x + 96 - more * 0.75f, y + 80, 24, tr("Rate"), 56 - more * 0.5f, K.lfo, false, sync != LyFree,
                        [](double v) { return duskx::fmtRateHz(v); }, 9.4f, 9.0f);
-    duskx::comboFieldCompact(a, t, cv, lfo(k, LfDiv), x + 130, y + 82, 96, 20, nullptr, K.lfo, 9.4f);
-    duskx::toggleTone(a, t, cv, lfo(k, LfRetrig), x + 130, y + 108, 96, 22, tr("Retrigger"), true, K.lfo, 9.4f);
+    duskx::comboFieldCompact(a, t, cv, lfo(k, LfDiv), cx, y + 82, cw, 20, nullptr, K.lfo, 9.4f);
+    duskx::toggleTone(a, t, cv, lfo(k, LfRetrig), cx, y + 108, cw, 22, tr("Retrigger"), true, K.lfo, 9.4f);
     duskx::tag(cv, x + 10, y + 142, tr("To"), cv.c.textDim);
     duskx::comboFieldCompact(a, t, cv, lfo(k, LfDest), x + 34, y + 136, 192, 22, nullptr, K.lfo);
     ImGui::PopID();
@@ -449,7 +455,7 @@ void synthPage(App& a, const PluginTarget& t, const dusk::Canvas& cv, const Plug
 // ------------------------------------------------------------ Effects + EQ page
 void effectsPage(App& a, const PluginTarget& t, const dusk::Canvas& cv, const PluginState& st, const Cols& K, double sr) {
   static const char* names[kFxSlots] = {"Distortion", "Bit crush", "Flanger", "Phaser", "Low pass", "High pass", "Delay", "Reverb", "Panner", "Gate"};
-  static const char* yNames[kFxSlots] = {"Tone", "Tone", "Feedback", "Feedback", "Q", "Q", "Tone", "Damping", "Spread", "Depth"};
+  static const char* yNames[kFxSlots] = {"Tone", "Tone", "Feedback", "Feedback", "Q", "Q", "Tone", "Damping", "Spread", "Floor"};
   for (int k = 0; k < kFxSlots; ++k) {
     ImGui::PushID(600 + k);
     const float x = 12 + 208.0f * static_cast<float>(k % 5), y = 78 + 228.0f * static_cast<float>(k / 5);
@@ -463,10 +469,11 @@ void effectsPage(App& a, const PluginTarget& t, const dusk::Canvas& cv, const Pl
     duskx::knobCompact(a, t, cv, fx(k, FfX), x + 40, y + 40, 32, tr(kFxX[k]), 64, K.fx, true, !fOn, fmtPct);
     duskx::knobCompact(a, t, cv, fx(k, FfY), x + 100, y + 40, 32, tr(yNames[k]), 64, K.fx, false, !fOn, fmtPct);
     duskx::knobCompact(a, t, cv, fx(k, FfLfo), x + 160, y + 40, 32, tr("LFO on X"), 64, K.lfo, false, !fOn, fmtSPct);
-    duskx::tag(cv, x + 10, y + 108, tr("X control's tempo LFO"), cv.c.textDim);
+    // (K-535: on the Delay the division is the echo time as well)
+    duskx::tag(cv, x + 10, y + 108, k == FxDelay ? tr("Echo time (also the X LFO)") : tr("X control's tempo LFO"), cv.c.textDim);
     static const int fg[4] = {0, 1, 5, 3};  // sine, triangle, saw up, square
     duskx::glyphSwitch(a, t, cv, fx(k, FfShape), x + 10, y + 126, 88, 22, fg, 4, K.lfo);
-    duskx::comboFieldCompact(a, t, cv, fx(k, FfDiv), x + 104, y + 126, 86, 22, nullptr, K.lfo, 9.4f);
+    duskx::comboFieldCompact(a, t, cv, fx(k, FfDiv), x + 106, y + 126, 84, 22, nullptr, K.lfo, 9.4f);  // K-544: 8 px from the shape row
     duskx::toggleTone(a, t, cv, fx(k, FfX4), x + 10, y + 154, 88, 22, tr("Times 4"), true, K.lfo, 9.4f);
     {
       // The X control over two LFO cycles: clamp(X + amount x LFO x 0.5, 0, 1), the engine's own law.
@@ -594,7 +601,7 @@ void drawGmsEditor(App& a, const PluginTarget& t, float width) {
     const float rx = hdr ? 80.0f : 420.0f;
     duskx::tag(cv, rx - 8, 52, tr("Effects"), cv.c.textDim, true);
     for (int k = 0; k < kFxSlots; ++k)
-      duskx::toggleTone(a, t, cv, fx(k, FfOn), rx + 63.0f * static_cast<float>(k), 46, 58, 22, rail[k], false, K.fx, 9.4f);
+      duskx::toggleTone(a, t, cv, fx(k, FfOn), rx + 63.0f * static_cast<float>(k), 46, 55, 22, rail[k], false, K.fx, 9.4f);  // K-544: 8 px apart
     ImGui::PopID();
   }
   if (page == 0) synthPage(a, t, cv, st, K, sr);

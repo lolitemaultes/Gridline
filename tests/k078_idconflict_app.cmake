@@ -15,8 +15,7 @@
 #   3. the LFO board popped out with an LFO, a Chaos and a Random card;
 #   4. a knob's right-click menu, its Modulate submenu included;
 #   5. channel settings (Clap, Bass) and a mixer slot's menu and effect list;
-#   6. Smooth: the lower pane's Audio editor (every section open) and the inspector;
-#   7. Tracker: the Advanced clip page (every tab), the classic Sample editor.
+#   6. Tracker: the Advanced clip page (every tab), the classic Sample editor.
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P k078_idconflict_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -177,15 +176,7 @@ finish(s)
 run(slotpick studio advanced "${s}")
 clean("a mixer slot's effect list" 1 "##Popup>=10")
 
-# ---- 6: Smooth, the lower pane's Audio editor and the inspector
-set(f 20)
-set(s "6 clipeditor dbl 70\n10 clipeditor unfold\n")
-sweep(s "Loupe|Inspector")
-finish(s)
-run(smooth logic advanced "${s}")
-clean("Smooth, the Audio editor and inspector" 1 "##celocal>=100;Inspector###Inspector/##part>=40")
-
-# ---- 7: Tracker, the Advanced clip page (every tab) and the classic Sample editor
+# ---- 6: Tracker, the Advanced clip page (every tab) and the classic Sample editor
 set(f 20)
 set(s "6 clipeditor dbl 70\n")
 foreach(t RANGE 0 11)

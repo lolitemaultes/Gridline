@@ -17,6 +17,7 @@
 #include "Shell.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::gamepadui {
 
@@ -32,6 +33,9 @@ struct State {
   bool l1 = false;
   int view = -1;  // the window the D-pad last stepped to (gamepad::viewCycle)
   int stickX = 0, stickY = 0;  // the left stick's last step (-1, 0, 1), so a held stick moves once
+  int rightX = 0, rightY = 0;   // K-556: where the right stick is held
+  gamepad::StickScroll scroll;
+  gamepad::ScreenKeyboard keyboard;
   bool notes = false;           // the note-entry layer
   int octave = gamepad::kDefaultOctave;
   int lastNote = -1;            // (dev) the last note played
@@ -105,7 +109,7 @@ void stepChannel(App& a, int dir) {
   for (size_t i = 0; i < chs.size(); ++i)
     if (chs[i].id == a.selChannel) at = static_cast<int>(i);
   const int n = static_cast<int>(chs.size());
-  at = at < 0 ? (dir > 0 ? 0 : n - 1) : std::clamp(at + dir, 0, n - 1);
+  at = at < 0 ? (dir > 0 ? 0 : n - 1) : gl::clampSafe(at + dir, 0, n - 1);
   a.selectChannel(chs[static_cast<size_t>(at)].id);
   a.notify(std::string(i18n::tr("Channel")) + ": " + chs[static_cast<size_t>(at)].name);
 }
@@ -145,6 +149,22 @@ void setNotes(App& a, bool on) {
               : i18n::tr("Note entry off"));
 }
 
+// Steam's on-screen keyboard (nothing happens outside Steam)
+void openKeyboard(bool open) {
+  if (S.openUrl) S.openUrl(open ? "steam://open/keyboard" : "steam://close/keyboard");
+}
+
+// K-556, Game mode only: the right stick as the mouse wheel, and Steam's keyboard with the text fields.
+void gameModeTurn(bool on) {
+  const double now = ImGui::GetTime();
+  const gamepad::Notches n = S.scroll.step(on && !S.open ? S.rightX : 0, on && !S.open ? S.rightY : 0, now);
+  if (n.right || n.down) ImGui::GetIO().AddMouseWheelEvent(static_cast<float>(-n.right), static_cast<float>(-n.down));
+  // (last frame's: a field that only shows its text asks for no keyboard)
+  const ImGuiPlatformImeData& field = ImGui::GetCurrentContext()->PlatformImeDataPrev;
+  const gamepad::ScreenKeyboard::Act k = S.keyboard.step(on, field.WantTextInput && field.WantVisible, now);
+  if (k != gamepad::ScreenKeyboard::Act::None) openKeyboard(k == gamepad::ScreenKeyboard::Act::Open);
+}
+
 void run(App& a, const std::string& cmd) {
   if (cmd.empty()) return;
   S.lastRun = cmd;
@@ -162,7 +182,7 @@ void run(App& a, const std::string& cmd) {
   } else if (cmd == "pad.notes") {
     setNotes(a, !S.notes);
   } else if (cmd == "pad.osk") {
-    if (S.openUrl) S.openUrl("steam://open/keyboard");  // Steam's on-screen keyboard (nothing happens outside Steam)
+    openKeyboard(true);
   } else if (!showView(a, cmd)) {
     S.queue.push_back(cmd);
   }
@@ -271,18 +291,25 @@ void drawPad(App& a) {
                               ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
   if (ImGui::Begin("##gamepadpad", nullptr, fl)) {
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(P.textDim), "%s", i18n::tr("Command pad   A runs   B closes   L1 + button: second command"));
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(P.textDim), "%s",
+                       S.gameModeSession ? i18n::tr("Command pad   A runs   B closes   L1 + button: second command   Right stick: scroll   R3: keyboard")
+                                         : i18n::tr("Command pad   A runs   B closes   L1 + button: second command"));
     for (int i = 0; i < gamepad::kPadTiles; ++i) {
       const gamepad::Tile& t = gamepad::padTiles()[static_cast<size_t>(i)];
       if (i % gamepad::kPadCols) ImGui::SameLine();
       const bool lit = i == S.lit;
       ImGui::PushID(i);
-      if (lit) ImGui::PushStyleColor(ImGuiCol_Button, P.accent);
+      if (lit) {  // (its label as on every filled orange button: the usual pale text was hard to read on it in Dark)
+        ImGui::PushStyleColor(ImGuiCol_Button, P.accent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, P.accent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, P.accent);
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::primaryFaceText(P.accent));
+      }
       if (ImGui::Button(i18n::tr(t.label), ImVec2(tileW, tileH))) {  // a finger on the touch screen
         S.lit = i;
         runTile(a, i);
       }
-      if (lit) ImGui::PopStyleColor();
+      if (lit) ImGui::PopStyleColor(4);
       ImGui::PopID();
     }
   }
@@ -300,7 +327,10 @@ void initRules(App& a) {
 void pressButton(App& a, gamepad::Button b, bool down) { press(a, b, down); }
 
 void stickAxis(App& a, int axis, int value) {
+  if (axis >= 2 && value == 0) (axis == 2 ? S.rightX : S.rightY) = 0;  // (let go: also when controllers were just turned off)
   if (!listeningNow(a)) return;
+  if (axis == 2) S.rightX = value;
+  if (axis == 3) S.rightY = value;
   if (axis == 0) stick(a, S.stickX, value, 1, 0);
   if (axis == 1) stick(a, S.stickY, value, 0, 1);
 }
@@ -315,6 +345,7 @@ void draw(App& a) {
     keys::inject(S.queue.front().c_str(), ImGui::GetFrameCount() + 1);
     S.queue.pop_front();
   }
+  gameModeTurn(S.gameModeSession && listeningNow(a));
   if (!listeningNow(a)) {
     S.open = false;
     if (S.notes) setNotes(a, false);
@@ -329,6 +360,7 @@ void draw(App& a) {
 }
 
 bool padOpen() { return S.open; }
+bool busy() { return S.scroll.held() || S.keyboard.open(); }
 bool gameMode() { return gameModeSession(); }
 bool listening(App& a) {
   gameModeSession();
@@ -341,8 +373,8 @@ void bindingsTable(App& a, float height) {
     const keys::Command* c = keys::findCommand(id);
     return c ? c->label : nullptr;
   });
-  const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX;
-  if (!ImGui::BeginTable("##padkeys", 4, tf, ImVec2(0, height))) return;
+  const ImGuiTableFlags tf = ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH;
+  if (!ui::BeginRowTable("##padkeys", 4, tf, ImVec2(0, height))) return;
   ImGui::TableSetupScrollFreeze(0, 1);
   ImGui::TableSetupColumn(i18n::tr("Button"), ImGuiTableColumnFlags_WidthFixed, 90);
   ImGui::TableSetupColumn(i18n::tr("Alone"), ImGuiTableColumnFlags_WidthStretch);
@@ -353,7 +385,7 @@ void bindingsTable(App& a, float height) {
   auto cell = [&](const std::string& t) {
     ImGui::TableNextColumn();
     if (t.empty()) ImGui::TextColored(dim, "-");
-    else ImGui::TextUnformatted(i18n::tr(t.c_str()));
+    else ImGui::PushTextWrapPos(0), ImGui::TextUnformatted(i18n::tr(t.c_str())), ImGui::PopTextWrapPos();  // (a long name goes on below)
   };
   for (const auto& r : rows) {
     ImGui::TableNextRow();
@@ -369,6 +401,14 @@ void bindingsTable(App& a, float height) {
   cell("Moves the lit tile on the command pad");
   cell("");
   cell("Octave up and down");
+  if (gameModeSession()) {  // K-556 (elsewhere the mouse has a wheel)
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(i18n::tr("Right stick"));
+    cell("Scrolls what is under the pointer");
+    cell("");
+    cell("Scrolls what is under the pointer");
+  }
   ImGui::EndTable();
 }
 
@@ -409,6 +449,9 @@ void devCommand(App& a, const std::vector<std::string>& args, int frame) {
     const int v = args[1] == "up" ? -30000 : 30000;
     stick(a, S.stickY, v, 0, 1);
     stick(a, S.stickY, 0, 0, 1);
+  } else if (args.size() >= 3 && args[0] == "right") {  // gamepad right <x> <y>: the right stick held there
+    stickAxis(a, 2, std::atoi(args[1].c_str()));
+    stickAxis(a, 3, std::atoi(args[2].c_str()));
   }
   const Channel* ch = a.doc.song().channel(a.selChannel);
   std::string views;

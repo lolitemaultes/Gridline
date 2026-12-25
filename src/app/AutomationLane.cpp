@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include "../core/Automation.h"
@@ -11,13 +12,17 @@
 #include "../core/I18n.h"
 #include "../core/PatternAutomation.h"
 #include "../core/Timeline.h"
+#include "../../third_party/imgui/imgui_internal.h"
 #include "App.h"
+#include "A11yTree.h"
 #include "AutomationEditor.h"
 #include "Keys.h"
-#include "LiveLook.h"
+#include "PluginUI.h"
 #include "SmoothScrollUi.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl {
 
@@ -25,6 +30,8 @@ namespace ae = autoedit;
 using theme::pal;
 
 namespace {
+// K-112c: the envelope line drawn over the notes (and the curve glyph of its chooser).
+ImU32 envelopeColour() { return pal().danger; }  // clips-audit (L3): a theme role, not a fixed red
 
 ParamId laneTarget{kNoId, 0};
 std::vector<AutoPoint> clipboardPts;
@@ -65,7 +72,7 @@ std::string fmtValue(const Song& s, ParamId pid, double normalized) {
 }
 
 const char* drawShapeName(AutoShape s) {
-  return s == AutoShape::Hold ? i18n::N_("Stepped") : s == AutoShape::Smooth ? i18n::N_("Smooth") : i18n::N_("Linear");
+  return s == AutoShape::Hold ? i18n::N_("Stepped") : s == AutoShape::Smooth ? C_("curve shape", "Smooth") : i18n::N_("Linear");
 }
 const char* drawShapeShort(AutoShape s) { return s == AutoShape::Hold ? "STEP" : s == AutoShape::Smooth ? "SMOOTH" : "LINE"; }
 
@@ -103,7 +110,7 @@ void syncSelection(ObjectId pattern, size_t n) {
 void copySel(App& a, const ae::Points& pts) {
   if (L.sel.empty()) return;
   clipboardPts = ae::copyPoints(pts, L.sel);
-  a.notify(std::to_string(clipboardPts.size()) + " points copied");
+  a.notify(i18n::plural(static_cast<long>(clipboardPts.size()), "%d point copied", "%d points copied"));
 }
 void deleteSel(App& a, ObjectId pattern, const char* label) {
   if (L.sel.empty()) return;
@@ -182,7 +189,7 @@ void simplifyPopup(App& a, ObjectId pattern, const ae::Points& pts) {
   const float w = 260;
   ImGui::SetNextItemWidth(w);
   ImGui::SliderFloat("##tol", &L.tol, 0.1f, 20.0f, i18n::tr("Tolerance  %.1f%%"), ImGuiSliderFlags_Logarithmic);
-  const char* shapes[2] = {i18n::N_("Linear"), i18n::N_("Smooth")};
+  const char* shapes[2] = {i18n::N_("Linear"), C_("curve shape", "Smooth")};
   const char* hints[2] = {i18n::N_("Straight lines between the kept points"), i18n::N_("Eased curves between the kept points")};
   ui::Segmented("##shape", shapes, 2, &L.simplifyShape, w / 2, 0, hints);
   ae::Points pv = pts;
@@ -191,8 +198,9 @@ void simplifyPopup(App& a, ObjectId pattern, const ae::Points& pts) {
   ae::thinRange(pv, sel, L.tol / 100.0, result);
   L.preview = pv;
   ImGui::Spacing();
-  ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%zu \xE2\x86\x92 %zu points (%s)"), pts.size(), pv.size(),
-                     sel.size() >= 2 ? i18n::tr("the selection") : i18n::tr("the whole lane"));
+  ImGui::TextColored(theme::vec(P.textDim), "%s",
+                     i18n::pluralf(static_cast<long>(pv.size()), "%zu \xE2\x86\x92 %zu point (%s)", "%zu \xE2\x86\x92 %zu points (%s)", pts.size(), pv.size(),
+                                   sel.size() >= 2 ? i18n::tr("the selection") : i18n::tr("the whole lane")).c_str());
   ImGui::Spacing();
   const float bw = 88;
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + w - 2 * bw - ImGui::GetStyle().ItemSpacing.x);
@@ -219,7 +227,7 @@ void pointMenu(App& a, ObjectId pattern, const ae::Points& pts, const Automation
   const int k = L.menuPoint;
   if (k >= 0 && static_cast<size_t>(k) < pts.size()) {
     ImGui::TextDisabled("%s", fmtValue(s, laneTarget, automationToParam(rng, pts[static_cast<size_t>(k)].value)).c_str());
-    if (L.sel.size() > 1) ImGui::TextDisabled(i18n::tr("%zu points selected"), L.sel.size());
+    if (L.sel.size() > 1) ImGui::TextDisabled(i18n::tr("%zu points selected"), L.sel.size());  // count-ok: more than one
     ImGui::Separator();
     if (ImGui::MenuItem(i18n::tr("Delete"), nullptr, false, pts.size() > 1)) deleteSel(a, pattern, "delete points");
     ImGui::Separator();
@@ -272,7 +280,7 @@ bool curveItemsAt(AutoShape cur, AutoShape* picked, int devBase) {
   }
   if (ImGui::BeginMenu(i18n::tr("More curves"))) {
     for (AutoShape sh : ae::menuOrder())
-      if (ImGui::MenuItem(autoShapeName(sh), nullptr, sh == cur)) *picked = sh, hit = true;
+      if (ImGui::MenuItem(i18n::tr(autoShapeName(sh)), nullptr, sh == cur)) *picked = sh, hit = true;
     ImGui::EndMenu();
   }
   return hit;
@@ -289,12 +297,11 @@ bool curveMenuItems(AutoShape cur, AutoShape* picked) { return curveItemsAt(cur,
 
 void drawCurveChooserFace(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, AutoShape ds, bool lit) {
   const auto& P = pal();
-  dl->AddRectFilled(mn, mx, lit ? P.surface800 : theme::withAlpha(P.surface800, 0.55f), theme::kRadius);
-  dl->AddRect(mn, mx, lit ? P.lineStrong : P.line, theme::kRadius);
+  dl->AddRectFilled(mn, mx, lit ? P.surface800 : theme::withAlpha(P.surface800, 0.55f), theme::radius());
+  dl->AddRect(mn, mx, lit ? P.lineStrong : P.line, theme::radius());
   // A small vector glyph of the curve, then its name and a chevron.
   const float gh = std::round((mx.y - mn.y) * 0.5f), gx = mn.x + 5, gy = std::round((mn.y + mx.y) * 0.5f);
-  const bool lv = livelook::active(a);
-  const ImU32 gc = lv ? livelook::envelopeColour() : theme::litRole(theme::role::kGraph);
+  const ImU32 gc = theme::litRole(theme::role::kGraph);
   const ImVec2 g0(gx, gy + gh * 0.5f), g1(gx + 9, gy - gh * 0.5f);
   if (ds == AutoShape::Hold) {
     const ImVec2 q[4] = {g0, ImVec2(gx + 4.5f, g0.y), ImVec2(gx + 4.5f, g1.y), g1};
@@ -309,12 +316,8 @@ void drawCurveChooserFace(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, AutoShap
   } else {
     dl->AddLine(g0, g1, gc, 1.4f);
   }
-  if (lv)  // K-112c: Live names the curve in sentence case, sans, as its other choosers
-    theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(gx + 14, theme::textTop(a.fontRegular, theme::kFontCaption, mn.y, mx.y - mn.y)),
-                        mx.x - gx - 14 - 12, lit ? P.text : P.textDim, i18n::tr(drawShapeName(ds)));
-  else
-    theme::textEllipsis(dl, a.fontMono, theme::kFontLabel, ImVec2(gx + 13, mn.y + (mx.y - mn.y - theme::kFontLabel) * 0.5f), mx.x - gx - 13 - 12,
-                        lit ? P.text : P.textDim, drawShapeShort(ds));
+  theme::textEllipsis(dl, a.fontMono, theme::kFontLabel, ImVec2(gx + 13, mn.y + (mx.y - mn.y - theme::kFontLabel) * 0.5f), mx.x - gx - 13 - 12,
+                      lit ? P.text : P.textDim, drawShapeShort(ds));
   ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(mx.x - 7, gy), 8, lit ? P.text : P.textFaint);
 }
 
@@ -328,7 +331,7 @@ void drawCurveChooserItems(App& a, size_t selCount, AutoShape selCur, const std:
   }
   if (selCount > 0) {
     ImGui::Separator();
-    ImGui::TextDisabled(i18n::tr("Set the %zu selected points to"), selCount);
+    ImGui::TextDisabled("%s", i18n::plural(static_cast<long>(selCount), "Set the %d selected point to", "Set the %d selected points to").c_str());
     ImGui::PushID("sel");
     AutoShape picked = AutoShape::Hold;
     if (curveItemsAt(selCur, &picked, 3)) setSel(picked);
@@ -338,9 +341,66 @@ void drawCurveChooserItems(App& a, size_t selCount, AutoShape selCur, const std:
 
 std::string patternLaneLabel(App& a) {
   if (laneTarget.owner == kNoId) return "";
+  if (isChannelCc(laneTarget.index) && a.doc.song().channel(laneTarget.owner)) return "CC " + std::to_string(laneTarget.index - kChannelCcBase);  // (whole in the narrow label)
   const Song& s = a.doc.song();
   auto d = describeParam(s, laneTarget);
   return d ? d->name : "?";
+}
+
+// What is no menu row (a heading, a field) starts its words where the rows' do, after the column of the ticks.
+static void toMenuWords() { ImGui::SetCursorPosX(ImGui::GetCursorPosX() + static_cast<float>(ImGui::GetCurrentWindow()->DC.MenuColumns.OffsetLabel)); }
+static void menuTitle(const char* text) {
+  toMenuWords();
+  ImGui::TextDisabled("%s", text);
+}
+
+// GitHub #109: the channel's MIDI controllers, each a lane of the pattern. True: one was opened (the song has changed).
+static bool midiControllerMenu(App& a, const Pattern& p, ObjectId channel) {
+  if (!a.doc.song().channel(channel) || !ImGui::BeginMenu(i18n::tr("MIDI controllers"))) return false;
+  int picked = -1;
+  auto item = [&](int cc) {
+    const ParamId pid = channelCcParam(channel, cc);
+    if (ImGui::MenuItem(i18n::tr(midiCcName(cc).c_str()), nullptr, findPatternLane(p, pid.owner, pid.index) != nullptr)) picked = cc;
+  };
+  for (int cc : {1, 11, 2}) item(cc);
+  if (ImGui::BeginMenu(i18n::tr("Other"))) {
+    for (int cc : {4, 5, 7, 10, 66, 67, 71, 72, 73, 74, 91, 93}) item(cc);
+    ImGui::Separator();
+    static char number[4] = "";
+    if (ImGui::IsWindowAppearing()) number[0] = 0;
+    toMenuWords();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(i18n::tr("CC number"));
+    ImGui::SameLine(0, 8);
+    ImGui::SetNextItemWidth(56);
+    const bool enter = ImGui::InputText("##ccnumber", number, sizeof number,
+                                        ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+    a11ytree::node(a11y::Role::TextField, i18n::tr("CC number"), number);
+    const char* why = midiCcRefusal(std::atoi(number));
+    ImGui::SameLine(0, 8);
+    if ((ui::PrimaryButton(i18n::tr("Add"), 0, nullptr, !*why) || enter) && !*why) {
+      picked = std::atoi(number);
+      ImGui::CloseCurrentPopup();
+    }
+    float widest = 0;  // (the menu keeps its width whatever the line says)
+    for (int cc : {0, 33, 64, 120}) widest = std::max(widest, ImGui::CalcTextSize(i18n::tr(midiCcRefusal(cc))).x);
+    toMenuWords();
+    ImGui::Dummy({widest, 0});
+    ImGui::SameLine(0, 0);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - widest);
+    char adds[128];
+    std::snprintf(adds, sizeof adds, i18n::tr("Adds a lane for %s"), i18n::tr(midiCcName(std::atoi(number)).c_str()));
+    ImGui::TextDisabled("%s", *why ? i18n::tr(why) : adds);
+    ImGui::EndMenu();
+  }
+  ImGui::EndMenu();
+  if (picked < 0) return false;
+  const ParamId pid = channelCcParam(channel, picked);
+  a.doc.beginGroup("edit events");
+  if (!describeParam(a.doc.song(), pid)) a.doc.editChannel(channel, "edit events", [picked](Channel& c) { ensureChannelCc(c, picked); });
+  editPatternEvents(a, pid);
+  a.doc.endGroup();
+  return true;
 }
 
 void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel) {
@@ -348,20 +408,17 @@ void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel) {
   const Pattern* p = s.pattern(pattern);
   if (!p) return;
   ImGui::Separator();
-  ImGui::TextDisabled("%s", i18n::tr("Pattern automation (events)"));
+  menuTitle(i18n::tr("Pattern automation (events)"));
   for (const auto& l : effectiveRackAutoLanes(s, p)) {
     ParamId pid{l.owner, l.index};
-    AutomationClip tmp;
-    tmp.owner = l.owner;
-    tmp.index = l.index;
-    tmp.name = l.name;
-    ImGui::PushID(static_cast<int>(pid.packed() & 0x7FFFFFFF));
-    if (ImGui::Selectable(patternAutoName(s, tmp).c_str(), laneTarget == pid)) laneTarget = pid;
-    ImGui::PopID();
+    const pui::ParamIds ids(pid);  // K-680
+    const std::string shown = l.name.empty() ? paramShownName(s, pid) : l.name;  // (a name of the user's stays as it is)
+    if (ImGui::MenuItem(shown.c_str(), nullptr, laneTarget == pid)) laneTarget = pid;
   }
+  if (midiControllerMenu(a, *p, channel)) return;
   if (ImGui::BeginMenu(i18n::tr("Add lane for"))) {
     auto add = [&](ParamId pid) {
-      if (ImGui::MenuItem(paramDisplayName(s, pid).c_str(), nullptr, findPatternLane(*p, pid.owner, pid.index) != nullptr)) editPatternEvents(a, pid);
+      if (ImGui::MenuItem(paramShownName(s, pid).c_str(), nullptr, findPatternLane(*p, pid.owner, pid.index) != nullptr)) editPatternEvents(a, pid);
     };
     int shown = 0;
     for (ParamId pid : listParams(s))
@@ -384,7 +441,7 @@ void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel) {
     const ae::Points pts = lane->points;
     syncSelection(pattern, pts.size());
     ImGui::Separator();
-    ImGui::TextDisabled("%s", i18n::tr("Points"));
+    menuTitle(i18n::tr("Points"));
     if (ImGui::MenuItem(i18n::tr("Select all points"), keys::label("piano.selectAll"))) {
       for (int i = 0; i < static_cast<int>(pts.size()); ++i) L.sel.insert(i);
       L.focus = true;
@@ -439,172 +496,14 @@ bool drawLaneCurveChip(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, ObjectId pa
   return took;
 }
 
-namespace {
-// K-112: the parameters the envelope choosers offer, grouped by device: the channel (its own
-// controls and its instrument, named as the channel), each note processor, the mixer track's own
-// controls ("Mixer"), each effect in its slots, and the song. A group's key is its owner and part
-// (two effects of one kind stay apart); its name is what the chooser shows.
-struct LaneGroup {
-  std::string key, name;
-  std::vector<ParamId> params;
-};
-const char* const kNameSep = " \xE2\x80\xBA ";
-
-std::string groupOf(const Song& s, ParamId pid) {  // the key
-  int part = 0;
-  if (s.channel(pid.owner) && pid.index >= kNoteFxBase) part = 1 + static_cast<int>((pid.index - kNoteFxBase) / kNoteFxStride);
-  else if (s.mixerIndex(pid.owner) >= 0 && pid.index >= kSlotBase) part = 1 + static_cast<int>((pid.index - kSlotBase) / kSlotStride);
-  return std::to_string(pid.owner) + ":" + std::to_string(part);
-}
-
-std::string groupName(const Song& s, ParamId pid) {
-  if (pid.owner == kSongId) return i18n::tr("Song");
-  const std::string n = paramDisplayName(s, pid);
-  const size_t k0 = n.find(kNameSep), k1 = n.rfind(kNameSep);
-  const std::string first = n.substr(0, k0);
-  const std::string middle = k0 != k1 ? n.substr(k0 + std::strlen(kNameSep), k1 - k0 - std::strlen(kNameSep)) : std::string();
-  if (!middle.empty()) return middle;  // a note processor or an effect: its own name
-  if (s.mixerIndex(pid.owner) >= 0) return i18n::tr("Mixer");
-  return first;
-}
-
-std::string leafOf(const Song& s, ParamId pid) {
-  const std::string n = paramDisplayName(s, pid);
-  const size_t k = n.rfind(kNameSep);
-  return k == std::string::npos ? n : n.substr(k + std::strlen(kNameSep));
-}
-
-std::vector<LaneGroup> laneGroups(const Song& s, const Pattern& p, ObjectId channel) {
-  std::vector<LaneGroup> out;
-  auto add = [&](ParamId pid) {
-    if (!describeParam(s, pid)) return;
-    const std::string g = groupOf(s, pid);
-    auto it = std::find_if(out.begin(), out.end(), [&](const LaneGroup& x) { return x.key == g; });
-    if (it == out.end()) {
-      out.push_back({g, groupName(s, pid), {}});
-      it = std::prev(out.end());
-    }
-    if (std::find(it->params.begin(), it->params.end(), pid) == it->params.end()) it->params.push_back(pid);
-  };
-  const Channel* ch = s.channel(channel);
-  const ObjectId mix = ch ? ch->mixerTrack : kNoId;
-  const std::vector<ParamId> all = listParams(s);
-  for (ParamId pid : all)
-    if (pid.owner == channel) add(pid);
-  for (ParamId pid : all)
-    if (mix != kNoId && pid.owner == mix) add(pid);
-  for (ParamId pid : all)
-    if (pid.owner == kSongId) add(pid);
-  for (const auto& l : p.automation) add(ParamId{l.owner, l.index});  // a lane of another owner keeps its device
-  return out;
-}
-
-std::string pendingGroup, pendingName;  // a device picked that has no envelope yet (key, name): its parameters are on offer
-
-void chooserFace(ImDrawList* dl, ImVec2 mn, ImVec2 mx, const std::string& text, bool lit, bool faint) {
-  const auto& P = pal();
-  dl->AddRectFilled(mn, mx, lit ? P.surface800 : theme::withAlpha(P.surface800, 0.55f), theme::kRadius);
-  dl->AddRect(mn, mx, lit ? P.lineStrong : P.line, theme::kRadius);
-  ImFont* f = ImGui::GetFont();
-  const float fs = ImGui::GetFontSize();
-  theme::textEllipsis(dl, f, fs, ImVec2(mn.x + 8, theme::textTop(f, fs, mn.y, mx.y - mn.y)), mx.x - mn.x - 26,
-                      faint ? P.textFaint : lit ? P.text : P.textDim, text.c_str());
-  ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(mx.x - 10, std::round((mn.y + mx.y) * 0.5f)), 9, lit ? P.text : P.textFaint);
-}
-}  // namespace
-
-bool drawPatternLaneChoosers(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, ObjectId pattern, ObjectId channel, bool canvasHovered,
-                             bool clicked) {
-  const Song& s = a.doc.song();
-  const Pattern* p = s.pattern(pattern);
-  if (!p) return false;
-  const ImVec2 m = ImGui::GetIO().MousePos;
-  const float w = mx.x - mn.x, gap = 6;
-  const float dw = std::round(std::min(170.0f, (w - gap) * 0.45f)), pw = std::round(std::min(190.0f, w - dw - gap));
-  const ImVec2 d0 = mn, d1(mn.x + dw, mx.y), p0(d1.x + gap, mn.y), p1(d1.x + gap + pw, mx.y);
-  auto over = [&](ImVec2 a0, ImVec2 a1) { return canvasHovered && m.x >= a0.x && m.x < a1.x && m.y >= a0.y && m.y < a1.y; };
-  const bool hd = over(d0, d1), hp = over(p0, p1);
-  const std::string cur = laneTarget.owner != kNoId ? groupOf(s, laneTarget) : std::string();
-  const std::string shownGroup = pendingGroup.empty() ? cur : pendingGroup;
-  const bool pending = !pendingGroup.empty() && pendingGroup != cur;
-  chooserFace(dl, d0, d1, pending ? pendingName : laneTarget.owner != kNoId ? groupName(s, laneTarget) : std::string(),
-              hd || ImGui::IsPopupOpen("##envdevice"), false);
-  chooserFace(dl, p0, p1, pending ? std::string(i18n::tr("Choose a parameter")) : leafOf(s, laneTarget), hp || ImGui::IsPopupOpen("##envparam"),
-              pending);
-  if (hd) a.setHint(i18n::tr("The device whose parameter the envelope draws (click: choose)"));
-  if (hp) a.setHint(i18n::tr("The parameter the envelope draws (click: choose; a parameter without an envelope gets one)"));
-  bool took = false;
-  if (clicked && hd) {
-    ImGui::OpenPopup("##envdevice");
-    took = true;
-  }
-  if (clicked && hp) {
-    ImGui::OpenPopup("##envparam");
-    took = true;
-  }
-  const bool devOpen = ImGui::IsPopupOpen("##envdevice"), parOpen = ImGui::IsPopupOpen("##envparam");
-  if (!devOpen && !parOpen) {
-    pendingGroup.clear();  // closed without a choice: back to the shown envelope's device
-    return took;
-  }
-  const std::vector<LaneGroup> groups = laneGroups(s, *p, channel);
-  bool openParam = false;
-  // A long list scrolls inside a popup of at most 22 rows (it never runs off the window).
-  const float maxH = std::round(ImGui::GetFrameHeightWithSpacing() * 22);
-  ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, maxH));
-  if (ImGui::BeginPopup("##envdevice")) {
-    for (const auto& g : groups) {
-      ImGui::PushID(g.key.c_str());
-      const bool picked = ImGui::Selectable(g.name.c_str(), g.key == shownGroup);
-      ImGui::PopID();
-      if (!picked) continue;
-      auto lane = std::find_if(g.params.begin(), g.params.end(), [&](ParamId pid) { return findPatternLane(*p, pid.owner, pid.index) != nullptr; });
-      if (g.key == cur) {
-        pendingGroup.clear();
-      } else if (lane != g.params.end()) {
-        laneTarget = *lane;
-        pendingGroup.clear();
-      } else {
-        pendingGroup = g.key;
-        pendingName = g.name;
-        openParam = true;
-      }
-    }
-    ImGui::EndPopup();
-  }
-  if (openParam) ImGui::OpenPopup("##envparam");
-  ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, maxH));
-  if (ImGui::BeginPopup("##envparam")) {
-    const std::string want = pendingGroup.empty() ? cur : pendingGroup;
-    auto g = std::find_if(groups.begin(), groups.end(), [&](const LaneGroup& x) { return x.key == want; });
-    if (g != groups.end()) {
-      bool any = false;
-      for (ParamId pid : g->params)  // the parameters with an envelope first
-        if (findPatternLane(*p, pid.owner, pid.index)) {
-          ImGui::PushID(static_cast<int>(pid.packed() & 0x7FFFFFFF));
-          if (ImGui::MenuItem(leafOf(s, pid).c_str(), nullptr, pid == laneTarget)) {
-            laneTarget = pid;
-            pendingGroup.clear();
-          }
-          ImGui::PopID();
-          any = true;
-        }
-      int n = 0;
-      for (ParamId pid : g->params) {
-        if (findPatternLane(*p, pid.owner, pid.index)) continue;
-        if (any && n == 0) ImGui::Separator();
-        if (++n > 120) break;
-        ImGui::PushID(static_cast<int>(pid.packed() & 0x7FFFFFFF));
-        if (ImGui::MenuItem(leafOf(s, pid).c_str())) {
-          editPatternEvents(a, pid);
-          pendingGroup.clear();
-        }
-        ImGui::PopID();
-      }
-    }
-    ImGui::EndPopup();
-  }
-  return took;
+bool automationLaneQuantize(App& a, ObjectId pattern, Tick grid) {
+  if (!L.focus || laneTarget.owner == kNoId) return false;
+  const Pattern* p = a.doc.song().pattern(pattern);
+  const PatternAutomation* lane = p ? findPatternLane(*p, laneTarget.owner, laneTarget.index) : nullptr;
+  if (!lane) return false;
+  syncSelection(pattern, lane->points.size());
+  quantizeSel(a, pattern, grid);
+  return true;
 }
 
 bool automationLaneKeys(App& a, ObjectId pattern, Tick grid) {
@@ -689,7 +588,7 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
   // Event-editor look: graph-role (cyan) fill under the curve, lit stems with
   // round heads at the points (same role as the channel rack's graph editor).
   // K-112c: Live's envelope over the notes is the refs' red line (each ref draws it so).
-  const ImU32 col = overlay ? livelook::envelopeColour() : theme::litRole(theme::role::kGraph);
+  const ImU32 col = overlay ? envelopeColour() : theme::litRole(theme::role::kGraph);
   const ImU32 lineCol = P.dark ? theme::mix(col, P.paper, 0.45f) : col;
   if (!pts.empty()) {
     float prevY = 0;
@@ -704,19 +603,20 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
     }
     for (size_t i = 0; i < shown.size(); ++i) {
       const auto& q = shown[i];
+      // (K-538: centred on the point's x, where the hit test and the curve put it; it sat 1 px right of both)
       const float x = xOf(static_cast<double>(q.pos));
       if (x < mn.x - 6 || x > mx.x + 6) continue;
       const bool sel = L.sel.count(static_cast<int>(i)) > 0, hot = static_cast<int>(i) == hoverPoint;
       const ImU32 c = sel ? P.hot : lineCol;
       if (overlay) {  // a hollow ring on the line (filled while selected)
         const float rr = hot ? 4.5f : 3.5f;
-        dl->AddCircleFilled(ImVec2(x + 1, yOf(q.value)), rr, sel ? P.hot : P.surface950, 12);
-        dl->AddCircle(ImVec2(x + 1, yOf(q.value)), rr, sel ? P.hot : col, 12, 1.4f);
+        dl->AddCircleFilled(ImVec2(x, yOf(q.value)), rr, sel ? P.hot : P.surface950, 12);
+        dl->AddCircle(ImVec2(x, yOf(q.value)), rr, sel ? P.hot : col, 12, 1.4f);
         continue;
       }
-      dl->AddRectFilled(ImVec2(x, yOf(q.value)), ImVec2(x + 2, mx.y), theme::withAlpha(sel ? P.hot : col, 0.7f));
-      dl->AddCircleFilled(ImVec2(x + 1, yOf(q.value)), hot ? 4.5f : sel ? 4.0f : 3.0f, c, 12);
-      if (sel || hot) dl->AddCircle(ImVec2(x + 1, yOf(q.value)), hot ? 4.5f : 4.0f, theme::withAlpha(P.paper, 0.8f), 12, 1.2f);
+      dl->AddRectFilled(ImVec2(x - 1, yOf(q.value)), ImVec2(x + 1, mx.y), theme::withAlpha(sel ? P.hot : col, 0.7f));
+      dl->AddCircleFilled(ImVec2(x, yOf(q.value)), hot ? 4.5f : sel ? 4.0f : 3.0f, c, 12);
+      if (sel || hot) dl->AddCircle(ImVec2(x, yOf(q.value)), hot ? 4.5f : 4.0f, theme::withAlpha(P.paper, 0.8f), 12, 1.2f);
     }
   } else {
     dl->AddText(a.fontRegular, theme::kFontLabel, ImVec2(mn.x + 8, mn.y + 4), P.textFaint, i18n::tr("Drag to draw values \xC2\xB7 right-drag for a straight line"));
@@ -751,8 +651,8 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
       how = std::string("(") + i18n::tr(drawShapeName(drawShape)) + ": " +
             i18n::tr("drag draws \xC2\xB7 right-drag: straight line \xC2\xB7 Ctrl+drag: select \xC2\xB7 drag a selected point to move \xC2\xB7 right-click a point: its menu)");
     const MeterMap pm = MeterMap::forPattern(s, p);  // K-193: pattern time, the pattern's own meter
-    a.setHint(paramDisplayName(s, pid) + ": " + fmtValue(s, pid, dispAt(m.y)) + " at " + timeline::rulerLabel(pm, std::max<Tick>(0, static_cast<Tick>(t)), grid) +
-              "   " + how);
+    a.setHint(keycaps::fill(i18n::N_("%s: %s at %s   %s"),
+                            {paramDisplayName(s, pid), fmtValue(s, pid, dispAt(m.y)), timeline::rulerLabel(pm, std::max<Tick>(0, static_cast<Tick>(t)), grid), how}));
     if (hoverPoint >= 0 && !eraseTool && !passive) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
   }
 
@@ -883,7 +783,7 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
     }
   }
   if (L.g == Lane::Line && canvasActive) {  // line tool preview
-    const ImVec2 pa(xOf(L.tickA), std::clamp(L.yA, mn.y, mx.y)), pb(m.x, std::clamp(m.y, mn.y, mx.y));
+    const ImVec2 pa(xOf(L.tickA), gl::clampSafe(L.yA, mn.y, mx.y)), pb(m.x, gl::clampSafe(m.y, mn.y, mx.y));
     dl->PushClipRect(ImVec2(mn.x, mn.y - 4), ImVec2(mx.x, mx.y + 4), true);
     dl->AddLine(pa, pb, theme::withAlpha(P.ink, 0.6f), 3.0f);
     dl->AddLine(pa, pb, col, 1.5f);

@@ -7,6 +7,7 @@
 #include "../../engine/Dsp.h"
 #include "edison.h"
 #include "edison_internal.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::edison {
 
@@ -50,8 +51,8 @@ double KWeight::run(double x) {
 namespace {
 
 Range clampTo(const Audio& a, Range r) {
-  r.a = std::clamp<int64_t>(r.a, 0, a.frames());
-  r.b = std::clamp<int64_t>(r.b, r.a, a.frames());
+  r.a = gl::clampSafe<int64_t>(r.a, 0, a.frames());
+  r.b = gl::clampSafe<int64_t>(r.b, r.a, a.frames());
   if (r.empty()) r = {0, a.frames()};
   return r;
 }
@@ -415,8 +416,8 @@ void PeakCache::build(const Audio& a) {
 }
 
 void PeakCache::query(const Audio& a, int c, int64_t f0, int64_t f1, float& mn, float& mx) const {
-  f0 = std::clamp<int64_t>(f0, 0, a.frames());
-  f1 = std::clamp<int64_t>(f1, f0, a.frames());
+  f0 = gl::clampSafe<int64_t>(f0, 0, a.frames());
+  f1 = gl::clampSafe<int64_t>(f1, f0, a.frames());
   mn = mx = 0;
   if (f1 <= f0) {
     if (f0 < a.frames()) mn = mx = a.ch(c)[f0];

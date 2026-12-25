@@ -1,0 +1,249 @@
+--- topic
+id: plugin[gl.flanger]
+kind: window
+title: Flanger
+summary: A flanger that sweeps a short delay for a jet-like sound.
+keywords: [flanger, jet, sweep, modulation]
+tags: [plugins, effects]
+status: draft
+---
+Delay, depth and rate set the sweep, feedback makes it ring, and stereo phase and cross widen it. There are two engines, each with its own set of controls.
+
+--- topic
+id: plugin[gl.flanger]/params/delay
+kind: pluginParam
+param: 0
+title: Delay
+summary: The shortest delay of the sweep.
+keywords: [delay, time]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/depth
+kind: pluginParam
+param: 1
+title: Depth
+summary: How far the sweep moves above the delay.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/rate
+kind: pluginParam
+param: 2
+title: Rate
+summary: How fast the flanger sweeps.
+keywords: [rate, speed, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/feedback
+kind: pluginParam
+param: 3
+title: Feedback
+summary: Feeds the sound back for a sharper, ringing sweep; negative flips it.
+keywords: [feedback, resonance]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the flanged sound is added.
+keywords: [mix, wet]
+tags: [plugins, effects]
+status: draft
+---
+At 100% half the dry sound is still heard. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/stereoPhase
+kind: pluginParam
+param: 5
+title: Stereo phase
+summary: Offsets the right side's sweep for a wider sound.
+keywords: [stereo, phase, width]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Phase.
+
+--- topic
+id: plugin[gl.flanger]/params/damp
+kind: pluginParam
+param: 6
+title: Damp
+summary: Darkens the flanged sound; at the top it is off.
+keywords: [damp, low-pass]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/lfoShape
+kind: pluginParam
+param: 7
+title: LFO shape
+summary: Blends the sweep from sine to triangle.
+keywords: [lfo, shape]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.flanger]/params/invertWet
+kind: pluginParam
+param: 8
+title: Invert wet
+summary: Flips the flanged sound against the dry sound for a hollow tone.
+keywords: [invert, polarity]
+tags: [plugins, effects]
+status: draft
+---
+In Reference it also flips the cross output. New instances start with it on.
+
+--- topic
+id: plugin[gl.flanger]/params/cross
+kind: pluginParam
+param: 9
+title: Cross
+summary: Feeds each side's echo into the other.
+keywords: [cross, feedback, stereo]
+tags: [plugins, effects]
+status: draft
+---
+It only acts with feedback. Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/engine
+kind: pluginParam
+param: 10
+title: Engine
+summary: Legacy or Reference: each engine uses its own set of controls.
+keywords: [engine, legacy, reference]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.flanger]/params/delay[#param:11]
+kind: pluginParam
+param: 11
+title: Delay
+summary: The shortest delay of the sweep, up to 20 ms.
+keywords: [delay, time]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/depth[#param:12]
+kind: pluginParam
+param: 12
+title: Depth
+summary: How far the sweep moves above the delay.
+keywords: [depth, sweep]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/rate[#param:13]
+kind: pluginParam
+param: 13
+title: Rate
+summary: How fast the flanger sweeps, up to 5 Hz; at 0 it stops.
+keywords: [rate, speed, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/damp[#param:14]
+kind: pluginParam
+param: 14
+title: Damp
+summary: Darkens the flanged sound.
+keywords: [damp, low-pass]
+tags: [plugins, effects]
+status: draft
+---
+At the very top the flanged sound is silent. Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/feed
+kind: pluginParam
+param: 15
+title: Feed
+summary: Feeds the sound back for a sharper, ringing sweep.
+keywords: [feedback, resonance]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/invertFeedback
+kind: pluginParam
+param: 16
+title: Invert feedback
+summary: Flips the feedback for a hollower comb.
+keywords: [invert, feedback]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/dry
+kind: pluginParam
+param: 17
+title: Dry
+summary: How loud the dry sound is.
+keywords: [dry, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/wet
+kind: pluginParam
+param: 18
+title: Wet
+summary: How loud the flanged sound is on its own side.
+keywords: [wet, level]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.
+
+--- topic
+id: plugin[gl.flanger]/params/cross[#param:19]
+kind: pluginParam
+param: 19
+title: Cross
+summary: How much of each side's flanged sound goes to the other side.
+keywords: [cross, stereo]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.

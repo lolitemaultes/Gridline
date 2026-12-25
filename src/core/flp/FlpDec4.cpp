@@ -36,6 +36,7 @@
 #include "../../packs/utility/utility.h"
 #include "../PluginParams.h"
 #include "FlpGen2.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp {
 
@@ -261,7 +262,7 @@ bool decodeLevelScaler(Context& c, const std::vector<Event>& evs, PluginMapping&
         const int fl = t * md::VfCount + f;
         links.push_back({fl, md::vsRef(t, f), [f](double x) {
                            const double raw = lo[f] + x * (hi[f] - lo[f]);
-                           return std::clamp((f == md::VfMode ? std::round(raw) : raw) / div[f], gmin[f], gmax[f]);
+                           return gl::clampSafe((f == md::VfMode ? std::round(raw) : raw) / div[f], gmin[f], gmax[f]);
                          }});
         ranges.push_back({fl, lo[f], hi[f]});
       }

@@ -29,8 +29,9 @@ cask "gridline" do
     Gridline.app > Open, then Open in the dialog (or System Settings > Privacy & Security >
     Open Anyway).
 
-    Gridline's own instruments and effects as plugins for other hosts (the Gridline Suite) are
-    inside Gridline.app: Gridline offers to install them on its first start, or run
-      gridline suite install
+    Gridline's own instruments and effects as plugins for other hosts (the Gridline Suite):
+    Gridline downloads the ones you tick (Settings > Files > Plugins for other programs), or run
+      gridline suite install --plugins <names>
+    (cask gridline-suite installs all of them instead).
   EOS
 end

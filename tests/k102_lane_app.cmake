@@ -1,6 +1,6 @@
 # Gridline - K-102 phase 2a: the song's chord lane in the real app (hidden, isolated config and HOME, SDL's
-# dummy audio), driven by the real pointer and keys in each layout that has an arrangement (Studio, Clips'
-# arrangement, Smooth; the Tracker's chord column has its own test):
+# dummy audio), driven by the real pointer and keys in Studio's arrangement (the Tracker's chord column has
+# its own test):
 #   1. a double-click on the empty lane opens the typing field; typed chords land, one bar each, as one
 #      undo step;
 #   2. a click on a chord selects it and opens its popover; a root button there changes the root as one
@@ -89,7 +89,7 @@ function(chordAt i)
   endif()
 endfunction()
 
-foreach(layout studio live logic)
+foreach(layout studio)
   set(script "\
 20 harmony
 30 atlane 48
@@ -149,12 +149,8 @@ foreach(layout studio live logic)
 248 mod ${M} 0
 256 harmony
 ")
-  # (the typing keyboard off, so letters reach the lane; Clips opens on the clip grid: Tab shows its Arrangement)
-  if(layout STREQUAL "live")
-    set(script "4 typing off\n8 key tab\n${script}")
-  else()
-    set(script "4 typing off\n${script}")
-  endif()
+  # (the typing keyboard off, so letters reach the lane)
+  set(script "4 typing off\n${script}")
   run(${layout} ${layout} "${script}")
   hstate(20)
   check("${hl} EQUAL 1 AND ${hc} EQUAL 0" "${layout}: the empty chord lane is shown")

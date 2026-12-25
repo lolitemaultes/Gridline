@@ -112,6 +112,8 @@ ChatAttachment makeChannelAttachment(const Song& s, ObjectId chId);
 ChatAttachment makePluginAttachment(const Song& s, ObjectId ownerId, int slot);
 ChatAttachment makeParamAttachment(const Song& s, const ParamId& pid);
 ChatAttachment makeMixerTrackAttachment(const Song& s, ObjectId mixerId);
+// `selectedIndices`: places in the piano roll's list (stepnotes::view); empty: every note.
+bool chatNoteHit(const ChatAttachment& att, const Note& n);  // the note lies in a Notes reference's range
 ChatAttachment makeNotesAttachment(const Song& s, ObjectId patId, ObjectId chId, const std::vector<size_t>& selectedIndices);
 ChatAttachment makeMarkerAttachment(const Song& s, size_t markerIndex);
 

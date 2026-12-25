@@ -80,12 +80,12 @@ const Exclusion kExcluded[] = {
 };
 
 // Effects with a sidechain input: the DSP reads the slot's sidechain buffer
-// (SideIo::scL/scR: Compressor, Limiter, Vocoder, Ducker, Hall, Tideline) or
+// (SideIo::scL/scR: Compressor, Limiter, Vocoder, Ducker, Hall, Tideline, Furrow) or
 // has a side input route (PluginInfo::sideInParam). tests/test_suite.cpp
 // checks the list against sideInParam.
 const char* const kSidechain[] = {
     "gl.comp", "gl.limiter", "gl.vocoder", "gl.scduck", "gl.hall", "gl.tideline", "gl.terrace", "gl.transplit", "gl.hitloop",
-    "gl.minipress", "gl.minilatch", "gl.miniclang",
+    "gl.minipress", "gl.minilatch", "gl.miniclang", "gl.furrow",
 };
 
 // AU subtype overrides for a (future) hash collision: the type that came
@@ -332,7 +332,7 @@ const Member* byAu(uint32_t type, uint32_t subtype) {
 }
 
 std::string exclusionReason(const PluginInfo& info) {
-  if (info.kind == PluginKind::NoteFx) return "note processor: runs on a Gridline channel's notes";
+  if (info.kind == PluginKind::NoteFx) return "note effect: runs on a Gridline channel's notes";
   if (!info.outputs.empty() || info.category == "Controller") return "controller: drives other Gridline parameters";
   if (isHostedType(info.type) || info.type.rfind("gl.", 0) != 0) return "not a Gridline plugin";
   for (const Exclusion& e : kExcluded)

@@ -1,0 +1,393 @@
+--- topic
+id: plugin[gl.multisampler]
+kind: window
+title: Multisampler
+summary: A sampler that plays a map of sample zones across the keyboard.
+keywords: [sampler, zones, multisample, round robin]
+tags: [plugins, instruments]
+status: draft
+---
+It has round robin, poly, mono or legato play, a volume envelope, a filter with its own envelope, and an LFO for pitch, cutoff, volume and pan. With no samples loaded it plays a built-in factory set.
+
+--- topic
+id: plugin[gl.multisampler]/params/volume
+kind: pluginParam
+param: 0
+title: Volume
+summary: The sampler's output level.
+keywords: [volume, level, output]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/transpose
+kind: pluginParam
+param: 1
+title: Transpose
+summary: Shifts the played pitch by up to 24 semitones.
+keywords: [transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+It does not change which samples are picked.
+
+--- topic
+id: plugin[gl.multisampler]/params/fineTune
+kind: pluginParam
+param: 2
+title: Fine tune
+summary: Tunes the sampler up or down by up to 100 cents.
+keywords: [fine, tune, cents]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/polyphony
+kind: pluginParam
+param: 3
+title: Polyphony
+summary: How many voices can play at once, up to 64.
+keywords: [polyphony, voices]
+tags: [plugins, instruments]
+status: draft
+---
+When the limit is reached, the oldest voice fades out. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/playMode
+kind: pluginParam
+param: 4
+title: Play mode
+summary: Poly plays chords; Mono retriggers each note; Legato slides between held notes.
+keywords: [poly, mono, legato]
+tags: [plugins, instruments]
+status: draft
+---
+In Mono and Legato, letting go of a note returns to the one still held. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/glide
+kind: pluginParam
+param: 5
+title: Glide
+summary: How long the pitch takes to slide from the last note to the new one.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+It works in Poly too: each new note slides from the last one played. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/roundRobin
+kind: pluginParam
+param: 6
+title: Round robin
+summary: How samples that share a group take turns: all together, in turn, or at random.
+keywords: [round robin, group, variation]
+tags: [plugins, instruments]
+status: draft
+---
+Only zones with a group take part. No repeat is random but never plays the same one twice in a row. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/velocity
+kind: pluginParam
+param: 7
+title: Velocity
+summary: How much velocity changes the level; at 0 every note plays at full level.
+keywords: [velocity, dynamics]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/interpolation
+kind: pluginParam
+param: 8
+title: Interpolation
+summary: How smoothly samples are played at other pitches: linear, cubic or sinc.
+keywords: [interpolation, quality]
+tags: [plugins, instruments]
+status: draft
+---
+Sinc is the cleanest and uses the most processing. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/attack
+kind: pluginParam
+param: 9
+title: Attack
+summary: How long the volume takes to rise after a note starts.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+A zone with its own envelope uses that instead. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/hold
+kind: pluginParam
+param: 10
+title: Hold
+summary: How long the volume stays at full after the attack.
+keywords: [hold, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/decay
+kind: pluginParam
+param: 11
+title: Decay
+summary: How long the volume takes to fall to the sustain level.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+A zone with its own envelope uses that instead. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/sustain
+kind: pluginParam
+param: 12
+title: Sustain
+summary: The level held while a key is down.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+A zone with its own envelope uses that instead. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/release
+kind: pluginParam
+param: 13
+title: Release
+summary: How long the sound fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+One-shot samples play to the end anyway. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/filter
+kind: pluginParam
+param: 14
+title: Filter
+summary: The filter type: off, low-pass, high-pass, band-pass or notch.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+A zone with its own cutoff is low-passed even with the filter off. With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/cutoff
+kind: pluginParam
+param: 15
+title: Cutoff
+summary: Where the filter starts to cut.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/resonance
+kind: pluginParam
+param: 16
+title: Resonance
+summary: How sharply the filter rings at the cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+With an SFZ map loaded, it is ignored.
+
+--- topic
+id: plugin[gl.multisampler]/params/keyTrack
+kind: pluginParam
+param: 17
+title: Key track
+summary: How far the cutoff follows the notes you play, around middle C.
+keywords: [key tracking, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+At 100% it moves an octave for every octave.
+
+--- topic
+id: plugin[gl.multisampler]/params/velCutoff
+kind: pluginParam
+param: 18
+title: Vel cutoff
+summary: How far soft notes close the filter; full velocity leaves it open.
+keywords: [velocity, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+At 100%, the softest notes are 4 octaves lower.
+
+--- topic
+id: plugin[gl.multisampler]/params/envCutoff
+kind: pluginParam
+param: 19
+title: Env cutoff
+summary: How far the mod envelope moves the cutoff, up to 8 octaves up or down.
+keywords: [envelope, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/modAttack
+kind: pluginParam
+param: 20
+title: Mod attack
+summary: How long the mod envelope takes to rise.
+keywords: [mod envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/modDecay
+kind: pluginParam
+param: 21
+title: Mod decay
+summary: How long the mod envelope takes to fall to its sustain.
+keywords: [mod envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/modSustain
+kind: pluginParam
+param: 22
+title: Mod sustain
+summary: The level the mod envelope holds while a key is down.
+keywords: [mod envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/modRelease
+kind: pluginParam
+param: 23
+title: Mod release
+summary: How long the mod envelope falls after a key is let go.
+keywords: [mod envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/envPitch
+kind: pluginParam
+param: 24
+title: Env pitch
+summary: How far the mod envelope bends the pitch, up to 24 semitones.
+keywords: [envelope, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/lfoShape
+kind: pluginParam
+param: 25
+title: LFO shape
+summary: The LFO's wave: sine, triangle, square, saw or random.
+keywords: [lfo, shape]
+tags: [plugins, instruments]
+status: draft
+---
+Each note starts the LFO from the beginning.
+
+--- topic
+id: plugin[gl.multisampler]/params/lfoRate
+kind: pluginParam
+param: 26
+title: LFO rate
+summary: How fast the LFO runs, in Hz.
+keywords: [lfo, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/lfoDelay
+kind: pluginParam
+param: 27
+title: LFO delay
+summary: How long the LFO takes to fade in after a note starts.
+keywords: [lfo, fade in, delay]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Fade in.
+
+--- topic
+id: plugin[gl.multisampler]/params/lfoPitch
+kind: pluginParam
+param: 28
+title: LFO pitch
+summary: How far the LFO bends the pitch, up to 1200 cents.
+keywords: [lfo, vibrato, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/lfoCutoff
+kind: pluginParam
+param: 29
+title: LFO cutoff
+summary: How far the LFO moves the cutoff, up to 4 octaves.
+keywords: [lfo, cutoff]
+tags: [plugins, instruments]
+status: draft
+---
+It needs a filter.
+
+--- topic
+id: plugin[gl.multisampler]/params/lfoVolume
+kind: pluginParam
+param: 30
+title: LFO volume
+summary: How strongly the LFO moves the volume.
+keywords: [lfo, tremolo, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/lfoPan
+kind: pluginParam
+param: 31
+title: LFO pan
+summary: How far the LFO moves the sound left and right.
+keywords: [lfo, pan]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.multisampler]/params/factorySet
+kind: pluginParam
+param: 32
+title: Factory set
+summary: Which built-in sound plays when no samples are loaded.
+keywords: [factory, built-in, sound]
+tags: [plugins, instruments]
+status: draft
+---
+It only shows while the sampler is empty.

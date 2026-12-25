@@ -15,10 +15,14 @@
 #include <map>
 #include <set>
 #include "../../app/EditorZoomUi.h"
+#include "../../core/Motion.h"  // K-475 A1
 #include "../../core/I18n.h"
 #include "../../third_party/imgui/imgui_internal.h"
+#include "plasma_labels.h"
 #include "plasma_patch.h"
 #include "plasma_ui.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::plasma::ui {
 namespace {
@@ -73,7 +77,7 @@ int nodeOfRoute(int r) {
   return r == RtF1 ? NFilt : NFilt + 1;
 }
 const char* nodeTitle(int id, char* buf, size_t n) {
-  static const char* const src[5] = {"Layer 1", "Layer 2", "Layer 3", "Root", "Texture"};
+  static const char* const src[5] = {"Layer 1", "Layer 2", "Layer 3", C_("plasma part", "Root"), "Texture"};
   if (id >= NSrc && id < NSrc + 5) return src[id - NSrc];
   if (id == NFilt || id == NFilt + 1) return id == NFilt ? "Filter 1" : "Filter 2";
   switch (id) {
@@ -130,7 +134,8 @@ std::vector<int> nodeParams(const Ctx& c, int id) {
     for (int q = 0; q < n; ++q) v.push_back(a + q);
   };
   auto route = [&](int r) {
-    range(routeP(r, 0), R_Count);
+    for (int q = 0; q < R_Count; ++q)
+      if (const ParamDesc* d = pdesc(routeP(r, q)); d && !d->hidden) v.push_back(routeP(r, q));  // K-583: not a filter's Balance
     v.push_back(tailP(T_RawA + r));
   };
   if (id >= NSrc && id < NSrc + 3) range(oscP(id - NSrc, 0), O_Count), route(id - NSrc);
@@ -186,6 +191,9 @@ std::string plainName(int k) {
 
 
 float TG(float px) { return px / 1.25f; }  // a text size in graph units
+// The size of the name in a box and in a movement tile: every word of the head stands on the name's line (K-668: each was
+// rounded to the pixel by its own size, so they were level or a pixel off by where the box stood and how far it was zoomed).
+const float kBoxName = TG(12.5f), kTileName = TG(12);
 constexpr float kAnimSecs = 0.28f;          // Clean up: the boxes glide into place
 
 int moveNodeOf(int src) { return patch::moveTileOf(src); }
@@ -255,7 +263,7 @@ Graph buildGraph(const Ctx& c) {
   if (u.pMove >= 0)
     if (patch::Box* b = g.P.find(u.pMove)) b->x = u.pMoveX, b->y = u.pMoveY;
   if (u.pAnimT >= 0) {  // Clean up: from the old places into the new ones
-    const float t = std::clamp((static_cast<float>(ImGui::GetTime()) - u.pAnimT) / kAnimSecs, 0.f, 1.f), e = 1 - (1 - t) * (1 - t) * (1 - t);
+    const float t = motion::ease(ImGui::GetTime(), u.pAnimT, kAnimSecs), e = 1 - (1 - t) * (1 - t) * (1 - t);
     for (auto& b : g.P.boxes)
       if (auto it = u.pAnimFrom.find(b.id); it != u.pAnimFrom.end() && t < 1)
         b.x = it->second[0] + (b.x - it->second[0]) * e, b.y = it->second[1] + (b.y - it->second[1]) * e;
@@ -432,7 +440,7 @@ float allSettings(Ctx& c, float x, float y, float w) {
     const int s = u.pLink, src = vali(c, modP(s, M_Source)), dest = vali(c, modP(s, M_Dest));
     if (src > SrcNone && dest > 0) {  // what moves what, in words
       char buf[48];
-      const std::string t = sourceLabel(src) + " moves " + nodeTitle(ownerNode(dest - 1), buf, sizeof buf) + " " + plainName(dest - 1);
+      const std::string t = sourceLabel(src) + " moves " + trs(nodeTitle(ownerNode(dest - 1), buf, sizeof buf)) + " " + plainName(dest - 1);
       c.dl->AddCircleFilled(c.p(x + 5, y + 10), c.s(4.5f), c.P.fam[familyOf(src)], 12);
       c.dl->PushClipRect(c.p(x + 14, y), c.p(x + w, y + 24), true);
       text(c, x + 14, y + 3, t.c_str(), c.P.text, 12.0f, true);
@@ -541,7 +549,7 @@ void addMenuAt(const Ctx& g, const PNode& n, ImVec2 drop, ImVec2 c0, ImVec2 c1) 
   float x = std::max(drop.x + gap, b.x + gap);
   if (x + mw > c1.x) x = a.x - gap - mw;  // no room at the right: open at the left of the box
   if (x < c0.x) x = std::max(c0.x, b.x + gap);
-  const float y = std::clamp(drop.y - g.s(24), c0.y, std::max(c0.y, c1.y - mh));
+  const float y = gl::clampSafe(drop.y - g.s(24), c0.y, std::max(c0.y, c1.y - mh));
   gAddMenuPos = ImVec2(x, y);
 }
 
@@ -641,8 +649,9 @@ void addMenuAfterDrop(Ctx& c, int from) {
   };
   char buf[48];
   if (routeOfNode(from) >= 0) {
-    const std::string head = std::string(i18n::tr("Send the sound of")) + " " + i18n::tr(nodeTitle(from, buf, sizeof buf)) + " " + i18n::tr("to");
-    ImGui::SeparatorText(head.c_str());
+    char head[256];  // K-545i: one sentence for translators (was three joined pieces)
+    std::snprintf(head, sizeof head, i18n::tr("Send the sound of %s to"), i18n::tr(nodeTitle(from, buf, sizeof buf)));
+    ImGui::SeparatorText(head);
     static const int tos[6] = {NFilt, NFilt + 1, NAmp, NOut, NSendA, NSendB};
     static const char* const names[6] = {i18n::N_("Filter 1"), i18n::N_("Filter 2"), i18n::N_("The amp"), i18n::N_("Straight out"),
                                          i18n::N_("Send A"), i18n::N_("Send B")};
@@ -664,7 +673,7 @@ void addMenuAfterDrop(Ctx& c, int from) {
   ImGui::SeparatorText(i18n::tr("Add an effect"));
   {
     static const char* const rk[3] = {i18n::N_("Main chain"), i18n::N_("Send A"), i18n::N_("Send B")};
-    ImGui::TextDisabled("%s", i18n::tr("to"));
+    ImGui::TextDisabled("%s", i18n::tr(C_("destination", "to")));
     for (int r = 0; r < 3; ++r) {
       ImGui::SameLine();
       if (ImGui::RadioButton(i18n::tr(rk[r]), chain == r)) chain = r;
@@ -711,12 +720,12 @@ std::string boxName(const Ctx& c, int id) {
   if (id >= NMove + SrcMacro1 && id <= NMove + SrcMacro8 && !c.m.macroName[static_cast<size_t>(id - NMove - SrcMacro1)].empty())
     return c.m.macroName[static_cast<size_t>(id - NMove - SrcMacro1)];
   if (id >= NMove + SrcEnv1 && id <= NMove + SrcEnv4) return "Envelope " + std::to_string(id - NMove - SrcEnv1 + 1);
-  return nodeTitle(id, buf, sizeof buf);
+  return trs(nodeTitle(id, buf, sizeof buf));  // (as shown: callers join it to other words, so no sense marker may stay in it)
 }
 // The dials of a box (the first two show on the selected box, all four in the inspector).
 struct Dial {
   int k;
-  const char* label;
+  std::string label;  // as shown (an effect control's own label in sentence case: "LEVEL" -> "Level")
   int flags;
 };
 std::vector<Dial> boxDials(const Ctx& c, int id) {
@@ -740,7 +749,7 @@ std::vector<Dial> boxDials(const Ctx& c, int id) {
       if (defs[static_cast<size_t>(q)].kind == 0 && std::strcmp(defs[static_cast<size_t>(q)].key, "kParamWet") == 0) mixQ = q;
     for (int q = 0; q < static_cast<int>(defs.size()) && static_cast<int>(v.size()) < (mixQ >= 0 ? 3 : 4); ++q) {
       const auto& d = defs[static_cast<size_t>(q)];
-      if (q != mixQ && d.kind == 0) v.push_back({fxP(s, X_P0 + q), d.label, (d.min < 0 && d.max > 0) ? KnobBipolar : 0});
+      if (q != mixQ && d.kind == 0) v.push_back({fxP(s, X_P0 + q), niceLabel(d.label), (d.min < 0 && d.max > 0) ? KnobBipolar : 0});
     }
     if (mixQ >= 0) v.push_back({fxP(s, X_P0 + mixQ), "Mix", 0});
     return v;
@@ -931,8 +940,8 @@ void boxGestures(Ctx& g, const Graph& gr, const PNode& n, const std::string& nam
   }
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem)) {
     u.pHover = id;
-    if (isTile(id)) g.a.setHint(name + ": point to see what it moves; drag its dot onto a box to link it; drag the tile to move it");
-    else g.a.setHint(name + ": click to edit it, drag to move it, double-click to open it in the panels");
+    if (isTile(id)) g.a.setHint(keycaps::fill(i18n::N_("%s: point to see what it moves; drag its dot onto a box to link it; drag the tile to move it"), {trs(name)}));
+    else g.a.setHint(keycaps::fill(i18n::N_("%s: click to edit it, drag to move it, double-click to open it in the panels"), {trs(name)}));
     if (ImGui::IsMouseDoubleClicked(0)) openInPanels(g, id);
   }
   if (ImGui::BeginDragDropTarget()) {  // a movement source dropped here: pick which control it moves
@@ -956,7 +965,7 @@ void boxGestures(Ctx& g, const Graph& gr, const PNode& n, const std::string& nam
   }
 }
 // The count of links that move a box: one dot per link (its family), then the number.
-float countLook(Ctx& g, float rx, float cy, const BoxLook& L) {
+float countLook(Ctx& g, float rx, float cy, const BoxLook& L, float beside) {
   if (L.links <= 0) return rx;
   char b[16];
   std::snprintf(b, sizeof b, "%d", L.links);
@@ -964,7 +973,7 @@ float countLook(Ctx& g, float rx, float cy, const BoxLook& L) {
   {
     MonoText mono;
     w = textW(g, b, TG(10.5f), true);
-    text(g, rx - w, cy - TG(10.5f) * 0.68f, b, g.P.textDim, TG(10.5f), true);
+    textLR(g, rx, cy, b, g.P.textDim, TG(10.5f), true, beside);
   }
   float x = rx - w - 5;
   const int nd = std::min(4, static_cast<int>(L.dots.size()));
@@ -975,7 +984,7 @@ float countLook(Ctx& g, float rx, float cy, const BoxLook& L) {
   return x - 2;
 }
 // A label in a box's header: the moved control and how far (pointing). Drag it to change how far.
-float labelLook(Ctx& g, float rx, float cy, const BoxLook& L, const char* id) {
+float labelLook(Ctx& g, float rx, float cy, const BoxLook& L, const char* id, float beside) {
   const float w = textW(g, L.label.c_str(), TG(11), false);
   if (L.labelSlot >= 0 && g.u.pSel >= 0) {  // the selected source's links: the amount follows the pointer
     ImGui::SetCursorScreenPos(g.p(rx - w - 4, cy - 9));
@@ -987,7 +996,7 @@ float labelLook(Ctx& g, float rx, float cy, const BoxLook& L, const char* id) {
     }
     if (ImGui::IsItemClicked(0) && ImGui::GetIO().KeyAlt) removeLink(g, L.labelSlot);
   }
-  text(g, rx - w, cy - TG(11) * 0.68f, L.label.c_str(), L.labelCol, TG(11), false);
+  textLR(g, rx, cy, L.label.c_str(), L.labelCol, TG(11), false, beside);
   return rx - w - 8;
 }
 
@@ -1008,7 +1017,11 @@ void drawBox(Ctx& g, const Graph& gr, const PNode& n, const BoxLook& L) {
   }
   boxGestures(g, gr, n, name);
   // the head: light, name, what it is; the link count (or, pointing, what moves and how far)
-  const float hy = n.y + 16;
+  // K-539: zoomed far out the type stays at its smallest size while the box shrinks: the box then shows its light
+  // and name only, centred (no picture, what it is or count), so the name never runs into the picture
+  const float titleH = font(g, TG(12.5f)) / std::max(1e-4f, g.F.s);  // the name's drawn height in graph units
+  const bool tiny = titleH > 19.0f;
+  const float hy = tiny ? n.y + n.h * 0.5f : n.y + 16;
   float tx = n.x + 10;
   const int en = enableOf(id);
   if (en >= 0) {
@@ -1016,13 +1029,14 @@ void drawBox(Ctx& g, const Graph& gr, const PNode& n, const BoxLook& L) {
     tx += 14;
   }
   float rx = n.x + n.w - 9;
-  rx = L.label.empty() ? countLook(g, rx, hy, L) : labelLook(g, rx, hy, L, "##amt");
+  if (!tiny) rx = L.label.empty() ? countLook(g, rx, hy, L, kBoxName) : labelLook(g, rx, hy, L, "##amt", kBoxName);
   {
-    const float nw = textW(g, name.c_str(), TG(12.5f), true);
+    const std::string shown = ellipsize(g, name.c_str(), rx - 3 - tx, TG(12.5f), true);  // never a cut name
+    const float nw = textW(g, shown.c_str(), TG(12.5f), true);
     g.dl->PushClipRect(g.p(tx, n.y + 1), g.p(rx, n.y + n.h - 1), true);
-    textHeavy(g, tx, hy - TG(12.5f) * 0.68f, name.c_str(), n.on ? P.text : P.textDim, TG(12.5f));
+    textHeavyL(g, tx, hy, shown.c_str(), n.on ? P.text : P.textDim, kBoxName);  // (by the size drawn, also zoomed far out)
     const std::string sub = id == NOut ? std::string() : boxSub(g, gr, id);
-    if (!sub.empty() && L.label.empty() && tx + nw + 7 < rx) {  // what it is, shortened to the room left
+    if (!tiny && !sub.empty() && L.label.empty() && tx + nw + 7 < rx) {  // what it is, shortened to the room left
       std::string s2 = sub;
       const float room = rx - 3 - (tx + nw + 7);
       if (textW(g, s2.c_str(), TG(11), false) > room) {
@@ -1031,11 +1045,12 @@ void drawBox(Ctx& g, const Graph& gr, const PNode& n, const BoxLook& L) {
         if (s2.size() >= 2) s2 += "\xE2\x80\xA6";
         else s2.clear();
       }
-      if (!s2.empty()) text(g, tx + nw + 7, hy - TG(11) * 0.68f, s2.c_str(), P.textFaint, TG(11), false);
+      if (!s2.empty()) textL(g, tx + nw + 7, hy, s2.c_str(), P.textFaint, TG(11), false, kBoxName);
     }
     g.dl->PopClipRect();
   }
-  if (id == NOut) {  // two level meters
+  if (tiny) {
+  } else if (id == NOut) {  // two level meters
     const float lv[2] = {g.hasLive ? std::sqrt(std::clamp(g.live.outL, 0.f, 1.f)) : 0.f, g.hasLive ? std::sqrt(std::clamp(g.live.outR, 0.f, 1.f)) : 0.f};
     for (int i = 0; i < 2; ++i) {
       const float my = n.y + 36 + i * 13.f, mx0 = n.x + 10, mx1 = n.x + n.w - 10;
@@ -1080,7 +1095,7 @@ void drawTile(Ctx& g, const Graph& gr, const PNode& n, const BoxLook& L, int nLi
     g.u.pDragPin = id;
     ImGui::EndDragDropSource();
   }
-  if (hv) g.u.pHover = id, g.a.setHint(name + ": drag this dot onto a box to link it to one of its controls");
+  if (hv) g.u.pHover = id, g.a.setHint(keycaps::fill(i18n::N_("%s: drag this dot onto a box to link it to one of its controls"), {trs(name)}));
   g.dl->AddCircleFilled(g.p(dx, dy), g.s(hv ? 5.5f : 4.5f), theme::mix(P.frame, P.well, 0.5f), 16);
   g.dl->AddCircle(g.p(dx, dy), g.s(hv ? 5.5f : 4.5f), fc, 16, g.s(1.5f));
   g.dl->AddCircleFilled(g.p(dx, dy), g.s(2), fc, 10);
@@ -1093,20 +1108,21 @@ void drawTile(Ctx& g, const Graph& gr, const PNode& n, const BoxLook& L, int nLi
   {
     MonoText mono;
     const float w = textW(g, cnt, TG(10.5f), true);
-    text(g, rx - w, cy - TG(10.5f) * 0.68f, cnt, P.textFaint, TG(10.5f), true);
+    textLR(g, rx, cy, cnt, P.textFaint, TG(10.5f), true, kTileName);
     rx -= w + 8;
   }
   const float lw = L.label.empty() ? 0.f : textW(g, L.label.c_str(), TG(11), false) + 8;
   g.dl->PushClipRect(g.p(tx, n.y + 2), g.p(std::max(tx, rx - lw), n.y + n.h - 2), true);
-  const float nw = textW(g, name.c_str(), TG(12), true);
-  textHeavy(g, tx, cy - TG(12) * 0.68f, name.c_str(), P.text, TG(12));
+  const std::string shown = ellipsize(g, name.c_str(), std::max(tx, rx - lw) - 3 - tx, TG(12), true);
+  const float nw = textW(g, shown.c_str(), TG(12), true);
+  textHeavyL(g, tx, cy, shown.c_str(), P.text, kTileName);
   g.dl->PopClipRect();
   if (!L.label.empty()) {
     BoxLook l2 = L;
-    labelLook(g, rx, cy, l2, "##amt");
+    labelLook(g, rx, cy, l2, "##amt", kTileName);
   } else {
     const std::string sub = boxSub(g, gr, id);
-    if (!sub.empty() && tx + nw + 7 + textW(g, sub.c_str(), TG(10.5f), false) < rx) text(g, tx + nw + 7, cy - TG(10.5f) * 0.68f, sub.c_str(), P.textFaint, TG(10.5f), false);
+    if (!sub.empty() && tx + nw + 7 + textW(g, sub.c_str(), TG(10.5f), false) < rx) textL(g, tx + nw + 7, cy, sub.c_str(), P.textFaint, TG(10.5f), false, kTileName);
   }
   if (L.dim) {
     ImVec2 fa, fb;
@@ -1145,7 +1161,7 @@ float tagLook(Ctx& c, float x, float y, const std::string& s, ImU32 dot) {
   c.dl->AddRectFilled(c.p(x, y), c.p(x + w, y + h), c.P.field, c.s(h * 0.5f));
   c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), c.P.line, c.s(h * 0.5f));
   c.dl->AddCircleFilled(c.p(x + M(9 + 3.5f), y + h * 0.5f), c.s(M(3.5f)), dot, 10);
-  text(c, x + M(9 + 7 + 6), y + h * 0.5f - T(11) * 0.68f, s.c_str(), c.P.textDim, T(11), false);
+  textL(c, x + M(9 + 7 + 6), y + h * 0.5f, s.c_str(), c.P.textDim, T(11), false);
   return w;
 }
 // A card whose height is known only after its content: the content draws first (channel 1), the
@@ -1167,8 +1183,8 @@ float cardAround(Ctx& c, float x, float y, float w, ImU32 strip, F&& body) {
   return end + M(14);
 }
 float cardTitle(Ctx& c, float x, float y, float w, const char* t, const std::string& note) {
-  text(c, x, y + M(9) - T(13) * 0.68f, t, c.P.text, T(13), true);
-  if (!note.empty()) textR(c, x + w, y + M(9) - T(11) * 0.68f, note.c_str(), c.P.textFaint, T(11), false);
+  textL(c, x, y + M(9), t, c.P.text, T(13), true);
+  if (!note.empty()) textLR(c, x + w, y + M(9), note.c_str(), c.P.textFaint, T(11), false);
   return y + M(18) + M(12);
 }
 std::string wireWords(const Ctx& c, int id, float weight) {
@@ -1206,18 +1222,18 @@ float inspector(Ctx& c, float x, float y, float w) {
     const float hy = iy + M(12);
     float tx = ix;
     const int en = enableOf(id);
-    if (en >= 0) led(c, en, tx, hy - M(4), M(8)), tx += M(16);
-    text(c, tx, hy - T(14) * 0.68f, name.c_str(), c.P.text, T(14), true);
+    if (en >= 0) tx += onOffPair(c, en, tx, hy, M(1)) + M(8);  // K-542: an [Off | On] pair, no lamp
+    textL(c, tx, hy, name.c_str(), c.P.text, T(14), true);
     const std::string sub = boxSub(c, gr, id);
     const float nw = textW(c, name.c_str(), T(14), true);
     const float bw = textW(c, "Open", T(11.5f), false) + M(18);
     if (!sub.empty()) {
       c.dl->PushClipRect(c.p(tx + nw + M(8), iy), c.p(ix + iw - bw - M(6), iy + M(24)), true);
-      text(c, tx + nw + M(8), hy - T(11) * 0.68f, sub.c_str(), c.P.textFaint, T(11), false);
+      textL(c, tx + nw + M(8), hy, sub.c_str(), c.P.textFaint, T(11), false, T(14));
       c.dl->PopClipRect();
     }
     if (btnLook(c, "open", ix + iw - bw, iy, bw, M(24), "Open", true, false, T(11.5f))) openInPanels(c, id);
-    if (ImGui::IsItemHovered()) c.a.setHint("Open " + name + " in the panels");
+    if (ImGui::IsItemHovered()) c.a.setHint(keycaps::fill(i18n::N_("Open %s in the panels"), {trs(name)}));
     iy += M(24) + M(12);
     boxPicture(c, gr, id, ix, iy, iw, M(130), true);
     iy += M(130);
@@ -1230,7 +1246,7 @@ float inspector(Ctx& c, float x, float y, float w) {
       for (int i = 0; i < nd; ++i) {
         ImGui::PushID(i + 500);
         const float cx = nd == 1 ? ix + cw * 0.5f : ix + cw * 0.5f + step * static_cast<float>(i);
-        knob(c, d[static_cast<size_t>(i)].k, cx, iy + M(19), M(19), d[static_cast<size_t>(i)].label, KnobValue | d[static_cast<size_t>(i)].flags);
+        knob(c, d[static_cast<size_t>(i)].k, cx, iy + M(19), M(19), d[static_cast<size_t>(i)].label.c_str(), KnobValue | d[static_cast<size_t>(i)].flags);
         ImGui::PopID();
       }
       iy += M(38 + 32);
@@ -1252,7 +1268,7 @@ float inspector(Ctx& c, float x, float y, float w) {
       if (!isSrc && id != NVoices) {
         iy = cardTitle(c, ix, iy, iw, "Fed by", note);
         float tx = ix;
-        if (in.empty()) text(c, ix, iy + M(12) - T(11.5f) * 0.68f, "Nothing yet", c.P.textFaint, T(11.5f), false), iy += M(24);
+        if (in.empty()) textL(c, ix, iy + M(12), "Nothing yet", c.P.textFaint, T(11.5f), false), iy += M(24);
         for (const auto& t : in) {
           const float tw = textW(c, t.first.c_str(), T(11), false) + M(31);
           if (tx > ix && tx + tw > ix + iw) tx = ix, iy += M(30);
@@ -1265,8 +1281,8 @@ float inspector(Ctx& c, float x, float y, float w) {
       const char* lab = isSrc ? "Goes to" : id == NVoices ? "Plays" : "Then goes to";
       if (isSrc || id == NVoices) iy = cardTitle(c, ix, iy, iw, lab, ""), lab = nullptr;
       float rx = ix + iw, ry = iy;
-      if (lab) text(c, ix, iy + M(12) - T(12) * 0.68f, lab, c.P.label, T(12), false);
-      if (out.empty()) textR(c, rx, ry + M(12) - T(11.5f) * 0.68f, id == NOut ? "Plasma's output" : "Nowhere", c.P.textFaint, T(11.5f), false);
+      if (lab) textL(c, ix, iy + M(12), lab, c.P.label, T(12), false);
+      if (out.empty()) textLR(c, rx, ry + M(12), id == NOut ? "Plasma's output" : "Nowhere", c.P.textFaint, T(11.5f), false);
       const float minX = lab ? ix + textW(c, lab, T(12), false) + M(10) : ix;
       for (const auto& t : out) {
         const float tw = textW(c, t.first.c_str(), T(11), false) + M(31);
@@ -1286,9 +1302,8 @@ float inspector(Ctx& c, float x, float y, float w) {
       if (src <= SrcNone || dest <= 0) continue;
       if (id >= NMove ? moveNodeOf(src) == id : ownerBox(gr, dest - 1) == id) slots.push_back(s);
     }
-    char note[24];
-    std::snprintf(note, sizeof note, "%d link%s", static_cast<int>(slots.size()), slots.size() == 1 ? "" : "s");
-    iy = cardTitle(c, ix, iy, iw, id >= NMove ? "Moves" : "Moved by", slots.empty() ? std::string("no links") : std::string(note));
+    const std::string note = i18n::plural(static_cast<long>(slots.size()), "%d link", "%d links");
+    iy = cardTitle(c, ix, iy, iw, id >= NMove ? "Moves" : "Moved by", slots.empty() ? std::string(i18n::tr("no links")) : note);
     for (int s : slots) {
       const int src = vali(c, modP(s, M_Source)), k = vali(c, modP(s, M_Dest)) - 1;
       ImGui::PushID(s + 7700);
@@ -1305,11 +1320,11 @@ float inspector(Ctx& c, float x, float y, float w) {
       {
         MonoText mono;
         vw = std::max(textW(c, amt, T(11.5f), false), M(40));
-        textR(c, ix + iw, iy + M(12) - T(11.5f) * 0.68f, amt, c.P.text, T(11.5f), false);
+        textLR(c, ix + iw, iy + M(12), amt, c.P.text, T(11.5f), false);
       }
       const std::string pn = plainName(k);
       c.dl->PushClipRect(c.p(ix + tw + M(8), iy), c.p(ix + iw - vw - M(8), iy + M(24)), true);
-      textR(c, ix + iw - vw - M(10), iy + M(12) - T(12) * 0.68f, pn.c_str(), c.P.label, T(12), false);
+      textLR(c, ix + iw - vw - M(10), iy + M(12), pn.c_str(), c.P.label, T(12), false);
       c.dl->PopClipRect();
       ImGui::PopID();
       iy += M(30);
@@ -1320,7 +1335,7 @@ float inspector(Ctx& c, float x, float y, float w) {
                                : slots.empty() ? "Nothing moves it yet. Drag a movement box's pin onto it to link one."
                                                : "Point at a movement tile to see its links.",
                    c.P.textFaint, T(11.5f)) -
-           M(6);
+           M(2);
   });
   y += M(12);
   // everything else, folded
@@ -1334,10 +1349,10 @@ float inspector(Ctx& c, float x, float y, float w) {
     c.dl->AddRect(c.p(x, y), c.p(x + w, y + h), c.P.line, c.s(M(5)));
     iconArrow(c.dl, c.p(x + M(16), y + h * 0.5f), c.s(M(3.5f)), u.pAll ? 3 : 1, c.P.label);
     const std::string t = "All " + name + " settings";
-    text(c, x + M(28), y + h * 0.5f - T(12) * 0.68f, t.c_str(), c.P.textDim, T(12), false);
+    textL(c, x + M(28), y + h * 0.5f, t.c_str(), c.P.textDim, T(12), false);
     char b[12];
     std::snprintf(b, sizeof b, "%d", n);
-    textR(c, x + w - M(14), y + h * 0.5f - T(11) * 0.68f, b, c.P.textFaint, T(11), false);
+    textLR(c, x + w - M(14), y + h * 0.5f, b, c.P.textFaint, T(11), false);
     y += h;
     if (u.pAll) y = allSettings(c, x, y + M(12), w);
   }
@@ -1362,9 +1377,12 @@ void linkSearch(Ctx& c, const Graph& gr) {
   const bool shortList = ask.box >= 0 && !ask.all;
   if (ImGui::IsWindowAppearing()) q[0] = 0, hot = 0, focus = !shortList;
   {
-    const std::string head = shortList ? std::string(i18n::tr("Link")) + " " + sourceLabel(ask.src) + " " + i18n::tr("to") + " " + boxName(c, ask.box)
-                                        : std::string(i18n::tr("Link")) + " " + sourceLabel(ask.src) + " " + i18n::tr("to a control");
-    ImGui::TextDisabled("%s", head.c_str());
+    char head[320];  // K-545i: one sentence for translators (was joined pieces)
+    if (shortList)
+      std::snprintf(head, sizeof head, i18n::tr("Link %s to %s"), std::string(sourceLabel(ask.src)).c_str(), std::string(boxName(c, ask.box)).c_str());
+    else
+      std::snprintf(head, sizeof head, i18n::tr("Link %s to a control"), std::string(sourceLabel(ask.src)).c_str());
+    ImGui::TextDisabled("%s", head);
     if (!shortList) {
       const char* enter = i18n::tr("Enter to link");
       ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(enter).x);
@@ -1648,7 +1666,7 @@ std::map<int, std::array<float, 2>> messy(const patch::Patch& p0, int kind) {
 // "cleanup" (the button), "where <box>", "pick <row>" (the open link list), and real pointer
 // drags: "drag <box> <dx> <dy>" (moves it), "linkdrag <source> <box>" (a tile's dot onto a box),
 // "unlinkdrag <slot>" (a selected tile's link end onto empty canvas), "draghold"/"linkhold" (the
-// same, never let go: screenshots). Before each action (and once after the last) it prints
+// same, never let go: screenshots), "zoom <percent>". Before each action (and once after the last) it prints
 // PLASMA_PATCH_STATE <n> undo <position> then Layer 1's route (destination, balance, Send A),
 // Layer 1's light, effect slot 0's type and the link count, and PLASMA_PATCH_LAYOUT <n> with the
 // saved layout read back from the data; after it, PLASMA_PATCH <n> <action> ok|refused[: why].
@@ -1722,6 +1740,10 @@ void patchDevActions(Ctx& c, const Graph& gr) {
     c.u.pzoom = -1;
   } else if (A == "cleanup") ok = cleanUpNow(c), c.u.pzoom = -1;
   else if (A == "fit") c.u.pzoom = -1;
+  else if (A == "zoom") {  // "zoom <percent>": the canvas so large, and the layout report starts again under "zoom<percent>"
+    c.u.pzoom = std::clamp(static_cast<float>(a1) / 100.0f, 0.4f, 2.0f);
+    layoutViewTag() = "zoom" + std::to_string(a1);
+  }
   else if (A == "point") gDevPoint = a1;
   else if (A == "where") {
     Model m2;
@@ -1785,17 +1807,19 @@ void patchView(Ctx& c) {
     if (ImGui::IsItemHovered()) c.a.setHint("Fit the whole patch in view (F)");
     char b[32];
     std::snprintf(b, sizeof b, "%d", static_cast<int>(lks.size()));
-    float rx = kW - M(20);
+    // K-535 (user 12-15): beside the canvas: with a box selected the inspector takes the right column from this
+    // row down, and its controls scrolled under the count
+    float rx = cx1;
     const float lw = textW(c, " of 64", T(11.5f), false);
     float nw;
     {
       MonoText mono;
       nw = textW(c, b, T(11.5f), true);
-      text(c, rx - lw - nw, ty + h * 0.5f - T(11.5f) * 0.68f, b, static_cast<int>(lks.size()) >= kModSlots ? P.hot : P.text, T(11.5f), true);
+      textL(c, rx - lw - nw, ty + h * 0.5f, b, static_cast<int>(lks.size()) >= kModSlots ? P.hot : P.text, T(11.5f), true);
     }
-    text(c, rx - lw, ty + h * 0.5f - T(11.5f) * 0.68f, " of 64", P.textFaint, T(11.5f), false);
+    textL(c, rx - lw, ty + h * 0.5f, " of 64", P.textFaint, T(11.5f), false);
     rx -= lw + nw + textW(c, "Links ", T(11.5f), false);
-    text(c, rx, ty + h * 0.5f - T(11.5f) * 0.68f, "Links ", P.textFaint, T(11.5f), false);
+    textL(c, rx, ty + h * 0.5f, "Links ", P.textFaint, T(11.5f), false);
   }
   // ---- the canvas: graph units zoomed and panned
   const float cB = kPlayY - M(16) - drawerH(u);
@@ -1826,7 +1850,7 @@ void patchView(Ctx& c) {
   c.dl->AddRectFilled(c0, c1, theme::mix(P.frame, P.well, 0.5f), c.s(M(6)));
   c.dl->AddRect(c0, c1, P.line, c.s(M(6)));
   ImGui::PushClipRect(c0, c1, true);
-  layoutScroll(c);  // the canvas pans: a box half out of view is not a cut
+  layoutScroll(c, true);  // the canvas pans: a box half out of view is not a cut
   {  // the dot grid (every 24 units; boxes snap to 8)
     const float step = 24 * G.s;
     if (step > 6) {
@@ -1909,7 +1933,7 @@ void patchView(Ctx& c) {
   for (auto& [id, L] : looks) L.sel = u.pSel == id;
   // ---- the sound lines: one per connection, out of a right edge into its own in-port on a left edge;
   // calm at rest, faded while pointing (the ports are drawn over the boxes' edges, after them)
-  const float t = static_cast<float>(ImGui::GetTime());
+  const float t = static_cast<float>(motion::clock(ImGui::GetTime()));  // K-475 A1: still flow marks under reduced motion
   const bool playing = c.hasLive && c.live.voices > 0;
   int hotWire = -1;
   struct PortMark {
@@ -2030,7 +2054,7 @@ void patchView(Ctx& c) {
     const bool hv = ImGui::IsItemHovered();
     if (ImGui::IsItemActivated()) u.pDragNode = n.id;
     const bool near = ImGui::IsMouseHoveringRect(g.p(n.x, n.y), g.p(n.x + n.w + 8, n.y + n.h), false) && u.pMove < 0 && !linkDrag;
-    if (hv) c.a.setHint(boxName(c, n.id) + ": drag from here to where its sound should go");
+    if (hv) c.a.setHint(keycaps::fill(i18n::N_("%s: drag from here to where its sound should go"), {boxName(c, n.id)}));
     if (hv || near || u.pDragNode == n.id) {
       c.dl->AddCircleFilled(o, G.u(4.5f), hv ? P.hot : theme::mix(P.frame, P.well, 0.5f), 12);
       c.dl->AddCircle(o, G.u(4.5f), hv ? P.hot : theme::withAlpha(P.accent, 0.9f), 12, std::max(1.f, G.u(1.5f)));
@@ -2125,7 +2149,7 @@ void patchView(Ctx& c) {
     ImVec2 at(ask.at.x + c.s(M(14)), ask.at.y - c.s(M(24)));
     if (at.x + w > c1.x) at.x = ask.at.x - c.s(M(14)) - w;
     at.x = std::max(c0.x, at.x);
-    at.y = std::clamp(at.y, c0.y, std::max(c0.y, c1.y - c.s(M(470))));
+    at.y = gl::clampSafe(at.y, c0.y, std::max(c0.y, c1.y - c.s(M(470))));
     ImGui::SetNextWindowPos(at, ImGuiCond_Appearing);
     ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Always);
     ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0), ImVec2(w, c.s(M(470))));
@@ -2142,7 +2166,7 @@ void patchView(Ctx& c) {
       for (int i = 0; i < n; ++i)
         if (!gr.find(from + i) && enableOf(from + i) >= 0 && ImGui::MenuItem(i18n::tr(nodeTitle(from + i, buf, sizeof buf)))) setv(c, enableOf(from + i), 1);
     } else if (u.pAddTile == NAddFx) {
-      static const char* const rk[3] = {"To the main chain", "To Send A", "To Send B"};
+      static const char* const rk[3] = {i18n::N_("To the main chain"), i18n::N_("To Send A"), i18n::N_("To Send B")};
       for (int r = 0; r < 3; ++r)
         if (ImGui::BeginMenu(i18n::tr(rk[r]))) {
           fxAddMenu(c, r);
@@ -2162,7 +2186,7 @@ void patchView(Ctx& c) {
       if (sourceMenuItems(c, src) && src > SrcNone) shownMoves().insert(src);
       ImGui::EndMenu();
     }
-    static const char* const rk[3] = {"Add an effect to the main chain", "Add an effect to Send A", "Add an effect to Send B"};
+    static const char* const rk[3] = {i18n::N_("Add an effect to the main chain"), i18n::N_("Add an effect to Send A"), i18n::N_("Add an effect to Send B")};
     for (int r = 0; r < 3; ++r)
       if (ImGui::BeginMenu(i18n::tr(rk[r]))) {
         fxAddMenu(c, r);
@@ -2192,7 +2216,7 @@ void patchView(Ctx& c) {
     const float w = textW(c, u.pWhy.c_str(), T(11.5f), false) + M(24);
     c.dl->AddRectFilled(c.p(cx0 + M(12), cB - M(44)), c.p(cx0 + M(12) + w, cB - M(14)), P.head, c.s(M(5)));
     c.dl->AddRect(c.p(cx0 + M(12), cB - M(44)), c.p(cx0 + M(12) + w, cB - M(14)), P.hot, c.s(M(5)));
-    text(c, cx0 + M(24), cB - M(29) - T(11.5f) * 0.68f, u.pWhy.c_str(), P.text, T(11.5f), false);
+    textL(c, cx0 + M(24), cB - M(29), u.pWhy.c_str(), P.text, T(11.5f), false);
   }
   // ---- the inspector: only while something is selected
   if (inspect) scrollBody(c, ix - 12, cy0 - M(40), iw + 24, kPlayY - M(16) - drawerH(u), u.pScroll, u.pContent, inspector);

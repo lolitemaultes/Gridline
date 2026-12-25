@@ -1,37 +1,41 @@
 # Gridline Suite
 
-The Gridline Suite is Gridline's own instruments and effects as plugins for other music programs. Your music program lists each member as a plugin of its own, with its own name, vendor "Gridline", a category, its parameters, factory presets and its editor. All members live in one bundle per format and run the same sound engine and the same editor code as inside Gridline. The suite comes with every Gridline download and is installed with the application on every system.
+The Gridline Suite is Gridline's own instruments and effects as plugins for other music programs; Gridline Suite Mini is the small effects set. Every plugin is a file of its own per format (`Plasma.vst3`, `Plasma.clap` and, on macOS, `Plasma.component`), with its own name, vendor "Gridline", a category, its parameters, factory presets and its editor, and runs the same sound engine and editor code as inside Gridline. Take only the plugins you want: a music program then lists only those.
 
-## Formats and bundles
+## Formats and folders
 
-| System | Bundles |
-|---|---|
-| macOS | `Gridline Suite.vst3`, `Gridline Suite.clap`, `Gridline Suite.component` (Audio Unit v2) |
-| Windows | `Gridline Suite.vst3`, `Gridline Suite.clap` (plus the `Gridline Suite-assets` folder beside it) |
-| Linux, FreeBSD, OpenBSD, NetBSD | `Gridline Suite.vst3`, `Gridline Suite.clap` (plus `Gridline Suite-assets`) |
-
-One bundle per format holds every member, so a host lists them all under the vendor Gridline. VST3 and CLAP on every system and the Audio Unit on macOS cover the common plugin hosts (some macOS hosts take Audio Units only). Every member passes `auval -strict`, and the test `suite` loads every member in every format through Gridline's own plugin host.
-
-## Where it is installed
-
-| Download | Installed to | How |
+| System | Formats | A plugin's file, for this user |
 |---|---|---|
-| Windows installer | `C:\Program Files\Common Files\VST3\Gridline Suite.vst3`, `C:\Program Files\Common Files\CLAP\Gridline Suite.clap` | always, by the installer; removed by the uninstaller |
-| Windows `.zip` | `plugins\VST3`, `plugins\CLAP` beside the program | Gridline offers to copy them to `%LOCALAPPDATA%\Programs\Common\VST3` and `...\CLAP` |
-| macOS `.dmg` | inside `Gridline.app/Contents/Resources/Suite` | Gridline offers to copy them to `~/Library/Audio/Plug-Ins/VST3`, `.../CLAP` and `.../Components` |
-| Linux `.deb`, `.rpm` | `/usr/lib/vst3/Gridline Suite.vst3`, `/usr/lib/clap/Gridline Suite.clap` | always, by the package |
-| Linux AppImage | inside the image (`usr/share/gridline/suite`) | Gridline offers to copy them to `~/.vst3` and `~/.clap` |
-| Linux and BSD `.tar.gz` | `lib/vst3`, `lib/clap` in the archive | Gridline offers to copy them to `~/.vst3` and `~/.clap` |
+| macOS | VST3, CLAP, Audio Unit (v2) | `~/Library/Audio/Plug-Ins/VST3/Gridline Suite/Plasma.vst3`, `.../CLAP/Gridline Suite/Plasma.clap`, `.../Components/Gridline Suite/Plasma.component` |
+| Windows | VST3, CLAP | `%LOCALAPPDATA%\Programs\Common\VST3\Gridline Suite\Plasma.vst3`, `...\CLAP\Gridline Suite\Plasma.clap` |
+| Linux, FreeBSD, OpenBSD, NetBSD | VST3, CLAP | `~/.vst3/Gridline Suite/Plasma.vst3`, `~/.clap/Gridline Suite/Plasma.clap` |
 
-Where Gridline offers the copy, it asks once, after its window is up the first time. **Install** copies the bundles and keeps them at Gridline's version: when an updated Gridline starts, it updates the copies. **Never** leaves the plug-in folders alone. **Settings, Files, Gridline Suite** shows the state and installs, updates or removes the copies at any time, and from a terminal:
+Each suite has its own folder in each format's plug-in folder (`Gridline Suite`, `Gridline Suite Mini`); the file is named after the plugin without spaces or punctuation (`Hi-hat` is `HiHat`). Every file carries everything it needs (fonts and translations inside it): copying one file to another computer works. The test `k484_singles` builds plugins one file each and loads them in every format through Gridline's own plugin host.
+
+## Installing from Gridline
+
+Gridline itself carries no plugin files. **Settings > Files > Plugins for other programs** shows, per suite, how many of its plugins are installed and in which formats ("Gridline Suite: 4 of 126 plugins installed (VST3, CLAP)"), and has **Choose plugins...**, **Update** and **Remove all**. Choose plugins opens the picker: tick the formats and the plugins (All and None per group); a running count shows how many plugins of both suites are ticked and how much will be downloaded ("4 of 160 plugins · 137 MB"). **Apply** downloads only the ticked plugins in the ticked formats, from this Gridline version's release, and removes the ones no longer ticked. The download runs in the background with a progress bar and Cancel; nothing half-downloaded is kept.
+
+The first time Gridline starts (after its window is up), it asks once: "Install Gridline's plugins for your other music programs?" **Choose plugins...** opens the picker, **Not now** asks again at the next start, **Never** stops asking (Settings still installs plugins).
+
+When Gridline is updated, the plugins it installed are brought to the new version at the next start, without asking. Gridline downloads from the release only:
+
+- the release's `Gridline-<version>-downloads.json` lists every plugin file in the release's plugin downloads, with its size and SHA-256; that list is checked against the signed `Gridline-<version>-SHA256SUMS` first;
+- each plugin's bytes are read from the all-plugins download of this system with HTTP range requests, and every file is checked against its SHA-256 after unpacking. A server that ignores ranges is not used (no silent download of the whole archive);
+- a file is moved into place only when it is complete and checked.
+
+Gridline keeps a list of the files it placed (`suite-installed.txt` in its settings folder): updates and removal touch only those files, and only inside this user's plug-in folders. From a terminal:
 
 ```sh
-gridline suite status     # shipped and installed versions, the folders
-gridline suite install    # copy (or update) into this user's plug-in folders
-gridline suite remove     # delete those copies (system-wide copies belong to their package)
+gridline suite status [--json]                               # per suite: what is installed, in which formats
+gridline suite install --plugins Plasma,Reverb [--formats vst3,clap] [--suite gridline|mini]
+gridline suite update                                         # bring every installed plugin to this version
+gridline suite remove [--plugins ...] [--formats ...] [--suite ...]   # delete what Gridline placed
 ```
 
-Each bundle carries `gridline-suite.txt` (`Gridline Suite <version> <build>`), which Gridline compares to tell whether a copy is current. Automated runs (`--hidden`, screenshots, `GRIDLINE_NO_PLUGIN_SCAN`, `GRIDLINE_NO_SUITE_INSTALL`) never ask and never copy. After installing, rescan plugins in the other program.
+Automated runs (`--hidden`, screenshots, `GRIDLINE_NO_PLUGIN_SCAN`, `GRIDLINE_NO_SUITE_INSTALL`) never ask and never download. After installing, rescan plugins in the other program.
+
+**Older Gridline versions** put every plugin of a suite in one file (`Gridline Suite.vst3`, `Gridline Suite.clap`, `Gridline Suite.component`). When plugins are installed one by one, such a file in this user's plug-in folders is set aside, renamed to end in `.gridline-old` and listed in `suite-backups.txt` beside the list above, so a music program does not show each plugin twice; it is never deleted. Copies installed for all users (by a package or an installer, in the system's plug-in folders) are never touched: Settings shows them as "installed for all users". The Windows installer of an older Gridline put the one-file suites into Common Files; installing this version sets them aside in the same way, and the next start offers the picker. A file that is already in a plugin's place and is not the one Gridline put there is set aside too, and *Remove* deletes only files Gridline can prove are its own: with a damaged list it deletes none and says so. The suite's own installers follow the same rule: they replace and remove only the files they can prove they placed, set anything else in a plugin's place aside, and put it back if the new file cannot be written.
 
 ## Downloads without the app
 
@@ -42,21 +46,19 @@ Every release also has the suites on their own, for other music programs (names 
 | `Gridline-Suite-<version>-macos-universal.pkg` | Installer: pick formats (VST3, CLAP, Audio Unit) and plugins, for everyone or for you only |
 | `Gridline-Suite-<version>-windows-setup.exe` | Installer for x64 and ARM64: pick formats (VST3, CLAP) and plugins, for everyone or for you only |
 | `Gridline-Suite-<version>-linux-<processor>-setup.run`, `-<bsd system>-x86_64-setup.run` | Installer in a terminal: `sh <file>`; `--help` for the scripted options |
-| `Gridline-Suite-<version>-<system>-all.zip` | Every plugin in every format, to copy yourself (README inside) |
+| `Gridline-Suite-<version>-<system>-<format>.zip` | Every plugin of one format as its own file, to copy yourself (`README.txt` inside says where each folder goes) |
 
-To get one plugin, run the installer and tick only that plugin. It still installs the one suite bundle per format; that bundle then shows your music program only the plugins you ticked.
-
-Every plugin of a suite runs the same engine. A bundle shows hosts the plugins named in its member list (`gridline-members.txt`, in `Contents/Resources` or in the `-assets` folder beside a CLAP file): the app's and the all-plugins bundles list every member, and an installer writes your picks. So an installer puts one bundle per format on disk, whatever you pick, and running it again changes the picks. Identifiers stay per plugin, so a project made with some of the plugins installed opens with the whole suite and the other way round. There are no separate downloads for single plugins: each would carry the whole engine and be as large as the suite. Smaller plugin files of their own are planned. Plugin bundles carry only what the plugins read of Gridline's assets (fonts and translations; Loupe also its audio scripts).
+An installer installs exactly the plugins and formats you tick, even just one; running it again changes the picks (the files of plugins or formats no longer picked are removed).
 
 ### Installing without Gridline
 
 | Installer | Installs to | Remove with |
 |---|---|---|
-| macOS `.pkg` | `/Library/Audio/Plug-Ins/{VST3,CLAP,Components}` (for everyone) or `~/Library/Audio/Plug-Ins/...` (for you only) | `Uninstall <suite name>.command` in `Library/Application Support/Gridline/<suite name>` |
-| Windows setup | `C:\Program Files\Common Files\{VST3,CLAP}` (all users) or `%LOCALAPPDATA%\Programs\Common\{VST3,CLAP}` (current user) | Installed apps, "Gridline Suite" or "Gridline Suite Mini" |
-| Linux, BSD `.run` | `~/.vst3`, `~/.clap` (default, no root) or `/usr/local/lib/{vst3,clap}` (`--system`) | `--uninstall`, or `uninstall` in `~/.local/share/gridline/suite/<suite id>` |
+| macOS `.pkg` | `/Library/Audio/Plug-Ins/{VST3,CLAP,Components}/<suite name>` (for everyone) or `~/Library/Audio/Plug-Ins/...` (for you only) | `Uninstall <suite name>.command` in `Library/Application Support/Gridline/<suite name>` |
+| Windows setup | `C:\Program Files\Common Files\{VST3,CLAP}\<suite name>` (all users) or `%LOCALAPPDATA%\Programs\Common\{VST3,CLAP}\<suite name>` (current user) | Installed apps, "Gridline Suite" or "Gridline Suite Mini" |
+| Linux, BSD `.run` | `~/.vst3/<suite name>`, `~/.clap/<suite name>` (default, no root) or `/usr/local/lib/{vst3,clap}/<suite name>` (`--system`) | `--uninstall`, or `uninstall` in `~/.local/share/gridline/suite/<suite id>` |
 
-The installers never touch `/usr/lib`, which belongs to the package manager: when a Gridline package already provides a suite there, the `.run` says so and skips that format. A bundle the app copied into the per-user folders is kept unless you agree to replace it (`--replace` in scripts). Each installer has a box for the plugins' daily update check (on by default). The macOS installer is not signed by Apple: if macOS says it cannot verify it, use System Settings > Privacy & Security > Open Anyway. Bundles installed by it carry no download flag, so music programs open them directly.
+The installers never touch `/usr/lib`, which belongs to the package manager. An older one-file suite in the same folders would show every plugin twice: the installer that put it there removes it, and any other copy (Gridline's, or one copied by hand) is set aside, renamed to end in `.gridline-old`, never deleted. Each installer has a box for the plugins' daily update check (on by default). The macOS installer is not signed by Apple: if macOS says it cannot verify it, use System Settings > Privacy & Security > Open Anyway. Plugins installed by it carry no download flag, so music programs open them directly.
 
 ## What each plugin does
 
@@ -83,7 +85,7 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 
 ## Members
 
-124 plugins: 53 instruments and 71 effects. The CLAP id is `org.gridline.suite.` followed by the type without `gl.`; the VST3 class id ends in the hash shown; the Audio Unit is `aumu` (instruments), `aufx` or `aumf` (effects that take MIDI) with the subtype shown and manufacturer `GrLn`. Effects also have Mix and Bypass besides the parameters counted here.
+126 plugins: 54 instruments and 72 effects. The CLAP id is `org.gridline.suite.` followed by the type without `gl.`; the VST3 class id ends in the hash shown; the Audio Unit is `aumu` (instruments), `aufx` or `aumf` (effects that take MIDI) with the subtype shown and manufacturer `GrLn`. Effects also have Mix and Bypass besides the parameters counted here.
 
 ### Instruments
 
@@ -142,6 +144,7 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 | Plasma | `gl.plasma` | Synth | `F95755DE` | `cw2s` | 2216 | 24 |  |
 | Tracker Sampler | `gl.tracker` | Sampler | `94EC410C` | `krvy` | 7 | 6 |  |
 | Patch Player | `gl.patchplayer` | Sampler | `E6FFAC77` | `xae4` | 30 | 5 |  |
+| Scribe | `gl.scribe` | Pitch | `A245274E` | `s4gk` | 8 | 8 |  |
 
 ### Effects
 
@@ -218,13 +221,14 @@ Identifiers come from the plugin type `gl.<name>` alone, never from the suite, s
 | Tideline | `gl.tideline` | Dynamics | `84DEDC4E` | `wyfy` | 40 | 11 | sidechain, MIDI in |
 | Terrace | `gl.terrace` | Dynamics | `D023C5C6` | `w6wy` | 160 | 32 | sidechain |
 | Autox | `gl.autox` | Pitch | `3F718C5D` | `nasq` | 62 | 10 |  |
+| Furrow | `gl.furrow` | Filter | `24D36F1B` | `ftvl` | 117 | 6 | sidechain, MIDI in |
 
 ## Not in the suite
 
-Plugins that only make sense inside Gridline are left out: routing and controller plugins that drive other Gridline parameters, note processors, the multi-output and send plugins and the stand-ins for third-party plugins. `gridline suite-info gridline --excluded` lists them with the reason.
+Plugins that only make sense inside Gridline are left out: routing and controller plugins that drive other Gridline parameters, note effects, the multi-output and send plugins and the stand-ins for third-party plugins. `gridline suite-info gridline --excluded` lists them with the reason.
 
 ## Adding a plugin, or another suite
 
 - Every built-in instrument and effect joins the suite `gridline` unless it is excluded (`kExcluded` in `src/core/PluginSuite.cpp`).
 - To put a plugin in another suite, add one line to `kAssignments` in `src/core/PluginSuite.cpp`: `{"gl.<name>", "<suite id>"}`.
-- A new suite is one line in `kSuites` (`{"<id>", "<bundle name>", "<macOS bundle id>"}`) and one `gridline_suite(<id> "<bundle name>" <bundle id>)` line in `cmake/GridlinePlugins.cmake`; the build then makes `<bundle name>.vst3`, `.clap` and `.component`, `cmake --install` installs them on Linux and the BSDs, and the app's install offer covers every suite. The macOS, Windows and AppImage packaging name the bundles: add the new names next to `Gridline Suite` in `tools/release/package-macos.sh` (`SUITE_BUNDLES`), `tools/windows/gridline.iss` and `.github/workflows/release.yml`.
+- A new suite is one line in `kSuites` (`{"<id>", "<bundle name>", "<macOS bundle id>"}`) and one `gridline_suite(<id> "<bundle name>" <bundle id>)` line in `cmake/GridlinePlugins.cmake`. Its plugins are then built one file each by the `gridline_singles` target (`build/plugins/singles/<format>/<suite name>/`), and the release, the installers (`tools/release/suite-installer.py`), the zips (`tools/release/package-plugins.py`), the release's download list (`tools/release/downloads.py`) and the app's picker pick the suite up from the catalogue (`gridline suite-info <id> --json`); the installers and zips need one line in their `SUITES` tables for the file names. The one-file `<bundle name>.vst3` / `.clap` / `.component` targets are still built for tests (the test `suite`); no download or package carries them.

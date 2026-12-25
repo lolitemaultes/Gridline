@@ -5438,7 +5438,13 @@ ImFontBaked* ImFont::GetFontBaked(float size, float density)
     size = ImGui::GetRoundedFontSize(size);
 
     if (density < 0.0f)
+    {
         density = CurrentRasterizerDensity;
+        // GRIDLINE PATCH (K-614): a font only handed to AddText() and never pushed kept the density it was loaded with (1): its glyphs were
+        // stretched and soft at every other scale. Without a density given, the one now drawn at counts for every font.
+        if (GImGui && OwnerAtlas == GImGui->IO.Fonts && (GImGui->IO.BackendFlags & ImGuiBackendFlags_RendererHasTextures))
+            density = GImGui->FontRasterizerDensity;
+    }
     if (baked && baked->Size == size && baked->RasterizerDensity == density)
         return baked;
 
@@ -5766,6 +5772,22 @@ ImVec2 ImFont::CalcTextSizeA(float size, float max_width, float wrap_width, cons
     return ImFontCalcTextSizeEx(this, size, max_width, wrap_width, text_begin, text_end, text_end, out_remaining, NULL, ImDrawTextFlags_None);
 }
 
+// GRIDLINE PATCH (K-614): at a scale such as 125 % a line of text placed on a whole interface unit falls between two device rows;
+// the outer part of a glyph's edge row is then cut off with its quad and the rest is mixed with the atlas padding: a one-row "-" was
+// gone. This is what to add to the line's y so that its glyphs' rows are device rows (at most half a device pixel; 0 at whole scales).
+// GImGuiGridlineTextGridY: a y that lies on a device row, set while the app draws a magnified region; FLT_MAX: the viewport's top.
+float GImGuiGridlineTextGridY = FLT_MAX;
+static float GridlineTextRowSnap(const ImFont* font, const ImFontBaked* baked, float scale, float y)
+{
+    const float d = baked->RasterizerDensity * (font->Sources.Size ? font->Sources[0]->RasterizerDensity : 1.0f);
+    const bool magnified = GImGuiGridlineTextGridY != FLT_MAX;
+    if (d <= 0.0f || (!magnified && ImFabs(d - ImFloor(d + 0.5f)) < 0.001f))
+        return 0.0f;
+    const float grid = magnified ? GImGuiGridlineTextGridY : (GImGui && GImGui->CurrentWindow && GImGui->CurrentWindow->Viewport) ? GImGui->CurrentWindow->Viewport->Pos.y : 0.0f;
+    const float row = (y + IM_ROUND(baked->Ascent) * scale - grid) * d; // the baseline, in device pixels
+    return (ImFloor(row + 0.5f) - row) / d;
+}
+
 // Note: as with every ImDrawList drawing function, this expects that the font atlas texture is bound.
 void ImFont::RenderChar(ImDrawList* draw_list, float size, const ImVec2& pos, ImU32 col, ImWchar c, const ImVec4* cpu_fine_clip)
 {
@@ -5782,6 +5804,7 @@ void ImFont::RenderChar(ImDrawList* draw_list, float size, const ImVec2& pos, Im
     {
         x = IM_TRUNC(x);
         y = IM_TRUNC(y);
+        y += GridlineTextRowSnap(this, baked, scale, y); // GRIDLINE PATCH (K-614)
     }
 
     float x1 = x + glyph->X0 * scale;
@@ -5890,6 +5913,8 @@ begin:
 
     const ImU32 col_untinted = col | ~IM_COL32_A_MASK;
     const char* word_wrap_eol = NULL;
+    const bool row_snap = (draw_list->Flags & ImDrawListFlags_TextNoPixelSnap) == 0; // GRIDLINE PATCH (K-614)
+    float snap_y = y, snap_dy = row_snap ? GridlineTextRowSnap(this, baked, scale, y) : 0.0f;
 
     while (s < text_end)
     {
@@ -5942,8 +5967,10 @@ begin:
             // We don't do a second finer clipping test on the Y axis as we've already skipped anything before clip_rect.y and exit once we pass clip_rect.w
             float x1 = x + glyph->X0 * scale;
             float x2 = x + glyph->X1 * scale;
-            float y1 = y + glyph->Y0 * scale;
-            float y2 = y + glyph->Y1 * scale;
+            if (row_snap && y != snap_y) // GRIDLINE PATCH (K-614): the next line
+                snap_y = y, snap_dy = GridlineTextRowSnap(this, baked, scale, y);
+            float y1 = y + snap_dy + glyph->Y0 * scale;
+            float y2 = y + snap_dy + glyph->Y1 * scale;
             if (x1 <= clip_rect.z && x2 >= clip_rect.x)
             {
                 // Render a character

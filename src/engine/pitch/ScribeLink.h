@@ -38,6 +38,7 @@
 #include "../../core/Json.h"
 #include "../../core/MidiFile.h"
 #include "../Sample.h"
+#include "ScribeEngine.h"
 #include "ScribeModel.h"
 
 namespace gl {
@@ -74,6 +75,10 @@ bool modelFits(const scribe::Model& m);
 // Owner keys (the service's per-owner state and "latest take" fallback).
 std::string clipOwner(uint64_t clipId);
 std::string pluginOwner(const std::string& samplePath);
+// 0.8.0: a Scribe instrument's own owner (its channel's): two instruments on one file keep their own
+// status, renders and last take. A program build asks with pluginOwner(samplePath) (it does not know the
+// channel): the take it falls back on while a new one renders is that of the instrument rendering it.
+std::string pluginOwner(const std::string& samplePath, uint64_t channel);
 
 // Content id of a sound (FNV-1a 64 over its frames, rate and channels): 16 hex digits.
 std::string soundId(const Sample& s);
@@ -86,6 +91,11 @@ void movePitch(scribe::Model& m, const std::vector<std::string>& ids, double sem
 void resetNotes(scribe::Model& m, const std::vector<std::string>& ids);
 // Sets one note's level (dB).
 void setGain(scribe::Model& m, const std::string& id, float db);
+// K-470 K6, Analyse as "Melody" (chords false) or "Chords and parts": the model reads its sound again in that mode
+// (the service seeds it afresh: notes, key and tuning from the new analysis; scale mask, tuning reference and the
+// global wheels as the new analysis sets them). Its notes and their edits go (the editor's undo step brings them
+// back). False, and nothing changed, when the model is already in that mode.
+bool setAnalyseMode(scribe::Model& m, bool chords);
 // The merge key of a drag of `field` over `ids` (the same drag folds into one undo step).
 uint64_t mergeKey(const char* field, const std::vector<std::string>& ids);
 }  // namespace ops
@@ -134,14 +144,35 @@ class Service {
   std::shared_ptr<const MelodicAnalysis> analysis(const std::string& owner) const;
   void forget(const std::string& owner);
 
+  // K-470 K1, "Update the note engine" (ScribeEngine.h): the newest analysis of the owner's sound (shared like any
+  // analysis file), then `model`'s edits mapped onto its notes. UI thread. start: false when the owner has no
+  // sound yet or the model is not seeded. poll: 0 on its way, 1 done (*out filled, once), -1 failed (*err).
+  // pending (K-470 K6, the MCP tool): an update was started and poll has not handed over its result or error yet.
+  bool startEngineUpdate(const std::string& owner, const SamplePtr& source, const scribe::Model& model);
+  int pollEngineUpdate(const std::string& owner, scribe::EngineUpdate* out, std::string* err = nullptr);
+  bool engineUpdatePending(const std::string& owner) const;
+
+  // K-470 K6, the chords hint (PLAN.md 3.3; PolyAnalysis.h chordShare): for a seeded melodic model, whether its sound
+  // reads as chords, so the editor can offer "Analyse as chords and parts". UI thread, every few frames like update():
+  // the first call starts a polyphonic analysis of the sound in the background (cached like any analysis, so switching
+  // to chords afterwards needs no second wait). applies: false for a polyphonic or unseeded model, an owner without
+  // its sound, or a sound whose reading failed; ready: the share is known; show: share above kChordHintShare.
+  struct ChordHint {
+    bool applies = false, ready = false, show = false;
+    double share = 0;
+  };
+  ChordHint chordHint(const std::string& owner, const SamplePtr& source, const scribe::Model& model);
+
   // Program builds (UI thread, builder threads, offline renders). The take for `model` of `source`
   // (null: play the source). wait: render it now when it is not ready (offline renders; never in the
   // app's program builds, which take what is ready).
   SamplePtr take(const std::string& owner, const scribe::Model& model, const SamplePtr& source, bool wait);
   // The same from a clip link's text (parsed once per distinct text; bypass gives null).
-  SamplePtr takeForLink(const std::string& owner, const std::string& linkText, const SamplePtr& source, bool wait);
-  // The same from a plugin model's text.
-  SamplePtr takeForModelText(const std::string& owner, const std::string& modelText, const SamplePtr& source, bool wait);
+  // K-477 H5: songTick (>= 0): where the take starts in the song; a model that takes its key from the song
+  // uses the key there (SongKeysScope; one key per take).
+  SamplePtr takeForLink(const std::string& owner, const std::string& linkText, const SamplePtr& source, bool wait, double songTick = -1);
+  // The same from a plugin model's text (songBeat >= 0: its start in beats).
+  SamplePtr takeForModelText(const std::string& owner, const std::string& modelText, const SamplePtr& source, bool wait, double songBeat = -1);
 
   // Tests.
   bool waitIdle(int ms);
@@ -158,5 +189,21 @@ class Service {
 // The take a linked audio clip plays in place of its channel's file (null: the file). `raw`: the
 // channel's decoded file. Program builds (engine/ClipSource.cpp).
 SamplePtr clipTake(const Clip& c, const SamplePtr& raw, bool wait);
+
+// K-477 H5: the song's keys for the takes resolved on this thread while it lives (a program build, an
+// offline render): a Scribe model with "key from the song" takes the key where its take starts.
+class SongKeysScope {
+ public:
+  SongKeysScope(std::vector<HarmonySpan> spans, int ppq);
+  ~SongKeysScope();
+  SongKeysScope(const SongKeysScope&) = delete;
+  SongKeysScope& operator=(const SongKeysScope&) = delete;
+
+ private:
+  std::vector<HarmonySpan> spans_;
+  int ppq_;
+  const SongKeysScope* prev_;
+  friend struct SongKeysAccess;
+};
 
 }  // namespace gl::pitch::link

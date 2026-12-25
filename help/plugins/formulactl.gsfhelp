@@ -1,0 +1,57 @@
+--- topic
+id: plugin[gl.formulactl]
+kind: window
+title: Formula Mod
+summary: A controller whose output is a typed formula of three knobs.
+keywords: [formula, controller, modulation, math]
+tags: [plugins, controls]
+status: draft
+---
+Knobs a, b and c feed the formula, and Smoothing sets how gently the output follows it.
+
+--- topic
+id: plugin[gl.formulactl]/params/a
+kind: pluginParam
+param: 0
+title: Knob a
+summary: Formula value a.
+keywords: [formula, variable]
+tags: [plugins, effects]
+status: draft
+---
+The default formula sends a as it is.
+
+--- topic
+id: plugin[gl.formulactl]/params/b
+kind: pluginParam
+param: 1
+title: Knob b
+summary: Formula value b.
+keywords: [formula, variable]
+tags: [plugins, effects]
+status: draft
+---
+Only formulas that use b react to it.
+
+--- topic
+id: plugin[gl.formulactl]/params/c
+kind: pluginParam
+param: 2
+title: Knob c
+summary: Formula value c.
+keywords: [formula, variable]
+tags: [plugins, effects]
+status: draft
+---
+Only formulas that use c react to it.
+
+--- topic
+id: plugin[gl.formulactl]/params/smoothing
+kind: pluginParam
+param: 3
+title: Smoothing
+summary: How gently the output follows the formula.
+keywords: [smoothing, glide]
+tags: [plugins, effects]
+status: draft
+---

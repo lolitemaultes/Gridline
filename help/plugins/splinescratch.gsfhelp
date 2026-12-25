@@ -1,0 +1,102 @@
+--- topic
+id: plugin[gl.splinescratch]
+kind: window
+title: Spline Scratch
+summary: A sampler where each key plays its own drawn curve over a window of the sample.
+keywords: [scratch, spline, curve, sampler]
+tags: [plugins, instruments]
+status: draft
+---
+The drawn curve sets either the place in the sample or the speed. The patch can repeat while the key is held.
+
+--- topic
+id: plugin[gl.splinescratch]/params/speed
+kind: pluginParam
+param: 0
+title: Speed
+summary: How fast each patch plays, up to twice as fast.
+keywords: [speed, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.splinescratch]/params/attack
+kind: pluginParam
+param: 1
+title: Attack
+summary: How long each note takes to fade in.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.splinescratch]/params/release
+kind: pluginParam
+param: 2
+title: Release
+summary: How long each note fades after a key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.splinescratch]/params/start
+kind: pluginParam
+param: 3
+title: Start
+summary: Where in the sample the patches' window starts.
+keywords: [start, window]
+tags: [plugins, instruments]
+status: draft
+---
+Each patch plays inside this window.
+
+--- topic
+id: plugin[gl.splinescratch]/params/end
+kind: pluginParam
+param: 4
+title: End
+summary: Where in the sample the patches' window ends.
+keywords: [end, window]
+tags: [plugins, instruments]
+status: draft
+---
+It can sit before the start, which turns the window around.
+
+--- topic
+id: plugin[gl.splinescratch]/params/splineType
+kind: pluginParam
+param: 5
+title: Spline type
+summary: Whether the drawn curve sets the place in the sample or the speed.
+keywords: [spline, position, speed]
+tags: [plugins, instruments]
+status: draft
+---
+In speed mode the middle is stopped and the ends play twice as fast either way.
+
+--- topic
+id: plugin[gl.splinescratch]/params/volume
+kind: pluginParam
+param: 6
+title: Volume
+summary: The output level.
+keywords: [volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.splinescratch]/params/continuousOutput
+kind: pluginParam
+param: 7
+title: Continuous output
+summary: Repeats the patch while the key is held.
+keywords: [loop, continuous]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Loop.

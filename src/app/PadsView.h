@@ -32,15 +32,14 @@ bool sessionShown(const App& a);
 
 // The Pads window's body: Studio and Smooth (A design), Tracker (its own page).
 void draw(App& a);
-// Clips: the clip grid with the Perform rail beside it while the rail is on.
-void drawClips(App& a);
-bool clipsRail(const App& a);
-void setClipsRail(App& a, bool on);
 
 // The Tracker page's parts (TrackerPages.cpp draws its grid in its own look with these).
 void pressSlot(App& a, int t, int k);  // a pad pressed: launch (an empty slot: stop its track)
 void releaseHeld(App& a);              // a Gate pad lets go when the button is up
 void launchSceneRow(App& a, int k);
+// K-489: the Pads menus' "Remove the clip grid" item (perform::removeClipGrid: the grid goes, the song is as it
+// was before it; one undo step), with its hint. Off without a grid.
+void removeGridMenuItem(App& a);
 void cycleSide(App& a, int t);         // none -> A -> B -> none (one undo step)
 void slotMenu(App& a, int t, int k);   // the body of a pad's right-click menu
 void drawPerformer(App& a, float x0, float y0, float x1, float y1);  // the performer box: next, crossfader, macros (bars), layers
@@ -65,6 +64,7 @@ bool noteOff(App& a, ObjectId channel, int pitch, double stamp);
 // become the clip's layers (true: taken, the caller leaves them out of its own report).
 bool audioLayerRecording(const App& a);
 bool audioTakesCommitted(App& a, const std::vector<ObjectId>& clips);
+int lockedLayerTrack(const App& a);  // K-581: the locked track of the clip a layer take is for (-1: none); its takes stay on the playlist
 bool audioLayerTakePending(const App& a);  // a take for an audio layer is being recorded or committed
 // The punch range (song ticks) of an audio layer take: from the next pass of the clip on.
 bool audioLayerPunch(const App& a, double& from, double& to);

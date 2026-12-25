@@ -358,15 +358,34 @@ void testPathFit() {
   const char* path = "/Users/somebody/Music/Gridline/Collaborative projects/A very long project name/Song";
   bool cut = false, whole = true;
   float w = 0;
-  std::string shown;
+  std::string shown, folders, prefix, lastOnly, tiny, site, plain;
+  bool allFit = true;
   run("pathfit", [&]() {
     ImGui::Begin("pathfit", nullptr, ImGuiWindowFlags_NoSavedSettings);
     whole = !ui::PathFit("/tmp/short", 300, theme::pal().text);
     cut = ui::PathFit(path, 220, theme::pal().text);
     w = ImGui::GetItemRectSize().x;
     shown = theme::fitTextMiddle(path, 220);
+    // K-677: whole folders go, never a part of a name
+    const std::string kick = "/home/you/Music/Gridline/Night drive, long version/Rendered instruments/Kick";
+    auto width = [](const char* s) { return ImGui::CalcTextSize(s).x + 0.5f; };
+    folders = ui::FitPath(kick, width("/home/you/\xE2\x80\xA6/Rendered instruments/Kick"));
+    prefix = ui::FitPath("Saved in " + kick, width("Saved in /home/\xE2\x80\xA6/Rendered instruments/Kick"));
+    lastOnly = ui::FitPath(kick, width("\xE2\x80\xA6/Kick"));
+    tiny = ui::FitPath("/home/you/A very long project name", 90);
+    site = ui::FitPath("https://example.org/packs/drums/one/two/kick.wav", width("https://example.org/\xE2\x80\xA6/two/kick.wav"));
+    plain = ui::FitPath("a long line of words that is no path at all", 120);
+    for (float max = 60; max < 600; max += 7) allFit = allFit && width(ui::FitPath(kick, max).c_str()) <= max + 1.0f;
     ImGui::End();
   });
+  const std::string dots = "\xE2\x80\xA6";
+  expect(folders == "/home/you/" + dots + "/Rendered instruments/Kick", (std::string("a path loses whole folders: ") + folders).c_str());
+  expect(prefix == "Saved in /home/" + dots + "/Rendered instruments/Kick", (std::string("words before a path stay: ") + prefix).c_str());
+  expect(lastOnly == dots + "/Kick" || lastOnly == "/" + dots + "/Kick", (std::string("the last folder stays whole: ") + lastOnly).c_str());
+  expect(tiny.rfind(dots + "/A", 0) == 0 && tiny.find(dots, 3) != std::string::npos, (std::string("only a last name without room is cut: ") + tiny).c_str());
+  expect(site == "https://example.org/" + dots + "/two/kick.wav", (std::string("a web address keeps its site: ") + site).c_str());
+  expect(plain.find(dots) != std::string::npos && plain.rfind("a long", 0) == 0, (std::string("words that are no path are cut in the middle: ") + plain).c_str());
+  expect(allFit, "a shortened path fits at every width");
   expect(whole, "a short path is shown whole");
   expect(cut, "a long path is cut");
   expect(w <= 220 + 0.5f, "the cut path fits its width");

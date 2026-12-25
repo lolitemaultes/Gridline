@@ -74,6 +74,42 @@ const std::array<Tile, kPadTiles>& padTiles();
 // at the first and last rows.
 int padMove(int tile, int dx, int dy);
 
+// ---- the right stick (K-556): the mouse wheel for a controller, on what is under the pointer
+// Held, it turns the wheel notch by notch, faster the further it is pushed; whole notches, because a control under the
+// pointer steps its value once per wheel event. The larger direction counts alone, so a scroll down never drifts sideways.
+constexpr int kScrollDeadZone = 8000;                                // of 32767
+constexpr double kScrollSlowest = 5, kScrollFastest = 30;  // notches a second
+struct Notches {
+  int right = 0, down = 0;
+};
+class StickScroll {
+ public:
+  // Every frame with the stick's place (-32768..32767, down and right positive): the notches to turn now. The first one
+  // comes at once.
+  Notches step(int x, int y, double now);
+  bool held() const { return dir_ != 0; }
+
+ private:
+  int dir_ = 0;  // 0 none, 1 right, -1 left, 2 down, -2 up
+  double next_ = 0;
+};
+
+// ---- Steam's on-screen keyboard (K-556): in Game mode it opens when a text field takes the focus and closes after
+// Going from one field to the next keeps it open; closed by hand while a field is open, it stays closed until the next.
+// Opened by hand (R3) with no field open, it is left alone.
+constexpr double kKeyboardLinger = 0.3;  // seconds without a field before it closes
+class ScreenKeyboard {
+ public:
+  enum class Act { None, Open, Close };
+  // Every frame: whether this is on (Game mode, controllers listened to) and a text field takes typing now.
+  Act step(bool on, bool typing, double now);
+  bool open() const { return open_; }
+
+ private:
+  bool open_ = false;
+  double last_ = 0;
+};
+
 // The rows of the controller list on Settings > Keyboard: a button, what it runs alone, with L1
 // held and in the note layer (English; "" = nothing).
 struct BindingRow {

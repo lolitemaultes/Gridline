@@ -7,21 +7,28 @@
 // builder, a build that finds them ready, the engine gets the new program atomically).
 // Cancel drops the loader's work; the open project was never touched.
 #include "CacheUi.h"
+#include "../core/Motion.h"  // K-475 A1
 #include "Keys.h"
 #include "ProjectLoadUi.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
+#include <string>
+#include <utility>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../collab/Session.h"
 #include "../core/I18n.h"
 #include "../core/Log.h"
 #include "../core/ProjectInterop.h"
+#include "../core/SongParts.h"
 #include "../host/HostedPlugins.h"
 #include "App.h"
+#include "PerfReport.h"
 #include "CrashUi.h"
 #include "../core/Crash.h"
 #include "CollabUi.h"
@@ -30,7 +37,6 @@
 #include "ExportUi.h"
 #include "HostedUi.h"
 #include "LauncherUi.h"
-#include "LiveLook.h"
 #include "ProgressUi.h"
 #include "Theme.h"
 #include "Widgets.h"
@@ -97,6 +103,7 @@ void App::pollProjectLoad() {
   } else if (projectLoad.phase() == Phase::Failed && !load_.failReported) {
     load_.failReported = true;
     logging::error("app", "Could not open " + load_.shownAs + ": " + projectLoad.error());
+    crashui::recoveryNotOpened(load_.shownAs);  // K-592
     uiSound(uisound::Event::Error);
     devsig::reach("project-load-failed");
     if (embedded) {  // no window: a notification card
@@ -115,6 +122,7 @@ void App::cancelProjectLoad() {
   if (!projectLoad.active()) return;
   projectLoad.cancel();
   logging::info("app", "Opening " + load_.shownAs + " cancelled");
+  crashui::recoveryNotOpened(load_.shownAs);  // K-592
   projectLoad.clear();
   home = load_.homeBefore;  // the launcher comes back if it was up
   devsig::reach("project-load-cancelled");
@@ -139,6 +147,20 @@ void App::completeProjectLoad() {
   for (const auto& l : projectLoad.log())
     if (l.level == Level::Warning) warnings.push_back(l.text());
   const int ms = static_cast<int>(projectLoad.elapsed() * 1000.0);
+  // K-471: the loader's time and this frame's swap, for the speed reports (off: nothing measured).
+  struct SwapStamp {
+    std::string name;
+    double loaderMs;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    SwapStamp(std::string n, double ms) : name(std::move(n)), loaderMs(ms) {}
+    SwapStamp(const SwapStamp&) = delete;  // built in place: a temporary's destructor would stamp too
+    SwapStamp& operator=(const SwapStamp&) = delete;
+    ~SwapStamp() {
+      perfreport::projectOpened(name, loaderMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+  };
+  std::optional<SwapStamp> swapStamp;
+  if (perfreport::on()) swapStamp.emplace(name, projectLoad.elapsed() * 1000.0);
   crash::BusyScope busy("installing the opened project");
   crash::crumb("project loaded");
   engine.stopToStart();
@@ -159,6 +181,7 @@ void App::completeProjectLoad() {
       home = load_.homeBefore;
       devsig::reach("project-load-failed");
     }
+    crashui::sharedReopened(*this, opened);  // K-672
     return;
   }
   collabui::closeSession(*this);  // J-111
@@ -173,21 +196,26 @@ void App::completeProjectLoad() {
   // so the .flp is never replaced unasked. A zip opens from its unpacked project; K-42: when that
   // copy is in the local cache (the archive is on a drive) it is no place to save to, so Save asks
   // too, and the archive itself is what stays in the recent list. K-45: every archive unpacks there.
-  const bool saveAsks = r.fromFl || r.inCache;
+  // A newer Gridline's project with parts this one does not know: saving would lose them, so Save asks as well.
+  const std::string unknown = songparts::names(doc.song());
+  const bool saveAsks = r.fromFl || r.inCache || !unknown.empty();
   const std::string recent = saveAsks ? shownAs : r.projectFile;
   projectPath = saveAsks ? std::string() : r.projectFile;
   projectFormat = SaveFormat::Gridline;
   openedFrom = saveAsks ? shownAs : std::string();
   const bool recovered = crashui::isRecovering();
-  if (recovered) crashui::recoveredLoaded(*this);  // K-39: Save goes to the project's real home; not a recent file
-  else addRecent(recent);
+  if (recovered) {
+    crashui::recoveredLoaded(*this);  // K-39: Save goes to the project's real home; not a recent file
+    if (!unknown.empty() && !projectPath.empty()) openedFrom = std::exchange(projectPath, std::string());
+  } else {
+    addRecent(recent);
+  }
   if (r.hasSketch && !recovered && !embedded && !recent.empty()) launcherui::rememberSketch(*this, recent, std::move(r.sketch));  // J-141
   curPattern = doc.song().patterns.empty() ? kNoId : doc.song().patterns[0].id;
   selChannel = doc.song().channels.empty() ? kNoId : doc.song().channels[0].id;
   selChannels = {selChannel};
   selMixer = doc.song().masterId();
   playlist.selected.clear();
-  livelook::projectOpened(*this, projectPath);  // N45-10: Clips opens it in the view it was saved in
   engine.setMode(doc.song().playlist.empty() ? PlayMode::Pattern : PlayMode::Song);
   rackReveal.quietSwitch(engine.mode());  // J-77: opening a project does not count as choosing PAT
   lastHostedGen_ = host::hostedClassesGeneration();
@@ -208,6 +236,9 @@ void App::completeProjectLoad() {
     // J-48: warnings or unmapped plugins: the report needs a look.
     uiSound(importReport.warnings.empty() && importReport.unmapped.empty() ? uisound::Event::Open : uisound::Event::Warning);
   } else {
+    // A recovery copy's own file name means nothing to anyone: what it is a copy of is named, and "Opened ..." is left to
+    // the recovery card (K-672).
+    const std::string recoveredName = !projectPath.empty() ? fileNameOf(projectPath) : !openedFrom.empty() ? fileNameOf(openedFrom) : std::string("Project");
     // Q-14: detect missing vs unscanned hosted plugins in native projects and offer a one-click scan.
     int nUnscanned = 0, nNotInstalled = 0;
     auto checkMissing = [&](const PluginState& st) {
@@ -222,7 +253,7 @@ void App::completeProjectLoad() {
         if (!sl.plugin.empty()) checkMissing(sl.plugin);
     if (nUnscanned + nNotInstalled > 0) {
       importReport = ImportReport{};
-      importReport.source = name;
+      importReport.source = recovered ? recoveredName : name;
       importReport.missingPluginsOnly = true;
       importReport.warnings = warnings;  // (the load's own warnings: in the same report, not dropped)
       if (!embedded) {
@@ -244,13 +275,17 @@ void App::completeProjectLoad() {
       // The warnings stay on a card (all of them in its details, copied with a click).
       std::string details;
       for (const auto& w : warnings) details += (details.empty() ? "" : "\n") + w;
-      notify("Opened " + name + ": " + warnings.front() + (warnings.size() > 1 ? " (+" + std::to_string(warnings.size() - 1) + ")" : ""), false,
+      notify((recovered ? std::string() : "Opened " + name + ": ") + warnings.front() + (warnings.size() > 1 ? " (+" + std::to_string(warnings.size() - 1) + ")" : ""), false,
              details);
       uiSound(uisound::Event::Warning);
     } else {
-      notify("Opened " + name);
+      if (!recovered) notify("Opened " + name);
       uiSound(uisound::Event::Open);
     }
+  }
+  if (!unknown.empty()) {
+    notifyAction(std::string(i18n::N_("Saving would lose parts of this project that this version of Gridline does not know, so Save asks for a new name")) + ": " + unknown, {}, 30.0);
+    uiSound(uisound::Event::Warning);
   }
   const bool zipped = r.fromZip;
   std::vector<std::string> missingRefs = std::move(r.missingRefs);  // (checked on the loader's worker)
@@ -310,6 +345,7 @@ std::string nowText(const projload::Now& n) {
     case K::Failed: return i18n::tr("Could not open the project");
     case K::Plugin: std::snprintf(b, sizeof b, i18n::tr("Starting plugin %s (%d of %d)"), n.name.c_str(), n.index, n.count); return b;
     case K::Sample: std::snprintf(b, sizeof b, i18n::tr("Loading sample %s (%d of %d)"), n.name.c_str(), n.index, n.count); return b;
+    case K::Warming: std::snprintf(b, sizeof b, i18n::tr("Getting the effects ready (%d of %d)"), n.index, n.count); return b;
   }
   return {};
 }
@@ -432,7 +468,7 @@ void drawChoice(App& a, float w) {
     if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) L.choose(i);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (i == selected || hov)
-      dl->AddRectFilled(p, ImVec2(p.x + rw, p.y + rowH), i == selected ? theme::withAlpha(P.accent, 0.3f) : P.surface800, theme::kRadiusSm);
+      dl->AddRectFilled(p, ImVec2(p.x + rw, p.y + rowH), i == selected ? theme::withAlpha(P.accent, 0.3f) : P.surface800, theme::radiusSm());
     ui::drawIcon(dl, ui::Icon::File, ImVec2(p.x + 12.0f, p.y + rowH * 0.5f), 12, P.textDim);
     theme::textEllipsis(dl, a.fontRegular, ImGui::GetFontSize(), ImVec2(p.x + 26.0f, p.y + theme::kS1), rw - 32.0f, P.text, names[static_cast<size_t>(i)].c_str());
     ImGui::PopID();
@@ -536,7 +572,7 @@ void draw(App& a) {
       step = nowText(L.now());
     }
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    activityDots(dl, ImVec2(p.x + 3.0f, p.y + ImGui::GetTextLineHeight() * 0.5f + 2.0f), static_cast<float>(ImGui::GetTime()), P.accent);
+    activityDots(dl, ImVec2(p.x + 3.0f, p.y + ImGui::GetTextLineHeight() * 0.5f + 2.0f), static_cast<float>(motion::clock(ImGui::GetTime())), P.accent);  // K-475 A1
     ImGui::SetCursorScreenPos(ImVec2(p.x + 24.0f, p.y + 2.0f));
     const bool showPc = total > 0 || overall > 0.0;
     const float pw = progui::PercentWidth();
@@ -568,7 +604,7 @@ void draw(App& a) {
   if (L.log().size() <= 1) gWarningsOnly = false;  // a new load starts with the whole log
   if (L.warnings() > 0) {  // the count; a click shows only the warnings (and back)
     char b[64];
-    std::snprintf(b, sizeof b, L.warnings() == 1 ? i18n::tr("%d warning") : i18n::tr("%d warnings"), L.warnings());
+    std::snprintf(b, sizeof b, "%s", i18n::plural(L.warnings(), "%d warning", "%d warnings").c_str());
     ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.meterMid));
     if (ui::TextButton(b, gWarningsOnly, 0, gWarningsOnly ? "Show the whole log" : "Show only the warnings")) gWarningsOnly = !gWarningsOnly;
     ImGui::PopStyleColor();

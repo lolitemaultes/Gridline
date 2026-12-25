@@ -162,6 +162,10 @@ Plugin type `gl.dcosynth`.
 **Engine:** Two digitally controlled oscillators with pulse width, sub and cross modulation, a filter and chorus.  
 **Good for:** warm polyphonic pads, strings and keys.
 
+LFO 2 runs free or restarts with each key (**Free** | **Key** at the top of its card); its shape menu sits under
+**Sync** and **Retrig**. In the arpeggiator, **Sync** follows the song's tempo and **Classic** repeats the top and
+bottom notes where an up-and-down pattern turns.
+
 ### Warm Trio
 
 Plugin type `gl.warmsynth`.
@@ -489,6 +493,15 @@ Plugin type `gl.turntable`.
 **Engine:** The earlier scratch deck instrument, kept so older projects open and play as they did. It is no
 longer offered in the plugin picker or the menus; its editor is the same as the Turntable effect's.  
 **Good for:** older projects only. For new ones, use the Turntable effect in a mixer slot, or Platter.
+
+### Scribe
+
+Plugin type `gl.scribe`.
+
+![Scribe](images/instruments/scribe.png)
+
+**Engine:** Plays a recording as notes you can move, retune, stretch and reshape one by one.  
+**Good for:** correcting and rewriting sung or played melodies.
 
 
 ## Drums

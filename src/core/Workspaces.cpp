@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include "Json.h"
+#include "ClampSafe.h"
 
 namespace gl::workspaces {
 
@@ -24,7 +25,7 @@ bool taken(const Set& s, const std::string& name, int except = -1) {
 
 void clampActive(Set& s) {
   if (s.items.empty()) s.active = 0;
-  else s.active = std::clamp(s.active, 0, static_cast<int>(s.items.size()) - 1);
+  else s.active = gl::clampSafe(s.active, 0, static_cast<int>(s.items.size()) - 1);
 }
 
 Workspace starter(const char* name, std::set<std::string> open) {
@@ -37,8 +38,6 @@ Workspace starter(const char* name, std::set<std::string> open) {
 
 const char* firstName(Preset p) {
   switch (p) {
-    case Preset::Live: return "Session";
-    case Preset::Logic: return "Tracks";
     case Preset::Tracker: return "Patterns";
     default: return "Arrange";
   }
@@ -57,11 +56,6 @@ Set initial(Preset p, const Arrangement& now) {
 
 std::vector<Workspace> starters(Preset p) {
   switch (p) {
-    case Preset::Live:
-      return {starter("Session", {"Live pads", "Browser"}), starter("Arrange", {"Playlist", "Browser"}),
-              starter("Devices", {"Live pads", "Browser", "Mixer"})};
-    case Preset::Logic:
-      return {starter("Tracks", {"Playlist", "Browser"}), starter("Mix", {"Playlist", "Mixer"}), starter("Edit", {"Playlist", "Piano roll"})};
     case Preset::Tracker:
       return {starter("Patterns", {"Pattern editor"}), starter("Instruments", {"Channel settings"}), starter("Samples", {"Audio editor"})};
     default:
@@ -99,7 +93,7 @@ int add(Set& s, const std::string& name, const Arrangement& a) {
   w.name = cleanName(name);
   if (w.name.empty() || taken(s, w.name)) w.name = freeName(s, w.name.empty() ? "Workspace" : w.name);
   w.saved = w.current = a;
-  const int at = s.items.empty() ? 0 : std::clamp(s.active + 1, 0, static_cast<int>(s.items.size()));
+  const int at = s.items.empty() ? 0 : gl::clampSafe(s.active + 1, 0, static_cast<int>(s.items.size()));
   s.items.insert(s.items.begin() + at, w);
   s.active = at;
   return at;
@@ -126,7 +120,7 @@ void restore(Set& s, const Workspace& w, int index) {
   if (static_cast<int>(s.items.size()) >= kMaxWorkspaces) return;
   Workspace v = w;
   if (taken(s, v.name)) v.name = freeName(s, v.name);
-  const int at = std::clamp(index, 0, static_cast<int>(s.items.size()));
+  const int at = gl::clampSafe(index, 0, static_cast<int>(s.items.size()));
   s.items.insert(s.items.begin() + at, v);
   s.active = at;
 }
@@ -144,7 +138,7 @@ int duplicate(Set& s, int i) {
 bool move(Set& s, int from, int to) {
   const int n = static_cast<int>(s.items.size());
   if (from < 0 || from >= n) return false;
-  to = std::clamp(to, 0, n - 1);
+  to = gl::clampSafe(to, 0, n - 1);
   if (to == from) return false;
   const Workspace w = s.items[static_cast<size_t>(from)];
   const std::string activeName = s.items[static_cast<size_t>(s.active)].name;
@@ -269,7 +263,7 @@ std::string settingsKey(Preset p) { return std::string("layout.") + layout::id(p
 
 const Workspace* activeWorkspace(const Set& s) {
   if (s.items.empty()) return nullptr;
-  return &s.items[static_cast<size_t>(std::clamp(s.active, 0, static_cast<int>(s.items.size()) - 1))];
+  return &s.items[static_cast<size_t>(gl::clampSafe(s.active, 0, static_cast<int>(s.items.size()) - 1))];
 }
 
 Workspace* activeWorkspace(Set& s) {

@@ -1,0 +1,79 @@
+--- topic
+id: plugin[gl.minispan]
+kind: window
+title: Span
+summary: Lifts quiet sound and compresses loud sound around two thresholds.
+keywords: [upward compression, compressor, dynamics, expander]
+tags: [plugins, effects]
+status: draft
+---
+Below the low threshold, Low amount lifts quiet sound or pushes it further down, but silence is not lifted. Above the high threshold, High ratio turns loud sound down, and Speed sets how fast both sides react.
+
+--- topic
+id: plugin[gl.minispan]/params/lowThreshold
+kind: pluginParam
+param: 0
+title: Low threshold
+summary: The level below which quiet sound is lifted or pushed down.
+keywords: [threshold, low, upward]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Low thresh.
+
+--- topic
+id: plugin[gl.minispan]/params/lowAmount
+kind: pluginParam
+param: 1
+title: Low amount
+summary: Lifts quiet sound (positive) or pushes it further down (negative).
+keywords: [amount, upward, expand]
+tags: [plugins, effects]
+status: draft
+---
+Silence is not lifted.
+
+--- topic
+id: plugin[gl.minispan]/params/highThreshold
+kind: pluginParam
+param: 2
+title: High threshold
+summary: The level above which loud sound is compressed.
+keywords: [threshold, high]
+tags: [plugins, effects]
+status: draft
+---
+Shown as High thresh.
+
+--- topic
+id: plugin[gl.minispan]/params/highRatio
+kind: pluginParam
+param: 3
+title: High ratio
+summary: How strongly loud sound is turned down.
+keywords: [ratio, compressor]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minispan]/params/speed
+kind: pluginParam
+param: 4
+title: Speed
+summary: How fast both sides react.
+keywords: [speed, attack, release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minispan]/params/output
+kind: pluginParam
+param: 5
+title: Output
+summary: Boosts or cuts the output.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---

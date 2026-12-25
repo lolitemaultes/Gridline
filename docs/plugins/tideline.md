@@ -64,7 +64,7 @@ result doesn't depend on the buffer size) and smooths every gain change, so it d
 - **MIDI** starts the curve on notes, exactly on their sample. Pick the notes in the **Source**
   list:
   - a **channel**: every note it plays (steps, piano roll, pattern clips in the playlist, notes
-    you play live on it, a note processor's output) and every start of its audio clips. Clip
+    you play live on it, a note effect's output) and every start of its audio clips. Clip
     starts trigger exactly on the grid with no detection, which is handy for a kick sample placed
     as audio clips. A muted channel still triggers, so a silent "ghost kick" channel works.
   - **MIDI input (controllers)**: every note that comes in from your MIDI controller. In the plugin

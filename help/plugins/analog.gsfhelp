@@ -1,0 +1,981 @@
+--- topic
+id: plugin[gl.analog]
+kind: window
+title: Analog Synth
+summary: A three-oscillator subtractive synth with a sub, noise and a multimode filter.
+keywords: [subtractive, analog, oscillator, filter, unison]
+tags: [plugins, instruments]
+status: draft
+---
+Each oscillator has five waves and can sync, ring-modulate or FM another one, and unison stacks up to eight copies. A filter envelope moves the filter, and there are also amp and mod envelopes, LFOs, a small modulation matrix, an arpeggiator and effects.
+
+--- topic
+id: plugin[gl.analog]/params/volume
+kind: pluginParam
+param: 0
+title: Volume
+summary: The instrument's output level.
+keywords: [volume, level, output]
+tags: [plugins, instruments]
+status: draft
+---
+How much velocity changes it is set by Velocity to volume.
+
+--- topic
+id: plugin[gl.analog]/params/pan
+kind: pluginParam
+param: 1
+title: Pan
+summary: Balances the output left or right, after the effects.
+keywords: [pan, balance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/transpose
+kind: pluginParam
+param: 2
+title: Transpose
+summary: Shifts every oscillator and the sub up or down, ±24 semitones.
+keywords: [transpose, pitch, semitone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/fineTune
+kind: pluginParam
+param: 3
+title: Fine tune
+summary: Tunes the whole instrument by up to ±100 cents.
+keywords: [fine, tune, cents, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/polyphony
+kind: pluginParam
+param: 4
+title: Polyphony
+summary: How many notes can sound at once in Poly mode, 1 to 32.
+keywords: [polyphony, voices, notes]
+tags: [plugins, instruments]
+status: draft
+---
+When all voices are busy, a released note is taken first, then the oldest.
+
+--- topic
+id: plugin[gl.analog]/params/voiceMode
+kind: pluginParam
+param: 5
+title: Voice mode
+summary: Poly plays chords; Mono and Legato play one note at a time.
+keywords: [poly, mono, legato, voice]
+tags: [plugins, instruments]
+status: draft
+---
+Mono restarts the envelopes on every new note and when it falls back to a note still held; Legato does not restart them while a key is held.
+
+--- topic
+id: plugin[gl.analog]/params/glide
+kind: pluginParam
+param: 6
+title: Glide
+summary: How long the pitch slides from one note to the next; at its lowest it is off.
+keywords: [glide, portamento, slide]
+tags: [plugins, instruments]
+status: draft
+---
+In Poly mode the slide starts from the last note played. Glide mode decides when it happens.
+
+--- topic
+id: plugin[gl.analog]/params/glideMode
+kind: pluginParam
+param: 7
+title: Glide mode
+summary: Glide on every note (Always) or only while another key is held (Overlap).
+keywords: [glide, legato, overlap]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/velocityToVolume
+kind: pluginParam
+param: 8
+title: Velocity to volume
+summary: How much softer notes are when played softly; at 0 every note is as loud.
+keywords: [velocity, volume, dynamics]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/velocityToCutoff
+kind: pluginParam
+param: 9
+title: Velocity to cutoff
+summary: How much darker soft notes are, by up to 3 octaves of cutoff.
+keywords: [velocity, cutoff, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/unisonVoices
+kind: pluginParam
+param: 10
+title: Unison voices
+summary: How many detuned copies of each oscillator play, 1 to 8, for a thicker sound.
+keywords: [unison, voices, thick, supersaw]
+tags: [plugins, instruments]
+status: draft
+---
+The copies are mixed so the level stays about the same, and start at random phases.
+
+--- topic
+id: plugin[gl.analog]/params/unisonDetune
+kind: pluginParam
+param: 11
+title: Unison detune
+summary: How far the unison copies are detuned from each other, up to ±60 cents.
+keywords: [unison, detune, chorus]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/unisonSpread
+kind: pluginParam
+param: 12
+title: Unison spread
+summary: How far the unison copies are spread across the stereo field.
+keywords: [unison, spread, stereo, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/osc{n}On
+kind: pluginParam
+param: 13
+title: Oscillator {n} on
+summary: Turns oscillator {n} on or off.
+keywords: [oscillator, on, off]
+tags: [plugins, instruments]
+status: draft
+---
+An oscillator that is off cannot sync, ring or FM another one either. Oscillators 1 and 2 start on, 3 off.
+
+--- topic
+id: plugin[gl.analog]/params/osc{n}Wave
+kind: pluginParam
+param: 14
+title: Oscillator {n} wave
+summary: The waveform of oscillator {n}: sine, triangle, saw, pulse or noise.
+keywords: [wave, waveform, saw, pulse, sine]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/osc{n}Coarse
+kind: pluginParam
+param: 15
+title: Oscillator {n} coarse
+summary: Tunes oscillator {n} in semitones, ±36.
+keywords: [coarse, tune, semitone, octave]
+tags: [plugins, instruments]
+status: draft
+---
+Oscillator 3 starts an octave down.
+
+--- topic
+id: plugin[gl.analog]/params/osc{n}Fine
+kind: pluginParam
+param: 16
+title: Oscillator {n} fine
+summary: Tunes oscillator {n} in cents, ±100.
+keywords: [fine, tune, cents, detune]
+tags: [plugins, instruments]
+status: draft
+---
+Oscillator 2 starts 7 cents up.
+
+--- topic
+id: plugin[gl.analog]/params/osc{n}Level
+kind: pluginParam
+param: 17
+title: Oscillator {n} level
+summary: How loud oscillator {n} is in the mix.
+keywords: [level, mix, oscillator]
+tags: [plugins, instruments]
+status: draft
+---
+Set with the O1, O2 and O3 faders in the mixer section.
+
+--- topic
+id: plugin[gl.analog]/params/osc{n}PulseWidth
+kind: pluginParam
+param: 18
+title: Oscillator {n} pulse width
+summary: The width of the pulse wave, 5 % to 95 %; 50 % is square.
+keywords: [pulse width, pwm, square]
+tags: [plugins, instruments]
+status: draft
+---
+Only the pulse wave uses it. One pulse width modulation moves all three.
+
+--- topic
+id: plugin[gl.analog]/params/osc1ModByOsc3
+kind: pluginParam
+param: 19
+title: Oscillator 1 mod by oscillator 3
+summary: How oscillator 3 shapes oscillator 1: Sync, Ring, FM or Off.
+keywords: [sync, ring, fm, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Sync restarts oscillator 1's cycle with oscillator 3's; Ring multiplies the two; FM bends oscillator 1's phase with it. Mod depth sets how much for Ring and FM; Sync ignores it.
+
+--- topic
+id: plugin[gl.analog]/params/osc2ModByOsc1
+kind: pluginParam
+param: 27
+title: Oscillator 2 mod by oscillator 1
+summary: How oscillator 1 shapes oscillator 2: Sync, Ring, FM or Off.
+keywords: [sync, ring, fm, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Sync restarts oscillator 2's cycle with oscillator 1's; Ring multiplies the two; FM bends oscillator 2's phase with it. Mod depth sets how much for Ring and FM; Sync ignores it.
+
+--- topic
+id: plugin[gl.analog]/params/osc3ModByOsc2
+kind: pluginParam
+param: 35
+title: Oscillator 3 mod by oscillator 2
+summary: How oscillator 2 shapes oscillator 3: Sync, Ring, FM or Off.
+keywords: [sync, ring, fm, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+Sync restarts oscillator 3's cycle with oscillator 2's; Ring multiplies the two; FM bends oscillator 3's phase with it. Mod depth sets how much for Ring and FM; Sync ignores it.
+
+--- topic
+id: plugin[gl.analog]/params/osc{n}ModDepth
+kind: pluginParam
+param: 20
+title: Oscillator {n} mod depth
+summary: How strong the ring or FM modulation of oscillator {n} is.
+keywords: [mod depth, fm, ring, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/subLevel
+kind: pluginParam
+param: 37
+title: Sub level
+summary: The level of the sub oscillator, one or two octaves under the note.
+keywords: [sub, bass, oscillator]
+tags: [plugins, instruments]
+status: draft
+---
+It follows the note and ignores the oscillators' tuning.
+
+--- topic
+id: plugin[gl.analog]/params/subOctave
+kind: pluginParam
+param: 38
+title: Sub octave
+summary: Whether the sub plays one or two octaves down.
+keywords: [sub, octave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/subWave
+kind: pluginParam
+param: 39
+title: Sub wave
+summary: The sub oscillator's wave: sine or square.
+keywords: [sub, wave, sine, square]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/noise
+kind: pluginParam
+param: 40
+title: Noise
+summary: Adds white noise to the oscillators.
+keywords: [noise, white, hiss]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/filterMode
+kind: pluginParam
+param: 41
+title: Filter mode
+summary: The filter type: low pass, band pass or high pass (12 or 24 dB), notch or peak.
+keywords: [filter, low pass, high pass, band pass]
+tags: [plugins, instruments]
+status: draft
+---
+The 24 dB modes are steeper. Drag the response graph sideways for cutoff and up or down for resonance.
+
+--- topic
+id: plugin[gl.analog]/params/cutoff
+kind: pluginParam
+param: 42
+title: Cutoff
+summary: The filter's frequency, from 20 Hz to 20 kHz.
+keywords: [cutoff, filter, frequency, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+Key tracking, the filter envelope, velocity and modulation all move it from here.
+
+--- topic
+id: plugin[gl.analog]/params/resonance
+kind: pluginParam
+param: 43
+title: Resonance
+summary: How much the filter emphasises the cutoff frequency.
+keywords: [resonance, q, filter, peak]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/filterDrive
+kind: pluginParam
+param: 44
+title: Filter drive
+summary: Saturates the sound before the filter.
+keywords: [drive, saturation, distortion, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/keyTracking
+kind: pluginParam
+param: 45
+title: Key tracking
+summary: How much the cutoff follows the note: at 100 % an octave up is an octave brighter.
+keywords: [key tracking, cutoff, follow]
+tags: [plugins, instruments]
+status: draft
+---
+Centred on middle C.
+
+--- topic
+id: plugin[gl.analog]/params/filterEnvAmount
+kind: pluginParam
+param: 46
+title: Filter env amount
+summary: How far the filter envelope moves the cutoff, up to ±7 octaves.
+keywords: [envelope, cutoff, amount, filter]
+tags: [plugins, instruments]
+status: draft
+---
+Negative amounts move it down.
+
+--- topic
+id: plugin[gl.analog]/params/ampAttack
+kind: pluginParam
+param: 47
+title: Amp attack
+summary: How long the amp envelope takes to rise when a note starts.
+keywords: [attack, envelope, amp]
+tags: [plugins, instruments]
+status: draft
+---
+From 1 ms to 10 s, a straight rise. This envelope drives the volume.
+
+--- topic
+id: plugin[gl.analog]/params/ampDecay
+kind: pluginParam
+param: 48
+title: Amp decay
+summary: How long the amp envelope takes to fall to the sustain level.
+keywords: [decay, envelope, amp]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/ampSustain
+kind: pluginParam
+param: 49
+title: Amp sustain
+summary: The level the amp envelope holds while the key is down.
+keywords: [sustain, envelope, amp]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/ampRelease
+kind: pluginParam
+param: 50
+title: Amp release
+summary: How long the amp envelope takes to fade after the key is released.
+keywords: [release, envelope, amp]
+tags: [plugins, instruments]
+status: draft
+---
+A note ends once its amp envelope has faded.
+
+--- topic
+id: plugin[gl.analog]/params/filterAttack
+kind: pluginParam
+param: 51
+title: Filter attack
+summary: How long the filter envelope takes to rise when a note starts.
+keywords: [attack, envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+From 1 ms to 10 s, a straight rise. This envelope drives the cutoff (through Filter env amount).
+
+--- topic
+id: plugin[gl.analog]/params/filterDecay
+kind: pluginParam
+param: 52
+title: Filter decay
+summary: How long the filter envelope takes to fall to the sustain level.
+keywords: [decay, envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/filterSustain
+kind: pluginParam
+param: 53
+title: Filter sustain
+summary: The level the filter envelope holds while the key is down.
+keywords: [sustain, envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/filterRelease
+kind: pluginParam
+param: 54
+title: Filter release
+summary: How long the filter envelope takes to fade after the key is released.
+keywords: [release, envelope, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/modAttack
+kind: pluginParam
+param: 55
+title: Mod attack
+summary: How long the mod envelope takes to rise when a note starts.
+keywords: [attack, envelope, mod]
+tags: [plugins, instruments]
+status: draft
+---
+From 1 ms to 10 s, a straight rise. This envelope drives Mod env target.
+
+--- topic
+id: plugin[gl.analog]/params/modDecay
+kind: pluginParam
+param: 56
+title: Mod decay
+summary: How long the mod envelope takes to fall to the sustain level.
+keywords: [decay, envelope, mod]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/modSustain
+kind: pluginParam
+param: 57
+title: Mod sustain
+summary: The level the mod envelope holds while the key is down.
+keywords: [sustain, envelope, mod]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/modRelease
+kind: pluginParam
+param: 58
+title: Mod release
+summary: How long the mod envelope takes to fade after the key is released.
+keywords: [release, envelope, mod]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/modEnvTarget
+kind: pluginParam
+param: 59
+title: Mod env target
+summary: What the mod envelope moves.
+keywords: [modulation, envelope, target]
+tags: [plugins, instruments]
+status: draft
+---
+One of: Pitch (±24 semitones), an oscillator's pitch, pulse width, oscillator mod depth, cutoff (±6 octaves), resonance,
+volume, pan, unison detune, an LFO's rate (±3 octaves) or noise.
+
+--- topic
+id: plugin[gl.analog]/params/modEnvAmount
+kind: pluginParam
+param: 60
+title: Mod env amount
+summary: How far, and which way, the mod envelope moves its target.
+keywords: [modulation, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo1Shape
+kind: pluginParam
+param: 61
+title: LFO 1 shape
+summary: The shape of LFO 1: sine, triangle, ramps, square or random.
+keywords: [lfo, shape, wave]
+tags: [plugins, instruments]
+status: draft
+---
+Step random holds a new value each cycle; smooth random glides between them.
+
+--- topic
+id: plugin[gl.analog]/params/lfo1Rate
+kind: pluginParam
+param: 62
+title: LFO 1 rate
+summary: How fast LFO 1 moves, from 0.02 to 40 Hz (when not synced to tempo).
+keywords: [lfo, rate, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo1TempoSync
+kind: pluginParam
+param: 63
+title: LFO 1 tempo sync
+summary: Locks LFO 1 to the song tempo, at its division.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo1Division
+kind: pluginParam
+param: 64
+title: LFO 1 division
+summary: How long one cycle of LFO 1 is when it is synced, from 1/32 to 4 bars.
+keywords: [lfo, division, sync, note]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo1Retrigger
+kind: pluginParam
+param: 65
+title: LFO 1 retrigger
+summary: Restarts LFO 1 with every note; off, one LFO runs freely for all notes.
+keywords: [lfo, retrigger, phase, free]
+tags: [plugins, instruments]
+status: draft
+---
+Modulating an LFO's rate only works while it retriggers.
+
+--- topic
+id: plugin[gl.analog]/params/lfo1FadeIn
+kind: pluginParam
+param: 66
+title: LFO 1 fade in
+summary: How long LFO 1 takes to fade in after a note starts.
+keywords: [lfo, fade, delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo1Target
+kind: pluginParam
+param: 67
+title: LFO 1 target
+summary: What LFO 1 moves.
+keywords: [lfo, target, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+One of: Pitch (±24 semitones), an oscillator's pitch, pulse width, oscillator mod depth, cutoff (±6 octaves), resonance,
+volume, pan, unison detune, an LFO's rate (±3 octaves) or noise.
+
+--- topic
+id: plugin[gl.analog]/params/lfo1Amount
+kind: pluginParam
+param: 68
+title: LFO 1 amount
+summary: How far, and which way, LFO 1 moves its target.
+keywords: [lfo, amount, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo2Shape
+kind: pluginParam
+param: 69
+title: LFO 2 shape
+summary: The shape of LFO 2: sine, triangle, ramps, square or random.
+keywords: [lfo, shape, wave]
+tags: [plugins, instruments]
+status: draft
+---
+Step random holds a new value each cycle; smooth random glides between them.
+
+--- topic
+id: plugin[gl.analog]/params/lfo2Rate
+kind: pluginParam
+param: 70
+title: LFO 2 rate
+summary: How fast LFO 2 moves, from 0.02 to 40 Hz (when not synced to tempo).
+keywords: [lfo, rate, speed]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo2TempoSync
+kind: pluginParam
+param: 71
+title: LFO 2 tempo sync
+summary: Locks LFO 2 to the song tempo, at its division.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo2Division
+kind: pluginParam
+param: 72
+title: LFO 2 division
+summary: How long one cycle of LFO 2 is when it is synced, from 1/32 to 4 bars.
+keywords: [lfo, division, sync, note]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo2Retrigger
+kind: pluginParam
+param: 73
+title: LFO 2 retrigger
+summary: Restarts LFO 2 with every note; off, one LFO runs freely for all notes.
+keywords: [lfo, retrigger, phase, free]
+tags: [plugins, instruments]
+status: draft
+---
+Modulating an LFO's rate only works while it retriggers.
+
+--- topic
+id: plugin[gl.analog]/params/lfo2FadeIn
+kind: pluginParam
+param: 74
+title: LFO 2 fade in
+summary: How long LFO 2 takes to fade in after a note starts.
+keywords: [lfo, fade, delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/lfo2Target
+kind: pluginParam
+param: 75
+title: LFO 2 target
+summary: What LFO 2 moves.
+keywords: [lfo, target, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+One of: Pitch (±24 semitones), an oscillator's pitch, pulse width, oscillator mod depth, cutoff (±6 octaves), resonance,
+volume, pan, unison detune, an LFO's rate (±3 octaves) or noise.
+
+--- topic
+id: plugin[gl.analog]/params/lfo2Amount
+kind: pluginParam
+param: 76
+title: LFO 2 amount
+summary: How far, and which way, LFO 2 moves its target.
+keywords: [lfo, amount, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/mod{n}Source
+kind: pluginParam
+param: 77
+title: Mod {n} source
+summary: What drives modulation row {n}: an LFO, an envelope, velocity, key or random.
+keywords: [modulation, source, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+Key is the note's distance from middle C; Random is a new value for each note.
+
+--- topic
+id: plugin[gl.analog]/params/mod{n}Target
+kind: pluginParam
+param: 78
+title: Mod {n} target
+summary: What modulation row {n} moves.
+keywords: [modulation, target, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+One of: Pitch (±24 semitones), an oscillator's pitch, pulse width, oscillator mod depth, cutoff (±6 octaves), resonance,
+volume, pan, unison detune, an LFO's rate (±3 octaves) or noise.
+
+--- topic
+id: plugin[gl.analog]/params/mod{n}Amount
+kind: pluginParam
+param: 79
+title: Mod {n} amount
+summary: How far, and which way, modulation row {n} moves its target.
+keywords: [modulation, amount, matrix]
+tags: [plugins, instruments]
+status: draft
+---
+All rows, LFOs and the mod envelope add up.
+
+--- topic
+id: plugin[gl.analog]/params/arpeggiator
+kind: pluginParam
+param: 89
+title: Arpeggiator
+summary: Plays the held notes one after another instead of together.
+keywords: [arpeggiator, arp, pattern]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/arpMode
+kind: pluginParam
+param: 90
+title: Arp mode
+summary: The order the arpeggiator plays in: up, down, up-down, random or as played.
+keywords: [arp, mode, order]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/arpOctaves
+kind: pluginParam
+param: 91
+title: Arp octaves
+summary: How many octaves the arpeggiator climbs through, 1 to 4.
+keywords: [arp, octaves, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/arpRate
+kind: pluginParam
+param: 92
+title: Arp rate
+summary: How long each arpeggiator step is, as a note division.
+keywords: [arp, rate, speed, division]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/arpGate
+kind: pluginParam
+param: 93
+title: Arp gate
+summary: How long each arpeggiated note sounds, as a share of its step.
+keywords: [arp, gate, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/drive
+kind: pluginParam
+param: 94
+title: Drive
+summary: Saturates the whole instrument after the mix, before the chorus.
+keywords: [drive, saturation, distortion]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/chorus
+kind: pluginParam
+param: 95
+title: Chorus
+summary: Turns the chorus on.
+keywords: [chorus, effect]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/chorusRate
+kind: pluginParam
+param: 96
+title: Chorus rate
+summary: How fast the chorus moves, from 0.05 to 5 Hz.
+keywords: [chorus, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/chorusDepth
+kind: pluginParam
+param: 97
+title: Chorus depth
+summary: How far the chorus moves its delay.
+keywords: [chorus, depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/chorusMix
+kind: pluginParam
+param: 98
+title: Chorus mix
+summary: How much chorus is heard.
+keywords: [chorus, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/delay
+kind: pluginParam
+param: 99
+title: Delay
+summary: Turns the ping-pong delay on.
+keywords: [delay, echo, ping pong]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/delayTime
+kind: pluginParam
+param: 100
+title: Delay time
+summary: The delay's time, as a note division of the song tempo.
+keywords: [delay, time, sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/delayFeedback
+kind: pluginParam
+param: 101
+title: Delay feedback
+summary: How many repeats the delay makes.
+keywords: [delay, feedback, repeats]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/delayMix
+kind: pluginParam
+param: 102
+title: Delay mix
+summary: How loud the echoes are.
+keywords: [delay, mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/reverb
+kind: pluginParam
+param: 103
+title: Reverb
+summary: Turns the reverb on.
+keywords: [reverb, effect, room]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/reverbSize
+kind: pluginParam
+param: 104
+title: Reverb size
+summary: How large the room sounds, and how long the reverb lasts.
+keywords: [reverb, size, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/reverbDamping
+kind: pluginParam
+param: 105
+title: Reverb damping
+summary: How quickly the reverb's highs fade.
+keywords: [reverb, damping, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.analog]/params/reverbMix
+kind: pluginParam
+param: 106
+title: Reverb mix
+summary: How much reverb is heard.
+keywords: [reverb, mix]
+tags: [plugins, instruments]
+status: draft
+---
+--- topic
+id: plugin[gl.analog]/params/osc{n}ModByOsc{m}
+kind: pluginParam
+param: 19
+title: Osc {n} mod by osc {m}
+summary: How oscillator {m} shapes oscillator {n}: off, sync, ring or FM.
+keywords: [modulation, sync, ring, fm]
+tags: [plugins, instruments]
+status: draft
+---
+The mod amount sets how strong it is.

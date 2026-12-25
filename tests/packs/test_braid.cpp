@@ -43,6 +43,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+#include "../AllocCounter.h"  // the nothrow forms, through this file's own new / delete (ASan pairs match)
 
 using namespace gl;
 namespace md = gl::packs::modulation;
@@ -267,6 +268,49 @@ void testUndo() {
   const br::Board b2 = board(c);
   const br::Result rm = br::removeDevice(c.d, b2, a.key);
   expect(rm.ok && types(c).size() == 2 && islands(c) == 0, "removing it closes the row again");
+}
+
+// K-491: a routed or automated device (a bus send, an automated effect) goes from the board itself,
+// in one undo step that brings it back; automation made elsewhere is asked about, never refused.
+void testRemoveRouted() {
+  {
+    Chain c = chain({"gl.eq", "gl.bussend", "gl.limiter"});
+    const Song before = c.d.song();
+    const br::Board b = board(c);
+    expect(br::removeLeaves(c.d.song(), b, "s1").empty(), "a bus send with no automation: nothing to ask about");
+    const size_t p = c.d.history().position();
+    const br::Result r = br::removeDevice(c.d, b, "s1");
+    expect(r.ok && r.why.empty(), "a bus send (routed) is removed from the board, not refused");
+    expect(types(c).size() == 2 && types(c)[0] == "gl.eq" && types(c)[1] == "gl.limiter", "the chain closes over the removed bus send");
+    expect(c.d.history().position() == p + 1, "removing a routed device is one undo step");
+    expect(board(c).find("s1") < 0, "its card is gone from the board");
+    c.d.undo();
+    expect(c.d.song().mixer == before.mixer, "undo brings the bus send back where it was");
+  }
+  {
+    Chain c = chain({"gl.eq", "gl.delay"});
+    Song s = c.d.song();
+    AutomationClip ac;
+    ac.owner = c.track;
+    ac.index = slotParam(c.track, 1, 0).index;
+    ac.id = s.allocateId();
+    ac.points = {{0, 0.2f, 0, AutoShape::Smooth}, {96, 0.8f, 0, AutoShape::Smooth}};
+    s.automations.push_back(ac);
+    Document d(s);
+    const br::Board b = br::derive(d.song(), c.ch, c.track);
+    expect(br::slotAutomated(d.song(), c.track, 1), "the delay is automated");
+    expect(!br::removeLeaves(d.song(), b, "s1").empty(), "an automated device: the board asks before removing it");
+    expect(br::removeLeaves(d.song(), b, "s0").empty(), "its neighbour without automation: nothing to ask");
+    const Song before = d.song();
+    const size_t p = d.history().position();
+    const br::Result r = br::removeDevice(d, b, "s1");
+    int left = 0;
+    for (const EffectSlot& es : d.song().mixerTrack(c.track)->slots) left += es.plugin.empty() ? 0 : 1;
+    expect(r.ok && left == 1 && d.history().position() == p + 1, "an automated device is removed from the board in one step");
+    expect(d.song().automations.size() == 1, "the user's automation clip stays in the song");
+    d.undo();
+    expect(d.song().mixer == before.mixer, "undo brings the automated device back");
+  }
 }
 
 void testSplitsAndUnwrap() {
@@ -648,6 +692,200 @@ void testRest() {
 
 }  // namespace
 
+namespace {
+
+// K-509 (#99): a card dropped across the dashed seam MOVES its device to that zone (one undo step,
+// state kept, the sound of the same chain built by hand); where it can't move, nothing changes. The
+// board never shows a device in one zone while its audio runs in the other.
+const br::Dev* devOfType(const br::Board& b, const std::string& type) {
+  for (const br::Dev& d : b.devs)
+    if (d.type == type) return &d;
+  return nullptr;
+}
+bool zonesTruthful(const br::Board& b) {
+  for (const br::Dev& d : b.devs) {
+    if (d.kind == br::DevKind::Notes || d.kind == br::DevKind::Out) continue;
+    if ((d.col >= b.seamCol) != d.track) return false;
+  }
+  return true;
+}
+// No two cards of a board share a place.
+bool alone(const br::Board& b) {
+  for (size_t i = 0; i < b.devs.size(); ++i)
+    for (size_t j = i + 1; j < b.devs.size(); ++j)
+      if (b.devs[i].col == b.devs[j].col && b.devs[i].row == b.devs[j].row) return false;
+  return true;
+}
+// K-631: an effect moved along its track (Row view, the mixer) takes its Front panel knob and its card's
+// place with it, also when another effect of the same kind stands where it was.
+void testSlotMove() {
+  Chain c = chain({"gl.eq", "gl.eq", "gl.reverb"});
+  c.d.setParam(slotParam(c.track, 0, 2), 0.9, false);
+  expect(br::addFrontKnob(c.d, board(c), "s0", 2, "Low").ok, "move: a knob of the first of two EQs on the Front panel");
+  br::placeCard(c.d, board(c), "s0", 3, 2);
+  const auto shown = [&] {
+    const std::vector<br::ShownKnob> k = br::frontKnobs(c.d.song(), c.ch, c.track);
+    return k.size() == 1 ? k[0].pid : ParamId{};
+  };
+  expect(shown() == slotParam(c.track, 0, 2), "move: it turns the first EQ");
+  const Song before = c.d.song();
+  const size_t p = c.d.history().position();
+  expect(c.d.moveSlot(c.track, 0, 2), "move: that EQ goes to the end of the row");
+  expect(shown() == slotParam(c.track, 2, 2), "move: the knob still turns the same EQ");
+  const br::Board b = board(c);
+  const int i = b.find("s2"), other = b.find("s0");
+  expect(i >= 0 && b.devs[static_cast<size_t>(i)].placed && b.devs[static_cast<size_t>(i)].row == 2, "move: its card keeps the place it was given");
+  expect(other >= 0 && !b.devs[static_cast<size_t>(other)].placed, "move: the other EQ does not get that place");
+  expect(c.d.history().position() == p + 1, "move: one undo step");
+  c.d.undo();
+  expect(c.d.song().mixer == before.mixer && shown() == slotParam(c.track, 0, 2), "move: undo brings all of it back");
+}
+void testSeamMove() {
+  // Channel -> mixer track, dropped on the seam's first column: before the track's compressor.
+  {
+    Chain c = chain({"gl.comp"});
+    br::Result r = br::addDevice(c.d, board(c), "gl.chorus", "ch");  // "Add a device after it" on the synth
+    expect(r.ok && c.d.song().channel(c.ch)->plugin.type == "gl.patcher", "seam: an effect after the synth goes on the channel side (a Junction)");
+    br::Board b = board(c);
+    const br::Dev* ch = devOfType(b, "gl.chorus");
+    expect(ch && !ch->track, "seam: the chorus starts in the channel zone");
+    if (!ch) return;
+    const std::string key = ch->key;
+    expect(br::crossesSeam(b, key, b.seamCol) && !br::crossesSeam(b, key, ch->col), "seam: a drop on the track's first column crosses, its own column doesn't");
+    expect(br::seamRefusal(c.d.song(), b, key).empty(), "seam: an effect on an own track may cross");
+    const Song before = c.d.song();
+    const size_t p = c.d.history().position();
+    r = br::dropCard(c.d, b, key, b.seamCol, ch->row);
+    b = board(c);
+    expect(r.ok && c.d.history().position() == p + 1, "seam: the move is one undo step");
+    expect(types(c).size() == 2 && types(c)[0] == "gl.chorus" && types(c)[1] == "gl.comp", "seam: the chorus is now the track's first slot");
+    expect(c.d.song().channel(c.ch)->plugin.type == "gl.synth", "seam: the channel is a plain synth again");
+    const br::Dev* moved = devOfType(b, "gl.chorus");
+    expect(moved && moved->track && zonesTruthful(b), "seam: the board shows it in the mixer track zone, where it runs");
+    expect(r.key == (moved ? moved->key : std::string("?")), "seam: the result names the moved card");
+    Chain h = chain({"gl.chorus", "gl.comp"});
+    expect(same(render(c.d), render(h.d)), "seam: the sound equals the same chain built by hand");
+    c.d.undo();
+    expect(c.d.song().channels == before.channels && c.d.song().mixer == before.mixer, "seam: one undo puts it back on the channel side");
+  }
+  // Channel -> mixer track, dropped past the compressor: after it.
+  {
+    Chain c = chain({"gl.comp"});
+    br::addDevice(c.d, board(c), "gl.chorus", "ch");
+    br::Board b = board(c);
+    const br::Dev* ch = devOfType(b, "gl.chorus");
+    const br::Dev* comp = devOfType(b, "gl.comp");
+    expect(ch && comp, "seam: chorus and compressor on the board");
+    if (!ch || !comp) return;
+    const br::Result r = br::dropCard(c.d, b, ch->key, comp->col + 1, comp->row);
+    expect(r.ok && types(c).size() == 2 && types(c)[0] == "gl.comp" && types(c)[1] == "gl.chorus", "seam: dropped past the compressor, it goes after it");
+    Chain h = chain({"gl.comp", "gl.chorus"});
+    expect(same(render(c.d), render(h.d)), "seam: and sounds as that chain built by hand");
+  }
+  // Mixer track -> channel, its settings kept.
+  {
+    Chain c = chain({"gl.chorus", "gl.comp"});
+    c.d.setParam(slotParam(c.track, 0, 0), 0.8, false);
+    const float want = c.d.song().mixerTrack(c.track)->slots[0].plugin.params[0];
+    br::Board b = board(c);
+    const br::Dev* ch = devOfType(b, "gl.chorus");
+    expect(ch && ch->track && b.seamCol >= 1, "seam: the chorus starts in the track zone");
+    if (!ch) return;
+    const size_t p = c.d.history().position();
+    const br::Result r = br::dropCard(c.d, b, ch->key, b.seamCol - 1, ch->row);
+    b = board(c);
+    const br::Dev* moved = devOfType(b, "gl.chorus");
+    expect(r.ok && c.d.history().position() == p + 1 && moved && !moved->track && zonesTruthful(b), "seam: dropped left of the seam it moves to the channel (one step)");
+    expect(types(c).size() == 1 && types(c)[0] == "gl.comp", "seam: the track keeps only the compressor");
+    const Channel* chn = c.d.song().channel(c.ch);
+    float got = -1;
+    if (chn && chn->plugin.type == "gl.patcher") {
+      const md::JGraph g = md::junctionOf(chn->plugin);
+      for (const md::JNode& n : g.nodes)
+        if (n.plugin.type == "gl.chorus" && !n.plugin.params.empty()) got = n.plugin.params[0];
+    }
+    expect(got == want, "seam: the chorus keeps its settings across the move");
+  }
+  // Refused: a shared track, an instrument. Nothing changes, the card snaps back.
+  {
+    Chain c = chain({"gl.comp"});
+    const ObjectId pad = c.d.addChannel("Pad", "gl.synth");
+    c.d.routeChannel(pad, c.track);
+    br::addDevice(c.d, board(c), "gl.chorus", "ch");
+    br::Board b = board(c);
+    const br::Dev* ch = devOfType(b, "gl.chorus");
+    if (!ch) return;
+    const Song before = c.d.song();
+    const size_t p = c.d.history().position();
+    expect(!br::seamRefusal(c.d.song(), b, ch->key).empty(), "seam: a track other channels share: refused with a reason");
+    const br::Result r = br::dropCard(c.d, b, ch->key, b.seamCol, ch->row);
+    expect(!r.ok && !r.why.empty() && c.d.history().position() == p && c.d.song().channels == before.channels && c.d.song().mixer == before.mixer,
+           "seam: the refused drop changes nothing (no hand placement past the seam either)");
+    expect(zonesTruthful(board(c)), "seam: the board still tells the truth");
+    const br::Dev* syn = devOfType(b, "gl.synth");
+    expect(syn && !br::seamRefusal(c.d.song(), b, syn->key).empty(), "seam: an instrument stays on the channel side");
+  }
+  // Inside its own zone a drop is a hand placement, as before.
+  {
+    Chain c = chain({"gl.eq", "gl.comp"});
+    br::Board b = board(c);
+    const br::Dev* eq = devOfType(b, "gl.eq");
+    if (!eq) return;
+    const br::Result r = br::dropCard(c.d, b, eq->key, eq->col, eq->row + 2);
+    expect(r.ok && types(c).size() == 2 && br::trackRecord(c.d.song(), c.track).pos.count(eq->key) == 1, "seam: a drop in its own zone only places the card");
+  }
+  // K-631: a drop on a place that is taken is refused; the card stays and nothing is an edit.
+  {
+    Chain c = chain({"gl.eq", "gl.comp", "gl.reverb"});
+    const br::Board b = board(c);
+    const br::Dev *eq = devOfType(b, "gl.eq"), *comp = devOfType(b, "gl.comp");
+    if (!eq || !comp) return;
+    const Song before = c.d.song();
+    const size_t p = c.d.history().position();
+    const br::Result r = br::dropCard(c.d, b, eq->key, comp->col, comp->row);
+    expect(!r.ok && r.why == "That place is taken.", "place: a drop on another card is refused, and says why");
+    expect(c.d.history().position() == p && c.d.song().mixer == before.mixer, "place: the refused drop changes nothing");
+    expect(alone(board(c)), "place: no card lies on another");
+    expect(br::dropCard(c.d, b, eq->key, comp->col, comp->row + 1).ok, "place: the free place below it takes the card");
+    expect(alone(board(c)), "place: and still no card lies on another");
+  }
+  // K-631: a song saved with two (and three) cards on one place shows them all; opening it is no edit.
+  {
+    Chain c = chain({"gl.eq", "gl.comp", "gl.reverb"});
+    const br::Board b = board(c);
+    const br::Dev *eq = devOfType(b, "gl.eq"), *comp = devOfType(b, "gl.comp"), *verb = devOfType(b, "gl.reverb");
+    if (!eq || !comp || !verb) return;
+    br::placeCard(c.d, b, eq->key, comp->col, comp->row);
+    br::placeCard(c.d, b, verb->key, comp->col, comp->row);
+    Song loaded;
+    std::string err;
+    expect(loadProjectText(projectToText(c.d.song()), "", loaded, &err), "place: the song with cards on one place is saved and read back");
+    Document d2;
+    d2.reset(loaded);
+    const Song opened = d2.song();
+    const br::Board b2 = br::derive(d2.song(), c.ch, c.track);
+    const br::Dev *eq2 = devOfType(b2, "gl.eq"), *comp2 = devOfType(b2, "gl.comp"), *verb2 = devOfType(b2, "gl.reverb");
+    expect(alone(b2), "place: every card has a place of its own");
+    expect(comp2 && comp2->col == comp->col && comp2->row == comp->row, "place: the card that was not moved by hand keeps its place");
+    expect(eq2 && verb2 && eq2->col == comp->col && verb2->col == comp->col, "place: the others stand below it, in the same column");
+    expect(!d2.modified() && d2.song().mixer == opened.mixer, "place: opening it does not mark the song as changed");
+    expect(same(render(d2), render(c.d)), "place: and it sounds the same");
+    const br::Board b3 = br::derive(d2.song(), c.ch, c.track);
+    expect(eq2 && b3.find(eq2->key) >= 0 && b3.devs[static_cast<size_t>(b3.find(eq2->key))].row == eq2->row, "place: the places are the same every time");
+  }
+  // A hand placement saved past the seam (0.7.9) is drawn on its own side.
+  {
+    Chain c = chain({"gl.comp"});
+    br::addDevice(c.d, board(c), "gl.chorus", "ch");
+    br::Board b = board(c);
+    const br::Dev* ch = devOfType(b, "gl.chorus");
+    if (!ch) return;
+    br::placeCard(c.d, b, ch->key, b.seamCol + 1, ch->row);
+    expect(zonesTruthful(board(c)), "seam: an old hand placement past the seam stays on its own side");
+  }
+}
+}  // namespace
+
 int main() {
   testRecord();
   testDerive();
@@ -655,6 +893,7 @@ int main() {
   testEveryEffect();
   testUndo();
   testSplitsAndUnwrap();
+  testRemoveRouted();
   testBandsFlat();
   testLatency();
   testFrontPanel();
@@ -662,5 +901,7 @@ int main() {
   testOldProjects();
   testManyUndos();
   testRest();
+  testSlotMove();
+  testSeamMove();
   return finish();
 }

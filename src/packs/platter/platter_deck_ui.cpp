@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <filesystem>
 #include "../../app/Look.h"
+#include "../../app/A11yTree.h"
 #include "../../app/PluginSkin.h"
 #include "../../app/Theme.h"
 #include "../../app/Widgets.h"
@@ -20,6 +21,7 @@
 #include "../../engine/AudioEngine.h"
 #include "../../app/UrlImportUi.h"
 #include "platter_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::platter::pv {
 
@@ -67,14 +69,14 @@ double srcRateOf(const DeckModel& m) { return m.srcRate > 0 ? m.srcRate : 44100.
 void drawEmptyLane(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1) {
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  skin::insetField(dl, p0, p1, P.well, theme::kRadius);
-  dl->AddRect(p0, p1, P.line, theme::kRadius);
+  skin::insetField(dl, p0, p1, P.well, theme::kRadiusBase);
+  dl->AddRect(p0, p1, P.line, theme::kRadiusBase);
   const DeckUi& u = e.d[static_cast<size_t>(d)];
   const float cy = (p0.y + p1.y) * 0.5f;
   // deck tag
   const ImVec2 b0(p0.x + 8, cy - 11), b1(p0.x + 30, cy + 11);
-  dl->AddRectFilled(b0, b1, deckColor(d, 0.18f), theme::kRadius);
-  dl->AddRect(b0, b1, deckColor(d, 0.6f), theme::kRadius);
+  dl->AddRectFilled(b0, b1, deckColor(d, 0.18f), theme::kRadiusBase);
+  dl->AddRect(b0, b1, deckColor(d, 0.6f), theme::kRadiusBase);
   textC(dl, a.fontBold, theme::kFontCaption, ImVec2((b0.x + b1.x) * 0.5f, cy), deckColor(d), d == 0 ? "A" : "B");
   const float x = p0.x + 44;
   const bool analysing = !u.path.empty() && u.job && u.job->state == 0;
@@ -96,14 +98,18 @@ void drawEmptyLane(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec
                      : i18n::tr("Its tempo and beats are found and it plays in time. The padlock lets it run free."));
   char id[16];
   std::snprintf(id, sizeof id, "##pload%d", d);
-  if (button(id, ImVec2(p1.x - 150, cy - 14), ImVec2(138, 28), i18n::N_("Load a track..."), false, nullptr, static_cast<int>(ui::Icon::Open)))
+  // K-544 / Q-16 (B3): each button as wide as its words need (fr "Importer depuis une URL..." was covered), right-aligned
+  // 12 px from the edge and 8 px apart
+  const float wLoad = buttonNeed(i18n::N_("Load a track..."), static_cast<int>(ui::Icon::Open), 28, 138);
+  const float wUrl = buttonNeed(i18n::N_("Import from URL..."), static_cast<int>(ui::Icon::Download), 28, 138);
+  if (button(id, ImVec2(p1.x - 12 - wLoad, cy - 14), ImVec2(wLoad, 28), i18n::N_("Load a track..."), false, nullptr, static_cast<int>(ui::Icon::Open)))
     openLoadDialog(a, t, d);
   if (ImGui::BeginPopupContextItem(id)) {
     if (ImGui::MenuItem(i18n::tr("Import from URL..."))) urlimportui::openForPlugin(a, t, d);
     ImGui::EndPopup();
   }
   std::snprintf(id, sizeof id, "##purl%d", d);
-  if (button(id, ImVec2(p1.x - 296, cy - 14), ImVec2(138, 28), i18n::N_("Import from URL..."), false, nullptr, static_cast<int>(ui::Icon::Download)))
+  if (button(id, ImVec2(p1.x - 12 - wLoad - 8 - wUrl, cy - 14), ImVec2(wUrl, 28), i18n::N_("Import from URL..."), false, nullptr, static_cast<int>(ui::Icon::Download)))
     urlimportui::openForPlugin(a, t, d);
 }
 
@@ -113,10 +119,10 @@ void drawOverview(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const DeckUi& u = e.d[static_cast<size_t>(d)];
   const DeckModel& m = e.m.deck[static_cast<size_t>(d)];
-  skin::insetField(dl, p0, p1, P.well, theme::kRadius);
+  skin::insetField(dl, p0, p1, P.well, theme::kRadiusBase);
   const float lx = p0.x + 28;  // deck tag on the left
   const ImVec2 b0(p0.x + 3, p0.y + 3), b1(p0.x + 23, p1.y - 3);
-  dl->AddRectFilled(b0, b1, deckColor(d, 0.2f), theme::kRadius);
+  dl->AddRectFilled(b0, b1, deckColor(d, 0.2f), theme::kRadiusBase);
   textC(dl, a.fontBold, theme::kFontLabel, ImVec2((b0.x + b1.x) * 0.5f, (b0.y + b1.y) * 0.5f), deckColor(d), d == 0 ? "A" : "B");
   const float w = p1.x - lx - 64, h = p1.y - p0.y, cy = (p0.y + p1.y) * 0.5f;
   const double total = static_cast<double>(u.job->peaks.frames);
@@ -153,7 +159,7 @@ void drawOverview(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2
   ImGui::InvisibleButton(id, ImVec2(w, h));
   if (ImGui::IsItemHovered()) ui::Tooltip(i18n::tr("The whole track: click to jump"));
   if (ImGui::IsItemActive() && (ImGui::IsItemActivated() || ImGui::IsMouseDragging(0, 2))) {
-    const double f = std::clamp((ImGui::GetIO().MousePos.x - lx) * fpp, 0.0, total);
+    const double f = gl::clampSafe((ImGui::GetIO().MousePos.x - lx) * fpp, 0.0, total);
     send(a, t, d, CmdSeek, 0, f);
   }
   // time left at the deck's tempo (a scratch or a throw does not change it)
@@ -169,7 +175,7 @@ void drawWave(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1,
   ImDrawList* dl = ImGui::GetWindowDrawList();
   DeckUi& u = e.d[static_cast<size_t>(d)];
   const DeckModel& m = e.m.deck[static_cast<size_t>(d)];
-  skin::insetField(dl, p0, p1, P.well, theme::kRadius);
+  skin::insetField(dl, p0, p1, P.well, theme::kRadiusBase);
   const float w = p1.x - p0.x, h = p1.y - p0.y, cy = std::round((p0.y + p1.y) * 0.5f);
   const float cx = std::round(p0.x + w * 0.5f);
   const double sr = srcRateOf(m);
@@ -234,10 +240,10 @@ void drawWave(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1,
     char b[48];
     std::snprintf(b, sizeof b, "%.2f", lv.tempo > 0 ? lv.tempo : bpmOf(m));
     const ImVec2 q0(p0.x + 6, p0.y + 6), q1(p0.x + 26, p0.y + 24);
-    dl->AddRectFilled(q0, q1, deckColor(d, 0.22f), theme::kRadius);
+    dl->AddRectFilled(q0, q1, deckColor(d, 0.22f), theme::kRadiusBase);
     textC(dl, a.fontBold, theme::kFontLabel, ImVec2((q0.x + q1.x) * 0.5f, (q0.y + q1.y) * 0.5f), deckColor(d), d == 0 ? "A" : "B");
     const ImVec2 ts = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, b);
-    dl->AddRectFilled(ImVec2(q1.x + 3, q0.y), ImVec2(q1.x + ts.x + 13, q1.y), theme::withAlpha(P.well, 0.8f), theme::kRadius);
+    dl->AddRectFilled(ImVec2(q1.x + 3, q0.y), ImVec2(q1.x + ts.x + 13, q1.y), theme::withAlpha(P.well, 0.8f), theme::kRadiusBase);
     dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(q1.x + 8, q0.y + 3), P.text, b);
   }
   // drag = the hand on the record; wheel = zoom
@@ -306,6 +312,7 @@ void roundButton(App& a, const PluginTarget& t, int d, const char* id, ImVec2 c,
   ImGui::SetCursorScreenPos(ImVec2(c.x - r, c.y - r));
   if (control == CtlPlay) traceRect(d == 0 ? "playA" : "playB", ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r));
   ImGui::InvisibleButton(id, ImVec2(2 * r, 2 * r));
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, std::string(label) + ", " + (d == 0 ? i18n::tr("deck A") : i18n::tr("deck B"))), a11ytree::states(lit ? a11y::state::Pressed : 0);  // K-475
   const bool hv = ImGui::IsItemHovered(), ac = ImGui::IsItemActive();
   if (ImGui::IsItemActivated()) press(a, t, d, control, true);
   if (ImGui::IsItemDeactivated()) press(a, t, d, control, false);
@@ -353,6 +360,7 @@ void drawPads(App& a, const PluginTarget& t, Ed& e, int d, ImVec2 p0, ImVec2 p1,
     std::snprintf(id, sizeof id, "##phot%d%d", d, k);
     ImGui::SetCursorScreenPos(q0);
     ImGui::InvisibleButton(id, ImVec2(pw, ph), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, std::string(i18n::tr("Hot cue")) + " " + std::to_string(k + 1) + ", " + (d == 0 ? i18n::tr("deck A") : i18n::tr("deck B")), set ? i18n::tr("set") : i18n::tr("Empty"));  // K-475
     {
       char tn[16];
       std::snprintf(tn, sizeof tn, "hot%c%d", d == 0 ? 'A' : 'B', k + 1);

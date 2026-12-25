@@ -11,10 +11,14 @@
 #include "../core/Arrangements.h"
 #include "../core/Automation.h"
 #include "../core/Crash.h"
+#include "../core/I18n.h"
 #include "../core/Meter.h"
 #include "../core/MidiFile.h"
+#include "../core/VideoSoundFile.h"
 #include "Freeze.h"
 #include "Loudness.h"
+#include "ProvenanceRender.h"
+#include "Sample.h"
 #include "TrackReceiptPass.h"
 
 namespace fs = std::filesystem;
@@ -82,8 +86,13 @@ struct Writer {
     return n;
   }
 
-  void write(const std::string& stem0, RenderResult&& r, const std::string& sub = {}) {
+  // K-321 c: `origin` is the render's trail (prov::Recorder), written beside every file.
+  void write(const std::string& stem0, RenderResult&& r, const receipt::OriginV2& origin, const std::string& sub = {}) {
     const std::string stem = unique(sub, stem0);
+    // K-495: a session that ends here (killed for want of memory, or from outside) says so next time.
+    const std::string shown = stem + (s.formats.empty() ? "" : exportFormatExt(s.formats[0]));
+    crash::StageScope stage(crash::Stage::ExportWrite, shown,
+                            s.render.sampleRate > 0 ? static_cast<double>(r.audio.frames) / s.render.sampleRate : 0.0);
     fs::path dir = fs::path(s.folder);
     if (!sub.empty()) {
       dir /= sub;
@@ -127,10 +136,10 @@ struct Writer {
       if (f == ExportFormat::Wav) o.meta = meta;
       const std::string path = (dir / (stem + exportFormatExt(f))).string();
       std::string err;
-      if (writeAudioFile(path, buf, s.render.sampleRate, o, &err)) {
+      if (writeAudioFile(path, buf, s.render.sampleRate, o, &err)) {  // origin: prov
         out.files.push_back(path);
         try {  // K-307: the sidecar is a courtesy; nothing in it may stop the export
-          receipt::writeRenderOrigin(song, path);  // J-219: a later use of this render maps back (Track Receipt)
+          prov::write(path, origin);  // J-219 / K-321 c: a later use of this render maps back exactly (Track Receipt)
         } catch (...) {
         }
       } else {
@@ -174,6 +183,17 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
   };
   RenderJob job = s.render;
   job.cancel = cancel;
+  if (mix && job.videoSound && job.scope != RenderScope::Pattern && song.video.exportable()) {
+    // K-94: the video's sound copy may still be being made: the file is not begun before it is whole
+    // (the bar shows how much of it there is, then starts again with the render)
+    const auto wait = [&](double f) { if (progress) progress(f, i18n::N_("Waiting for the video's sound")); };
+    const auto cancelled = [&] { return cancel && cancel->load(); };
+    if (!video::waitForSound(song.video.shown()->fingerprint, song.video.sound, wait, cancelled)) {
+      if (cancelled()) out.cancelled = true;
+      else out.errors.push_back(kNoVideoSound);
+      return;
+    }
+  }
   if (mix) {
     job.progress = [&](double f) { report(f, "Rendering " + base); };
     // K-87: frozen units play their renders (no plugins load for them) when the file is at the
@@ -188,19 +208,27 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
         if (m.freeze.frozen() && m.freeze.sampleRate != job.sampleRate) m.freeze = {};
       played = freeze::exportView(copy, job.frozen);
     }
+    // K-321 c: the mix's trail (frozen units' renders are named whole: they play in place).
+    prov::Recorder rec(frozenView ? played : song);
+    for (const auto* m : {&job.frozen.channels, &job.frozen.mixers})
+      for (const auto& [id, smp] : *m)
+        if (smp) rec.addWhole(smp->path, smp->seconds());
+    job.tapPass = rec.pass();
     RenderResult r = renderAudio(frozenView ? played : song, job);
+    job.tapPass = nullptr;
     job.frozen = {};
     if (r.cancelled) {
       out.cancelled = true;
       return;
     }
     if (!r.error.empty()) {
-      out.errors.push_back("Nothing to render: " + r.error);
+      out.errors.push_back(r.error == kNoVideoSound ? r.error : "Nothing to render: " + r.error);
       return;
     }
     out.frames = static_cast<int64_t>(r.audio.frames);
     out.peak = r.audio.peak();
-    w.write(base, std::move(r));
+    const receipt::OriginV2 og = prov::originOf(rec, r, job);
+    w.write(base, std::move(r), og);
     done += 1;
   }
   std::map<char, std::string> tok = {{'P', s.projectTitle.empty() ? base : s.projectTitle},
@@ -210,6 +238,12 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
   const int kinds = (stems.empty() ? 0 : 1) + (tracks.empty() ? 0 : 1) + (groups.empty() ? 0 : 1);
   std::string sub;
   auto subFolder = [&](const std::string& name) { return kinds > 1 ? safeFileName(name) : std::string(); };
+  // K-321 c: one recorder per part (RenderJob::partTap), read by the sink that writes the part.
+  std::unique_ptr<prov::Recorder> partRec;
+  job.partTap = [&partRec](const Song& part) {
+    partRec = std::make_unique<prov::Recorder>(part);
+    return partRec->pass();
+  };
   auto partSink = [&](const SplitPart& p, RenderResult&& r) {
     if (out.frames == 0) {
       out.frames = static_cast<int64_t>(r.audio.frames);
@@ -221,7 +255,8 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
     t['N'] = num;
     t['T'] = p.name;
     t['F'] = s.formats.empty() ? "" : exportFormatName(s.formats[0]);
-    w.write(expandNamePattern(s.partPattern, t), std::move(r), sub);
+    const receipt::OriginV2 og = partRec ? prov::originOf(*partRec, r, job) : receipt::OriginV2{};
+    w.write(expandNamePattern(s.partPattern, t), std::move(r), og, sub);
     done += 1;
     return !(cancel && cancel->load());
   };
@@ -345,6 +380,15 @@ ExportOutcome runExport(const Song& song, const ExportSettings& s, const std::fu
     }
   };
   try {
+    // K-495: the stage a session killed during the export leaves behind (Crash.h)
+    double seconds = 0;
+    if (s.render.scope == RenderScope::Range && s.render.end > s.render.start && s.render.sampleRate > 0) {
+      TempoMap map;
+      map.build(song);
+      seconds = map.samplesBetween(static_cast<double>(s.render.start), static_cast<double>(s.render.end), s.render.sampleRate) / s.render.sampleRate *
+                std::max(1, s.render.loops);
+    }
+    crash::StageScope stage(crash::Stage::ExportRender, safeFileName(s.baseName) + (s.formats.empty() ? "" : exportFormatExt(s.formats[0])), seconds);
     runExportInto(out, song, s, progress, cancel);
   } catch (const std::bad_alloc&) {
     out.errors.push_back("not enough memory for this render (try a lower sample rate, no oversampling or fewer loops)");

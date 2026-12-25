@@ -13,11 +13,15 @@
 #include <csignal>
 #include <cstring>
 #include <string>
+#include <atomic>
+#include <set>
 #include <thread>
 #include <vector>
 #include "engine/Render.h"
 #include "engine/ExportJob.h"
 #include "engine/ParamAudit.h"
+#include "engine/PresetCheck.h"
+#include "core/PluginSuite.h"
 #include "engine/TrackReceiptPass.h"
 #include "core/MidiFile.h"
 #include "core/MidiImport.h"
@@ -30,6 +34,8 @@
 #include <algorithm>
 #include "core/Automation.h"
 #include "core/Demo.h"
+#include "core/GsfRegistry.h"
+#include "core/HelpCoverage.h"
 #include "core/PluginInfo.h"
 #include "core/Project.h"
 #include "core/WavWriter.h"
@@ -44,6 +50,8 @@
 #include "host/net/Http.h"
 #include "host/CrossFormat.h"
 #include "host/PluginCheck.h"
+#include "host/PluginHealth.h"
+#include "host/PluginReport.h"
 #include "host/Smoke.h"
 #include "host/vst3/Vst3Scan.h"
 #include "host/ui/QuietWindows.h"
@@ -73,16 +81,19 @@ int stemsCliMain(int argc, char** argv);  // StemsCli.cpp (J-191)
 int suiteCliMain(int argc, char** argv);  // SuiteCli.cpp (J-131)
 
 namespace {
-// J-219: gridline track-receipt <project.gridline|.flp> [--out <dir>] [--sr N] [--reference]: measures which parts
+// J-219: gridline track-receipt <project.gridline|.flp> [--out <dir>] [--sr N] [--reference] [--detail]: measures which parts
 // of which original recordings the project uses and writes the receipt
 // (SpreadsheetML) and the results PDF.
 int trackReceiptMain(const std::string& project, int argc, char** argv) {
   std::string out, err;
   int sr = 44100;
   bool reference = false;
+  gl::receipt::ExportOptions eo;
   for (int i = 3; i < argc; ++i) {
     if (std::strcmp(argv[i], "--reference") == 0) {  // K-319: the full-mix pass (comparisons)
       reference = true;
+    } else if (std::strcmp(argv[i], "--detail") == 0) {  // K-321k: how each sample is used (as "Include how each sample is used")
+      eo.detail = true;
     } else if (i + 1 >= argc) {
       break;
     } else if (std::strcmp(argv[i], "--out") == 0 || std::strcmp(argv[i], "-o") == 0) {
@@ -121,12 +132,15 @@ int trackReceiptMain(const std::string& project, int argc, char** argv) {
   const gl::receipt::Report r = gl::receipt::build(m, gl::receipt::savedFromJson(song.trackReceipt), name);
   const std::string xmlPath = (std::filesystem::path(out) / gl::receipt::receiptFileName(name)).string();
   const std::string pdfPath = (std::filesystem::path(out) / gl::receipt::resultsFileName(name)).string();
+  const std::string csvPath = (std::filesystem::path(out) / gl::receipt::csvFileName(name)).string();  // K-321k
   {
     std::ofstream x(xmlPath, std::ios::binary);
-    x << gl::receipt::spreadsheetXml(r);
+    x << gl::receipt::spreadsheetXml(r, eo);
     std::ofstream p(pdfPath, std::ios::binary);
-    p << gl::receipt::resultsPdf(r);
-    if (!x || !p) {
+    p << gl::receipt::resultsPdf(r, eo);
+    std::ofstream c(csvPath, std::ios::binary);
+    c << gl::receipt::receiptCsv(r, eo);
+    if (!x || !p || !c) {
       std::fprintf(stderr, "error: cannot write into %s\n", out.c_str());
       return 1;
     }
@@ -164,7 +178,7 @@ void usage() {
       "usage:\n"
       "  gridline --version                          print the version\n"
       "  gridline --check-updates [--beta]           ask GitHub for a newer release (docs/updates.md)\n"
-      "  gridline track-receipt <project.gridline|.flp> [--out <dir>]  parts of original recordings used: receipt XML + PDF\n"
+      "  gridline track-receipt <project.gridline|.flp> [--out <dir>] [--detail]  parts of original recordings used: receipt XML + PDF + CSV\n"
       "  gridline render <project.gridline> -o <out.wav|.flac|.mp3|.ogg|.m4a|folder/> [--sr N] [--bits 16|24|32]\n"
       "        [--format wav,flac,mp3,ogg,m4a,mid] [--scope song|pattern:N|range:BAR-BAR] [--loops N]\n"
       "        [--tail cut|leave|wrap] [--dither none|tpdf|shaped] [--channels stereo|mono|left|right]\n"
@@ -177,11 +191,17 @@ void usage() {
       "  gridline zip <project.gridline> -o <out.gridlinez>    zipped project with its samples\n"
       "  gridline render-stats <project.gridline> [--max-seconds S]   QA: render in memory, print level / NaN / clipping\n"
       "  gridline info   <project.gridline>\n"
+      "  gridline plugin-report <project.gridline> [--seconds S] [--rate HZ] [--json out.json]\n"
+      "                                              every plugin: where it runs, CPU (average, peak), latency, crashes\n"
       "  gridline plugin-params [type]               built-in plugin catalog (params, ranges, defaults) as JSON\n"
+      "  gridline help-registry [prefix]             GSF path registry (K-482): kind, path, template, source, label (TSV)\n"
+      "  gridline help-coverage <help dir>           help coverage per area (K-482 H9): paths, own, template, type only, missing\n"
       "  gridline suite-info [suite] [--json] [--excluded]   Gridline Suite members and their plugin ids\n"
       "  gridline suite status|install|remove [--json]   the Gridline Suite in your plug-in folders\n"
       "  gridline param-audit [--type T]... [--json F] [--md F] [--baseline F] [--threads N] [--no-combos] [--no-live] [--base k=v;..] [--probe]\n"
       "  gridline param-audit --relabel <baseline.tsv> <out.tsv>   apply the documented-inert list to a baseline\n"
+      "  gridline preset-check [--type T]... [--tsv F] [--known F] [--fit PARAM] [--wav DIR] [--threads N]   K-481: render and measure every factory preset of the\n"
+      "                                                 Gridline Suite plugins (level, clipping, silence); exit 1 on a failed rule\n"
       "                                                 does every parameter of every built-in plugin change the output?\n"
       "  gridline upgrade <project.gridline> [-o <out.gridline>]\n"
       "  gridline demo    <out.gridline>                 write the demo song\n"
@@ -193,6 +213,10 @@ void usage() {
       "  gridline flp-encode-check [--plugin NAME]... [--max N] [--verbose] [files...]   plugin encoders on FL's shipped states\n"
       "  gridline bench <project.gridline|.flp> [--threads 1,4] [--repeat N] [--render-seconds S] [--no-render] [--json out]\n"
       "                                                 load / save / render timings, undo memory, audio hash\n"
+      "  gridline bench --make-project <M|L|XL|light|wide|deep|bus> <out> [--samples DIR] [--seed N]   a benchmark project\n"
+      "  gridline bench --realtime <project|@light|@wide|@deep|@bus>... [--buffers 64,256] [--threads 1,4,auto,max]\n"
+      "                 [--rates 48000] [--seconds S] [--warmup S] [--json out]   paced engine run (silent, no device)\n"
+      "  gridline bench --micro [--json out]            worker wake, task claim and delay-line costs\n"
       "  gridline import-fl-presets [--fl-data DIR] [--out DIR]   convert FL Studio's presets into your preset library\n"
       "  gridline --scan-plugin <format> <entry> [--out <file>]   describe a plugin (scanner child process)\n"
       "  gridline plugin-smoke <format> <entry> [--sandbox]  load, play and save/restore every class of a plugin\n"
@@ -239,6 +263,28 @@ int main(int argc, char** argv) {
   if (argc >= 2 && std::string(argv[1]) == "stems") return stemsCliMain(argc, argv);  // J-191
   if (argc >= 2 && std::string(argv[1]) == "seltmann-analyse") return gl::packs::seltmann::cliMain(argc, argv);  // J-107
   if (argc >= 2 && (std::string(argv[1]) == "suite-info" || std::string(argv[1]) == "suite")) return suiteCliMain(argc, argv);
+  if (argc >= 2 && std::string(argv[1]) == "help-registry") {
+    // K-482 H1: every statically named element (windows, bars, commands, plugins, parameters, settings) and its
+    // GSF path, one per line; an argument keeps the lines whose path starts with it ("plugin[gl.plasma]").
+    const std::string want = argc >= 3 ? argv[2] : "";
+    for (const auto& e : gl::gsf::registry())
+      if (e.path.compare(0, want.size(), want) == 0)
+        std::printf("%s\t%s\t%s\t%s\t%s\n", gl::gsf::kindName(e.kind), e.path.c_str(), e.tmpl.c_str(), e.source.c_str(), e.label.c_str());
+    return 0;
+  }
+  if (argc >= 3 && std::string(argv[1]) == "help-coverage") {
+    // K-482 H9: the developer Coverage view's numbers for a help/ tree (its .gsfhelp files and live_paths.tsv),
+    // as tools/help/check_help.py --coverage prints them.
+    gl::gsf::help::TopicSet ts;
+    ts.loadDir(argv[2]);
+    std::ifstream in(std::filesystem::path(argv[2]) / "live_paths.tsv", std::ios::binary);
+    std::stringstream buf;
+    buf << in.rdbuf();
+    std::vector<std::string> paths;
+    for (const auto& e : gl::gsf::registry()) paths.push_back(e.path);
+    std::fputs(gl::gsf::help::coverageTsv(gl::gsf::help::coverage(ts, paths, gl::gsf::help::readLivePaths(buf.str()))).c_str(), stdout);
+    return 0;
+  }
   if (argc >= 2 && std::string(argv[1]) == "plugin-params") {
     // Built-in plugin catalog as JSON (type, kind, params with range / default /
     // choices): tools that write projects by hand (tools/make_ui_sounds.py) fill
@@ -296,6 +342,114 @@ int main(int argc, char** argv) {
     std::ofstream(argv[4], std::ios::binary) << out;
     std::printf("%d rows relabelled as inert\n", changed);
     return 0;
+  }
+  if (argc >= 2 && std::string(argv[1]) == "preset-check") {  // K-481 (engine/PresetCheck.h)
+    std::vector<std::string> types;
+    std::string tsv, knownFile, fitParam, wavDir;
+    int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+    for (int i = 2; i < argc; ++i) {
+      const std::string a = argv[i];
+      if (a == "--type" && i + 1 < argc) types.push_back(argv[++i]);
+      else if (a == "--tsv" && i + 1 < argc) tsv = argv[++i];
+      else if (a == "--known" && i + 1 < argc) knownFile = argv[++i];
+      else if (a == "--fit" && i + 1 < argc) fitParam = argv[++i];
+      else if (a == "--wav" && i + 1 < argc) wavDir = argv[++i];
+      else if (a == "--threads" && i + 1 < argc) threads = std::max(1, std::atoi(argv[++i]));
+      else {
+        std::fprintf(stderr, "unknown option for preset-check: %s\n", a.c_str());
+        return 2;
+      }
+    }
+    if (!fitParam.empty()) {  // K-481: --fit <parameter name>: the level each preset reaches with that parameter fitted
+      for (const std::string& ty : types) {
+        const gl::PluginInfo* p = gl::findPlugin(ty);
+        int idx = -1;
+        for (size_t k = 0; p && k < p->params.size(); ++k)
+          if (p->params[k].name == fitParam) idx = static_cast<int>(k);
+        if (idx < 0) {
+          std::fprintf(stderr, "preset-check --fit: %s has no parameter named %s\n", ty.c_str(), fitParam.c_str());
+          return 2;
+        }
+        for (const auto& f : gl::presetcheck::fitLevel(*p, idx))
+          std::printf("%s\t%s\t%s %.4f -> %.4f\t%.2f LUFS\t%.2f dBTP\t%s\n", ty.c_str(), f.preset.c_str(), fitParam.c_str(), f.from, f.to, f.lufs,
+                      f.truePeakDb, f.inWindow ? "in window" : "OUT OF WINDOW");
+      }
+      return 0;
+    }
+    std::vector<const gl::PluginInfo*> todo;
+    for (const gl::PluginInfo& p : gl::pluginCatalog()) {
+      const bool asked = types.empty() ? gl::suite::findMember(p.type) != nullptr : std::find(types.begin(), types.end(), p.type) != types.end();
+      if (asked && (p.kind == gl::PluginKind::Generator || p.kind == gl::PluginKind::Effect)) todo.push_back(&p);
+    }
+    std::vector<std::vector<gl::presetcheck::Result>> per(todo.size());
+    std::atomic<size_t> next{0};
+    std::vector<std::thread> pool;
+    for (int w = 0; w < threads; ++w)
+      pool.emplace_back([&] {
+        for (size_t k; (k = next.fetch_add(1)) < todo.size();)
+          per[k] = gl::presetcheck::checkPlugin(*todo[k], [&](const gl::presetcheck::Result& r, const std::vector<float>& L, const std::vector<float>& R) {
+            if (wavDir.empty()) return;  // --wav: <dir>/<type>/<index> <preset>.wav, for listening pages
+            std::string name = r.preset;
+            for (char& c : name)
+              if (c == '/' || c == '\\' || c == ':') c = '-';
+            const std::filesystem::path dir = std::filesystem::path(wavDir) / r.type;
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            gl::AudioBuffer b(2, L.size());
+            std::copy(L.begin(), L.end(), b.data.begin());
+            std::copy(R.begin(), R.end(), b.data.begin() + static_cast<long>(L.size()));
+            char idx[16];
+            std::snprintf(idx, sizeof idx, "%02d ", r.index);
+            // exempt: preset listening renders of built-in synths (no project samples)
+            gl::writeWav((dir / (std::string(idx) + name + ".wav")).string(), b, 48000, 24);
+          });
+      });
+    for (auto& th : pool) th.join();
+    // --known: presets that fail today (K-481 step 2 fixes them): reported, not counted; the list may only shrink,
+    // so a listed preset that passes now, or no longer exists, fails the run until its line is removed.
+    std::set<std::pair<std::string, std::string>> known, seenKnown;
+    if (!knownFile.empty()) {
+      std::ifstream kf(knownFile);
+      if (!kf) {
+        std::fprintf(stderr, "preset-check: cannot read %s\n", knownFile.c_str());
+        return 2;
+      }
+      for (std::string line; std::getline(kf, line);) {
+        if (line.empty() || line[0] == '#') continue;
+        const size_t tab = line.find('\t');
+        if (tab == std::string::npos) continue;
+        const size_t tab2 = line.find('\t', tab + 1);
+        known.insert({line.substr(0, tab), line.substr(tab + 1, tab2 == std::string::npos ? std::string::npos : tab2 - tab - 1)});
+      }
+    }
+    std::vector<gl::presetcheck::Result> all;
+    int failed = 0, knownFailed = 0, stale = 0, presets = 0, categorised = 0, skipped = 0;
+    for (auto& v : per)
+      for (auto& r : v) {
+        ++presets;
+        if (!r.category.empty()) ++categorised;
+        if (!r.skipped.empty()) ++skipped;
+        const std::pair<std::string, std::string> key{r.type, r.preset};
+        const bool isKnown = known.count(key) != 0;
+        if (isKnown) seenKnown.insert(key);
+        if (!r.fails.empty()) {
+          std::string f;
+          for (const std::string& x : r.fails) f += (f.empty() ? "" : "; ") + x;
+          if (isKnown) ++knownFailed, std::printf("KNOWN %s / %s: %s\n", r.plugin.c_str(), r.preset.c_str(), f.c_str());
+          else ++failed, std::printf("FAIL %s / %s: %s\n", r.plugin.c_str(), r.preset.c_str(), f.c_str());
+        } else if (isKnown) {
+          ++stale, std::printf("STALE %s / %s passes now: remove its line from the known list\n", r.plugin.c_str(), r.preset.c_str());
+        }
+        all.push_back(std::move(r));
+      }
+    for (const auto& k : known)
+      if (!seenKnown.count(k)) ++stale, std::printf("STALE %s / %s is listed as known but not checked (renamed or gone)\n", k.first.c_str(), k.second.c_str());
+    if (!tsv.empty()) std::ofstream(tsv, std::ios::binary) << gl::presetcheck::toTsv(all);
+    for (const std::string& u : gl::unmatchedPresetCategories())  // K-481: a category line that names no preset
+      ++failed, std::printf("FAIL category table: %s names no preset (core/PresetCategories.cpp)\n", u.c_str());
+    std::printf("preset-check: %zu plugins, %d presets (%d with a category, %d skipped: content not here), %d failed, %d known, %d stale\n", todo.size(),
+                presets, categorised, skipped, failed, knownFailed, stale);
+    return failed || stale ? 1 : 0;
   }
   if (argc >= 2 && std::string(argv[1]) == "param-audit") {  // J-92 (engine/ParamAudit.h)
     gl::paramaudit::Options opt;
@@ -690,7 +844,34 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "error: %s\n", err.c_str());
       return 1;
     }
-    std::printf("wrote %s (schema %d)\n", out.c_str(), gl::kProjectSchemaVersion);
+    std::printf("wrote %s (schema %d)\n", out.c_str(), gl::projectSchemaFor(song));
+    return 0;
+  }
+
+  if (cmd == "plugin-report") {
+    // K-473 S4: renders the first S seconds (default 30) offline with the CPU counters on, one thread.
+    double seconds = 30, rate = 48000;
+    std::string jsonOut;
+    for (int i = 3; i + 1 < argc; ++i) {
+      if (!std::strcmp(argv[i], "--seconds")) seconds = std::clamp(std::atof(argv[++i]), 0.1, 3600.0);
+      else if (!std::strcmp(argv[i], "--rate")) rate = std::clamp(std::atof(argv[++i]), 8000.0, 384000.0);
+      else if (!std::strcmp(argv[i], "--json")) jsonOut = argv[++i];
+    }
+    gl::host::health::load(std::filesystem::path(gl::Settings::defaultPath()).parent_path().string());
+    gl::host::report::Report rep;
+    if (!gl::host::report::measure(song, seconds, rate, rep, err)) {
+      std::fprintf(stderr, "error: %s\n", err.c_str());
+      return 1;
+    }
+    std::printf("%s", gl::host::report::toText(rep).c_str());
+    if (!jsonOut.empty()) {
+      std::ofstream f(jsonOut, std::ios::binary);
+      f << gl::jsonStringify(gl::host::report::toJson(rep)) << "\n";
+      if (!f) {
+        std::fprintf(stderr, "error: cannot write %s\n", jsonOut.c_str());
+        return 1;
+      }
+    }
     return 0;
   }
 

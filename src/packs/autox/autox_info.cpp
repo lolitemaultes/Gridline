@@ -81,6 +81,9 @@ void appendInfos(std::vector<PluginInfo>& v) {
   // 0.7.9 (appended): the editor's view, saved with the instance; older states open in Graph. The editor sets it
   // from its header switch only (no automation menu there); the sound never reads it.
   p.params[AxView] = ch("View", {"Graph", "Needle"}, AvGraph);
+  p.params[AxKeyFrom] = ch("Key from", {"Own", "Song key", "Song chords"}, KfOwn);  // K-477 H5
+  p.keyFromParam = AxKeyFrom;  // a new instance in a song with a key: Song key
+  p.params[AxView].viewState = true;  // K-535 A10: presets keep it; generic lists leave it out
   // K-400b: ten presets (the set grew from six at the user's request; the old six are folded in:
   // Gentle live and Octave below keep their names and values).
   p.presets = {
@@ -90,12 +93,19 @@ void appendInfos(std::vector<PluginInfo>& v) {
       {"Gentle live", V{{AxSpeed, 90.f}, {AxHumanize, 0.6f}, {AxFlex, 15.f}}},
       {"Machine voice", V{{AxEngine, static_cast<float>(EnStudio)}, {AxSpeed, 1.f}, {AxNatVib, -1.f}, {AxThroat, -1.5f}}},
       {"Third above", V{{AxEngine, static_cast<float>(EnStudio)}, {AxSpeed, 20.f}, {AxHarmMode, static_cast<float>(HmScale)},
-                        {AxHarm1, static_cast<float>(HiThirdUp)}, {AxHarmLevel, -6.f}, {AxHarmSpread, 0.4f}}},
+                        {AxHarm1, static_cast<float>(HiThirdUp)}, {AxHarmLevel, -6.f}, {AxHarmSpread, 0.4f}, {AxOutput, -2.5f}}},
       {"Wide double", V{{AxEngine, static_cast<float>(EnStudio)}, {AxSpeed, 25.f}, {AxHumanize, 0.3f}, {AxHarmMode, static_cast<float>(HmDouble)},
                         {AxHarm2, static_cast<float>(HiThirdUp)}, {AxHarmLevel, -7.f}, {AxHarmSpread, 0.85f}, {AxHarmHumanize, 0.5f}}},
       {"Octave below", V{{AxEngine, static_cast<float>(EnStudio)}, {AxTranspose, -12.f}, {AxSpeed, 30.f}, {AxMix, 0.5f}}},
       {"Throaty low", V{{AxEngine, static_cast<float>(EnStudio)}, {AxSpeed, 25.f}, {AxHumanize, 0.3f}, {AxThroat, -3.f}}},
       {"Instrument lead", V{{AxVoice, static_cast<float>(VcInstrument)}, {AxSpeed, 5.f}, {AxNatVib, 0.3f}}},
+      // K-481 batch 17 (2026-12-16): six more by task (target 16).
+      {"Slow natural", V{{AxSpeed, 150.f}, {AxHumanize, 0.7f}}},
+      {"Minor key", V{{AxScale, 2.f}, {AxKey, 9.f}, {AxSpeed, 20.f}}},
+      {"Fifth above", V{{AxEngine, static_cast<float>(EnStudio)}, {AxSpeed, 20.f}, {AxHarmMode, static_cast<float>(HmScale)}, {AxHarm1, static_cast<float>(HiFifthUp)}, {AxHarmLevel, -6.f}, {AxHarmSpread, 0.4f}, {AxOutput, -2.5f}}},
+      {"Vibrato lead", V{{AxSpeed, 15.f}, {AxVibDepth, 40.f}, {AxVibRate, 5.5f}}},
+      {"Octave up double", V{{AxEngine, static_cast<float>(EnStudio)}, {AxSpeed, 25.f}, {AxHarmMode, static_cast<float>(HmDouble)}, {AxHarm2, static_cast<float>(HiOctaveUp)}, {AxHarmLevel, -8.f}, {AxHarmSpread, 0.6f}}},
+      {"Low male tune", V{{AxVoice, static_cast<float>(VcLowMale)}, {AxSpeed, 20.f}}},
   };
 
   p.ownTitleBand = true;  // K-400b: the editor draws the title band (wordmark and tagline)

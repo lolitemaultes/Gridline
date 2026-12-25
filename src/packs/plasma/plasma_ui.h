@@ -30,11 +30,16 @@
 #include "../../app/PluginUI.h"
 #include "../../app/Theme.h"
 #include "plasma.h"
+#include "../../core/I18n.h"
 
 namespace gl::packs::plasma {
 struct Aux;
 }
 namespace gl::packs::plasma::ui {
+
+// K-545i: a label as the interface language shows it, for a hint's %s (keycaps::fill puts its arguments in as
+// given): "Root" reads "Root"/its translation, and a label with a sense (C_) never shows its context bytes.
+inline std::string trs(const std::string& s) { return i18n::tr(s.c_str()); }
 
 constexpr float kW = 1280, kH = 800;
 // The title band (icon, name, the editor's own global controls) above the editor's form, in form units.
@@ -175,6 +180,9 @@ struct Ui {
   ImVec4 expandFrom{0, 0, 0, 0};  // the block's screen rectangle (x0, y0, x1, y1), zero when none
   float devDrawerDrawn = 0;       // dev: the keyboard drawer's height drawn this frame (GL_PLASMA_DRAWER_REPORT)
   bool devPlay = false;         // dev: hold a note, LFO 1 moving Layer 1's position (live displays)
+  int devFx = 0;  // dev: effects still to add to the main chain (Drive, Chorus, Echo: one a frame, fit tests)
+  bool devNotes = false;  // dev: five notes in the phrase (fit tests)
+  bool devClipFill = false;     // dev (K-523): an empty open phrase gets a chromatic run C1..C5 (many short Fold rows)
   std::map<int, bool> wt3d;       // a layer's display shows the frames in depth
   int devDrag = -1;               // dev (screenshots): draw a part being dragged from the sidebar
   int devLayers = 0;              // dev: the Synth tab with this many layers on
@@ -267,6 +275,7 @@ struct BlockOpts {
   float frameH = 0;       // a set frame height (a section row): at least this tall
   bool ownOpen = false;   // the caller opens the advanced panel on a double-click (not the name)
   const char* sub = nullptr;  // what it is (dim, after the name): a table, a type, a shape
+  bool subWhole = false;      // `sub` is a file's name: shortened in its middle, the whole of it in a tooltip
   std::function<void()> subMenu;  // a click on `sub` opens these menu items
   std::function<float(float, float)> tools;  // draws its tools right-aligned at (rx, y), returns the new rx
   // the block menu: its parameters (Reset, Copy, Paste between blocks of one kind), the Patch box it
@@ -309,6 +318,7 @@ constexpr float T(float px) { return px * kMk / 1.25f; }
 // needs it gets room where it sits. kTypeFloor: the smallest size (form px).
 constexpr float kTypeScale = 1.25f * 1.3f;
 constexpr float kTypeFloor = 9.5f;
+constexpr float kScreenFloor = 8.5f;  // ... and on screen, at a reduced editor zoom (font())
 void layoutBox(const Ctx& c, float x, float y, float w, float h, const char* what);
 float glowK(const Ctx& c);              // how much glow (lower than the design, less in light)
 ImU32 partCol(const Ctx& c, int id);    // a block's family colour (block ids, effects 400+)
@@ -320,11 +330,17 @@ void glowLine(const Ctx& c, const std::vector<ImVec2>& pts, ImU32 col, float lw,
 void fillUnder(const Ctx& c, const std::vector<ImVec2>& pts, float baseY, ImU32 col, float a0, float a1, float topY);  // screen
 void glowDot(const Ctx& c, ImVec2 at, float r, ImU32 col);  // screen centre, r in form units
 void capsText(const Ctx& c, float x, float y, const char* s, ImU32 col, float px, float track);
+void capsLine(const Ctx& c, float x, float cy, const char* s, ImU32 col, float px, float track);  // on the line textL draws on
 float capsW(const Ctx& c, const char* s, float px, float track);
 // A section head (spaced caps, a hint, a note at the right); returns the x left of the note.
 float sectionHead(const Ctx& c, float x, float y, float w, const char* title, const char* hint, const char* right);
+// K-545: the width segPick needs for its labels in the interface language: at least `w`, else M(16) of room in each
+// segment (K-542's joined segments have no gap between them, so longer words ran together: fr "Couche 1Couche 2").
+float segWidth(const Ctx& c, float w, const std::vector<const char*>& labels, bool mono, float px);
 int segPick(Ctx& c, const char* id, float x, float y, float w, float h, const std::vector<const char*>& labels, int cur, bool mono, float px);
 bool btnLook(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, bool quiet, bool on, float px);
+// A small button with the plus picture before its label; switched off it is grey and `why` says the reason under the pointer.
+bool btnPlus(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, const char* hint, const char* why, float px);
 // The block menu's look (inside an ImGui popup): a caps head, a rule, an item with a glyph (1 open,
 // 2 power, 3 fold, 4 more, 5 patch, 6 question, 7 bin), its name and its shortcut; true on a click.
 void menuHead(const Ctx& c, const char* title);
@@ -342,6 +358,7 @@ struct KnobColour {
 };
 // Layout check: text ImGui draws in a window (a menu) that runs past the window's right edge.
 void layoutWindowText(ImVec2 at, const char* s, float wrap);
+std::string& layoutViewTag();  // (dev) the name the layout report prints; a new one starts a new report
 // No-scroll sizing: a block in a section row of set height lays its picture out at base + the
 // row's slack (Simple only), so the block fills its row exactly; 0 elsewhere.
 extern float gPicFit;
@@ -383,6 +400,7 @@ float ampColumn(Ctx& c, float x, float y, float w);
 float lfoBlockBody(Ctx& c, int l, float x, float y, float w);
 float envBlockBody(Ctx& c, int e, float x, float y, float w);
 void fxLaneFoot(Ctx& c, int r, float x, float y, float w);
+void fxLaneMenu(Ctx& c, int rack);  // copy, paste, empty a lane (inside an open popup)
 float fxLane(Ctx& c, int rack, float x, float y, float w);
 void cycleMiniPublic(Ctx& c, int o, float x, float y, float w, float h);
 void rootWavePublic(Ctx& c, int shape, float x, float y, float w, float h, ImU32 col);
@@ -414,11 +432,25 @@ Curve lfoShapePublic(const Ctx& c, int l);
 // ---- Stage Grid (11 — Stage, on the Dusk grid; plasma_blocks_ui.cpp)
 constexpr float sgPx(float designPx) { return designPx / kTypeScale; }
 void drawStageGrid(Ctx& c);
-void sgCard(const Ctx& c, float x, float y, float w, float h, bool selected = false);
+// A card; the chosen one has its title row (its top `rowH`) in the soft tint, no lit outline (K-542's rule).
+void sgCard(const Ctx& c, float x, float y, float w, float h, bool selected = false, float rowH = 32.0f, bool hov = false);
+ImU32 sgCardInk(const Ctx& c, bool selected);  // the title on that row
 void sgWell(const Ctx& c, float x, float y, float w, float h, float r = 3.0f);
 void sgFieldBox(const Ctx& c, float x, float y, float w, float h, bool hov = false, float r = 3.0f);
 void sgRaised(const Ctx& c, float x, float y, float w, float h, bool hov = false, bool act = false, float r = 3.0f);
 void sgOnBox(const Ctx& c, float x, float y, float w, float h, float r = 3.0f);
+// K-475 A8c: names the item just drawn for screen readers (a button unless `radio`), with its shown value.
+// `english` is marked with i18n::N_ at the call site and translated here, only while the tree is collected.
+// `extra` (a number, a source's name) follows the name after a space.
+void sgA11y(const char* english, const std::string& extra = {}, const std::string& value = {}, bool radio = false);
+// K-542: the one-of-n track and a segment's face inside it (sgSeg, segPick)
+void segTrack(const Ctx& c, float x, float y, float w, float h, float rad);
+void segFace(const Ctx& c, float x, float y, float w, float h, bool on, bool hov, ImU32 lit, float rad);
+// K-583: the one chosen face of Plasma (segments, buttons, tabs, tiles, rows): the shared soft tint of `lit` over `under`, no
+// outline (`rad` in px as drawn). Returns the label's colour on it, 4.5:1 or better, as the shared segmented bar has it.
+ImU32 onFace(const Ctx& c, ImVec2 a, ImVec2 b, float rad, ImU32 lit, ImU32 under, const char* who);
+ImU32 onFaceInk(const Ctx& c, ImU32 lit, ImU32 under);
+inline ImU32 underFace(const Ctx& c) { return c.P.field; }  // a lone face's tint: the same tone as a segment's in its track
 void sgGrooveH(const Ctx& c, float x, float y, float w);
 void sgGrooveV(const Ctx& c, float x, float y, float h);
 bool sgPower(Ctx& c, int k, float x, float y, float sz = 16.0f);
@@ -539,6 +571,14 @@ struct MonoText {
   MonoText& operator=(const MonoText&) = delete;
 };
 void text(const Ctx& c, float x, float y, const char* s, ImU32 col, float px = 9.0f, bool bold = false);
+// A line of text centred on the line `cy`, as a button's label is (textMid), from its left or to its right edge.
+void textL(const Ctx& c, float x, float cy, const char* s, ImU32 col, float px, bool bold = false, float beside = 0);  // beside: the size of the text whose line it shares
+void textHeavyL(const Ctx& c, float x, float cy, const char* s, ImU32 col, float px);
+void textLR(const Ctx& c, float rx, float cy, const char* s, ImU32 col, float px, bool bold = false, float beside = 0);
+float snapY(const Ctx& c, float y);  // the height of a whole pixel: rows that start on one keep equal distances between their lines
+float fieldPadY(const Ctx& c, float y, float h, float px, ImFont* f, float fs);  // an ImGui text field's top padding that puts its words on the row's line
+float lineTop(const Ctx& c, float cy, float px, bool bold = false);  // where textL's line starts: for centred, wrapped and spaced text
+float capsMid(const Ctx& c, float y, float px, bool bold);  // the screen y of the middle of the capitals of a text drawn at `y`
 void textC(const Ctx& c, float cx, float y, const char* s, ImU32 col, float px = 9.0f, bool bold = false);
 void textR(const Ctx& c, float rx, float y, const char* s, ImU32 col, float px = 9.0f, bool bold = false);
 void textMid(const Ctx& c, float x0, float x1, float cy, const char* s, ImU32 col, float px = 9.0f, bool bold = false);
@@ -548,6 +588,35 @@ void textMid(const Ctx& c, float x0, float x1, float cy, const char* s, ImU32 co
 float capMid(const Ctx& c, float boxY, float boxH, float px, bool bold = false);
 void labelBeside(const Ctx& c, float x, float boxY, float boxH, const char* s, ImU32 col, float px = 8.5f, bool bold = true);
 float textW(const Ctx& c, const char* s, float px = 9.0f, bool bold = false);  // form units
+// The form y for text() that puts a line of `px` text on the baseline labelBeside uses in the box
+// (boxY, boxH): text, textR and textC beside a field then line up with labelBeside's.
+float besideY(const Ctx& c, float boxY, float boxH, float px, bool bold = false);
+// K-545i: s in the interface language, cut at whole characters (no mark) until it fits maxW, keeping at least `keep`
+// bytes: the fit loops measured the translation but cut the English, byte by byte ("Leveled" drew as "Levele").
+std::string fitCut(const Ctx& c, const std::string& s, float maxW, float px, bool bold = false, size_t keep = 3);
+// K-545i: the y (form units) for a text at px beside a field (boxY, boxH) on the baseline the field's own value uses
+// (dropField, steppers: their text at the control size of the field's height).
+float fieldTextY(const Ctx& c, float boxY, float boxH, float px, bool bold);
+std::pair<float, float> besideInk(const Ctx& c, float boxY, float boxH, const char* label, float px);  // K-583: the letters' top and bottom (screen y) in such a field
+// `s` shortened at a whole character with an ellipsis so it fits maxW (form units); `s` itself when it fits.
+std::string ellipsize(const Ctx& c, const char* s, float maxW, float px, bool bold = false);
+// A field's popup, opened next: under the field (x, y, w, h), or over it when the room below is short,
+// at least as wide as the field, never past the window's edge (taller lists scroll). popupRoom(): the
+// height (screen px) the popup placed last may take, for a list that sizes itself.
+void popupUnder(const Ctx& c, float x, float y, float w, float h, float maxH = 520);
+// The menu `popup` (call right before its BeginPopup) hangs from its button x, y, w, h: 4 px under it, left edges in line;
+// above when there is no room below, right edges in line where it would leave the window (K-651's rule).
+void menuUnder(const Ctx& c, const char* popup, float x, float y, float w, float h);
+void moreDots(const Ctx& c, float x, float y, ImU32 col);  // "...", three dots in a 22 px box
+constexpr float kDotsEnd = 17.3f;                          // (where its last dot ends in that box)
+std::string cutMiddle(const Ctx& c, const std::string& s, float maxW, float px, bool bold = false);  // "Church ... far.wav"
+void tipHere(const char* text);  // a tooltip at the pointer, also over a switched-off control
+float popupRoom();
+// Words wrapped to w (form units), one text() call a line; returns the y under the last line.
+float textWrap(const Ctx& c, float x, float y, float w, const char* s, ImU32 col, float px, bool bold = false);
+// The height of a line of text as drawn (form units): at a small editor zoom the type keeps its pixel floor,
+// so this can be taller than `px` (line pitches use it, not px).
+float textH(const Ctx& c, float px = 9.0f, bool bold = false);
 
 // ---- surfaces
 void panelRect(const Ctx& c, float x, float y, float w, float h, ImU32 col, float r = 0);
@@ -579,8 +648,17 @@ void cellLabel(const Ctx& c, float cx, float y, const char* s, float maxW = 52);
 void layoutLayer(int layer);
 // layout check: the current clip rect is a scrolling area (text cut at its edges is scrolled
 // out of view, not cut); a control's body box (boxes must not overlap).
-void layoutScroll(const Ctx& c);
+void layoutScroll(const Ctx& c, bool pans = false);  // pans: the patch canvas (K-539)
 void layoutBox(const Ctx& c, float x, float y, float w, float h, const char* what);
+// K-523: a keyboard key for the layout check (its row; `black`: the black key's body), and the text
+// just drawn as that key's label (it must sit inside its key and not cross a black key it is not on)
+void layoutKey(const Ctx& c, float x, float y, float w, float h, int key, bool black);
+void layoutKeyLabelBegin();  // a label drawn after all the keys: call right before it
+void layoutKeyLabel(int key);
+// K-523: items drawn while on are checked for alignment (fields of a column equally tall and on one
+// row pitch, text on the middle of its box and clear of its edges, rows on one baseline, labels of a
+// column on one left edge)
+void layoutAlign(bool on);
 
 // ---- controls (form units; return true on change)
 enum KnobFlags { KnobBipolar = 1, KnobNoLabel = 2, KnobSmall = 4, KnobValue = 8 };
@@ -593,6 +671,12 @@ bool knobFree(Ctx& c, const char* id, float& v, float cx, float cy, float r, con
 bool hfader(Ctx& c, int k, float x, float y, float w, float h);
 bool vfader(Ctx& c, int k, float x, float y, float w, float h);
 bool led(Ctx& c, int k, float x, float y, float size = 9);
+// K-542 (user 2026-12-17): a section's on/off as an [Off | On] pair (no lamp) at x, centred on cy, `u` units per
+// design px (1, or M(1) where the caller works in M units). Returns its width in the caller's units.
+float onOffPair(Ctx& c, int k, float x, float cy, float u = 1.0f, ImU32 accent = 0);
+float onOffWordsW(const Ctx& c, float px);  // the pair's width with its words at this type size
+float onOffWords(Ctx& c, int k, float x, float cy, float h, float px, ImU32 accent = 0);  // that pair, h tall
+bool switchCell(Ctx& c, int k, float x, float y, float w, float h, const char* label);  // K-542: name + On/Off pair, a row of its own
 bool checkBox(Ctx& c, int k, float x, float y, const char* label, float px = 8.5f);
 bool toggleBtn(Ctx& c, int k, float x, float y, float w, float h, const char* label, float px = 8.5f);
 bool button(Ctx& c, const char* id, float x, float y, float w, float h, const char* label, bool on = false, float px = 8.5f);
@@ -643,11 +727,12 @@ void warpMenuItems(Ctx& c, int o, int slot);
 void filterMenuItems(Ctx& c, int k);
 
 // ---- graphs
-void drawCurve(const Ctx& c, const Curve& cv, float x, float y, float w, float h, ImU32 col, bool fill, bool bipolar = false);
+// bankLaw (K-538): an LFO shape drawn with the imported bend the engine plays (tail T_LfoLaw)
+void drawCurve(const Ctx& c, const Curve& cv, float x, float y, float w, float h, ImU32 col, bool fill, bool bipolar = false, bool bankLaw = false);
 void gridLines(const Ctx& c, float x, float y, float w, float h, int cols, int rows, bool centre = false);
 // Point editor over a curve (x 0..1, y 0..1); returns true when it changed (drag / add / delete).
 bool curveEditor(Ctx& c, const char* id, Curve& cv, float x, float y, float w, float h, int gridX, int gridY, int& sel, bool lockEnds,
-                 ImU32 col, int* loopPoint = nullptr);
+                 ImU32 col, int* loopPoint = nullptr, bool bankLaw = false);
 
 // Styled single-line text field (editor font); true when edited (or Enter with ImGuiInputTextFlags_EnterReturnsTrue).
 bool inputField(Ctx& c, const char* id, float x, float y, float w, float h, char* buf, size_t size, const char* hint = nullptr, int flags = 0,
@@ -687,12 +772,16 @@ float fieldGrid(Ctx& c, float x, float y, float w, int cols, float rowH, const s
 std::string paramSentence(int k);
 bool cardMore(Ctx& c, const char* id, float x, float y, float w, float h, const std::vector<FieldItem>& items, const char* hint);
 // A toggle parameter as a chip (lit dot + label).
-bool chip(Ctx& c, int k, float x, float y, float w, float h, const char* label);
+// (wordPx: the pair's words at this type size, as the segmented switches' words; 0: the pair scaled to the chip's height)
+bool chip(Ctx& c, int k, float x, float y, float w, float h, const char* label, float wordPx = 0.0f);
+// the width a chip of height h needs to show all of `label` beside its [Off | On] pair
+float chipW(const Ctx& c, const char* label, float h, float wordPx = 0.0f);
 // A choice parameter as a segmented switch (labels in order of the stored index).
 bool segments(Ctx& c, int k, float x, float y, float w, float h, const std::vector<const char*>& labels);
 // A card: a raised cell with its title (sentence case) and an optional on / off dot.
 // Returns the content top.
-float card(Ctx& c, float x, float y, float w, float h, const char* title, int enable = -1);
+constexpr float kCardHeadMid = 24.0f;  // the centre line of a card's head with controls in it, from the card's y
+float card(Ctx& c, float x, float y, float w, float h, const char* title, int enable = -1, bool tall = false, float titleW = 0.0f);
 // The stage header: the view title at the left; returns the x where the header controls start.
 // The advanced panel (a block grown to the page): its frame and head; content from kAdvBodyY.
 constexpr float kAdvX0 = M(20), kAdvX1 = kW - M(20), kAdvIX0 = M(38), kAdvIX1 = kW - M(38);

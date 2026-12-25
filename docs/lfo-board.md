@@ -1,18 +1,16 @@
 # Moving any knob with an LFO
 
-The **LFO board** holds the song's LFOs, and its **Chaos** and **Random** sources (see
-[Chaos and Random](#chaos-and-random)): up to 32 of them together, each able to move any number of
+The **Modulation** board (Alt+F9; called the LFO board before 0.8.0) holds the song's LFOs, its **Chaos** and **Random** sources (see
+[Chaos and Random](#chaos-and-random)) and its **Envelopes** (see [Envelope](#envelope)): up to 32 of them together, each able to move any number of
 knobs anywhere in the project. A built-in or installed plugin's parameter, a channel or mixer control, an
 effect's mix, a macro (which then moves everything it drives) and even another LFO's own settings can
 all be moved.
 
-Open it with **Alt+F9** or **View > LFO board** in every layout:
+Open it with **Alt+F9** or **View > Modulation** in every layout:
 
 - **Studio**: a tab beside the Mixer. In the narrow mixer column it shows a compact list; **Pop out**
   opens the full board in a window of its own, and **Dock** puts it back beside the mixer.
-- **Clips**: a tab in the mixer band. The LFO you pick shows with all its settings in the device band.
-- **Smooth**: an **LFO board** segment in the lower pane.
-- **Tracker**: the **LFO** page, after Mix. As with the other page keys, Alt+F9 shows the page (pressed
+- **Tracker**: the **Mod** page, after Mix. As with the other page keys, Alt+F9 shows the page (pressed
   again it stays); **Exit** or Esc closes the board and goes back to the pattern.
 
 ## The cards and the inspector
@@ -36,7 +34,7 @@ the **inspector** beside the cards shows everything about it:
   search, to pick from.
 - **Presets**: load a preset into the source, or save it as one (see [LFO presets](#lfo-presets)).
 
-Where the board is short (Smooth's lower pane), the inspector lays out in two columns: the picture
+Where the board is short, the inspector lays out in two columns: the picture
 and the shapes on the left, the rate, knobs and targets on the right. Where it is narrow, the cards
 fill the width without an inspector; select a card and use **Edit in a window**.
 
@@ -45,6 +43,32 @@ or a **New LFO from a preset**. With no sources yet the board shows the same thr
 toolbar filters the cards (**All**, **Moving now**, **No targets**), finds a source or a target by
 name, sorts them and switches between **Cards** and **Compact** (one row each; the list scrolls a row
 at a time).
+
+## The Links list
+
+**Sources | Links** on the board's toolbar (in the **...** menu when the board is narrow) switches
+between the cards and one list of every control something moves: LFOs, envelopes, chaos, random,
+macros, controller plugins and MIDI links alike. The controls are grouped by where they live (a
+channel, a mixer track, the song), one row each:
+
+- a small ring with the reach of its links, and the control's name;
+- a button for each link: the source's colour, its name and how far it moves the control.
+
+Click a link to choose it (a board source's card is selected too); **Delete** removes the chosen link,
+in one undo step. Right-click a row for the knob's own menu: **Show the knob**, and **Modulate** with
+every source, followed by a **Remove** item for each of the row's links. The filter shows **All**,
+**This channel** (the selected channel's controls) or **Installed plugins** (only their controls), and
+the count in the board's header follows it.
+
+Point at a row (or one of its links) and its control lights up wherever it is on screen, with an
+orange outline and every link's arc; the link you point at is drawn on top. When nobody can see the control (another
+window is over it, it is scrolled away, or its window is closed), the row says **Not in view** and offers **Show the
+knob**, which brings it into view (on a row full of links, the hint says so and **Show the knob** is in the row's
+right-click menu: the links never move while you point at them).
+
+When a row has more links than fit, it ends in a **+N** button: click it for a list of the hidden
+links, where a click chooses one (then **Delete** removes it). The sort and view controls only work in
+the Sources view; in the Links list they are dimmed.
 
 ## Linking a knob
 
@@ -56,6 +80,18 @@ Three ways, each one undo step:
   preset. (**Modulate > Chaos** and **Modulate > Random** do the same for the other sources.)
 - **+ Add target** on a card: a search over every control, the ones you touched lately, or **Pick on
   screen** (the next knob you click anywhere becomes the target; Esc cancels).
+
+**An installed plugin's own window** (VST3, CLAP and the others, with their own interface): drop the
+handle on the plugin's window (its bar, its interface or its title bar), then move the control in the
+plugin. The bar says "Move a control in the plugin to link LFO 1"; the next control of that plugin you
+move gets the link (one undo step, "Touch-link LFO 1"). Esc, 20 seconds, or going back to Gridline's
+window cancels it. Macros and controller outputs can be dropped there the same way.
+
+On installed plugins a new link smooths its movement over 5 ms, so a fast LFO does not step. A CLAP
+plugin whose control takes modulation is moved without changing its own setting: its interface keeps
+showing your value and the movement goes on top (the plugin's **Processing** page, **Board sources
+modulate parameters**, on by default). Other plugins have the value itself moved; switching the source
+off or removing the link puts your value back.
 
 A new target swings **around the knob** by 25 percent: the knob stays where you set it and the LFO
 moves it up and down from there. Its settings:
@@ -72,8 +108,23 @@ moves it up and down from there. Its settings:
   stays), **Remove target** removes the link.
 
 Hold **Alt** and drag a knob an LFO moves to change the amount without opening anything. A knob an LFO
-moves shows its swing as a dotted arc and its live value as a dot; **Show on knobs** on the board's
+moves shows its swing as an arc and its live value as a dot; **Show on knobs** on the board's
 toolbar turns these marks off.
+
+## Choosing a control on screen
+
+**Pick on screen**, on the board, waits for the control the source should move: every control that can
+take it shows a ring, and a click on one links it. The keys do the same, in every layout:
+
+| Key | What it does |
+|---|---|
+| Tab, Shift+Tab | the next or previous control, in reading order, the window in front first; a pane that scrolls follows, down and sideways |
+| Enter | links the marked control, in one undo step |
+| Esc | cancels; nothing is linked |
+
+The status bar names the source and the marked control (the board's toolbar does where a layout has no
+status bar). A screen reader hears each one, and how the pick ended: linked, already linked or cancelled. A text field you are typing in keeps its own Tab,
+Enter and Esc while the pick waits.
 
 ## The Modulate menu
 
@@ -87,7 +138,7 @@ in this order:
 | **Controller plugin** | the outputs of the project's controller plugins (greyed out when there are none) |
 | *source* **settings** | one row per source moving the knob now, with its amount: the same settings as its chip on the board |
 | **Remove all modulation** | removes every source's link to the knob in one undo step |
-| **Open the LFO board** | Alt+F9 |
+| **Open the Modulation board** | Alt+F9 |
 
 A submenu with a source moving the knob has a dot after its name. Rows that have nothing for the
 control are left out (a song setting such as the tempo takes no modulation; a macro knob is not
@@ -133,6 +184,29 @@ computer only: in a shared session the sources, their seeds and every **Roll** r
 is one undo step). A Chaos or Random source that moves no knob costs nothing while the song plays or
 rests.
 
+## Envelope
+
+An **Envelope** rises when a note starts and falls when it ends: an attack, a decay to the sustain
+level, a hold while the note is held, then a release. Add one with **+ Envelope** on the empty board,
+**New envelope** in the arrow menu beside **+ New LFO**, or a knob's **Modulate > Envelope > New
+envelope** (it then follows that knob's channel's notes). Its card draws the shape for one held note,
+with the dot on the stage it is in now.
+
+- **Attack**, **Decay**, **Sustain**, **Release** and **Depth** on the card. Each stage takes its time
+  from wherever the envelope is, so a new note never jumps.
+- **Notes**: the channel whose notes it follows, or every channel's notes.
+- **Retrigger** starts the attack again on every note. **Legato** starts it only when no note was
+  held, so notes played over each other carry on from where it is.
+- **vel**: how much a soft note lowers the peak (0 % ignores velocity).
+- Presets: **Envelope pluck**, **Envelope swell** and **Envelope gate**.
+
+The release starts when the last held note of its channel (or of every channel) ends. A note the
+sustain pedal holds still counts as held while Gridline holds the notes (the channel's **Sustain
+pedal**, or a keyboard's pedal with **Sustain holds notes (CC 64)** on, the default): the release then
+starts when the pedal comes up. With that setting off, the instrument hears the pedal itself and the
+envelope's release starts at key-up. There is one envelope per source, shared by all notes, not one
+per voice.
+
 ## LFOs, macros and other LFOs
 
 An LFO can move a macro, and everything the macro drives moves with it in the same moment. An LFO can
@@ -176,8 +250,7 @@ the targets, so loading one into a source changes how it moves and leaves what i
 The factory presets are Slow swell, Wobble 1/4, Dotted wobble, Triplet tremolo, Gate 1/8, Ramp up bar,
 Random steps, Drift, and three drawn ones: Stutter gate, Sidechain pump and Bounce 1/2.
 
-The Browser lists **LFO presets** with the other presets in Studio, Smooth and the Tracker, and as a
-place of its own in Clips.
+The Browser lists **LFO presets** with the other presets in Studio and the Tracker.
 
 ## More settings
 
@@ -190,7 +263,7 @@ selected source in a window of its own, the same as the inspector.
 
 ## Saving and sharing
 
-LFOs, Chaos and Random sources are saved with the project. A project saved before the LFO board opens
+LFOs, Chaos and Random sources are saved with the project. A project saved before the Modulation board opens
 and plays exactly as it did. A version of Gridline that does not know a kind of source leaves that
 source and its links out rather than playing it as something else. In a shared session every change to an LFO or a target is one undo step and reaches the others
 at once.

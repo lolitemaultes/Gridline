@@ -1,0 +1,4 @@
+# K-648: outlines moved in by half a pixel twice, per file; may only fall. file <tab> lines <tab> owner / reason
+src/app/LookGraphite.cpp	1	GSF (K-628)
+src/app/LookLumen.cpp	2	GSF (K-628)
+src/app/MixerView.cpp	3	last, after K-626 and K-629

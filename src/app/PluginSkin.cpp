@@ -1,8 +1,13 @@
 // Gridline — rack skin: per-plugin palettes and vector control styles.
+#include "app/PluginUI.h"
+#include "ColourKeep.h"  // K-598
+#include "GsfLive.h"
 #include "Look.h"
 #include "LookPaint.h"
 #include "../core/I18n.h"
 #include "PluginSkin.h"
+#include "A11yKeys.h"  // K-475: the focus ring round a knob
+#include "A11yTree.h"  // K-475 A8g
 #include "PluginSkinMemo.h"
 #include "TypeInMenu.h"
 #include "../../third_party/imgui/imgui_internal.h"
@@ -16,8 +21,11 @@
 #include "App.h"
 #include "Inset.h"
 #include "LayoutAudit.h"
+#include "PlotLine.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
 
 namespace gl::skin {
 
@@ -260,6 +268,11 @@ void insetField(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding) 
   dl->AddLine(ImVec2(p0.x + r, p1.y + 0.5f), ImVec2(p1.x - r, p1.y + 0.5f), IM_COL32(255, 255, 255, 14), 1.0f);
 }
 
+void handleFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding) {  // K-628: a slider's or graph's handle, not a button
+  if (!look::styled()) return raisedFace(dl, p0, p1, bg, rounding);
+  if (lightFaces() && light::surface(bg) != bg) bg = (bg & IM_COL32_A_MASK) | (light::face() & ~IM_COL32_A_MASK);
+  look::hookHandle(dl, p0, p1, rounding, bg, 0);
+}
 void raisedFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 bg, float rounding) {
   if (lightFaces() && light::surface(bg) != bg) bg = (bg & IM_COL32_A_MASK) | (light::face() & ~IM_COL32_A_MASK);  // K-457
   if (look::styled()) return look::hookRaised(dl, p0, p1, rounding, bg, 0);  // J-129 control style
@@ -283,6 +296,7 @@ void knobFaceDraw(ImDrawList* dl, ImVec2 c, float r, const KnobPaint& p);
 
 void knobFace(ImDrawList* dl, ImVec2 c, float r, const KnobPaint& p) {
   if (r < 2.0f) return;
+  a11ykeys::noteFace(c, r);
   // K-142: a knob drawn again as it was is copied from the last frame (PluginSkinMemo.h).
   memo::Key key;
   key.add(0x4B4E4F42u);  // which drawing: the knob face
@@ -441,8 +455,8 @@ void curveArea(ImDrawList* dl, const ImVec2* pts, int n, float baseY, ImU32 line
   dl->Flags = keep;
   if (baseY - top > 1.0f)
     ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, ImVec2(0, top), ImVec2(0, baseY), line, darken(line, 0.75f));
-  dl->AddPolyline(pts, n, theme::withAlpha(line, 0.22f), 0, thick * 2.6f);
-  dl->AddPolyline(pts, n, line, 0, thick);
+  ui::plotLine(dl, pts, n, theme::withAlpha(line, 0.22f), thick * 2.6f);
+  ui::plotLine(dl, pts, n, line, thick);
 }
 
 void sectionHeader(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Skin& k_in, const char* title, float font) {
@@ -622,27 +636,28 @@ bool switchSel(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size,
   ImGui::PushID(param);
   ImGui::SetCursorScreenPos(tl);
   ImGui::InvisibleButton("##sw", size);
+  pui::nameParamItem(t.pid(param));  // K-482 H1
   bool hov = ImGui::IsItemHovered();
   ImGuiIO& io = ImGui::GetIO();
-  int cur = std::clamp(static_cast<int>(std::lround(b.val - b.d.min)), 0, count - 1);
+  int cur = gl::clampSafe(static_cast<int>(std::lround(b.val - b.d.min)), 0, count - 1);
   bool changed = false;
   float cell = (horizontal ? size.x : size.y) / count;
   if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
     float off = horizontal ? io.MousePos.x - tl.x : io.MousePos.y - tl.y;
-    int sel = std::clamp(static_cast<int>(off / cell), 0, count - 1);
+    int sel = gl::clampSafe(static_cast<int>(off / cell), 0, count - 1);
     if (sel != cur) {
       a.doc.setParam(b.pid, b.d.min + sel, false);
       cur = sel, changed = true;
     }
   }
   if (hov && io.MouseWheel != 0) {
-    int sel = std::clamp(cur - static_cast<int>(io.MouseWheel), 0, count - 1);
+    int sel = gl::clampSafe(cur - static_cast<int>(io.MouseWheel), 0, count - 1);
     if (sel != cur) {
       a.doc.setParam(b.pid, b.d.min + sel, false);
       cur = sel, changed = true;
     }
   }
-  if (hov) a.setHint(b.d.name + ": " + b.d.format(b.d.min + cur) + "   (click to choose · wheel steps)");
+  if (hov) a.setHint(keycaps::fill(i18n::N_("%s: %s   (click to choose · wheel steps)"), {b.d.name, b.d.format(b.d.min + cur)}));
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p1(tl.x + size.x, tl.y + size.y);
   insetField(dl, tl, p1, k.lcdBg, 3);
@@ -700,7 +715,7 @@ bool check(App& a, const PluginTarget& t, int param, ImVec2 tl, ImVec2 size, con
   bool hov = ImGui::IsItemHovered();
   bool isOn = b.val >= 0.5 * (b.d.min + b.d.max) && b.val > b.d.min;
   if (pressed) a.doc.setParam(b.pid, isOn ? b.d.min : b.d.max, false), isOn = !isOn;
-  if (hov) a.setHint(b.d.name + ": " + (isOn ? "on" : "off") + "   (click to toggle)");
+  if (hov) a.setHint(keycaps::fill(isOn ? i18n::N_("%s: on   (click to toggle)") : i18n::N_("%s: off   (click to toggle)"), {b.d.name}));
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float bs = std::min(size.y, 12.0f);
   ImVec2 b0(tl.x + 1, tl.y + (size.y - bs) * 0.5f), b1(b0.x + bs, b0.y + bs);
@@ -749,6 +764,7 @@ bool button(const char* id, ImVec2 tl, ImVec2 size, const Skin& k_in, const char
   const Skin k = themed(k_in);
   ImGui::SetCursorScreenPos(tl);
   bool pressed = ImGui::InvisibleButton(id, size);
+  if (a11ytree::collecting()) a11ytree::fallback(a11y::Role::Button, text ? i18n::tr(text) : "", "", on ? a11y::state::Pressed : 0, false, 0, 0);  // K-475
   bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p1(tl.x + size.x, tl.y + size.y);
@@ -869,6 +885,7 @@ void bracket(ImDrawList* dl, const Form& f, float x0, float x1, float y, ImU32 c
 void meter(ImDrawList* dl, const Form& f, float x, float y, float w, float h, float db, const MeterLook& look_in, bool reduction) {
   const MeterLook look = themed(look_in);
   ImVec2 p0 = f.p(x, y), p1 = f.p(x + w, y + h);
+  colourlog::keep(p0, p1, "meter");
   if (look::styled()) {  // J-129 control style
     look::Meter m;
     m.reduction = reduction, m.l = reduction ? std::clamp(-db / look.rangeDb, 0.0f, 1.0f) : look::dbNorm(db, look.rangeDb);
@@ -959,7 +976,7 @@ bool digi(App& a, const PluginTarget& t, int param, const Form& f, float x, floa
   std::string s;
   if (txt) s = txt;
   else if (b.d.kind == ParamKind::Choice && !b.d.choices.empty())
-    s = b.d.choices[static_cast<size_t>(std::clamp<long>(std::lround(b.val), 0, static_cast<long>(b.d.choices.size()) - 1))];
+    s = b.d.choices[static_cast<size_t>(gl::clampSafe<long>(std::lround(b.val), 0, static_cast<long>(b.d.choices.size()) - 1))];
   else s = std::to_string(std::lround(b.val));
   Skin k;
   k.panel = look.bg;
@@ -1060,7 +1077,7 @@ bool ledToggle(App& a, const PluginTarget& t, int param, const Form& f, float x,
     lit = !lit;
     changed = true;
   }
-  if (ImGui::IsItemHovered()) app().setHint(d->name + ": " + (lit ? "on" : "off"));
+  if (ImGui::IsItemHovered()) app().setHint(keycaps::fill(lit ? i18n::N_("%s: on") : i18n::N_("%s: off"), {d->name}));
   ImGui::PopID();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   raisedFace(dl, p0, p1, bg, f.d(3));
@@ -1084,6 +1101,9 @@ bool slider(const Form& f, const char* id, float x, float y, float w, float h, f
   ImGui::PushID(id);
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##sl", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  gsf::live::autoItem(id);
+  if (hintText && a11ytree::collecting())  // K-475 A8g
+    a11ytree::node(a11y::Role::Slider, a11y::firstSentence(i18n::tr(hintText)), std::to_string(static_cast<int>(std::lround(v * 100.0f))) + "%");
   bool changed = false;
   if (ImGui::IsItemActive()) {
     ImVec2 m = ImGui::GetIO().MousePos;
@@ -1590,7 +1610,7 @@ bool selector(App& a, const PluginTarget& t, const View& v, const char* name, in
   ImVec2 m = ImGui::GetIO().MousePos;
   int hoverCell = -1;
   if (hov || ImGui::IsItemActive()) {
-    int cx = std::clamp(static_cast<int>((m.x - p0.x) / cw), 0, cols - 1), cy = std::clamp(static_cast<int>((m.y - p0.y) / chh), 0, rows - 1);
+    int cx = gl::clampSafe(static_cast<int>((m.x - p0.x) / cw), 0, cols - 1), cy = gl::clampSafe(static_cast<int>((m.y - p0.y) / chh), 0, rows - 1);
     hoverCell = cy * cols + cx;
     if (hoverCell >= cells) hoverCell = -1;
   }
@@ -1660,7 +1680,7 @@ bool check(App& a, const PluginTarget& t, const View& v, const char* name, int p
     on = !on;
     ch = true;
   }
-  if (ImGui::IsItemHovered()) app().setHint(pv.d->name + ": " + (on ? "on" : "off"));
+  if (ImGui::IsItemHovered()) app().setHint(keycaps::fill(on ? i18n::N_("%s: on") : i18n::N_("%s: off"), {pv.d->name}));
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float h = p1.y - p0.y, led = std::min(h * 0.62f, v.px(10));
   ImVec2 l0(p0.x + v.px(2), (p0.y + p1.y - led) * 0.5f), l1(l0.x + led, l0.y + led);

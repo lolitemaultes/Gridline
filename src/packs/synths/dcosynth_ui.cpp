@@ -8,6 +8,9 @@
 //     delay, reverb) on tabs, each tab with its own On lamp.
 // With the one-DCO panel the engine plays the classic voicing: DCO 2, the DCO levels and the slope are
 // not used, so those parts are washed out and say so; the arpeggio offers the panel's three modes.
+#include "../../app/A11yTree.h"  // K-475 A8g
+#include "../../app/LayoutAudit.h"
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +21,7 @@
 #include "dco.h"
 #include "dcosynth_fx.h"
 #include "hdr_parts.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::synths {
 
@@ -67,18 +71,12 @@ std::string degTxt(double v) {
 }
 
 // A translucent wash with a note over a part the current panel does not use.
-void unusedWash(const dusk::Canvas& cv, float x, float y, float w, float h, const char* note) {
+// K-539: the note goes in the panel's caption (the caller's), never on top of the controls; hovering the
+// washed area names it in the hint bar.
+void unusedWash(const dusk::Canvas& cv, float x, float y, float w, float h, const char* hint) {
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   cv.dl->AddRectFilled(p0, p1, theme::withAlpha(cv.c.cardTop, 0.72f), cv.d(6.0f));
-  ImGui::PushFont(app().fontMonoBold, cv.font(9.6f));
-  const ImVec2 ts = ui::TextSizeExact(note);
-  const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
-  cv.dl->AddRectFilled(ImVec2(c.x - ts.x * 0.5f - cv.d(8), c.y - ts.y * 0.5f - cv.d(5)), ImVec2(c.x + ts.x * 0.5f + cv.d(8), c.y + ts.y * 0.5f + cv.d(5)),
-                       cv.c.fieldBg, cv.d(4.0f));
-  cv.dl->AddRect(ImVec2(c.x - ts.x * 0.5f - cv.d(8), c.y - ts.y * 0.5f - cv.d(5)), ImVec2(c.x + ts.x * 0.5f + cv.d(8), c.y + ts.y * 0.5f + cv.d(5)),
-                 cv.c.fieldBorder, cv.d(4.0f));
-  cv.dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), cv.c.textDim, note);
-  ImGui::PopFont();
+  if (ImGui::IsMouseHoveringRect(p0, p1)) app().setHint(i18n::tr(hint));
 }
 
 // One cycle of a DCO's pulse, saw and sub mix (pulse width as the engine sets it for the chosen model
@@ -209,15 +207,30 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
               colFx = theme::litRole(theme::role::kDelete);
   using Fmt = std::function<std::string(double)>;
   auto fad = [&](int p, float cx, float y, float th, const char* l, float cw, ImU32 col, const Fmt& f = b16::pct0) {
-    duskx::vFader(a, t, cv, p, cx, y, th, l, cw, col, true, f);
+    duskx::vFader(a, t, cv, p, cx, y, th, i18n::tr(l), cw, col, true, f);
   };
   auto tog = [&](int p, float x, float y, float w, const char* l, ImU32 col) { duskx::toggleTone(a, t, cv, p, x, y, w, 22, l, true, col, 9.4f); };
+  // K-542: a short independent switch whose name had no room beside a pair: a worded switch face
+  auto face = [&](int p, float x, float y, float w, const char* l, ImU32 col) { duskx::toggleTone(a, t, cv, p, x, y, w, 22, i18n::tr(l), false, col, 9.4f); };
   auto seg = [&](int p, float x, float y, float w, const char* const* ls, int n, ImU32 col) {
     duskx::segSwitchTone(a, t, cv, p, x, y, w, 22, ls, n, col, 9.4f);
   };
-  auto combo = [&](int p, float x, float y, float w, const char* l, ImU32 col) { duskx::comboFieldCompact(a, t, cv, p, x, y, w, 22, l, col, 9.4f); };
+  // K-545: switches in one row, each as wide as its name needs in the interface language, the spare shared (all equal
+  // while every name fits an equal share)
+  auto togRow = [&](const int* ps, const char* const* ls, int n, float x, float y, float w, ImU32 col) {
+    float need[4] = {}, sum = 0, most = 0;
+    const float eq = (w - 8.0f * static_cast<float>(n - 1)) / static_cast<float>(n);
+    for (int i = 0; i < n; ++i) need[i] = dusk::onOffNeedW(cv, ls[i], 9.4f), sum += need[i], most = std::max(most, need[i]);
+    const float spare = (w - 8.0f * static_cast<float>(n - 1) - sum) / static_cast<float>(n);
+    for (int i = 0; i < n; ++i) {
+      const float sw = most <= eq ? eq : std::round(need[i] + spare);
+      tog(ps[i], x, y, sw, ls[i], col);
+      x += sw + 8.0f;
+    }
+  };
+  auto combo = [&](int p, float x, float y, float w, const char* l, ImU32 col) { duskx::comboFieldCompact(a, t, cv, p, x, y, w, 22, l ? i18n::tr(l) : nullptr, col, 9.4f, nullptr, true); };
   auto knob = [&](int p, float cx, float y, float d, const char* l, float cw, ImU32 col, const Fmt& f = b16::pct0) {
-    duskx::knobCompact(a, t, cv, p, cx, y, d, l, cw, col, false, false, f);
+    duskx::knobCompact(a, t, cv, p, cx, y, d, i18n::tr(l), cw, col, false, false, f);
   };
   auto cellX = [](float x0, float w, int n, int i) { return x0 + w / static_cast<float>(n) * (static_cast<float>(i) + 0.5f); };
 
@@ -232,10 +245,11 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
   // ---- master strip (y 44..120)
   {
     b16::block(cv, 12, 44, kW - 24, 76, 0, "MASTER");
-    tog(DcHold, 22, 70, 80, "Hold", colMain);
+    const float hx = std::clamp(dusk::onOffNeedW(cv, "Hold", 9.4f) - 80.0f, 0.0f, 60.0f);  // K-545: a longer name moves the row along
+    tog(DcHold, 22, 70, 80 + hx, "Hold", colMain);
     static const char* oct[3] = {"-1", "0", "+1"};
-    seg(DcOctave, 110, 70, 120, oct, 3, colMain);
-    auto [w0, w1] = dusk::well(cv, 240, 54, 450, 56);
+    seg(DcOctave, 110 + hx, 70, 120, oct, 3, colMain);
+    auto [w0, w1] = dusk::well(cv, 240 + hx, 54, 450 - hx, 56);
     duskx::outputScope(a, t, cv, w0, w1, colMain);
     static const int ps[5] = {DcXOffset, DcYOffset, DcMasterTune, DcVolume, DcPan};
     static const char* ls[5] = {"X offset", "Y offset", "Tune", "Volume", "Pan"};
@@ -247,21 +261,20 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
   constexpr float R2 = 128, H2 = 260, T2 = 152, W2 = 210, F2 = 240, B2 = 356;
   static const char* pwSrc[3] = {"LFO", "Man", "Env"};
   {  // DCO 1
-    char right[32];
-    std::snprintf(right, sizeof right, "PW source %s", pwSrc[std::clamp(static_cast<int>(std::lround(pv(st, DcDco1PwSrc))), 0, 2)]);
-    b16::block(cv, 12, R2, 330, H2, colDco1, "DCO 1", right, C.textDim);
+    const std::string right = keycaps::fill(i18n::N_("PW source %s"), {i18n::tr(pwSrc[std::clamp(static_cast<int>(std::lround(pv(st, DcDco1PwSrc))), 0, 2)])});
+    b16::block(cv, 12, R2, 330, H2, colDco1, "DCO 1", right.c_str(), C.textDim);
     auto [w0, w1] = dusk::well(cv, 22, T2, 310, 52);
     dcoWave(cv, w0, w1, colDco1, pv(st, DcDco1Pulse) >= 0.5, pv(st, DcDco1Saw, 1) >= 0.5, pv(st, DcDco1Sub) >= 0.5, pv(st, DcDco1Pw),
             pv(st, DcDco1SubLevel, 1), ref);
-    tog(DcDco1Pulse, 22, W2, 100, "Pulse", colDco1);
-    tog(DcDco1Saw, 126.67f, W2, 100.67f, "Saw", colDco1);
-    tog(DcDco1Sub, 231.33f, W2, 100.67f, "Sub", colDco1);
+    static const int ts[3] = {DcDco1Pulse, DcDco1Saw, DcDco1Sub};  // K-544: three independent switches, a group gap apart
+    static const char* const tn[3] = {"Pulse", "Saw", "Sub"};
+    togRow(ts, tn, 3, 22, W2, 310, colDco1);
     static const int ps[6] = {DcLfo1ToDco1, DcLfo2ToDco1, DcEnv2ToDco1, DcDco1Pw, DcDco1SubLevel, DcDco1SubPhase};
     static const char* ls[6] = {"LFO 1", "LFO 2", "Env 2", "PW", "Sub", "Phase"};
     for (int i = 0; i < 6; ++i) fad(ps[i], cellX(22, 310, 6, i), F2, 80, ls[i], 46, colDco1);
     seg(DcDco1PwSrc, 22, B2, 110, pwSrc, 3, colDco1);
-    tog(DcLfo1ToDco1Wide, 136, B2, 96, "LFO 1 wide", colDco1);
-    tog(DcLfo2ToDco1Wide, 236, B2, 96, "LFO 2 wide", colDco1);
+    face(DcLfo1ToDco1Wide, 140, B2, 90, "LFO 1 wide", colDco1);  // K-542/544: worded faces (no room for the names beside pairs), a group gap apart
+    face(DcLfo2ToDco1Wide, 238, B2, 94, "LFO 2 wide", colDco1);
   }
   {  // cross mod
     b16::block(cv, 350, R2, 150, H2, colX, "CROSS MOD");
@@ -274,30 +287,29 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
   {  // DCO 2
     char right[40];
     std::snprintf(right, sizeof right, "%s, %s", semi2(pv(st, DcDco2Semi, 0.5)).c_str(), detune(pv(st, DcDco2Detune, 0.33)).c_str());
-    b16::block(cv, 508, R2, 380, H2, colDco2, "DCO 2", right, colDco2);
-    tog(DcDco2On, 518, T2, 100, "On", colDco2);
-    duskx::valueBarCompact(a, t, cv, DcDco2Semi, 518, T2 + 28, 100, 24, "Pitch", colDco2, 9.4f, semi2);
+    b16::block(cv, 508, R2, 380, H2, colDco2, "DCO 2", one ? i18n::tr("two DCO panel only") : right, one ? C.textDim : colDco2);
+    duskx::sectionPower(a, t, cv, DcDco2On, 518, T2, 22, "DCO 2", colDco2);  // K-542: the section's power switch
+    duskx::valueBarCompact(a, t, cv, DcDco2Semi, 518, T2 + 28, 100, 24, i18n::tr("Pitch"), colDco2, 9.4f, semi2);
     auto [w0, w1] = dusk::well(cv, 626, T2, 252, 52);
     dcoWave(cv, w0, w1, colDco2, pv(st, DcDco2Pulse) >= 0.5, pv(st, DcDco2Saw, 1) >= 0.5, pv(st, DcDco2Sub) >= 0.5, pv(st, DcDco2Pw),
             pv(st, DcDco2SubLevel, 1), ref);
-    const float tw = (360 - 8) / 3.0f;
-    tog(DcDco2Pulse, 518, W2, tw, "Pulse", colDco2);
-    tog(DcDco2Saw, 518 + tw + 4, W2, tw, "Saw", colDco2);
-    tog(DcDco2Sub, 518 + 2 * (tw + 4), W2, tw, "Sub", colDco2);
+    static const int ts[3] = {DcDco2Pulse, DcDco2Saw, DcDco2Sub};  // K-544: three independent switches, a group gap apart
+    static const char* const tn[3] = {"Pulse", "Saw", "Sub"};
+    togRow(ts, tn, 3, 518, W2, 360, colDco2);
     static const int ps[7] = {DcLfo1ToDco2, DcLfo2ToDco2, DcEnv2ToDco2, DcDco2Pw, DcDco2SubLevel, DcDco2SubPhase, DcDco2Detune};
     static const char* ls[7] = {"LFO 1", "LFO 2", "Env 2", "PW", "Sub", "Phase", "Detune"};
     for (int i = 0; i < 7; ++i) fad(ps[i], cellX(518, 360, 7, i), F2, 80, ls[i], 46, colDco2, i == 6 ? Fmt(detune) : Fmt(b16::pct0));
     seg(DcDco2PwSrc, 518, B2, 120, pwSrc, 3, colDco2);
-    tog(DcLfo1ToDco2Wide, 642, B2, 116, "LFO 1 wide", colDco2);
-    tog(DcLfo2ToDco2Wide, 762, B2, 116, "LFO 2 wide", colDco2);
-    if (one) unusedWash(cv, 508, R2, 380, H2, "two DCO panel only");
+    face(DcLfo1ToDco2Wide, 646, B2, 110, "LFO 1 wide", colDco2);
+    face(DcLfo2ToDco2Wide, 764, B2, 114, "LFO 2 wide", colDco2);
+    if (one) unusedWash(cv, 508, R2 + 26, 380, H2 - 26, "DCO 2 plays only on the two DCO panel");
   }
   {  // mixer: tall faders ending on the row's fader line
-    b16::block(cv, 896, R2, 172, H2, colMix, "MIXER");
+    b16::block(cv, 896, R2, 172, H2, colMix, "MIXER", one ? i18n::tr("DCO levels fixed") : nullptr, C.textDim);
     static const int ps[4] = {DcDco1Level, DcDco2Level, DcNoise, DcAm};
     static const char* ls[4] = {"DCO 1", "DCO 2", "Noise", "1/2 AM"};
     for (int i = 0; i < 4; ++i) fad(ps[i], cellX(906, 152, 4, i), T2, F2 + 80 - T2, ls[i], 36, colMix);
-    if (one) unusedWash(cv, 906, T2 - 4, 76, H2 - 30, "fixed");
+    if (one) unusedWash(cv, 906, T2 - 4, 76, H2 - 30, "The one DCO panel keeps the DCO levels fixed");
   }
 
   // ---- row 3 (y 396..632): top lines 420 and 448, faders at 484 (110 tall)
@@ -305,31 +317,36 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
   const double sr = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : 48000.0;
   {  // filter: its response over the controls (the engine's laws at C4), then slope, polarity and FM on one line
     const double fc = dco::filterCutoffHz(pv(st, DcCutoff), pv(st, DcKeyFollow), 60.0, ref, sr);
-    char right[32];
-    if (fc >= 1000.0) std::snprintf(right, sizeof right, "%.1f kHz at C4", fc / 1000.0);
-    else std::snprintf(right, sizeof right, "%.0f Hz at C4", fc);
-    b16::block(cv, 12, R3, 316, H3, colFlt, "FILTER", right, C.textDim);
+    char hz[24];
+    if (fc >= 1000.0) std::snprintf(hz, sizeof hz, "%.1f kHz", fc / 1000.0);
+    else std::snprintf(hz, sizeof hz, "%.0f Hz", fc);
+    std::string right = keycaps::fill(i18n::N_("%s at C4"), {hz});
+    if (one) right = std::string(i18n::tr("24 dB fixed")) + " \xC2\xB7 " + right;  // (K-539: said here, not on the washed slope buttons)
+    b16::block(cv, 12, R3, 316, H3, colFlt, "FILTER", right.c_str(), C.textDim);
     auto [g0, g1] = dusk::well(cv, 22, T3, 296, 50);
     filterGraph(cv, t.key(), st, g0, g1, colFlt, ref, one, sr);
     static const char* slope[4] = {"6 dB", "12 dB", "18 dB", "24 dB"};
-    seg(DcSlope, 22, T3c, 140, slope, 4, colFlt);
-    if (one) unusedWash(cv, 20, T3c - 2, 144, 26, "24 dB here");
+    seg(DcSlope, 22, T3c, 136, slope, 4, colFlt);  // K-544: slope | 8 | polarity | 8 | FM box
+    if (one) unusedWash(cv, 20, T3c - 2, 140, 26, "The one DCO panel's filter is always 24 dB");
     static const char* pol[2] = {"Env +", "Env -"};
-    seg(DcEnvPolarity, 166, T3c, 72, pol, 2, colFlt);
-    combo(DcFilterFmShape, 242, T3c, 76, "FM", colFlt);
+    seg(DcEnvPolarity, 166, T3c, 68, pol, 2, colFlt);
+    // K-545: the closed list shows short names (the field is 76 px); the open one, hints and automation keep the full ones
+    const char* fmSrc[6] = {i18n::tr("Sine"), i18n::tr("Triangle"), i18n::tr("Pulse"), i18n::tr("Noise"), i18n::tr(C_("short label", "DCO 1 out")),
+                            i18n::tr(C_("short label", "(osc out)"))};
+    duskx::comboFieldCompact(a, t, cv, DcFilterFmShape, 242, T3c, 76, 22, i18n::tr("FM"), colFlt, 9.4f, fmSrc, true);
     static const int ps[7] = {DcCutoff, DcReso, DcEnv1ToCut, DcLfo1ToCut, DcLfo2ToCut, DcKeyFollow, DcFilterFm};
-    static const char* ls[7] = {"Cutoff", "Res", "Env 1", "LFO 1", "LFO 2", "Key", "FM"};
+    static const char* ls[7] = {"Cutoff", "Res", "Env 1", "LFO 1", "LFO 2", C_("keyboard key", "Key"), "FM"};
     for (int i = 0; i < 7; ++i) fad(ps[i], cellX(22, 296, 7, i), F3, FH3, ls[i], 40, colFlt);
   }
   {  // high pass
     b16::block(cv, 336, R3, 66, H3, colHp, "HP");
-    tog(DcHpfOn, 346, T3, 46, "On", colHp);
+    duskx::sectionPower(a, t, cv, DcHpfOn, 358, T3, 22, "High pass", colHp);  // K-542: the section's power switch
     fad(DcHpf, 369, F3, FH3, "Freq", 44, colHp);
   }
   {  // amp
     b16::block(cv, 410, R3, 86, H3, colAmp, "AMP");
     combo(DcVcaSrc, 420, T3, 66, nullptr, colAmp);
-    tog(DcVcaSmooth, 420, T3b, 66, "Smooth", colAmp);
+    face(DcVcaSmooth, 420, T3b, 66, C_("smoothing", "Smooth"), colAmp);
     fad(DcVelVol, 453, F3, FH3, "Velocity", 62, colAmp);
   }
   for (int e = 0; e < 2; ++e) {  // envelopes
@@ -340,26 +357,30 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
     auto [w0, w1] = dusk::well(cv, x + 10, T3, 104, 50);
     envShape(cv, w0, w1, colEnv, pv(st, b), pv(st, b + 1, 0.5), pv(st, b + 2, 0.5), pv(st, b + 3));
     dusk::graphDrag(a, t, "##envgraph", w0, w1, b, b + 2, "Envelope: drag sideways for attack, up or down for sustain");
+    gsf::live::item(("envelopes/envelope[#envelope:" + std::to_string(e + 1) + "]/graph").c_str());
     static const char* ls[4] = {"A", "D", "S", "R"};
     for (int i = 0; i < 4; ++i) fad(b + i, cellX(x + 10, 104, 4, i), F3, FH3, ls[i], 24, colEnv);
     ImGui::PopID();
   }
-  static const char* trig[2] = {"Free", "Key"};
+  static const char* trig[2] = {i18n::N_("Free"), C_("keyboard key", "Key")};  // K-545i: the LFO restarts on each key
   {  // LFO 1
     b16::block(cv, 768, R3, 142, H3, colLfo, "LFO 1");
     seg(DcLfo1Trig, 778, T3, 122, trig, 2, colLfo);
-    tog(DcLfo1Sync, 778, T3b, 59, "Sync", colLfo);
-    tog(DcLfo1PhaseOn, 841, T3b, 59, "Retrig", colLfo);
+    face(DcLfo1Sync, 778, T3b, 61, "Sync", colLfo);  // (as on LFO 2: Sync ends where Free ends)
+    face(DcLfo1PhaseOn, 847, T3b, 53, C_("short label", "Retrig"), colLfo);
     fad(DcLfo1Rate, cellX(778, 122, 3, 0), F3, FH3, "Rate", 38, colLfo);
     fad(DcLfo1Delay, cellX(778, 122, 3, 1), F3, FH3, "Delay", 38, colLfo);
     fad(DcLfo1Phase, cellX(778, 122, 3, 2), F3, FH3, "Phase", 38, colLfo, degTxt);
   }
   {  // LFO 2
     b16::block(cv, 918, R3, 150, H3, colLfo, "LFO 2");
-    combo(DcLfo2Shape, 928, T3, 72, nullptr, colLfo);
-    seg(DcLfo2Trig, 1004, T3, 54, trig, 2, colLfo);
-    tog(DcLfo2Sync, 928, T3b, 63, "Sync", colLfo);
-    tog(DcLfo2PhaseOn, 995, T3b, 63, "Retrig", colLfo);
+    // K-545 (coordinator 12-18): Free | Key at the card's width, as on LFO 1 (54 px cut "Free" to "Fr..."); the shape
+    // below the switches, on the filter card's third line, at the card's width (room for "Random glide")
+    seg(DcLfo2Trig, 928, T3, 130, trig, 2, colLfo);
+    combo(DcLfo2Shape, 928, T3c, 130, nullptr, colLfo);
+    // (K-544 edges: Sync ends where Free ends; Retrig 8 px on, its left edge clear of Key's by more than 4 px)
+    face(DcLfo2Sync, 928, T3b, 65, "Sync", colLfo);
+    face(DcLfo2PhaseOn, 1001, T3b, 57, C_("short label", "Retrig"), colLfo);
     fad(DcLfo2Rate, cellX(928, 130, 3, 0), F3, FH3, "Rate", 40, colLfo);
     fad(DcLfo2Delay, cellX(928, 130, 3, 1), F3, FH3, "Delay", 40, colLfo);
     fad(DcLfo2Phase, cellX(928, 130, 3, 2), F3, FH3, "Phase", 40, colLfo, degTxt);
@@ -374,43 +395,49 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
     seg(DcPortaMode, 22, L2, 150, pm, 2, colVoice);
     knob(DcPorta, cellX(22, 150, 2, 0), K1 + 4, 34, "Porta", 70, colVoice);
     knob(DcBend, cellX(22, 150, 2, 1), K1 + 4, 34, "Bend", 70, colVoice);
-    tog(DcMono, 22, 812, 73, "Mono", colVoice);
-    tog(DcLegato, 99, 812, 73, "Legato", colVoice);
-    tog(DcRetrig, 22, 840, 73, "Retrig", colVoice);
-    tog(DcRelease, 99, 840, 73, "Release", colVoice);
+    // K-544 (user 12-18): the voice mode as one joined bar (Legato only counts in mono: dcosynth_dsp startNote)
+    dusk::voiceModeBar(a, t, cv, DcMono, DcLegato, 22, 812, 150, 22, colVoice, 9.4f);
+    face(DcRetrig, 22, 840, 71, C_("short label", "Retrig"), colVoice);
+    face(DcRelease, 101, 840, 71, "Release", colVoice);
   }
   {  // arpeggiator
     b16::block(cv, 190, R4, 190, H4, colArp, "ARPEGGIATOR");
-    tog(DcArpOn, 200, L1, 70, "Arp", colArp);
+    // K-545: the name whole in every language: the pair's margins and the name's size give a little (onOffFit), the range the rest
+    const float ax = std::clamp(dusk::onOffNeedW(cv, "Arp", 9.4f) - 76.0f - 0.15f * (dusk::onOffNameW(cv, "Arp", 9.4f) - 8.0f), 0.0f, 16.0f);
+    tog(DcArpOn, 200, L1, 70 + ax, "Arp", colArp);
     static const char* rng[3] = {"1 oct", "2 oct", "3 oct"};
-    seg(DcArpRange, 274, L1, 96, rng, 3, colArp);
+    duskx::segSwitchTone(a, t, cv, DcArpRange, 278 + ax, L1, 92 - ax, 22, rng, 3, colArp, ax > 0 ? 9.0f : 9.4f);  // K-544: 8 px from the Arp switch
     if (!one) {
       combo(DcArpMode, 200, L2, 170, "Mode", colArp);
     } else {  // the one-DCO panel plays three modes, stored on the 0, 4 and 8 positions
-      static const char* am[3] = {"Up", "Down", "Up & down"};
+      static const char* am[3] = {"Up", "Down", C_("short label", "Up & down")};
       const int cur = std::clamp(static_cast<int>(std::lround(pv(st, DcArpMode) / 4.0)), 0, 2);
       const ParamId pid = t.pid(DcArpMode);
       const auto desc = describeParam(a.doc.song(), pid);
-      const float sw = (170 - 8) / 3.0f;
+      // K-544: one of three is one segmented control: one track, joined segments
+      const ImVec2 ta = cv.p(200, L2), tb = cv.p(370, L2 + 22);
+      dusk::segTrack(cv, ta, tb);
       for (int i = 0; i < 3; ++i) {
         ImGui::PushID(500 + i);
-        const ImVec2 p0 = cv.p(200 + (sw + 4) * static_cast<float>(i), L2), p1 = cv.p(200 + (sw + 4) * static_cast<float>(i) + sw, L2 + 22);
+        ImVec2 p0, p1;
+        ui::face::segmentRect(ta, tb, 3, i, 0.0f, &p0, &p1);
         ImGui::SetCursorScreenPos(p0);
         const bool clicked = ImGui::InvisibleButton("##am", ImVec2(p1.x - p0.x, p1.y - p0.y));
         audit::bindControl(pid);
         pui::devItemHere(pid);
         const bool hov = ImGui::IsItemHovered();
         if (desc) pui::paramMenuItem(a, pid, *desc);
-        if (hov) a.setHint(std::string("Arp mode: ") + am[i] + "   (right-click for menu)");
+        if (hov) a.setHint(keycaps::fill(i18n::N_("Arp mode: %s   (right-click for menu)"), {i18n::tr(am[i])}));
         if (clicked && cur != i) {
           PluginState ns = st;
           ns.params[static_cast<size_t>(DcArpMode)] = static_cast<float>(i * 4);
           setPluginState(a, t, ns, "Arp mode");
         }
-        if (cur == i) b16::faceOn(cv, p0, p1, colArp);
-        else b16::faceOff(cv, p0, p1, hov);
-        ImGui::PushFont(nullptr, cv.font(9.4f));
-        theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.4f), p0, p1, cur == i ? C.textHi : C.text, am[i]);
+        ImVec2 f0, f1;
+        ui::face::segmentRect(ta, tb, 3, i, cv.d(2.0f), &f0, &f1, cv.d(2.0f));
+        const theme::FaceLook l = ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), cur == i, hov, ImGui::IsItemActive(), false, colArp, "dco::arpMode");
+        ImGui::PushFont(cur == i ? app().fontBold : nullptr, cv.font(9.4f));
+        theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.4f), f0, f1, l.text, i18n::tr(am[i]));
         ImGui::PopFont();
         ImGui::PopID();
       }
@@ -418,19 +445,22 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
     // (cleanup-079: on the voice card's lines: knobs at its knob line, the switches on its switch line)
     knob(DcArpRate, cellX(200, 170, 2, 0), K1 + 4, 34, "Rate", 70, colArp);
     knob(DcArpGate, cellX(200, 170, 2, 1), K1 + 4, 34, "Gate", 70, colArp);
-    tog(DcArpSync, 200, 812, 83, "Sync", colArp);
-    tog(DcArpVariant, 287, 812, 83, "Classic", colArp);
+    // K-545 (coordinator 12-18): two worded switch faces (K-542's form for a short switch with no room for a name
+    // beside a pair; 81 px cut "Classic" to "Clas..."), a group gap apart
+    face(DcArpSync, 200, 812, 81, "Sync", colArp);
+    face(DcArpVariant, 289, 812, 81, "Classic", colArp);
+    tog(DcArpQuantize, 200, 840, 170, "Quantize", colArp);  // K-535: first step on the song's grid
   }
   {  // matrix: all eight slots
     b16::block(cv, 388, R4, 270, H4, colMx, "MOD MATRIX");
-    b16::label(cv, 398, L1 - 1, "SOURCE");
-    b16::label(cv, 502, L1 - 1, "TARGET");
-    b16::label(cv, 606, L1 - 1, "AMOUNT");
+    b16::label(cv, 398, L1 - 1, i18n::tr("SOURCE"));
+    b16::label(cv, 502, L1 - 1, i18n::tr("TARGET"));
+    b16::label(cv, 606, L1 - 1, i18n::tr("AMOUNT"));
     for (int r = 0; r < kDcMatrix; ++r) {
       ImGui::PushID(600 + r);
       const float y = 684 + 24 * static_cast<float>(r);
-      duskx::comboFieldCompact(a, t, cv, DcMxSrc1 + r, 398, y, 100, 20, nullptr, 0, 9.2f);
-      duskx::comboFieldCompact(a, t, cv, DcMxDst1 + r, 502, y, 100, 20, nullptr, 0, 9.2f);
+      duskx::comboFieldCompact(a, t, cv, DcMxSrc1 + r, 398, y, 100, 20, nullptr, 0, 9.2f, nullptr, true);
+      duskx::comboFieldCompact(a, t, cv, DcMxDst1 + r, 502, y, 100, 20, nullptr, 0, 9.2f, nullptr, true);
       duskx::valueBarCompact(a, t, cv, DcMxAmt1 + r, 606, y, 42, 20, nullptr, colMx, 9.2f, bipPct, colMx);
       ImGui::PopID();
     }
@@ -442,26 +472,30 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
       const int cur = std::clamp(static_cast<int>(std::lround(pv(st, DcChorus))), 0, 3);
       const ParamId pid = t.pid(DcChorus);
       const auto desc = describeParam(a.doc.song(), pid);
+      // K-544: one of four is one segmented control: one track over both lines, the four cells joined inside it
+      const ImVec2 ta = cv.p(676, L1), tb = cv.p(756, L2 + 22);
+      dusk::segTrack(cv, ta, tb);
+      const float rowH = (tb.y - ta.y) * 0.5f, colW = (tb.x - ta.x) * 0.5f;
       for (int i = 0; i < 4; ++i) {
         ImGui::PushID(520 + i);
-        const float bx = 676 + 42 * static_cast<float>(i % 2), by = i < 2 ? L1 : L2;
-        const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + 38, by + 22);
+        const ImVec2 p0(ta.x + colW * static_cast<float>(i % 2), ta.y + rowH * static_cast<float>(i / 2)), p1(p0.x + colW, p0.y + rowH);
         ImGui::SetCursorScreenPos(p0);
         const bool clicked = ImGui::InvisibleButton("##cho", ImVec2(p1.x - p0.x, p1.y - p0.y));
         audit::bindControl(pid);
         pui::devItemHere(pid);
+        pui::nameParamItem(pid, i);  // GSF: one of the four chorus buttons: params/chorus[#option:i]
         const bool hov = ImGui::IsItemHovered();
         if (desc) pui::paramMenuItem(a, pid, *desc);
-        if (hov) a.setHint(std::string("Chorus: ") + modes[i] + "   (right-click for menu)");
+        if (hov) a.setHint(keycaps::fill(i18n::N_("Chorus: %s   (right-click for menu)"), {i18n::tr(modes[i])}));
         if (clicked && cur != i) {
           PluginState ns = st;
           ns.params[static_cast<size_t>(DcChorus)] = static_cast<float>(i);
           setPluginState(a, t, ns, "Chorus");
         }
-        if (cur == i) b16::faceOn(cv, p0, p1, colCho);
-        else b16::faceOff(cv, p0, p1, hov);
-        ImGui::PushFont(nullptr, cv.font(9.4f));
-        theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.4f), p0, p1, cur == i ? C.textHi : C.text, modes[i]);
+        const ImVec2 f0(p0.x + cv.d(2.0f), p0.y + cv.d(2.0f)), f1(p1.x - cv.d(2.0f), p1.y - cv.d(2.0f));
+        const theme::FaceLook l = ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), cur == i, hov, ImGui::IsItemActive(), false, colCho, "dco::chorus");
+        ImGui::PushFont(cur == i ? app().fontBold : nullptr, cv.font(9.4f));
+        theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.4f), f0, f1, l.text, i18n::tr(modes[i]));
         ImGui::PopFont();
         ImGui::PopID();
       }
@@ -470,73 +504,103 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
     tog(DcChorusGate, 676, 812, 80, "Gate", colCho);
   }
   {  // effects on tabs
-    b16::block(cv, 774, R4, 294, H4, colFx, "EFFECTS", "each tab has its own On", C.textDim);
+    b16::block(cv, 774, R4, 294, H4, colFx, "EFFECTS", i18n::tr("each effect has its own power"), C.textDim);
     int& page = fxPages()[t.key()];
     static const char* tabs[5] = {"Sat", "Ensemble", "EQ", "Delay", "Reverb"};
     static const int tabOn[5] = {DcSatOn, DcEnsOn, DcEqOn, DcDlyOn, DcRevOn};
-    const float tw = (274 - 8) / 5.0f;
+    // K-544: the effect pages (one of five) are one segmented control: one track, joined segments; each keeps its
+    // status light (the effect is on: shown, not switched)
+    const ImVec2 ta = cv.p(784, L1), tb = cv.p(784 + 274, L1 + 22);
+    dusk::segTrack(cv, ta, tb);
+    // K-545 (Q-16): five equal segments while every name fits one; where a translated name does not, each segment is
+    // as wide as its own name and the rest of the track is shared out evenly
+    float edge[6] = {ta.x}, need[5], sum = 0;
+    bool equal = true;
+    ImGui::PushFont(app().fontBold, cv.font(9.2f));
+    for (int i = 0; i < 5; ++i) {
+      need[i] = ui::TextSizeExact(i18n::tr(tabs[i])).x + cv.d(2 * 2.4f + 4.0f + 2 * 5.0f);
+      sum += need[i];
+      equal = equal && need[i] <= (tb.x - ta.x) / 5;
+    }
+    ImGui::PopFont();
+    for (int i = 0; i < 5; ++i) edge[i + 1] = i == 4 ? tb.x : std::round(edge[i] + need[i] + (tb.x - ta.x - sum) / 5);
+    const auto segment = [&](int i, float inset, float between, ImVec2* q0, ImVec2* q1) {
+      if (equal) return ui::face::segmentRect(ta, tb, 5, i, inset, q0, q1, between);
+      *q0 = ImVec2(edge[i] + (i == 0 ? inset : between * 0.5f), ta.y + inset);
+      *q1 = ImVec2(edge[i + 1] - (i == 4 ? inset : between * 0.5f), tb.y - inset);
+    };
     for (int i = 0; i < 5; ++i) {
       ImGui::PushID(700 + i);
-      const ImVec2 p0 = cv.p(784 + (tw + 2) * static_cast<float>(i), L1), p1 = cv.p(784 + (tw + 2) * static_cast<float>(i) + tw, L1 + 22);
+      ImVec2 p0, p1;
+      segment(i, 0.0f, 0.0f, &p0, &p1);
       ImGui::SetCursorScreenPos(p0);
-      if (ImGui::InvisibleButton("##fxtab", ImVec2(p1.x - p0.x, p1.y - p0.y))) page = i;
+      const bool fxtabHit = ImGui::InvisibleButton("##fxtab", ImVec2(p1.x - p0.x, p1.y - p0.y)); gsf::live::item(("fxPages/page[#option:" + std::to_string(i) + "]").c_str()); a11ytree::node(a11y::Role::Tab, i18n::tr(tabs[i])); a11ytree::states(page == i ? a11y::state::Selected : 0); if (fxtabHit) page = i;
       const bool hov = ImGui::IsItemHovered();
-      if (hov) a.setHint(std::string("Show the ") + tabs[i] + " controls");
-      if (page == i) b16::faceOn(cv, p0, p1, colFx);
-      else b16::faceOff(cv, p0, p1, hov);
+      if (hov) a.setHint(keycaps::fill(i18n::N_("Show the %s controls"), {i18n::tr(tabs[i])}));
+      ImVec2 f0, f1;
+      segment(i, cv.d(2.0f), cv.d(2.0f), &f0, &f1);
+      const theme::FaceLook l = ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), page == i, hov, ImGui::IsItemActive(), false, colFx, "dco::fxPage");
       const bool lit = pv(st, tabOn[i]) >= 0.5;
-      cv.dl->AddCircleFilled(ImVec2(p0.x + cv.d(7), (p0.y + p1.y) * 0.5f), cv.d(2.4f), lit ? C.led : theme::withAlpha(C.textFaint, 0.6f), 10);
-      ImGui::PushFont(nullptr, cv.font(9.2f));
-      theme::centreText(cv.dl, ImGui::GetFont(), cv.font(9.2f), ImVec2(p0.x + cv.d(8), p0.y), p1, page == i ? C.textHi : C.text, tabs[i]);
+      // K-544 (coordinator 12-17): the status dot and the name are one group, centred in the segment, 4 px apart (the
+      // dot sat at the segment's edge and the name centred, so the gap ran from 6 to 32 px)
+      ImGui::PushFont(page == i ? app().fontBold : nullptr, cv.font(9.2f));
+      const float r = cv.d(2.4f), gap = cv.d(4.0f), tw = ui::TextSizeExact(i18n::tr(tabs[i])).x;
+      const float gx = std::round((f0.x + f1.x - (2 * r + gap + tw)) * 0.5f), cy = (f0.y + f1.y) * 0.5f;
+      cv.dl->AddCircleFilled(ImVec2(gx + r, cy), r, lit ? C.led : theme::withAlpha(C.textFaint, 0.6f), 10);
+      audit::mark(gx, cy - r, gx + 2 * r, cy + r);
+      // (drawn at the group's place, not fitted to a box the word's own width: that ellipsized it)
+      cv.dl->AddText(ImVec2(gx + 2 * r + gap, theme::textTop(ImGui::GetFont(), cv.font(9.2f), f0.y, f1.y - f0.y)), l.text, i18n::tr(tabs[i]));
+      togglelog::noteFit("dco::fxPage", i18n::tr(tabs[i]), 2 * r + gap + tw <= f1.x - f0.x);
       ImGui::PopFont();
       ImGui::PopID();
     }
     const float fx0 = 784, fw = 274;
+    // K-544 (coordinator 12-17): the two knob rows of Ensemble, Delay and Reverb centred in the room under the control
+    // row (they sat at its top, a 50 px hole under them at 1x); Sat and EQ fill it with their graphs
+    constexpr float KB = 23.0f;
     page = std::clamp(page, 0, 4);
     switch (page) {
       case 0: {
-        tog(DcSatOn, fx0, L2, 70, "On", colFx);
-        tog(DcSatHq, fx0 + 74, L2, 70, "HQ", colFx);
+        duskx::sectionPower(a, t, cv, DcSatOn, fx0, L2, 22, "Saturation", colFx);  // K-542: the effect's power switch
+        tog(DcSatHq, fx0 + 30, L2, 90, "HQ", colFx);  // K-544: a group gap from the power switch
         static const char* pp[2] = {"Pre", "Post"};
-        seg(DcSatPost, fx0 + 148, L2, 126, pp, 2, colFx);
+        seg(DcSatPost, fx0 + 128, L2, 146, pp, 2, colFx);  // K-544: a group gap from HQ
         knob(DcSatAmount, cellX(fx0, fw, 5, 0), K1, 30, "Amount", 50, colFx);
         {  // cleanup-079: the transfer at this amount, from the engine's own curve
           auto [w0, w1] = dusk::well(cv, fx0 + 60, K1, fw - 60, 146);
           satGraph(cv, w0, w1, pv(st, DcSatOn) >= 0.5 ? colFx : C.textFaint, pv(st, DcSatAmount), ref);
-          duskx::tag(cv, fx0 + 68, K1 + 6, ref ? "tanh" : "soft clip", C.textDim, false);
+          duskx::tag(cv, fx0 + 68, K1 + 6, ref ? "tanh" : i18n::tr("soft clip"), C.textDim, false);
         }
         break;
       }
       case 1: {
-        tog(DcEnsOn, fx0, L2, 70, "On", colFx);
+        duskx::sectionPower(a, t, cv, DcEnsOn, fx0, L2, 22, "Ensemble", colFx);  // K-542: the effect's power switch
         static const char* ln[2] = {"2 lines", "4 lines"};
-        seg(DcEnsLines, fx0 + 74, L2, 200, ln, 2, colFx);
+        seg(DcEnsLines, fx0 + 30, L2, 244, ln, 2, colFx);  // K-544: a group gap from the power switch
         static const int ps[10] = {DcEnsDelay, DcEnsFb, DcEnsDepth, DcEnsRate, DcEnsMove, DcEnsMoveRate, DcEnsHighPass, DcEnsLowPass, DcEnsPhase, DcEnsMix};
-        static const char* ls[10] = {"Delay", "Feedback", "Depth", "Rate", "Move", "Move rate", "High pass", "Low pass", "Phase", "Mix"};
-        for (int i = 0; i < 10; ++i) knob(ps[i], cellX(fx0, fw, 5, i % 5), i < 5 ? K1 : K2, 24, ls[i], 50, colFx);
+        static const char* ls[10] = {"Delay", C_("short label", "Feedback"), C_("short label", "Depth"), "Rate", C_("movement", "Move"), "Move rate", "High pass", "Low pass", "Phase", "Mix"};
+        for (int i = 0; i < 10; ++i) knob(ps[i], cellX(fx0, fw, 5, i % 5), (i < 5 ? K1 : K2) + KB, 24, ls[i], 50, colFx);
         break;
       }
       case 2: {
-        tog(DcEqOn, fx0, L2, 70, "On", colFx);
-        static const char* bands[3] = {"Low", "Mid", "High"};
+        duskx::sectionPower(a, t, cv, DcEqOn, fx0, L2, 22, "EQ", colFx);  // K-542: the effect's power switch
+        static const char* const gains[3] = {C_("short label", "Low gain"), C_("short label", "Mid gain"), C_("short label", "High gain")};
+        static const char* const freqs[3] = {"Low freq", "Mid freq", "High freq"};
+        static const char* const qs[3] = {"Low Q", "Mid Q", "High Q"};
         for (int b = 0; b < 3; ++b) {
-          char g[16], f[16], q[16];
-          std::snprintf(g, sizeof g, "%s gain", bands[b]);
-          std::snprintf(f, sizeof f, "%s freq", bands[b]);
-          std::snprintf(q, sizeof q, "%s Q", bands[b]);
-          knob(DcEqGainLo + b, cellX(fx0, 150, 3, b), K1, 22, g, 48, colFx, bipPct);
-          knob(DcEqFreqLo + b, cellX(fx0, 150, 3, b), K1 + 50, 22, f, 48, colFx);
-          knob(DcEqQLo + b, cellX(fx0, 150, 3, b), K1 + 100, 22, q, 48, colFx);
+          knob(DcEqGainLo + b, cellX(fx0, 150, 3, b), K1, 22, gains[b], 48, colFx, bipPct);
+          knob(DcEqFreqLo + b, cellX(fx0, 150, 3, b), K1 + 50, 22, freqs[b], 48, colFx);
+          knob(DcEqQLo + b, cellX(fx0, 150, 3, b), K1 + 100, 22, qs[b], 48, colFx);
         }
         auto [w0, w1] = dusk::well(cv, fx0 + 156, K1, fw - 156, 146);
         const double eqSr = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : 48000.0;
         const livegraph::Curve& resp = livegraph::memo<livegraph::Curve>(t.key(), 0x44434551).get(
             livegraph::Hasher().floats(st.params).d(eqSr).value(), [&](livegraph::Curve& o) {
-              double g01[3], f01[3], q01[3], gains[3], hz[3], qq[3];
+              double g01[3], f01[3], q01[3], gain[3], hz[3], qq[3];
               for (int k = 0; k < 3; ++k) g01[k] = pv(st, DcEqGainLo + k, 0.5), f01[k] = pv(st, DcEqFreqLo + k, 0.5), q01[k] = pv(st, DcEqQLo + k, 0.5);
-              dcofx::ThreeBandEq::laws(ref, g01, f01, q01, gains, hz, qq);
+              dcofx::ThreeBandEq::laws(ref, g01, f01, q01, gain, hz, qq);
               dcofx::ThreeBandEq eq;
-              eq.configure(eqSr, true, gains, hz, qq);
+              eq.configure(eqSr, true, gain, hz, qq);
               o.resize(129);
               for (int i = 0; i < 129; ++i)
                 o[static_cast<size_t>(i)] = static_cast<float>(dsp::gainToDb(eq.magnitude(20.0 * std::pow(1000.0, i / 128.0), eqSr)));
@@ -552,19 +616,26 @@ void drawDcoSynthEditor(App& a, const PluginTarget& t, float width) {
         break;
       }
       case 3: {
-        tog(DcDlyOn, fx0, L2, 60, "On", colFx);
-        tog(DcDlySync, fx0 + 64, L2, 60, "Sync", colFx);
+        duskx::sectionPower(a, t, cv, DcDlyOn, fx0, L2, 22, "Delay", colFx);  // K-542: the effect's power switch
+        // K-544 (coordinator 12-17): Sync's box 8 px after the power switch, its name 8 px before its pair (the control
+        // draws its name 2 px in, the pair at its right end), the filter choice 8 px after
+        const float sw = std::ceil(2.0f + dusk::lg::textW(cv, nullptr, 9.4f, i18n::tr("Sync")) + 8.0f + dusk::onOffPairW(cv, 9.4f));
+        tog(DcDlySync, fx0 + 30, L2, sw, "Sync", colFx);  // (its box 8 px after the power switch: the crowding rule)
         static const char* ft[4] = {"LP", "HP", "BP", "Off"};
-        seg(DcDlyFbType, fx0 + 128, L2, 146, ft, 4, colFx);
+        seg(DcDlyFbType, fx0 + 30 + sw + 8, L2, fw - (30 + sw + 8), ft, 4, colFx);
         static const int ps[8] = {DcDlyInput, DcDlyTime, DcDlyRightTap, DcDlyFb, DcDlyFbCut, DcDlyStereo, DcDlyBlur, DcDlyTone};
-        static const char* ls[8] = {"Input", "Time", "Right tap", "Feedback", "Fb cut", "Stereo", "Blur", "Tone"};
-        for (int i = 0; i < 8; ++i) knob(ps[i], cellX(fx0, fw, 4, i % 4), i < 4 ? K1 : K2, 24, ls[i], 62, colFx);
+        static const char* ls[8] = {"Input", C_("duration", "Time"), "Right tap", "Feedback", "Fb cut", "Stereo", "Blur", "Tone"};
+        for (int i = 0; i < 8; ++i) knob(ps[i], cellX(fx0, fw, 4, i % 4), (i < 4 ? K1 : K2) + KB, 24, ls[i], 62, colFx);
         break;
       }
       default: {
-        tog(DcRevOn, fx0, L2, 70, "On", colFx);
-        static const char* ls[12] = {"Low cut", "High cut", "Predelay", "Pre fb", "Size", "Diffusion", "Decay", "Damping", "Width", "Dry", "Early", "Wet"};
-        for (int i = 0; i < 12; ++i) knob(DcRevLowCut + i, cellX(fx0, fw, 6, i % 6), i < 6 ? K1 : K2, 24, ls[i], 44, colFx);
+        duskx::sectionPower(a, t, cv, DcRevOn, fx0, L2, 22, "Reverb", colFx);  // K-542: the effect's power switch
+        static const char* ls[2][6] = {{C_("short label", "Low cut"), C_("short label", "High cut"), C_("short label", "Predelay"), i18n::N_("Pre fb"), "Size", C_("short label", "Diffusion")},
+                                       {"Decay", C_("short label", "Damping"), "Width", "Dry", "Early", "Wet"}};
+        for (int r = 0; r < 2; ++r) {
+          const auto cells = dusk::cellsByName(cv, ls[r], fx0, fw / 6.0f, nullptr, 9.8f, 6.0f, true);  // K-545: a long name takes room from the short ones
+          for (int i = 0; i < 6; ++i) knob(DcRevLowCut + 6 * r + i, cells[static_cast<size_t>(i)].cx(), (r == 0 ? K1 : K2) + KB, 24, ls[r][i], cells[static_cast<size_t>(i)].w, colFx);
+        }
         break;
       }
     }

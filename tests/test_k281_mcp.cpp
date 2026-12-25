@@ -11,13 +11,18 @@
 // Tool families against a real in-process project: create, edit, undo, query for inspect / patch,
 // batch, parameter paths, find, duplicate, notes, automation, mixer tracks and sends, Stage rooms,
 // arrangements, transport and selection, the app's commands (with a stand-in app), settings, help.
+#include <cstring>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include "Check.h"
 #include "core/Document.h"
@@ -25,11 +30,15 @@
 #include "core/Harmony.h"
 #include "core/Keymap.h"
 #include "core/Mcp.h"
+#include "core/McpInternal.h"
 #include "core/PluginInfo.h"
 #include "core/Project.h"
+#include "core/NoteSpelling.h"
 #include "core/ProjectScript.h"
+#include "core/ReceiptSnapshot.h"
 #include "core/Settings.h"
 #include "core/StageRoomOps.h"
+#include "core/SurroundOps.h"
 #include "fixtures/TestSong.h"
 
 using namespace gl;
@@ -193,6 +202,13 @@ void settingsCoverage() {
   expect(settingAccess("mcp.allowEdits") == SettingAccess::ReadOnly && settingAccess("mcp.token") == SettingAccess::Hidden &&
              settingAccess("scripts.enabled") == SettingAccess::ReadOnly && settingAccess("osc.network") == SettingAccess::ReadOnly,
          "settings: the assistant, script and network switches stay with the user");
+  // K-483: which folders and files Gridline reads and writes is the user's choice, wherever the setting is kept.
+  for (const char* k : {"export.clipsDir", "tracker.diskFolder", "receipt.licensedFolder", "midiImport.sf2", "patchplayer.files"})
+    expect(settingAccess(k) == SettingAccess::ReadOnly, (std::string("settings: a folder or file stays with the user: ") + k).c_str());
+  for (const auto& k : st.keys())
+    for (const char* e : {"Dir", "Folder", "Folders", ".folder", "File", "Files", ".files", "Path", ".sf2"})
+      if (k.size() > std::strlen(e) && k.compare(k.size() - std::strlen(e), std::string::npos, e) == 0 && st.defaultValue(k)->is(Json::Type::String))
+        expect(settingAccess(k) != SettingAccess::ReadWrite, ("settings: a folder or file stays with the user: " + k).c_str());
   std::string why = Fixture::text(f.callJ("set_setting", "{\"key\": \"mcp.allowEdits\", \"value\": true}"));
   expect(contains(why, "user") && !st.getBool("mcp.allowEdits"), "settings: an assistant cannot allow itself more");
   Json ok = f.callJ("set_setting", "{\"key\": \"ui.smoothScroll\", \"value\": false}");
@@ -355,6 +371,69 @@ void writerCoverage() {
   expect(missing.empty(), "coverage: every field any project writer can write is described for inspect / patch");
 }
 
+void noteFieldRoundTrip() {
+  // Every field of Note, by name. A new one stops this from compiling: give it a row below, or a reason to be left out.
+  const Note plain;
+  const auto& [start, length, pitch, velocity, pan, fine, release, modX, modY, color, slide, porta, muted, group, program, frac, endFrac, bend, pressure, timbre,
+               vib, step, tracker, writtenAs, word] = plain;
+  // Both ways or not at all. Left out: tracker (a module's own cells, meant for the Tracker Sampler, not for an assistant).
+  (void)start, (void)length, (void)pitch, (void)velocity, (void)pan, (void)fine, (void)release, (void)modX, (void)modY, (void)color, (void)slide, (void)porta;
+  (void)muted, (void)group, (void)program, (void)frac, (void)endFrac, (void)bend, (void)pressure, (void)timbre, (void)vib, (void)step, (void)tracker, (void)writtenAs, (void)word;
+  const std::vector<std::pair<const char*, std::function<void(Note&)>>> fields = {
+      {"start", [](Note& n) { n.start = 24; }},
+      {"length", [](Note& n) { n.length = 48; }},
+      {"pitch", [](Note& n) { n.pitch = 71; }},
+      {"velocity", [](Note& n) { n.velocity = 33; }},
+      {"pan", [](Note& n) { n.pan = -20; }},
+      {"fine", [](Note& n) { n.fine = 35; }},
+      {"release", [](Note& n) { n.release = 12; }},
+      {"modX", [](Note& n) { n.modX = 200; }},
+      {"modY", [](Note& n) { n.modY = 3; }},
+      {"color", [](Note& n) { n.color = 5; }},
+      {"slide", [](Note& n) { n.slide = true; }},
+      {"porta", [](Note& n) { n.porta = true; }},
+      {"muted", [](Note& n) { n.muted = true; }},
+      {"group", [](Note& n) { n.group = 7; }},
+      {"program", [](Note& n) { n.program = 40; }},
+      {"frac", [](Note& n) { n.frac = 0.25f; }},
+      {"endFrac", [](Note& n) { n.endFrac = -0.5f; }},
+      {"bend", [](Note& n) { n.bend = {BendPoint(0, 0), BendPoint(48, 2, 1, 0.5f)}; }},
+      {"pressure", [](Note& n) { n.pressure = {BendPoint(0, 0.25f), BendPoint(48, 1)}; }},
+      {"timbre", [](Note& n) { n.timbre = {BendPoint(0, -0.5f), BendPoint(48, 0.25f)}; }},
+      {"vib", [](Note& n) { n.vib.depth = 50; }},
+      {"vib, every value", [](Note& n) {
+         n.vib.depth = 80, n.vib.rate = 0.5f, n.vib.sync = true, n.vib.delay = 0.125f, n.vib.fadeIn = 0.5f, n.vib.fadeOut = 0.25f, n.vib.fadeInCurve = -0.5f;
+         n.vib.fadeOutCurve = 0.75f, n.vib.shape = 4, n.vib.phase = 0.25f, n.vib.rateEnd = 2, n.vib.centre = 1;
+       }},
+      {"step", [](Note& n) { n.step = true; }},
+      {"writtenAs", [](Note& n) { n.pitch = 61, n.writtenAs = spelling::code({1, -1}); }},
+      {"word", [](Note& n) { n.word = {"ri", "R IH1", true}; }},
+  };
+  Fixture f;
+  const ObjectId pat = f.doc.song().patterns[0].id, ch = f.doc.song().channels[5].id;
+  auto there = [&](const std::vector<Note>& notes, const std::string& what) {
+    f.doc.setNotes(pat, ch, notes, "test");
+    const std::vector<Note> had = f.doc.song().pattern(pat)->notes.at(ch);
+    const Json got = Fixture::data(f.callJ("get_pattern", "{\"pattern\": 1, \"channel\": 6}"));
+    const Json* chans = got.find("channels");
+    const Json* list = chans && !chans->array.empty() ? chans->array[0].find("notes") : nullptr;
+    expect(list && !list->array.empty(), ("(" + what + ": get_pattern gives the notes)").c_str());
+    if (!list) return;
+    const Json r = f.call("set_notes", jobj({{"pattern", jnum(1)}, {"channel", jnum(6)}, {"notes", *list}}));
+    if (Fixture::isError(r)) std::printf("# %s: %s\n", what.c_str(), Fixture::text(r).c_str());
+    expect(!Fixture::isError(r) && f.doc.song().pattern(pat)->notes.at(ch) == had, ("note field " + what + ": what get_pattern gives, set_notes takes back").c_str());
+  };
+  std::vector<Note> each;
+  for (const auto& [name, set] : fields) {
+    Note n(0, 96, 60, 100);
+    set(n);
+    expect(!(n == Note(0, 96, 60, 100)), (std::string("(") + name + " is set)").c_str());
+    there({n}, name);
+    each.push_back(n);
+  }
+  there(each, "all, a note for each");
+}
+
 // K-483: every song field help describes either changes through patch (a song using all of them,
 // copied field by field onto a plain one, reads back the same) or is refused as read only with a reason.
 // patch used to drop the Pads crossfader and macros, the rack's song lanes and the kept sends silently.
@@ -383,14 +462,37 @@ void songFieldCoverage() {
       s.keptSends.push_back(KeptSend{s.mixer[1].id, s.mixer[2].id, 0.5f, true, 0});
       s.rackAutoLanes.push_back(SongAutoLane{s.masterId(), 0, "Master", 0x7A8696});
       s.groove.preset = "Shuffle";
-      s.trackReceipt = "{\"note\":\"x\"}";
+      {  // K-321: the receipt's own keys (typed fields, per-use entries, Heard floor, a kept version, the trail tables)
+        receipt::Saved sv;
+        receipt::SongFields& sf = sv.songs["Test Artist-Made Up Song"];
+        sf.category = "B", sf.share = "12.5", sf.fee = "150", sf.basis = "heard", sf.holders = "Rights";
+        receipt::FileFields& ff = sv.files["/samples/a.wav"];
+        ff.ticked = 1, ff.seconds = "4.5", ff.uses["7:0"] = "0:01.0-0:03.0";
+        sv.merges["Other-Song"] = "Test Artist-Made Up Song";
+        sv.heardFloor = "-50";
+        sv.names["ab12"] = "a.wav";
+        receipt::Report kept;
+        kept.project = "Rich", kept.mode = "song";
+        receipt::keepSnapshot(sv, receipt::snapshotOf(kept, "2026-12-01T10:00:00"));
+        s.trackReceipt = receipt::savedToJson(sv);
+      }
       s.flExportGridline = "render";
       s.panLaw = PanLaw::Stage;
       s.autoCrossfades = false;
+      s.surround.layout = SurroundLayout::S51, s.surround.lfeLowpass = 100.0f;  // K-480
+      s.surround.foldFiles = {"/music/room51.wav"};
+      s.ownWords.push_back({"river", "riv-er", ""});  // K-603
     });
     d.editHarmony("", [](Harmony& h, Song& ids) {
       harmony::setKey(h, ids, 0, 9, 2);
       harmony::typeChords(h, ids, 0, 4 * kDefaultPpq, "Am F C G");
+    });
+    d.editSong("video", [](Song& x) {  // K-94: the song's video and timecode
+      VideoSource v;
+      v.path = "/videos/train.mov", v.name = "train.mov", v.size = 9, v.fingerprint = "ab", v.width = 1920, v.height = 1080, v.rate = {30000, 1001, true}, v.frames = 900, v.tcStart = 60;
+      x.video.sources = {v, v};
+      x.video.active = 1, x.video.startFrame = -4, x.video.locked = true, x.video.muted = true;
+      x.timecode.set = true, x.timecode.rate = {30000, 1001, true}, x.timecode.startFrame = 107892;
     });
     rich = d.song();
   }
@@ -400,7 +502,9 @@ void songFieldCoverage() {
   std::set<std::string> documented;
   for (const auto& o : objects.find("objects")->array)
     for (const auto& [k, v] : o.find("fields")->object) documented.insert(k);
-  static const std::set<std::string> readOnly = {"ara", "historyCheckpoints", "pluginWindows", "workspaces", "portLinks", "collabChat"};
+  expect(contains(dump(objects), "foldFiles"), "song fields: surround says how a 5.1 / 7.1 file is played folded (foldFiles)");
+  static const std::set<std::string> readOnly = {"ara", "historyCheckpoints", "uses", "pluginWindows", "workspaces", "portLinks", "recordSetups", "takeComps", "collabChat", "flOriginElsewhere",
+                                                 "video", "videoRow", "timecode"};  // (K-94: read only until video_track is there)
   static const std::set<std::string> elsewhere = {"stage", "ppq"};  // room/1; ppq rescales the song (its own test)
   size_t tried = 0;
   for (const auto& k : documented) {
@@ -430,12 +534,20 @@ void songFieldCoverage() {
     expect(same, ("song field " + k + ": reads back as written").c_str());
   }
   expect(tried >= 20, "song fields: the rich song exercises them");
+  {  // K-566: inspect shows the marker, and a patch leaves it as it is
+    Fixture f;
+    f.doc.editSong("", [](Song& s) { s.flOrigin.elsewhere = true; });
+    expect(contains(dump(Fixture::data(f.callJ("inspect", "{\"path\": \"song\"}"))), "\"flOriginElsewhere\":true"), "song field flOriginElsewhere: inspect shows it");
+    f.callJ("patch", "{\"path\": \"song\", \"set\": {\"tempo\": 91}}");
+    expect(f.doc.song().tempo == 91.0 && f.doc.song().flOrigin.elsewhere, "song field flOriginElsewhere: a patch of another field keeps it");
+  }
 }
 
-// K-483: Scribe is held for 0.8.0 (core/HeldFeatures.h): no tool, no catalogue entry, nothing found.
+// K-483: while Scribe is held (core/HeldFeatures.h, public since 0.8.0): no tool, no catalogue entry, nothing
+// found. With Scribe offered, test_scribe_release checks the tools and the catalogue instead.
 void scribeHidden() {
   if (held::scribe()) {
-    std::printf("# Scribe is offered in this run (GRIDLINE_DEV_SCRIBE): hiding not checked\n");
+    std::printf("# Scribe is offered in this build (released, or GRIDLINE_DEV_SCRIBE): hiding not checked\n");
     return;
   }
   Fixture f;
@@ -451,15 +563,17 @@ void refusalCoverage() {
   static const char* refused[] = {
       "cmd:file.new", "cmd:file.open", "cmd:file.quit", "menu:File/New from template/Empty project", "menu:File/New from template/Demo song",
       "menu:File/New from loop starter...", "menu:File/Open...", "menu:File/Open recent/Song.gridline", "menu:File/Welcome screen",
-      "menu:File/Revert to last backup", "menu:File/New collaborative project...", "menu:File/Open collaborative project...",
+      "menu:File/Revert to last backup", "menu:File/Revert to last version", "menu:File/New collaborative project...", "menu:File/Open collaborative project...",
       "menu:File/Join collaborative project...", "menu:Help/Load demo song", "menu:File/Import/DAWproject file...",
       "menu:File/Other imports and exports/DAWproject file...", "menu:File/Close project", "menu:Gridline/Welcome screen", "menu:Gridline/Quit Gridline",
-      "menu:File/Quit"};
+      "menu:File/Quit",
+      // K-483 for 0.8.0: a restart closes the running Gridline (and its assistant's connection) as well
+      "menu:Help/Restart in safe mode...", "menu:Help/Restart normally"};
   for (const char* id : refused) expect(refusedCommand(id), (std::string("refused in every layout: ") + id).c_str());
   static const char* allowed[] = {"cmd:file.save", "cmd:file.saveNewVersion", "menu:File/Save as template...", "menu:File/Export/DAWproject (.dawproject)...",
                                   "menu:View/Workspaces/New workspace", "menu:Options/Arrangements/New arrangement", "menu:Track/New track",
                                   "menu:View/Open plugin window", "menu:Tools/Loop starter...", "menu:Patterns/Render and replace...",
-                                  "menu:Options/Recording options/Recover what I just played", "cmd:pattern.new", "menu:Gridline/Options/Arrangements/New arrangement"};
+                                  "menu:Options/Recording options/Capture what I just played", "cmd:pattern.new", "menu:Gridline/Options/Arrangements/New arrangement"};
   for (const char* id : allowed) expect(!refusedCommand(id), (std::string("not refused: ") + id).c_str());
 }
 
@@ -474,6 +588,142 @@ void writeWav(const std::filesystem::path& p) {
   std::fwrite("data", 1, 4, f), u32(bytes);
   for (uint32_t i = 0; i < frames; ++i) u16(static_cast<uint16_t>(static_cast<int16_t>(8000.0 * std::sin(i * 0.06))));
   std::fclose(f);
+}
+
+// K-483: a plugin's own data names files. What patch puts there stays inside the folders assistants may read (as add_channel's
+// sample does), whichever plugin, field and spelling; what the project already plays stays free to use.
+void pluginFileTests() {
+  namespace fs = std::filesystem;
+  Fixture f;
+  const Song& s = f.doc.song();
+  const fs::path dir = fs::weakly_canonical(fs::temp_directory_path()) / "gl_k483_files", proj = dir / "proj", out = dir / "private", lib = dir / "library";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  for (const fs::path& d : {proj / "Samples", out / "folder", lib}) fs::create_directories(d);
+  writeWav(proj / "Samples" / "a.wav"), writeWav(lib / "b.wav"), writeWav(out / "memo.wav"), writeWav(out / "mine.wav");
+  { FILE* t = std::fopen((out / "letter.txt").string().c_str(), "wb"); if (t) std::fputs("private", t), std::fclose(t); }
+  fs::create_symlink(out / "memo.wav", proj / "Samples" / "link.wav", ec);
+  f.env.projectPath = (proj / "song.gridline").string();
+  f.env.app.libraryRoots = [&] { return std::vector<std::string>{lib.string()}; };
+  auto esc = [](const std::string& t) { return dump(jstr(t)); };
+  auto plugin = [&](const std::string& type, const std::string& data) {
+    return "{\"path\": \"channel/1\", \"set\": {\"plugin\": {\"type\": \"" + type + "\", \"data\": " + esc(data) + "}}}";
+  };
+  const std::string memo = (out / "memo.wav").generic_string(), letter = (out / "letter.txt").generic_string();
+
+  // Normal use: the project's folder (relative too), the library, no file at all, a state copied inside the project.
+  f.edit("patch", plugin("gl.sampler", (proj / "Samples" / "a.wav").generic_string()), "plugin files: a sound of the project's folder");
+  f.edit("patch", plugin("gl.sampler", (lib / "b.wav").generic_string()), "plugin files: a sound of the library");
+  f.edit("patch", plugin("gl.sampler", "Samples/a.wav"), "plugin files: named from the project's folder");
+  expect(s.channels[0].plugin.data == (proj / "Samples" / "a.wav").generic_string(), "plugin files: ... and kept with its full path");
+  f.edit("patch", plugin("gl.sampler", ""), "plugin files: none");
+  f.doc.editChannel(s.channels[1].id, "the user's sound", [&](Channel& c) { c.plugin.type = "gl.sampler", c.plugin.data = (out / "mine.wav").generic_string(); });
+  f.edit("patch", plugin("gl.sampler", (out / "mine.wav").generic_string()), "plugin files: a sound the project already plays, from anywhere");
+  f.edit("patch", "{\"path\": \"channel/2\", \"set\": {\"name\": \"Mine\"}}", "plugin files: a channel with the user's own file is still patched");
+  f.edit("patch", "{\"path\": \"channel/1\", \"set\": {\"notes\": " + esc("see " + letter) + "}}", "plugin files: a text that names a file is a text");
+
+  // Out of bounds, in every place and spelling.
+  const std::string why = f.refused("patch", plugin("gl.sampler", memo), "plugin files: a sound outside the allowed folders");
+  expect(contains(why, "outside the folders"), "plugin files: ... the reason says so");
+  f.refused("patch", plugin("gl.sampler", letter), "plugin files: any other file");
+  f.refused("patch", plugin("gl.sampler", "../private/memo.wav"), "plugin files: no way out with ..");
+  if (fs::is_symlink(fs::symlink_status(proj / "Samples" / "link.wav", ec)))
+    f.refused("patch", plugin("gl.sampler", "Samples/link.wav"), "plugin files: nor through a link");
+  f.refused("patch", plugin("gl.sampler", (out / "none.wav").generic_string()), "plugin files: a missing file there says nothing about the disk");
+  f.refused("patch", "{\"path\": \"channel/1/plugin/data\", \"value\": " + esc(memo) + "}", "plugin files: one field by its path");
+  f.refused("batch", "{\"calls\": [{\"tool\": \"patch\", \"arguments\": " + plugin("gl.sampler", memo) + "}]}", "plugin files: inside a batch");
+  f.refused("patch", plugin("gl.pads", "\n\n" + memo), "plugin files: a pad's sound");
+  f.refused("patch", plugin("gl.multisampler", "sf2:" + memo + "#3"), "plugin files: a sound bank");
+  f.refused("patch", plugin("gl.plasma", "{\"v\": 1, \"osc\": [{\"sample\": " + esc(memo) + "}]}"), "plugin files: inside a patch");
+  f.refused("patch", plugin("gl.plasma", " {\"v\": 1, \"osc\": [{\"sample\": " + esc(memo) + "}]}"), "plugin files: ... with a space before it");
+  f.refused("patch", plugin("gl.kick", "x " + letter), "plugin files: where no file is expected");
+  f.refused("patch", plugin("gl.kick", (out / "folder").generic_string()), "plugin files: a folder");
+  f.refused("patch", "{\"path\": \"channel/1\", \"set\": {\"noteFx\": [{\"type\": \"gl.sampler\", \"data\": " + esc(memo) + "}]}}", "plugin files: a note effect");
+  f.refused("patch", "{\"path\": \"mixer/1\", \"set\": {\"slots\": [{\"plugin\": {\"type\": \"gl.amprack\", \"data\": " + esc("cabdir=" + (out / "folder").generic_string()) + "}}]}}",
+            "plugin files: a cabinet folder of an effect");
+  f.refused("patch", "{\"path\": \"mixer/1\", \"set\": {\"slots\": [{\"plugin\": {\"type\": \"gl.reverb\", \"model\": {\"file\": " + esc(letter) + "}}}]}}",
+            "plugin files: a plugin's document");
+  fs::remove_all(dir, ec);
+}
+
+// K-483: at the Propose level no tool writes a file: renders and exports (jobs) and what Scribe writes included.
+void proposeWritesNothing() {
+  namespace fs = std::filesystem;
+  Fixture f;
+  std::error_code ec;
+  const fs::path dir = fs::weakly_canonical(fs::temp_directory_path()) / "gl_k483_propose";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  const auto put = [&](const char* name) { std::ofstream(dir / name, std::ios::binary) << "mine"; };
+  const auto still = [&](const char* name) {
+    std::string s;
+    std::ifstream(dir / name, std::ios::binary) >> s;
+    return s == "mine";
+  };
+  const char* own[] = {"a.wav", "a.mid", "a.flp", "b.gridline", "s.wav"};  // files of these names are there already
+  for (const char* n : own) put(n);
+  f.env.projectPath = (dir / "song.gridline").string();
+  f.env.propose = true;
+  const std::pair<const char*, const char*> calls[] = {{"render_audio", "{\"path\": \"a.wav\", \"maxSeconds\": 4}"},
+                                                       {"export_project", "{\"format\": \"midi\", \"path\": \"a.mid\"}"},
+                                                       {"export_project", "{\"format\": \"flp\", \"path\": \"a.flp\"}"},
+                                                       {"save_project", "{\"path\": \"b.gridline\"}"},
+                                                       {"render_in_place", "{\"tracks\": [1]}"},
+                                                       {"scribe_export_audio", "{\"channel\": 1, \"path\": \"s.wav\"}"},
+                                                       {"scribe_render", "{\"channel\": 1}"}};
+  for (const auto& [tool, args] : calls) {
+    const std::string why = f.refused(tool, args, std::string("propose: ") + tool + " is refused");
+    expect(contains(why, "Files are not written while changes are proposed"), (std::string("propose: ") + tool + " says why (" + why + ")").c_str());
+  }
+  for (const char* n : own) expect(still(n), (std::string("propose: ") + n + " is as it was").c_str());
+  expect(std::distance(fs::directory_iterator(dir, ec), fs::directory_iterator()) == 5, "propose: nothing new is in the project's folder");
+  expect(!Fixture::isError(f.callJ("analyze_loudness", "{}")), "propose: loudness is still measured");
+  f.env.propose = false;
+  expect(!Fixture::isError(f.callJ("export_project", "{\"format\": \"midi\", \"path\": \"a.mid\"}")) && !still("a.mid"), "allowed: the export is written");
+  fs::remove_all(dir, ec);
+}
+
+// K-483: a file on another computer (a network share by its name) is refused before anything looks at it: on Windows a look alone
+// signs in there. A project that lies on a share itself keeps its own server.
+void otherComputers() {
+  namespace fs = std::filesystem;
+  const std::vector<std::string> here = {"/home/u/song"}, nas = {"\\\\NAS\\music\\song"};
+  for (const char* p : {"\\\\evil\\x\\a.wav", "//evil/x/a.wav", "\\\\evil", "/\\evil/x", "\\\\?\\UNC\\evil\\x\\a.wav"}) {
+    expect(detail::onOtherComputer(p, here), (std::string("another computer: ") + p).c_str());
+    expect(detail::onOtherComputer(p, nas), (std::string("another computer than the project's: ") + p).c_str());
+  }
+  for (const char* p : {"/home/u/song/a.wav", "C:\\a.wav", "Samples/a.wav", "\\a.wav", ""}) expect(!detail::onOtherComputer(p, here), (std::string("not another computer: ") + p).c_str());
+  expect(!detail::onOtherComputer("\\\\nas\\music\\song\\a.wav", nas) && !detail::onOtherComputer("//Nas/music/b.wav", nas), "the project's own server");
+  Fixture f;
+  std::error_code ec;
+  const fs::path dir = fs::weakly_canonical(fs::temp_directory_path()) / "gl_k483_unc";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  f.env.projectPath = (dir / "song.gridline").string();
+  const std::string share = "\\\\\\\\evil\\\\x\\\\a.wav", slashes = "//evil/x/a.wav";  // (as JSON)
+  for (const std::string& p : {share, slashes}) {
+    const std::string sample = f.refused("add_channel", "{\"sample\": \"" + p + "\"}", "another computer: add_channel's sample " + p);
+    expect(contains(sample, "outside the folders"), ("another computer: add_channel never looked (" + sample + ")").c_str());
+    f.refused("patch", "{\"path\": \"channel/1\", \"set\": {\"plugin\": {\"type\": \"gl.sampler\", \"data\": \"" + p + "\"}}}", "another computer: a sampler's sound " + p);
+    f.refused("patch", "{\"path\": \"channel/1\", \"set\": {\"plugin\": {\"type\": \"gl.kick\", \"data\": \"x " + p + "\"}}}", "another computer: any plugin's data " + p);
+  }
+  f.refused("render_audio", "{\"path\": \"" + slashes + "\", \"maxSeconds\": 4}", "another computer: a render");
+  const std::string written = f.refused("render_audio", "{\"path\": \"" + share + "\", \"maxSeconds\": 4}", "another computer: a render by its share");
+  expect(fs::is_empty(dir, ec), ("another computer: nothing is written (" + written + ")").c_str());
+  f.edit("patch", "{\"path\": \"channel/1\", \"set\": {\"plugin\": {\"type\": \"gl.kick\", \"data\": \"see http://example.org/a.html\"}}}", "a web address is a text");
+  fs::remove_all(dir, ec);
+}
+
+// K-483: docs/mcp.md names every tool.
+void docsCoverage() {
+  std::ifstream in("docs/mcp.md", std::ios::binary);
+  std::ostringstream o;
+  o << in.rdbuf();
+  const std::string doc = o.str();
+  expect(doc.size() > 10000, "docs/mcp.md is readable");
+  for (const Tool& t : tools()) expect(contains(doc, ("`" + t.name + "`").c_str()), ("docs/mcp.md names the tool " + t.name).c_str());
+  for (const Tool& t : tools())  // a text that points at a tool points at one that is there
+    for (const char* gone : {"get_object", "set_object"}) expect(!contains(t.description, gone), (t.name + "'s text names no tool that is not there").c_str());
 }
 
 void songToolTests() {
@@ -576,19 +826,30 @@ void songToolTests() {
 
   // layouts: headless lists them; the app switches
   r = Fixture::data(f.callJ("layout", "{}"));
-  expect(r.find("layouts") && r.find("layouts")->array.size() == 4 && contains(dump(r), "\"beta\":true"), "layout: four layouts with Beta marks");
+  // K-534: Clips and Smooth left 0.8.0: two layouts, no Beta marks.
+  expect(r.find("layouts") && r.find("layouts")->array.size() == 2 && !contains(dump(r), "\"beta\""), "layout: Studio and Tracker, no Beta marks");
   f.refused("layout", "{\"switch\": \"tracker\"}", "layout: headless cannot switch");
   std::string active = "studio";
   f.env.app.layout = [&] { return active; };
   f.env.app.setLayout = [&](const std::string& id, std::string&) { active = id; return true; };
-  r = Fixture::data(f.callJ("layout", "{\"switch\": \"Clips\"}"));
-  expect(active == "live" && r.text("active") == "live", "layout: switch by display name");
+  r = Fixture::data(f.callJ("layout", "{\"switch\": \"Tracker\"}"));
+  expect(active == "tracker" && r.text("active") == "tracker", "layout: switch by display name");
+  active = "studio";
+  for (const char* gone : {"clips", "Smooth", "live", "logic"}) {  // K-534 R7: an error that names what is there, data kept
+    const Json e = f.callJ("layout", std::string("{\"switch\": \"") + gone + "\"}");
+    expect(Fixture::isError(e) && contains(dump(e), "Available layouts: Studio, Tracker") && contains(dump(e), "kept") && active == "studio",
+           (std::string("layout: ") + gone + " is refused, naming Studio and Tracker").c_str());
+  }
   f.refused("layout", "{\"switch\": \"cubist\"}", "layout: no such layout");
   f.env.allowEdits = false;
   f.refused("layout", "{\"switch\": \"studio\"}", "layout: no switching while changes are off");
   f.env.allowEdits = true;
   f.env.app.layout = nullptr, f.env.app.setLayout = nullptr;
   expect(Fixture::isError(f.callJ("browse", "{\"query\": \"kick\"}")), "browse: headless says it needs the app");
+  // K-472 V2: versions are kept by the app; headless says so, and restoring is marked destructive.
+  expect(Fixture::isError(f.callJ("list_versions", "{}")), "list_versions: headless says it needs the app");
+  expect(Fixture::isError(f.callJ("keep_version", "{}")), "keep_version: headless says it needs the app");
+  expect(Fixture::isError(f.callJ("restore_version", "{\"id\": \"x\"}")), "restore_version: headless says it needs the app");
 }
 
 void toolCoverage() {
@@ -698,6 +959,13 @@ void familyTests() {
   r = Fixture::data(f.callJ("get_pattern", "{\"pattern\": 1, \"channel\": 6}"));
   const std::string pd = dump(r);
   expect(contains(pd, "\"release\":20") && contains(pd, "\"bend\"") && contains(pd, "\"color\":3"), "get_pattern: the note properties read back");
+  // K-603: notes as get_pattern gives them, words and all, are taken back
+  f.edit("set_notes", "{\"pattern\": 1, \"channel\": 6, \"notes\": [{\"start\": 0, \"length\": 1, \"pitch\": 48, \"release\": 20, \"color\": 3, \"word\": \"ri\", \"sounds\": \"R IH1\", \"goesOn\": true}, {\"start\": 1.03, \"pitch\": 50, \"word\": \"ver\"}]}",
+         "set_notes: notes with words");
+  const auto& sungNotes = f.doc.song().patterns[0].notes.at(f.doc.song().channels[5].id);
+  expect(sungNotes.size() == 2 && sungNotes[0].word == NoteWord{"ri", "R IH1", true} && sungNotes[1].word == NoteWord{"ver", "", false}, "set_notes: the words are on the notes");
+  r = Fixture::data(f.callJ("get_pattern", "{\"pattern\": 1, \"channel\": 6}"));
+  expect(contains(dump(r), "\"word\":\"ri\"") && contains(dump(r), "\"sounds\":\"R IH1\"") && contains(dump(r), "\"goesOn\":true"), "get_pattern: the words read back");
   f.edit("edit_notes", "{\"pattern\": 1, \"channel\": 6, \"op\": \"quantize\", \"amount\": 0.25}", "edit_notes: quantize");
   const auto& ns = f.doc.song().patterns[0].notes.at(f.doc.song().channels[5].id);
   bool onGrid = true;
@@ -705,6 +973,44 @@ void familyTests() {
   expect(onGrid, "edit_notes: notes on the grid");
   f.edit("edit_notes", "{\"pattern\": 1, \"channel\": 6, \"op\": \"transpose\", \"amount\": 12}", "edit_notes: transpose");
   f.refused("edit_notes", "{\"pattern\": 1, \"channel\": 6, \"op\": \"transpose\", \"lowestPitch\": 127}", "edit_notes: nothing matches");
+  {  // K-358: a location number is on one marker; patch moves it as the app does
+    Fixture g;
+    g.edit("add_marker", "{\"position\": 0, \"name\": \"A\"}", "location: marker A");
+    g.edit("add_marker", "{\"position\": 8, \"name\": \"B\"}", "location: marker B");
+    auto of = [&](const char* name) {
+      for (const Marker& m : g.doc.song().markers)
+        if (m.name == name) return m.location;
+      return -1;
+    };
+    g.edit("patch", "{\"path\": \"marker/1\", \"set\": {\"location\": 3}}", "location: 3 on A");
+    g.edit("patch", "{\"path\": \"marker/2\", \"set\": {\"location\": 3}}", "location: 3 on B");
+    expect(of("A") == 0 && of("B") == 3, "location: a number given to another marker moves there");
+    g.edit("patch", "{\"path\": \"marker/1\", \"set\": {\"location\": 4}}", "location: 4 on A");
+    g.edit("patch", "{\"path\": \"marker/1\", \"set\": {\"name\": \"C\"}}", "location: a rename");
+    expect(of("C") == 4 && of("B") == 3, "location: other numbers and other patches keep theirs");
+  }
+  {  // K-480: surround switched on by patch places the tracks from their pan, as the app's switch does
+    Fixture g, ui;
+    for (Fixture* f1 : {&g, &ui}) f1->edit("edit_mixer_track", "{\"mixer\": 1, \"pan\": -0.8}", "surround: a panned track");
+    g.edit("patch", "{\"path\": \"song\", \"set\": {\"surround\": {\"layout\": \"5.1\"}}}", "surround: on by patch");
+    surround::setLayout(ui.doc, SurroundLayout::S51);
+    expect(g.doc.song().mixer[1].placed && g.doc.song().mixer[1].az == -24.0f && g.doc.song().mixer == ui.doc.song().mixer, "surround: patch places the tracks as the app does");
+    g.edit("patch", "{\"path\": \"mixer/1\", \"set\": {\"az\": 100}}", "surround: a track moved");
+    g.edit("patch", "{\"path\": \"song\", \"set\": {\"surround\": {\"layout\": \"7.1\"}}}", "surround: 7.1");
+    expect(g.doc.song().mixer[1].az == 100.0f, "surround: a place already given stays");
+  }
+  {  // K-499: stretch, as the piano roll's Stretch selection does: starts and lengths around the first chosen note
+    Fixture g;
+    g.edit("set_notes", "{\"pattern\": 1, \"channel\": 6, \"notes\": [{\"start\": 1, \"length\": 1, \"pitch\": 48}, {\"start\": 2, \"length\": 0.5, \"pitch\": 50}, {\"start\": 3, \"length\": 1, \"pitch\": 90}]}", "stretch: three notes");
+    const Tick q = g.doc.song().ppq;
+    auto at = [&](size_t i) { return g.doc.song().patterns[0].notes.at(g.doc.song().channels[5].id).at(i); };
+    g.edit("edit_notes", "{\"pattern\": 1, \"channel\": 6, \"op\": \"stretch\", \"amount\": 1.5, \"highestPitch\": 60}", "edit_notes: stretch");
+    expect(at(0).start == q && at(0).length == q * 3 / 2 && at(1).start == q * 5 / 2 && at(1).length == q * 3 / 4, "edit_notes: stretch: starts and lengths x1.5 from the first note");
+    expect(at(2).start == 3 * q && at(2).length == q, "edit_notes: stretch: the note not chosen stays");
+    for (const char* bad : {"", ", \"amount\": 0", ", \"amount\": 17"})
+      expect(contains(g.refused("edit_notes", std::string("{\"pattern\": 1, \"channel\": 6, \"op\": \"stretch\"") + bad + "}", "edit_notes: stretch without a usable factor"), "0.0625"),
+             "edit_notes: stretch names the factors it takes");
+  }
   // automation
   f.edit("add_automation", "{\"channel\": 1, \"param\": \"volume\", \"points\": [{\"position\": 0, \"value\": 0}, {\"position\": 4, \"value\": 1, \"shape\": \"s_curve\", \"tension\": 0.3}]}",
          "add_automation: points with shape and tension");
@@ -755,6 +1061,20 @@ void familyTests() {
   expect(r.find("stageRooms") && r.find("arrangements") && r.find("transport"), "get_song: rooms, arrangements and the transport");
 }
 
+// K-483: what tools and help say is what Gridline has today: names of windows as shown, no layout that is not
+// in this version (K-534), the argument's own name.
+void wordingTests() {
+  Fixture f;
+  const std::string said = dump(f.rpc("tools/list")) + dump(Fixture::data(f.callJ("help", "{\"topic\": \"objects\"}"))) +
+                           dump(Fixture::data(f.callJ("help", "{\"topic\": \"paths\"}"))) + dump(Fixture::data(f.callJ("help", "{}")));
+  for (const char* old : {"LFO board", "Pads, Clips", "paths: song"}) expect(!contains(said, old), (std::string("wording: no \"") + old + "\"").c_str());
+  const std::string link = dump(Fixture::data(f.callJ("help", "{\"topic\": \"modlink\"}")));
+  expect(contains(link, "-2 a layer macro") && contains(link, "-3 a Modulation board source"), "wording: modlink sourceSlot names every kind of source");
+  const std::string smooth = dump(Fixture::data(f.callJ("help", "{\"topic\": \"song\"}")));
+  expect(contains(smooth, "not in this version"), "wording: the Smooth layout's data says the layout is not in this version");
+  expect(contains(Fixture::text(f.callJ("help", "{\"topic\": \"windows\"}")), "run_command"), "wording: windows says where the other windows open");
+}
+
 void appTests() {
   Fixture f;
   expect(contains(Fixture::text(f.callJ("run_command", "{\"id\": \"cmd:file.save\"}")), "needs the Gridline app"), "app: headless run_command says the app is needed");
@@ -780,25 +1100,270 @@ void appTests() {
   expect(contains(f.refused("run_command", "{\"id\": \"cmd:file.new\"}", "app: a command replacing the project is refused"), "ask the user"), "app: the refusal says why");
   expect(contains(f.refused("run_command", "{\"id\": \"menu:Tools/Off\"}", "app: a disabled row is refused"), "Open a pattern first"), "app: the refusal gives the row's reason");
   f.refused("run_command", "{\"id\": \"menu:None\"}", "app: an unknown row is refused");
+  // K-483: a menu row cannot flip a switch that is the user's (set_setting refuses it too): it is put back and said so.
+  Settings mine;
+  f.env.app.settings = &mine;
+  auto plainRun = f.env.app.runCommand;
+  for (const char* key : {"logger.enabled", "capture.enabled"})
+    for (bool on : {true, false}) {
+      mine.set(key, !on);
+      f.env.app.runCommand = [&](const std::string&, bool& queued, std::string&) {
+        queued = false;
+        mine.set(key, on);
+        return true;
+      };
+      const std::string what = std::string("app: a menu row does not switch ") + key + (on ? " on" : " off");
+      expect(contains(f.refused("run_command", "{\"id\": \"menu:Patterns/Clone\"}", what.c_str()), "user's to switch"), (what + ": the refusal says so").c_str());
+      expect(mine.getBool(key) == !on, (what + ": the switch is as it was").c_str());
+      expect(settingAccess(key) == SettingAccess::ReadOnly, (std::string("settings: user only: ") + key).c_str());
+    }
+  f.env.app.runCommand = plainRun;
+  f.env.app.settings = nullptr;
+}
+
+// K-563: a renamed command is still found by the name it had, headless and in the app.
+void formerNameTests() {
+  const std::pair<const char*, const char*> renamed[] = {
+        {"wave.warpMode", "Warp mode (audio clip editor, sampler, Kerf, pads, Loupe)"},
+        {"playlist.loopMarkers", "Place loop: around the time selection, else a loop marker at the song position"},
+        {"playlist.meterChange", "Add a meter change at the song position"},
+        {"playlist.stretchResize", "Resizing audio clips stretches them (on / off)"},
+        {"playlist.fades", "Show fade and volume handles on audio clips (on / off)"},
+        {"playlist.zeroCross", "Audio clip edits land on zero crossings (on / off)"},
+        {"playlist.sliceGrid", "Slice selected clips at the snap grid"},
+        {"playlist.insertSpace", "Insert space at the time selection"},
+        {"playlist.deleteSpace", "Delete the time selection's space"},
+        {"playlist.uniqueCopy", "While Shift+dragging copies: make them unique (new patterns)"},
+        {"piano.chordStamp", "Chord stamp: pick a chord to stamp"},
+        {"rack.deleteStep", "Remove a step (over a step)"},
+        {"rack.insertStep", "Insert a step (over a step)"},
+        {"auto.cancel", "Close the tool / clear the selection"},
+        {"notes.tick", "Tick or untick the task on the caret line (Notes page)"},
+        {"notes.bold", "Bold (Notes page)"},
+        {"notes.italic", "Italic (Notes page)"},
+        {"notes.strike", "Strikethrough (Notes page)"},
+        {"notes.highlight", "Highlight in the last colour (Notes page)"},
+        {"notes.code", "Code (Notes page)"},
+        {"notes.link", "Link (Notes page)"},
+        {"notes.heading", "Heading (Notes page)"},
+        {"notes.subheading", "Subheading (Notes page)"},
+        {"notes.text", "Plain text line (Notes page)"},
+        {"notes.numbered", "Numbered list (Notes page)"},
+        {"notes.bullets", "Bullet list (Notes page)"},
+        {"notes.checklist", "Checklist (Notes page)"},
+        {"notes.insert", "Insert menu (Notes page)"},
+        {"notes.time", "Time stamp at the song position (Notes page)"},
+        {"notes.clear", "Clear formatting (Notes page)"},
+        {"notes.mention", "Mention a track, pattern or marker (Notes page)"},
+        {"playlist.cancelDrag", "Cancel the clip drag (copies, moves, resizes)"},
+        {"piano.cancelDrag", "Cancel the note drag (copies, moves, resizes)"},
+  };
+  Fixture f, app;
+  app.env.app.runCommand = [](const std::string&, bool&, std::string&) { return true; };
+  app.env.app.commands = [] {
+    std::vector<AppBridge::Command> v;
+    for (const keys::Command& c : keys::commands()) {
+      AppBridge::Command r;
+      r.id = std::string("cmd:") + c.id, r.kind = "command", r.label = c.label, r.path = keys::contextName(c.context);
+      v.push_back(r);
+    }
+    return v;
+  };
+  for (const auto& [id, was] : renamed) {
+    const std::string want = std::string("cmd:") + id;
+    const std::string query = std::string("{\"query\": \"") + was + "\"}";
+    const Json r = Fixture::data(f.callJ("list_commands", query.c_str()));
+    expect(!r.find("commands")->array.empty() && r.find("commands")->array[0].text("id") == want, ("former name: list_commands finds " + want).c_str());
+    const Json h = Fixture::data(app.callJ("find", query.c_str()));
+    bool found = false;
+    for (const Json& x : h.find("hits")->array) found = found || x.text("path") == want;
+    expect(found, ("former name: find finds " + want).c_str());
+  }
 }
 
 }  // namespace
 
+// K-483: whatever a tool does, at the Propose level the song, its undo and redo steps, the user's settings and the project's folder
+// stay as they are, and nothing reaches the others in a shared project. Every tool is run (its own examples and one that acts), so a new
+// tool is looked at too. run_command: only what is on its list runs, a kind of row nobody knows yet does not.
+void proposeHoldsEveryTool() {
+  namespace fs = std::filesystem;
+  Fixture f;
+  std::error_code ec;
+  const fs::path dir = fs::weakly_canonical(fs::temp_directory_path()) / "gl_k483_propose_all";
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  f.env.projectPath = (dir / "song.gridline").string();
+  f.env.save = [&](const std::string& path, std::string&) { return static_cast<bool>(std::ofstream(path) << "saved"); };
+  Settings mine;
+  f.env.app.settings = &mine;
+  std::vector<std::string> ran;
+  std::vector<std::function<void()>> later;  // what a keyboard command does some frames after the call
+  const std::pair<const char*, const char*> rows[] = {{"cmd:file.save", "command"}, {"cmd:playlist.marker", "command"}, {"menu:Options/Arrangements/New arrangement", "command"},
+                                                      {"gsf:mixer/reset", "command"}, {"plug:gl.synth", "plugin"}, {"win:Mixer", "window"}, {"win:chan:7", "window"},
+                                                      {"win:fx:7:0", "window"}, {"set:Audio/Buffer", "setting"}, {"new:thing", "gadget"}};
+  f.env.app.commands = [&] {
+    std::vector<AppBridge::Command> v;
+    for (const auto& [id, kind] : rows) v.emplace_back(), v.back().id = v.back().label = id, v.back().kind = kind;
+    return v;
+  };
+  f.env.app.runCommand = [&](const std::string& id, bool& queued, std::string&) {
+    ran.push_back(id);
+    queued = id == "cmd:playlist.marker";
+    if (queued) later.push_back([&] { f.doc.clonePattern(f.doc.song().patterns[0].id); });
+    return true;
+  };
+  f.env.app.restoreVersion = [&](const std::string&, bool, std::string&) {  // (a zipped project: the version comes in once its files are there)
+    later.push_back([&] { f.doc.editSong("Restore version", [](Song& s) { s.tempo = 77; }); });
+    return true;
+  };
+  f.env.app.keepVersion = [&](const std::string&, std::string&) { return ran.push_back("keep_version"), std::string("v"); };
+  // What the acting calls below need: notes, chords, an automation clip, a source that modulates and a Scribe.
+  const auto make = [&](const char* tool, const char* args) {
+    const Json r = f.callJ(tool, args);
+    expect(!Fixture::isError(r), (std::string("propose: the song gets what ") + tool + " makes" + (Fixture::isError(r) ? ": " + Fixture::text(r) : std::string())).c_str());
+    return Fixture::data(r);
+  };
+  make("add_marker", "{\"position\": 0, \"name\": \"Start\"}");
+  make("set_notes", "{\"pattern\": 1, \"channel\": 7, \"notes\": [{\"start\": 0, \"length\": 1, \"pitch\": 61}, {\"start\": 1, \"length\": 1, \"pitch\": 66}]}");
+  make("chord_lane", "{\"action\": \"type\", \"text\": \"Am F C G\", \"start\": 0}");
+  const std::string lane = std::to_string(static_cast<int>(make("add_automation", "{\"param\": \"tempo\", \"points\": [{\"position\": 0, \"value\": 0.1}, {\"position\": 4, \"value\": 0.5}]}").num("automation", 1)));
+  make("modulate", "{\"source\": \"new lfo\", \"param\": \"volume\", \"channel\": 1, \"amount\": 0.5}");
+  make("add_channel", "{\"plugin\": \"gl.scribe\", \"name\": \"Scribe\"}");
+  const std::string scribe = std::to_string(f.doc.song().channels.size());
+  const Song base = f.doc.song();
+  Song song;
+  size_t steps = 0;
+  int sent = 0;  // what a shared project would send the others for an undo
+  std::map<std::string, std::string> set;
+  for (const auto& k : mine.keys()) set[k] = dump(*mine.value(k));
+  const auto start = [&] {  // a step to undo and one to redo, both the user's
+    f.doc.historyHook = nullptr;
+    f.doc.reset(base);
+    f.doc.editSong("mine 1", [](Song& s) { s.tempo = 121; });
+    f.doc.editSong("mine 2", [](Song& s) { s.tempo = 122; });
+    f.doc.undo();
+    song = f.doc.song(), steps = f.doc.history().position(), sent = 0;
+    f.doc.historyHook = [&](int dir) {
+      ++sent;
+      Document& d = f.doc;
+      const auto hook = d.historyHook;
+      d.historyHook = nullptr;
+      const bool done = dir < 0 ? d.undo() : d.redo();
+      d.historyHook = hook;
+      return done;
+    };
+    mine = Settings();
+    for (const auto& e : fs::directory_iterator(dir, ec)) fs::remove_all(e.path(), ec);
+  };
+  start();
+  f.env.propose = true;
+  const auto held = [&](const std::string& what) {
+    for (const auto& go : later) go();
+    later.clear();
+    bool same = f.doc.song() == song && f.doc.history().position() == steps && f.doc.groupDepth() == 0;
+    for (const auto& [k, v] : set) same = same && dump(*mine.value(k)) == v;
+    same = same && std::distance(fs::directory_iterator(dir, ec), fs::directory_iterator()) == 0;
+    expect(same, ("propose holds the song, its steps, settings and files: " + what).c_str());
+    const bool quiet = f.doc.history().canRedo() && sent == 0;
+    expect(quiet, ("propose keeps the user's redo and sends nothing: " + what).c_str());
+    if (!same || !quiet) start();  // (each tool by itself)
+  };
+  // A call of each tool that changes this song (or would, if it were not refused).
+  const std::string clip = std::to_string(base.playlist.front().id);
+  const std::map<std::string, std::string> acts = {
+      {"set_song", "{'tempo': 99}"}, {"edit_channel", "{'channel': 1, 'name': 'A'}"}, {"remove_channel", "{'channel': 1}"}, {"edit_pattern", "{'pattern': 1, 'name': 'A'}"},
+      {"remove_pattern", "{'pattern': 1}"}, {"set_steps", "{'pattern': 1, 'channel': 1, 'steps': [1, 0, 0, 90]}"}, {"set_lane", "{'pattern': 1, 'channel': 1, 'length': 7}"},
+      {"add_clip", "{'pattern': 1, 'track': 9, 'start': 0}"}, {"edit_clip", "{'clip': " + clip + ", 'muted': true}"}, {"remove_clip", "{'clip': " + clip + "}"},
+      {"add_automation", "{'param': 'volume', 'channel': 1, 'points': [{'position': 0, 'value': 0.1}, {'position': 4, 'value': 0.5}]}"}, {"add_plugin", "{'mixer': 1, 'plugin': 'gl.reverb'}"}, {"remove_plugin", "{'mixer': 2, 'slot': 1}"},
+      {"set_parameter", "{'param': 'tempo', 'value': 99}"}, {"edit_mixer_track", "{'mixer': 1, 'name': 'A'}"}, {"run_script", "{'code': 'project.song.setTempo(99)'}"},
+      {"render_audio", "{'path': 'a.wav'}"}, {"export_project", "{'format': 'midi', 'path': 'a.mid'}"}, {"save_project", "{'path': 'a.gridline'}"},
+      {"transport", "{'action': 'play'}"}, {"select", "{'channels': [2]}"}, {"duplicate", "{'channel': 1}"}, {"edit_notes", "{'pattern': 1, 'channel': 7, 'op': 'transpose', 'amount': 12}"},
+      {"remove_mixer_track", "{'mixer': 8}"}, {"set_setting", "{'key': 'ui.smoothScroll', 'value': false}"}, {"fit_to_chords", "{'pattern': 1, 'channel': 7}"},
+      {"modulate", "{'source': 'new lfo', 'param': 'volume', 'channel': 1, 'amount': 0.5}"}, {"windows", "{'open': 'Mixer'}"}, {"run_command", "{'id': 'cmd:playlist.marker'}"},
+      {"unmodulate", "{'param': 'volume', 'channel': 1}"}, {"edit_automation", "{'automation': " + lane + ", 'name': 'A'}"}, {"remove_automation", "{'automation': " + lane + "}"},
+      {"remove_marker", "{'marker': 1}"}, {"add_marker", "{'position': 4, 'name': 'Here'}"}, {"arrangement", "{'action': 'add', 'name': 'B'}"},
+      {"scribe_analyse", "{'channel': " + scribe + ", 'mode': 'chords'}"}, {"scribe_record", "{'channel': " + scribe + "}"},
+      {"track_receipt_export", "{'format': 'json', 'path': 'a.json'}"}, {"render_in_place", "{'tracks': [1]}"}};
+  size_t proposed = 0;
+  for (const Tool& t : tools()) {
+    if (t.prepare && t.readOnly) continue;  // (measures: a render in memory)
+    const Json h = Fixture::data(f.call("help", jobj({{"topic", jstr(t.name)}})));
+    std::vector<Json> calls;
+    if (const Json* ex = h.find("examples")) calls = ex->array;
+    if (calls.empty()) calls.push_back(Json::makeObject());
+    if (const auto it = acts.find(t.name); it != acts.end()) {
+      std::string j = it->second;
+      std::replace(j.begin(), j.end(), '\'', '"');
+      calls.push_back(parseJ(j));
+    }
+    const size_t was = f.env.proposals.size();
+    for (const Json& c : calls) f.call(t.name, c);
+    proposed += f.env.proposals.size() - was;
+    // Not proposed on purpose, or in need of the app or of a sound (looked at there): everything else that edits makes a proposal.
+    static const std::set<std::string> other = {"run_command", "restore_version", "scribe_record", "capture_played", "capture_use_tempo", "ui_set",
+                                                "scribe_notes", "scribe_load_audio", "scribe_send_clip", "scribe_render", "scribe_to_pattern", "scribe_update_engine", "scribe_export_audio"};
+    if (!t.readOnly && t.grouped && !t.writesFiles && !other.count(t.name))
+      expect(f.env.proposals.size() > was, ("propose: " + t.name + " waits as a proposal").c_str());
+    held(t.name);
+    f.env.proposals.clear();
+  }
+  expect(proposed >= 15, ("propose: the tools that change the song make proposals (" + std::to_string(proposed) + ")").c_str());
+  ran.clear();
+  for (const auto& [id, kind] : rows) {
+    (void)kind;
+    const bool free = std::string(id) == "win:Mixer" || std::string(id) == "set:Audio/Buffer";
+    const Json r = f.call("run_command", jobj({{"id", jstr(id)}}));
+    expect(Fixture::isError(r) != free && (free || contains(Fixture::text(r), "Allow changes")), (std::string("propose: run_command ") + (free ? "opens " : "refuses, and says what to do: ") + id).c_str());
+    held(std::string("run_command ") + id);
+  }
+  expect(ran == std::vector<std::string>({"win:Mixer", "set:Audio/Buffer"}), "propose: nothing else reached the app");
+  for (const char* args : {"{\"channel\": 9}", "{\"channel\": 9, \"arm\": false}"})
+    expect(contains(Fixture::text(f.callJ("scribe_record", args)), "cannot be proposed"), "propose: arming a recording is refused");
+  expect(contains(Fixture::text(f.callJ("restore_version", "{\"id\": \"x\"}")), "cannot be proposed"), "propose: restoring a version is refused");
+  // A proposal keeps the change until it is accepted: then one step.
+  const Json p = f.callJ("set_song", "{\"tempo\": 99}");
+  expect(!Fixture::isError(p) && f.env.proposals.size() == 1 && f.doc.song().tempo == song.tempo, "propose: a new tempo waits");
+  held("set_song");
+  f.doc.historyHook = nullptr;
+  std::string err;
+  expect(!f.env.proposals.empty() && acceptProposal(f.env, f.env.proposals[0].id, err) && f.doc.song().tempo == 99 && f.doc.history().position() == steps + 1, "propose: accepted, it is one step");
+  // With changes allowed every row runs.
+  f.env.propose = false;
+  ran.clear();
+  for (const auto& [id, kind] : rows) {
+    (void)kind;
+    expect(!Fixture::isError(f.call("run_command", jobj({{"id", jstr(id)}}))), (std::string("allowed: run_command runs ") + id).c_str());
+  }
+  expect(ran.size() == std::size(rows), "allowed: every row reached the app");
+  expect(!Fixture::isError(f.callJ("restore_version", "{\"id\": \"x\"}")), "allowed: a version is restored");
+  fs::remove_all(dir, ec);
+}
+
 int main() {
+  held::offerVoiceForDevelopment();  // words on notes are listed only with Voice (test_k603_held: held back); before any tool is read
   commandCoverage();
   pluginCoverage();
   settingsCoverage();
   fieldCoverage();
   writerCoverage();
   songFieldCoverage();
+  noteFieldRoundTrip();
   scribeHidden();
   refusalCoverage();
   songToolTests();
+  pluginFileTests();
+  proposeWritesNothing();
+  proposeHoldsEveryTool();
+  otherComputers();
+  docsCoverage();
   toolCoverage();
   inspectPatchTests();
   batchTests();
   parameterTests();
   familyTests();
+  wordingTests();
   appTests();
+  formerNameTests();
   return finish();
 }

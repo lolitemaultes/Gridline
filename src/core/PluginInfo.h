@@ -12,7 +12,9 @@ enum class ParamKind { Continuous, Toggle, Choice };
 // Detent (J-160): the default sits at the centre of the travel, like a mixer knob's
 // centre detent: min..def over the lower half, def..max over the upper (each linear).
 // Curve501 (K-37): min..max along (501^n - 1) / 500, which reaches a true min of 0, unlike Log.
-enum class ParamScale { Linear, Log, Detent, Curve501 };
+// Cubic (K-541): min..max through the cube of the travel around its middle, fine near the centre value (a
+// signed rate or offset): centre + half * (2n - 1)^3.
+enum class ParamScale { Linear, Log, Detent, Curve501, Cubic };
 
 struct ParamDesc {
   std::string name;
@@ -23,6 +25,28 @@ struct ParamDesc {
   ParamKind kind = ParamKind::Continuous;
   ParamScale scale = ParamScale::Linear;
   std::vector<std::string> choices;  // ParamKind::Choice labels (value = index)
+  // K-538: an optional display mapping (Continuous only). Hints, automation, the value text and the type-in
+  // box show (v + dispOffset) * dispScale in `unit`; the stored value, range, default and normalisation
+  // stay as they are (saved projects, presets and imports are untouched). Finger Bass: (v - 0.5) * 24 dB.
+  double dispScale = 1.0;
+  double dispOffset = 0.0;
+  // K-535 (triage item 3): a slot of the stored layout that is no control (reserved, spare, or meaningless where it
+  // sits). It keeps its index and value (saved projects, presets and imports are untouched); generic editors,
+  // parameter lists and the help registry leave it out.
+  bool hidden = false;
+  // K-476 M3: a Continuous parameter that moves in this many steps (steps + 1 values: an installed
+  // plugin's stepped parameter without value names); 0 = smooth. Modulation warns that it jumps.
+  int steps = 0;
+  // K-535 A10: the editor's own view (a page or a way of showing, saved with the instance; the sound never reads it).
+  // Generic editors and parameter lists leave it out like a hidden slot (its help stays), and a preset loaded onto the
+  // instance keeps it (keepViewState).
+  bool viewState = false;
+  bool listed() const { return !hidden && !viewState; }
+  bool mapped() const { return kind == ParamKind::Continuous && (dispScale != 1.0 || dispOffset != 0.0) && dispScale != 0.0; }
+  double toDisplay(double v) const { return mapped() ? (v + dispOffset) * dispScale : v; }
+  double fromDisplay(double d) const { return mapped() ? d / dispScale - dispOffset : d; }
+  // The same parameter in display units (range and default mapped, no mapping left); itself when unmapped.
+  ParamDesc displayed() const;
 
   double clamp(double v) const {
     if (v != v) v = def;  // NaN (corrupt files, broken DSP) -> default
@@ -70,6 +94,9 @@ struct PluginInfo {
     // K-257c: the preset's own PluginState::data (Terrace's steps); empty = the preset leaves the
     // current data alone (a loaded sample stays).
     std::string data = {};
+    // K-481: the factory bank's category ("Bass", "Pad", "Drums", ...); empty = not yet sorted (the presets from
+    // before K-481). preset-check holds a categorised preset to its level window (engine/PresetCheck.h).
+    std::string category = {};
   };
   std::vector<Preset> presets;
   float editorWidth = 0;  // preferred plugin window width in px (0 = default)
@@ -136,6 +163,9 @@ struct PluginInfo {
   // K-451 (plugin header standard): the editor draws the plugin's title band (wordmark and tagline)
   // itself, so the plugin window's header leaves out its wordmark (the name is shown once, in the band).
   bool ownTitleBand = false;
+  // K-477 H5: a choice parameter "Key from" whose choice 1 follows the song's key: a new instance made in a
+  // song that has a key starts on it (Document); -1: none.
+  int keyFromParam = -1;
   // K-223: a large editor whose type is designed for 100 %: its window opens at full size
   // whatever the global plugin window size (Settings > Interface), smaller only when the screen
   // has no room for it. A size picked for the plugin in its window menu still wins.
@@ -152,6 +182,10 @@ struct PluginInfo {
   std::vector<uint32_t> hostParamIds = {};
 };
 
+// The parameters of a built-in plugin that a host sees when it runs as a plugin of its own (CLAP, VST3, AU): all of
+// them but the hidden ones at the end of the list (a host addresses parameters by their place in it).
+size_t hostedParamCount(const PluginInfo& p);
+
 // K-2: sets parameter defaults to the reference plugin's (index, new default). Factory
 // presets that relied on the old default get it written out, so they sound as before;
 // the old defaults are kept in legacyDefaults for states saved before the change.
@@ -161,6 +195,17 @@ inline constexpr int kRouteIndexAlways = -2;  // PluginInfo::routeModeParam
 
 // All built-in plugins (generators first).
 const std::vector<PluginInfo>& pluginCatalog();
+// K-484: appends the catalogue entries of the built-in plugins (src/engine) in catalogue order;
+// the registry (packs::appendCatalog) calls it when its link unit holds them.
+void appendBuiltinInfos(std::vector<PluginInfo>& v);
+// K-484: the drum synths' entries alone (Kick, Snare, Hi-hat, Clap), as the catalogue has them: the
+// "builtin:" samples are rendered from them (engine/Sample.cpp) whatever the catalogue holds.
+void appendDrumInfos(std::vector<PluginInfo>& v);
+// K-481: the categories a factory preset of a plugin may carry (by its kind and browser category), and the table's
+// lines (core/PresetCategories.cpp) that named no existing preset when the catalog was built (preset-check fails on them).
+const std::vector<std::string>& presetCategories(PluginKind kind, const std::string& pluginCategory);
+std::vector<std::string> applyPresetCategories(std::vector<PluginInfo>& catalog);
+std::vector<std::string>& unmatchedPresetCategories();
 // The built-in plugins of one kind (hidden ones left out) by category, for every picker that lists
 // them under category headings: each category once, in the order it first appears in the catalogue,
 // its plugins in catalogue order. (The catalogue itself is not grouped: pack plugins come after the
@@ -240,6 +285,17 @@ PluginState presetState(const PluginInfo& info, size_t preset);
 // K-257c: the factory preset with the current data kept unless the preset brings its own
 // (loading a factory preset keeps a loaded sample, but takes Terrace's steps).
 PluginState presetStateKeepingData(const PluginInfo& info, size_t preset, const std::string& currentData);
+// K-611: the data of a preset file loaded over an instance whose data is `current`: a preset without data of its own
+// keeps what is there (a loaded sample, a pattern), but where new instances carry a mark in their data (defaultData)
+// no mark means a preset from before it, and it stays that. Plasma marks its effect slots: those marks come from
+// the preset, its tables and samples stay unless the preset has its own.
+std::string loadedPresetData(const PluginInfo& info, const std::string& preset, const std::string& current);
+// K-535 A10: `next` (a preset or a preset file loaded onto an instance) keeps the view-state values of `current`.
+// K-541: and what of its data is the instance's own (withInstanceData).
+void keepViewState(const PluginInfo& info, const PluginState& current, PluginState& next);
+// K-541: some of a plugin's data belongs to the instance and its song, not to its sound: Furrow's locks. A preset is
+// saved without it (`from` ""), and loading one keeps what there is (`from`: the data before).
+std::string withInstanceData(const PluginInfo& info, const std::string& data, const std::string& from);
 // State with every parameter at its default (empty state for unknown types).
 PluginState defaultPluginState(const std::string& type);
 // Pads/clamps params to the plugin's descriptor list.

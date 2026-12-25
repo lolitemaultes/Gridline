@@ -10,7 +10,10 @@
 //     card of the current trigger (Tempo: what it does; Audio: the detector knobs and the source;
 //     MIDI: Port / Note / To, the notes read and the note source).
 // Everything is drawn here as vectors with Theme roles; the accent is the Dynamics orange.
+#include "app/PluginUI.h"
+#include "../../app/A11yTree.h"
 #include "../../core/I18n.h"
+#include "../../core/KeyCaps.h"
 #include "../PacksUi.h"
 #include <algorithm>
 #include <array>
@@ -30,6 +33,7 @@
 #include "../../core/NoteTools.h"
 #include "tideline.h"
 #include "tideline_source.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::tideline {
 
@@ -41,11 +45,17 @@ constexpr float kPi = 3.14159265f;
 
 // Translatable copies of the shape / rate names (same order as tideline.h).
 const char* const kShapeUi[kShapeCount + 1] = {
-    i18n::N_("Pump"),     i18n::N_("Snap"),      i18n::N_("Tight"),  i18n::N_("Classic"),     i18n::N_("Round"), i18n::N_("Long"),
-    i18n::N_("Breath"),   i18n::N_("Glide"),     i18n::N_("Sub Soft"), i18n::N_("Sub Deep"), i18n::N_("Trim"),  i18n::N_("Trim Fade"),
+    i18n::N_("Pump"),     C_("curve name", "Snap"),      i18n::N_("Tight"),  i18n::N_("Classic"),     i18n::N_("Round"), i18n::N_("Long"),
+    i18n::N_("Breath"),   i18n::N_("Glide"),     i18n::N_("Sub Soft"), i18n::N_("Sub Deep"), C_("sample trim", "Trim"), i18n::N_("Trim Fade"),
     i18n::N_("Inhale"),   i18n::N_("Inhale Long"), i18n::N_("Chop"), i18n::N_("Stutter"),     i18n::N_("Custom")};
 const char* const kRateUi[kRateCount] = {i18n::N_("1/16"),  i18n::N_("1/8"),   i18n::N_("1/4"),   i18n::N_("1/2"),   i18n::N_("1 bar"),
                                          i18n::N_("2 bars"), i18n::N_("1/8 T"), i18n::N_("1/4 T"), i18n::N_("1/8 D"), i18n::N_("1/4 D")};
+// Q-16: "Locked to the song, one cycle every <rate>" as one text with the rate in it (it was a prefix plus the rate).
+static std::string cycleLine(int rate) {
+  char b[160];
+  std::snprintf(b, sizeof b, i18n::tr("Locked to the song, one cycle every %s"), i18n::tr(kRateUi[rate]));
+  return b;
+}
 
 struct Live {
   float pos = -1, gain = 1, flash = 0, peak = 0, grDb = 0;
@@ -165,7 +175,9 @@ void audioSourcePicker(App& a, const PluginTarget& t, float width) {
     preview = (scIn < 0 ? i18n::tr("Own input (pick a source)") : i18n::tr("Own input"));
   }
   ImGui::PushID("bwsrc");
+  const ImGuiID srcId = ImGui::GetID("##src");
   const bool open = ui::BeginCombo("##src", preview.c_str(), width);
+  if (a11ytree::collecting()) a11ytree::nodeFor(srcId, a11y::Role::ComboBox, i18n::tr("Detector source"), preview);  // K-475
   devSource(kind, code);
   if (ImGui::IsItemHovered() && !open)
     ui::Tooltip(i18n::tr("What the detector listens to. Pick a mixer track or a channel: Tideline routes it here as a sidechain (shown in the mixer)."));
@@ -220,7 +232,9 @@ void noteSourcePicker(App& a, const PluginTarget& t, const PluginState& st, floa
   else if (port < 0) preview = i18n::tr("Any MIDI Out port");
   else preview = std::string(i18n::tr("MIDI Out port")) + " " + std::to_string(port);
   ImGui::PushID("bwnsrc");
+  const ImGuiID srcId = ImGui::GetID("##nsrc");
   const bool open = ui::BeginCombo("##nsrc", preview.c_str(), width);
+  if (a11ytree::collecting()) a11ytree::nodeFor(srcId, a11y::Role::ComboBox, i18n::tr("Note source"), preview);  // K-475
   devSource(10.0f + static_cast<float>(src), src == SrcChannel ? static_cast<double>(chId) : 0.0);
   if (ImGui::IsItemHovered() && !open)
     ui::Tooltip(i18n::tr("Which notes start the curve: a channel's notes and audio clip starts, the MIDI input, or MIDI Out channels' ports."));
@@ -256,74 +270,83 @@ void textCentred(const Canvas& cv, ImFont* f, float pt, float x0, float y0, floa
   theme::centreText(cv.dl, f, cv.font(pt), cv.p(x0, y0), cv.p(x1, y1), col, s);
 }
 
-// Raised face, or lit in the accent (the family's segmented look).
-void face(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool on, bool hov, const char* lbl, float pt, bool mono = false) {
-  const auto& P = theme::pal();
-  const ImU32 tone = accent();
-  const float r = cv.d(3.0f);
-  if (on) {
-    dusk::vgradRect(cv.dl, p0, p1, theme::mix(P.surface800, tone, P.dark ? 0.24f : 0.16f), theme::mix(P.surface900, tone, P.dark ? 0.15f : 0.10f), r);
-    cv.dl->AddRect(p0, p1, theme::withAlpha(tone, P.dark ? 0.68f : 0.80f), r, 0, 1.0f);
-    cv.dl->AddRectFilled(ImVec2(p0.x + cv.d(4.0f), p1.y - cv.d(2.6f)), ImVec2(p1.x - cv.d(4.0f), p1.y - cv.d(0.8f)), tone, 1.0f);
-  } else {
-    dusk::vgradRect(cv.dl, p0, p1, hov ? theme::mix(cv.c.raisedTop, cv.c.text, 0.08f) : cv.c.raisedTop, cv.c.raisedBot, r);
-    cv.dl->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), cv.c.cardSheen, 1.0f);
-    cv.dl->AddRect(p0, p1, cv.c.raisedBorder, r, 0, 1.0f);
-  }
-  if (lbl && *lbl) {
-    ImFont* f = mono ? (on ? app().fontMonoBold : app().fontMono) : (on ? app().fontBold : app().fontRegular);
-    theme::centreText(cv.dl, f, cv.font(pt), p0, p1, on ? tone : hov ? cv.c.text : cv.c.textDim, lbl);
-  }
+// Plain face, or the accent's soft tint when on.
+void face(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool on, bool hov) {  // K-633: the one button face
+  ui::face::toggle(cv.dl, p0, p1, cv.d(3.0f), on, hov, false, false, accent(), "tideline::face");
 }
 
-// Segmented choice over a choice parameter: equal cells, 3 px apart. Automation / link menu on every cell.
+// Segmented choice over a choice parameter: one joined control of equal cells (K-633). Automation / link menu on every cell.
 void segChoice(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, float y, float w, float h, const char* const* labels, int n) {
   const ParamId pid = t.pid(param);
   auto desc = describeParam(a.doc.song(), pid);
   if (!desc) return;
   const int cur = pvi(a, t, param);
-  const float sw = (w - 3.0f * static_cast<float>(n - 1)) / static_cast<float>(n);
+  const float sw = w / static_cast<float>(n);
+  const ImVec2 ta = cv.p(x, y), tb = cv.p(x + w, y + h);
+  dusk::segTrack(cv, ta, tb);
   ImGui::PushID(param + 7000);
   for (int i = 0; i < n; ++i) {
-    const float sx = x + static_cast<float>(i) * (sw + 3.0f);
+    const float sx = x + static_cast<float>(i) * sw;
     const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + sw, y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##seg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) pui::setParamValue(a, t, param, i, false);
-    const bool hov = ImGui::IsItemHovered();
+    const bool segHit = ImGui::InvisibleButton("##seg", ImVec2(p1.x - p0.x, p1.y - p0.y)); pui::nameParamItem(t.pid(param), i); if (segHit && i != cur) pui::setParamValue(a, t, param, i, false);
+    const bool held = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
     if (i == 0) pui::devItemHere(pid);
     pui::paramMenuItem(a, pid, *desc);
-    if (hov && static_cast<size_t>(i) < desc->choices.size()) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)]);
-    face(cv, p0, p1, i == cur, hov, i18n::tr(labels[i]), 10.0f);
+    if (hov && static_cast<size_t>(i) < desc->choices.size()) a.setHint(std::string(i18n::trParam(desc->name)) + ": " + i18n::tr(desc->choices[static_cast<size_t>(i)].c_str()));
+    dusk::segInTrack(cv, ta, tb, n, i, i == cur, hov, held, false, accent(), i18n::tr(labels[i]), 10.0f, "tideline::segChoice");
     ImGui::PopID();
   }
   ImGui::PopID();
 }
 
-// Rate chips in one row: the straight values, a divider, then the triplet and dotted ones.
-void rateChips(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
+// The cycle rate as a dropdown (K-544, Q-16 pt_BR "1 compasso / 2 compassos"): ten values had 34 px chips, too narrow
+// for a translated bar length; the field shows the whole word and the list holds every value, translated.
+void rateDrop(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
   const ParamId pid = t.pid(BwRate);
   auto desc = describeParam(a.doc.song(), pid);
   if (!desc) return;
-  const int cur = pvi(a, t, BwRate);
-  const float gap = 3.0f, divider = 10.0f;
-  const float cw = (w - divider - gap * (kRateCount - 1)) / kRateCount;
+  const int cur = std::clamp(pvi(a, t, BwRate), 0, kRateCount - 1);
   ImGui::PushID("rates");
-  for (int i = 0; i < kRateCount; ++i) {
-    const float cx = x + static_cast<float>(i) * (cw + gap) + (i >= 6 ? divider : 0.0f);
-    const ImVec2 p0 = cv.p(cx, y), p1 = cv.p(cx + cw, y + h);
-    ImGui::PushID(i);
-    ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##rate", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) pui::setParamValue(a, t, BwRate, i, false);
-    const bool hov = ImGui::IsItemHovered();
-    if (i == 0) pui::devItemHere(pid);
-    pui::paramMenuItem(a, pid, *desc);
-    if (hov) a.setHint(std::string(i18n::tr("Cycle")) + ": " + i18n::tr(kRateUi[i]));
-    face(cv, p0, p1, i == cur, hov, i18n::tr(kRateUi[i]), 10.0f);
-    ImGui::PopID();
+  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
+  ImGui::SetCursorScreenPos(p0);
+  audit::nextField();
+  if (ImGui::InvisibleButton("##rate", ImVec2(p1.x - p0.x, p1.y - p0.y))) ImGui::OpenPopup("##ratepop");
+  pui::nameParamItem(pid);  // K-482: the field keeps the parameter's path
+  const bool hov = ImGui::IsItemHovered();
+  pui::devItemHere(pid);
+  pui::paramMenuItem(a, pid, *desc);
+  if (hov && ImGui::GetIO().MouseWheel != 0.0f) {
+    const int next = std::clamp(cur + (ImGui::GetIO().MouseWheel > 0 ? 1 : -1), 0, kRateCount - 1);
+    if (next != cur) pui::setParamValue(a, t, BwRate, next, false);
   }
-  const float dx = x + 6 * (cw + gap) + divider * 0.5f - gap * 0.5f;
-  cv.dl->AddLine(cv.p(dx, y + 4), cv.p(dx, y + h - 4), cv.c.gridLine, 1.0f);
+  if (hov) a.setHint(keycaps::fill(i18n::N_("Cycle: %s   (click or scroll to change)"), {std::string(i18n::tr(kRateUi[cur]))}));
+  const float r = cv.d(3.0f);
+  cv.dl->AddRectFilled(p0, p1, hov ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, r);
+  cv.dl->AddRect(p0, p1, hov ? cv.c.onBorder : cv.c.fieldBorder, r, 0, 1.0f);
+  const float chevX = p1.x - cv.d(10.0f);
+  dusk::chevronDown(cv.dl, ImVec2(chevX, (p0.y + p1.y) * 0.5f), cv.d(3.2f), cv.c.textDim);
+  cv.dl->PushClipRect(ImVec2(p0.x + cv.d(3.0f), p0.y), ImVec2(chevX - cv.d(5.0f), p1.y), true);
+  ImGui::PushFont(nullptr, cv.font(10.2f));
+  const float ty = theme::textTop(ImGui::GetFont(), cv.font(10.2f), p0.y, p1.y - p0.y);
+  cv.dl->AddText(ImVec2(p0.x + cv.d(7.0f), ty), cv.c.textDim, i18n::tr("Cycle"));
+  const char* val = i18n::tr(kRateUi[cur]);
+  const ImVec2 vsz = ui::TextSizeExact(val);
+  cv.dl->AddText(ImVec2(chevX - cv.d(10.0f) - vsz.x, ty), accent(), val);
+  togglelog::noteFit("tideline::rate", val, ui::TextSizeExact(i18n::tr("Cycle")).x + vsz.x + cv.d(30.0f) <= p1.x - p0.x);
+  ImGui::PopFont();
+  cv.dl->PopClipRect();
+  if (ImGui::BeginPopup("##ratepop")) {
+    for (int i = 0; i < kRateCount; ++i) {
+      if (i == 6) ImGui::Separator();  // the straight values, then the triplet and dotted ones
+      ImGui::PushID(i);
+      if (ImGui::Selectable(i18n::tr(kRateUi[i]), i == cur) && i != cur) pui::setParamValue(a, t, BwRate, i, false);
+      pui::nameParamItem(pid, i);  // K-482 H1: each value keeps its option path
+      ImGui::PopID();
+    }
+    ImGui::EndPopup();
+  }
   ImGui::PopID();
 }
 
@@ -337,8 +360,10 @@ void loopSwitch(App& a, const PluginTarget& t, const Canvas& cv, float x, float 
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##loopidle", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  a11ytree::node(a11y::Role::Toggle, i18n::tr("Loop"));  // K-475 A8g: no use for the trigger chosen
+  a11ytree::states(a11y::state::Disabled);
   if (ImGui::IsItemHovered()) a.setHint(i18n::tr("Loop repeats the curve until the next trigger: used by the Audio and MIDI triggers"));
-  face(cv, p0, p1, false, false, "", 10.0f);
+  face(cv, p0, p1, false, false);
   const ImVec2 lc(p0.x + cv.d(10.0f), (p0.y + p1.y) * 0.5f);
   cv.dl->AddCircle(lc, cv.d(3.0f), cv.c.textFaint, 14, 1.0f);
   ImGui::PushFont(app().fontRegular, cv.font(10.0f));
@@ -351,10 +376,14 @@ bool iconButton(App& a, const Canvas& cv, const char* id, float x, float y, floa
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  if (a11ytree::collecting()) {  // K-475 A8g
+    a11ytree::node(a11y::Role::Button, a11y::firstSentence(hint));
+    a11ytree::states(on ? a11y::state::Pressed : 0);
+  }
   const bool hov = ImGui::IsItemHovered();
   if (hov) a.setHint(hint);
-  face(cv, p0, p1, on, hov, "", 10.0f);
-  const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f - (on ? cv.d(0.8f) : 0.0f));
+  face(cv, p0, p1, on, hov);
+  const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
   const ImU32 col = on ? accent() : hov ? cv.c.textHi : cv.c.text;
   if (icon == ui::Icon::Chevron)
     ui::drawIconFit(cv.dl, flip ? ui::Icon::ChevronLeft : ui::Icon::Chevron, ImVec2(c.x - cv.d(3.4f), c.y - cv.d(4.8f)), ImVec2(c.x + cv.d(3.4f), c.y + cv.d(4.8f)), col);
@@ -507,8 +536,8 @@ void curveStage(App& a, const PluginTarget& t, const Canvas& cv, float x, float 
   const int TB = static_cast<int>(tr.lvl.size());
   for (auto& v : tr.lvl) v *= 0.985f;
   if (livePos >= 0) {
-    const int bi = std::clamp(static_cast<int>(livePos * static_cast<float>(TB)), 0, TB - 1);
-    int from = tr.lastPos >= 0 ? std::clamp(static_cast<int>(tr.lastPos * static_cast<float>(TB)), 0, TB - 1) : bi;
+    const int bi = gl::clampSafe(static_cast<int>(livePos * static_cast<float>(TB)), 0, TB - 1);
+    int from = tr.lastPos >= 0 ? gl::clampSafe(static_cast<int>(tr.lastPos * static_cast<float>(TB)), 0, TB - 1) : bi;
     if (from > bi || bi - from > TB / 2) from = bi;
     for (int k = from; k <= bi; ++k) tr.lvl[static_cast<size_t>(k)] = std::max(tr.lvl[static_cast<size_t>(k)], live.peak);
     tr.lastPos = livePos;
@@ -523,9 +552,9 @@ void curveStage(App& a, const PluginTarget& t, const Canvas& cv, float x, float 
                       ImVec2(g0.x + w * static_cast<float>(k + 1) / static_cast<float>(TB) - 1, midY + v), theme::withAlpha(cv.c.text, 0.10f));
   }
   // the full shape (ghost, when Amount is below 100 %) and the curve with Amount applied
+  static std::vector<ImVec2> pts;  // (K-538: the live dot rides this line)
   {
     const int N = std::max(16, static_cast<int>(w));
-    static std::vector<ImVec2> pts;
     pts.resize(static_cast<size_t>(N + 1));
     for (int i = 0; i <= N; ++i) {
       const double p = static_cast<double>(i) / N;
@@ -536,7 +565,9 @@ void curveStage(App& a, const PluginTarget& t, const Canvas& cv, float x, float 
     if (amount < 0.999) shapePath(dl, g0, g1, shape, cc, duration, shift, theme::withAlpha(accent(), 0.40f), cv.d(1.2f));
     dusk::glowPoly(dl, pts.data(), N + 1, accent(), cv.d(2.2f), cv.c.dark);
   }
-  // one-shot end marker (triggered modes without Loop)
+  // one-shot end marker (triggered modes without Loop); its grab strip stays inside the curve's box, and the
+  // stretch pad below leaves that strip to it (K-539: the two were stacked)
+  float endL = g1.x + 1, endR = g1.x + 1;
   if (trig != TrigTempo && !loop) {
     const float ex = g0.x + w * static_cast<float>(std::clamp(endAt - shift, 0.0, 1.0));
     dl->AddRectFilled(ImVec2(ex, g0.y), g1, theme::withAlpha(cv.c.stageBg, 0.55f));
@@ -546,8 +577,11 @@ void curveStage(App& a, const PluginTarget& t, const Canvas& cv, float x, float 
     dl->AddRect(hp, hq, cv.c.raisedBorder, cv.d(3.0f));
     for (int k = -1; k <= 1; ++k)
       dl->AddLine(ImVec2(ex + static_cast<float>(k) * cv.d(2.6f), hp.y + cv.d(4.0f)), ImVec2(ex + static_cast<float>(k) * cv.d(2.6f), hq.y - cv.d(4.0f)), cv.c.text, 1);
-    ImGui::SetCursorScreenPos(ImVec2(ex - cv.d(8.0f), g0.y));
-    ImGui::InvisibleButton("##bwend", ImVec2(cv.d(16.0f), h));
+    endL = std::max(g0.x, std::min(ex - cv.d(8.0f), g1.x - cv.d(16.0f))), endR = endL + cv.d(16.0f);
+    ImGui::SetCursorScreenPos(ImVec2(endL, g0.y));
+    // the grip at the top is the handle (a full-height strip covered the curve's points beside the end: K-539 crawl)
+    ImGui::InvisibleButton("##bwend", ImVec2(cv.d(16.0f), std::min(h, cv.d(18.0f))));
+    pui::describeParamItem(t.pid(BwEnd));  // K-475
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     static float grabEnd = 0;  // pointer - marker at the click: no jump when grabbed off centre
     if (ImGui::IsItemActivated()) grabEnd = ImGui::GetIO().MousePos.x - ex, a.doc.endGesture();
@@ -573,6 +607,7 @@ void curveStage(App& a, const PluginTarget& t, const Canvas& cv, float x, float 
       ImGui::PushID(i);
       ImGui::SetCursorScreenPos(ImVec2(c.x - cv.d(7.0f), c.y - cv.d(7.0f)));
       ImGui::InvisibleButton("##node", cv.sz(14.0f, 14.0f));
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Slider, std::string(i18n::tr("Point")) + " " + std::to_string(i + 1), std::to_string(static_cast<int>(std::lround(nx * 100))) + "%, " + std::to_string(static_cast<int>(std::lround(ny * 100))) + "%");  // K-475
       const bool hv = ImGui::IsItemHovered(), ac = ImGui::IsItemActive();
       if (ImGui::IsItemActivated()) grab = ImVec2(ImGui::GetIO().MousePos.x - c.x, ImGui::GetIO().MousePos.y - c.y), a.doc.endGesture();
       if (ImGui::IsItemDeactivated()) a.doc.endGesture();
@@ -595,37 +630,45 @@ void curveStage(App& a, const PluginTarget& t, const Canvas& cv, float x, float 
       ImGui::PopID();
     }
   } else {
-    // drag on the curve: left / right stretches the duck (Duration), Shift+drag moves it (Shift)
-    ImGui::SetCursorScreenPos(g0);
-    ImGui::SetNextItemAllowOverlap();
-    ImGui::InvisibleButton("##bwstretch", ImVec2(w, h));
+    // drag on the curve: left / right stretches the duck (Duration), Shift+drag moves it (Shift); the pad on each
+    // side of the one-shot end's strip
     static double startVal = 0;
     static bool moving = false;
-    if (ImGui::IsItemActivated()) {
-      moving = ImGui::GetIO().KeyShift;
-      startVal = pv(a, t, moving ? BwShift : BwDuration);
-      a.doc.endGesture();
-    }
-    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
-    if (ImGui::IsItemActive()) {
-      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-      const float dx = ImGui::GetMouseDragDelta(0, 0).x / w;
-      if (moving) {  // the curve follows the pointer; Shift is cyclic, so it wraps instead of stopping at +-50 %
-        double v = startVal - dx;
-        v -= std::floor(v + 0.5);
-        pui::setParamValue(a, t, BwShift, std::clamp(v, -0.5, 0.5), true);
-      } else {
-        pui::setParamValue(a, t, BwDuration, std::clamp(startVal + dx * 2.0, -1.0, 1.0), true);
+    auto stretchPad = [&](const char* id, float x0, float x1) {
+      if (x1 - x0 < 2.0f) return;
+      ImGui::SetCursorScreenPos(ImVec2(x0, g0.y));
+      ImGui::InvisibleButton(id, ImVec2(x1 - x0, h));
+      if (ImGui::IsItemActivated()) {
+        moving = ImGui::GetIO().KeyShift;
+        startVal = pv(a, t, moving ? BwShift : BwDuration);
+        a.doc.endGesture();
       }
-    }
-    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
-      a.setHint(i18n::tr("Drag left / right to shorten or stretch the duck. Shift+drag moves it against the beat."));
+      if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+      if (ImGui::IsItemActive()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        const float dx = ImGui::GetMouseDragDelta(0, 0).x / w;
+        if (moving) {  // the curve follows the pointer; Shift is cyclic, so it wraps instead of stopping at +-50 %
+          double v = startVal - dx;
+          v -= std::floor(v + 0.5);
+          pui::setParamValue(a, t, BwShift, std::clamp(v, -0.5, 0.5), true);
+        } else {
+          pui::setParamValue(a, t, BwDuration, std::clamp(startVal + dx * 2.0, -1.0, 1.0), true);
+        }
+      }
+      if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
+        a.setHint(i18n::tr("Drag left / right to shorten or stretch the duck. Shift+drag moves it against the beat."));
+    };
+    stretchPad("##bwstretch", g0.x, std::min(g1.x, endL));
+    stretchPad("##bwstretch2", std::min(g1.x, endR), g1.x);
   }
   // playhead and live gain
   if (livePos >= 0) {
     const float lx = g0.x + w * livePos;
     dl->AddLine(ImVec2(lx, g0.y), ImVec2(lx, g1.y), theme::withAlpha(P.playhead, 0.9f), cv.d(1.4f));
-    const float ly = g1.y - h * std::clamp(live.gain, 0.0f, 1.0f);
+    // K-538: on the drawn curve at the engine's position (the curve at that x is the curve at phase x + Shift, with
+    // Amount): the engine's gain is smoothed and held past a one-shot's end, and put the dot off the line.
+    const float ly = g1.y - h * static_cast<float>(applyAmount(curveAt(shape, cc, static_cast<double>(livePos) + shift, duration), amount));
+    pui::devDotSet("tideline.curve", ImVec2(lx, ly), pts.data(), static_cast<int>(pts.size()), true);
     dusk::glowDot(dl, ImVec2(lx, ly), cv.d(4.5f), cv.c.textHi, cv.c.dark);
     dl->AddCircle(ImVec2(lx, ly), cv.d(4.5f), accent(), 20, cv.d(1.8f));
   }
@@ -661,12 +704,14 @@ void shapeRow(App& a, const PluginTarget& t, const Canvas& cv, float x, float y,
     const ImVec2 q0 = cv.p(sx, y), q1 = cv.p(sx + cw, y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(q0);
-    if (ImGui::InvisibleButton("##shape", ImVec2(q1.x - q0.x, q1.y - q0.y)) && i != cur) pui::setParamValue(a, t, BwShape, i, false);
+    const bool shapeHit = ImGui::InvisibleButton("##shape", ImVec2(q1.x - q0.x, q1.y - q0.y));
+    pui::nameParamItem(t.pid(BwShape), i);  // K-482 H1
+    if (shapeHit && i != cur) pui::setParamValue(a, t, BwShape, i, false);
     const bool hv = ImGui::IsItemHovered(), on = i == cur;
     if (i == 0) pui::devItemHere(t.pid(BwShape));
     pui::paramMenuItem(a, t.pid(BwShape));
     if (hv) a.setHint(std::string(i18n::tr("Shape")) + ": " + i18n::tr(kShapeUi[i]));
-    face(cv, q0, q1, on, hv, "", 9.0f);
+    face(cv, q0, q1, on, hv);
     shapePath(cv.dl, cv.p(sx + 5, y + 5), cv.p(sx + cw - 5, y + h - 6), i, cc, 0, 0, on ? accent() : hv ? cv.c.textHi : cv.c.textDim, cv.d(on ? 1.8f : 1.3f));
     if (i == kShapeCustom) cv.dl->AddCircleFilled(cv.p(sx + cw - 6, y + 6), cv.d(2.2f), accent());
     ImGui::PopID();
@@ -695,7 +740,7 @@ void triggerNote(App& a, const PluginTarget& t, const Canvas& cv, float x, float
   std::string l1, l2;
   if (trig == TrigTempo) {
     const int rate = std::clamp(pvi(a, t, BwRate), 0, kRateCount - 1);
-    l1 = std::string(i18n::tr("Locked to the song, one cycle every")) + " " + i18n::tr(kRateUi[rate]);
+    l1 = cycleLine(rate);
     l2 = i18n::tr("Audio or MIDI follows a kick instead.");
   } else {
     const int src = std::clamp(pvi(a, t, BwNoteSrc), 0, 2);
@@ -727,11 +772,12 @@ void tempoStrip(App& a, const PluginTarget& t, const Canvas& cv, float x, float 
   const double per = 4.0 / beats;
   const long whole = std::lround(per);
   const bool even = per >= 1.0 - 1e-9 && std::fabs(per - static_cast<double>(whole)) < 1e-6;
-  std::string line = std::string(i18n::tr("Locked to the song, one cycle every")) + " " + i18n::tr(kRateUi[rate]);
-  char count[48];
-  if (even) std::snprintf(count, sizeof count, "%ld / %s", whole, i18n::tr("bar"));
-  else if (per > 1.0) std::snprintf(count, sizeof count, "%.1f / %s", per, i18n::tr("bar"));
-  else std::snprintf(count, sizeof count, "1 / %ld %s", std::lround(1.0 / per), i18n::tr("bars"));
+  std::string line = cycleLine(rate);
+  // Q-16: each count is one text with its number in it, so a language can order and inflect it
+  char count[64];
+  if (even) std::snprintf(count, sizeof count, i18n::tr("%ld / bar"), whole);
+  else if (per > 1.0) std::snprintf(count, sizeof count, i18n::tr("%.1f / bar"), per);
+  else std::snprintf(count, sizeof count, "%s", i18n::plural(std::lround(1.0 / per), "1 / %d bar", "1 / %d bars").c_str());
   const float lh = 14.0f;
   ImGui::PushFont(app().fontMono, cv.font(9.4f));
   const float cw = ui::TextSizeExact(count).x / cv.s;
@@ -816,9 +862,9 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   // strip's card is left out)
   if (b2ed::frame(t)) dusk::card(cv, 12, 8, 696, 36);
   if (b2ed::items(t)) {
-    rateChips(a, t, cv, 20, 14, 384, 24);
+    rateDrop(a, t, cv, 20, 14, 200, 24);  // K-544 (Q-16): a dropdown, whole words in every language
     static const char* const tl[3] = {i18n::N_("Tempo"), i18n::N_("Audio"), i18n::N_("MIDI")};
-    segChoice(a, t, cv, BwTrigger, 428, 14, 192, 24, tl, 3);
+    segChoice(a, t, cv, BwTrigger, 228, 14, 392, 24, tl, 3);  // (8 px after the rate field, to the loop switch's gap)
     loopSwitch(a, t, cv, 628, 14, 72, 24);
   }
   if (b2ed::inStrip()) {
@@ -853,7 +899,7 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
   stageTitle(cv, 22, by + 10, i18n::N_("Curve"));
   {
     const int ks[4] = {BwDuration, BwShift, BwSmooth, BwTension};
-    const char* kl[4] = {i18n::N_("Duration"), i18n::N_("Shift"), i18n::N_("Smooth"), i18n::N_("Tension")};
+    const char* kl[4] = {i18n::N_("Duration"), C_("curve shift", "Shift"), C_("smoothing", "Smooth"), i18n::N_("Tension")};
     for (int k = 0; k < 4; ++k) knob(a, t, cv, ks[k], 16 + 47.0f * static_cast<float>(k) + 23.5f, by + 36, kl[k], 47, k == 3 && shape != kShapeCustom);
   }
   shiftNudges(a, t, cv, 22, by + 106, 176, 22);
@@ -866,12 +912,10 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
     // band in Stereo ducks everything, so there it changes nothing and says so.
     const bool listen = pv(a, t, BwBandListen) >= 0.5;
     const bool solos = pvi(a, t, BwBand) != BandFull || pvi(a, t, BwStereo) != StStereo;
-    if (iconButton(a, cv, "##bwlisten", 226 + 176 - 22, by + 34, 22, 22, ui::Icon::Audio, listen,
-                   solos ? i18n::tr("Listen: hear only the part being ducked")
-                         : i18n::tr("Listen: Full band in Stereo ducks everything, so there is nothing to solo. Pick Lows / Highs or Mid / Side.")))
+    const bool bwlistenHit = iconButton(a, cv, "##bwlisten", 226 + 176 - 22, by + 34, 22, 22, ui::Icon::Audio, listen, solos ? i18n::tr("Listen: hear only the part being ducked") : i18n::tr("Listen: Full band in Stereo ducks everything, so there is nothing to solo. Pick Lows / Highs or Mid / Side.")); pui::nameParamItem(t.pid(BwBandListen)); if (bwlistenHit)
       pui::setParamValue(a, t, BwBandListen, listen ? 0.0 : 1.0, false);
     const bool full = pvi(a, t, BwBand) == BandFull;
-    dusk::valueBar(a, t, cv, BwBandFreq, 226, by + 62, 176, 22, i18n::N_("Split"), full ? cv.c.textFaint : accent());
+    dusk::valueBar(a, t, cv, BwBandFreq, 226, by + 62, 176, 22, C_("crossover frequency", "Split"), full ? cv.c.textFaint : accent());
     const int stv = pvi(a, t, BwStereo);
     const char* hint = stv == StMid ? i18n::N_("Ducks the centre only") : stv == StSide ? i18n::N_("Ducks the sides only") : i18n::N_("Ducks both channels");
     ImGui::PushFont(app().fontRegular, cv.font(9.4f));
@@ -897,7 +941,7 @@ bool drawEditor(App& a, const PluginTarget& t, float width) {
     } else {
       if (std::clamp(pvi(a, t, BwNoteSrc), 0, 2) == SrcPorts) ks[n] = BwMidiPort, kl[n++] = i18n::N_("Port");
       ks[n] = BwMidiNote, kl[n++] = i18n::N_("Note");
-      ks[n] = BwMidiNoteHi, kl[n++] = i18n::N_("To");
+      ks[n] = BwMidiNoteHi, kl[n++] = C_("range", "To");
     }
     for (int k = 0; k < n; ++k) knob(a, t, cv, ks[k], 424 + 56.0f * static_cast<float>(k) + 28.0f, by + 36, kl[k], 56);
     if (trig == TrigMidi) {

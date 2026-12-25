@@ -118,6 +118,3 @@ endforeach()
 run(p2wide studio 60 "30 pianobar\n32 shot \"${OUT}/p2_wide.ppm\"\n40 quit discard\n" --size 1920x1000 --edit 0 6 --hide rack)
 string(REGEX MATCH "pianobar frame 30: vibrato icon (-?[0-9]+) zoom buttons (-?[0-9]+) [^\n]* fold row ([0-9]+) more ([01])" m "${out}")
 check("P2 1920: the whole row (${CMAKE_MATCH_3} tools), no more button, the zoom buttons" CMAKE_MATCH_3 EQUAL 11 AND CMAKE_MATCH_4 EQUAL 0 AND CMAKE_MATCH_2 EQUAL 1)
-# Other layouts keep their own bar: Clips reports no Studio fold.
-run(p2clips live 60 "30 pianobar\n40 quit discard\n" --size 1024x640 --edit 0 6)
-check("P2: Clips keeps its own tool row (no fold)" "${out}" MATCHES "pianobar frame 30: [^\n]* fold row -1 more 0")

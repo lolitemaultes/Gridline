@@ -182,7 +182,7 @@ const std::vector<Item>& inventory() {
       {"echo", "Echoes, feedback, time, pan, pitch, mod X, mod Y, ping-pong", WasChannelSettings, "Echo module", TabNoteFx, NeedAlways},
       {"layer", "Layer children, layer mode, display group, MIDI input", WasChannelSettings, "Layer and MIDI module", TabMidi, NeedAlways},
       {"macros", "Macros", WasChannelSettings, "Macros module", TabMidi, NeedAlways},
-      {"notefx", "Note processors", WasChannelSettings, "Note processors module", TabNoteFx, NeedAlways},
+      {"notefx", "Note effects", WasChannelSettings, "Note effects module", TabNoteFx, NeedAlways},
       // Edit audio and Analysis
       {"edit.ops", "Edit audio: the 24 operations", WasClipEditor, "Tools row: Edit audio...", TabEdit, NeedAlways},
       {"edit.send", "Split stems, chop, to sampler, to slicer, export WAV, consolidate", WasClipEditor, "Tools row: Edit audio... > Send and split", TabEdit, NeedClip},
@@ -199,8 +199,8 @@ const std::vector<std::string>& mainKeys(bool hasClip) {
       "menu.paste", "menu.random", "menu.reset", "menu.replace", "menu.rename", "menu.clone", "menu.colour", "menu.delete", "menu.pianoroll", "menu.rack",
       "presets", "handles", "loopbar", "drop", "file", "startend", "normalize.sample", "removedc", "polarity", "swapstereo", "smpfades", "engine",
       "pitchshift", "timestretch", "fittempo", "oneshot", "reverse.notes", "loop.notes", "declick",
-      // Envelope / filter, Misc (root and voice), Sample FX
-      "volenv", "filter", "lfo", "root", "voice", "fx.shape", "fx.tone", "fx.space"};
+      // Envelope / filter, Misc (root and voice, K-549: the cut groups), Sample FX
+      "volenv", "filter", "lfo", "root", "voice", "cut", "fx.shape", "fx.tone", "fx.space"};
   static const std::vector<std::string> clip = [] {
     std::vector<std::string> v = chan;
     for (const char* k : {"selcount", "menu.unique", "menu.audiotools"})

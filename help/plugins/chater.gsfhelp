@@ -1,0 +1,1469 @@
+--- topic
+id: plugin[gl.chater]
+kind: window
+title: Chater
+summary: A dreamy multi-effect that cuts the sound into gentle glitches, sparkle and space.
+keywords: [glitch, stutter, shimmer, lo-fi, ambient]
+tags: [plugins, effects]
+status: draft
+---
+A rolling capture feeds breaks (repeat, reverse, tape stop, scrub, jump, skip). Breaks fire by chance on the beat grid or on hits in the input, from a seed, so they repeat the same way each time. Macro knobs (Sparkle, Haze, Memory, Drift, Shine, Glitch, Space) colour the result.
+
+--- topic
+id: plugin[gl.chater]/params/sparkle
+kind: pluginParam
+param: 0
+title: Sparkle
+summary: Adds glittering grains and a pitched shimmer above the sound.
+keywords: [macro, grains, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+A macro: it pushes several settings on other pages at once.
+
+--- topic
+id: plugin[gl.chater]/params/haze
+kind: pluginParam
+param: 1
+title: Haze
+summary: Softens and warms the sound: darker, rounder breaks and a duller room.
+keywords: [macro, warmth, damp]
+tags: [plugins, effects]
+status: draft
+---
+A macro: it pushes several settings on other pages at once.
+
+--- topic
+id: plugin[gl.chater]/params/memory
+kind: pluginParam
+param: 2
+title: Memory
+summary: Makes the sound worn like old tape: wow, flutter, age, ensemble and hiss.
+keywords: [macro, tape, lo-fi]
+tags: [plugins, effects]
+status: draft
+---
+A macro: it pushes several settings on other pages at once.
+
+--- topic
+id: plugin[gl.chater]/params/drift
+kind: pluginParam
+param: 3
+title: Drift
+summary: Lets breaks wander: more reverse and tape stops, downward ramps, detuned grains.
+keywords: [macro, drift, breaks]
+tags: [plugins, effects]
+status: draft
+---
+A macro: it pushes several settings on other pages at once.
+
+--- topic
+id: plugin[gl.chater]/params/shine
+kind: pluginParam
+param: 4
+title: Shine
+summary: Adds ringing tuned resonance and a bright lift to the highs.
+keywords: [macro, crystal, halo]
+tags: [plugins, effects]
+status: draft
+---
+A macro: it pushes several settings on other pages at once.
+
+--- topic
+id: plugin[gl.chater]/params/glitch
+kind: pluginParam
+param: 5
+title: Glitch
+summary: Makes breaks more frequent and choppier; past half way it also crushes.
+keywords: [macro, glitch, breaks]
+tags: [plugins, effects]
+status: draft
+---
+A macro: it pushes several settings on other pages at once.
+
+--- topic
+id: plugin[gl.chater]/params/space
+kind: pluginParam
+param: 6
+title: Space
+summary: Adds room, echo and stereo width.
+keywords: [macro, room, echo, width]
+tags: [plugins, effects]
+status: draft
+---
+A macro: it pushes several settings on other pages at once.
+
+--- topic
+id: plugin[gl.chater]/params/mix
+kind: pluginParam
+param: 7
+title: Mix
+summary: How much of the processed sound is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---
+Breaks also change the dry sound, so they stay heard at 0%.
+
+--- topic
+id: plugin[gl.chater]/params/catchLength
+kind: pluginParam
+param: 8
+title: Catch length
+summary: How long a break can last, and the length of a held loop.
+keywords: [catch, length, loop]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/catchQuantise
+kind: pluginParam
+param: 9
+title: Catch quantise
+summary: The step a jump break moves back by.
+keywords: [quantise, jump]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/catchSmooth
+kind: pluginParam
+param: 10
+title: Catch smooth
+summary: The shortest crossfade at a break's edges, 0.5 to 20 ms.
+keywords: [smooth, crossfade, click]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/holdCapture
+kind: pluginParam
+param: 11
+title: Hold capture
+summary: Freezes the last catch length into a loop that replaces the input.
+keywords: [hold, freeze, loop]
+tags: [plugins, effects]
+status: draft
+---
+It replaces the dry sound too.
+
+--- topic
+id: plugin[gl.chater]/params/trigger
+kind: pluginParam
+param: 12
+title: Trigger
+summary: Whether breaks fire on the beat grid, on hits in the input, or both.
+keywords: [trigger, grid, hits]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/grid
+kind: pluginParam
+param: 13
+title: Grid
+summary: The beat step at which breaks may fire.
+keywords: [grid, step]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/density
+kind: pluginParam
+param: 14
+title: Density
+summary: The chance that a break fires on each grid step.
+keywords: [density, chance, breaks]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/variation
+kind: pluginParam
+param: 15
+title: Variation
+summary: How often a break changes its type, length, division or direction.
+keywords: [variation, random]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/lean
+kind: pluginParam
+param: 16
+title: Lean
+summary: Which grid steps breaks prefer: even, on beats, off beats or the end of a bar.
+keywords: [lean, accent]
+tags: [plugins, effects]
+status: draft
+---
+On beats favours every beat, not only the bar's first.
+
+--- topic
+id: plugin[gl.chater]/params/span
+kind: pluginParam
+param: 17
+title: Span
+summary: How many grid steps a break lasts.
+keywords: [span, length]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/hitSensitivity
+kind: pluginParam
+param: 18
+title: Hit sensitivity
+summary: How easily a hit in the input is detected.
+keywords: [hits, sensitivity, transient]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/hitGap
+kind: pluginParam
+param: 19
+title: Hit gap
+summary: The shortest time between two detected hits.
+keywords: [hits, gap]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/hitChance
+kind: pluginParam
+param: 20
+title: Hit chance
+summary: The chance that a detected hit fires a break.
+keywords: [hits, chance]
+tags: [plugins, effects]
+status: draft
+---
+A hit never interrupts a break that is playing.
+
+--- topic
+id: plugin[gl.chater]/params/seed
+kind: pluginParam
+param: 21
+title: Seed
+summary: The number every random choice starts from: the same seed gives the same breaks.
+keywords: [seed, random]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/repeatOdds
+kind: pluginParam
+param: 24
+title: Repeat odds
+summary: How often a break replays a slice, against the other break types.
+keywords: [repeat, odds, breaks]
+tags: [plugins, effects]
+status: draft
+---
+The odds are weights, not percentages. With every type at 0, no break fires.
+
+--- topic
+id: plugin[gl.chater]/params/reverseOdds
+kind: pluginParam
+param: 25
+title: Reverse odds
+summary: How often a break plays backwards, against the other break types.
+keywords: [reverse, odds, breaks]
+tags: [plugins, effects]
+status: draft
+---
+The odds are weights, not percentages. With every type at 0, no break fires.
+
+--- topic
+id: plugin[gl.chater]/params/tapeOdds
+kind: pluginParam
+param: 26
+title: Tape odds
+summary: How often a break slows to a stop, against the other break types.
+keywords: [tape, odds, breaks]
+tags: [plugins, effects]
+status: draft
+---
+The odds are weights, not percentages. With every type at 0, no break fires.
+
+--- topic
+id: plugin[gl.chater]/params/scrubOdds
+kind: pluginParam
+param: 27
+title: Scrub odds
+summary: How often a break rocks back and forth, against the other break types.
+keywords: [scrub, odds, breaks]
+tags: [plugins, effects]
+status: draft
+---
+The odds are weights, not percentages. With every type at 0, no break fires.
+
+--- topic
+id: plugin[gl.chater]/params/jumpOdds
+kind: pluginParam
+param: 28
+title: Jump odds
+summary: How often a break plays from an earlier point, against the other break types.
+keywords: [jump, odds, breaks]
+tags: [plugins, effects]
+status: draft
+---
+The odds are weights, not percentages. With every type at 0, no break fires.
+
+--- topic
+id: plugin[gl.chater]/params/skipOdds
+kind: pluginParam
+param: 29
+title: Skip odds
+summary: How often a break goes silent, against the other break types.
+keywords: [skip, odds, breaks]
+tags: [plugins, effects]
+status: draft
+---
+The odds are weights, not percentages. With every type at 0, no break fires.
+
+--- topic
+id: plugin[gl.chater]/params/division
+kind: pluginParam
+param: 32
+title: Division
+summary: The slice length a repeat break replays.
+keywords: [division, repeat, slice]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/accel
+kind: pluginParam
+param: 33
+title: Accel
+summary: Makes each repeat shorter (positive) or longer (negative) than the last.
+keywords: [accelerate, repeat]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/pitchRamp
+kind: pluginParam
+param: 34
+title: Pitch ramp
+summary: Bends the repeats up or down by up to 24 semitones over a break.
+keywords: [pitch, ramp, repeat]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/gate
+kind: pluginParam
+param: 35
+title: Gate
+summary: How much of each repeated slice sounds.
+keywords: [gate, repeat]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/tapeTime
+kind: pluginParam
+param: 36
+title: Tape time
+summary: How long a tape break takes to slow to a stop.
+keywords: [tape, time, stop]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/tapeCurve
+kind: pluginParam
+param: 37
+title: Tape curve
+summary: Whether a tape stop slows evenly or holds speed and then drops.
+keywords: [tape, curve]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/scrubDepth
+kind: pluginParam
+param: 38
+title: Scrub depth
+summary: How far back a scrub break rocks.
+keywords: [scrub, depth]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/scrubRate
+kind: pluginParam
+param: 39
+title: Scrub rate
+summary: How fast a scrub break rocks back and forth.
+keywords: [scrub, rate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/damp
+kind: pluginParam
+param: 40
+title: Damp
+summary: Darkens the processed sound above this frequency.
+keywords: [damp, low-pass, tone]
+tags: [plugins, effects]
+status: draft
+---
+At the top it is off.
+
+--- topic
+id: plugin[gl.chater]/params/warmth
+kind: pluginParam
+param: 41
+title: Warmth
+summary: Adds soft saturation to the processed sound.
+keywords: [warmth, saturation]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/softEdges
+kind: pluginParam
+param: 42
+title: Soft edges
+summary: Rounds off breaks: smoother edges, fading repeats, swelling reverses.
+keywords: [soft, edges, breaks]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/wash
+kind: pluginParam
+param: 43
+title: Wash
+summary: Lets breaks blend with the input and feed the room and echo.
+keywords: [wash, blend, breaks]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/wow
+kind: pluginParam
+param: 44
+title: Wow
+summary: Slow pitch wobble, like warped tape.
+keywords: [wow, tape, pitch]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/flutter
+kind: pluginParam
+param: 45
+title: Flutter
+summary: Fast pitch wobble, like a worn tape transport.
+keywords: [flutter, tape, pitch]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/tapeAge
+kind: pluginParam
+param: 46
+title: Tape age
+summary: Thins, darkens and squashes the sound like old tape.
+keywords: [tape, age, lo-fi]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/ensemble
+kind: pluginParam
+param: 47
+title: Ensemble
+summary: Adds two moving voices per side for a thicker sound.
+keywords: [ensemble, chorus]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/grainDensity
+kind: pluginParam
+param: 48
+title: Grain density
+summary: How many grains start each second, 1 to 200.
+keywords: [grains, density]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/grainSize
+kind: pluginParam
+param: 49
+title: Grain size
+summary: How long each grain lasts, 5 ms to a quarter second.
+keywords: [grains, size]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/scatter
+kind: pluginParam
+param: 50
+title: Scatter
+summary: How far back, up to half a second, grains may start.
+keywords: [grains, scatter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/grainReverse
+kind: pluginParam
+param: 51
+title: Grain reverse
+summary: The chance that a grain plays backwards.
+keywords: [grains, reverse]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/glitterLevel
+kind: pluginParam
+param: 52
+title: Glitter level
+summary: How loud the grains are.
+keywords: [grains, level]
+tags: [plugins, effects]
+status: draft
+---
+At 0 no grains play, and the shimmer is silent too.
+
+--- topic
+id: plugin[gl.chater]/params/window
+kind: pluginParam
+param: 53
+title: Window
+summary: The fade shape of each grain: soft, bell, sharp, click or swell.
+keywords: [grains, window, envelope]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/intervals
+kind: pluginParam
+param: 54
+title: Intervals
+summary: Which pitches grains may play at: the lit chips, from an octave down to two up.
+keywords: [grains, pitch, intervals]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/reach
+kind: pluginParam
+param: 55
+title: Reach
+summary: How evenly grains spread over the lit intervals; low keeps them on the lowest.
+keywords: [grains, reach]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/detune
+kind: pluginParam
+param: 56
+title: Detune
+summary: Detunes each grain at random by up to 50 cents.
+keywords: [grains, detune]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/scale
+kind: pluginParam
+param: 57
+title: Scale
+summary: Snaps grain pitches to a scale counted from the input's own pitch.
+keywords: [scale, snap, grains]
+tags: [plugins, effects]
+status: draft
+---
+Root does not change it.
+
+--- topic
+id: plugin[gl.chater]/params/root
+kind: pluginParam
+param: 58
+title: Root
+summary: The key the crystal resonators are tuned to.
+keywords: [root, key, crystal]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/snap
+kind: pluginParam
+param: 59
+title: Snap
+summary: How far grains are pulled onto the scale.
+keywords: [snap, scale]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/hiss
+kind: pluginParam
+param: 60
+title: Hiss
+summary: Adds tape hiss while the input is playing.
+keywords: [hiss, noise]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/crackle
+kind: pluginParam
+param: 61
+title: Crackle
+summary: Adds random clicks like a worn record.
+keywords: [crackle, vinyl]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/wowRate
+kind: pluginParam
+param: 62
+title: Wow rate
+summary: How fast the wow wobbles, 0.1 to 2 Hz.
+keywords: [wow, rate]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/shimmerFeedback
+kind: pluginParam
+param: 64
+title: Shimmer feedback
+summary: How much the grains' pitched shimmer feeds back and how loud it is.
+keywords: [shimmer, feedback]
+tags: [plugins, effects]
+status: draft
+---
+At 0 the shimmer is silent.
+
+--- topic
+id: plugin[gl.chater]/params/shimmerInterval
+kind: pluginParam
+param: 65
+title: Shimmer interval
+summary: How far each pass of the shimmer climbs: a fifth, an octave or more.
+keywords: [shimmer, interval]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/shimmerTone
+kind: pluginParam
+param: 66
+title: Shimmer tone
+summary: Darkens the shimmer above this frequency.
+keywords: [shimmer, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/shimmerSpread
+kind: pluginParam
+param: 67
+title: Shimmer spread
+summary: How much the shimmer crosses between left and right.
+keywords: [shimmer, spread, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/chord
+kind: pluginParam
+param: 68
+title: Chord
+summary: The chord the six crystal resonators ring at.
+keywords: [crystal, chord, resonator]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/crystalDecay
+kind: pluginParam
+param: 69
+title: Crystal decay
+summary: How long the crystal resonators ring, up to 8 seconds.
+keywords: [crystal, decay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/brightness
+kind: pluginParam
+param: 70
+title: Brightness
+summary: How bright the crystal resonators ring.
+keywords: [crystal, brightness]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/strike
+kind: pluginParam
+param: 71
+title: Strike
+summary: How much the input's hits, rather than its level, strike the resonators.
+keywords: [crystal, strike]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/crystalSpread
+kind: pluginParam
+param: 72
+title: Crystal spread
+summary: Detunes and pans the resonators apart.
+keywords: [crystal, spread]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/crystalMix
+kind: pluginParam
+param: 73
+title: Crystal mix
+summary: How loud the crystal resonators are.
+keywords: [crystal, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/haloLift
+kind: pluginParam
+param: 74
+title: Halo lift
+summary: Lifts the highs above From, most on their peaks.
+keywords: [halo, lift, air]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/haloFrom
+kind: pluginParam
+param: 75
+title: Halo from
+summary: The lowest frequency the halo works on.
+keywords: [halo, frequency]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/twinkle
+kind: pluginParam
+param: 76
+title: Twinkle
+summary: Makes the high partials flicker.
+keywords: [halo, twinkle]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/smear
+kind: pluginParam
+param: 77
+title: Smear
+summary: Smooths the highs over time into a wash.
+keywords: [halo, smear]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/freezeHalo
+kind: pluginParam
+param: 78
+title: Freeze halo
+summary: Holds the current highs as a frozen layer.
+keywords: [halo, freeze]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/haloMix
+kind: pluginParam
+param: 79
+title: Halo mix
+summary: How much of the halo's change is heard.
+keywords: [halo, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/bits
+kind: pluginParam
+param: 80
+title: Bits
+summary: Reduces the sound to fewer bits, 24 down to 2.
+keywords: [bits, crush, lo-fi]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/rate
+kind: pluginParam
+param: 81
+title: Rate
+summary: Lowers the sample rate for an aliased, gritty sound.
+keywords: [sample rate, crush]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/gritSmooth
+kind: pluginParam
+param: 82
+title: Grit smooth
+summary: How much the lowered rate is smoothed: raw, soft or clean.
+keywords: [grit, smooth, filter]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/jitter
+kind: pluginParam
+param: 83
+title: Jitter
+summary: Makes the lowered rate unsteady.
+keywords: [jitter, grit]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/drive
+kind: pluginParam
+param: 84
+title: Drive
+summary: Drives the grit stage into saturation, up to 24 dB.
+keywords: [drive, distortion]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/gritMix
+kind: pluginParam
+param: 85
+title: Grit mix
+summary: How much of the grit stage is heard.
+keywords: [grit, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/width
+kind: pluginParam
+param: 86
+title: Width
+summary: Narrows or widens the processed sound, up to 200%.
+keywords: [width, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/panScatter
+kind: pluginParam
+param: 87
+title: Pan scatter
+summary: Pans each grain and break to a random place.
+keywords: [pan, scatter, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/microDelay
+kind: pluginParam
+param: 88
+title: Micro delay
+summary: Delays each grain's right side at random by up to 30 ms.
+keywords: [delay, stereo, grains]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/orbit
+kind: pluginParam
+param: 89
+title: Orbit
+summary: Swings the grains, shimmer and crystal around the stereo field in time.
+keywords: [orbit, auto-pan]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/roomSize
+kind: pluginParam
+param: 90
+title: Room size
+summary: How large the room sounds.
+keywords: [room, size, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/roomDecay
+kind: pluginParam
+param: 91
+title: Room decay
+summary: How long the room rings, 0.2 to 20 seconds.
+keywords: [room, decay, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/damping
+kind: pluginParam
+param: 92
+title: Damping
+summary: How fast the room's highs die away.
+keywords: [room, damping]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/roomMix
+kind: pluginParam
+param: 93
+title: Room mix
+summary: How much of the sound is sent into the room.
+keywords: [room, mix, reverb]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/echoTime
+kind: pluginParam
+param: 94
+title: Echo time
+summary: The echo's delay, in note lengths.
+keywords: [echo, time, delay]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/echoFeedback
+kind: pluginParam
+param: 95
+title: Echo feedback
+summary: How many times the echo repeats.
+keywords: [echo, feedback]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/echoTone
+kind: pluginParam
+param: 96
+title: Echo tone
+summary: Darkens the repeats above this frequency.
+keywords: [echo, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/echoMix
+kind: pluginParam
+param: 97
+title: Echo mix
+summary: How loud the echo is.
+keywords: [echo, mix]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/pingPong
+kind: pluginParam
+param: 98
+title: Ping-pong
+summary: Bounces the echoes between left and right.
+keywords: [echo, ping-pong]
+tags: [plugins, effects]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.chater]/params/lowCut
+kind: pluginParam
+param: 99
+title: Low cut
+summary: Removes lows from the processed sound below this frequency.
+keywords: [low cut, high-pass]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/highCut
+kind: pluginParam
+param: 100
+title: High cut
+summary: Removes highs from the processed sound above this frequency.
+keywords: [high cut, low-pass]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/tilt
+kind: pluginParam
+param: 101
+title: Tilt
+summary: Tilts the processed sound darker or brighter around 1 kHz.
+keywords: [tilt, tone]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/duck
+kind: pluginParam
+param: 102
+title: Duck
+summary: Lowers the sparkle, room and echo while the input is loud.
+keywords: [duck, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/output
+kind: pluginParam
+param: 103
+title: Output
+summary: The output level after the mix, -24 to +12 dB.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/safetyLimit
+kind: pluginParam
+param: 104
+title: Safety limit
+summary: Softly limits peaks at the output.
+keywords: [limit, safety, clip]
+tags: [plugins, effects]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.chater]/params/roomShimmer
+kind: pluginParam
+param: 105
+title: Room shimmer
+summary: Feeds the room back an octave and a fifth higher.
+keywords: [room, shimmer]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/freezeSpace
+kind: pluginParam
+param: 106
+title: Freeze space
+summary: Holds the room's tail forever and stops new sound entering it.
+keywords: [room, freeze]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/roomMod
+kind: pluginParam
+param: 107
+title: Room mod
+summary: Gently moves the room's lines for a smoother tail.
+keywords: [room, modulation]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/echoDiffuse
+kind: pluginParam
+param: 108
+title: Echo diffuse
+summary: Smears the echo's repeats.
+keywords: [echo, diffuse]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/swayAShape
+kind: pluginParam
+param: 112
+title: Sway A shape
+summary: Sway A's wave: sine, triangle, ramp, steps or drift.
+keywords: [sway, shape, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Steps and drift follow the seed.
+
+--- topic
+id: plugin[gl.chater]/params/swayARate
+kind: pluginParam
+param: 113
+title: Sway A rate
+summary: How long one cycle of sway A lasts, in note lengths.
+keywords: [sway, rate, lfo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/swayADepth
+kind: pluginParam
+param: 114
+title: Sway A depth
+summary: How far sway A moves.
+keywords: [sway, depth, lfo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/swayAPhase
+kind: pluginParam
+param: 115
+title: Sway A phase
+summary: Where in its cycle sway A starts.
+keywords: [sway, phase, lfo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/swayASmooth
+kind: pluginParam
+param: 116
+title: Sway A smooth
+summary: Rounds off sway A's corners.
+keywords: [sway, smooth, lfo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/swayBShape
+kind: pluginParam
+param: 117
+title: Sway B shape
+summary: Sway B's wave: sine, triangle, ramp, steps or drift.
+keywords: [sway, shape, lfo]
+tags: [plugins, effects]
+status: draft
+---
+Steps and drift follow the seed.
+
+--- topic
+id: plugin[gl.chater]/params/swayBRate
+kind: pluginParam
+param: 118
+title: Sway B rate
+summary: How long one cycle of sway B lasts, in note lengths.
+keywords: [sway, rate, lfo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/swayBDepth
+kind: pluginParam
+param: 119
+title: Sway B depth
+summary: How far sway B moves.
+keywords: [sway, depth, lfo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/swayBPhase
+kind: pluginParam
+param: 120
+title: Sway B phase
+summary: Where in its cycle sway B starts.
+keywords: [sway, phase, lfo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/swayBSmooth
+kind: pluginParam
+param: 121
+title: Sway B smooth
+summary: Rounds off sway B's corners.
+keywords: [sway, smooth, lfo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/followerAttack
+kind: pluginParam
+param: 122
+title: Follower attack
+summary: How fast the follower rises with the input.
+keywords: [follower, envelope, attack]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/followerRelease
+kind: pluginParam
+param: 123
+title: Follower release
+summary: How fast the follower falls when the input drops.
+keywords: [follower, envelope, release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/followerGain
+kind: pluginParam
+param: 124
+title: Follower gain
+summary: Boosts or cuts the input level the follower reads.
+keywords: [follower, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/followerFloor
+kind: pluginParam
+param: 125
+title: Follower floor
+summary: The input level below which the follower reads zero.
+keywords: [follower, floor]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/link{n}Source
+kind: pluginParam
+param: 128
+title: Link {n} source
+summary: What link {n} takes its movement from: a sway, the follower or the breaks.
+keywords: [link, source, modulation]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/link{n}Target
+kind: pluginParam
+param: 129
+title: Link {n} target
+summary: The setting link {n} moves.
+keywords: [link, target, modulation]
+tags: [plugins, effects]
+status: draft
+---
+Switches and choices cannot be moved.
+
+--- topic
+id: plugin[gl.chater]/params/link{n}Depth
+kind: pluginParam
+param: 130
+title: Link {n} depth
+summary: How far link {n} moves its target, up or down.
+keywords: [link, depth, modulation]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/quality
+kind: pluginParam
+param: 160
+title: Quality
+summary: How many grains may play at once: light, normal or high.
+keywords: [quality, grains]
+tags: [plugins, effects]
+status: draft
+---
+Light allows 24 grains, Normal 48 and High all 64.
+
+--- topic
+id: plugin[gl.chater]/params/haloEngine
+kind: pluginParam
+param: 161
+title: Halo engine
+summary: Off, low or full: finer halos add more delay to the sound.
+keywords: [halo, latency]
+tags: [plugins, effects]
+status: draft
+---
+The dry sound is delayed to match.
+
+--- topic
+id: plugin[gl.chater]/params/captureUpTo
+kind: pluginParam
+param: 162
+title: Capture up to
+summary: How far back breaks can reach, 2 to 8 bars.
+keywords: [capture, length]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/tempo
+kind: pluginParam
+param: 163
+title: Tempo
+summary: Whether timing follows the song or its own free tempo.
+keywords: [tempo, sync]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/freeTempo
+kind: pluginParam
+param: 164
+title: Free tempo
+summary: The tempo used when Tempo is free, 40 to 240 BPM.
+keywords: [tempo, bpm]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/restartOnPlay
+kind: pluginParam
+param: 165
+title: Restart on play
+summary: Starts the random breaks afresh each time playback starts.
+keywords: [restart, play, seed]
+tags: [plugins, effects]
+status: draft
+---
+With the same seed, each play then sounds the same.
+
+--- topic
+id: plugin[gl.chater]/params/diceKeepsTheVibe
+kind: pluginParam
+param: 166
+title: Dice keeps the vibe
+summary: Keeps the dice's rolls close to the current sound.
+keywords: [dice, random]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/diceLocks{n}
+kind: pluginParam
+param: 168
+title: Dice locks {n}
+summary: Which settings the dice leave alone; set by the lock buttons.
+keywords: [dice, lock]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.chater]/params/version
+kind: pluginParam
+param: 176
+title: Version
+summary: Which version of the plugin saved these settings.
+keywords: [version]
+tags: [plugins, effects]
+status: draft
+---

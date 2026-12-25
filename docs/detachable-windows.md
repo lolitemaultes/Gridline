@@ -12,10 +12,7 @@ on any monitor. The code is `src/app/Viewports.*`, `src/app/LiveResize.*`,
   it float, or back into that area, like any other window; a layout you saved keeps the place you
   gave it.
 - **Note Script's editor** and **the Note Sequencer** also open in a window of their own from the
-  note processor row, the same editor scaled to the window.
-- **Plugin windows in Clips** open in the room above the clip and device band. One that does not
-  fit there uses the whole height, in front of the band, so it opens at its full size instead of its
-  smallest with its lower rows cut off.
+  note effect's menu, the same editor scaled to the window.
 
 ## The model
 

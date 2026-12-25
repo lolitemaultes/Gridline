@@ -18,6 +18,7 @@
 #include "../synths/synths_dusk_ui.h"
 #include "utility_widgets.h"
 #include "../dynamics/hb2_parts.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::utility {
 
@@ -73,7 +74,12 @@ struct Plot {
 };
 Plot plot(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, float w, float h) {
   const auto w0w1w = dusk::well(cv, x, y, w, h);
-  const ImVec2 w0 = w0w1w.first, w1 = w0w1w.second;
+  // K-539: the scale in gutters beside the curve (dB at the left, Hz along the bottom): inside the plot a
+  // shelf or a cut ran through the labels
+  ImGui::PushFont(app().fontMono, cv.font(lg::kFCap));
+  const float fh = ImGui::GetFontSize(), gutL = ImGui::CalcTextSize("+12").x + cv.d(10.0f), gutB = fh + cv.d(6.0f);
+  ImGui::PopFont();
+  const ImVec2 w0 = ImVec2(w0w1w.first.x + gutL, w0w1w.first.y), w1 = ImVec2(w0w1w.second.x, w0w1w.second.y - gutB);
   lg::geo("display", "response", x, y, w, h);
   Plot p{w0, w1};
   // Live output spectrum (real audio), faint under the curve.
@@ -95,14 +101,13 @@ Plot plot(App& a, const PluginTarget& t, const Canvas& cv, float x, float y, flo
     }
   for (double db : {12.0, 0.0, -12.0}) cv.dl->AddLine(ImVec2(w0.x + 1, p.y(db)), ImVec2(w1.x - 1, p.y(db)), db == 0 ? cv.c.gridLine : cv.c.gridSub, 1.0f);
   ImGui::PushFont(app().fontMono, cv.font(lg::kFCap));
-  const float fh = ImGui::GetFontSize();
   for (double db : {12.0, 0.0, -12.0}) {
     const char* s = db > 0 ? "+12" : db < 0 ? "-12" : "0";
-    cv.dl->AddText(ImVec2(w0.x + cv.d(6.0f), p.y(db) - fh - cv.d(1.0f)), cv.c.textDim, s);
+    cv.dl->AddText(ImVec2(w0.x - cv.d(5.0f) - ImGui::CalcTextSize(s).x, std::round(p.y(db) - fh * 0.5f)), cv.c.textDim, s);
   }
   for (double hz : {100.0, 1000.0, 10000.0}) {
     const char* s = hz < 1000 ? "100" : hz < 10000 ? "1k" : "10k";
-    cv.dl->AddText(ImVec2(p.x(hz) + cv.d(4.0f), w1.y - fh - cv.d(4.0f)), cv.c.textDim, s);
+    cv.dl->AddText(ImVec2(std::round(p.x(hz) - ImGui::CalcTextSize(s).x * 0.5f), w1.y + cv.d(2.0f)), cv.c.textDim, s);
   }
   ImGui::PopFont();
   return p;
@@ -124,7 +129,7 @@ void response(const Canvas& cv, const Plot& p, const std::function<double(double
 
 // The handle drawn where the graph's drag point sits.
 void handle(const Canvas& cv, const Plot& p, ImVec2 at, ImU32 col, bool hot) {
-  at.x = std::clamp(at.x, p.p0.x, p.p1.x), at.y = std::clamp(at.y, p.p0.y, p.p1.y);
+  at.x = gl::clampSafe(at.x, p.p0.x, p.p1.x), at.y = gl::clampSafe(at.y, p.p0.y, p.p1.y);
   if (hot) cv.dl->AddCircleFilled(at, cv.d(11.0f), theme::withAlpha(col, 0.22f), 24);
   cv.dl->AddCircleFilled(at, cv.d(6.0f), col, 20);
   cv.dl->AddCircle(at, cv.d(6.0f), cv.c.textHi, 20, cv.d(1.4f));
@@ -156,8 +161,23 @@ void knobCell(App& a, const PluginTarget& t, const Canvas& cv, const char* name,
     lg::combo(a, t, cv, param, cx, y + h * 0.5f - lg::kCtl * 0.5f + 6.0f, cw, lg::kCtl, nullptr);
     if (dead) ImGui::EndDisabled();
   } else {
-    lg::valueBar(a, t, cv, param, cx, y + h * 0.5f - lg::kCtl * 0.5f + 6.0f, cw, lg::kCtl, "", tint, fmt, dead);
+    // K-518 (user approved 2026-12-11): the knob is the one control; beside it its value, read only (it was a second, draggable
+    // control for the same parameter: a value bar)
+    const Song& s = a.doc.song();
+    const ParamId pid = t.pid(param);
+    const auto desc = describeParam(s, pid);
+    const auto cur = getParam(s, pid);
+    if (desc && cur) {
+      const double shown = pui::shownValue(a, pid, *cur);
+      const std::string vs = fmt ? fmt(shown) : desc->format(shown);
+      const float fy = y + h * 0.5f - lg::kCtl * 0.5f + 6.0f;
+      ImGui::PushID(param + 51871);
+      lg::field(cv, "##value", cx, fy, cw, lg::kCtl, vs.c_str(), false, dead ? cv.c.textFaint : cv.c.text, nullptr, lg::kFValue);
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Label, desc->name, vs);  // K-475 A8c: the knob's value, read only
+      ImGui::PopID();
+    }
   }
+  pui::nameParamChild(t.pid(param), asCombo ? "list" : "valueBar");  // GSF: the bar (or list) beside the cell's knob: params/x/valueBar
   // The knob is the cell's main control: it stays the parameter's control for the scripted tests.
   pui::devItemHere(t.pid(param), cv.p(x + lg::kPad, ky), cv.p(x + lg::kPad + kd, ky + kd));
 }

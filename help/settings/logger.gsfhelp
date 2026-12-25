@@ -1,0 +1,31 @@
+--- topic
+id: settings/logger/enabled
+kind: setting
+title: Keep the last minutes of audio
+summary: The audio logger keeps recording into memory, so a moment can be saved afterwards.
+keywords: [audio logger, record]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/logger/minutes
+kind: setting
+title: Audio logger length
+summary: How many minutes the audio logger keeps: 1, 2, 5 or 10.
+keywords: [audio logger]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/logger/source
+kind: setting
+title: Audio logger source
+summary: What the audio logger records: the armed inputs or the master output.
+keywords: [audio logger, inputs, master]
+tags: [settings]
+status: draft
+---
+A saved log leaves no trail in Track Receipt. A log of the master output isn't traced back to the
+song's files: it counts as a file of its own.

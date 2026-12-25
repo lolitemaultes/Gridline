@@ -43,6 +43,7 @@ class AnalysisJob {
   std::shared_ptr<const std::vector<float>> mono_;
   double sampleRate_ = 0;
   MelodicSettings settings_;
+  uint32_t version_ = kMelodicAnalyserVersion;
   std::atomic<int> state_{Queued};
   std::atomic<float> progress_{0.f};
   std::atomic<bool> cancel_{false}, fromDisk_{false};
@@ -58,11 +59,14 @@ class AnalysisWorker {
   AnalysisWorker(const AnalysisWorker&) = delete;
   AnalysisWorker& operator=(const AnalysisWorker&) = delete;
 
-  // sourceId: the audio's content hash (or any id that changes when the audio does).
+  // sourceId: the audio's content hash (or any id that changes when the audio does). version: the analyser
+  // (K-470 K1: an old Scribe's analysis is made again with its own version, analyseMelodicVersion); a cached file
+  // is used only when that version made it. 0: the newest analyser of the settings' mode (K-470 K6: chords and parts
+  // have their own versions, PolyAnalysis.h). A file of the other mode is never used.
   std::shared_ptr<AnalysisJob> request(const std::string& sourceId, std::shared_ptr<const std::vector<float>> mono, double sampleRate,
-                                       const MelodicSettings& s);
+                                       const MelodicSettings& s, uint32_t version = 0);
   // A finished result in memory, or null. No I/O.
-  std::shared_ptr<const MelodicAnalysis> cached(const std::string& sourceId, const MelodicSettings& s) const;
+  std::shared_ptr<const MelodicAnalysis> cached(const std::string& sourceId, const MelodicSettings& s, uint32_t version = 0) const;
   void cancelAll();
   // Waits at most ms for every job posted so far.
   bool waitIdle(int ms);

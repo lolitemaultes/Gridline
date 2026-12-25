@@ -1,6 +1,7 @@
 // Gridline - J-129 element design system: helpers, the token-driven base
 // painter and the public entry points (see Look.h).
 #include "Look.h"
+#include "ButtonFace.h"
 
 #include <cstdio>
 #include <cstring>
@@ -8,7 +9,9 @@
 
 #include "../../third_party/imgui/imgui_internal.h"
 #include "App.h"
+#include "InsetShadow.h"
 #include "LookPaint.h"
+#include "PlotLine.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -112,18 +115,24 @@ void shadowCircle(ImDrawList* dl, ImVec2 c, float r, float spread, float dy, flo
     dl->AddCircleFilled(ImVec2(c.x, c.y + dy + e * 0.3f), r + e * 0.7f, IM_COL32(0, 0, 0, static_cast<int>(a * 255)), segs(r + e));
   }
 }
-void innerShadow(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, float depth, float strength) {
-  if (strength <= 0) return;
-  dl->PushClipRect(p0, p1, true);
-  const int n = std::clamp(static_cast<int>(depth), 2, 3);
-  for (int i = 0; i < n; ++i) {
-    const float k = static_cast<float>(i) / static_cast<float>(n);
-    const float a = strength * 0.5f * (1.0f - k) * (1.0f - k);
-    const float o = depth * k;
-    dl->AddRect(ImVec2(p0.x - 0.5f + o * 0.35f, p0.y + 0.5f + o), ImVec2(p1.x + 0.5f - o * 0.35f, p1.y + depth * 2.0f), IM_COL32(0, 0, 0, static_cast<int>(a * 255)),
-                r, 0, 1.0f + depth / static_cast<float>(n));
-  }
-  dl->PopClipRect();
+MeterLane meterLane(float p0, float p1, int ch, int nch, float gap) {
+  const float s = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+  const float x0 = std::round(p0 * s), x1 = std::max(x0 + 1.0f, std::round(p1 * s));
+  if (nch < 2) return {x0 / s, x1 / s};
+  const float w = std::max(1.0f, std::floor((x1 - x0 - std::round(gap * s) * static_cast<float>(nch - 1)) / static_cast<float>(nch)));
+  const float step = nch == 2 ? x1 - x0 - w : w + std::round(gap * s), a = x0 + step * static_cast<float>(ch);
+  return {a / s, (a + w) / s};
+}
+float meterInset(float lane) {
+  const float s = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+  return std::min(std::round(s), std::max(1.0f, std::floor(lane * s * 0.25f + 0.01f))) / s;
+}
+void innerShadow(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, float depth, float strength, bool toBottom) {
+  insetShadow(dl, p0, p1, r, depth, strength, false, toBottom);
+}
+void readoutWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 fill, float depth, float strength) {
+  dl->AddRectFilled(p0, p1, fill, r);
+  insetShadow(dl, p0, p1, r, depth, strength, true);
 }
 void innerShadowCircle(ImDrawList* dl, ImVec2 c, float r, float depth, float strength) {
   if (strength <= 0) return;
@@ -189,11 +198,11 @@ void glowArc(ImDrawList* dl, ImVec2 c, float r, float a0, float a1, ImU32 col, f
 void glowLine(ImDrawList* dl, const ImVec2* pts, int n, ImU32 col, float th, float glow) {
   if (n < 2) return;
   if (glow > 0) {
-    dl->AddPolyline(pts, n, alpha(col, 0.06f * glow), th * 5.0f, 0);
-    dl->AddPolyline(pts, n, alpha(col, 0.12f * glow), th * 2.8f, 0);
-    dl->AddPolyline(pts, n, alpha(col, 0.22f * glow), th * 1.7f, 0);
+    ui::plotLine(dl, pts, n, alpha(col, 0.06f * glow), th * 5.0f);
+    ui::plotLine(dl, pts, n, alpha(col, 0.12f * glow), th * 2.8f);
+    ui::plotLine(dl, pts, n, alpha(col, 0.22f * glow), th * 1.7f);
   }
-  dl->AddPolyline(pts, n, col, th, 0);
+  ui::plotLine(dl, pts, n, col, th);
 }
 void glowDot(ImDrawList* dl, ImVec2 c, float r, ImU32 col, float glow) {
   if (glow > 0) {
@@ -308,13 +317,14 @@ void Painter::primary(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, int state, 
 }
 ImU32 Painter::primaryText(ImU32 role, int state) {
   const ImU32 fill = roleOr(role, tk.hot);
-  const ImU32 t = theme::contrastText(fill);
+  const ImU32 t = theme::primaryFaceText(fill);
   return (state & Disabled) ? alpha(t, 0.55f) : t;
 }
 void Painter::sunken(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 fill) {
   dl->AddRectFilled(p0, p1, fill, r);
-  innerShadow(dl, p0, p1, r, 2.0f, tk.shadow * 0.8f);
-  dl->AddLine(ImVec2(p0.x + r, p1.y - 0.5f), ImVec2(p1.x - r, p1.y - 0.5f), alpha(IM_COL32_WHITE, 0.07f), 1.0f);
+  const bool dark = theme::isDark();
+  insetShadow(dl, p0, p1, r, 2.0f, tk.shadow * 0.8f, !dark);  // K-536: Light closes the edge at the bottom, where the lip below cannot be seen
+  if (dark) dl->AddLine(ImVec2(p0.x + r, p1.y - 0.5f), ImVec2(p1.x - r, p1.y - 0.5f), alpha(IM_COL32_WHITE, 0.07f), 1.0f);
 }
 
 void Painter::knob(ImDrawList* dl, ImVec2 c, float r, const Knob& k) {
@@ -390,7 +400,8 @@ void Painter::fader(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Fader& f) {
     dl->AddLine(ImVec2(tx - to, y), ImVec2(tx - ti, y), c, 1.0f);
     if (g.ticksRight) dl->AddLine(ImVec2(tx + ti, y), ImVec2(tx + to, y), c, 1.0f);
   }
-  sunken(dl, ImVec2(g.trackX0, g.y0), ImVec2(g.trackX1, g.y1), 2, tk.well);
+  const MeterLane slot = meterLane(g.trackX0, g.trackX1, 0, 1, 0);  // K-588: on whole device pixels, so both its sides are shaded alike
+  sunken(dl, ImVec2(slot.p0, g.y0), ImVec2(slot.p1, g.y1), 2, tk.well);
   // Meters right of the track.
   if (hasMeter) {
     Meter m;
@@ -406,20 +417,20 @@ void Painter::meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Meter& m) {
   const bool stereo = m.r >= 0;
   const float gap = 1.0f;
   const int nch = stereo ? 2 : 1;
-  const float W = m.vertical ? p1.x - p0.x : p1.y - p0.y;
-  const float cw = (W - gap * static_cast<float>(nch - 1)) / static_cast<float>(nch);
   for (int ch = 0; ch < nch; ++ch) {
     const float lv = std::clamp(ch ? m.r : m.l, 0.0f, 1.0f);
     const float pk = ch ? m.peakR : m.peakL;
     ImVec2 a, b;
-    if (m.vertical) a = ImVec2(p0.x + (cw + gap) * static_cast<float>(ch), p0.y), b = ImVec2(a.x + cw, p1.y);
-    else a = ImVec2(p0.x, p0.y + (cw + gap) * static_cast<float>(ch)), b = ImVec2(p1.x, a.y + cw);
+    const MeterLane q = meterLane(m.vertical ? p0.x : p0.y, m.vertical ? p1.x : p1.y, ch, nch, gap);
+    if (m.vertical) a = ImVec2(q.p0, p0.y), b = ImVec2(q.p1, p1.y);
+    else a = ImVec2(p0.x, q.p0), b = ImVec2(p1.x, q.p1);
     sunken(dl, a, b, 1.5f, tk.field);
+    const float in = meterInset(q.p1 - q.p0);
     const float L = m.vertical ? b.y - a.y : b.x - a.x;
     if (m.reduction) {
       const float e = L * lv;
-      if (m.vertical) dl->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, a.y + 1 + e), tk.danger, 1);
-      else dl->AddRectFilled(ImVec2(b.x - 1 - e, a.y + 1), ImVec2(b.x - 1, b.y - 1), tk.danger, 1);
+      if (m.vertical) dl->AddRectFilled(ImVec2(a.x + in, a.y + 1), ImVec2(b.x - in, a.y + 1 + e), tk.danger, 1);
+      else dl->AddRectFilled(ImVec2(b.x - 1 - e, a.y + in), ImVec2(b.x - 1, b.y - in), tk.danger, 1);
       continue;
     }
     const int segN = std::max(4, static_cast<int>(L / 4.0f));
@@ -427,19 +438,16 @@ void Painter::meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Meter& m) {
       const float t0 = static_cast<float>(i) / static_cast<float>(segN), t1 = static_cast<float>(i + 1) / static_cast<float>(segN);
       const bool onSeg = t1 <= lv + 0.5f / static_cast<float>(segN);
       const ImU32 col = onSeg ? meterCol(t1) : alpha(meterCol(t1), 0.08f);
-      if (m.vertical) dl->AddRectFilled(ImVec2(a.x + 1, b.y - 1 - L * t1 + 1), ImVec2(b.x - 1, b.y - 1 - L * t0), col);
-      else dl->AddRectFilled(ImVec2(a.x + 1 + L * t0, a.y + 1), ImVec2(a.x + L * t1, b.y - 1), col);
+      if (m.vertical) dl->AddRectFilled(ImVec2(a.x + in, b.y - 1 - L * t1 + 1), ImVec2(b.x - in, b.y - 1 - L * t0), col);
+      else dl->AddRectFilled(ImVec2(a.x + 1 + L * t0, a.y + in), ImVec2(a.x + L * t1, b.y - in), col);
     }
     if (pk >= 0) {
       const float pp = L * std::clamp(pk, 0.0f, 1.0f);
-      if (m.vertical) dl->AddRectFilled(ImVec2(a.x + 1, b.y - 1 - pp), ImVec2(b.x - 1, b.y - pp + 1), meterCol(pk));
-      else dl->AddRectFilled(ImVec2(a.x + pp - 1, a.y + 1), ImVec2(a.x + pp + 1, b.y - 1), meterCol(pk));
+      if (m.vertical) dl->AddRectFilled(ImVec2(a.x + in, b.y - 1 - pp), ImVec2(b.x - in, b.y - pp + 1), meterCol(pk));
+      else dl->AddRectFilled(ImVec2(a.x + pp - 1, a.y + in), ImVec2(a.x + pp + 1, b.y - in), meterCol(pk));
     }
   }
-  if (m.clip) {
-    if (m.vertical) dl->AddRectFilled(ImVec2(p0.x, p0.y - 5), ImVec2(p1.x, p0.y - 2), tk.danger, 1);
-    else dl->AddRectFilled(ImVec2(p1.x + 2, p0.y), ImVec2(p1.x + 5, p1.y), tk.danger, 1);
-  }
+  if (m.clip) clipMark(dl, p0, p1, m.vertical, tk.danger);  // K-475 A2 (it was a bar: one mark in every style)
 }
 
 void Painter::grNeedle(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float grDb, float inDb, float outDb) {
@@ -560,7 +568,8 @@ void Painter::menu(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* const* item
 }
 void Painter::field(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* txt, int state, int caret, bool lcd) {
   const ImU32 bg = lcd ? lcdBgOf(tk.field) : tk.field;
-  sunken(dl, p0, p1, tk.radiusSm, bg);
+  if (lcd) readoutWell(dl, p0, p1, tk.radiusSm, bg, 2.0f, tk.shadow * 0.8f);  // K-658
+  else sunken(dl, p0, p1, tk.radiusSm, bg);
   if (state & (Active | Focus)) dl->AddRect(p0, p1, alpha(tk.hot, 0.8f), tk.radiusSm, 0, 1.0f);
   ImU32 tc = (state & Disabled) ? tk.textFaint : lcd ? tk.fieldText : tk.text;
   // K-177: a field taken to mid grey by the theme brightness: the digits move toward the readable
@@ -820,6 +829,8 @@ struct PainterSet {
   uint64_t key = 0;
   uint64_t used = 0;
   std::unique_ptr<Painter> ps[static_cast<int>(Dir::Count)];
+  float radii[static_cast<int>(Dir::Count)][3] = {};  // K-499: each style's own radii (sm, normal, lg)
+  float factor[static_cast<int>(Dir::Count)] = {};    // the corner factor its tokens were last set for
 };
 uint64_t paletteKey(const theme::Palette& P) {
   const ImU32 roles[] = {P.surface950, P.surface900, P.surface800, P.surface700, P.surface600, P.line,      P.lineStrong,
@@ -861,6 +872,13 @@ Painter& painter(Dir d) {
       case Dir::Tracker: p.reset(makeTracker()); break;
       default: p.reset(makeClassic()); break;
     }
+    set->radii[i][0] = p->tk.radiusSm, set->radii[i][1] = p->tk.radius, set->radii[i][2] = p->tk.radiusLg;
+    set->factor[i] = 1.0f;
+  }
+  // K-499 (#93 item 7): the control styles take the corner factor too (x1 in a plugin editor's body).
+  if (const float f = theme::cornerFactor(); f != set->factor[i]) {
+    p->tk.radiusSm = set->radii[i][0] * f, p->tk.radius = set->radii[i][1] * f, p->tk.radiusLg = set->radii[i][2] * f;
+    set->factor[i] = f;
   }
   return *p;
 }
@@ -868,14 +886,27 @@ namespace {
 Painter& cur() { return painter(current()); }
 // Surfaces (panels, sections, wells, faces, fields) handed over by the shared
 // drawers: in the light theme every style keeps the caller's own colours with
-// Slate's finish, so the dark materials stay on the controls.
-Painter& surf() { return theme::pal().dark ? cur() : painter(Dir::Slate); }
+// Slate's finish, so the dark materials stay on the controls. The Tracker's
+// faces are its layout's own in both themes.
+Painter& surf() { return theme::pal().dark || current() == Dir::Tracker ? cur() : painter(Dir::Slate); }
 }  // namespace
 
 void knob(ImDrawList* dl, ImVec2 c, float r, const Knob& k) { cur().knob(dl, c, r, k); }
 void slider(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Slider& s) { cur().slider(dl, p0, p1, s); }
 void fader(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Fader& f) { cur().fader(dl, p0, p1, f); }
 void meter(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Meter& m) { cur().meter(dl, p0, p1, m); }
+
+void clipMark(ImDrawList* dl, ImVec2 p0, ImVec2 p1, bool vertical, ImU32 col) {
+  if (vertical) {  // above the meter, pointing down at its top: as wide as the meter (6..9 px), 4 px tall
+    const float cx = std::round((p0.x + p1.x) * 0.5f), hw = std::clamp(std::round((p1.x - p0.x) * 0.5f), 3.0f, 4.5f);
+    const float y1 = std::round(p0.y) - 2.0f, y0 = y1 - 4.0f;
+    dl->AddTriangleFilled(ImVec2(cx - hw, y0), ImVec2(cx + hw, y0), ImVec2(cx, y1), col);
+  } else {  // right of the meter, pointing left at its end
+    const float cy = std::round((p0.y + p1.y) * 0.5f), hh = std::clamp(std::round((p1.y - p0.y) * 0.5f), 3.0f, 4.5f);
+    const float x0 = std::round(p1.x) + 2.0f, x1 = x0 + 4.0f;
+    dl->AddTriangleFilled(ImVec2(x1, cy - hh), ImVec2(x1, cy + hh), ImVec2(x0, cy), col);
+  }
+}
 void grNeedle(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float g, float i, float o) { cur().grNeedle(dl, p0, p1, g, i, o); }
 void led(ImDrawList* dl, ImVec2 c, float r, bool on, float level, ImU32 role, int state) { cur().led(dl, c, r, on, level, role, state); }
 void button(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const char* l, int s, ImU32 role) {
@@ -928,7 +959,34 @@ void modAmount(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float amount, float live, i
 void hookPanel(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint) { surf().hookPanel(dl, p0, p1, hint); }
 void hookSection(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint) { surf().hookSection(dl, p0, p1, hint); }
 void hookWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 hint) { surf().hookWell(dl, p0, p1, hint); }
-void hookRaised(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint, int state) { surf().hookRaised(dl, p0, p1, r, hint, state); }
+namespace {
+// K-628: every button is flat, with one hairline; the Tracker keeps its own square faces.
+bool flatButtons() { return &cur() != &painter(Dir::Tracker); }
+void buttonFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, int state, ImU32 role, bool rest) {
+  const bool on = state & On, act = state & Active, hov = state & Hover, dis = state & Disabled;
+  if (!rest && !on && !act && !hov) return;
+  const theme::FaceLook f = theme::buttonLook(theme::pal(), on, hov, act, dis, role);
+  const float rr = std::min(r, theme::radius());
+  if (f.ring) return ui::face::segmentFace(dl, p0, p1, f, rr);
+  ui::face::hairBox(dl, p0, p1, f.face, rest ? f.edge : 0, rr);
+}
+void mainFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, int state, ImU32 role) {
+  if (state & Disabled) return buttonFace(dl, p0, p1, r, Disabled, 0, true);
+  dl->AddRectFilled(p0, p1, theme::mainLook(theme::pal(), state & Hover, state & Active, false, role).face, std::min(r, theme::radius()));
+}
+void raisedFlat(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint, int state) {
+  const auto& P = theme::pal();
+  const ImU32 base = hint ? hint : P.surface700;
+  const ImU32 f = state & (Hover | Active) ? theme::mix(base, P.text, state & Active ? 0.14f : 0.07f) : base;
+  ui::face::hairBox(dl, p0, p1, f, theme::mix(base, IM_COL32_BLACK, P.dark ? 0.4f : 0.45f), r);
+}
+}  // namespace
+void hookRaised(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint, int state) {
+  if (flatButtons()) return raisedFlat(dl, p0, p1, r, hint, state);
+  surf().hookRaised(dl, p0, p1, r, hint, state);
+}
+// K-628: a slider's handle is no button: it keeps the control style's own face.
+void hookHandle(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint, int state) { surf().hookRaised(dl, p0, p1, r, hint, state); }
 void hookInset(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 hint) { surf().hookInset(dl, p0, p1, r, hint); }
 ImU32 hookTint(ImU32 fill) { return cur().hookTint(fill); }
 namespace {
@@ -966,17 +1024,20 @@ void setFlatFaces(bool on) { gFlatFaces = on; }
 bool flatFaces() { return gFlatFaces; }
 void hookFace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, int state, ImU32 role, bool rest) {
   if (gFlatFaces) return state & Primary ? flatPrimary(dl, p0, p1, r, state & ~Primary, role) : flatFace(dl, p0, p1, r, state, role, rest);
+  if (flatButtons()) return state & Primary ? mainFace(dl, p0, p1, r, state, role) : buttonFace(dl, p0, p1, r, state, role, rest);
   surf().hookFace(dl, p0, p1, r, state, role, rest);
 }
 void hookPrimary(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, int state, ImU32 role) {
   if (gFlatFaces) return flatPrimary(dl, p0, p1, r, state & ~Primary, role);
+  if (flatButtons()) return mainFace(dl, p0, p1, r, state, role);
   surf().primary(dl, p0, p1, r, state & ~Primary, role);
 }
 ImU32 primaryText(ImU32 role, int state) {
   if (gFlatFaces) {
-    const ImU32 t = theme::contrastText(flatPrimaryFill(role));
+    const ImU32 t = theme::primaryFaceText(flatPrimaryFill(role));
     return state & Disabled ? theme::withAlpha(t, 0.5f) : t;
   }
+  if (flatButtons() && (state & Disabled)) return theme::mainLook(theme::pal(), false, false, true, role).text;
   return surf().primaryText(role, state);
 }
 

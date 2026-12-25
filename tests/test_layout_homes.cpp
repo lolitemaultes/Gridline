@@ -1,5 +1,5 @@
 // Gridline - K-112: every inventory item has a home in every layout (core/LayoutHomes.h).
-//   - ids and window names are unique, every row has a home in Studio, Live, Logic and Tracker;
+//   - ids and window names are unique, every row has a home in Studio and the Tracker;
 //   - docked, hosted and part homes name a region of that layout (its "<layout>." prefix);
 //   - Studio keeps its own arrangement: its docked homes are the browser, main and mixer regions,
 //     and the new parts float there, closed by default;
@@ -60,26 +60,10 @@ int main() {
   }
   expect(missing.empty(), ("every built-in plugin editor has a home row" + missing).c_str());
   {
-    // clips-audit (F1, user decision): Clips has no channel rack, so its row says so (no live.clip dock)
-    const layout::Item* rack = layout::findWindow("Channel rack");
-    expect(rack && rack->home[static_cast<int>(Preset::Live)].kind == HomeKind::Absent && !*rack->home[static_cast<int>(Preset::Live)].region,
-           "the channel rack is absent from Clips");
-  }
-  {
-    // K-379 part 2 (user 2026-11-22, k078-clipsnopanel): the panel above the Clips device band is
-    // gone and every effect and instrument editor opened in Clips floats, as in Studio; only a
-    // Sampler's settings stay in its card in the device band.
-    const layout::Item* eq = layout::findPlugin("gl.eq");
-    expect(eq && eq->home[static_cast<int>(Preset::Live)].kind == HomeKind::Float &&
-               !*eq->home[static_cast<int>(Preset::Live)].region,
-           "an effect editor opened in Clips floats (no panel above the device band)");
-    const layout::Item* smp = layout::findPlugin("gl.sampler");
-    expect(smp && smp->home[static_cast<int>(Preset::Live)].kind == HomeKind::Host &&
-               std::string(smp->home[static_cast<int>(Preset::Live)].region) == "live.device",
-           "a Sampler's settings stay in its card in the Clips device band");
     // K-391 (user 2026-11-22 on rc9, k078-trackerfloat): in the Tracker every plugin editor floats
     // in-app like the other layouts and never opens in the lower band; the band keeps only the
     // Tracker's own screens (Sample/Instrument editors, Seltmann's Chop and Instrument screens).
+    const layout::Item* eq = layout::findPlugin("gl.eq");
     expect(eq && eq->home[static_cast<int>(Preset::Tracker)].kind == HomeKind::Float &&
                !*eq->home[static_cast<int>(Preset::Tracker)].region,
            "an effect editor opened in the Tracker floats (never in the lower frame)");
@@ -112,20 +96,16 @@ int main() {
     if (it.home[0].openByDefault) studioOpen.insert(it.window);
   expect(studioOpen == std::set<std::string>{"Browser", "Playlist", "Piano roll", "Channel rack", "Mixer"},
          "Studio opens the browser, playlist, piano roll, channel rack and mixer by default");
-  // The main windows are docked or hosted in every layout, never left without a place; the one
-  // exception is the channel rack in Clips (Live), which has none by the user's decision (clips-audit F1).
+  // The main windows are docked or hosted in every layout, never left without a place.
   for (const char* w : {"Browser", "Playlist", "Piano roll", "Mixer", "Channel rack"}) {
-    const bool rack = std::string(w) == "Channel rack";
     bool everywhere = true;
     for (int k = 1; k < layout::kLayoutCount; ++k) {
       const layout::Home h = layout::windowHome(w, static_cast<Preset>(k));
-      if (rack && static_cast<Preset>(k) == Preset::Live) everywhere &= h.kind == HomeKind::Absent;
-      else everywhere &= h.kind == HomeKind::Dock && *h.region;
+      everywhere &= h.kind == HomeKind::Dock && *h.region;
     }
-    expect(everywhere, (std::string(w) + (rack ? " is docked in a region of Logic and Tracker (absent from Clips)"
-                                               : " is docked in a region of Live, Logic and Tracker")).c_str());
+    expect(everywhere, (std::string(w) + " is docked in a region of the Tracker").c_str());
   }
-  expect(layout::windowHome("Not a window", Preset::Logic).kind == HomeKind::Float, "windows the table does not list float");
+  expect(layout::windowHome("Not a window", Preset::Tracker).kind == HomeKind::Float, "windows the table does not list float");
   expect(std::string(layout::windowHome("Mixer", Preset::Studio).region) == "studio.mixer", "Studio's mixer stays on the right");
   return finish();
 }

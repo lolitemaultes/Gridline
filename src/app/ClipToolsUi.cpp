@@ -1,5 +1,6 @@
 // Gridline: the audio clip menus' Audio tools (ClipToolsUi.h).
 #include "ClipToolsUi.h"
+#include "ClipLockUi.h"
 #include "../core/ThreadName.h"
 #include <algorithm>
 #include <atomic>
@@ -163,7 +164,7 @@ void takeClips(App& a, ObjectId clip, ToolKind kind) {
   gD.clips = {clip};
   if (a.playlist.selected.count(clip))
     for (const Clip& k : s.playlist)
-      if (k.id != clip && k.kind == ClipKind::Audio && a.playlist.selected.count(k.id)) gD.clips.push_back(k.id);
+      if (k.id != clip && k.kind == ClipKind::Audio && !cliplock::locked(s, k) && a.playlist.selected.count(k.id)) gD.clips.push_back(k.id);
   gD.hasSel = clipeditor::selectionOf(clip, gD.selT0, gD.selT1);
   gD.scope = gD.hasSel && gD.clips.size() == 1 ? 1 : 0;
   gD.devLast.clear();
@@ -221,16 +222,18 @@ void finishRun(App& a) {
     if (!r.path.empty()) ok.push_back(r);
     else err = r.error;
   int n = 0;
-  if (!ok.empty())
-    a.doc.editSong(ct::undoLabel(gD.kind, static_cast<int>(ok.size())), [&](Song& x) {
-      for (const ct::Result& r : ok) n += ct::apply(x, r) ? 1 : 0;
-    });
+  if (!ok.empty() && !a.doc.editSong(ct::undoLabel(gD.kind, static_cast<int>(ok.size())), [&](Song& x) {
+        for (const ct::Result& r : ok) n += ct::apply(x, r) ? 1 : 0;
+      })) {
+    gD.devLast = "refused";
+    return;
+  }
   char b[96];
   std::snprintf(b, sizeof b, "applied %d", n);
   gD.devLast = b;
   for (const ct::Result& r : ok) gD.devLast += " " + r.path;
   if (n == 0) {
-    a.notify(std::string(i18n::tr(ed::toolName(gD.kind))) + ": " + i18n::tr(err.empty() ? "nothing changed" : err.c_str()), true);
+    a.notify(std::string(i18n::tr(ed::toolName(gD.kind))) + ": " + i18n::tr(err.empty() ? i18n::N_("nothing changed") : err.c_str()), true);
     return;
   }
   a.setHint(std::string(i18n::tr(ed::toolName(gD.kind))) + ": " + i18n::tr("a new file; the original is kept (undo goes back to it)"));
@@ -250,7 +253,7 @@ void scopeRows(App& a) {
   char b[256];
   const double rate = gD.first.rate > 0 ? gD.first.rate : 44100.0;
   if (gD.clips.size() > 1) {
-    std::snprintf(b, sizeof b, i18n::tr("Applies to %d clips, each to a new file of its own (the settings and preview are %s's)"),
+    std::snprintf(b, sizeof b, i18n::tr("Applies to %d clips, each to a new file of its own (the settings and preview are %s's)"),  // count-ok: more than one
                   static_cast<int>(gD.clips.size()), gD.name.c_str());
   } else {
     const int64_t len = gD.scope == 1 && !gD.first.part.empty() ? gD.first.part.len() : gD.first.b - gD.first.a;
@@ -334,7 +337,7 @@ void open(App& a, ObjectId clip, int kind) {
     runNow(a, clip, kind);
     return;
   }
-  if (gD.run) return;  // (a run is still going)
+  if (gD.run || !cliplock::pick(a.doc, clip)) return;  // (a run is still going)
   if (gD.open) closeDlg(a);
   gD.open = true;
   gD.focus = true;
@@ -350,7 +353,7 @@ void runNow(App& a, ObjectId clip, int kind) {
   const Song& s = a.doc.song();
   const Clip* c = s.clip(clip);
   if (!c || c->kind != ClipKind::Audio || kind < 0 || kind >= static_cast<int>(ToolKind::Count)) return;
-  if (gD.run) return;  // (a run is still going)
+  if (gD.run || !cliplock::pick(a.doc, clip)) return;  // (a run is still going)
   if (gD.open) closeDlg(a);
   takeClips(a, clip, static_cast<ToolKind>(kind));
   // The tool's own settings (Reverse has none); the clip editor's selection when it has one.
@@ -375,6 +378,7 @@ void clipMenu(App& a, ObjectId clip) {
   }
   if (!openMenu) return;
   for (const Row& r : kRows) {
+    const cliplockui::Rows lock(a, clip);  // K-581
     if (ImGui::MenuItem(i18n::tr(r.label))) {
       const int k = static_cast<int>(r.kind);
       a.later([&a, clip, k] { open(a, clip, k); });

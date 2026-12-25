@@ -1,0 +1,1441 @@
+--- topic
+id: plugin[gl.hexsynth]
+kind: window
+title: Hex Synth
+summary: A synth of six wavetable oscillators that phase-modulate each other.
+keywords: [fm, wavetable, synth, sequencer]
+tags: [plugins, instruments]
+status: draft
+---
+Each oscillator has 33 waves and its own envelope, and a 6 × 6 matrix sets how they modulate each other. A filter with its own envelope, two LFOs, a chord-following 64-step sequencer, two effect slots and an eight-band EQ follow.
+
+--- topic
+id: plugin[gl.hexsynth]/params/gain
+kind: pluginParam
+param: 0
+title: Gain
+summary: The output level, -30 to +30 dB.
+keywords: [gain, volume]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/drive
+kind: pluginParam
+param: 1
+title: Drive
+summary: Drives the output into a warm saturation.
+keywords: [drive, saturation]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/transpose
+kind: pluginParam
+param: 2
+title: Transpose
+summary: Shifts every note by up to 24 semitones.
+keywords: [transpose, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/ampAttack
+kind: pluginParam
+param: 3
+title: Amp attack
+summary: How long each note takes to fade in.
+keywords: [attack, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+A change is heard from the next note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/ampDecay
+kind: pluginParam
+param: 4
+title: Amp decay
+summary: How long each note takes to fall to its sustain level.
+keywords: [decay, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+A change is heard from the next note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/ampSustain
+kind: pluginParam
+param: 5
+title: Amp sustain
+summary: The level a held note settles at.
+keywords: [sustain, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+A change is heard from the next note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/ampRelease
+kind: pluginParam
+param: 6
+title: Amp release
+summary: How long a note fades after the key is let go.
+keywords: [release, envelope]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/velocityCurve
+kind: pluginParam
+param: 7
+title: Velocity curve
+summary: How strongly softer notes come out quieter.
+keywords: [velocity, curve]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/voices
+kind: pluginParam
+param: 301
+title: Voices
+summary: How many notes can play at once, up to 32, or mono.
+keywords: [voices, polyphony, mono]
+tags: [plugins, instruments]
+status: draft
+---
+Mono glides back to a key still held.
+
+--- topic
+id: plugin[gl.hexsynth]/params/unison
+kind: pluginParam
+param: 302
+title: Unison
+summary: How many stacked copies each note plays, up to 8.
+keywords: [unison, voices]
+tags: [plugins, instruments]
+status: draft
+---
+A change is heard from the next note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/unisonDetune
+kind: pluginParam
+param: 8
+title: Unison detune
+summary: How far the unison copies are detuned.
+keywords: [unison, detune]
+tags: [plugins, instruments]
+status: draft
+---
+A change is heard from the next note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/unisonSpread
+kind: pluginParam
+param: 9
+title: Unison spread
+summary: How far the unison copies spread left and right.
+keywords: [unison, spread, stereo]
+tags: [plugins, instruments]
+status: draft
+---
+A change is heard from the next note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/glideTime
+kind: pluginParam
+param: 10
+title: Glide time
+summary: How long a glide takes, up to a second; at the bottom there is none.
+keywords: [glide, portamento]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/glideMode
+kind: pluginParam
+param: 303
+title: Glide mode
+summary: Where a glide starts (the last note or a held one) and whether its time or speed is fixed.
+keywords: [glide, mode]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/bendRange
+kind: pluginParam
+param: 295
+title: Bend range
+summary: How far the pitch wheel bends, 0 to 12 semitones.
+keywords: [pitch bend, range]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/filterType
+kind: pluginParam
+param: 300
+title: Filter type
+summary: The filter: off, low-pass, band-pass or high-pass.
+keywords: [filter, type]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/cutoff
+kind: pluginParam
+param: 15
+title: Cutoff
+summary: Where the filter works, about 32 Hz to 16 kHz.
+keywords: [cutoff, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/resonance
+kind: pluginParam
+param: 16
+title: Resonance
+summary: How much the filter rings at its cutoff.
+keywords: [resonance, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/keyTracking
+kind: pluginParam
+param: 17
+title: Key tracking
+summary: Makes the cutoff follow the notes played, around middle C.
+keywords: [key tracking, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/velocityTracking
+kind: pluginParam
+param: 18
+title: Velocity tracking
+summary: Lowers the cutoff for softer notes.
+keywords: [velocity, filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/filterEnvAmount
+kind: pluginParam
+param: 23
+title: Filter envelope amount
+summary: How far the filter envelope moves the cutoff, up or down.
+keywords: [filter, envelope, amount]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/filterLfo1
+kind: pluginParam
+param: 24
+title: Filter LFO 1
+summary: How far LFO 1 moves the cutoff.
+keywords: [filter, lfo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/filterEnvToPitch
+kind: pluginParam
+param: 11
+title: Filter envelope to pitch
+summary: How far the filter envelope bends the pitch, up to 24 semitones.
+keywords: [filter, envelope, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+It works even with the filter off.
+
+--- topic
+id: plugin[gl.hexsynth]/params/filterAttack
+kind: pluginParam
+param: 19
+title: Filter attack
+summary: How long the filter envelope takes to rise.
+keywords: [filter, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+It also drives filter envelope to pitch.
+
+--- topic
+id: plugin[gl.hexsynth]/params/filterDecay
+kind: pluginParam
+param: 20
+title: Filter decay
+summary: How long the filter envelope takes to fall to its sustain.
+keywords: [filter, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+It also drives filter envelope to pitch.
+
+--- topic
+id: plugin[gl.hexsynth]/params/filterSustain
+kind: pluginParam
+param: 21
+title: Filter sustain
+summary: The level the filter envelope holds while the key is down.
+keywords: [filter, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+It also drives filter envelope to pitch.
+
+--- topic
+id: plugin[gl.hexsynth]/params/filterRelease
+kind: pluginParam
+param: 22
+title: Filter release
+summary: How long the filter envelope takes to fall after the key is let go.
+keywords: [filter, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+It also drives filter envelope to pitch.
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo1Speed
+kind: pluginParam
+param: 13
+title: LFO 1 speed
+summary: How fast LFO 1 runs, up to 20 Hz, when it is not synced.
+keywords: [lfo, speed, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo1Sync
+kind: pluginParam
+param: 296
+title: LFO 1 sync
+summary: Times LFO 1 to the tempo, from a 16th to four bars, or off.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo1FreeRunning
+kind: pluginParam
+param: 297
+title: LFO 1 free running
+summary: Keeps LFO 1 running between notes.
+keywords: [lfo, free running]
+tags: [plugins, instruments]
+status: draft
+---
+Off, it restarts whenever no note is playing. It starts on.
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo1Wave
+kind: pluginParam
+param: 312
+title: LFO 1 wave
+summary: LFO 1's wave, from the same 33 waves as the oscillators.
+keywords: [lfo, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo2Speed
+kind: pluginParam
+param: 14
+title: LFO 2 speed
+summary: How fast LFO 2 runs, up to 20 Hz, when it is not synced.
+keywords: [lfo, speed, rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo2Sync
+kind: pluginParam
+param: 298
+title: LFO 2 sync
+summary: Times LFO 2 to the tempo, from a 16th to four bars, or off.
+keywords: [lfo, sync, tempo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo2FreeRunning
+kind: pluginParam
+param: 299
+title: LFO 2 free running
+summary: Keeps LFO 2 running between notes.
+keywords: [lfo, free running]
+tags: [plugins, instruments]
+status: draft
+---
+Off, it restarts whenever no note is playing. It starts on.
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo2Wave
+kind: pluginParam
+param: 313
+title: LFO 2 wave
+summary: LFO 2's wave, from the same 33 waves as the oscillators.
+keywords: [lfo, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/lfo2ToPitch
+kind: pluginParam
+param: 12
+title: LFO 2 to pitch
+summary: How far LFO 2 bends the pitch, up to a semitone.
+keywords: [lfo, pitch, vibrato]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}On
+kind: pluginParam
+param: 25
+title: Oscillator {n} on
+summary: Turns oscillator {n} on.
+keywords: [oscillator, on]
+tags: [plugins, instruments]
+status: draft
+---
+Oscillator 1 starts on.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Wave
+kind: pluginParam
+param: 306
+title: Oscillator {n} wave
+summary: Oscillator {n}'s wave, from 32 built-in waves or a custom drawn one.
+keywords: [oscillator, wave]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Coarse
+kind: pluginParam
+param: 31
+title: Oscillator {n} coarse
+summary: Tunes oscillator {n} by up to 99 semitones.
+keywords: [oscillator, coarse, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Fine
+kind: pluginParam
+param: 37
+title: Oscillator {n} fine
+summary: Fine-tunes oscillator {n} by up to 99 cents.
+keywords: [oscillator, fine, cents]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Shift
+kind: pluginParam
+param: 43
+title: Oscillator {n} shift
+summary: Shifts oscillator {n} by up to 4 kHz, which bends its harmonics out of tune.
+keywords: [oscillator, shift, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}FreeRun
+kind: pluginParam
+param: 49
+title: Oscillator {n} free run
+summary: Starts oscillator {n} at a random point each note.
+keywords: [oscillator, phase, random]
+tags: [plugins, instruments]
+status: draft
+---
+Off, it starts at its phase setting. It starts on.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Phase
+kind: pluginParam
+param: 55
+title: Oscillator {n} phase
+summary: Where in its wave oscillator {n} starts, when free run is off.
+keywords: [oscillator, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Velocity
+kind: pluginParam
+param: 61
+title: Oscillator {n} velocity
+summary: How much velocity changes oscillator {n}'s level.
+keywords: [oscillator, velocity]
+tags: [plugins, instruments]
+status: draft
+---
+At 0 every note plays it at half level.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}InitLevel
+kind: pluginParam
+param: 67
+title: Oscillator {n} initial level
+summary: The level oscillator {n}'s envelope starts and ends at.
+keywords: [oscillator, envelope, initial]
+tags: [plugins, instruments]
+status: draft
+---
+A change is heard from the next note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Attack
+kind: pluginParam
+param: 73
+title: Oscillator {n} attack
+summary: How long oscillator {n}'s envelope takes to rise.
+keywords: [oscillator, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+It shapes both how loud the oscillator is and how strongly it modulates others.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Decay
+kind: pluginParam
+param: 79
+title: Oscillator {n} decay
+summary: How long oscillator {n}'s envelope takes to fall to its sustain.
+keywords: [oscillator, envelope, decay]
+tags: [plugins, instruments]
+status: draft
+---
+It shapes both how loud the oscillator is and how strongly it modulates others.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Sustain
+kind: pluginParam
+param: 85
+title: Oscillator {n} sustain
+summary: The level oscillator {n}'s envelope holds.
+keywords: [oscillator, envelope, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+It shapes both how loud the oscillator is and how strongly it modulates others.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Release
+kind: pluginParam
+param: 91
+title: Oscillator {n} release
+summary: How long oscillator {n}'s envelope takes to fall after the key is let go.
+keywords: [oscillator, envelope, release]
+tags: [plugins, instruments]
+status: draft
+---
+It shapes both how loud the oscillator is and how strongly it modulates others.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Pan
+kind: pluginParam
+param: 97
+title: Oscillator {n} pan
+summary: Places oscillator {n} left or right.
+keywords: [oscillator, pan]
+tags: [plugins, instruments]
+status: draft
+---
+A change is heard from the next note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Level
+kind: pluginParam
+param: 103
+title: Oscillator {n} level
+summary: How loud oscillator {n} is.
+keywords: [oscillator, level]
+tags: [plugins, instruments]
+status: draft
+---
+It does not change how strongly the oscillator modulates others, so a silent oscillator can still modulate.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}To{m}
+kind: pluginParam
+param: 109
+title: Oscillator {n} to {m}
+summary: How strongly oscillator {n} modulates oscillator {m}'s phase.
+keywords: [fm, matrix, modulation]
+tags: [plugins, instruments]
+status: draft
+---
+An oscillator modulating itself gives feedback. Both oscillators must be on.
+
+--- topic
+id: plugin[gl.hexsynth]/params/osc{n}Lfo{m}
+kind: pluginParam
+param: 145
+title: Oscillator {n} LFO {m}
+summary: How much LFO {m} moves oscillator {n}'s level, up or down.
+keywords: [oscillator, lfo, tremolo]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/sequencerOn
+kind: pluginParam
+param: 157
+title: Sequencer on
+summary: Plays the step sequencer in 16th notes from the held keys.
+keywords: [sequencer, on]
+tags: [plugins, instruments]
+status: draft
+---
+Switching it releases every note.
+
+--- topic
+id: plugin[gl.hexsynth]/params/sequencerSwing
+kind: pluginParam
+param: 158
+title: Sequencer swing
+summary: Swings the sequencer's steps long and short.
+keywords: [sequencer, swing]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/sequencerPingPong
+kind: pluginParam
+param: 159
+title: Sequencer ping-pong
+summary: Plays the steps forwards and back.
+keywords: [sequencer, ping-pong]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/sequencerRandom
+kind: pluginParam
+param: 160
+title: Sequencer random
+summary: Plays the steps in a random order.
+keywords: [sequencer, random]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/sequencerDual
+kind: pluginParam
+param: 161
+title: Sequencer dual
+summary: Plays steps 33 to 64 together with steps 1 to 32 as a second voice.
+keywords: [sequencer, dual]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/sequencerSteps
+kind: pluginParam
+param: 162
+title: Sequencer steps
+summary: How many steps the sequence has, 1 to 64.
+keywords: [sequencer, steps, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/step{n}
+kind: pluginParam
+param: 163
+title: Step {n}
+summary: Step {n}'s note: a rest, a tie, or a degree of the chord held.
+keywords: [sequencer, step]
+tags: [plugins, instruments]
+status: draft
+---
+Degrees follow the chord the held keys make.
+
+--- topic
+id: plugin[gl.hexsynth]/params/eqOn
+kind: pluginParam
+param: 227
+title: EQ on
+summary: Turns on the eight-band EQ.
+keywords: [eq]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/eqBand{n}
+kind: pluginParam
+param: 228
+title: EQ band {n}
+summary: Boosts or cuts EQ band {n}, from 62.5 Hz up to 8 kHz an octave apart.
+keywords: [eq, band, gain]
+tags: [plugins, instruments]
+status: draft
+---
+Band 1 is a low shelf and band 8 a high shelf.
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1On
+kind: pluginParam
+param: 236
+title: Effect 1 on
+summary: Turns effect slot 1 on.
+keywords: [effect, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1Type
+kind: pluginParam
+param: 314
+title: Effect 1 type
+summary: Which effect slot 1 holds: delay, chorus, reverb, flanger, phaser or lo-fi.
+keywords: [effect, type]
+tags: [plugins, instruments]
+status: draft
+---
+Slot 1 starts as a chorus and slot 2 as a delay.
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1FlangerDelay
+kind: pluginParam
+param: 238
+title: Effect 1 flanger delay
+summary: How short the flanger's delay is.
+keywords: [effect, flanger delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1FlangerFeedback
+kind: pluginParam
+param: 240
+title: Effect 1 flanger feedback
+summary: How much the flanger feeds back.
+keywords: [effect, flanger feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1FlangerDepth
+kind: pluginParam
+param: 242
+title: Effect 1 flanger depth
+summary: How far the flanger sweeps.
+keywords: [effect, flanger depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1FlangerRate
+kind: pluginParam
+param: 244
+title: Effect 1 flanger rate
+summary: How fast the flanger sweeps.
+keywords: [effect, flanger rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1FlangerMix
+kind: pluginParam
+param: 246
+title: Effect 1 flanger mix
+summary: How much flanger is heard.
+keywords: [effect, flanger mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1FlangerInvertFeedback
+kind: pluginParam
+param: 248
+title: Effect 1 flanger invert feedback
+summary: Turns the flanger's feedback upside down.
+keywords: [effect, flanger invert feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1FlangerInvertMix
+kind: pluginParam
+param: 250
+title: Effect 1 flanger invert mix
+summary: Turns the flanger's sound upside down against the dry sound.
+keywords: [effect, flanger invert mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1ChorusDepth
+kind: pluginParam
+param: 252
+title: Effect 1 chorus depth
+summary: How far the chorus sways.
+keywords: [effect, chorus depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1ChorusRate
+kind: pluginParam
+param: 254
+title: Effect 1 chorus rate
+summary: How fast the chorus sways.
+keywords: [effect, chorus rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1ChorusMix
+kind: pluginParam
+param: 256
+title: Effect 1 chorus mix
+summary: How much chorus is heard.
+keywords: [effect, chorus mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1ReverbMix
+kind: pluginParam
+param: 258
+title: Effect 1 reverb mix
+summary: How loud the reverb tail is.
+keywords: [effect, reverb mix]
+tags: [plugins, instruments]
+status: draft
+---
+The early reflections stay even at 0.
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1ReverbDecay
+kind: pluginParam
+param: 260
+title: Effect 1 reverb decay
+summary: How long the reverb rings, up to about 12 seconds.
+keywords: [effect, reverb decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1ReverbDamping
+kind: pluginParam
+param: 262
+title: Effect 1 reverb damping
+summary: How fast the reverb's highs die away.
+keywords: [effect, reverb damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1ReverbHighCut
+kind: pluginParam
+param: 264
+title: Effect 1 reverb high cut
+summary: Removes highs before the reverb; at the top it is off.
+keywords: [effect, reverb high cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1DelayTime
+kind: pluginParam
+param: 266
+title: Effect 1 delay time
+summary: How long the delay waits, up to about 2 seconds, when it is not synced.
+keywords: [effect, delay time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1DelaySync
+kind: pluginParam
+param: 304
+title: Effect 1 delay sync
+summary: Times the delay to the tempo, or off.
+keywords: [effect, delay sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1DelayFeedback
+kind: pluginParam
+param: 268
+title: Effect 1 delay feedback
+summary: How many times the delay repeats.
+keywords: [effect, delay feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1DelayModRate
+kind: pluginParam
+param: 270
+title: Effect 1 delay mod rate
+summary: How fast the delay's time wavers.
+keywords: [effect, delay mod rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1DelayModDepth
+kind: pluginParam
+param: 272
+title: Effect 1 delay mod depth
+summary: How far the delay's time wavers.
+keywords: [effect, delay mod depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1DelayBlur
+kind: pluginParam
+param: 274
+title: Effect 1 delay blur
+summary: Adds two more taps that smear the repeats.
+keywords: [effect, delay blur]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1DelayMix
+kind: pluginParam
+param: 276
+title: Effect 1 delay mix
+summary: How loud the delay is.
+keywords: [effect, delay mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1LoFiBits
+kind: pluginParam
+param: 278
+title: Effect 1 lo-fi bits
+summary: How coarse the lo-fi's steps are; lower is grittier.
+keywords: [effect, lo-fi bits]
+tags: [plugins, instruments]
+status: draft
+---
+The lo-fi sound is added to the dry sound.
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1LoFiRate
+kind: pluginParam
+param: 280
+title: Effect 1 lo-fi rate
+summary: How much the lo-fi lowers the sample rate.
+keywords: [effect, lo-fi rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1LoFiFilter
+kind: pluginParam
+param: 282
+title: Effect 1 lo-fi filter
+summary: Darkens the lo-fi's sound.
+keywords: [effect, lo-fi filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1PhaserFrequency
+kind: pluginParam
+param: 284
+title: Effect 1 phaser frequency
+summary: Where the phaser sweeps.
+keywords: [effect, phaser frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1PhaserRate
+kind: pluginParam
+param: 286
+title: Effect 1 phaser rate
+summary: How fast the phaser sweeps.
+keywords: [effect, phaser rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1PhaserDepth
+kind: pluginParam
+param: 288
+title: Effect 1 phaser depth
+summary: How far the phaser sweeps.
+keywords: [effect, phaser depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1PhaserFeedback
+kind: pluginParam
+param: 290
+title: Effect 1 phaser feedback
+summary: How strongly the phaser rings.
+keywords: [effect, phaser feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx1PhaserMix
+kind: pluginParam
+param: 292
+title: Effect 1 phaser mix
+summary: How much phaser is heard.
+keywords: [effect, phaser mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2On
+kind: pluginParam
+param: 237
+title: Effect 2 on
+summary: Turns effect slot 2 on.
+keywords: [effect, on]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2Type
+kind: pluginParam
+param: 315
+title: Effect 2 type
+summary: Which effect slot 2 holds: delay, chorus, reverb, flanger, phaser or lo-fi.
+keywords: [effect, type]
+tags: [plugins, instruments]
+status: draft
+---
+Slot 1 starts as a chorus and slot 2 as a delay.
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2FlangerDelay
+kind: pluginParam
+param: 239
+title: Effect 2 flanger delay
+summary: How short the flanger's delay is.
+keywords: [effect, flanger delay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2FlangerFeedback
+kind: pluginParam
+param: 241
+title: Effect 2 flanger feedback
+summary: How much the flanger feeds back.
+keywords: [effect, flanger feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2FlangerDepth
+kind: pluginParam
+param: 243
+title: Effect 2 flanger depth
+summary: How far the flanger sweeps.
+keywords: [effect, flanger depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2FlangerRate
+kind: pluginParam
+param: 245
+title: Effect 2 flanger rate
+summary: How fast the flanger sweeps.
+keywords: [effect, flanger rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2FlangerMix
+kind: pluginParam
+param: 247
+title: Effect 2 flanger mix
+summary: How much flanger is heard.
+keywords: [effect, flanger mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2FlangerInvertFeedback
+kind: pluginParam
+param: 249
+title: Effect 2 flanger invert feedback
+summary: Turns the flanger's feedback upside down.
+keywords: [effect, flanger invert feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2FlangerInvertMix
+kind: pluginParam
+param: 251
+title: Effect 2 flanger invert mix
+summary: Turns the flanger's sound upside down against the dry sound.
+keywords: [effect, flanger invert mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2ChorusDepth
+kind: pluginParam
+param: 253
+title: Effect 2 chorus depth
+summary: How far the chorus sways.
+keywords: [effect, chorus depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2ChorusRate
+kind: pluginParam
+param: 255
+title: Effect 2 chorus rate
+summary: How fast the chorus sways.
+keywords: [effect, chorus rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2ChorusMix
+kind: pluginParam
+param: 257
+title: Effect 2 chorus mix
+summary: How much chorus is heard.
+keywords: [effect, chorus mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2ReverbMix
+kind: pluginParam
+param: 259
+title: Effect 2 reverb mix
+summary: How loud the reverb tail is.
+keywords: [effect, reverb mix]
+tags: [plugins, instruments]
+status: draft
+---
+The early reflections stay even at 0.
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2ReverbDecay
+kind: pluginParam
+param: 261
+title: Effect 2 reverb decay
+summary: How long the reverb rings, up to about 12 seconds.
+keywords: [effect, reverb decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2ReverbDamping
+kind: pluginParam
+param: 263
+title: Effect 2 reverb damping
+summary: How fast the reverb's highs die away.
+keywords: [effect, reverb damping]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2ReverbHighCut
+kind: pluginParam
+param: 265
+title: Effect 2 reverb high cut
+summary: Removes highs before the reverb; at the top it is off.
+keywords: [effect, reverb high cut]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2DelayTime
+kind: pluginParam
+param: 267
+title: Effect 2 delay time
+summary: How long the delay waits, up to about 2 seconds, when it is not synced.
+keywords: [effect, delay time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2DelaySync
+kind: pluginParam
+param: 305
+title: Effect 2 delay sync
+summary: Times the delay to the tempo, or off.
+keywords: [effect, delay sync]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2DelayFeedback
+kind: pluginParam
+param: 269
+title: Effect 2 delay feedback
+summary: How many times the delay repeats.
+keywords: [effect, delay feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2DelayModRate
+kind: pluginParam
+param: 271
+title: Effect 2 delay mod rate
+summary: How fast the delay's time wavers.
+keywords: [effect, delay mod rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2DelayModDepth
+kind: pluginParam
+param: 273
+title: Effect 2 delay mod depth
+summary: How far the delay's time wavers.
+keywords: [effect, delay mod depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2DelayBlur
+kind: pluginParam
+param: 275
+title: Effect 2 delay blur
+summary: Adds two more taps that smear the repeats.
+keywords: [effect, delay blur]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2DelayMix
+kind: pluginParam
+param: 277
+title: Effect 2 delay mix
+summary: How loud the delay is.
+keywords: [effect, delay mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2LoFiBits
+kind: pluginParam
+param: 279
+title: Effect 2 lo-fi bits
+summary: How coarse the lo-fi's steps are; lower is grittier.
+keywords: [effect, lo-fi bits]
+tags: [plugins, instruments]
+status: draft
+---
+The lo-fi sound is added to the dry sound.
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2LoFiRate
+kind: pluginParam
+param: 281
+title: Effect 2 lo-fi rate
+summary: How much the lo-fi lowers the sample rate.
+keywords: [effect, lo-fi rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2LoFiFilter
+kind: pluginParam
+param: 283
+title: Effect 2 lo-fi filter
+summary: Darkens the lo-fi's sound.
+keywords: [effect, lo-fi filter]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2PhaserFrequency
+kind: pluginParam
+param: 285
+title: Effect 2 phaser frequency
+summary: Where the phaser sweeps.
+keywords: [effect, phaser frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2PhaserRate
+kind: pluginParam
+param: 287
+title: Effect 2 phaser rate
+summary: How fast the phaser sweeps.
+keywords: [effect, phaser rate]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2PhaserDepth
+kind: pluginParam
+param: 289
+title: Effect 2 phaser depth
+summary: How far the phaser sweeps.
+keywords: [effect, phaser depth]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2PhaserFeedback
+kind: pluginParam
+param: 291
+title: Effect 2 phaser feedback
+summary: How strongly the phaser rings.
+keywords: [effect, phaser feedback]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/fx2PhaserMix
+kind: pluginParam
+param: 293
+title: Effect 2 phaser mix
+summary: How much phaser is heard.
+keywords: [effect, phaser mix]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/mod{n}Source
+kind: pluginParam
+param: 316
+title: Mod {n} source
+summary: What mod slot {n} follows: velocity, an LFO, aftertouch, pitch bend or a controller.
+keywords: [modulation, source]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/mod{n}Target
+kind: pluginParam
+param: 324
+title: Mod {n} target
+summary: The setting mod slot {n} moves.
+keywords: [modulation, target]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hexsynth]/params/mod{n}Amount
+kind: pluginParam
+param: 332
+title: Mod {n} amount
+summary: How far mod slot {n} moves its target, up or down.
+keywords: [modulation, amount]
+tags: [plugins, instruments]
+status: draft
+---

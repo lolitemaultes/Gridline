@@ -22,8 +22,18 @@
 #include <memory>
 #include <string>
 #include "MEnv.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::tg {
+
+// A slot's name into its fixed buffer: at most N - 1 bytes, always terminated, the rest zero (as strncpy left it).
+// (Q-17: strncpy with sizeof - 1 made GCC's sanitizer build warn although the copy was right.)
+template <size_t N>
+inline void copyName(char (&dst)[N], const char* s) {
+  const size_t n = s ? std::min(std::strlen(s), N - 1) : 0;
+  if (n) std::memcpy(dst, s, n);
+  std::memset(dst + n, 0, N - n);
+}
 
 namespace legacy {
 // The 0.5 slot model (16 slots, x 0..1 of the slot length, time y = read-back
@@ -45,10 +55,7 @@ struct Slot {
     ++n;
     return true;
   }
-  void setName(const char* s) {
-    std::strncpy(name, s, sizeof name - 1);
-    name[sizeof name - 1] = 0;
-  }
+  void setName(const char* s) { copyName(name, s); }
 };
 
 struct Bank {
@@ -203,6 +210,13 @@ inline constexpr int kSlots = 36;
 inline constexpr int kMaxPts = 640;  // J-42: shipped slots hold up to 602 points
 inline constexpr double kTimeRange = 8.0;  // beats reachable by a time envelope
 inline constexpr double kSyncBeats[6] = {0, 0.25, 0.5, 1, 2, 4};
+// K-504: position sync 6 locks a slot to its own length (pattern start = a multiple of its length
+// since bar 1), for patterns longer than a bar (Shuttle following a Kerf loop). States written
+// before it never hold 6 (they were clamped to 0..5) and play as they did.
+inline constexpr int PosSlot = 6;
+// The longest slot (beats). Up to K-504 every writer kept slots to 16 beats; Shuttle following a
+// Kerf loop writes up to 64 (16 bars of 4/4). Lines read clamp to this.
+inline constexpr double kMaxLen = 64.0;
 enum ForceHold { ForceOff, ForceLast, ForceNext };
 
 using Env = menv::Env<kMaxPts>;
@@ -215,10 +229,7 @@ struct Slot {
   int pos = 5;       // position sync index (0 = restart on trigger, 5 = locked to the 4-beat bar)
   int force = ForceOff;
   bool link = false, keyHeld = false, oneShot = false;
-  void setName(const char* s) {
-    std::strncpy(name, s, sizeof name - 1);
-    name[sizeof name - 1] = 0;
-  }
+  void setName(const char* s) { copyName(name, s); }
   void prepare() { env.prepare(); }
   double eval(double beats) const { return env.eval(beats); }
   // Flat line at y over the slot length.
@@ -232,6 +243,11 @@ struct Slot {
 struct Bank {
   Slot time[kSlots], vol[kSlots];
 };
+
+// K-504: the position-sync period of a slot in beats (0: restart on trigger); PosSlot = its length.
+inline double posSyncBeats(const Slot& s) {
+  return s.pos == PosSlot ? std::max(0.25, static_cast<double>(s.len)) : kSyncBeats[std::clamp(s.pos, 0, 5)];
+}
 
 // Delay (beats) of a time envelope value, and back.
 inline double delayBeats(double y) { return (1.0 - std::clamp(y, 0.0, 1.0)) * kTimeRange; }
@@ -389,7 +405,7 @@ inline const char* parseLine(const char* p, Bank& b) {
   }
   if (s) {
     s->env.clear();
-    s->len = static_cast<float>(len > 0.05 ? std::min(len, 16.0) : 4.0);
+    s->len = static_cast<float>(len > 0.05 ? std::min(len, kMaxLen) : 4.0);
     s->setName(name);
     s->trig = -1, s->pos = 5, s->force = ForceOff, s->link = s->keyHeld = s->oneShot = false;
   }
@@ -405,7 +421,7 @@ inline const char* parseLine(const char* p, Bank& b) {
       p = end;
     }
     if (s)
-      s->env.add(std::clamp(x, 0.0, 16.0), static_cast<float>(std::clamp(v[0], 0.0, 1.0)), static_cast<float>(std::clamp(v[1], -1.0, 1.0)),
+      s->env.add(gl::clampSafe(x, 0.0, std::max(16.0, static_cast<double>(s->len))), static_cast<float>(std::clamp(v[0], 0.0, 1.0)), static_cast<float>(std::clamp(v[1], -1.0, 1.0)),
                  static_cast<uint8_t>(std::clamp(static_cast<int>(v[2]), 0, menv::ModeCount - 1)));
     p = detail::skipSpaces(p);
   }
@@ -422,7 +438,7 @@ inline const char* parseLine(const char* p, Bank& b) {
     }
     if (s) {
       s->trig = static_cast<int>(std::clamp(o[0], -1L, 5L));
-      s->pos = static_cast<int>(std::clamp(o[1], 0L, 5L));
+      s->pos = static_cast<int>(gl::clampSafe(o[1], 0L, static_cast<long>(PosSlot)));
       s->force = static_cast<int>(std::clamp(o[2], 0L, 2L));
       s->link = o[3] != 0, s->keyHeld = o[4] != 0, s->oneShot = o[5] != 0;
     }

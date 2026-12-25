@@ -103,6 +103,26 @@ update::Fetcher fetcher() {
   return [](const std::string& url) { return get(url); };
 }
 
+suite::download::RangeFetcher rangeFetcher() {
+  return [](const std::string& url, uint64_t offset, uint64_t length) { return getRange(url, offset, length); };
+}
+
+namespace detail {
+bool parseContentRange(const std::string& value, uint64_t& first, uint64_t& total) {
+  const size_t b = value.find("bytes ");
+  if (b == std::string::npos) return false;
+  const char* p = value.c_str() + b + 6;
+  char* end = nullptr;
+  const unsigned long long a = std::strtoull(p, &end, 10);
+  if (end == p || *end != '-') return false;
+  const char* slash = std::strchr(end, '/');
+  if (!slash) return false;
+  first = a;
+  total = slash[1] == '*' ? 0 : std::strtoull(slash + 1, nullptr, 10);
+  return true;
+}
+}  // namespace detail
+
 update::Downloader downloader() {
   return [](const std::string& url, const std::string& path, const std::function<void(int64_t, int64_t)>& progress,
             const std::atomic<bool>* cancel, std::string* err) { return download(url, path, progress, cancel, err); };
@@ -144,7 +164,7 @@ bool offlineError(DWORD e) {
 // headers ("Name: value\r\n" each); `etag` receives the answer's ETag.
 bool request(const std::string& url, int timeoutMs, bool api, const std::function<bool(const char*, size_t, int64_t)>& sink, int& status,
              std::string& err, bool& offline, const std::string& extra = std::string(), std::string* etag = nullptr,
-             int* retryAfter = nullptr) {
+             int* retryAfter = nullptr, std::string* contentRange = nullptr) {
   status = 0;
   offline = false;
   if (!detail::httpsOnly(url)) {
@@ -213,6 +233,12 @@ bool request(const std::string& url, int timeoutMs, bool api, const std::functio
     if (WinHttpQueryHeaders(req.h, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_HEADER_NAME_BY_INDEX, wait, &waitLen, WINHTTP_NO_HEADER_INDEX))
       *retryAfter = detail::retryAfterSeconds(narrow(wait));
   }
+  if (contentRange) {
+    wchar_t part[128] = {};
+    DWORD partLen = sizeof part;
+    if (WinHttpQueryHeaders(req.h, WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_HEADER_NAME_BY_INDEX, part, &partLen, WINHTTP_NO_HEADER_INDEX))
+      *contentRange = narrow(part);
+  }
   int64_t total = -1;
   DWORD clen = 0;
   len = sizeof clen;
@@ -276,6 +302,49 @@ update::HttpResult getPage(const std::string& url, int timeoutSeconds) {
 }
 
 update::HttpResult get(const std::string& url, int timeoutSeconds) { return getConditional(url, std::string(), timeoutSeconds); }
+
+suite::download::RangeAnswer getRange(const std::string& url, uint64_t offset, uint64_t length, int timeoutSeconds) {
+  suite::download::RangeAnswer a;
+  if (length == 0) {
+    a.error = "nothing asked for";
+    return a;
+  }
+  a.body.reserve(static_cast<size_t>(std::min<uint64_t>(length, 64ull << 20)));
+  int status = 0;
+  std::string e, part;
+  bool offline = false, tooMuch = false;
+  const std::string range = "Range: bytes=" + std::to_string(offset) + "-" + std::to_string(offset + length - 1) + "\r\n";
+  const bool ok = request(url, timeoutSeconds * 1000, false,
+                          [&](const char* p, size_t n, int64_t) {
+                            if (status != 206) return false;  // the whole file (200) or an error: stop at once
+                            if (a.body.size() + n > length) {
+                              tooMuch = true;
+                              return false;
+                            }
+                            a.body.insert(a.body.end(), reinterpret_cast<const uint8_t*>(p), reinterpret_cast<const uint8_t*>(p) + n);
+                            return true;
+                          },
+                          status, e, offline, range, nullptr, nullptr, &part);
+  a.status = status;
+  uint64_t first = 0, total = 0;
+  if (detail::parseContentRange(part, first, total)) {  // (what the server says it sent, as on Linux and macOS)
+    a.first = first;
+    a.total = total;
+  } else {
+    a.first = offset;
+  }
+  if (status != 206) a.body.clear();
+  if (tooMuch) {
+    a.status = 0;
+    a.error = "the server sent more than the part asked for";
+  } else if (!ok && status == 206) {
+    a.status = 0;
+    a.error = e;
+  }
+  a.offline = offline;
+  if (a.status == 0 && a.error.empty()) a.error = e;
+  return a;
+}
 
 bool downloadContinue(const std::string& url, const std::string& path, const std::function<void(int64_t, int64_t)>& progress,
                       const std::atomic<bool>* cancel, int stallSeconds, std::string* err) {
@@ -497,7 +566,75 @@ int lastRetryAfter(const std::string& text) {
 // curl's allowed protocols: HTTPS, and plain HTTP only for tests' own local server.
 std::string protos(const std::string& url) { return detail::loopbackTest(url) ? "=http,https" : "=https"; }
 
+// The Content-Range of the last response in a header dump ("" when none).
+std::string lastContentRange(const std::string& text) {
+  std::string v;
+  std::stringstream ss(text);
+  for (std::string line; std::getline(ss, line);) {
+    std::string low = line.substr(0, 14);
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (low.rfind("http/", 0) == 0) v.clear();
+    if (low == "content-range:") v = line.substr(14);
+  }
+  return v;
+}
+
 }  // namespace
+
+suite::download::RangeAnswer getRange(const std::string& url, uint64_t offset, uint64_t length, int timeoutSeconds) {
+  suite::download::RangeAnswer a;
+  if (!detail::httpsOnly(url)) {
+    a.error = "not an https:// address";
+    return a;
+  }
+  if (length == 0) {
+    a.error = "nothing asked for";
+    return a;
+  }
+  // (wget cannot be told to stop when a server answers a range with the whole file)
+  const std::string curl = findTool("curl");
+  if (curl.empty()) {
+    a.error = "downloading single plugins needs the curl program";
+    return a;
+  }
+  const fs::path base = scratchBase();
+  const fs::path head = base.string() + ".head", body = base.string() + ".body";
+  const std::string range = std::to_string(offset) + "-" + std::to_string(offset + length - 1);
+  // --max-filesize: a server that ignores the range announces the whole file and curl stops before it.
+  const std::vector<std::string> args = {"curl", "-sS", "-L", "--proto", protos(url), "--proto-redir", protos(url), "--max-redirs", "5",
+                                         "-A", update::userAgent(), "-r", range, "--max-filesize", std::to_string(length + 65536),
+                                         "--max-time", std::to_string(timeoutSeconds), "-D", head.string(), "-o", body.string(), url};
+  const int code = run(curl, args, timeoutSeconds + 5, nullptr, nullptr);
+  const std::string h = readAll(head);
+  a.status = lastStatus(h);
+  if (a.status == 206 && code == 0) {
+    std::error_code ec;
+    const uint64_t got = fs::exists(body, ec) ? static_cast<uint64_t>(fs::file_size(body, ec)) : 0;
+    if (got <= length) {
+      const std::string data = readAll(body);
+      a.body.assign(data.begin(), data.end());
+      uint64_t first = 0, total = 0;
+      if (detail::parseContentRange(lastContentRange(h), first, total)) {
+        a.first = first;
+        a.total = total;
+      } else {
+        a.first = offset;
+      }
+    } else {
+      a.status = 0;
+      a.error = "the server sent more than the part asked for";
+    }
+  } else if (a.status == 206 || a.status == 0) {
+    a.status = 0;
+    a.offline = code == 6 || code == 7 || code == 28 || code == 35;
+    a.error = a.offline ? "no connection" : "curl exited with " + std::to_string(code);
+  }
+  if (a.status != 206) a.body.clear();
+  std::error_code ec;
+  fs::remove(head, ec);
+  fs::remove(body, ec);
+  return a;
+}
 
 namespace {
 update::HttpResult getOnce(const std::string& url, const std::string& etag, int timeoutSeconds, bool api) {

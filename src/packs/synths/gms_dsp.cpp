@@ -22,6 +22,17 @@ namespace gl::packs::synths {
 
 namespace {
 
+// K-481: the output DC blocker, settling to exact silence: once its input is exactly zero and what is left of the
+// previous sound is below -120 dB, it resets, so a silent engine writes zeros (and resting it changes nothing).
+inline double dcOut(dsp::DcBlock& d, double x) {
+  if (x == 0.0 && std::fabs(d.x1) < 1e-6 && std::fabs(d.y1) < 1e-6) {
+    d.reset();
+    return 0.0;
+  }
+  return d.process(x);
+}
+
+
 using namespace gms;
 using dsp::kTwoPi;
 
@@ -148,9 +159,10 @@ struct GmsAux final : AuxData {
 BankPtr fileBank(const std::string& path) {
   static std::mutex mu;
   static std::map<std::string, BankPtr> cache;
+  const std::string key = sampleCache().readingKey(path);
   {
     std::lock_guard<std::mutex> lk(mu);
-    auto it = cache.find(path);
+    auto it = cache.find(key);
     if (it != cache.end()) return it->second;
   }
   SamplePtr s = sampleCache().get(path);
@@ -164,7 +176,7 @@ BankPtr fileBank(const std::string& path) {
   if (!b && sampleCache().isPending(path)) return b;  // still loading: asked again at the next build
   std::lock_guard<std::mutex> lk(mu);
   if (cache.size() > 256) cache.clear();
-  cache[path] = b;
+  cache[key] = b;
   return b;
 }
 
@@ -550,9 +562,11 @@ class GmsGen final : public Generator {
     o2Phase_ = prm(s, GOsc2Phase, 0), o2Retrig_ = prmb(s, GOsc2Retrig), o2Inv_ = prmb(s, GOsc2Invert);
     velAmt_ = prm(s, GVelAmt, 0), velDest_ = prmi(s, GVelDest, 0);
     fx_.configure(s, sr_, tempo_);
+    dcL_.setFreq(sr_, 5.0), dcR_.setFreq(sr_, 5.0);  // K-481
   }
 
   void onNoteOn(uint32_t id, double pitch, float vel) override {
+    lastVel_ = vel;
     if (lfoRetrig_[0]) lfoPh_[0] = 0;
     if (lfoRetrig_[1]) lfoPh_[1] = 0;
     const double from = lastNote_ < 0 ? pitch : lastNote_;
@@ -622,6 +636,7 @@ class GmsGen final : public Generator {
   void onKill() override {
     for (auto& v : voices_) v.on = false;
     fx_.reset();
+    dcL_.reset(), dcR_.reset();
   }
 
   double lfoValue(int k) const {
@@ -634,9 +649,12 @@ class GmsGen final : public Generator {
     }
   }
   double lfoHz(int k) const {
-    if (lfoSync_[k] == LyFree) return lfoRate_[k];
+    // K-535 (user decision 2026-12-15): the LFOs are shared by every voice, so the velocity targets LFO 1 / 2 rate scale the
+    // rate by the most recent note's velocity (×2^(4·amount·velocity), as the other targets; they did nothing)
+    const double velK = velDest_ == (k == 0 ? VdLfo1Rate : VdLfo2Rate) ? std::exp2(4.0 * velAmt_ * lastVel_) : 1.0;
+    if (lfoSync_[k] == LyFree) return lfoRate_[k] * velK;
     const double beats = kDivBeatsG[lfoDiv_[k]] * (lfoSync_[k] == LyBeats4 ? 4.0 : 1.0);
-    return tempo_ / 60.0 / beats;
+    return tempo_ / 60.0 / beats * velK;
   }
   // Envelope step: exponential approach with time constant T (seconds).
   double rate(double T) const { return std::min(1.0, 8.82 / (std::max(1e-4, T) * sr_)); }
@@ -823,8 +841,9 @@ class GmsGen final : public Generator {
       // Output pan of the reference (J-33): L = (1 − p), R = p with p = 0..1, i.e. 0.5 per side at centre.
       const double gl = std::clamp(0.5 * (1.0 - pan_), 0.0, 1.0), gr = std::clamp(0.5 * (1.0 + pan_), 0.0, 1.0);
       for (int i = 0; i < len; ++i) {
-        L[pos + i] += bl[i] * static_cast<float>(gl);
-        R[pos + i] += br[i] * static_cast<float>(gr);
+        // K-481: synced and off-centre waves left a DC offset on the output (4.5 % of RMS on Sync lead)
+        L[pos + i] += static_cast<float>(dcOut(dcL_, bl[i] * gl));
+        R[pos + i] += static_cast<float>(dcOut(dcR_, br[i] * gr));
       }
     }
   }
@@ -835,6 +854,7 @@ class GmsGen final : public Generator {
   double oscSemi_[kOscs] = {0, 0, 0};
   double sr_ = 44100, tempo_ = 120, pitch_ = 0, lastNote_ = -1, bend_ = 0;
   float volume_ = 1, pan_ = 0;
+  dsp::DcBlock dcL_, dcR_;  // K-481
   bool velVol_ = true, slide_ = false, mono_ = false, uniRetrig_ = false, o2Retrig_ = false, o2Inv_ = false;
   double ampA_ = 0.002, ampD_ = 1.5, ampS_ = 0.8, ampR_ = 0.4, slideT_ = 0.06;
   double cutoff_ = 9000, reso_ = 0.1, key_ = 0;
@@ -848,7 +868,7 @@ class GmsGen final : public Generator {
   double lfoNow_[2] = {0, 0};
   double uniRatio_[kMaxUni] = {}, uniPhase_ = 0;
   float uniL_[kMaxUni] = {}, uniR_[kMaxUni] = {};
-  double noise_ = 0, m2_ = 0, m3_ = 0, modAmt_ = 0, o2Phase_ = 0, velAmt_ = 0;
+  double noise_ = 0, m2_ = 0, m3_ = 0, modAmt_ = 0, o2Phase_ = 0, velAmt_ = 0, lastVel_ = 0;
   int modKind_ = GkFm, velDest_ = 0;
   uint64_t clock_ = 0;
   GmsFx fx_;

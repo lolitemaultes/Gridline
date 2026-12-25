@@ -4,6 +4,10 @@
 // folders and user folders. Smart search over everything (type: tag: bpm:
 // key: len:), sample preview with tempo sync, waveform + file info panel,
 // tags, drag & drop to every window (BrowserUi.h).
+#include "PixelGrid.h"
+#include "A11yKeys.h"
+#include "A11yTree.h"  // K-475 A8
+#include <optional>
 #include <algorithm>
 #include <iterator>
 #include <cctype>
@@ -19,6 +23,8 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <cfloat>
+#include "GsfLive.h"
 #include "GrooveUi.h"
 #include "LfoUi.h"
 #include "StageView.h"
@@ -31,6 +37,7 @@
 #include "DrumKitUi.h"
 #include "../core/HydrogenKit.h"
 #include "../core/I18n.h"
+#include "../core/BrowserQueryEdit.h"
 #include "../core/PatternAutomation.h"
 #include "Keys.h"
 #include "../../third_party/imgui/imgui.h"
@@ -51,11 +58,16 @@
 #include "StemsUi.h"
 #include "ExternalDragUi.h"
 #include "HostedUi.h"
-#include "LiveLook.h"
 #include "LayoutPresets.h"
+#include "PreviewPanel.h"
+#include "PreviewPlayer.h"
+#include "A11yKeys.h"
+#include "../core/ClipSources.h"
 #include "LayoutShellUi.h"
+#include "LayoutStyleUi.h"
 #include "Theme.h"
 #include "TrackerLook.h"
+#include "TrackerRow.h"
 #include "TrackerPages.h"
 #include "TrackerView.h"
 #include "UrlImportUi.h"
@@ -65,9 +77,11 @@
 #include "../packs/PacksUi.h"
 #include "../packs/samplers/patchplayer.h"
 #include "../core/SafeFs.h"
-#include "../core/TrackModes.h"
 #include "../core/BrowserTabs.h"
 #include "../core/BrowserHidden.h"
+#include "../core/ClampSafe.h"
+#include "../core/KeyCaps.h"
+#include "../packs/modulation/modulation_ui.h"
 
 namespace gl {
 
@@ -77,6 +91,85 @@ namespace role = theme::role;
 using browse::Kind;
 
 namespace {
+
+// K-499 item 8 (GitHub #93): every Browser pop-up in the app's menu style: at least kMenuMinW wide (logical
+// px, so 160 at 100 % and twice that in device px at 200 %), the app's own window padding (a pop-up opened
+// inside a panel that drew with no padding took that), and its caption a menu section heading.
+constexpr float kMenuMinW = 160.0f;
+constexpr float kMenuRowSpacing = 6.0f;  // the app's row spacing (Theme.cpp: ItemSpacing.y), as its other menus
+struct MenuRecord {
+  std::string name;
+  float width = 0, padX = 0, padY = 0, spacingY = 0;
+  float shortcutGap = 0;  // the gap before a shortcut (the menu's column spacing)
+  std::string heading;  // the caption drawn as a section heading ("" = none)
+};
+std::vector<MenuRecord> devMenusNow, devMenusLast;  // dev ("browser menus"): the pop-ups open this / last frame
+int devMenusFrame = -1;
+std::string devBrMenuOpen;  // dev ("browser menuopen <name>"): opened by its own site on the next frame
+
+void menuRecord(const char* id) {
+  const int f = ImGui::GetFrameCount();
+  if (f != devMenusFrame) devMenusLast.swap(devMenusNow), devMenusNow.clear(), devMenusFrame = f;
+  const ImGuiWindow* w = ImGui::GetCurrentWindow();
+  MenuRecord r;
+  r.name = id[0] == '#' && id[1] == '#' ? id + 2 : id;
+  r.width = w->Size.x, r.padX = w->WindowPadding.x, r.padY = w->WindowPadding.y, r.spacingY = ImGui::GetStyle().ItemSpacing.y;
+  r.shortcutGap = static_cast<float>(w->DC.MenuColumns.Spacing);
+  devMenusNow.push_back(r);
+}
+// Ends a pop-up begun with menuItemPopup / menuPopup / menuWindowPopup.
+void menuEnd() {
+  ImGui::PopStyleVar();
+  ImGui::EndPopup();
+}
+// The dev opener: true once for `id` (its site then opens it as a right-click would).
+bool devOpens(const char* id) {
+  if (devBrMenuOpen.empty() || devBrMenuOpen != (id[0] == '#' && id[1] == '#' ? id + 2 : id)) return false;
+  devBrMenuOpen.clear();
+  return true;
+}
+void menuNext() {
+  ImGui::SetNextWindowSizeConstraints(ImVec2(kMenuMinW, 0), ImVec2(FLT_MAX, FLT_MAX));
+  // The rows and the gap before a shortcut: the app's menu spacing (the Browser's panels draw theirs
+  // tighter, and a pop-up took that; the shortcut column takes its gap at Begin, so pushed before it).
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(theme::kS2, kMenuRowSpacing));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS2, theme::kS2));
+}
+// After the Begin: the padding goes; the spacing stays for an open menu until menuEnd.
+void menuBegun(const char* id, bool open) {
+  ImGui::PopStyleVar();
+  if (open) menuRecord(id);
+  else ImGui::PopStyleVar();
+}
+// BeginPopupContextItem / BeginPopup / BeginPopupContextWindow in the menu style (EndPopup as usual).
+bool menuItemPopup(const char* id, ImGuiPopupFlags flags = ImGuiPopupFlags_MouseButtonRight) {
+  if (devOpens(id)) ImGui::OpenPopup(id);
+  menuNext();
+  const bool open = ImGui::BeginPopupContextItem(id, flags);
+  menuBegun(id, open);
+  return open;
+}
+bool menuPopup(const char* id) {
+  if (devOpens(id)) ImGui::OpenPopup(id);
+  menuNext();
+  const bool open = ImGui::BeginPopup(id);
+  menuBegun(id, open);
+  return open;
+}
+bool menuWindowPopup(const char* id, ImGuiPopupFlags flags) {
+  if (devOpens(id)) ImGui::OpenPopup(id);
+  menuNext();
+  const bool open = ImGui::BeginPopupContextWindow(id, flags);
+  menuBegun(id, open);
+  return open;
+}
+// A pop-up's caption (a folder's name, "Start on"): a section heading as the app's menus draw them
+// (none where the style's menus have no title rows: Clips).
+void menuCaption(const char* text) {
+  if (!layoutui::menuTitles()) return;
+  ImGui::SeparatorText(text);
+  if (!devMenusNow.empty()) devMenusNow.back().heading = text;
+}
 
 std::string lower(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -148,6 +241,21 @@ bool isDirCached(const fs::path& dir, double now) {
   if (e.stamp < 0 || now - e.stamp >= 3.0) {
     std::error_code ec;
     e.dir = fs::is_directory(dir, ec);
+    e.stamp = now;
+  }
+  return e.dir;
+}
+
+// K-486 (coordinator 12-18): whether a project's Audio folder holds audio the browser lists, cached like isDirCached
+// (rechecked every 3 s; the scan stops at the first audio file). Scribe's analysis files (.glpitch) live there too and
+// made an empty-looking "Project audio" node appear after an analysis.
+std::map<std::string, DirFlag> audioFlags;
+
+bool hasAudioCached(const fs::path& dir, double now) {
+  if (remotefs::isRemote(dir.string())) return isDirCached(dir, now);  // K-42: never scanned on the interface thread
+  DirFlag& e = audioFlags[dir.string()];
+  if (e.stamp < 0 || now - e.stamp >= 3.0) {
+    e.dir = browse::hasListedAudio(dir.string());
     e.stamp = now;
   }
   return e.dir;
@@ -326,12 +434,6 @@ const browse::TabEntry* shownFolderTab() {
   const browse::TabEntry& t = tabs[static_cast<size_t>(curTab)];
   return t.kind == browse::TabKind::Folder ? &t : nullptr;
 }
-// The k-th folder tab's index in `tabs` (the Clips and Smooth places), or -1.
-int folderTabIndex(int k) {
-  for (size_t i = 0; i < tabs.size(); ++i)
-    if (tabs[i].kind == browse::TabKind::Folder && k-- == 0) return static_cast<int>(i);
-  return -1;
-}
 int folderTabCount() { return static_cast<int>(browse::folderTabPaths(tabs).size()); }
 // Adds `path` as a folder tab and shows it.
 void addFolderTabNow(App& a, const std::string& path) {
@@ -359,8 +461,14 @@ void askFolderTab(App& a) {
   a.fileDialog.exts = {"/"};  // folder mode
   a.fileDialog.onOk = [&a](const std::string& path) { addFolderTabNow(a, path); };
 }
-std::string selPath;  // file shown in the info panel
+std::string selPath;  // file shown in the preview's panel
+preview::Source selSource;  // K-612: picked under "Samples used": the song's sound the file stands for (else none)
 char filterBuf[128] = "";  // the search field's text
+// K-478 B2: "More like this": the list is ranked by likeness to this sound, whatever the search field says besides.
+struct Like {
+  std::string path;  // "" while it is off
+  bool anyType = false, samePack = false;
+} like;
 
 // Collapse all folders (the toolbar button, the tree's right-click menu). Every open state the tree
 // uses lives in its window's storage, kept for the session like any fold made by hand: every id a
@@ -387,11 +495,8 @@ bool devOpen(const std::string& label) {
 constexpr const char* kStarTag = "starred";
 std::string devSection;  // dev: the section the rows drawn belong to (K-18 "browser rows")
 
-// K-177: white with the white text option. K-112c (round 19): Live draws the browser's glyphs in one
-// quiet ink, as every ref's browser does (211, 094, 329); the role colours stay Studio's.
-// K-112D: the Smooth layout's browser (its shell built).
-bool lgFindLook(const App& a) { return layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic); }
-ImU32 roleCol(uint32_t r, float a = 0.9f) { return livelook::active(app()) || lgFindLook(app()) ? theme::withAlpha(pal().textDim, a) : theme::tintRole(r, a); }
+// K-177: white with the white text option.
+ImU32 roleCol(uint32_t r, float a = 0.9f) { return theme::tintRole(r, a); }
 
 // The Tracker's browser: drawn with the header band's pieces (TrackerLook.h). Raised bevel boxes on
 // the band's face, the tree in a sunken well with the band's bevel scroll bar, square row highlights,
@@ -495,7 +600,7 @@ void navNote(float indent, ImGuiID openId = 0, bool open = false, const std::str
 // The keyboard cursor's outline on a row that does not show a selection of its own.
 void navOutline(ImDrawList* dl, ImVec2 q, float w, float h, bool selected) {
   if (!nav.focused || selected || ImGui::GetItemID() != nav.cursor) return;
-  dl->AddRect(ImVec2(q.x + 0.5f, q.y + 0.5f), ImVec2(q.x + w - 0.5f, q.y + h - 0.5f), theme::withAlpha(pal().hot, 0.6f), trkLook() ? 0.0f : theme::kRadiusSm);
+  dl->AddRect(q, ImVec2(q.x + w, q.y + h), theme::withAlpha(pal().hot, pal().high ? 0.8f : pixelgrid::hairline(0.6f, 0.5f)), trkLook() ? 0.0f : theme::radiusSm());
 }
 
 // A row's click and double-click from the keys (the row just drawn). A file takes the move as a
@@ -523,6 +628,7 @@ struct RowNav {
   bool open = false;
   const char* path = nullptr;
   const char* pluginType = nullptr;  // K-450: a plugin row: the plugin's own icon instead of `icon`
+  const preview::Source* sound = nullptr;  // K-612: a row that plays a sound: it shows whether it does
 };
 bool browserRow(const char* id, ui::Icon icon, const char* name, const char* detail, float indent, bool* dbl, ImU32 iconCol = 0,
                 bool selected = false, bool star = false, bool* starHit = nullptr, RowNav rn = {}) {
@@ -532,12 +638,19 @@ bool browserRow(const char* id, ui::Icon icon, const char* name, const char* det
   ImVec2 q = ImGui::GetCursorScreenPos();
   float w = ImGui::GetContentRegionAvail().x;
   bool clicked = ImGui::InvisibleButton("##row", ImVec2(std::max(w, 1.0f), gRowH));
+  gsf::live::item(("tree/row[#node:" + gsf::live::idKey(ImGui::GetItemID()) + "]").c_str());  // K-482 H1: a file, plugin or preset row
   bool hov = ImGui::IsItemHovered();
   if (dbl) *dbl = hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
   if (clicked) nav.cursor = ImGui::GetItemID();  // K-160: the keys go on from the row clicked
   navNote(indent, rn.openId, rn.open, rn.path ? rn.path : "");
   if (!rn.openId) navClicks(clicked, dbl, rn.path != nullptr);
   else nav.synth = false;
+  if (a11ytree::collecting()) {  // K-475 A8: a folder row is a tree item (open or closed), a file or plugin row a list item
+    a11ytree::node(rn.openId ? a11y::Role::TreeItem : a11y::Role::ListItem, name ? name : "", detail ? detail : "");
+    if (rn.sound && preview::plays(a, *rn.sound)) a11ytree::node(a11y::Role::ListItem, name ? name : "", i18n::tr("playing"));
+    a11ytree::states(static_cast<uint16_t>((selected ? a11y::state::Selected : 0) |
+                                           (rn.openId ? (rn.open ? a11y::state::Expanded : a11y::state::Collapsed) : 0)));
+  }
   ImDrawList* dl = ImGui::GetWindowDrawList();
   // Checkpoint 31 (Smooth layout): a list as 158 and 111 draw it: the chosen row a grey band (no
   // orange edge), a folder row led by its disclosure chevron instead of a coloured folder.
@@ -546,28 +659,23 @@ bool browserRow(const char* id, ui::Icon icon, const char* name, const char* det
   const bool lg = false;
   const bool trk = trkLook(a);
   if (trk) {  // the Tracker: square highlights, as its Files page and file lists
-    if (selected) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), theme::withAlpha(P.surface600, 0.95f));
+    if (selected) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), trackerview::rowSelected(P));
     else if (hov || ImGui::IsItemActive()) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), theme::withAlpha(P.surface700, ImGui::IsItemActive() ? 0.9f : 0.6f));
   } else {  // (K-452: Smooth's list too: it had a grey band for the chosen row)
-    if (selected) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), theme::withAlpha(P.hot, 0.16f), theme::kRadiusSm);
-    if (hov || ImGui::IsItemActive()) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), ImGui::IsItemActive() ? P.surface700 : P.surface800, theme::kRadiusSm);
+    if (selected) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), theme::withAlpha(P.hot, 0.16f), theme::radiusSm());
+    if (hov || ImGui::IsItemActive()) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), ImGui::IsItemActive() ? P.surface700 : P.surface800, theme::radiusSm());
     if (selected) dl->AddRectFilled(q, ImVec2(q.x + 2, q.y + gRowH), P.hot);
   }
   navOutline(dl, q, w, gRowH, selected);
   float x = q.x + indent;
-  // Tree guide: dotted stem down the indent with a tick into the row (the Smooth layout's list has none, 158;
-  // nor Clips: the refs' lists have no guides, 211, 094, 329).
-  if (indent > 0 && !lg && !livelook::active(a)) {
+  // Tree guide: dotted stem down the indent with a tick into the row (the Smooth layout's list has none, 158).
+  if (indent > 0 && !lg) {
     const trackerview::Aliased hard(trk ? dl : nullptr);  // the Tracker: hard pixel dots
     const ImU32 gc = theme::withAlpha(P.lineStrong, 0.7f);
     const float gx = std::round(x - 3);
     for (float y = q.y; y < q.y + gRowH; y += 3) dl->AddLine(ImVec2(gx, y), ImVec2(gx, y + 1), gc);
     for (float xx = gx + 2; xx < x + 2; xx += 3) dl->AddLine(ImVec2(xx, q.y + gRowH * 0.5f), ImVec2(xx + 1, q.y + gRowH * 0.5f), gc);
   }
-  // K-112c (round 32): in the Clips layout a folder that opens shows a disclosure arrow in its indent,
-  // as the refs' lists (211, 094, 093); the indent was left blank.
-  if (rn.openId && indent >= 12 && livelook::active(a))
-    ui::drawIcon(dl, rn.open ? ui::Icon::ChevronDown : ui::Icon::Chevron, ImVec2(std::round(x - 5), q.y + gRowH * 0.5f), 8, hov ? P.text : P.textDim);
   // Icons are tinted by kind (instruments, effects, note effects, folders, audio).
   ImU32 ic = iconCol ? iconCol : P.textFaint;
   if (!iconCol && lg) {  // R09-09: Smooth's list glyphs are grey, folders in its blue, as 111 and 252 draw them
@@ -582,7 +690,8 @@ bool browserRow(const char* id, ui::Icon icon, const char* name, const char* det
     }
   if (lg && icon == ui::Icon::Folder && rn.openId)
     ui::drawIcon(dl, rn.open ? ui::Icon::ChevronDown : ui::Icon::Chevron, ImVec2(x + 8, q.y + gRowH * 0.5f), 9, hov ? P.text : P.textDim);
-  else if (!rn.pluginType || !ui::drawPluginIcon(dl, rn.pluginType, ImVec2(x + 7, q.y + gRowH * 0.5f), 14, ui::PluginIconSurface::Browser)) {
+  else if (rn.sound && preview::rowMark(a, dl, *rn.sound, hov, ImVec2(x + 8, q.y + gRowH * 0.5f), 12)) {
+  } else if (!rn.pluginType || !ui::drawPluginIcon(dl, rn.pluginType, ImVec2(x + 7, q.y + gRowH * 0.5f), 14, ui::PluginIconSurface::Browser)) {
     if (rn.pluginType) ui::notePluginIconFallback(rn.pluginType, ui::PluginIconSurface::Browser);
     ui::drawIcon(dl, icon, ImVec2(x + 8, q.y + gRowH * 0.5f), 12, hov ? P.text : ic);
   }
@@ -613,8 +722,9 @@ bool browserRow(const char* id, ui::Icon icon, const char* name, const char* det
                 trk && selected ? trackerview::valueInk() : P.textFaint, detail);
     detailW += dw + 12;
   }
-  theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(x + 22, std::round(q.y + (gRowH - 13) * 0.5f) - 1),
-                      w - indent - 30 - detailW, selected ? P.text : P.text, name);
+  const bool sounds = rn.sound && preview::plays(a, *rn.sound);
+  theme::textEllipsis(dl, sounds ? a.fontBold : a.fontRegular, theme::kFontCaption + 1, ImVec2(x + 22, std::round(q.y + (gRowH - 13) * 0.5f) - 1),
+                      w - indent - 30 - detailW, P.text, name);
   ImGui::PopID();
   return clicked;
 }
@@ -651,7 +761,9 @@ bool sectionHeader(const char* title, int count, bool defaultOpen, uint32_t role
   const bool mark = takeEyeMark();  // GitHub #58: a hidden folder's section (Show hidden): the eye-off mark
   const bool markHov = mark && ImGui::IsMouseHoveringRect(ImVec2(q.x + w - kEyeMarkW, q.y), ImVec2(q.x + w, q.y + 26)) &&
                        ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-  if (ImGui::InvisibleButton("##hdr", ImVec2(std::max(w, 1.0f), 26)) && !secondOfDouble()) {
+  const bool hdrHit = ImGui::InvisibleButton("##hdr", ImVec2(std::max(w, 1.0f), 26));
+  gsf::live::item(("tree/section[#node:" + gsf::live::idKey(ImGui::GetItemID()) + "]").c_str());  // K-482 H1: a folder / section header
+  if (hdrHit && !secondOfDouble()) {
     if (markHov) {
       eyeHit = true;
     } else {
@@ -661,21 +773,20 @@ bool sectionHeader(const char* title, int count, bool defaultOpen, uint32_t role
     nav.cursor = ImGui::GetItemID();  // K-160
   }
   bool hov = ImGui::IsItemHovered();
+  if (a11ytree::collecting()) {  // K-475 A8: a section is a tree item with its title, its count and whether it is open
+    a11ytree::node(a11y::Role::TreeItem, a11y::labelText(translate ? i18n::tr(title) : title), count >= 0 ? std::to_string(count) : std::string());
+    a11ytree::states(open ? a11y::state::Expanded : a11y::state::Collapsed);
+  }
   lastHeader = HeaderHit{ImGui::GetItemID(), q, ImVec2(q.x + w, q.y + 26)};
   devSection = title;
   navNote(-1, id, open);  // K-160
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const bool liveRow = livelook::active(a);  // K-112c (round 19): a flat list row, as the refs' browser lists (211, 094)
-  // Checkpoint 31 (Smooth layout): a flat heading row and a quiet chevron, as the list rows below it (158).
-  const bool lgRow = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
   const bool trk = trkLook(a);
   if (trk) {  // the Tracker: a raised bevel strip, as the band's list headings (pressed while held)
     trackerview::bevelBox(dl, ImVec2(q.x, q.y + 1), ImVec2(q.x + w, q.y + 25), ImGui::IsItemActive());
     if (hov && !ImGui::IsItemActive()) dl->AddRectFilled(ImVec2(q.x + 2, q.y + 3), ImVec2(q.x + w - 2, q.y + 23), theme::withAlpha(P.surface600, 0.6f));
-  } else if (!liveRow && !lgRow) {
-    dl->AddRectFilled(q, ImVec2(q.x + w, q.y + 26), hov ? P.surface700 : theme::withAlpha(P.surface800, 0.6f), theme::kRadiusSm);
-  } else if (hov) {
-    dl->AddRectFilled(q, ImVec2(q.x + w, q.y + 26), P.surface700, 0.0f);
+  } else {
+    dl->AddRectFilled(q, ImVec2(q.x + w, q.y + 26), hov ? P.surface700 : theme::withAlpha(P.surface800, 0.6f), theme::radiusSm());
   }
   navOutline(dl, q, w, 26, false);
   ImGui::PopID();
@@ -685,17 +796,13 @@ bool sectionHeader(const char* title, int count, bool defaultOpen, uint32_t role
     if (open) dl->AddTriangleFilled(ImVec2(cx - r - 1, cy - r * 0.6f), ImVec2(cx + r + 1, cy - r * 0.6f), ImVec2(cx, cy + r * 0.9f), P.hot);
     else dl->AddTriangleFilled(ImVec2(cx - r * 0.6f, cy - r - 1), ImVec2(cx - r * 0.6f, cy + r + 1), ImVec2(cx + r * 0.9f, cy), P.textDim);
   } else {
-    ui::drawIcon(dl, open ? ui::Icon::ChevronDown : ui::Icon::Chevron, ImVec2(q.x + 9, q.y + 13), 10, open && !lgRow ? P.hot : P.textDim);
+    ui::drawIcon(dl, open ? ui::Icon::ChevronDown : ui::Icon::Chevron, ImVec2(q.x + 9, q.y + 13), 10, open ? P.hot : P.textDim);
   }
-  ui::drawIcon(dl, icon, ImVec2(q.x + 25, q.y + 13), 12, lgRow ? (hov ? P.text : P.textDim) : roleCol(roleColour));  // checkpoint 32: one quiet colour (111)
+  ui::drawIcon(dl, icon, ImVec2(q.x + 25, q.y + 13), 12, roleCol(roleColour));
   if (icon == ui::Icon::Folder) theme::devNote("folder", roleCol(roleColour));  // K-177 dev: the folder glyph colour
   const std::string label = translate ? i18n::tr(title) : title;  // J-61: tree roots are translated
   const std::string shown = label.substr(0, label.find("##"));     // "##" suffix: id only
-  if (liveRow || lgRow)
-    theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(q.x + 37, theme::textTop(a.fontRegular, theme::kFontCaption + 1, q.y, 26)), w - 37 - 30, P.text,
-                        shown.c_str());
-  else
-    theme::textEllipsis(dl, a.fontBold, theme::kFontCaption + 1, ImVec2(q.x + 37, q.y + 6), w - 37 - 30, P.text, shown.c_str());
+  theme::textEllipsis(dl, a.fontBold, theme::kFontCaption + 1, ImVec2(q.x + 37, q.y + 6), w - 37 - 30, P.text, shown.c_str());
   if (mark) drawEyeMark(dl, q, w, 26, markHov);
   if (count >= 0) {
     std::string c = std::to_string(count);
@@ -757,6 +864,9 @@ void emptyLine(const char* text, float indent = 20) {
   ImGui::TextColored(theme::vec(pal().textFaint), "%s", i18n::tr(text));
   ImGui::Dummy(ImVec2(0, 4));
 }
+
+// K-646: an empty folder's line, with a button that makes a folder in it where that may be.
+void emptyFolderLine(App& a, const std::string& dir, bool pending, const char* text, float indent = 12, float base = 12);
 
 std::string fmtSeconds(double s) {
   char b[32];
@@ -820,6 +930,40 @@ std::string fileDetail(const fs::path& p, Kind k) {
   }
 }
 
+// K-478: the song the rows on screen were chosen for ("Fits this song"); null in every other list.
+const fit::SongContext* fitRows = nullptr;
+
+// Why a sound is in the "Fits this song" list: `detail` the row's one short text ("+3 st", "124bpm", "in key"), the result the hint's
+// words ("In the song's key when moved +3 st · At the song's tempo when stretched to 126 BPM"). "" and `detail` untouched when the song and
+// the sound have nothing to compare.
+std::string fitReason(const std::string& path, std::string& detail) {
+  browse::FileMeta m;
+  if (!fitRows || !browserui::index().lookup(path, m)) return "";
+  const fit::Sound snd = browse::fitSound(m);
+  const fit::Result r = fit::fit(snd, *fitRows, false);
+  std::string key, tempo;
+  const auto with = [](std::string text, const std::string& value) {
+    const size_t at = text.find("%s");
+    return at == std::string::npos ? text : text.replace(at, 2, value);
+  };
+  if (fitRows->keyMask != 0 && snd.pcMask != 0) {
+    const std::string move = (r.transpose < 0 ? "\xE2\x88\x92" : "+") + std::to_string(std::abs(r.transpose)) + " st";
+    if (!r.inKey) detail = i18n::tr("out of key");
+    else if (r.transpose != 0) detail = move;
+    else if (!(snd.loop && snd.bpm > 0)) detail = i18n::tr("in key");  // (a loop in the key keeps its tempo here)
+    key = !r.inKey ? i18n::tr("Out of key") : r.transpose == 0 ? i18n::tr("In the song's key") : with(i18n::tr("In key when moved %s"), move);
+  }
+  if (snd.loop && snd.bpm > 0 && fitRows->bpm > 0) {
+    char at[24];
+    std::snprintf(at, sizeof at, "%.4g BPM", snd.bpm * r.tempoRatio);
+    const double raw = fitRows->bpm / snd.bpm / r.tempoRatio;  // 2 / 0.5: it is at half / double the song's tempo
+    const bool half = raw > 1.5, twice = raw < 0.75;
+    if (std::fabs(r.tempoRatio - 1) < 0.002) tempo = half ? i18n::tr("Half the song's tempo") : twice ? i18n::tr("Double the song's tempo") : i18n::tr("At the song's tempo");
+    else tempo = with(half ? i18n::tr("Half tempo when stretched to %s") : twice ? i18n::tr("Double tempo when stretched to %s") : i18n::tr("In time when stretched to %s"), at);
+  }
+  return key.empty() || tempo.empty() ? key + tempo : key + "  \xC2\xB7  " + tempo;
+}
+
 bool isStarred(const std::string& path) {
   auto t = browserui::index().tagsOf(path);
   return std::find(t.begin(), t.end(), kStarTag) != t.end();
@@ -843,14 +987,20 @@ void toggleStar(const std::string& path) {
 struct DevRow {
   std::string section, path;
   float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  std::string detail;  // a file row's right-hand text
+  std::string reason;  // and its hint, under "Fits this song"
 };
 bool devRowsOn = false;
 std::vector<DevRow> devRowsNow, devRowsLast;
-void devRow(const std::string& path) {
+void devRow(const std::string& path, const std::string& detail = "", const std::string& reason = "") {
   if (!devRowsOn) return;
   const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-  devRowsNow.push_back(DevRow{devSection, path, a.x, a.y, b.x, b.y});
+  devRowsNow.push_back(DevRow{devSection, path, a.x, a.y, b.x, b.y, detail, reason});
 }
+
+// Dev (--dev-input "browser footer [<count>]"): the footer's content ends here of this width; the busy counter shown as <count>/<count>.
+int devBusy = 0;
+float devFootRight = 0, devFootWidth = 0;
 
 struct FileOpsState {
   std::string renaming;     // the row showing the name field
@@ -861,6 +1011,7 @@ struct FileOpsState {
   bool trashFiles = false;  // K-106: asked from the Tracker's Files screen (its own rule, filesLockedWhy)
   bool trashOpen = false;
   std::string browserDrag;  // the browser file row being dragged (moves inside the browser)
+  std::string made;         // K-646: the folder just made, until its name is given (Esc takes it back while it is empty)
 } fops;
 
 // The file operations run from inside the tree (Enter in a name field, a drop on a folder, a
@@ -992,6 +1143,7 @@ void afterMoves(App& a, const fileops::Result& r, const std::string& label) {
   for (auto& f : folders) foldersChanged = fileops::retargetPath(f, top.first, top.second) || foldersChanged;
   if (foldersChanged) saveFolders(a);
   if (hiddenDirs.moved(top.first, top.second)) saveHidden(a);  // GitHub #58: a hidden folder renamed or moved stays hidden
+  browserui::quietFolderMoved(a, top.first, top.second);
   fileops::retargetPath(selPath, top.first, top.second);
   std::vector<fileops::Move> recents;
   for (const auto& rf : a.recentFiles) {
@@ -1008,7 +1160,7 @@ void afterMoves(App& a, const fileops::Result& r, const std::string& label) {
                                                                 clearListings();
                                                               }));
   std::string msg = label + ": " + fs::path(top.second).filename().string();
-  if (refs > 0) msg += "  \xC2\xB7  " + std::to_string(refs) + " " + (refs == 1 ? i18n::tr("project reference updated") : i18n::tr("project references updated"));
+  if (refs > 0) msg += "  \xC2\xB7  " + i18n::plural(static_cast<long>(refs), "%d project reference updated", "%d project references updated");
   a.notify(msg);
 }
 
@@ -1045,6 +1197,76 @@ void moveIntoFolder(App& a, const std::string& src, const std::string& dir) {
   afterMoves(a, r, i18n::tr("Moved"));
 }
 
+// K-646: where "New folder" puts it. The place is the folder tab shown, else the folder clicked last or the folder of the
+// file selected last; else a menu asks.
+struct NewFolderPlace {
+  std::string clicked;   // the folder clicked last, or the selected file's
+  ImGuiID cursor = 0;    // the row the keys stood on when `clicked` was set
+  std::string ask;       // a button in the tree or the footer asked for a folder here (made after the tree is drawn)
+} place;
+void placeAt(const std::string& dir) { place.clicked = dir, place.cursor = nav.cursor; }
+// A folder's row or header was just drawn as `id`: clicked, or reached with the keys, it is the place.
+void placeRow(const std::string& dir, ImGuiID id) {
+  if (id != 0 && nav.cursor == id && place.cursor != id) placeAt(dir);
+}
+
+// Gridline's own folders as the tree lists them (`project`: on the Project tab too).
+struct OwnFolder {
+  const char* title;
+  std::string dir;
+  bool project;
+};
+std::vector<OwnFolder> ownFolders(App& a) {
+  return {{i18n::N_("Recorded"), recordedDir(a), true},          {i18n::N_("Rendered"), renderedDir(a), true},
+          {i18n::N_("Imported"), urlimportui::importedDir(a), true}, {i18n::N_("Stems"), stemsDir(a), true},
+          {i18n::N_("Edited audio"), editedDir(a), true},        {i18n::N_("Seltmann loops"), seltmannLoopsDir(a), true},
+          {i18n::N_("Clipboard files"), browserui::contentDir(a, "Clipboard files"), false},
+          {i18n::N_("Sliced audio"), browserui::contentDir(a, "Sliced audio"), false}};
+}
+
+// The tab that lists `dir`: the one shown when it does, else All or a folder tab (-1: none does).
+constexpr int kShownTab = -2, kAllTab = -3;
+int tabListing(App& a, const std::string& dir) {
+  if (hiddenDirs.covers(dir) && !showHidden) return -1;
+  if (const browse::TabEntry* t = shownFolderTab(); t && fileops::isInside(dir, t->path)) return kShownTab;
+  for (const std::string& f : folders)
+    if (fileops::isInside(dir, f)) return tab == TabAll || tab == TabSounds ? kShownTab : kAllTab;
+  for (const OwnFolder& o : ownFolders(a))
+    if (fileops::isInside(dir, o.dir)) return tab == TabAll || tab == TabSounds || (tab == TabProject && o.project) ? kShownTab : kAllTab;
+  for (size_t i = 0; i < tabs.size(); ++i)
+    if (tabs[i].kind == browse::TabKind::Folder && fileops::isInside(dir, tabs[i].path)) return static_cast<int>(i);
+  return -1;
+}
+
+// A new folder may go into `dir`. Asked every frame, so kept for a few seconds as the listings are; a folder on a web drive
+// is never probed here (making the folder says when it cannot be).
+bool mayMakeIn(App& a, const std::string& dir) {
+  static std::map<std::string, DirFlag> known;
+  static uint64_t rev = ~0ull;
+  if (rev != a.doc.revision()) rev = a.doc.revision(), known.clear();  // (a shared project's folder: the project may have changed)
+  DirFlag& e = known[dir];
+  if (e.stamp < 0 || a.now - e.stamp >= 3.0) {
+    e.stamp = a.now;
+    e.dir = remotefs::isRemote(dir) || (isDirCached(dir, a.now) && lockedWhy(a, dir, true).empty());
+  }
+  return e.dir;
+}
+
+// The folder a new one goes into without asking ("": ask).
+std::string newFolderPlace(App& a) {
+  if (const browse::TabEntry* t = shownFolderTab(); t && mayMakeIn(a, t->path)) return t->path;
+  if (!place.clicked.empty() && tabListing(a, place.clicked) != -1 && mayMakeIn(a, place.clicked)) return place.clicked;
+  return "";
+}
+// A folder's name as the browser shows it.
+std::string folderLabel(App& a, const std::string& dir) {
+  for (const OwnFolder& o : ownFolders(a))
+    if (o.dir == dir) return i18n::tr(o.title);
+  const std::string n = fs::path(dir).filename().string();
+  return n.empty() ? dir : n;
+}
+std::string newFolderHint(App& a, const std::string& dir) { return keycaps::fill(i18n::N_("New folder in %s"), {folderLabel(a, dir)}); }
+
 void newFolderIn(App& a, const std::string& dir) {
   if (std::string why = lockedWhy(a, dir, true); !why.empty()) {
     a.notify(i18n::tr(why.c_str()), true);
@@ -1058,6 +1280,19 @@ void newFolderIn(App& a, const std::string& dir) {
   clearListings();
   forceOpen.insert(dir);
   startRename(r.path);
+  fops.made = r.path;
+}
+
+// "New folder" from a button: the tab that lists `dir` is shown, the folders above it open, then as the menus do it.
+void newFolderShown(App& a, const std::string& dir) {
+  std::error_code ec;
+  for (const OwnFolder& o : ownFolders(a))
+    if (o.dir == dir) fs::create_directories(dir, ec);  // (Gridline's own folders are made when they are first used)
+  filterBuf[0] = 0;  // the tree instead of search results
+  if (const int t = tabListing(a, dir); t >= 0) showTabAt(t);
+  else if (t == kAllTab) showKind(TabAll);
+  for (fs::path p = fs::path(dir).parent_path(); p.has_relative_path() && tabListing(a, p.string()) != -1; p = p.parent_path()) forceOpen.insert(p.string());
+  newFolderIn(a, dir);
 }
 
 // The name field of the row being renamed, drawn instead of its name. True when drawn.
@@ -1070,9 +1305,9 @@ bool renameRow(App& a, const fs::path& p, float indent, ui::Icon icon, ImU32 ico
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const bool trk = trkLook(a);
   if (trk) {
-    dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), theme::withAlpha(P.surface600, 0.95f));
+    dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), trackerview::rowSelected(P));
   } else {
-    dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), P.surface800, theme::kRadiusSm);
+    dl->AddRectFilled(q, ImVec2(q.x + w, q.y + gRowH), P.surface800, theme::radiusSm());
     dl->AddRectFilled(q, ImVec2(q.x + 2, q.y + gRowH), P.hot);
   }
   const float x = q.x + indent;
@@ -1110,16 +1345,23 @@ bool renameRow(App& a, const fs::path& p, float indent, ui::Icon icon, ImU32 ico
   ImGui::PopID();
   const std::string path = p.string();
   if (escape) {
+    if (fops.made == path) {  // K-646: just made and not named: it goes again (a folder with anything in it stays)
+      fs::remove(p, ec);
+      clearListings();
+    }
+    fops.made.clear();
     fops.renaming.clear();
     fops.error.clear();
   } else if (enter || left) {
     const std::string err = commitRename(a, path, fops.buf);
     if (err.empty()) {
+      fops.made.clear();
       fops.renaming.clear();
     } else if (enter) {
       fops.error = err;
       fops.focus = true;
     } else {
+      fops.made.clear();
       fops.renaming.clear();  // clicked away: the name stays as it was, the reason as a notification
       a.notify(err, true);
     }
@@ -1155,6 +1397,7 @@ void acceptMoveInto(App& a, const std::string& dir) {
 // A folder row (in a tree): drag source, drop target, its menu.
 void folderRowExtras(App& a, const fs::path& dir) {
   const std::string d = dir.string();
+  placeRow(d, ImGui::GetItemID());  // K-646
   if (ImGui::BeginDragDropSource()) {
     ImGui::SetDragDropPayload("GL_BFOLDER", d.data(), d.size());
     ui::DragPreview(ui::Icon::Folder, dir.filename().string().c_str());
@@ -1165,30 +1408,12 @@ void folderRowExtras(App& a, const fs::path& dir) {
     ImGui::EndDragDropTarget();
   }
   ImGui::PushID(d.c_str());
-  if (ImGui::BeginPopupContextItem("##dctx")) {
+  if (menuItemPopup("##dctx")) {
     const std::string why = lockedWhy(a, d);
-    const bool live = livelook::active(a);
-    if (live) {  // K-112 (Live): delete, rename, the folder's own rows, new folder, view. No title row.
-      if (opItem("Move to the trash...", why, "Del")) fops.trashAsk = d, fops.trashOpen = true;
-      ImGui::Separator();
-      if (opItem("Rename", why)) startRename(d);
-      ImGui::Separator();
-    } else {
-      ImGui::TextDisabled("%s", theme::fitText(dir.filename().string().c_str(), 260));
-    }
+    menuCaption(theme::fitText(dir.filename().string().c_str(), 260));
     if (hydrogen::isKitFolder(d)) {  // K-162: a drum kit's folder (checked only while the menu is open)
       if (ImGui::MenuItem(i18n::tr("Load drum kit"))) drumkitui::load(a, d);
       ImGui::Separator();
-    }
-    if (live) {
-      if (opItem("New folder", lockedWhy(a, d, true))) newFolderIn(a, d);
-      if (ImGui::MenuItem(i18n::tr("Add as a place"))) addFolderTabNow(a, d);  // GitHub #74: the folder among the places
-      revealItem(a, d);  // K-445
-      hideMenuItem(a, d);  // GitHub #58
-      collapseAllItem();
-      ImGui::EndPopup();
-      ImGui::PopID();
-      return;
     }
     if (opItem("New folder", lockedWhy(a, d, true))) newFolderIn(a, d);
     if (opItem("Rename", why)) startRename(d);
@@ -1196,15 +1421,17 @@ void folderRowExtras(App& a, const fs::path& dir) {
     ImGui::Separator();
     if (ImGui::MenuItem(i18n::tr("Open as a tab"))) addFolderTabNow(a, d);  // GitHub #74
     revealItem(a, d);  // K-445
+    browserui::listenMenuItem(a, d);  // K-478 B6
     hideMenuItem(a, d);  // GitHub #58
     collapseAllItem();
-    ImGui::EndPopup();
+    menuEnd();
   }
   ImGui::PopID();
 }
 
 // A browser root's section header (just drawn): drops move into it, right-click: New folder.
 void rootHeaderExtras(App& a, const std::string& dir, const HeaderHit& h) {
+  placeRow(dir, h.id);  // K-646
   if (h.id != 0 && ImGui::GetDragDropPayload() && ImGui::BeginDragDropTargetCustom(ImRect(h.min, h.max), h.id)) {
     acceptMoveInto(a, dir);
     ImGui::EndDragDropTarget();
@@ -1214,7 +1441,7 @@ bool rootHeaderMenu(const HeaderHit& h, const char* id) {
   if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) && ImGui::IsMouseHoveringRect(h.min, h.max) &&
       ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup))
     ImGui::OpenPopup(id);
-  return ImGui::BeginPopup(id);
+  return menuPopup(id);
 }
 
 // The trash dialog's action: `fops.trashAsk` to the system trash.
@@ -1277,12 +1504,12 @@ void trashDialog(App& a) {
            it.increment(ec))
         files += it->is_regular_file(ec) ? 1 : 0;
     }
-    ImGui::TextColored(theme::vec(P.textDim), i18n::tr("A folder with %zu files"), files);
+    ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::plural(static_cast<long>(files), "A folder with %d file", "A folder with %d files").c_str());
   }
   const int refs = refsTo(a, fops.trashAsk);
   if (refs > 0) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + kW);
-    ImGui::TextColored(theme::vec(theme::lit(P.danger)), i18n::tr("The open project uses it (%d references): they will be missing until it is put back."), refs);
+    ImGui::TextColored(theme::vec(theme::lit(P.danger)), "%s", i18n::plural(static_cast<long>(refs), "The open project uses it (%d reference): it will be missing until it is put back.", "The open project uses it (%d references): they will be missing until it is put back.").c_str());
     ImGui::PopTextWrapPos();
   }
   ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("It can be restored from the system trash."));
@@ -1301,25 +1528,24 @@ void trashDialog(App& a) {
   ImGui::EndPopup();
 }
 
-void fileContextMenu(App& a, const std::string& ps) {
-  if (!ImGui::BeginPopupContextItem("##fctx")) return;
+// K-478 B2: the list becomes the library's sounds closest to this one. One that was never listened to is listened to now.
+void moreLikeThis(const std::string& path) {
+  browse::FileMeta m;
+  if (!browserui::index().lookup(path, m) || !m.hasLike) browserui::index().analyseSoon(path);
+  like.path = path;
+}
+
+}  // namespace
+void browserui::fileMenuItems(App& a, const std::string& ps, const preview::Source& of) {
   const std::string why = lockedWhy(a, ps);
   const std::string parent = fs::path(ps).parent_path().string();
-  if (livelook::active(a)) {
-    // K-112 (Live): the object menu skeleton: delete, rename, the item's own rows, star and the
-    // folder last. No title row.
-    if (opItem("Move to the trash...", why, "Del")) fops.trashAsk = ps, fops.trashOpen = true;
-    ImGui::Separator();
-    if (opItem("Rename", why)) startRename(ps);
-    ImGui::Separator();
-  } else {
-    ImGui::TextDisabled("%s", theme::fitText(fs::path(ps).filename().string().c_str(), 260));
-    if (ImGui::MenuItem(isStarred(ps) ? i18n::tr("Remove star") : i18n::tr("Star"))) toggleStar(ps);
-  }
+  menuCaption(theme::fitText(fs::path(ps).filename().string().c_str(), 260));
+  if (ImGui::MenuItem(isStarred(ps) ? i18n::tr("Remove star") : i18n::tr("Star"))) toggleStar(ps);
   if (ImGui::MenuItem(i18n::tr("Open / add"))) browserui::openFile(a, ps);
   devNoteRect("brfilemenu");
   if (browse::kindOf(ps) == Kind::Audio) {
-    if (ImGui::MenuItem(i18n::tr("Preview"))) browserui::previewFile(a, ps);
+    if (ImGui::MenuItem(i18n::tr("Preview"))) preview::play(a, of ? of : preview::fileSource(ps), "browser");
+    if (ImGui::MenuItem(i18n::tr("More like this"))) moreLikeThis(ps);  // K-478 B2
     if (ImGui::MenuItem(i18n::tr("Edit in Loupe"))) packs::openFileInLoupe(a, ps);  // the file opens on its own; it is never changed
     if (ImGui::MenuItem(i18n::tr("Open in Seltmann"))) {  // J-107: a new Seltmann channel analyses and chops it
       a.openChannelWindow(a.addInstrument("gl.seltmann", ps));  // K-289: the command names opening it
@@ -1334,19 +1560,29 @@ void fileContextMenu(App& a, const std::string& ps) {
   }
   // K-18: rename, new folder beside it, the trash (only in writable user / Gridline folders).
   ImGui::Separator();
-  if (livelook::active(a)) {
-    if (ImGui::MenuItem(isStarred(ps) ? i18n::tr("Remove star") : i18n::tr("Star"))) toggleStar(ps);
-    if (opItem("New folder", lockedWhy(a, parent, true))) newFolderIn(a, parent);
-    revealItem(a, ps);  // K-445: the folder holding it
-    ImGui::EndPopup();
-    return;
-  }
   if (opItem("Rename", why)) startRename(ps);
   if (opItem("New folder", lockedWhy(a, parent, true))) newFolderIn(a, parent);
   if (opItem("Move to the trash...", why)) fops.trashAsk = ps, fops.trashOpen = true;
   ImGui::Separator();
   revealItem(a, ps);  // K-445: the folder holding it
-  ImGui::EndPopup();
+}
+namespace {
+void fileContextMenu(App& a, const std::string& ps) {
+  if (!menuItemPopup("##fctx")) return;
+  browserui::fileMenuItems(a, ps);
+  menuEnd();
+}
+
+// The selection (its sound, for a row of the song); a sound shown from elsewhere gives the panel back.
+void pickPath(App& a, const std::string& path, const preview::Source& of = {}) {
+  selPath = path, selSource = of;
+  placeAt(fs::path(path).parent_path().string());  // K-646
+  preview::backToSelected(a);
+}
+// K-612: a click on a sound plays it, on the one playing stops it; the second click of a double-click does neither. The keys always play.
+void rowClick(App& a, const preview::Source& s, bool fromKeys) {
+  if (fromKeys) preview::play(a, s, "browser");
+  else if (!secondOfDouble()) preview::toggle(a, s, "browser");
 }
 
 // K-333: one patch of an SF2 file: a click plays it, a double-click or a drag makes a Patch Player
@@ -1356,13 +1592,15 @@ void patchRow(App& a, const std::string& file, const packs::samplers::Sf2Preset&
   char num[16];
   std::snprintf(num, sizeof num, "%03d:%03d", pr.bank, pr.program);
   bool dbl = false;
-  const bool clicked = browserRow(item.c_str(), ui::Icon::Piano, pr.name.c_str(), num, indent, &dbl, iconColOf(Kind::Instrument), item == selPath, false,
-                                  nullptr, RowNav{0, false, item.c_str()});
+  const preview::Source sound = preview::fileSource(item);
+  RowNav rn{0, false, item.c_str()};
+  rn.sound = &sound;
+  const bool clicked = browserRow(item.c_str(), ui::Icon::Piano, pr.name.c_str(), num, indent, &dbl, iconColOf(Kind::Instrument), item == selPath, false, nullptr, rn);
   if (clicked) {
-    selPath = item;
+    pickPath(a, item);
     nav.deferred.clear();
     if (nav.synth && nav.repeat) nav.deferred = item;  // a held key previews where it stops
-    else browserui::previewFile(a, item);
+    else rowClick(a, sound, nav.synth);
     if (nav.synth && !nav.repeat) nav.previewed = item;
   }
   if (dbl) browserui::openFile(a, item);
@@ -1402,7 +1640,7 @@ void patchFileNode(App& a, const fs::path& p, float indent) {
   }
 }
 
-void fileRow(App& a, const fs::path& p, float indent) {
+void fileRow(App& a, const fs::path& p, float indent, const preview::Source& of = {}) {
   const std::string ps = p.string();
   if (packs::samplers::isSoundFontPath(ps)) {
     patchFileNode(a, p, indent);
@@ -1414,21 +1652,33 @@ void fileRow(App& a, const fs::path& p, float indent) {
   std::string name = named ? p.stem().string() : p.filename().string();
   if (renameRow(a, p, indent, iconOf(k), iconColOf(k))) return;  // K-18
   bool dbl = false;
-  const std::string det = fileDetail(p, k);
-  const bool sel = ps == selPath;
-  bool clicked = browserRow(ps.c_str(), iconOf(k), name.c_str(), det.c_str(), indent, &dbl, iconColOf(k), sel, isStarred(ps), nullptr,
-                            RowNav{0, false, ps.c_str()});
+  std::string det = fileDetail(p, k);
+  if (of) {
+    const size_t n = preview::usesOf(a, of).clips.size();
+    det = n > 0 ? i18n::plural(static_cast<long>(n), "%d clip", "%d clips") : std::string(i18n::tr("not used"));
+  }
+  const std::string reason = !of && k == Kind::Audio && fitRows ? fitReason(ps, det) : std::string();
+  const bool sel = ps == selPath && (!selSource || selSource == of);
+  const preview::Source sound = of ? of : preview::fileSource(ps);
+  RowNav rn{0, false, ps.c_str()};
+  if (k == Kind::Audio || k == Kind::Instrument) rn.sound = &sound;
+  bool clicked = browserRow(ps.c_str(), iconOf(k), name.c_str(), det.c_str(), indent, &dbl, iconColOf(k), sel, isStarred(ps), nullptr, rn);
   const bool fromKeys = nav.synth;
   if (clicked) {
-    selPath = ps;
+    pickPath(a, ps, of);
     nav.deferred.clear();
     if ((k == Kind::Audio || k == Kind::Instrument) && fromKeys && nav.repeat) nav.deferred = ps;  // K-160: a held key previews where it stops
-    else if (k == Kind::Audio || k == Kind::Instrument) browserui::previewFile(a, ps);  // K-144: an instrument plays a note
+    else if (k == Kind::Audio || k == Kind::Instrument) rowClick(a, sound, fromKeys);  // K-144: an instrument plays a note
     if ((k == Kind::Audio || k == Kind::Instrument) && fromKeys && !nav.repeat) nav.previewed = ps;
   }
   if (dbl) browserui::openFile(a, ps);
   switch (k) {
     case Kind::Audio:
+      if (!reason.empty()) {
+        ui::Hint(reason);
+        if (ui::HintHovered()) a.setHint(reason);  // the reason itself, not the list's general help line
+        break;
+      }
       ui::Hint("Click or Up / Down: preview \xC2\xB7 double-click or Enter: new sampler channel \xC2\xB7 drag onto the rack, playlist (audio clip), a mixer slot (impulse) or a sampler");
       break;
     case Kind::Midi: ui::Hint("Double-click or drag onto the rack: import \xC2\xB7 drag onto the piano roll: add the notes to the pattern"); break;
@@ -1449,7 +1699,7 @@ void fileRow(App& a, const fs::path& p, float indent) {
       break;
     default: break;
   }
-  devRow(ps);
+  devRow(ps, det, reason);
   ImGui::PushID(ps.c_str());
   fileContextMenu(a, ps);
   ImGui::PopID();
@@ -1457,11 +1707,70 @@ void fileRow(App& a, const fs::path& p, float indent) {
   if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) fops.browserDrag = ps;  // K-18: a move inside the browser
 }
 
+// A row like the folder's own rows: at their indent with their tree line, the words where their icons stand, the button after them.
+void emptyFolderLine(App& a, const std::string& dir, bool pending, const char* text, float indent, float base) {
+  const auto& P = pal();
+  const bool trk = trkLook(a);
+  const ImVec2 q = ImGui::GetCursorScreenPos();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  {
+    const trackerview::Aliased hard(trk ? dl : nullptr);
+    const ImU32 gc = theme::withAlpha(P.lineStrong, 0.7f);
+    for (float x = q.x + indent; x >= q.x + base; x -= 14.0f)  // (the folders above go on below this row)
+      for (float y = q.y; y < q.y + gRowH; y += 3) dl->AddLine(ImVec2(std::round(x - 3), y), ImVec2(std::round(x - 3), y + 1), gc);
+    const float x = q.x + indent;
+    for (float xx = std::round(x - 3) + 2; xx < x + 2; xx += 3) dl->AddLine(ImVec2(xx, q.y + gRowH * 0.5f), ImVec2(xx + 1, q.y + gRowH * 0.5f), gc);
+  }
+  const char* words = i18n::tr(pending ? "Reading this folder" : text);
+  const float x = q.x + indent + 4, size = 20;
+  const float ww = std::ceil(a.fontRegular->CalcTextSizeA(theme::kFontCaption + 1, FLT_MAX, 0, words).x);
+  const float room = q.x + ImGui::GetContentRegionAvail().x - x;
+  const bool button = !pending && mayMakeIn(a, dir) && room > size;
+  const float shown = !button ? room : ww + 6 + size <= room ? ww : 0.0f;  // (no room for both: the button alone, never cut words)
+  if (shown > 0) theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption + 1, ImVec2(x, std::round(q.y + (gRowH - 13) * 0.5f) - 1), shown, P.textFaint, words);
+  if (button) {
+    ImGui::SetCursorScreenPos(ImVec2(x + (shown > 0 ? shown + 6 : 0.0f), q.y + std::floor((gRowH - size) * 0.5f)));
+    ImGui::PushID(dir.c_str());
+    static std::string tip;
+    tip = newFolderHint(a, dir);
+    if (trk ? trkIconButton(a, "newFolderHere", ui::Icon::FolderPlus, false, size, tip.c_str()) : ui::IconButton("newFolderHere", ui::Icon::FolderPlus, false, size, tip.c_str()))
+      place.ask = dir;
+    ImGui::PopID();
+  }
+  ImGui::SetCursorScreenPos(q);
+  ImGui::Dummy(ImVec2(0, gRowH));
+}
+
+// The footer's menu when no place is known: the user's folders, Gridline's own, then "Add folder...".
+void newFolderMenu(App& a, const std::function<void()>& addFolder) {
+  if (!menuPopup("##newfolderpop")) return;
+  menuCaption(i18n::tr("New folder in"));
+  auto row = [](const std::string& dir, const std::string& name) {
+    ImGui::PushID(dir.c_str());
+    if (ImGui::MenuItem(theme::fitText(name.c_str(), 300))) place.ask = dir;
+    ui::Hint(dir);
+    ImGui::PopID();
+  };
+  std::vector<std::string> mine(folders.begin(), folders.end());
+  for (const std::string& f : browse::folderTabPaths(tabs))
+    if (std::find(mine.begin(), mine.end(), f) == mine.end()) mine.push_back(f);
+  bool any = false;
+  for (const std::string& f : mine)
+    if (tabListing(a, f) != -1 && mayMakeIn(a, f)) row(f, folderLabel(a, f)), any = true;
+  if (any) ImGui::Separator();
+  any = false;
+  for (const OwnFolder& o : ownFolders(a))
+    if (tabListing(a, o.dir) != -1 && (mayMakeIn(a, o.dir) || !isDirCached(o.dir, a.now))) row(o.dir, i18n::tr(o.title)), any = true;
+  if (any) ImGui::Separator();
+  if (ImGui::MenuItem(i18n::tr("Add folder..."))) addFolder();
+  menuEnd();
+}
+
 void dirTree(App& a, const fs::path& dir, int depth, float baseIndent = 12.0f) {
   if (depth > 12) return;
   const DirCache& d = listDir(dir, a.now);
   const float indent = baseIndent + depth * 14.0f;
-  if (d.pending) emptyLine("Reading this folder", indent + 20.0f);
+  if (d.pending || (d.dirs.empty() && d.files.empty())) emptyFolderLine(a, dir.string(), d.pending, i18n::N_("This folder is empty"), indent, baseIndent);
   for (const auto& sub : d.dirs) {
     std::string key = sub.string();
     // GitHub #58: a hidden folder is left out, or (Show hidden) drawn dimmed with its eye-off mark
@@ -1491,10 +1800,10 @@ void flFolderNode(App& a, const char* label, const fs::path& dir, float indent, 
   const bool open = treeNode(d, label, -1, indent, roleColour);
   if (hid && eyeHit) showFolder(a, d);
   ImGui::PushID(d.c_str());
-  if (ImGui::BeginPopupContextItem("##flctx")) {
+  if (menuItemPopup("##flctx")) {
     hideMenuItem(a, d);
     collapseAllItem();
-    ImGui::EndPopup();
+    menuEnd();
   }
   ImGui::PopID();
   if (open) dirTree(a, dir, 0, indent + 14);
@@ -1567,63 +1876,30 @@ void pluginRow(App& a, const PluginInfo& p, float indent, const char* detail, bo
     ImGui::EndDragDropSource();
   }
   ImGui::PushID(p.type.c_str());
-  if (ImGui::BeginPopupContextItem("##pctx")) {
+  if (menuItemPopup("##pctx")) {
     if (ImGui::MenuItem(fav ? i18n::tr("Remove from favourites") : i18n::tr("Add to favourites"))) host::setFavourite(p.type, !fav);
     if (ImGui::MenuItem(i18n::tr("Plugin picker"), keys::label("view.pluginPicker"))) browserui::togglePluginPicker();
-    ImGui::EndPopup();
+    menuEnd();
   }
   ImGui::PopID();
   ObjectId target = a.settingsChannel != kNoId ? a.settingsChannel : a.selChannel;
   if (dbl) {
-    if (p.kind == PluginKind::Generator && livelook::active(a)) {
-      // hunt-clips4-1119: in Clips an instrument goes onto the selected MIDI track (replacing its
-      // instrument), as a drop on it does; with an audio or group track (or none) selected, onto a
-      // new MIDI track. It made a channel of its own, shown as a new track, with its editor open.
-      const Song& s = a.doc.song();
-      const int used = trackmodes::usedTrackCount(s);
-      int t = livelook::selectedTrack(a);
-      if (t < 0 || t >= used || trackmodes::modeOf(s, t) == TrackMode::Audio) {
-        t = used;
-      }
-      browserui::DropPlace place;
-      place.track = t;
-      browserui::performPluginDrop(a, p.type, browse::DropTarget::Playlist, place);
-    } else if (p.kind == PluginKind::Generator) {
+    if (p.kind == PluginKind::Generator) {
       a.showNewInstrument(a.addInstrument(p.type));
-    } else if (p.kind == PluginKind::Effect && livelook::active(a)) {
-      // hunt-clips4-1119: in Clips an effect goes onto the selected track (as a drop on its title), or
-      // Main or a return when that is chosen, and shows in the device band. Opening it as the effect
-      // window pinned the band to that mixer track whatever was selected next.
-      const Song& s = a.doc.song();
-      const int t = livelook::selectedTrack(a);
-      const MixerTrack* bus = livelook::chosenBus(a);
-      browserui::DropPlace place;
-      if (!bus && t >= 0 && t < trackmodes::usedTrackCount(s)) {
-        place.track = t;
-        browserui::performPluginDrop(a, p.type, browse::DropTarget::Playlist, place);
-      } else {
-        const ObjectId to = bus ? bus->id : a.selMixer;
-        place.mixer = to;
-        if (browserui::performPluginDrop(a, p.type, browse::DropTarget::MixerTrack, place) && bus) {
-          livelook::busEffectAdded(a, to);
-        }
-      }
     } else if (p.kind == PluginKind::Effect) {
       if (const MixerTrack* t = a.doc.song().mixerTrack(a.selMixer))
-        for (int k = 0; k < kEffectSlots; ++k)
+        for (int k = 0; k < static_cast<int>(t->slots.size()); ++k)
           if (t->slots[static_cast<size_t>(k)].plugin.empty()) {
             a.doc.setSlotPlugin(t->id, k, p.type);
             a.fxEditor = {t->id, k};
             break;
           }
     } else if (target != kNoId) {
-      a.doc.addNoteFx(target, p.type);
-      a.settingsChannel = target;
+      if (packs::modulation::addNoteFxTo(a, target, p.type)) a.settingsChannel = target, a.channelTab = 1;  // K-630: where it shows
     }
   }
   ui::Hint(p.name + " \xC2\xB7 " + p.category + "   " +
-           (p.kind == PluginKind::Generator && livelook::active(a) ? "(double-click: onto the selected MIDI track, or a new one \xC2\xB7 drag onto a track \xC2\xB7 star: favourite)"
-            : p.kind == PluginKind::Generator ? "(double-click or drag onto the channel rack to add \xC2\xB7 star: favourite)"
+           (p.kind == PluginKind::Generator ? "(double-click or drag onto the channel rack to add \xC2\xB7 star: favourite)"
             : p.kind == PluginKind::Effect  ? "(double-click to insert on the selected mixer track, or drag onto a strip or slot)"
                                             : "(double-click to add to the selected channel's note effects)"));
 }
@@ -1654,7 +1930,7 @@ void builtinPlugins(App& a, PluginKind kind, float indent, const char* keyBase, 
       continue;
     }
     const std::string key = std::string(keyBase) + cat;
-    if (!treeNode(key, cat.c_str(), static_cast<int>(list.size()), indent, browserui::categoryRole(cat, static_cast<int>(kind)))) continue;
+    if (!treeNode(key, i18n::tr(cat.c_str()), static_cast<int>(list.size()), indent, browserui::categoryRole(cat, static_cast<int>(kind)))) continue;
     for (const PluginInfo* p : list) pluginRow(a, *p, indent + 14, nullptr, prefs.favourites.count(p->type) > 0);
   }
 }
@@ -1740,7 +2016,7 @@ void installedPlugins(App& a, float indent) {
     if (ss.failed > 0) {
       ImGui::SameLine(0, 8);
       ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3);
-      ImGui::TextColored(theme::vec(P.textFaint), i18n::tr("%d failed"), ss.failed);
+      ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::plural(static_cast<long>(ss.failed), "%d failed", "%d failed").c_str());
       if (ImGui::IsItemHovered()) {
         std::string tip = "Blacklisted (crashed, hung or failed to load; rescanned when updated):";
         for (const auto& [b, why] : host::blacklist()) tip += "\n" + fs::path(b).filename().string() + ": " + why;
@@ -1792,9 +2068,9 @@ void sectionCurrentProject(App& a) {
         ImGui::EndDragDropSource();
       }
       const uint64_t rev = a.doc.revision();
-      if (ImGui::BeginPopupContextItem((id + "menu").c_str())) {
+      if (menuItemPopup((id + "menu").c_str())) {
         patternContextMenu(a, pid);
-        ImGui::EndPopup();
+        menuEnd();
       }
       ui::Hint("Click: select the pattern \xC2\xB7 drag onto the playlist to place it \xC2\xB7 right-click: rename & options");
       if (a.doc.revision() != rev) break;
@@ -1819,7 +2095,7 @@ void sectionCurrentProject(App& a) {
     for (const auto& sl : m.slots) fx += !sl.plugin.empty();
   if (treeNode("##cp.fx", "Effects", fx, in, role::kSlice)) {
     for (size_t i = 0; i < s.mixer.size(); ++i)
-      for (int k = 0; k < kEffectSlots; ++k) {
+      for (int k = 0; k < static_cast<int>(s.mixer[i].slots.size()); ++k) {
         const auto& sl = s.mixer[i].slots[static_cast<size_t>(k)];
         const PluginInfo* info = sl.plugin.empty() ? nullptr : findPlugin(sl.plugin.type);
         if (!info) continue;
@@ -1865,14 +2141,14 @@ void sectionCurrentProject(App& a) {
       const std::string id = "##mac" + std::to_string(pid.packed());
       const std::string name = paramDisplayName(s, pid);
       const size_t n = macro::links(s, pid.owner, static_cast<int>(pid.index - kLayerMacroBase)).size();
-      const std::string where = std::to_string(n) + " " + (n == 1 ? i18n::tr("control") : i18n::tr("controls"));
+      const std::string where = i18n::plural(static_cast<long>(n), "%d control", "%d controls");
       browserRow(id.c_str(), ui::Icon::Plug, name.c_str(), where.c_str(), in + 14, &dbl);
       if (dbl) automate = pid;
-      if (ImGui::BeginPopupContextItem((id + "menu").c_str())) {
+      if (menuItemPopup((id + "menu").c_str())) {
         knobContextMenu(a, pid);
-        ImGui::EndPopup();
+        menuEnd();
       }
-      ui::Hint("Macro Â· double-click: a new automation clip for it Â· right-click: automation and links");
+      ui::Hint("Macro · double-click: a new automation clip for it · right-click: automation and links");
     }
     if (automate.owner != kNoId) createAutomationClip(a, automate);
   }
@@ -1884,11 +2160,16 @@ void sectionCurrentProject(App& a) {
   for (const auto& f : projectFiles(a))
     if (browse::kindOf(f) == Kind::Audio) used.push_back(f);
   if (treeNode("##cp.smp", "Samples used", static_cast<int>(used.size()), in, role::kPaint))
-    for (const auto& u : used) fileRow(a, u, in + 14);
+    for (const auto& u : used) {
+      preview::Source of;  // K-612: an audio clip's sound: heard as the song plays it, or as the file is
+      for (const Channel& c : s.channels)
+        if (!of && c.plugin.data == u && ops::isAudioClipSource(c)) of = preview::channelSource(c.id);
+      fileRow(a, u, in + 14, of);
+    }
   // Audio saved with the project (recordings, audio editor renders).
   if (!a.projectPath.empty()) {
     const fs::path audio = fs::path(a.projectPath).parent_path() / "Audio";
-    if (isDirCached(audio, a.now) && treeNode("##cp.audio", "Project audio", -1, in, role::kDelete)) dirTree(a, audio, 0, in + 14);
+    if (hasAudioCached(audio, a.now) && treeNode("##cp.audio", "Project audio", -1, in, role::kDelete)) dirTree(a, audio, 0, in + 14);
   }
   ImGui::Dummy(ImVec2(0, 4));
 }
@@ -1999,7 +2280,7 @@ void swingPresetRow(App& a, const groove::Preset& p, float indent) {
     ImGui::EndDragDropSource();
   }
   ImGui::PushID(id.c_str());
-  if (ImGui::BeginPopupContextItem("##swctx")) {
+  if (menuItemPopup("##swctx")) {
     if (ImGui::MenuItem(i18n::tr("Use it"))) grooveui::apply(a, p);
     if (ImGui::MenuItem(i18n::tr("Groove editor..."))) grooveui::apply(a, p), a.showGroove = true;
     if (!p.factory) {
@@ -2016,7 +2297,7 @@ void swingPresetRow(App& a, const groove::Preset& p, float indent) {
         grooveui::refresh();
       }
     }
-    ImGui::EndPopup();
+    menuEnd();
   }
   ImGui::PopID();
   if (dbl) grooveui::apply(a, p);
@@ -2067,7 +2348,7 @@ void lfoPresetRow(App& a, const lfo::Preset& p, float indent) {
   const Song& s = a.doc.song();
   const ObjectId sel = s.lfo(lfoui::selected()) && s.lfo(lfoui::selected())->kind == LfoKind::Lfo ? lfoui::selected() : kNoId;
   ImGui::PushID(id.c_str());
-  if (ImGui::BeginPopupContextItem("##lfctx")) {
+  if (menuItemPopup("##lfctx")) {
     if (ImGui::MenuItem(i18n::tr("New LFO from it"))) lfoui::usePreset(a, p, kNoId), lfoui::toggleOpen(a);
     if (ImGui::MenuItem(i18n::tr("Load into the selected LFO"), nullptr, false, sel != kNoId)) lfoui::usePreset(a, p, sel);
     if (!p.factory) {
@@ -2077,7 +2358,7 @@ void lfoPresetRow(App& a, const lfo::Preset& p, float indent) {
         lfoui::refreshPresets();
       }
     }
-    ImGui::EndPopup();
+    menuEnd();
   }
   ImGui::PopID();
   if (dbl) {
@@ -2124,11 +2405,11 @@ void stageRoomRow(App& a, const roomops::RoomTemplate& t, float indent) {
     ui::Hint(std::string(b.data()));
   }
   ImGui::PushID(id.c_str());
-  if (ImGui::BeginPopupContextItem("##srctx")) {
+  if (menuItemPopup("##srctx")) {
     if (ImGui::MenuItem(i18n::tr("Apply to the room shown"))) stageui::applyRoomTemplate(a, t);
     if (ImGui::MenuItem(i18n::tr("New room from it"))) stageui::newRoomFrom(a, t);
     if (!t.factory && ImGui::MenuItem(i18n::tr("Delete..."))) stageui::confirmDeleteTemplate(a, t);
-    ImGui::EndPopup();
+    menuEnd();
   }
   ImGui::PopID();
   if (dbl) stageui::applyRoomTemplate(a, t);
@@ -2164,24 +2445,24 @@ void folderSection(App& a, const char* title, const fs::path& dir, uint32_t role
   const bool open = sectionHeader(title, -1, false, roleColour);
   if (hid && eyeHit) showFolder(a, dir.string());
   const HeaderHit hh = lastHeader;
-  if (ImGui::IsMouseHoveringRect(hh.min, hh.max) && ImGui::IsWindowHovered()) a.setHint(dir.string() + "   (right-click: new folder)");
+  if (ImGui::IsMouseHoveringRect(hh.min, hh.max) && ImGui::IsWindowHovered()) a.setHint(keycaps::fill(i18n::N_("%s   (right-click: new folder)"), {dir.string()}));
   rootHeaderExtras(a, dir.string(), hh);  // K-18: drops move into it
   ImGui::PushID(title);
   if (rootHeaderMenu(hh, "##rootctx")) {
-    ImGui::TextDisabled("%s", theme::fitText(dir.string().c_str(), 300));
+    menuCaption(theme::fitText(dir.string().c_str(), 300));
     if (opItem("New folder", lockedWhy(a, dir.string(), true))) newFolderIn(a, dir.string());
     revealItem(a, dir.string());  // K-445: where Gridline keeps it, in the system's file manager
     ImGui::Separator();
     hideMenuItem(a, dir.string());  // GitHub #58
     collapseAllItem();
-    ImGui::EndPopup();
+    menuEnd();
   }
   ImGui::PopID();
   if (!open) return;
   std::error_code ec;
   if (create && !isDirCached(dir, a.now)) fs::create_directories(dir, ec);
   const DirCache& d = listDir(dir, a.now);
-  if (d.dirs.empty() && d.files.empty()) emptyLine(d.pending ? "Reading this folder" : emptyText);
+  if (d.dirs.empty() && d.files.empty()) emptyFolderLine(a, dir.string(), d.pending, emptyText);
   else dirTree(a, dir, 0);
   ImGui::Dummy(ImVec2(0, 4));
 }
@@ -2214,7 +2495,7 @@ void sectionUserFolders(App& a) {
       a.setHint(folders[i] + "   " + i18n::tr("(right-click: new folder, refresh, remove from the browser)"));
     rootHeaderExtras(a, folders[i], hh);  // K-18: drops move into it
     if (rootHeaderMenu(hh, "##fmenu")) {
-      ImGui::TextDisabled("%s", folders[i].c_str());
+      menuCaption(theme::fitText(folders[i].c_str(), 300));
       if (opItem("New folder", lockedWhy(a, folders[i], true))) newFolderIn(a, folders[i]);
       revealItem(a, folders[i]);  // K-445
       if (ImGui::MenuItem(i18n::tr("Refresh"))) {
@@ -2224,14 +2505,15 @@ void sectionUserFolders(App& a) {
       if (ImGui::MenuItem(i18n::tr("Remove from browser"))) {
         folders.erase(folders.begin() + static_cast<long>(i));
         saveFolders(a);
-        ImGui::EndPopup();
+        menuEnd();
         ImGui::PopID();
         break;
       }
       ImGui::Separator();
+      browserui::listenMenuItem(a, folders[i]);  // K-478 B6
       hideMenuItem(a, folders[i]);  // GitHub #58
       collapseAllItem();
-      ImGui::EndPopup();
+      menuEnd();
     }
     if (open) dirTree(a, f, 0);
     ImGui::PopID();
@@ -2246,7 +2528,7 @@ void folderTabContent(App& a, const std::string path) {
     return;
   }
   const DirCache& d = listDir(dir, a.now);
-  if (d.dirs.empty() && d.files.empty()) emptyLine(d.pending ? "Reading this folder" : "This folder is empty", 12);
+  if (d.dirs.empty() && d.files.empty()) emptyFolderLine(a, path, d.pending, i18n::N_("This folder is empty"), 4, 4);
   else dirTree(a, dir, 0, 4.0f);
   ImGui::Dummy(ImVec2(0, 4));
 }
@@ -2276,21 +2558,32 @@ void sectionStarred(App& a) {
 
 struct Results {
   std::string text;
+  Like like;
   uint64_t gen = ~0ull;
   double stamp = -1;
+  double fitAt = -1;  // when the song was last read for fits:
+  fit::SongContext song;  // what `files` were chosen for
   std::vector<browse::FileMeta> files;
 };
 
 int searchResults(App& a, const std::string& text) {
   static Results r;
+  browse::Query q = browse::parseQuery(text);
+  if (!like.path.empty()) q.like = like.path, q.likeAnyType = like.anyType, q.likeOwnType = !like.anyType, q.likeSamePack = like.samePack;
+  const bool other = r.text != text || r.like.path != like.path || r.like.anyType != like.anyType || r.like.samePack != like.samePack;
+  if (q.fitsMin >= 0 && (other || a.now - r.fitAt > 0.25)) {  // K-478: follows the song and the playhead
+    r.fitAt = a.now;
+    browserui::fitToSong(a);
+  }
   const uint64_t gen = browserui::index().generation();
-  if (r.text != text || (r.gen != gen && a.now - r.stamp > 0.6)) {
+  if (other || (r.gen != gen && a.now - r.stamp > 0.6)) {
     r.text = text;
+    r.like = like;
     r.gen = gen;
     r.stamp = a.now;
-    r.files = browserui::index().search(browse::parseQuery(text), 300);
+    r.files = browserui::index().search(q, 300);
+    r.song = browserui::index().songContext();
   }
-  const browse::Query q = browse::parseQuery(text);
   const host::PluginPrefs prefs = host::pluginPrefs();
   int shown = 0;
   // Plugins (built-in, then hosted).
@@ -2319,6 +2612,7 @@ int searchResults(App& a, const std::string& text) {
   };
   // GitHub #58: files in hidden folders are left out unless Show hidden is on
   auto listed = [](const browse::FileMeta& m) { return showHidden || !hiddenDirs.covers(m.path); };
+  fitRows = q.fitsMin >= 0 ? &r.song : nullptr;
   for (const auto& [kind, title] : groups) {
     int n = 0;
     for (const auto& m : r.files) n += m.kind == kind && listed(m);
@@ -2329,22 +2623,15 @@ int searchResults(App& a, const std::string& text) {
       if (m.kind == kind && listed(m)) fileRow(a, m.path, 12);
     ImGui::Dummy(ImVec2(0, 4));
   }
+  fitRows = nullptr;
   return shown;
 }
 
-// ------------------------------------------------------------ info panel
-
-constexpr float kInfoH = 128.0f;
-constexpr float kInfoAudioH = 160.0f;
-
-float currentInfoH() {
-  if (selPath.empty()) return 0.0f;
-  return browse::kindOf(selPath) == Kind::Audio ? kInfoAudioH : kInfoH;
-}
+// ------------------------------------------------------------ the preview's panel (PreviewPanel.h)
 
 // K-162: a drum kit's instruments in the info panel's preview box, two rows of pads; a click plays
 // the instrument's loudest sample, a drag takes the whole kit.
-void kitPreview(App& a, ImDrawList* dl, ImVec2 w0, ImVec2 w1, const drumkitui::Summary* kit) {
+void kitPreview(App& a, ImDrawList* dl, ImVec2 w0, ImVec2 w1, const std::string& path, const drumkitui::Summary* kit) {
   const auto& P = pal();
   auto centred = [&](const char* t, ImU32 col) {
     const char* f = theme::fitText(t, w1.x - w0.x - 8);
@@ -2369,14 +2656,14 @@ void kitPreview(App& a, ImDrawList* dl, ImVec2 w0, ImVec2 w1, const drumkitui::S
     ImGui::PushID(i);
     const bool click = ImGui::InvisibleButton("##kitpad", ImVec2(cw, H));
     const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
-    browserui::fileDragSource(selPath);
+    browserui::fileDragSource(path);
     ImGui::PopID();
     if (trkLook(a)) {  // the Tracker: bevel pads (pressed while held)
       trackerview::bevelBox(dl, ImVec2(x, y), ImVec2(x + cw, y + H), held);
       if (hov && !held) dl->AddRectFilled(ImVec2(x + 2, y + 2), ImVec2(x + cw - 2, y + H - 2), theme::withAlpha(P.surface600, 0.6f));
     } else {
       dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cw, y + H), held ? theme::withAlpha(tint, 0.45f) : hov ? theme::withAlpha(tint, 0.28f) : theme::withAlpha(tint, 0.14f),
-                        theme::kRadiusSm);
+                        theme::radiusSm());
     }
     std::string label;
     if (more) {
@@ -2394,349 +2681,48 @@ void kitPreview(App& a, ImDrawList* dl, ImVec2 w0, ImVec2 w1, const drumkitui::S
   }
 }
 
-void infoPanel(App& a) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 p0 = ImGui::GetCursorScreenPos();
-  const float w = ImGui::GetContentRegionAvail().x;
-  const bool trk = trkLook(a);
-  browse::FileMeta m;
-  const bool known = browserui::index().lookup(selPath, m);
-  if (!known) m = browse::Index::describe(selPath, false);
-  const bool isAudio = m.kind == Kind::Audio;
-  const float infoH = isAudio ? kInfoAudioH : kInfoH;
-  if (trk) {  // the Tracker: a raised box on the band's face, a gap above it
-    trackerview::bevelBox(dl, ImVec2(p0.x + sp::kPad, p0.y + sp::kGap), ImVec2(p0.x + w - sp::kPad, p0.y + infoH - sp::kGap));
-  } else {
-    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + infoH), P.surface900);
-    dl->AddLine(p0, ImVec2(p0.x + w, p0.y), P.line);
+}  // namespace
+namespace browserui {
+bool menuOpen(const char* id) { return menuPopup(id); }
+void menuClose() { menuEnd(); }
+void menuHeading(const char* english) { menuCaption(i18n::tr(english)); }
+bool starred(const std::string& path) { return isStarred(path); }
+void flipStar(const std::string& path) { toggleStar(path); }
+const char* starTag() { return kStarTag; }
+std::string secondsText(double s) { return fmtSeconds(s); }
+void kitPads(App& a, ImDrawList* dl, ImVec2 p0, ImVec2 p1, const std::string& kit) { kitPreview(a, dl, p0, p1, kit, drumkitui::summary(kit)); }
+void kitFacts(const std::string& path, std::string& name, std::vector<std::string>& facts) {
+  const drumkitui::Summary* kit = drumkitui::summary(path);  // K-162: read on a worker
+  if (!kit || !kit->ok) {
+    facts.push_back(browse::kindName(Kind::DrumKit));
+    return;
   }
-  const float pad = trk ? sp::kPad + sp::kGroup : theme::kS2;
-  // Title + star + close (title is also draggable so file drag works alongside waveform scrubbing).
-  const drumkitui::Summary* kit = m.kind == Kind::DrumKit ? drumkitui::summary(selPath) : nullptr;  // K-162: read on a worker
-  const std::string name = kit && kit->ok && !kit->name.empty() ? kit->name : fs::path(selPath).filename().string();
-  const float titleW = std::max(24.0f, w - 2 * pad - 48);
-  ImGui::SetCursorScreenPos(ImVec2(p0.x + pad, p0.y + 4));
-  ImGui::InvisibleButton("##infotitle", ImVec2(titleW, 18));
-  browserui::fileDragSource(selPath);
-  if (ImGui::IsItemHovered()) ui::Hint("Drag into the playlist, channel rack, or a sampler");
-  theme::textEllipsis(dl, a.fontBold, theme::kFontCaption + 1, ImVec2(p0.x + pad, p0.y + 6), titleW, P.text, name.c_str());
-  ImGui::SetCursorScreenPos(ImVec2(p0.x + w - (trk ? pad + 42 : 46), p0.y + 3));
-  {
-    const bool st = std::find(m.tags.begin(), m.tags.end(), kStarTag) != m.tags.end();
-    ImVec2 sp = ImGui::GetCursorScreenPos();
-    if (ImGui::InvisibleButton("##star", ImVec2(20, 20))) toggleStar(selPath);
-    browserui::drawStar(dl, ImVec2(sp.x + 10, sp.y + 10), 6, st ? P.hot : P.textFaint, st);
-    ui::Hint(st ? "Starred (click to remove the star)" : "Star this file (Starred tab)");
-  }
-  if (trk) {
-    ImGui::SetCursorScreenPos(ImVec2(p0.x + w - pad - 18, p0.y + 5));
-    if (trkIconButton(a, "closeinfo", ui::Icon::Close, false, 18, "Close the file info")) selPath.clear();
-  } else {
-    ImGui::SetCursorScreenPos(ImVec2(p0.x + w - 24, p0.y + 3));
-    if (ui::IconButton("closeinfo", ui::Icon::Close, false, 20, "Close the file info")) selPath.clear();
-  }
-  // Waveform mini-view with live playhead and click/right-click/drag scrubbing (K-416).
-  const ImVec2 w0(p0.x + pad, p0.y + 26), w1(p0.x + w - pad, p0.y + 26 + 40);
-  if (trk) trackerview::bevelBox(dl, ImVec2(w0.x - 2, w0.y - 2), ImVec2(w1.x + 2, w1.y + 2), true);  // a sunken well, as the band's scopes
-  else dl->AddRectFilled(w0, w1, P.well, theme::kRadiusSm);
-  const std::vector<float> peaks = browse::decodePeaks(m.peaks);
-  if (m.kind == Kind::DrumKit) {
-    kitPreview(a, dl, w0, w1, kit);
-  } else if (!peaks.empty()) {
-    const float mid = (w0.y + w1.y) * 0.5f, hh = (w1.y - w0.y) * 0.5f - 2;
-    const float bw = (w1.x - w0.x) / static_cast<float>(peaks.size());
-    const ImU32 wc = theme::rgb(role::kPaint, 0.9f);
-    const trackerview::Aliased hard(trk ? dl : nullptr);
-    for (size_t i = 0; i < peaks.size(); ++i) {
-      float x = w0.x + bw * static_cast<float>(i);
-      float h = std::max(0.5f, peaks[i] * hh);
-      dl->AddRectFilled(ImVec2(x + 0.5f, mid - h), ImVec2(x + std::max(1.0f, bw - 0.5f), mid + h), wc);
-    }
-    dl->AddLine(ImVec2(w0.x, mid), ImVec2(w1.x, mid), theme::withAlpha(wc, 0.5f));
-  } else {
-    const char* t = isAudio ? i18n::tr("Click to preview and analyse") : browse::kindName(m.kind);
-    float tw = a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, t).x;
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2((w0.x + w1.x - tw) * 0.5f, (w0.y + w1.y - theme::kFontCaption) * 0.5f), P.textFaint, t);
-  }
-  const bool playingSel = isAudio && a.engine.previewing() && browserui::previewActivePath() == selPath;
-  const bool pendingSel = playingSel && a.engine.previewPending();
-  const float playNorm = playingSel && !pendingSel ? a.engine.previewPosition() : -1.0f;
-  if (playingSel && playNorm >= 0.0f) {
-    const float px = std::round(w0.x + std::clamp(playNorm, 0.0f, 1.0f) * (w1.x - w0.x));
-    dl->AddRectFilled(w0, ImVec2(px, w1.y), theme::withAlpha(P.hot, 0.14f), trk ? 0.0f : theme::kRadiusSm);
-    dl->AddLine(ImVec2(px, w0.y + 1), ImVec2(px, w1.y - 1), P.hot, 1.5f);
-    dl->AddTriangleFilled(ImVec2(px - 3.5f, w0.y), ImVec2(px + 3.5f, w0.y), ImVec2(px, w0.y + 4.5f), P.hot);
-  } else if (pendingSel) {
-    dl->AddRect(w0, w1, theme::withAlpha(P.accent, 0.75f), trk ? 0.0f : theme::kRadiusSm, 0, 1.5f);
-    const char* badge = i18n::tr("Sync...");
-    const float btw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, badge).x;
-    dl->AddRectFilled(ImVec2(w1.x - btw - 10, w0.y + 3), ImVec2(w1.x - 3, w0.y + 17), theme::withAlpha(P.surface950, 0.85f), 3.0f);
-    dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(w1.x - btw - 6, w0.y + 4), P.accent, badge);
-  }
-  if (m.kind != Kind::DrumKit) {  // (a kit's instruments are buttons of their own)
-    ImGui::SetCursorScreenPos(w0);
-    const float waveW = std::max(1.0f, w1.x - w0.x);
-    ImGui::InvisibleButton("##wave", ImVec2(waveW, w1.y - w0.y), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-    const bool wHov = ImGui::IsItemHovered();
-    const bool wAct = ImGui::IsItemActive();
-    static bool scrubbing = false;
-    static float lastScrubX = -1e9f;
-    if (isAudio) {
-      const bool lDown = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && wHov;
-      const bool rDown = ImGui::IsMouseClicked(ImGuiMouseButton_Right) && wHov;
-      if (lDown || rDown) {
-        const float mx = ImGui::GetIO().MousePos.x;
-        const double norm = std::clamp(static_cast<double>(mx - w0.x) / static_cast<double>(waveW), 0.0, 0.999);
-        browserui::scrubPreview(a, selPath, norm);
-        scrubbing = true;
-        lastScrubX = mx;
-      } else if (scrubbing && (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right))) {
-        const float mx = ImGui::GetIO().MousePos.x;
-        if (std::fabs(mx - lastScrubX) >= 2.0f) {
-          const double norm = std::clamp(static_cast<double>(mx - w0.x) / static_cast<double>(waveW), 0.0, 0.999);
-          browserui::scrubPreview(a, selPath, norm);
-          lastScrubX = mx;
-        }
-      } else if (scrubbing) {
-        scrubbing = false;
-      }
-      if (wHov || wAct) ui::Hint("Click or right-click to play from here \xC2\xB7 drag to scrub");
-    } else {
-      browserui::fileDragSource(selPath);
-      if (wHov) ui::Hint("Drag into the project");
-    }
-  }
-  // K-407 + K-417: inline preview controls strip (Pitch transpose knob + Carry-on-drop + Start on + Speed).
-  float factsY = w1.y + 5;
-  if (isAudio) {
-    const float sy = w1.y + 4;
-    const float sh = 24.0f;
-    const float cy = std::round(sy + sh * 0.5f);
-    float lx = p0.x + pad;
-    // 1. Pitch transpose knob (-12..+12 st, double-click resets to 0 st, right-click for carry-on-drop).
-    float& pitchSt = browserui::previewPitchSt();
-    const float kr = 9.0f;
-    ImGui::SetCursorScreenPos(ImVec2(lx, cy - kr));
-    ImGui::InvisibleButton("##pvpitch", ImVec2(kr * 2.0f, kr * 2.0f));
-    const bool pHov = ImGui::IsItemHovered(), pAct = ImGui::IsItemActive();
-    static float pitchDragStart = 0.0f;
-    static float pitchDragY0 = 0.0f;
-    if (ImGui::IsItemActivated()) {
-      pitchDragStart = pitchSt;
-      pitchDragY0 = ImGui::GetIO().MousePos.y;
-    }
-    if (pAct && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
-      const float dy = pitchDragY0 - ImGui::GetIO().MousePos.y;
-      const float next = std::clamp(std::round(pitchDragStart + dy / 6.0f), -12.0f, 12.0f);
-      if (next != pitchSt) {
-        pitchSt = next;
-        browserui::syncPreviewControls(a);
-      }
-    }
-    if (pHov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      pitchSt = 0.0f;
-      browserui::syncPreviewControls(a);
-    }
-    if (pHov && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pvpitchctx");
-    ui::DrawKnob(dl, ImVec2(std::round(lx + kr), cy), kr, (pitchSt + 12.0f) / 24.0f, true, pHov, pAct);
-    if (pHov || pAct) ui::Hint("Preview pitch transpose (semitones) \xC2\xB7 drag up/down, double-click resets to 0 st, right-click for drop option");
-    lx += kr * 2.0f + 4.0f;
-    char pbuf[20];
-    const int stInt = static_cast<int>(std::lround(pitchSt));
-    if (stInt > 0) std::snprintf(pbuf, sizeof pbuf, "+%d st", stInt);
-    else std::snprintf(pbuf, sizeof pbuf, "%d st", stInt);
-    const float ptw = std::max(32.0f, a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, pbuf).x + 2.0f);
-    ImGui::SetCursorScreenPos(ImVec2(lx, sy + 3));
-    ImGui::InvisibleButton("##pvpitchlbl", ImVec2(ptw, sh - 6));
-    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      pitchSt = 0.0f;
-      browserui::syncPreviewControls(a);
-    }
-    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##pvpitchctx");
-    dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(lx, std::round(cy - theme::kFontLabel * 0.5f)),
-                stInt != 0 ? P.hot : P.textDim, pbuf);
-    lx += ptw + 4.0f;
-    if (ImGui::BeginPopup("##pvpitchctx")) {
-      if (ImGui::MenuItem(i18n::tr("Reset pitch (0 st)"), nullptr, false, stInt != 0)) {
-        pitchSt = 0.0f;
-        browserui::syncPreviewControls(a);
-      }
-      bool carry = browserui::previewCarryPitch();
-      if (ImGui::MenuItem(i18n::tr("Carry pitch when dragging into project"), nullptr, carry)) {
-        browserui::previewCarryPitch() = !carry;
-      }
-      ImGui::EndPopup();
-    }
-    // Right-aligned: Start on (1/8, 1/4, 1/2, 1 bar) and Speed (x1/2, x1, x2) pills.
-    static const char* const kQuantLabels[4] = {"1/8", "1/4", "1/2", "1 bar"};
-    static const char* const kSpeedLabels[3] = {"\xC3\x97" "1/2", "\xC3\x97" "1", "\xC3\x97" "2"};
-    const bool syncOn = browserui::previewSync();
-    int& qIdx = browserui::previewQuant();
-    int& sIdx = browserui::previewSpeedIdx();
-    qIdx = std::clamp(qIdx, 0, 3);
-    sIdx = std::clamp(sIdx, 0, 2);
-    const float pillH = 20.0f;
-    const float pillY = std::round(cy - pillH * 0.5f);
-    auto miniPill = [&](const char* id, float px, float pw, const char* text, bool lit, const char* hint) {
-      ImGui::SetCursorScreenPos(ImVec2(px, pillY));
-      const bool click = ImGui::InvisibleButton(id, ImVec2(pw, pillH));
-      const bool hov = ImGui::IsItemHovered();
-      const ImVec2 b0(px, pillY), b1(px + pw, pillY + pillH);
-      if (trk) {
-        trackerview::bevelBox(dl, b0, b1, lit && hov);
-        if (lit) dl->AddRectFilled(ImVec2(b0.x + 1, b0.y + 1), ImVec2(b1.x - 1, b1.y - 1), theme::withAlpha(P.accent, hov ? 0.25f : 0.14f));
-      } else {
-        const ImU32 bg = lit ? (hov ? theme::mix(P.surface700, P.accent, 0.22f) : theme::mix(P.surface800, P.accent, 0.14f))
-                             : (hov ? P.surface700 : P.surface800);
-        dl->AddRectFilled(b0, b1, bg, 3.0f);
-        dl->AddRect(b0, b1, lit ? theme::withAlpha(P.accent, 0.55f) : P.line, 3.0f);
-      }
-      const float tw = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, text).x;
-      dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(std::round(px + (pw - tw) * 0.5f), std::round(pillY + (pillH - theme::kFontLabel) * 0.5f)),
-                  lit ? P.text : P.textFaint, text);
-      if (hov) ui::Hint(hint);
-      return click;
-    };
-    const float spdW = 36.0f, qW = 44.0f;
-    const float spdX = p0.x + w - pad - spdW;
-    const float qX = spdX - 4.0f - qW;
-    // Optional Carry-pitch badge if pitch != 0 and space allows.
-    const float carryW = 36.0f;
-    if (stInt != 0 && lx + carryW + 4.0f <= qX) {
-      if (miniPill("##pvcarry", lx, carryW, i18n::tr("Drop"), browserui::previewCarryPitch(),
-                   browserui::previewCarryPitch() ? "Carry pitch on: dragging this file into the project applies the preview pitch (click to turn off)"
-                                                  : "Carry pitch off: dragging this file into the project keeps its original pitch (click to turn on)")) {
-        browserui::previewCarryPitch() = !browserui::previewCarryPitch();
-      }
-    }
-    if (qX >= lx) {
-      if (miniPill("##pvquant", qX, qW, kQuantLabels[qIdx], syncOn,
-                   "Start on: quantise synced loop preview to the next 1/8, 1/4, 1/2, or 1 bar (click to choose)")) {
-        ImGui::OpenPopup("##pvquantpop");
-      }
-      if (ImGui::BeginPopup("##pvquantpop")) {
-        ImGui::TextDisabled("%s", i18n::tr("Start on"));
-        for (int k = 0; k < 4; ++k) {
-          if (ImGui::MenuItem(kQuantLabels[k], nullptr, qIdx == k)) {
-            qIdx = k;
-            browserui::previewSync() = true;
-            browserui::syncPreviewControls(a);
-          }
-        }
-        ImGui::EndPopup();
-      }
-      if (miniPill("##pvspeed", spdX, spdW, kSpeedLabels[sIdx], syncOn,
-                   "Speed: half-time, normal, or double-time synced loop preview (click to choose)")) {
-        ImGui::OpenPopup("##pvspeedpop");
-      }
-      if (ImGui::BeginPopup("##pvspeedpop")) {
-        ImGui::TextDisabled("%s", i18n::tr("Speed"));
-        for (int k = 0; k < 3; ++k) {
-          if (ImGui::MenuItem(kSpeedLabels[k], nullptr, sIdx == k)) {
-            sIdx = k;
-            browserui::previewSync() = true;
-            browserui::syncPreviewControls(a);
-          }
-        }
-        ImGui::EndPopup();
-      }
-    }
-    factsY = sy + sh + 4;
-  }
-  // Facts line.
-  std::string facts;
-  auto add = [&facts](const std::string& s) {
-    if (s.empty()) return;
-    if (!facts.empty()) facts += "  \xC2\xB7  ";
-    facts += s;
-  };
-  if (m.seconds > 0) add(fmtSeconds(m.seconds));
-  if (m.bpm > 0) {
-    char b[24];
-    std::snprintf(b, sizeof b, m.bpm == std::round(m.bpm) ? "%.0f BPM" : "%.1f BPM", m.bpm);
-    add(b);
-  }
-  if (m.key >= 0) add(browse::keyName(m.key, m.minor));
-  if (m.slices > 0) {  // K-161: a sliced loop
-    char b[32];
-    std::snprintf(b, sizeof b, m.slices == 1 ? i18n::tr("%d slice") : i18n::tr("%d slices"), m.slices);
-    add(b);
-  }
-  if (m.rate > 0) {
-    char b[24];
-    std::snprintf(b, sizeof b, "%.1f kHz", m.rate / 1000.0);
-    add(b);
-  }
-  if (m.channels > 0) add(m.channels == 1 ? "mono" : "stereo");
-  if (kit && kit->ok) {  // K-162: the kit's own facts
-    char b[48];
-    std::snprintf(b, sizeof b, i18n::tr("%d instruments"), static_cast<int>(kit->instruments.size()));
-    add(b);
-    add(kit->license);
-    add(kit->author);
-  } else if (m.kind != Kind::Audio) {
-    add(browse::kindName(m.kind));
-  }
-  if (m.size > 0) {
-    char b[24];
-    std::snprintf(b, sizeof b, m.size >= (1u << 20) ? "%.1f MB" : "%.0f KB", m.size >= (1u << 20) ? m.size / 1048576.0 : m.size / 1024.0);
-    add(b);
-  }
-  dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(p0.x + pad, factsY), P.textDim, theme::fitText(facts.c_str(), w - 2 * pad));
-  // Tags: user tags as removable chips, then automatic ones (faint), then the add field.
-  float x = p0.x + pad, y = factsY + 19;
-  int removeAt = -1;
-  for (size_t i = 0; i < m.tags.size(); ++i) {
-    if (m.tags[i] == kStarTag) continue;
-    const std::string t = "#" + m.tags[i];
-    float tw = a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, t.c_str()).x + 12;
-    if (x + tw > p0.x + w - pad - 70) break;
-    ImGui::SetCursorScreenPos(ImVec2(x, y));
-    ImGui::PushID(static_cast<int>(i));
-    if (ImGui::InvisibleButton("##tag", ImVec2(tw, 18))) removeAt = static_cast<int>(i);
-    const bool hov = ImGui::IsItemHovered();
-    ImGui::PopID();
-    if (trk) {  // a raised bevel chip; red under the pointer (a click removes it)
-      trackerview::bevelBox(dl, ImVec2(x, y), ImVec2(x + tw, y + 18));
-      if (hov) dl->AddRectFilled(ImVec2(x + 2, y + 2), ImVec2(x + tw - 2, y + 16), theme::withAlpha(P.danger, 0.35f));
-    } else {
-      dl->AddRectFilled(ImVec2(x, y), ImVec2(x + tw, y + 18), hov ? theme::withAlpha(P.danger, 0.35f) : theme::withAlpha(P.hot, 0.22f), 9);
-    }
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(x + 6, y + 2), P.text, t.c_str());
-    if (hov) ui::Hint("Click to remove this tag");
-    x += tw + 4;
-  }
-  // K-161: the file's own tags (loop files) come first among the automatic ones.
-  std::vector<std::string> autos = m.fileTags;
-  for (const auto& t : browse::autoTags(selPath))
-    if (std::find(autos.begin(), autos.end(), t) == autos.end()) autos.push_back(t);
-  for (const auto& t : autos) {
-    const std::string s = "#" + t;
-    float tw = a.fontRegular->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, s.c_str()).x + 12;
-    if (x + tw > p0.x + w - pad - 70) break;
-    if (trk) trackerview::bevelBox(dl, ImVec2(x, y), ImVec2(x + tw, y + 18), true);  // automatic tags: sunken, faint
-    else dl->AddRect(ImVec2(x, y), ImVec2(x + tw, y + 18), P.line, 9);
-    dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(x + 6, y + 2), P.textFaint, s.c_str());
-    x += tw + 4;
-  }
-  if (removeAt >= 0) {
-    auto t = m.tags;
-    t.erase(t.begin() + removeAt);
-    browserui::index().setTags(selPath, t);
-  }
-  static char tagBuf[48] = "";
-  ImGui::SetCursorScreenPos(ImVec2(p0.x + w - pad - 66, y - 2));
-  ImGui::SetNextItemWidth(66);
-  if (trk) trkFieldWell(66);
-  if (ImGui::InputTextWithHint("##addtag", i18n::tr("+ tag"), tagBuf, sizeof tagBuf, ImGuiInputTextFlags_EnterReturnsTrue) && tagBuf[0]) {
-    auto t = m.tags;
-    t.push_back(tagBuf);
-    browserui::index().setTags(selPath, t);
-    tagBuf[0] = 0;
-  }
-  ui::Hint("Add a tag (Enter) \xC2\xB7 search with tag:<name>");
-  ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + infoH));
+  if (!kit->name.empty()) name = kit->name;
+  facts.push_back(i18n::plural(static_cast<long>(kit->instruments.size()), "%d instrument", "%d instruments"));
+  if (!kit->license.empty()) facts.push_back(kit->license);
+  if (!kit->author.empty()) facts.push_back(kit->author);
+}
+void showFile(App& a, const std::string& path) {
+  a.showBrowser = true;
+  a.focusWindow = "Browser";
+  selPath = path, selSource = {};
+  placeAt(fs::path(path).parent_path().string());  // K-646
+  preview::backToSelected(a);
+  if (tab == TabPlugins) showKind(TabAll);
+  std::snprintf(filterBuf, sizeof filterBuf, "%s", fs::path(path).filename().string().c_str());
+}
+}  // namespace browserui
+namespace {
+
+// What the panel is about: a sound started elsewhere until the user goes back, else the selected file (or, picked under
+// "Samples used", the song's sound).
+preview::PanelView panelView(App& a) {
+  preview::PanelView v;
+  v.from = "browser", v.closes = true, v.tags = true, v.selected = !selPath.empty();
+  const preview::Elsewhere& o = preview::elsewhere();
+  v.shown = selSource && preview::pathOf(a, selSource) == selPath ? selSource : preview::fileSource(selPath);
+  if (o.source && o.source != v.shown) v.shown = o.source, v.elsewhere = o.from;
+  return v;
 }
 
 // Tab strip under the search field (All / Project / Plugins / Sounds / Starred).
@@ -2748,42 +2734,6 @@ void tabStrip(App& a) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p0 = ImGui::GetCursorScreenPos();
   const float w = ImGui::GetContentRegionAvail().x, h = 24;
-  if (layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic)) {
-    // Checkpoint 28 (Tracks layout): the tabs as one centred segmented control, the shown one raised,
-    // as 111 and 121 set the browser's filter (and as the layout's pane titles are drawn).
-    const float fs = theme::kFontCaption, sh = 22, starW = 30;
-    float segW[TabCount], total = 0;
-    for (int i = 0; i < TabCount; ++i) {
-      segW[i] = i == TabStarred ? starW : std::ceil(a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, i18n::tr(labels[i])).x) + 20;
-      total += segW[i];
-    }
-    if (total > w - 8) {  // a narrow pane: the segments share the width
-      for (float& v : segW) v = std::floor(v * (w - 8) / total);
-      total = 0;
-      for (float v : segW) total += v;
-    }
-    const float y0 = std::round(p0.y + (h + 6 - sh) * 0.5f);
-    float x = std::round(p0.x + (w - total) * 0.5f);
-    dl->AddRectFilled(ImVec2(x - 2, y0 - 2), ImVec2(x + total + 2, y0 + sh + 2), P.surface900, 7.0f);
-    for (int i = 0; i < TabCount; ++i) {
-      ImGui::SetCursorScreenPos(ImVec2(x, y0));
-      ImGui::PushID(i);
-      if (ImGui::InvisibleButton("##tab", ImVec2(segW[i], sh))) showKind(i);
-      const bool hov = ImGui::IsItemHovered(), on = tab == i;
-      ImGui::PopID();
-      if (hov) ui::Hint(hints[i]);
-      if (on) dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + segW[i], y0 + sh), P.surface600, 5.0f);
-      else if (hov) dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + segW[i], y0 + sh), theme::withAlpha(P.surface600, 0.5f), 5.0f);
-      if (i == TabStarred) {
-        browserui::drawStar(dl, ImVec2(std::round(x + segW[i] * 0.5f), std::round(y0 + sh * 0.5f)), 5.5f, on ? P.hot : hov ? P.text : P.textDim, on);
-      } else {
-        theme::centreText(dl, a.fontRegular, fs, ImVec2(x, y0), ImVec2(x + segW[i], y0 + sh), on || hov ? P.text : P.textDim, i18n::tr(labels[i]));
-      }
-      x += segW[i];
-    }
-    ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + h + 6));
-    return;
-  }
   // GitHub #74: the user's tabs (built-in and folder tabs), then a + button that adds one. Tabs share
   // the width evenly while every label fits; else each takes its label's width (shrunk to fit, the
   // label shortened). Click: show it; drag: reorder; middle-click or the menu: close; right-click:
@@ -2884,6 +2834,11 @@ void tabStrip(App& a) {
     ImGui::SetCursorScreenPos(q);
     ImGui::PushID(t.kind == browse::TabKind::Folder ? ("f:" + t.path).c_str() : browse::tabId(t.kind));  // follows the tab when it moves
     const bool clicked = ImGui::InvisibleButton("##tab", ImVec2(tw[i], h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+    if (a11ytree::collecting()) {  // K-475 A8: a tab named by its label (the star's too); the shown one is selected
+      a11ytree::node(a11y::Role::Tab, label(t));
+      if (curTab == static_cast<int>(i)) a11ytree::states(a11y::state::Selected);
+    }
+    gsf::live::item(("tabs/tab[#tab:" + (t.kind == browse::TabKind::Folder ? gsf::live::idKey(ImGui::GetItemID()) : std::string(browse::tabId(t.kind))) + "]").c_str());  // K-482 H1
     const bool hov = ImGui::IsItemHovered();
     devNoteRect(("brtab" + std::to_string(i)).c_str());
     if (ImGui::IsItemActivated()) dragged = false;
@@ -2911,7 +2866,7 @@ void tabStrip(App& a) {
     }
     if (clicked && ImGui::IsMouseReleased(ImGuiMouseButton_Middle)) closeAsk = static_cast<int>(i);
     else if (clicked && !dragged) showTabAt(static_cast<int>(i));
-    const bool menu = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+    const bool menu = a11ykeys::menuAsked();  // K-475
     ImGui::PopID();
     if (menu) ctxTab = static_cast<int>(i), ImGui::OpenPopup("##tabctx");  // (outside the tab's ID, where the menu is drawn)
     if (hov) {
@@ -2924,12 +2879,14 @@ void tabStrip(App& a) {
       // (the gap between tabs: each face a pixel or two short of the next tab)
       trkInk = trkFace(dl, q, ImVec2(q.x + tw[i] - (!rowEnd[i] ? sp::kGap : 0.0f), q.y + h), on, hov, ImGui::IsItemActive() && !dragged);
     } else if (on) {
-      dl->AddRectFilled(q, ImVec2(q.x + tw[i], q.y + h - 1), P.surface800);
-      dl->AddRectFilled(ImVec2(q.x + 4, q.y + h - 3), ImVec2(q.x + tw[i] - 4, q.y + h - 1), P.hot);
+      dl->AddRectFilled(q, ImVec2(q.x + tw[i], q.y + h - 1), theme::shownTab(P), theme::radius(), ImDrawFlags_RoundCornersTop);
+      if (P.high) {  // (on and off differ by more than colour in high contrast)
+        dl->AddRectFilled(ImVec2(q.x + 4, q.y + h - 3), ImVec2(q.x + tw[i] - 4, q.y + h - 1), P.hot);
+      }
     }
     if (!trk && i > 0 && !on && curTab != static_cast<int>(i) - 1 && n > static_cast<size_t>(browse::kBuiltInTabs))  // a faint rule between tabs once there are more than the usual five
       dl->AddLine(ImVec2(std::round(q.x) + 0.5f, q.y + 6), ImVec2(std::round(q.x) + 0.5f, q.y + h - 7), theme::withAlpha(P.line, 0.7f));
-    const ImU32 col = trk ? trkInk : on || hov ? P.text : P.textDim;
+    const ImU32 col = trk ? trkInk : on ? theme::shownTabInk(P) : hov ? P.text : P.textDim;
     if (t.kind == browse::TabKind::Starred) {
       browserui::drawStar(dl, ImVec2(q.x + tw[i] * 0.5f, q.y + h * 0.5f - 1), 5.5f, on && !trk ? P.hot : col, on);
       continue;
@@ -2950,7 +2907,13 @@ void tabStrip(App& a) {
   {
     const float bx = trk ? p0.x + tw0 - plusW : std::min(xs[n], p0.x + w - plusW);
     ImGui::SetCursorScreenPos(ImVec2(bx, p0.y));
-    if (ImGui::InvisibleButton("##addtab", ImVec2(plusW, h))) ImGui::OpenPopup("##addtabmenu");
+    const bool addTab = ImGui::InvisibleButton("##addtab", ImVec2(plusW, h));
+    gsf::live::item("tabs/addTab");
+    if (a11ytree::collecting()) {  // K-475 A8: its name; the hint (shown on hover) is its description
+      a11ytree::node(a11y::Role::Button, i18n::tr("Add a tab"));
+      a11ytree::hint("Add a tab: a folder, or a tab you closed");
+    }
+    if (addTab) ImGui::OpenPopup("##addtabmenu");
     const bool hov = ImGui::IsItemHovered();
     devNoteRect("braddtab");
     if (hov) ui::Hint("Add a tab: a folder, or a tab you closed");
@@ -2959,7 +2922,7 @@ void tabStrip(App& a) {
     else if (hov) dl->AddRectFilled(ImVec2(bx, p0.y), ImVec2(bx + plusW, p0.y + h - 1), P.surface800);
     ui::drawIconFit(dl, ui::Icon::Plus, ImVec2(bx + plusW * 0.5f - 5, p0.y + h * 0.5f - 5), ImVec2(bx + plusW * 0.5f + 5, p0.y + h * 0.5f + 5), ink);
   }
-  if (ImGui::BeginPopup("##addtabmenu")) {
+  if (menuPopup("##addtabmenu")) {
     if (ImGui::MenuItem(i18n::tr("Folder as a tab..."))) askFolderTab(a);
     devNoteRect("braddfolder");
     bool head = false;
@@ -2982,14 +2945,14 @@ void tabStrip(App& a) {
         devNoteRect((std::string("brreopen") + browse::tabId(k)).c_str());
       }
     }
-    ImGui::EndPopup();
+    menuEnd();
   }
-  if (ImGui::BeginPopup("##tabctx")) {
+  if (menuPopup("##tabctx")) {
     if (ctxTab >= 0 && ctxTab < static_cast<int>(tabs.size())) {
       const browse::TabEntry& t = tabs[static_cast<size_t>(ctxTab)];
       const size_t ci = static_cast<size_t>(ctxTab);
       if (t.kind == browse::TabKind::Folder) {
-        ImGui::TextDisabled("%s", theme::fitText(t.path.c_str(), 300));
+        menuCaption(theme::fitText(t.path.c_str(), 300));
         if (ImGui::MenuItem(i18n::tr("Rename tab..."))) {
           renaming = ctxTab, renameOpen = true;
           std::snprintf(renameBuf, sizeof renameBuf, "%s", browse::folderTabLabel(t).c_str());
@@ -3013,16 +2976,17 @@ void tabStrip(App& a) {
       devNoteRect("brtabmclose");
       if (tabs.size() <= 1) ui::Hint("The browser keeps at least one tab");
     }
-    ImGui::EndPopup();
+    menuEnd();
   }
   if (renaming >= 0) {
     if (renameOpen) ImGui::OpenPopup("##tabrename"), renameOpen = false;
-    if (ImGui::BeginPopup("##tabrename")) {
+    if (menuPopup("##tabrename")) {
       ImGui::TextUnformatted(i18n::tr("Tab name"));
       ImGui::SetNextItemWidth(220);
       if (trk) trkFieldWell(220);
       if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
       const bool enter = ImGui::InputText("##tabname", renameBuf, sizeof renameBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+      a11ytree::node(a11y::Role::TextField, i18n::tr("Tab name"), renameBuf);  // K-475
       devNoteRect("brtabname");
       if (enter || (trk ? trkTextButton(a, "Rename", false, nullptr) : ImGui::Button(i18n::tr("Rename")))) {
         if (browse::renameTab(tabs, static_cast<size_t>(renaming), renameBuf)) saveTabs(a);
@@ -3034,7 +2998,7 @@ void tabStrip(App& a) {
         renaming = -1;
         ImGui::CloseCurrentPopup();
       }
-      ImGui::EndPopup();
+      menuEnd();
     } else {
       renaming = -1;  // clicked away
     }
@@ -3050,265 +3014,12 @@ enum LiveCat { LcStarred, LcSounds, LcDrums, LcInstruments, LcAudioFx, LcNoteFx,
                LcLfos, LcRecent, LcProjects, LcFolders, LcCount };
 int liveCat = LcInstruments;
 
-// The places: three headed groups (what you starred, the content, places on this computer), each
-// row with its icon. Two panes where the browser is wide enough (the list beside them), else the
-// rows sit above the list.
-void liveSidebar(App& a, bool twoPane) {
-  const auto& P = pal();
-  struct Row {
-    int cat;  // -1: a group heading
-    const char* label;
-    const char* hint;
-    ui::Icon icon;
-  };
-  static const Row rows[] = {
-      {-1, i18n::N_("Favourites"), nullptr, ui::Icon::Star},
-      {LcStarred, i18n::N_("Starred"), i18n::N_("Favourite plugins and starred files"), ui::Icon::Star},
-      {-1, i18n::N_("Content"), nullptr, ui::Icon::Star},
-      {LcSounds, i18n::N_("Sounds"), i18n::N_("Instrument and channel presets"), ui::Icon::Speaker},
-      {LcDrums, i18n::N_("Drums"), i18n::N_("Drum sounds and kits"), ui::Icon::CatDrums},
-      {LcInstruments, i18n::N_("Instruments"), i18n::N_("Built-in and installed instruments"), ui::Icon::CatSynth},
-      {LcAudioFx, i18n::N_("Audio effects"), i18n::N_("Built-in effects"), ui::Icon::TrackEffects},
-      {LcNoteFx, i18n::N_("Note effects"), i18n::N_("Effects that change the notes before the instrument"), ui::Icon::CatMidi},
-      {LcPlugins, i18n::N_("Plugins"), i18n::N_("The plugin database: favourites, installed plugins, built-in plugins"), ui::Icon::Plug},
-      {LcClips, i18n::N_("Clips"), i18n::N_("The current project's patterns, audio and automation"), ui::Icon::ClipPattern},
-      {LcSamples, i18n::N_("Samples"), i18n::N_("Recorded, rendered, imported and edited audio, and your folders"), ui::Icon::Wave},
-      {LcGrooves, i18n::N_("Grooves"), i18n::N_("Swing and groove presets"), ui::Icon::Groove},
-      {LcLfos, i18n::N_("LFO presets"), i18n::N_("Shapes, rates and settings for the LFO board"), ui::Icon::Sine},
-      {-1, i18n::N_("On this computer"), nullptr, ui::Icon::Star},
-      {LcRecent, i18n::N_("Recent"), i18n::N_("Recently opened files"), ui::Icon::Clock},
-      {LcProjects, i18n::N_("Projects"), i18n::N_("Your projects"), ui::Icon::ProjectFile},
-      {LcFolders, i18n::N_("Folders"), i18n::N_("The folders you added to the browser"), ui::Icon::Folder}};
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 p0 = ImGui::GetCursorScreenPos();
-  const float w = ImGui::GetContentRegionAvail().x, rh = 20, headH = 20;
-  const float fs = theme::kFontBody - 1;
-  // Checkpoint 58 (N57-12): a narrow browser (1024 wide) keeps its places as a column of icons (their
-  // names in the hints), so the list beside them reads names in full.
-  const bool icons = twoPane && w < 60.0f;
-  float y = p0.y + 4;
-  for (const Row& r : rows) {
-    if (r.cat < 0 && icons) {  // a group heading: a short rule between the groups
-      if (y > p0.y + 8) {
-        dl->AddLine(ImVec2(p0.x + 8, std::round(y + 5) + 0.5f), ImVec2(p0.x + w - 8, std::round(y + 5) + 0.5f), P.line);
-        y += 10;
-      }
-      continue;
-    }
-    if (r.cat < 0) {  // a group heading
-      if (y > p0.y + 8) y += 6;
-      // K-112c (round 28): the group's name in the rows' own size and weight, dimmed (211, 094, 329).
-      dl->AddText(a.fontRegular, fs, ImVec2(p0.x + 10, theme::textTop(a.fontRegular, fs, y, headH)), P.textFaint, i18n::tr(r.label));
-      y += headH;
-      continue;
-    }
-    const ImVec2 q(p0.x, y);
-    ImGui::SetCursorScreenPos(q);
-    ImGui::PushID(r.cat);
-    if (ImGui::InvisibleButton("##cat", ImVec2(w, rh))) liveCat = r.cat;
-    const bool hov = ImGui::IsItemHovered();
-    if (ImGui::BeginPopupContextItem("##catctx")) {  // GitHub #74: a folder of the user's own among the places
-      if (ImGui::MenuItem(i18n::tr("Add a folder as a place..."))) askFolderTab(a);
-      ImGui::EndPopup();
-    }
-    ImGui::PopID();
-    if (hov) {
-      ui::Hint(icons ? std::string(i18n::tr(r.label)) + ": " + i18n::tr(r.hint) : std::string(r.hint));
-    }
-    const bool on = liveCat == r.cat;
-    if (on || hov) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + rh), on ? P.surface700 : P.surface800);
-    const float cy = q.y + rh * 0.5f;
-    if (icons) {
-      const float cx = std::round(q.x + w * 0.5f);
-      ui::drawIconFit(dl, r.icon, ImVec2(cx - 6, cy - 6), ImVec2(cx + 6, cy + 6), on ? P.text : P.textDim);
-      y += rh;
-      continue;
-    }
-    ui::drawIconFit(dl, r.icon, ImVec2(q.x + 12, cy - 6), ImVec2(q.x + 24, cy + 6), on ? P.text : P.textDim);
-    const ImVec4 clip(q.x, q.y, q.x + w - 4, q.y + rh);
-    dl->AddText(a.fontRegular, fs, ImVec2(q.x + 31, std::round(q.y + (rh - fs) * 0.5f)), P.text, i18n::tr(r.label), nullptr, 0, &clip);
-    y += rh;
-  }
-  // GitHub #74: the folders the user keeps as tabs, as places of their own under "On this computer"
-  // (the same list the Studio browser shows as tabs; right-click: rename or remove).
-  loadTabs(a);
-  static int placeRename = -1;
-  static bool placeRenameOpen = false;
-  static char placeBuf[128] = "";
-  int removeAsk = -1;
-  for (int k = 0, nf = folderTabCount(); k < nf; ++k) {
-    const int ti = folderTabIndex(k);
-    const browse::TabEntry t = tabs[static_cast<size_t>(ti)];
-    const std::string lb = browse::folderTabLabel(t);
-    const int cat = LcCount + k;
-    const ImVec2 q(p0.x, y);
-    ImGui::SetCursorScreenPos(q);
-    ImGui::PushID(("place:" + t.path).c_str());
-    if (ImGui::InvisibleButton("##cat", ImVec2(w, rh))) liveCat = cat;
-    const bool hov = ImGui::IsItemHovered();
-    devNoteRect(("brplace" + std::to_string(k)).c_str());
-    if (ImGui::BeginPopupContextItem("##placectx")) {
-      ImGui::TextDisabled("%s", theme::fitText(t.path.c_str(), 300));
-      if (ImGui::MenuItem(i18n::tr("Rename place..."))) {
-        placeRename = ti, placeRenameOpen = true;
-        std::snprintf(placeBuf, sizeof placeBuf, "%s", lb.c_str());
-      }
-      if (ImGui::MenuItem(i18n::tr("Remove from places"))) removeAsk = ti;
-      ImGui::Separator();
-      if (ImGui::MenuItem(i18n::tr("Add a folder as a place..."))) askFolderTab(a);
-      ImGui::EndPopup();
-    }
-    ImGui::PopID();
-    if (hov) ui::Hint(icons ? lb + ": " + t.path : t.path + "   " + i18n::tr("(right-click: rename or remove this place)"));
-    const bool on = liveCat == cat;
-    if (on || hov) dl->AddRectFilled(q, ImVec2(q.x + w, q.y + rh), on ? P.surface700 : P.surface800);
-    const float cy = q.y + rh * 0.5f;
-    if (icons) {
-      const float cx = std::round(q.x + w * 0.5f);
-      ui::drawIconFit(dl, ui::Icon::Folder, ImVec2(cx - 6, cy - 6), ImVec2(cx + 6, cy + 6), on ? P.text : P.textDim);
-    } else {
-      ui::drawIconFit(dl, ui::Icon::Folder, ImVec2(q.x + 12, cy - 6), ImVec2(q.x + 24, cy + 6), on ? P.text : P.textDim);
-      const ImVec4 clip(q.x, q.y, q.x + w - 4, q.y + rh);
-      dl->AddText(a.fontRegular, fs, ImVec2(q.x + 31, std::round(q.y + (rh - fs) * 0.5f)), P.text, lb.c_str(), nullptr, 0, &clip);
-    }
-    y += rh;
-  }
-  if (removeAsk >= 0) {
-    const int shown = liveCat - LcCount;  // the place shown keeps showing (or Folders when it goes)
-    int removedK = -1;
-    for (int k = 0; k < folderTabCount(); ++k)
-      if (folderTabIndex(k) == removeAsk) removedK = k;
-    if (tabs.size() <= 1) {  // the only tab left (the Studio tabs all closed): All comes back so it can go
-      browse::reopenBuiltIn(tabs, browse::TabKind::All);
-      ++removeAsk;
-      if (curTab >= 0) ++curTab;
-    }
-    if (browse::closeTab(tabs, static_cast<size_t>(removeAsk))) {
-      if (curTab == removeAsk) showTabAt(static_cast<int>(browse::shownAfterClose(static_cast<size_t>(curTab), static_cast<size_t>(removeAsk), tabs.size())));
-      else if (curTab > removeAsk) --curTab;
-      if (shown == removedK) liveCat = LcFolders;
-      else if (shown > removedK && shown >= 0) --liveCat;
-      saveTabs(a);
-    }
-  }
-  if (placeRename >= 0) {
-    if (placeRenameOpen) ImGui::OpenPopup("##placerename"), placeRenameOpen = false;
-    if (ImGui::BeginPopup("##placerename")) {
-      ImGui::TextUnformatted(i18n::tr("Place name"));
-      ImGui::SetNextItemWidth(220);
-      if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-      const bool enter = ImGui::InputText("##placename", placeBuf, sizeof placeBuf, ImGuiInputTextFlags_EnterReturnsTrue);
-      if (enter || ImGui::Button(i18n::tr("Rename"))) {
-        if (browse::renameTab(tabs, static_cast<size_t>(placeRename), placeBuf)) saveTabs(a);
-        placeRename = -1;
-        ImGui::CloseCurrentPopup();
-      }
-      ImGui::SameLine();
-      if (ImGui::Button(i18n::tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        placeRename = -1;
-        ImGui::CloseCurrentPopup();
-      }
-      ImGui::EndPopup();
-    } else {
-      placeRename = -1;
-    }
-  }
-  if (twoPane) {
-    ImGui::SetCursorScreenPos(ImVec2(p0.x, y + 4));
-    ImGui::Dummy(ImVec2(w, 1));
-  } else {
-    dl->AddLine(ImVec2(p0.x, y + 3.5f), ImVec2(p0.x + w, y + 3.5f), P.lineStrong);
-    ImGui::SetCursorScreenPos(ImVec2(p0.x, y + 4));
-  }
-}
-
-// The list pane's heading: the chosen category, as a column head.
 // K-112c: the filter rows under the list's head: the tags the browser's files carry most (the
 // index's tag counts), as chips that wrap onto two rows at most. A chip searches for its tag
 // (tag:<name>); the lit one clears the search again. Only for the places that list files.
 std::vector<std::pair<std::string, int>> filterTags;
 uint64_t filterTagsGen = ~0ull;
 int devFilterChips = 0;  // chips drawn last frame (dev checks)
-// K-112c (checkpoint 48): the device places filter by kind too, as ref 487's Devices tags: one chip
-// per category of the place's plugins; a chip shows that category's plugins alone (a flat list), the
-// lit one shows them all again. Cleared when another place is chosen.
-std::string liveKindCat;
-int liveKindCatFor = -1;
-void liveKindChips(App& a, float w) {
-  const auto& P = pal();
-  const PluginKind kind = liveCat == LcInstruments ? PluginKind::Generator : liveCat == LcAudioFx ? PluginKind::Effect : PluginKind::NoteFx;
-  std::vector<std::string> cats;
-  for (const auto& p : pluginCatalog())
-    if (p.kind == kind && !p.hidden) {
-      const std::string c = p.category.empty() ? "Other" : p.category;
-      if (std::find(cats.begin(), cats.end(), c) == cats.end()) cats.push_back(c);
-    }
-  std::sort(cats.begin(), cats.end());
-  if (cats.size() < 2) return;
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 o = ImGui::GetCursorScreenPos();
-  const float fs = theme::kFontLabel, ch = 16, gap = 4, pad = 6;
-  std::vector<float> cws;
-  for (const std::string& t : cats) {
-    cws.push_back(std::ceil(a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, t.c_str()).x) + pad * 2);
-  }
-  // Checkpoint 58 (N57-12): the chips wrap onto as few rows as the width needs, filled evenly (a last
-  // row of one chip, "Utility" alone, read as ragged): the narrowest wrap width that keeps that count.
-  auto rowsAt = [&](float ww) {
-    int n = 1;
-    float xx = 0;
-    for (float cw : cws) {
-      if (xx > 0 && xx + cw > ww) {
-        ++n, xx = 0;
-      }
-      xx += cw + gap;
-    }
-    return n;
-  };
-  const float full = w - 12;
-  const int rowsN = rowsAt(full);
-  float wrapW = full;
-  for (float ww = *std::max_element(cws.begin(), cws.end()); ww < full; ww += 4.0f) {
-    if (rowsAt(ww) <= rowsN) {
-      wrapW = ww;
-      break;
-    }
-  }
-  float x = o.x + 6, y = o.y + 1;
-  for (size_t i = 0; i < cats.size(); ++i) {
-    const std::string& t = cats[i];
-    const float cw = cws[i];
-    if (x > o.x + 6 && x + cw > o.x + 6 + wrapW) x = o.x + 6, y += ch + gap;
-    const bool on = t == liveKindCat;
-    ImGui::SetCursorScreenPos(ImVec2(x, y));
-    ImGui::PushID(static_cast<int>(i) + 500);
-    if (ImGui::InvisibleButton("##kchip", ImVec2(cw, ch))) liveKindCat = on ? std::string() : t;
-    const bool hov = ImGui::IsItemHovered();
-    if (i == 0) devNoteRect("brkchip");
-    ImGui::PopID();
-    ui::Hint(on ? i18n::tr("Click to show every kind again") : i18n::tr("Click to show only this kind"));
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cw, y + ch), on ? P.hot : hov ? P.surface600 : P.surface700, 1.0f);
-    theme::centreText(dl, a.fontRegular, fs, ImVec2(x, y), ImVec2(x + cw, y + ch), on ? theme::contrastText(P.hot) : hov ? P.text : theme::mix(P.textDim, P.text, 0.5f), t.c_str());
-    x += cw + gap;
-    ++devFilterChips;
-  }
-  ImGui::SetCursorScreenPos(ImVec2(o.x, o.y));
-  ImGui::Dummy(ImVec2(w, y + ch + 3 - o.y));
-  dl->AddLine(ImVec2(o.x, y + ch + 2.5f), ImVec2(o.x + w, y + ch + 2.5f), P.line);
-}
-
-void filterRows(App& a, float w);
-void liveFilterRows(App& a, float w) {
-  devFilterChips = 0;
-  if (liveKindCatFor != liveCat) liveKindCat.clear(), liveKindCatFor = liveCat;
-  if (liveCat == LcInstruments || liveCat == LcAudioFx || liveCat == LcNoteFx) {
-    liveKindChips(a, w);
-    return;
-  }
-  const bool files = liveCat == LcSamples || liveCat == LcFolders || liveCat == LcDrums || liveCat == LcRecent || liveCat == LcStarred || liveCat >= LcCount;
-  if (!files) return;
-  filterRows(a, w);
-}
 // The chips themselves (every layout's browser): K-218 Studio and Smooth show them on the Sounds
 // tab and while a search runs, so the browser's first look is unchanged.
 void filterRows(App& a, float w) {
@@ -3349,7 +3060,7 @@ void filterRows(App& a, float w) {
     const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
     if (i == 0) devNoteRect("brchip");
     ImGui::PopID();
-    ui::Hint((std::to_string(filterTags[i].second) + " " + i18n::tr("files") + " \xC2\xB7 " + i18n::tr("click to show only these")).c_str());
+    ui::Hint((i18n::plural(static_cast<long>(filterTags[i].second), "%d file", "%d files") + " \xC2\xB7 " + i18n::tr("click to show only these")).c_str());
     // K-112c (round 19): flat chips, no outline, nearly square, the tag in the text colour (211, 094).
     if (trk) {
       const ImU32 ink = trkFace(dl, ImVec2(x, y), ImVec2(x + cw, y + ch), on, hov, held);
@@ -3368,61 +3079,268 @@ void filterRows(App& a, float w) {
   if (!trk) dl->AddLine(ImVec2(o.x, y + ch + 2.5f), ImVec2(o.x + w, y + ch + 2.5f), P.line);
 }
 
-void liveListHead(App& a) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 p0 = ImGui::GetCursorScreenPos();
-  const float w = ImGui::GetContentRegionAvail().x, hh = 20;
-  dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + hh), P.surface800);
-  dl->AddLine(ImVec2(p0.x, p0.y + hh - 0.5f), ImVec2(p0.x + w, p0.y + hh - 0.5f), P.line);
-  // K-112c (checkpoint 48): the list's column head (two panes only) says what the column is, Name, as
-  // every ref's (487, 564, 457); the place stays lit in the rows beside it.
-  const char* n = i18n::tr("Name");
-  dl->AddText(a.fontBold, theme::kFontCaption, ImVec2(p0.x + 8, std::round(p0.y + (hh - theme::kFontCaption) * 0.5f)), P.textDim, n);
-  ImGui::Dummy(ImVec2(w, hh + 2));
-  liveFilterRows(a, w);
+// K-478 L3 (Q7, user 12-18): the filter row: Type, Key, Tempo, Length, Tone and Fits this song, above
+// the tag chips on every tab that lists sounds (Studio and the Tracker). A chip writes the search syntax
+// (core/BrowserQueryEdit.h) and reads it back, so the search field stays the one source of truth: typing
+// "key:am" lights the Key chip, clearing the chip removes the token. Calm at rest: plain names, a value only
+// on an active chip, popovers only on a click. Narrower than the row, the chips wrap onto further rows.
+int devFilterRow = 0;                // filter chips drawn last frame (dev checks)
+int devFilterRowMissing = 0;         // label characters the font has no glyph for (dev checks)
+int devFilterRowInside = 0;          // chips drawn whole inside the row's width (dev checks)
+std::string devFilterRowLabels;      // their labels, "|"-separated (dev checks)
+namespace {
+const char* const kNoteNames[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+const char* const kNoteKeys[12] = {"c", "c#", "d", "eb", "e", "f", "f#", "g", "ab", "a", "bb", "b"};
+
+// What an active chip shows after its name ("Key: A min", "Tempo: 120-128").
+std::string chipValueText(const std::string& key, const std::string& v) {
+  if (key == "key") {
+    int pc = -1, mn = -1;
+    if (!browse::parseKey(v, pc, mn)) return v;
+    return std::string(kNoteNames[pc]) + (mn == 1 ? " min" : mn == 0 ? " maj" : "");
+  }
+  std::string out;
+  for (char c : v) out += c == ',' ? std::string(", ") : std::string(1, c);
+  if (key == "shot") {
+    auto word = [](const std::string& w) -> std::string {
+      if (w == "oneshot") return i18n::tr("One-shot");
+      if (w == "loop") return i18n::tr("Loop");
+      if (w == "long") return i18n::tr("Long");
+      return w;
+    };
+    std::string r;
+    for (const std::string& w : [&] {
+           std::vector<std::string> ws;
+           size_t a0 = 0;
+           for (size_t b; (b = v.find(',', a0)) != std::string::npos; a0 = b + 1) ws.push_back(v.substr(a0, b - a0));
+           ws.push_back(v.substr(a0));
+           return ws;
+         }())
+      if (!w.empty()) r += (r.empty() ? "" : ", ") + word(w);
+    out = r;
+  }
+  if (key == "tone" && !out.empty()) out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+  if (out.size() > 18) out = out.substr(0, 17) + "\xE2\x80\xA6";
+  return out;
 }
 
-void liveContent(App& a) {
-  const std::string fl = browserui::flDataDir();
-  const fs::path patches = fl.empty() ? fs::path() : fs::path(fl) / "Patches";
-  switch (liveCat) {
-    case LcStarred: sectionStarred(a); break;
-    case LcSounds:
-      sectionPluginPresets(a);
-      sectionChannelPresets(a);
-      break;
-    case LcDrums:
-      if (!fl.empty()) folderSection(a, "Packs", patches / "Packs", role::kMenu, "No packs");
-      else emptyLine("No drum folders yet: add one with Add folder below", 12);
-      break;
-    case LcInstruments:
-      builtinPlugins(a, PluginKind::Generator, 12, "##lc.g.", liveKindCat, true);
-      if (liveKindCat.empty()) installedPlugins(a, 12);
-      break;
-    case LcAudioFx: builtinPlugins(a, PluginKind::Effect, 12, "##lc.e.", liveKindCat, true); break;
-    case LcNoteFx: builtinPlugins(a, PluginKind::NoteFx, 12, "##lc.n.", liveKindCat, true); break;
-    case LcPlugins: sectionPluginDatabase(a); break;
-    case LcClips: sectionCurrentProject(a); break;
-    case LcSamples:
-      folderSection(a, "Recorded", recordedDir(a), role::kDelete, "Nothing recorded yet", true);
-      folderSection(a, "Rendered", renderedDir(a), role::kSelect, "Nothing rendered yet", true);
-      folderSection(a, "Imported", urlimportui::importedDir(a), role::kLoop, "Nothing imported from links yet", true);
-      folderSection(a, "Stems", stemsDir(a), role::kGraph, "No stems yet", true);
-      folderSection(a, "Edited audio", editedDir(a), role::kSlip, "No edited audio", true);
-      folderSection(a, "Seltmann loops", seltmannLoopsDir(a), role::kSlice, "No loops made yet", true);  // K-445: as in the other layouts
-      folderSection(a, "Sliced audio", browserui::contentDir(a, "Sliced audio"), role::kSlip, "No sliced audio", true);
-      folderSection(a, "Clipboard files", browserui::contentDir(a, "Clipboard files"), role::kGhost, "Empty", true);
-      break;
-    case LcGrooves: sectionSwingPresets(a); break;
-    case LcLfos: sectionLfoPresets(a); break;
-    case LcRecent: sectionRecent(a); break;
-    case LcProjects: sectionProjects(a); break;
-    case LcFolders: sectionUserFolders(a); break;
-    default:  // GitHub #74: a folder the user keeps as a place
-      if (const int ti = folderTabIndex(liveCat - LcCount); ti >= 0) folderTabContent(a, tabs[static_cast<size_t>(ti)].path);
-      break;
+void setFilterToken(const std::string& key, const std::string& v) {
+  const std::string q = browserq::set(filterBuf, key, v);
+  std::snprintf(filterBuf, sizeof filterBuf, "%s", q.c_str());
+}
+
+void typePopover() {
+  static std::vector<std::pair<std::string, int>> counts;
+  static uint64_t countsGen = ~0ull;
+  const uint64_t gen = browserui::index().generation();
+  if (gen != countsGen) counts = browserui::index().typeCounts(), countsGen = gen;
+  const std::string v = browserq::value(filterBuf, "sound");
+  if (counts.empty()) ImGui::TextDisabled("%s", i18n::tr("No sounds analysed yet"));
+  for (size_t i = 0; i < counts.size() && i < 40; ++i) {
+    const auto& [t, n] = counts[i];
+    const bool on = browserq::listHas(v, t);
+    ImGui::PushID(static_cast<int>(i));
+    if (ImGui::Selectable((t + "  (" + std::to_string(n) + ")").c_str(), on, ImGuiSelectableFlags_DontClosePopups))
+      setFilterToken("sound", browserq::listToggle(v, t));
+    gsf::live::autoItem("type", {}, "#type:" + t);
+    ImGui::PopID();
   }
+}
+
+void keyPopover() {
+  const std::string v = browserq::value(filterBuf, "key");
+  int pc = -1, mn = -1;
+  if (!browse::parseKey(v, pc, mn)) pc = -1, mn = -1;
+  const float cw = 34.0f;
+  for (int i = 0; i < 12; ++i) {
+    if (i % 6) ImGui::SameLine(0, 2);
+    ImGui::PushID(i);
+    if (ImGui::Selectable(kNoteNames[i], pc == i, ImGuiSelectableFlags_DontClosePopups, ImVec2(cw, 0)))
+      setFilterToken("key", pc == i ? std::string() : std::string(kNoteKeys[i]) + (mn == 1 ? "m" : ""));
+    gsf::live::autoItem("note", {}, "#pc:" + std::to_string(i));
+    ImGui::PopID();
+  }
+  static const char* const modes[3] = {i18n::N_("Any"), i18n::N_("Major"), i18n::N_("Minor")};
+  int m = mn + 1;
+  const char* tr[3] = {i18n::tr(modes[0]), i18n::tr(modes[1]), i18n::tr(modes[2])};
+  if (ui::Segmented("##keymode", tr, 3, &m) && pc >= 0) setFilterToken("key", std::string(kNoteKeys[pc]) + (m == 2 ? "m" : m == 1 ? "M" : ""));
+}
+
+void tempoPopover(App& a) {
+  const std::string v = browserq::value(filterBuf, "bpm");
+  float lo = 0, hi = 0;
+  {
+    const size_t dash = v.find('-', 1);
+    lo = static_cast<float>(std::atof(v.c_str()));
+    hi = dash == std::string::npos ? lo : static_cast<float>(std::atof(v.c_str() + dash + 1));
+  }
+  bool changed = false;
+  ImGui::SetNextItemWidth(70);
+  changed |= ImGui::DragFloat(i18n::tr(C_("range", "From")), &lo, 0.5f, 0.0f, 400.0f, "%.0f");
+  ImGui::SetNextItemWidth(70);
+  changed |= ImGui::DragFloat(i18n::tr(C_("range", "To")), &hi, 0.5f, 0.0f, 400.0f, "%.0f");
+  if (changed) {
+    if (hi < lo) std::swap(lo, hi);
+    char b[40];
+    std::snprintf(b, sizeof b, "%.0f-%.0f", static_cast<double>(lo), static_cast<double>(hi));
+    setFilterToken("bpm", hi > 0 ? b : "");
+  }
+  if (ImGui::Button(i18n::tr("Song tempo"))) {  // within 4 % of the song's tempo
+    const double t = a.doc.song().tempo;
+    char b[40];
+    std::snprintf(b, sizeof b, "%.0f-%.0f", std::floor(t * 0.96), std::ceil(t * 1.04));
+    setFilterToken("bpm", b);
+  }
+  ui::Hint(i18n::tr("Files within 4 % of the song's tempo"));
+}
+
+void wordsPopover(const char* key, const char* const* words, const char* const* labels, int n, bool many) {
+  const std::string v = browserq::value(filterBuf, key);
+  for (int i = 0; i < n; ++i) {
+    const bool on = many ? browserq::listHas(v, words[i]) : v == words[i];
+    ImGui::PushID(i);
+    if (ImGui::Selectable(i18n::tr(labels[i]), on, ImGuiSelectableFlags_DontClosePopups))
+      setFilterToken(key, many ? browserq::listToggle(v, words[i]) : on ? std::string() : std::string(words[i]));
+    gsf::live::autoItem(words[i]);
+    ImGui::PopID();
+  }
+}
+}  // namespace
+
+void filterChipRow(App& a, float w) {
+  const auto& P = pal();
+  const bool trk = trkLook(a);
+  gsf::live::Scope gsfFilters("filters");
+  struct Chip {
+    const char* key;
+    const char* name;
+    const char* hint;
+  };
+  static const Chip chips[] = {
+      {"sound", i18n::N_("Type"), i18n::N_("Show only some kinds of sound")},
+      {"key", i18n::N_("Key"), i18n::N_("Show only files in a key")},
+      {"bpm", i18n::N_("Tempo"), i18n::N_("Show only files in a tempo range")},
+      {"shot", i18n::N_("Length"), i18n::N_("One-shots, loops or long files")},
+      {"tone", i18n::N_("Tone"), i18n::N_("Dark, warm or bright sounds")},
+      {"fits", i18n::N_("Fits this song"), i18n::N_("Sounds that fit the song's key and tempo, best first")},
+      // K-478 B2: on a row of their own while "More like this" is on
+      {"like", i18n::N_("Like"), i18n::N_("The sounds most like this one, the closest first. Click to hear it again")},
+      {"anytype", i18n::N_("Any type"), i18n::N_("Sounds of every type. Off: only those of the same type")},
+      {"samepack", i18n::N_("Same pack"), i18n::N_("Only sounds of the same pack: the folder above the sound's own")},
+  };
+  // K-544: the chips are independent filters (not one-of-n), so they stand apart by the group gap (8); wrapped rows
+  // keep the tight 4 px line gap
+  const float fs = theme::kFontLabel, ch = trk ? 18.0f : 16.0f, gap = trk ? sp::kGap : theme::kS2, lineGap = trk ? sp::kGap : theme::kS1, pad = 6, xw = 12, cw0 = 9;
+  const float inset = trk ? sp::kPad : 6.0f;
+  const ImVec2 o = ImGui::GetCursorScreenPos();
+  // Laid out first: the chips wrap onto further rows rather than run past the panel's edge (all of them
+  // in view at once); a chip with no value shows a drop caret.
+  constexpr int kN = static_cast<int>(sizeof chips / sizeof chips[0]), kLike = kN - 3;
+  const int shown = like.path.empty() ? kLike : kN;
+  std::string labels[kN];
+  float cws[kN], xs[kN], ys[kN];
+  bool ons[kN];
+  float lx = inset, ly = 1;
+  int rows = 1;
+  // No key and no chord at the playhead: the filter can only compare tempos, and says so.
+  const fit::SongContext song = browserui::index().songContext();
+  const bool tempoOnly = song.any() && song.keyMask == 0 && song.chordMask == 0;
+  for (int i = 0; i < shown; ++i) {
+    const Chip& c = chips[i];
+    const std::string v = i < kLike ? browserq::value(filterBuf, c.key) : std::string();
+    ons[i] = i < kLike ? !v.empty() : i == kLike || (i == kLike + 1 ? like.anyType : like.samePack);
+    const bool fits = std::strcmp(c.key, "fits") == 0;
+    std::string value = !ons[i] || i > kLike ? std::string() : i == kLike ? fs::path(like.path).filename().string() : !fits ? chipValueText(c.key, v) : tempoOnly ? i18n::tr("tempo only") : "";
+    if (i == kLike) {  // the file's name in what the row has room for; the whole one in the hint
+      const std::string name = std::string(i18n::tr(c.name)) + ": ";
+      value = theme::fitTextAt(a.fontRegular, fs, value.c_str(), w - inset * 2 - pad * 2 - xw - std::ceil(a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, name.c_str()).x));
+      if (lx > inset) lx = inset, ly += ch + lineGap, ++rows;
+    }
+    labels[i] = i18n::tr(c.name) + (value.empty() ? value : ": " + value);
+    const float tw = std::ceil(a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, labels[i].c_str()).x);
+    cws[i] = tw + pad * 2 + (ons[i] ? xw : 0.0f) + (!ons[i] && !fits && i < kLike ? cw0 : 0.0f);
+    if (lx > inset && lx + cws[i] > w - inset) lx = inset, ly += ch + lineGap, ++rows;
+    xs[i] = lx, ys[i] = ly;
+    lx += cws[i] + gap;
+  }
+  const float rowH = rows * ch + (rows - 1) * lineGap + lineGap;  // the tag chips below stand one line gap away too
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::BeginChild("##filterrow", ImVec2(w, rowH), ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 c0 = ImGui::GetCursorScreenPos();
+  devFilterRow = 0, devFilterRowMissing = 0, devFilterRowInside = 0, devFilterRowLabels.clear();
+  for (int i = 0; i < shown; ++i) {
+    const Chip& c = chips[i];
+    const bool on = ons[i];
+    const bool fits = std::strcmp(c.key, "fits") == 0, toggle = fits || i > kLike;
+    const std::string& label = labels[i];
+    const float cw = cws[i], x = c0.x + xs[i], y = c0.y + ys[i];
+    const float caret = !on && !toggle ? cw0 : 0.0f;
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    ImGui::PushID(c.key);
+    const std::string popId = std::string("##fpop_") + c.key;
+    if (ImGui::InvisibleButton("##fchip", ImVec2(cw, ch))) {
+      const bool onX = on && ImGui::GetIO().MousePos.x >= x + cw - xw - 2;
+      if (i == kLike) {  // the x ends it, the name plays the sound again
+        if (onX) like = {};
+        else browserui::previewFile(a, like.path);
+      } else if (i > kLike) {
+        bool& flag = i == kLike + 1 ? like.anyType : like.samePack;
+        flag = !flag;
+      } else if (onX) setFilterToken(c.key, "");  // the x clears it
+      else if (fits) setFilterToken("fits", on ? "" : "song");
+      else ImGui::OpenPopup(popId.c_str());
+    }
+    gsf::live::autoItem("chip", {}, std::string("#chip:") + c.key);
+    const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+    if (i == kLike) ui::Hint(fs::path(like.path).filename().string() + "  \xC2\xB7  " + i18n::tr(c.hint));
+    else ui::Hint(on && fits && tempoOnly ? i18n::tr("The song has no key or chords here: only the tempo of loops is compared") : i18n::tr(c.hint));
+    ImU32 ink;
+    if (trk) {
+      ink = trkFace(dl, ImVec2(x, y), ImVec2(x + cw, y + ch), on, hov, held);
+    } else {
+      dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cw, y + ch), on ? P.hot : hov ? P.surface600 : P.surface700, 1.0f);
+      ink = on ? theme::contrastText(P.hot) : hov ? P.text : theme::mix(P.textDim, P.text, 0.5f);
+    }
+    theme::centreText(dl, a.fontRegular, fs, ImVec2(x, y), ImVec2(x + cw - (on ? xw : 0.0f) - caret, y + ch), ink, label.c_str());
+    if (on) ui::drawIcon(dl, ui::Icon::CloseThin, ImVec2(x + cw - xw * 0.5f - 2, y + ch * 0.5f), 7, ink);
+    if (caret > 0) ui::drawIcon(dl, ui::Icon::Down, ImVec2(std::round(x + cw - pad - caret * 0.5f + 1), y + ch * 0.5f), 8, ink);
+    if (ImGui::BeginPopup(popId.c_str())) {
+      gsf::live::namePopup((std::string("popover[") + c.key + "]").c_str());
+      const std::string k = c.key;
+      if (k == "sound") typePopover();
+      else if (k == "key") keyPopover();
+      else if (k == "bpm") tempoPopover(a);
+      else if (k == "shot") {
+        static const char* const words[3] = {"oneshot", "loop", "long"};
+        static const char* const labels3[3] = {i18n::N_("One-shot"), i18n::N_("Loop"), i18n::N_("Long file")};
+        wordsPopover("shot", words, labels3, 3, true);
+      } else if (k == "tone") {
+        static const char* const words[3] = {"dark", "warm", "bright"};
+        static const char* const labels3[3] = {i18n::N_("Dark"), i18n::N_("Warm"), i18n::N_("Bright")};
+        wordsPopover("tone", words, labels3, 3, false);
+      }
+      ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    // Dev report: characters the font has no glyph for (drawn as "?"), and chips drawn whole inside the row.
+    for (const char* t = label.c_str(); *t;) {
+      unsigned int cp = 0;
+      const int n = ImTextCharFromUtf8(&cp, t, nullptr);
+      if (n <= 0) break;
+      t += n;
+      if (cp > 0x7F && !a.fontRegular->IsGlyphInFont(static_cast<ImWchar>(cp))) ++devFilterRowMissing;
+    }
+    if (x + cw <= o.x + w + 0.5f) ++devFilterRowInside;
+    devFilterRowLabels += (devFilterRowLabels.empty() ? "" : "|") + label;
+    ++devFilterRow;
+  }
+  ImGui::SetCursorScreenPos(c0);
+  ImGui::Dummy(ImVec2(w, rowH));
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+  ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + rowH));
 }
 
 // K-160: the browser's keys (see Nav), read inside the tree before its rows are drawn. A key the
@@ -3436,9 +3354,24 @@ void navKeys(App& a) {
     bool held = false;
     for (ImGuiKey k : moveKeys) held = held || ImGui::IsKeyDown(k);
     if (!held) {
-      if (nav.deferred == selPath) browserui::previewFile(a, nav.deferred), nav.previewed = nav.deferred;
+      if (nav.deferred == selPath) preview::play(a, selSource ? selSource : preview::fileSource(selPath), "browser"), nav.previewed = nav.deferred;
       nav.deferred.clear();
     }
+  }
+  // K-612: the selected sound's play and stop (Right; on a folder the key below opens it).
+  if (nav.focused && ImGui::GetActiveID() == 0 && !a11ykeys::focusedItem() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+      !selPath.empty() && keys::pressed("preview.toggle")) {
+    for (const NavRow& r : nav.last)
+      if (r.id == nav.cursor && r.path == selPath && (browse::kindOf(selPath) == Kind::Audio || browse::kindOf(selPath) == Kind::Instrument)) {
+        ImGui::SetKeyOwner(ImGuiKey_RightArrow, ImGui::GetID("##browserkeys"), ImGuiInputFlags_LockThisFrame);
+        preview::toggle(a, selSource ? selSource : preview::fileSource(selPath), "browser");
+        return;
+      }
+  }
+  if (!like.path.empty() && nav.focused && !io.WantTextInput && ImGui::GetActiveID() == 0 && fops.renaming.empty() && !keys::capturing() &&
+      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    ImGui::SetKeyOwner(ImGuiKey_Escape, ImGui::GetID("##browserkeys"), ImGuiInputFlags_LockThisFrame);
+    if (!preview::escape(a)) like = {};  // K-478 B2: Esc stops the preview first, then leaves "More like this"
   }
   if (!nav.focused || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper || io.KeyShift || keys::capturing() || !fops.renaming.empty() ||
       ImGui::GetActiveID() != 0 || ImGui::GetDragDropPayload() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
@@ -3497,15 +3430,6 @@ void navKeys(App& a) {
       nav.cursor = r.id;
       nav.act = Nav::Activate, nav.actOn = r.id;
     }
-  } else if (cur >= 0 && livelook::active(a) && !rows[static_cast<size_t>(cur)].item.empty() &&
-             (hit(ImGuiKey_Delete) || hit(ImGuiKey_Backspace))) {
-    // K-112c (Live): Delete (Backspace on a laptop) moves the file or folder under the cursor to
-    // the trash, asked first as the menu's item is; a locked one says why instead.
-    const NavRow& r = rows[static_cast<size_t>(cur)];
-    nav.cursor = r.id;
-    const std::string why = lockedWhy(a, r.item);
-    if (why.empty()) fops.trashAsk = r.item, fops.trashOpen = true;
-    else a.notify(i18n::tr(why.c_str()));
   }
   if (next != cur && next >= 0) {
     nav.cursor = rows[static_cast<size_t>(next)].id;
@@ -3543,7 +3467,7 @@ void drawBrowser(App& a) {
     return;
   }
   const auto& P = pal();
-  gRowH = livelook::active(a) ? 20.0f : 24.0f;
+  gRowH = 24.0f;
   // The Tracker: the panel is one raised box on the band's face (TrackerLook.h), its fields square.
   const bool trk = trkLook(a);
   if (trk) {
@@ -3611,35 +3535,37 @@ void drawBrowser(App& a) {
   }
 
   // ---- search ----
+  std::optional<gsf::live::Scope> gsfBrTb;  // K-482 H1: browser/toolbar/…
+  gsfBrTb.emplace("toolbar");
   const ImVec2 searchAt = ImGui::GetCursorScreenPos();
   if (trk) ImGui::SetCursorScreenPos(ImVec2(searchAt.x + sp::kPad + 1, searchAt.y + sp::kPad + 1));
   else ui::BeginToolbar("##brtb");
   {
     ImVec2 p = ImGui::GetCursorScreenPos();
-    const float bw = ImGui::GetFrameHeight() + (trk ? sp::kGap : 4.0f);  // each button right of the field, with its gap
+    // K-544: the field and each button are separate controls, so the group gap (8) parts them, never 4
+    const float bw = ImGui::GetFrameHeight() + (trk ? sp::kGap : theme::kS2);  // each button right of the field, with its gap
     // GitHub #58: the eye (Show hidden) joins the buttons while some folder is hidden
     const bool eye = !hiddenDirs.empty();
     float w = ImGui::GetContentRegionAvail().x - (trk ? sp::kPad + 1 : 0.0f) - (eye ? 3 : 2) * bw;
-    // K-112c (round 20): Live's search field has no glyph, its text at the field's own inset, as every
-    // ref's browser search (211, 094, 329, 214, 216).
-    const bool searchGlyph = !livelook::active(a);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(searchGlyph ? 28.0f : ImGui::GetStyle().FramePadding.x, ImGui::GetStyle().FramePadding.y));
-    // K-112D (audit H4): Smooth's search field is a well-rounded field, as the reference's (252, 111).
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, lgFindLook(a) ? 8.0f : ImGui::GetStyle().FrameRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(28.0f, ImGui::GetStyle().FramePadding.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ImGui::GetStyle().FrameRounding);
     ImGui::SetNextItemWidth(w);
     static bool refocus = false;  // after the clear button: typing goes on in the empty field
     if (refocus) ImGui::SetKeyboardFocusHere(), refocus = false;
     ImGui::SetNextItemAllowOverlap();  // the clear button drawn over the field's right end takes its clicks
     if (trk) trkFieldWell(w);
-    // Checkpoint 32: the Smooth layout says only "Search" (111, 158); the filters stay in the hint.
-    const bool lgFind = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
-    ImGui::InputTextWithHint("##filter", lgFind ? i18n::tr("Search") : i18n::tr("Search  (bpm: key: tag:)"), filterBuf, sizeof filterBuf);
+    // K-475 A3b: the hint never cut at the field's edge: the full one where it fits, else the short one.
+    const char* hintFull = i18n::tr("Search  (bpm: key: tag:)");
+    const float hintRoom = w - ImGui::GetStyle().FramePadding.x * 2.0f;
+    const char* hint = ImGui::CalcTextSize(hintFull).x <= hintRoom ? hintFull : i18n::tr("Search");
+    ImGui::InputTextWithHint("##filter", hint, filterBuf, sizeof filterBuf);
+    gsf::live::item("search");  // K-482 H1
     const ImGuiID filterId = ImGui::GetItemID();
     devNoteRect("brsearch");
     ImGui::PopStyleVar(2);
     ui::FocusRing();
     ui::Hint("Search plugins, presets and files \xC2\xB7 filters: type:audio|midi|preset|project|effect  tag:kick  bpm:120-130  key:Am  len:<2");
-    if (searchGlyph) ui::drawIcon(ImGui::GetWindowDrawList(), ui::Icon::Search, ImVec2(p.x + 14, p.y + ImGui::GetFrameHeight() * 0.5f), 12, P.textFaint);
+    ui::drawIcon(ImGui::GetWindowDrawList(), ui::Icon::Search, ImVec2(p.x + 14, p.y + ImGui::GetFrameHeight() * 0.5f), 12, P.textFaint);
     if (filterBuf[0]) {
       const float cs = trk ? ImGui::GetFrameHeight() - 4 : 20.0f;
       ImGui::SetCursorScreenPos(ImVec2(p.x + w - cs - 2, p.y + 2));
@@ -3650,7 +3576,7 @@ void drawBrowser(App& a) {
       }
       devNoteRect("brclear");
     }
-    const float g = trk ? sp::kGap : 4.0f;
+    const float g = trk ? sp::kGap : theme::kS2;
     float bx = p.x + w + g;
     if (eye) {
       ImGui::SetCursorScreenPos(ImVec2(bx, p.y));
@@ -3665,53 +3591,28 @@ void drawBrowser(App& a) {
     if (iconButton("collapse", ui::Icon::CollapseAll, false, ImGui::GetFrameHeight(), i18n::N_("Collapse all folders"))) collapseAsked = true;
     devNoteRect("brcollapse");
     ImGui::SetCursorScreenPos(ImVec2(bx + bw, p.y));
-    if (iconButton("picker", ui::Icon::Plug, browserui::pluginPickerOpen(), ImGui::GetFrameHeight(), i18n::N_("Plugin picker (F8)")))
+    if (iconButton("picker", ui::Icon::Plug, browserui::pluginPickerOpen(), ImGui::GetFrameHeight(), keys::withKeys(i18n::N_("Plugin picker (%s)"), {keys::cmdKey("view.pluginPicker", "F8")})))  // K-535: the key in use
       browserui::togglePluginPicker();
   }
   if (trk) ImGui::SetCursorScreenPos(ImVec2(searchAt.x, searchAt.y + ImGui::GetFrameHeight() + 2 * sp::kPad + 2));
   else ui::EndToolbar();
-  // K-112c: categories in place of the tabs. K-112D (audit H3): Smooth too: the reference's browser
-  // is a short list of kinds of content and places beside a flat list of results (111, 252, 233), not
-  // a long folder tree.
-  const bool liveLook = livelook::active(a) || lgFindLook(a);
+  gsfBrTb.reset();
   const float footerH = theme::kToolbarH;
-  const bool info = !selPath.empty() && tab != TabPlugins;
-  const float curInfoH = info ? currentInfoH() : 0.0f;
-  // K-112c: two panes (the places beside the list) once the browser is wide enough for both.
-  const float paneW = ImGui::GetContentRegionAvail().x;
-  // hunt-clips2-1119: in Clips down to the narrowest browser (236 px at the 960 x 600 least layout, as at 2x
-  // on a 1920 x 1200 screen): one pane put the places over the list, which they pushed out of sight.
-  const bool twoPane = liveLook && paneW >= (livelook::active(a) ? 160.0f : 250.0f);
-  if (twoPane) {
-    // Checkpoint 58 (N57-12): under 270 px (1024 wide) the places are icons (36 px), so names read in full beside them.
-    const float sideW = paneW < 270 ? 36.0f : std::clamp(std::floor(paneW * 0.42f), 120.0f, 190.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::BeginChild("##lcside", ImVec2(sideW, -footerH - curInfoH), ImGuiChildFlags_None);
-    liveSidebar(a, true);
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(r1.x + 0.5f, r0.y), ImVec2(r1.x + 0.5f, r1.y), pal().line);
-    ImGui::SameLine(0, 1);
-  } else if (liveLook) {
-    liveSidebar(a, false);
-  } else {
-    tabStrip(a);
-  }
+  const preview::PanelView panel = panelView(a);
+  const bool info = panel.shown && (tab != TabPlugins || !panel.elsewhere.empty());
+  const float curInfoH = info ? preview::panelHeight(a, panel, ImGui::GetContentRegionAvail().x) : 0.0f;
+  tabStrip(a);
   const std::string filter = filterBuf;
-  const bool searching = filter.find_first_not_of(' ') != std::string::npos;
-  if (!liveLook) {  // K-218: the loop and sound filter row, on the Sounds tab and while searching
-    devFilterChips = 0;
-    if (tab == TabSounds || searching) filterRows(a, ImGui::GetContentRegionAvail().x);
-  }
+  const bool searching = filter.find_first_not_of(' ') != std::string::npos || !like.path.empty();
+  // K-218: the loop and sound filter row, on the Sounds tab and while searching
+  devFilterChips = 0;
+  devFilterRow = 0;
+  if (tab != TabPlugins || !like.path.empty()) filterChipRow(a, ImGui::GetContentRegionAvail().x);  // K-478 L3 (Q7): every tab that lists sounds
+  if (tab == TabSounds || searching) filterRows(a, ImGui::GetContentRegionAvail().x);
 
   // ---- tree ----
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS2, theme::kS2));
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-  if (twoPane) {  // the list's column head, outside its scrolling
-    ImGui::BeginGroup();
-    liveListHead(a);
-  }
   // The Tracker: the tree in a sunken well inside the panel's edge, scrolled with the band's bevel bar
   // (shown from the frame after the rows outgrow the well).
   static bool trkBar = false;
@@ -3742,11 +3643,15 @@ void drawBrowser(App& a) {
   if (searching) {
     if (searchResults(a, filter) == 0) {
       ImVec2 mn = ImGui::GetWindowPos(), sz = ImGui::GetWindowSize();
-      ui::EmptyState(ImGui::GetWindowDrawList(), ImVec2(mn.x, mn.y + 30), ImVec2(mn.x + sz.x, mn.y + sz.y), "No matches",
-                     browserui::index().busy() ? "Still indexing \xE2\x80\x94 more results may appear" : "Try fewer words or filters");
+      browse::FileMeta m;
+      const bool now = browserui::index().analysing(like.path);  // K-478 B2: the sound the list is about is not known yet
+      const bool never = !now && !like.path.empty() && browserui::index().lookup(like.path, m) && m.analysed && !m.hasLike;
+      ui::EmptyState(ImGui::GetWindowDrawList(), ImVec2(mn.x, mn.y + 30), ImVec2(mn.x + sz.x, mn.y + sz.y), now ? i18n::N_("Analysing now") : i18n::N_("No matches"),
+                     now                           ? i18n::N_("The list comes when it is done")
+                     : never                       ? i18n::N_("This sound can't be analysed")
+                     : browserui::index().busy() ? i18n::N_("Still indexing \xE2\x80\x94 more results may appear")
+                                                   : i18n::N_("Try fewer words or filters"));
     }
-  } else if (liveLook) {
-    liveContent(a);
   } else {
     const std::string fl = browserui::flDataDir();
     const fs::path patches = fl.empty() ? fs::path() : fs::path(fl) / "Patches";
@@ -3757,8 +3662,7 @@ void drawBrowser(App& a) {
       sectionProjects(a);
     }
     if (all || tab == TabPlugins) {
-      // K-112b: the Logic layout lists the plugin database in its Library (left), not here.
-      if (!(layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic))) sectionPluginDatabase(a);
+      sectionPluginDatabase(a);
       sectionPluginPresets(a);
       sectionChannelPresets(a);
       sectionMixerPresets(a);
@@ -3794,9 +3698,9 @@ void drawBrowser(App& a) {
   nav.recording = false;
   nav.last.swap(nav.now);
   nav.act = Nav::None;  // a row the keys acted on that was not drawn this frame
-  if (ImGui::BeginPopupContextWindow("##treectx", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+  if (menuWindowPopup("##treectx", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
     collapseAllItem();  // the tree's empty space
-    ImGui::EndPopup();
+    menuEnd();
   }
   if (trk) {
     trkTreeWin = ImGui::GetCurrentWindow();
@@ -3809,13 +3713,20 @@ void drawBrowser(App& a) {
       double at = trkScroll;
       const ImVec2 s0(trkWell.Max.x - 1 - trkBarW, trkWell.Min.y + 1), s1(trkWell.Max.x - 1, trkWell.Max.y - 1);
       if (trackerview::vScrollBar(a, "##treesb", s0, s1, &at, trkView, trkScrollMax + trkView, gRowH * 3))
-        ImGui::SetScrollY(trkTreeWin, static_cast<float>(std::clamp(at, 0.0, static_cast<double>(trkScrollMax))));
+        ImGui::SetScrollY(trkTreeWin, static_cast<float>(gl::clampSafe(at, 0.0, static_cast<double>(trkScrollMax))));
     }
     ImGui::SetCursorScreenPos(ImVec2(trkWell.Min.x - sp::kPad, trkWell.Max.y));
   }
-  if (twoPane) ImGui::EndGroup();
   ImGui::PopStyleVar(2);
-  if (info) infoPanel(a);
+  if (info) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const preview::PanelResult r = preview::drawPanel(a, panel, at, ImGui::GetContentRegionAvail().x);
+    if (r.back) preview::backToSelected(a);
+    if (r.close) selPath.clear(), selSource = {};
+    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + curInfoH));
+  }
+
+  browserui::keepPreviewChoices(a);
 
   // ---- footer ----
   {
@@ -3823,13 +3734,13 @@ void drawBrowser(App& a) {
     float w = ImGui::GetContentRegionAvail().x;
     if (!trk) ImGui::GetWindowDrawList()->AddLine(p, ImVec2(p.x + w, p.y), P.line);
     const float fh = ImGui::GetFrameHeight();
-    const float gap = trk ? sp::kGap : theme::kS1;
-    // The Tracker: bevel buttons (Sync lit while on), as the band's.
-    auto textButton = [&a, trk](const char* label, bool on, const char* hint) {
-      return trk ? trkTextButton(a, label, on, hint) : ui::TextButton(label, on, 0, hint);
+    const float gap = trk ? sp::kGap : theme::kS2;  // K-544: Add folder and refresh are separate actions: the group gap
+    // The Tracker: bevel buttons, as the band's.
+    auto textButton = [&a, trk](const char* label, const char* hint) {
+      return trk ? trkTextButton(a, label, false, hint) : ui::TextButton(label, false, 0, hint);
     };
-    ImGui::SetCursorScreenPos(ImVec2(p.x + (trk ? sp::kPad + 1 : theme::kS2), p.y + (footerH - fh) * 0.5f));
-    if (textButton(i18n::N_("Add folder..."), false, i18n::N_("Add a folder of samples or projects to the browser (it is indexed for search)"))) {
+    const float left = trk ? sp::kPad + 1 : theme::kS2;
+    auto addFolder = [&a] {
       a.fileDialog = {};
       a.fileDialog.open = true;
       a.fileDialog.title = "Add a folder to the browser";
@@ -3837,34 +3748,60 @@ void drawBrowser(App& a) {
       a.fileDialog.dir = h ? h : ".";
       a.fileDialog.exts = {"/"};  // folder mode
       a.fileDialog.onOk = [&a](const std::string& path) { browserui::addBrowserFolder(a, path); };
+    };
+    ImGui::SetCursorScreenPos(ImVec2(p.x + left, p.y + (footerH - fh) * 0.5f));
+    // K-646: in a narrow Browser (or a long language) the label makes way for its icon: the three buttons and the indexing
+    // counter always have room.
+    const char* const addHint = i18n::N_("Add a folder of samples or projects to the browser (it is indexed for search)");
+    auto monoWidth = [&a](const char* t) { return a.fontMono->CalcTextSizeA(theme::kFontLabel, FLT_MAX, 0, t).x; };
+    const float room = w - left - 2 * (gap + fh) - theme::kS1;  // for "Add folder..." and the counter
+    const float addW = trk ? trkTextButtonWidth("Add folder...") : ui::TextButtonWidth("Add folder...");
+    const bool wide = addW + monoWidth("000000") + 2 <= room;
+    const float counterRoom = room - (wide ? addW : fh) - 2;
+    if (wide ? textButton(i18n::N_("Add folder..."), addHint) : iconButton("addFolder", ui::Icon::Open, false, fh, addHint)) addFolder();
+    // K-646: a new folder in the place its hint names, or a menu that asks where
+    ImGui::SameLine(0, gap);
+    {
+      static std::string where, tip;  // (the hint is read after this frame)
+      where = newFolderPlace(a);
+      tip = where.empty() ? std::string(i18n::tr("New folder (click to choose where)")) : newFolderHint(a, where);
+      if (iconButton("newFolder", ui::Icon::FolderPlus, false, fh, tip.c_str())) {
+        if (where.empty()) ImGui::OpenPopup("##newfolderpop");
+        else place.ask = where;
+      }
+      const ImVec2 b0 = ImGui::GetItemRectMin();
+      if (trk) {  // the bevel buttons have no tooltip of their own; this one names the place: above the tight row, inside the screen
+        const float tw = ImGui::CalcTextSize(tip.c_str(), nullptr, false, ImGui::GetFontSize() * 24.0f).x + 2 * ImGui::GetStyle().WindowPadding.x;
+        const ImGuiViewport* vp = ImGui::GetWindowViewport();
+        ImGui::SetNextWindowPos(ImVec2(std::max(vp->Pos.x + 4, std::min(b0.x, vp->Pos.x + vp->Size.x - 4 - tw)), b0.y - 4), ImGuiCond_Always, ImVec2(0, 1));
+        ui::Tooltip(tip.c_str());
+        ImGui::GetCurrentContext()->NextWindowData.ClearFlags();  // (no tooltip now: the place is not the next window's)
+      }
+      ImGui::SetNextWindowPos(ImVec2(b0.x, b0.y - 2), ImGuiCond_Appearing, ImVec2(0, 1));  // above the button, which stays in view
+      newFolderMenu(a, addFolder);
     }
     ImGui::SameLine(0, gap);
-    if (textButton(i18n::N_("Sync"), browserui::previewSync(),
-                   i18n::N_("Tempo sync: previews (and audio clips dropped on the playlist) follow the song tempo when the file's tempo is known")))
-      browserui::previewSync() = !browserui::previewSync();
-    ImGui::SameLine(0, gap);
-    if (iconButton("refresh", ui::Icon::Loop, false, fh, i18n::N_("Refresh: re-read folders and index new or changed files"))) {
+    if (iconButton("refresh", ui::Icon::Loop, false, fh, i18n::N_("Re-reads the folders and indexes new or changed files"))) {
       dirCache.clear();
       browserui::refreshIndex(a);
     }
+    devFootRight = ImGui::GetItemRectMax().x - p.x, devFootWidth = w;
     const browse::Index& ix = browserui::index();
-    if (ix.busy()) {
-      ImGui::SameLine(0, theme::kS1);
-      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4);
+    if (ix.busy() || devBusy) {
+      ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMax().x + theme::kS1, p.y + std::round((footerH - theme::kFontLabel) * 0.5f) - 1));
       char b[48];
-      if (ix.pending() > 0) std::snprintf(b, sizeof b, "%zu/%zu", ix.done(), ix.pending());
+      const size_t done = devBusy ? static_cast<size_t>(devBusy) : ix.done(), all = devBusy ? static_cast<size_t>(devBusy) : ix.pending();
+      if (all > 0) std::snprintf(b, sizeof b, "%zu/%zu", done, all);
       else std::snprintf(b, sizeof b, "%zu", ix.size());
+      if (all > 0 && monoWidth(b) > counterRoom) std::snprintf(b, sizeof b, "%zu%%", std::min<size_t>(100, done * 100 / all));
       ImGui::PushFont(a.fontMono, theme::kFontLabel);
       ImGui::TextColored(theme::vec(P.textFaint), "%s", b);
       ImGui::PopFont();
+      devFootRight = ImGui::GetItemRectMax().x - p.x;
       ui::Hint("Indexing sample metadata in the background (length, tempo, key, waveform)");
     }
-    if (a.engine.previewing()) {
-      ImGui::SameLine(0, theme::kS1);
-      ImGui::SetCursorScreenPos(ImVec2(p.x + w - fh - (trk ? sp::kPad + 1 : theme::kS2), p.y + (footerH - fh) * 0.5f));
-      if (iconButton("stopprev", ui::Icon::Stop, true, fh, i18n::N_("Stop the preview"))) a.stopPreview();
-    }
   }
+  if (!place.ask.empty()) newFolderShown(a, std::exchange(place.ask, std::string()));  // K-646
   browserui::browserDropTarget(a);  // J-75: folders dragged in from other applications
   trashDialog(a);                   // K-18
   if (trk) ImGui::PopStyleVar();
@@ -3989,6 +3926,7 @@ void browserDropTarget(App& a) {
 //   browser drag <item> [channel]     K-333: <item> (a file, or an SF2 patch "<file>#patch=<bank>:<program>") dropped on the rack / that channel row
 //   browser rename <path>             the inline name field on that row (type with "text", then "key enter")
 //   browser newfolder <dir>           New folder in <dir> (its name field opens)
+//   browser footer [count]            K-646: how much of the footer its controls take, the folder "New folder" goes into; the busy counter as count/count; the tooltip's box while one shows
 //   browser move <path> <dir>         a drop of <path> on folder <dir> inside the browser
 //   browser trash <path>              the trash dialog for <path>; "browser trashok": its Move to trash
 //   browser refs                      the open project's file references (full paths)
@@ -3998,6 +3936,8 @@ void browserDropTarget(App& a) {
 //   browser tree                      the rows drawn last frame: folders, how many are open, the cursor, the selection, the search text
 //   browser state                     the name field, its error and why <path> is locked ("browser state <path>")
 //   browser tabs                      GitHub #74: the tabs (kind, label, path), the one shown, the places shown in Clips / Smooth
+//   browser menuopen <name>           K-499: the Browser pop-up so named (fctx, dctx, pvquantpop, ...) opens at its first site
+//   browser menus                     K-499: the Browser pop-ups open last frame (width, padding, row spacing, heading)
 //   browser addtab <dir>              a folder as a tab (as the + menu's Folder as a tab); "browser showtab <i>" shows tab i
 bool devCommand(App& a, const std::vector<std::string>& args, int frame) {
   if (args.empty()) return false;
@@ -4023,24 +3963,27 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame) {
     std::printf("browserchips frame %d: chips %d search \"%s\"", frame, devFilterChips, filterBuf);
     for (size_t i = 0; i < filterTags.size() && i < 6; ++i) std::printf(" %s=%d", filterTags[i].first.c_str(), filterTags[i].second);
     std::printf("\n");
+  } else if (op == "filterrow") {  // K-478 L3: the filter row drawn last frame: its chips and their labels
+    std::printf("browserfilterrow frame %d: chips %d search \"%s\" labels \"%s\" missing %d inside %d\n", frame, devFilterRow, filterBuf,
+                devFilterRowLabels.c_str(), devFilterRowMissing, devFilterRowInside);
   } else if (op == "cat") {  // K-112c: the Live browser's category: "folders", or a LiveCat index (13 is Folders)
     loadTabs(a);
     liveCat = p1 == "folders" ? static_cast<int>(LcFolders)
-                              : std::clamp(std::atoi(p1.c_str()), 0, LcCount - 1 + folderTabCount());  // past Folders: the folder places
+                              : gl::clampSafe(std::atoi(p1.c_str()), 0, LcCount - 1 + folderTabCount());  // past Folders: the folder places
   } else if (op == "rows" && p1 == "on") {
     devRowsOn = true;
   } else if (op == "rows") {
     std::printf("browserrows frame %d: %zu\n", frame, devRowsLast.size());
     for (const auto& r : devRowsLast)
-      std::printf("  row \"%s\" x %.1f %.1f y %.1f %.1f path %s\n", r.section.c_str(), static_cast<double>(r.x0), static_cast<double>(r.x1),
-                  static_cast<double>(r.y0), static_cast<double>(r.y1), r.path.c_str());
+      std::printf("  row \"%s\" x %.1f %.1f y %.1f %.1f path %s\n    shows \"%s\" reason \"%s\"\n", r.section.c_str(), static_cast<double>(r.x0), static_cast<double>(r.x1),
+                  static_cast<double>(r.y0), static_cast<double>(r.y1), r.path.c_str(), r.detail.c_str(), r.reason.c_str());
   } else if (op == "look") {  // the browser's look (the Tracker's band pieces or the shared ones) and the drag in progress
     const ImGuiPayload* pl = ImGui::GetDragDropPayload();
     const std::string data = pl && pl->Data ? std::string(static_cast<const char*>(pl->Data), static_cast<size_t>(pl->DataSize)) : std::string();
     std::printf("browserlook frame %d: tracker %d drag %s \"%s\"\n", frame, trkLook(a) ? 1 : 0, pl ? pl->DataType : "-",
                 pl && (pl->IsDataType("GL_FILE") || pl->IsDataType("GL_ITEM")) ? data.c_str() : "");
   } else if (op == "select") {  // K-162: a file selected as a click on its row does (the info panel shows it)
-    selPath = p1;
+    pickPath(a, p1);
   } else if (op == "drag") {  // K-333: browser drag <item> [channel index]: a row dropped on the rack (on that channel's row)
     browserui::DropPlace pl;
     const auto& chans = a.doc.song().channels;
@@ -4056,6 +3999,12 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame) {
     a.syncEngine();
   } else if (op == "rename") {
     startRename(p1);
+  } else if (op == "footer") {  // K-646: browser footer [count]
+    if (!p1.empty()) devBusy = std::atoi(p1.c_str());
+    std::printf("browserfooter frame %d: right %.1f width %.1f place \"%s\"\n", frame, static_cast<double>(devFootRight), static_cast<double>(devFootWidth), newFolderPlace(a).c_str());
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+      if (w->WasActive && !w->Hidden && (w->Flags & ImGuiWindowFlags_Tooltip))
+        std::printf("browsertip frame %d: %.1f,%.1f,%.1f,%.1f\n", frame, static_cast<double>(w->Pos.x), static_cast<double>(w->Pos.y), static_cast<double>(w->Pos.x + w->Size.x), static_cast<double>(w->Pos.y + w->Size.y));
   } else if (op == "newfolder") {
     newFolderIn(a, p1);
   } else if (op == "move") {
@@ -4090,6 +4039,19 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame) {
     loadHidden(a);
     std::printf("browserhidden frame %d: count %zu show %d\n", frame, hiddenDirs.folders().size(), showHidden ? 1 : 0);
     for (const std::string& f : hiddenDirs.folders()) std::printf("  hidden %s\n", f.c_str());
+  } else if (op == "menuopen") {  // K-499 item 8: browser menuopen <pop-up name, e.g. fctx, dctx, pvquantpop>: its site opens it
+    devBrMenuOpen = p1;
+  } else if (op == "menus") {  // K-499 item 8: the Browser pop-ups open last frame: width, padding, row spacing, heading
+    const int now = ImGui::GetFrameCount();
+    const std::vector<MenuRecord> none;
+    const std::vector<MenuRecord>& v = devMenusFrame == now ? devMenusLast : devMenusFrame == now - 1 ? devMenusNow : none;
+    std::printf("browsermenus frame %d: count %zu min %.0f\n", frame, v.size(), static_cast<double>(kMenuMinW));
+    for (const MenuRecord& r : v)
+      std::printf("  menu %s width %.1f pad %.1f %.1f spacing %.1f gap %.1f heading \"%s\"\n", r.name.c_str(), static_cast<double>(r.width),
+                  static_cast<double>(r.padX), static_cast<double>(r.padY), static_cast<double>(r.spacingY), static_cast<double>(r.shortcutGap),
+                  r.heading.c_str());
+  } else if (op == "library") {  // K-478 B6: what the settings say about the library
+    std::printf("browserlibrary frame %d: %s\n", frame, browserui::libraryText(browserui::index().status()).c_str());
   } else if (op == "tree") {  // the rows drawn last frame: how many folders are open, the cursor, the search text
     int open = 0, folders = 0, at = -1;
     for (size_t i = 0; i < nav.last.size(); ++i) {
@@ -4109,12 +4071,22 @@ bool devCommand(App& a, const std::vector<std::string>& args, int frame) {
     else if (p1 == "carry") browserui::previewCarryPitch() = (p2 == "1");
     else if (p1 == "scrub" && !selPath.empty()) browserui::scrubPreview(a, selPath, std::strtod(p2.c_str(), nullptr));
     else if (p1 == "play" && !selPath.empty()) browserui::previewFile(a, selPath);
-    else if (p1 == "stop") a.stopPreview();
-    std::printf("browserpreview frame %d: sync %d pitch %.1f quant %d speed %d carry %d playing %d pending %d pos %.4f sel \"%s\"\n",
+    else if (p1 == "stop") preview::stop(a);
+    else if (p1 == "volume") preview::setVolume(a, std::strtod(p2.c_str(), nullptr));
+    else if (p1 == "insong") preview::setInSong(a, p2 == "1");
+    else if (p1 == "options") a.settings.set("preview.options", p2 == "1");
+    else if (p1 == "panel") {
+      std::printf("previewpanel frame %d: %s\n", frame, preview::devPanel("browser").c_str());
+      return true;
+    }
+    static const char* const kStart[4] = {"waits", "sync_off", "no_tempo", "stopped"};
+    std::printf("browserpreview frame %d: sync %d pitch %.1f quant %d speed %d carry %d playing %d pending %d pos %.4f facts [%s] sel \"%s\" panel %d plays [%s] start %s\n",
                 frame, browserui::previewSync() ? 1 : 0, static_cast<double>(browserui::previewPitchSt()),
                 browserui::previewQuant(), browserui::previewSpeedIdx(), browserui::previewCarryPitch() ? 1 : 0,
                 a.engine.previewing() ? 1 : 0, a.engine.previewPending() ? 1 : 0,
-                static_cast<double>(a.engine.previewPosition()), selPath.c_str());
+                static_cast<double>(a.engine.previewPosition()), preview::devFacts("browser").c_str(), selPath.c_str(), preview::devPlayhead("browser") ? 1 : 0,
+                a.engine.previewing() && a.engine.previewSamplePtr() ? a.engine.previewSamplePtr()->path.c_str() : "",
+                kStart[static_cast<int>(browserui::previewStart(a, selPath))]);
   } else if (op == "state") {
     std::printf("browserstate frame %d: renaming \"%s\" error \"%s\" trash \"%s\" locked \"%s\" undo %zu \"%s\"\n", frame, fops.renaming.c_str(),
                 fops.error.c_str(), fops.trashAsk.c_str(), p1.empty() ? "" : lockedWhy(a, p1).c_str(), a.doc.history().position(),

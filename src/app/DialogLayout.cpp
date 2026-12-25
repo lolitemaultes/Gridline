@@ -12,8 +12,8 @@
 #include "../core/WindowPlacement.h"
 #include "../core/WindowRubber.h"
 #include "CommandPaletteUi.h"
-#include "LayoutStyleUi.h"
 #include "Theme.h"
+#include "../core/ClampSafe.h"
 
 namespace gl::ui {
 
@@ -30,16 +30,60 @@ int gFooterFrame = -1;
 }  // namespace
 
 namespace {
-std::unordered_map<ImGuiID, int> gDialogs;  // 0.7.8: dialog windows (root id) -> frame last drawn
+struct Tracked {
+  ImGuiID id;
+  int frame;  // last frame the window called TrackWindowInViewport
+};
+// J-117: the elastic boundary. Per window: where it was last put, unrounded (ImGui truncates
+// window positions: a spring stepping from the truncated one could stall a pixel short), its size
+// then, and the last frame it was looked at (not seen the frame before: it just opened and is
+// placed at once).
+struct Elastic {
+  float x = 0, y = 0, w = 0, h = 0;
+  int seen = -100;
+};
+// A docked window's floating size and place (floatSizeBack below).
+struct DockSeen {
+  bool docked = false;
+  ImVec2 floatSize{0, 0}, floatPos{0, 0};
+  ImVec2 lastSize{0, 0};
+  int stable = 0;  // frames its floating size has not changed
+  int seen = -100;  // the last frame it was shown
+};
+// What is remembered about the windows of one ImGui context. K-621: a host can hold several plugin windows, each a
+// context of its own that draws in turn; the program has one. Gone with its context.
+struct Placing {
+  std::unordered_map<ImGuiID, int> dialogs;  // 0.7.8: dialog windows (root id) -> frame last drawn
+  ImVector<Tracked> tracked;
+  std::unordered_map<ImGuiID, Elastic> elastic;
+  int elasticFrame = -1;
+  std::unordered_map<ImGuiID, DockSeen> dockSeen;
+};
+std::unordered_map<const ImGuiContext*, Placing>& placings() {
+  static std::unordered_map<const ImGuiContext*, Placing> all;
+  return all;
+}
+Placing& placing() {
+  ImGuiContext* ctx = GImGui;
+  const auto [it, fresh] = placings().try_emplace(ctx);
+  if (fresh) {
+    ImGuiContextHook hk;
+    hk.Type = ImGuiContextHookType_Shutdown;
+    hk.Callback = [](ImGuiContext* c, ImGuiContextHook*) { placings().erase(c); };
+    ImGui::AddContextHook(ctx, &hk);
+  }
+  return it->second;
+}
 void markDialog() {
-  if (const ImGuiWindow* w = ImGui::GetCurrentWindow()) gDialogs[w->RootWindow->ID] = ImGui::GetFrameCount();
+  if (const ImGuiWindow* w = ImGui::GetCurrentWindow()) placing().dialogs[w->RootWindow->ID] = ImGui::GetFrameCount();
 }
 }  // namespace
 
 bool IsDialogWindow(const ImGuiWindow* w) {
   if (!w) return false;
-  auto it = gDialogs.find(w->RootWindow->ID);
-  return it != gDialogs.end() && ImGui::GetFrameCount() - it->second <= 2;
+  const auto& dialogs = placing().dialogs;
+  const auto it = dialogs.find(w->RootWindow->ID);
+  return it != dialogs.end() && ImGui::GetFrameCount() - it->second <= 2;
 }
 
 bool InDialogFooter() {
@@ -72,8 +116,8 @@ float ButtonRowWidth(int count, float width) {
 ImVec2 ClampWindowPos(ImVec2 pos, ImVec2 size, ImVec2 a0, ImVec2 a1, bool dragging) {
   ImVec2 p = pos;
   if (dragging) {  // while dragged: the title bar stays reachable
-    p.x = std::clamp(p.x, a0.x - size.x + 80.0f, std::max(a0.x - size.x + 80.0f, a1.x - 80.0f));
-    p.y = std::clamp(p.y, a0.y, std::max(a0.y, a1.y - 32.0f));
+    p.x = gl::clampSafe(p.x, a0.x - size.x + 80.0f, std::max(a0.x - size.x + 80.0f, a1.x - 80.0f));
+    p.y = gl::clampSafe(p.y, a0.y, std::max(a0.y, a1.y - 32.0f));
   } else {  // at rest: inside (a window larger than the area keeps its top-left corner in)
     p.x = std::max(a0.x, std::min(p.x, a1.x - size.x));
     p.y = std::max(a0.y, std::min(p.y, a1.y - size.y));
@@ -91,9 +135,9 @@ void mainBars(const ImGuiViewport* m, float& top, float& bottom) {
   bottom = m->WorkPos.y + m->WorkSize.y - theme::kStatusBarH;
   const ImGuiWindow* tb = ImGui::FindWindowByName("##topbar");
   if (!tb || !(tb->Active || tb->WasActive) || tb->Hidden) return;
-  top = std::clamp(tb->Pos.y + tb->Size.y, m->WorkPos.y, m->WorkPos.y + m->WorkSize.y * 0.5f);
+  top = gl::clampSafe(tb->Pos.y + tb->Size.y, m->WorkPos.y, m->WorkPos.y + m->WorkSize.y * 0.5f);
   const ImGuiWindow* sb = ImGui::FindWindowByName("##status");
-  bottom = sb && (sb->Active || sb->WasActive) && !sb->Hidden ? std::clamp(sb->Pos.y, top + 1.0f, m->WorkPos.y + m->WorkSize.y)
+  bottom = sb && (sb->Active || sb->WasActive) && !sb->Hidden ? gl::clampSafe(sb->Pos.y, top + 1.0f, m->WorkPos.y + m->WorkSize.y)
                                                               : m->WorkPos.y + m->WorkSize.y;
 }
 }  // namespace
@@ -107,25 +151,6 @@ void WorkArea(ImVec2& a0, ImVec2& a1) {
 }
 
 namespace {
-float gEditorFloor = 0;
-}
-void SetEditorFloor(float y) { gEditorFloor = y; }
-bool EditorRoom(ImVec2& a0, ImVec2& a1) {
-  WorkArea(a0, a1);
-  constexpr float kGap = 6.0f;
-  if (gEditorFloor <= 0 || gEditorFloor - kGap >= a1.y || gEditorFloor - kGap - a0.y < 240.0f) return false;  // (too little room: the whole area)
-  a1.y = gEditorFloor - kGap;
-  return true;
-}
-
-namespace {
-struct Tracked {
-  ImGuiID id;
-  int frame;  // last frame the window called TrackWindowInViewport
-};
-ImVector<Tracked> gTracked;  // per process; windows of the current ImGui context
-ImGuiContext* gTrackedCtx = nullptr;
-
 // Moved by its title bar, or resized / dragged inside with the mouse (as 0.6.0: a resize past the edge is not pushed back mid-drag).
 bool beingDragged(const ImGuiWindow* w) {
   const ImGuiContext& g = *GImGui;
@@ -173,8 +198,8 @@ Anchor dialogAnchor() {
   }
   a.a0 = mons[mi].WorkPos;
   a.a1 = ImVec2(mons[mi].WorkPos.x + mons[mi].WorkSize.x, mons[mi].WorkPos.y + mons[mi].WorkSize.y);
-  a.centre = ImVec2(std::clamp(vp->Pos.x + vp->Size.x * 0.5f, a.a0.x, std::max(a.a0.x, a.a1.x)),
-                    std::clamp(vp->Pos.y + vp->Size.y * 0.5f, a.a0.y, std::max(a.a0.y, a.a1.y)));
+  a.centre = ImVec2(gl::clampSafe(vp->Pos.x + vp->Size.x * 0.5f, a.a0.x, std::max(a.a0.x, a.a1.x)),
+                    gl::clampSafe(vp->Pos.y + vp->Size.y * 0.5f, a.a0.y, std::max(a.a0.y, a.a1.y)));
   return a;
 }
 }  // namespace
@@ -189,13 +214,13 @@ bool IsMarkedDetachable(const ImGuiWindow* w) { return w && gDetachable.GetBool(
 
 void TrackWindowInViewport() {
   ImGuiContext& g = *GImGui;
-  if (gTrackedCtx != &g) gTracked.clear(), gTrackedCtx = &g;
   ImGuiWindow* w = g.CurrentWindow;
   if (!w) return;
+  ImVector<Tracked>& tracked = placing().tracked;
   bool found = false;
-  for (Tracked& t : gTracked)
+  for (Tracked& t : tracked)
     if (t.id == w->ID) t.frame = g.FrameCount, found = true;
-  if (!found) gTracked.push_back({w->ID, g.FrameCount});
+  if (!found) tracked.push_back({w->ID, g.FrameCount});
   // The frame a window appears its size is new: placed at once (one frame
   // of content offset at most, never while the user drags it).
   // K-314 (C-03): not while a pivot placement waits for the window's size (an auto-sizing dialog
@@ -214,20 +239,10 @@ void TrackWindowInViewport() {
 }
 
 namespace {
-// J-117: the elastic boundary. Per window: where it was last put, unrounded (ImGui truncates
-// window positions: a spring stepping from the truncated one could stall a pixel short), its size
-// then, and the last frame it was looked at (not seen the frame before: it just opened and is
-// placed at once).
-struct Elastic {
-  float x = 0, y = 0, w = 0, h = 0;
-  int seen = -100;
-};
-std::unordered_map<ImGuiID, Elastic> gElastic;
-ImGuiContext* gElasticCtx = nullptr;
 rubber::Params gRubber;
 
 bool isTracked(ImGuiID id) {
-  for (const Tracked& t : gTracked)
+  for (const Tracked& t : placing().tracked)
     if (t.id == id) return true;
   return false;
 }
@@ -247,13 +262,6 @@ bool elasticWindow(const ImGuiWindow* w, bool tracked) {
   if (w->Name[0] == '#' && w->Name[1] == '#') return false;
   return !(w->Flags & ImGuiWindowFlags_NoDocking) || IsMarkedDetachable(w);
 }
-
-// Once a frame, inside NewFrame() right after ImGui moved the window dragged with the mouse
-// (GRIDLINE PATCH (J-117) WindowsMovedHook): before anything is laid out, floating dock node
-// hosts included (NewFrame lays those out itself; moved after that, their tab bar was drawn
-// where the window no longer was). The first frame of a context, before the hook is installed,
-// it runs from ClampTrackedWindows() after NewFrame().
-int gElasticFrame = -1;
 
 // K-297: a window that opens where another one already is (ImGui puts every window that has no
 // place of its own at the same spot, 60,60: Undo history, Performance and Master chain opened
@@ -283,27 +291,20 @@ ImVec2 cascaded(const ImGuiContext& g, const ImGuiWindow* w, ImVec2 p, ImVec2 a1
 // floating and where it had it; one only ever seen docked, page-sized, keeps at most two thirds
 // of the work area, centred. A tab the
 // user drags out of its region keeps ImGui's behaviour (the region's size), as before.
-struct DockSeen {
-  bool docked = false;
-  ImVec2 floatSize{0, 0}, floatPos{0, 0};
-  ImVec2 lastSize{0, 0};
-  int stable = 0;  // frames its floating size has not changed
-  int seen = -100;  // the last frame it was shown
-};
-std::unordered_map<ImGuiID, DockSeen> gDockSeen;
 bool traceFloat() {
   static const bool on = std::getenv("GRIDLINE_TRACE_FLOATBACK") != nullptr;  // (dev: where a docked window floats back)
   return on;
 }
 void floatSizeBack(ImGuiContext& g, ImVec2 a0, ImVec2 a1) {
   const ImGuiWindow* moving = g.MovingWindow ? g.MovingWindow->RootWindowDockTree : nullptr;
+  std::unordered_map<ImGuiID, DockSeen>& seen = placing().dockSeen;
   for (ImGuiWindow* w : g.Windows) {
     if (w->IsFallbackWindow || w != w->RootWindow || (w->Name[0] == '#' && w->Name[1] == '#')) continue;
     if (w->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_DockNodeHost)) continue;
     // Docked: in a tab or region (a docked window counts as a child of its host; a hidden tab still
     // runs). A window alone in a floating node is not: it is its node's host.
     // (A closed window keeps the dock it had; reopened in a layout that floats it, it comes back.)
-    DockSeen& d = gDockSeen[w->ID];
+    DockSeen& d = seen[w->ID];
     if (w->DockIsActive || (!w->WasActive && w->DockId != 0)) {
       d.docked = true;
       continue;
@@ -350,17 +351,22 @@ void floatSizeBack(ImGuiContext& g, ImVec2 a0, ImVec2 a1) {
     ImGui::SetWindowPos(w, pos, ImGuiCond_Always);
     if (ImGuiDockNode* n = w->DockNode; n && n->HostWindow == w) n->Pos = pos, n->Size = size;  // (alone in a floating node: its host)
   }
-  if (gDockSeen.size() > 512)  // (windows gone for good)
-    for (auto it = gDockSeen.begin(); it != gDockSeen.end();) it = ImGui::FindWindowByID(it->first) ? std::next(it) : gDockSeen.erase(it);
+  if (seen.size() > 512)  // (windows gone for good)
+    for (auto it = seen.begin(); it != seen.end();) it = ImGui::FindWindowByID(it->first) ? std::next(it) : seen.erase(it);
 }
 
+// Once a frame, inside NewFrame() right after ImGui moved the window dragged with the mouse
+// (GRIDLINE PATCH (J-117) WindowsMovedHook): before anything is laid out, floating dock node
+// hosts included (NewFrame lays those out itself; moved after that, their tab bar was drawn
+// where the window no longer was). The first frame of a context, before the hook is installed,
+// it runs from ClampTrackedWindows() after NewFrame().
 void keepInWorkArea(ImGuiContext* ctx) {
   ImGuiContext& g = *ctx;
-  if (gTrackedCtx != &g) gTracked.clear(), gTrackedCtx = &g;
-  if (gElasticCtx != &g) gElastic.clear(), gDockSeen.clear(), gElasticCtx = &g, gElasticFrame = -1;
-  if (gElasticFrame == g.FrameCount) return;
-  gElasticFrame = g.FrameCount;
-  for (auto it = gElastic.begin(); it != gElastic.end();) it = g.FrameCount - it->second.seen > 120 ? gElastic.erase(it) : std::next(it);
+  Placing& here = placing();  // (ctx is the current context: NewFrame's hook, or ClampTrackedWindows)
+  if (here.elasticFrame == g.FrameCount) return;
+  here.elasticFrame = g.FrameCount;
+  std::unordered_map<ImGuiID, Elastic>& elastic = here.elastic;
+  for (auto it = elastic.begin(); it != elastic.end();) it = g.FrameCount - it->second.seen > 120 ? elastic.erase(it) : std::next(it);
   ImVec2 a0, a1;
   WorkArea(a0, a1);
   floatSizeBack(g, a0, a1);
@@ -369,7 +375,7 @@ void keepInWorkArea(ImGuiContext* ctx) {
   for (ImGuiWindow* w : g.Windows) {
     if (!elasticWindow(w, isTracked(w->ID))) continue;
     if (viewportsOn() && outsideMain(w)) continue;  // J-114: detached, moved and sized by the OS
-    Elastic& e = gElastic[w->ID];
+    Elastic& e = elastic[w->ID];
     const bool fresh = e.seen < g.FrameCount - 1;  // just opened (an editor, a layout loaded): placed at once
     e.seen = g.FrameCount;
     const bool resized = std::fabs(e.w - w->Size.x) >= 1.0f || std::fabs(e.h - w->Size.y) >= 1.0f;  // by code (the user's resize is held below)
@@ -414,11 +420,11 @@ void keepInWorkArea(ImGuiContext* ctx) {
 void SetWindowRubber(bool elastic) { gRubber.elastic = elastic; }
 void ClampTrackedWindows() {
   ImGuiContext& g = *GImGui;
-  if (gTrackedCtx != &g) gTracked.clear(), gTrackedCtx = &g;
-  for (int i = 0; i < gTracked.Size;) {
-    ImGuiWindow* w = ImGui::FindWindowByID(gTracked[i].id);
-    if (!w || g.FrameCount - gTracked[i].frame > 2) {  // closed
-      gTracked.erase(gTracked.Data + i);
+  ImVector<Tracked>& tracked = placing().tracked;
+  for (int i = 0; i < tracked.Size;) {
+    ImGuiWindow* w = ImGui::FindWindowByID(tracked[i].id);
+    if (!w || g.FrameCount - tracked[i].frame > 2) {  // closed
+      tracked.erase(tracked.Data + i);
       continue;
     }
     ++i;
@@ -472,19 +478,9 @@ ImVec2 FitDialogSize(ImVec2 want) {
   return ImVec2(want.x > 0 ? std::min(want.x, area.x) : want.x, want.y > 0 ? std::min(want.y, area.y) : want.y);
 }
 
-namespace {
-// c080-clips-c: in the Clips layout a dialog drops from under the bars as a sheet (centred across, its
-// top on the work area's top), so the clip grid's scenes and the band stay in sight under it; the
-// other layouts centre it.
-bool sheet() { return layoutui::styled() && layoutui::style().preset == layout::Preset::Live; }
-}  // namespace
-
 void PlaceNextDialog(ImVec2 want, ImGuiCond cond, ImVec2 minSize) {
   const ImVec2 area = DialogArea();
-  if (sheet())
-    ImGui::SetNextWindowPos(ImVec2(dialogAnchor().centre.x, dialogAnchor().a0.y), cond, ImVec2(0.5f, 0.0f));
-  else
-    ImGui::SetNextWindowPos(dialogAnchor().centre, cond, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowPos(dialogAnchor().centre, cond, ImVec2(0.5f, 0.5f));
   const ImVec2 size = FitDialogSize(want);
   if (size.x > 0 || size.y > 0) ImGui::SetNextWindowSize(size, cond);
   ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(minSize.x, area.x), std::min(minSize.y, area.y)), area);
@@ -502,7 +498,6 @@ void settleCentred() {
   if (n <= 0) return;
   w->StateStorage.SetInt(key, n - 1);
   const Anchor a = dialogAnchor();
-  if (sheet()) return ImGui::SetWindowPos(ImVec2(std::round(a.centre.x - w->Size.x * 0.5f), std::round(a.a0.y)));  // c080-clips-c: the sheet
   ImGui::SetWindowPos(ImVec2(std::round(a.centre.x - w->Size.x * 0.5f), std::round(std::max(a.a0.y, a.centre.y - w->Size.y * 0.5f))));
 }
 }  // namespace
@@ -532,6 +527,12 @@ float DialogListHeight(float want, float after, int footerRows, float minH) {
   const float padY = ImGui::GetCurrentWindow()->WindowPadding.y;
   const float room = DialogArea().y - ImGui::GetCursorPosY() - padY - DialogFooterHeight(footerRows) - after;
   return std::max(std::min(minH, want), std::min(want, std::floor(room)));
+}
+
+void HoldContentWidth(float width) {
+  const ImVec2 at = ImGui::GetCursorPos();
+  ImGui::Dummy(ImVec2(width, 0));
+  ImGui::SetCursorPos(at);
 }
 
 void EndDialogBody() { ImGui::EndChild(); }  // the auto-fit width already makes room for the scrollbar
@@ -565,12 +566,51 @@ bool TextFit(const char* text, float maxW, ImU32 col, bool framed) {
   return cut;
 }
 
+std::string FitPath(const std::string& text, float maxW) {
+  auto fits = [&](const std::string& s) { return ImGui::CalcTextSize(s.c_str(), s.c_str() + s.size()).x <= maxW; };
+  if (fits(text)) return text;
+  const char sep = text.find('/') != std::string::npos ? '/' : '\\';
+  const size_t site = text.find("://");
+  std::vector<std::string> part(1);  // the names, the first with what stands before the path ("Saved in ", "https://site")
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == sep && (site == std::string::npos || i >= site + 3)) part.emplace_back();
+    else part.back() += text[i];
+  }
+  if (part.size() > 1 && part.back().empty()) {  // (a closing separator belongs to the last folder)
+    part.pop_back();
+    part.back() += sep;
+  }
+  const size_t n = part.size();
+  if (n < 3) return theme::fitTextMiddle(text.c_str(), maxW);
+  auto shown = [&](size_t head, size_t tail) {
+    std::string s;
+    for (size_t i = 0; i < head; ++i) s += part[i] + sep;
+    s += "\xE2\x80\xA6";
+    for (size_t i = n - tail; i < n; ++i) s += sep + part[i];
+    return s;
+  };
+  size_t head = 1, tail = 1;
+  if (!fits(shown(head, tail))) {
+    if (fits(shown(0, 1))) return shown(0, 1);
+    const std::string lead = std::string("\xE2\x80\xA6") + sep;
+    return lead + theme::fitTextMiddle(part.back().c_str(), std::max(0.0f, maxW - ImGui::CalcTextSize(lead.c_str()).x));
+  }
+  // where it starts (an empty first part is only the root: the folder after it comes first), then what it is called
+  if (n > 3 && fits(shown(2, 1))) head = 2;
+  for (bool grew = true; grew && head + tail + 1 < n;) {
+    grew = false;
+    if (fits(shown(head, tail + 1))) ++tail, grew = true;
+    if (head + tail + 1 < n && fits(shown(head + 1, tail))) ++head, grew = true;
+  }
+  return shown(head, tail);
+}
+
 bool PathFit(const char* text, float maxW, ImU32 col, bool framed) {
   if (framed) ImGui::AlignTextToFramePadding();
-  const char* shown = theme::fitTextMiddle(text, std::max(0.0f, maxW));
-  const bool cut = std::strcmp(shown, text) != 0;
+  const std::string shown = FitPath(text, std::max(0.0f, maxW));
+  const bool cut = shown != text;
   ImGui::PushStyleColor(ImGuiCol_Text, col);
-  ImGui::TextUnformatted(shown);
+  ImGui::TextUnformatted(shown.c_str());
   ImGui::PopStyleColor();
   if (cut) fullTextTooltip(text);
   return cut;
@@ -589,8 +629,14 @@ void SetFormColumn(float column, bool indentRows) { gFormColumn = column, gFormI
 bool FormRowsIndented() { return gFormColumn > 0 && gFormIndentRows; }
 float FormColumnIndent() { return gFormColumn; }
 
+namespace {
+void (*gFormLabelHook)(const char*) = nullptr;
+}
+void setFormLabelHook(void (*fn)(const char* label)) { gFormLabelHook = fn; }
+
 void FormLabelFit(const char* label, float x, ImU32 col, float gap) {
   if (cmdpalette::noting()) cmdpalette::noteFormLabel(label);  // K-93: a setting's row (found, or highlighted)
+  if (gFormLabelHook) gFormLabelHook(label);  // K-475 A8b: the label names the field that follows (A11yTree)
   // SameLine(x) counts from the window (or enclosing group) start, not from the indent.
   const ImGuiWindow* w = ImGui::GetCurrentWindow();
   x = SettingsColumn(x);  // K-112c: the settings form's column

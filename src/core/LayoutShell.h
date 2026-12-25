@@ -4,15 +4,12 @@
 // "tracker.header"). A region splits off one edge of its parent's remaining area, in the
 // order the regions are listed; what is left of the whole area is the layout's centre
 // region. Sizes are a share of the parent or fixed pixels, with limits. A region can be
-// hidden (its windows close and its space goes back to its parent) and can be exclusive:
-// one of the windows homed there shows at a time (the Logic lower pane shows the editors or
-// the mixer), each remembering its own size.
+// hidden (its windows close and its space goes back to its parent).
 //
 // The windows each region holds come from core/LayoutHomes.h. The app builds dock nodes
 // from the tree (app/LayoutShellUi.cpp); this file is pure data and geometry, tested alone.
 //
-// What the dock file cannot hold (hidden regions, the member shown in each exclusive region,
-// member sizes) is the region State, saved per person in settings.json under
+// What the dock file cannot hold (hidden regions, dragged region sizes, pane tabs) is the region State, saved per person in settings.json under
 // "layout.<id>.state" (never in a project, never sent to collaborators).
 //
 // Studio is listed for its homes and geometry, but keeps its own dock builder
@@ -31,12 +28,11 @@ namespace gl::layout {
 enum class Edge : uint8_t { Left, Right, Top, Bottom };
 // How the windows of one region are switched.
 enum class TabStyle : uint8_t {
-  Dock,       // dock tabs (Studio)
-  Segmented,  // a segmented control in the region's title (Logic panes)
-  None,       // one window, no tabs
-  Pages,      // page buttons in a strip (Tracker pages)
-  // K-237: a narrow vertical tab rail along the pane's outer edge (the side panes of Clips and the
-  // Tracker): the pane's open windows, one in front; the same tab rules as a Segmented strip.
+  Dock,   // dock tabs (Studio)
+  None,   // one window, no tabs
+  Pages,  // page buttons in a strip (Tracker pages)
+  // K-237: a narrow vertical tab rail along the pane's outer edge (the Tracker's side pane): the
+  // pane's open windows, one in front.
   Rail,
 };
 
@@ -55,7 +51,6 @@ struct Region {
   Edge edge = Edge::Left;
   RegionSize size;
   bool visibleByDefault = true;
-  bool exclusive = false;  // one of its windows shows at a time
   TabStyle tabs = TabStyle::Dock;
   bool fixed = false;      // keeps its pixel size when the window is resized (bands)
   const char* group = "";  // K-112c: regions of one group show one at a time (showing one hides the others)
@@ -70,10 +65,6 @@ struct Shell {
   TabStyle centreTabs = TabStyle::Dock;  // None: the centre's window draws its own title (no dock tab)
   std::vector<Region> regions;
 };
-// The height of the title strip a Segmented region draws its windows' names in (logical px).
-constexpr float kPaneStripH = 26.0f;
-// K-237: the share of its parent a maximised pane takes (the main area keeps the rest, never lost).
-constexpr float kMaximisedShare = 0.82f;
 // K-237: the width of a Rail region's vertical tab rail (logical px).
 constexpr float kPaneRailW = 26.0f;
 
@@ -81,39 +72,22 @@ const Shell& shell(Preset p);
 const Region* findRegion(Preset p, const std::string& id);
 // True for the centre region or a listed region of the layout.
 bool hasRegion(Preset p, const std::string& id);
-// K-237: a pane with tabs of its own (a Segmented strip or a Rail): its tabs can be reordered,
-// pinned, closed, and dragged to another such pane of the layout.
+// K-237: a pane with tabs of its own (a Rail): its tabs can be reordered, pinned and closed.
 bool hasPaneTabs(const Region& r);
 
 // ---- per-person state of a layout's regions ----
 struct State {
   std::set<std::string> hidden;                // regions hidden although visible by default
   std::set<std::string> shown;                 // regions shown although hidden by default
-  std::map<std::string, std::string> member;   // exclusive region -> the window shown there
-  std::map<std::string, float> memberSize;     // "<region>|<window>" -> its size along the split axis (px)
   // K-297: where the person dragged a region's divider (px along its split axis). Kept across
   // rebuilds (a region shown or hidden) and window resizes; a fixed band keeps it as its pixel size.
   std::map<std::string, float> regionSize;
-  // K-237: each pane's tab strip (core/PaneTabs.h text form: order, pins, active tab) and the panes
-  // the person maximised (the region takes most of its parent until restored).
+  // K-237: each pane's tab strip (core/PaneTabs.h text form: order, pins, active tab).
   std::map<std::string, std::string> tabs;
-  std::set<std::string> maximised;
-  // K-237: windows whose tab the person dragged to another pane: window -> the pane it lives in now
-  // (only while that differs from its home in core/LayoutHomes.h).
-  std::map<std::string, std::string> moved;
   bool operator==(const State& o) const {
-    return hidden == o.hidden && shown == o.shown && member == o.member && memberSize == o.memberSize && regionSize == o.regionSize &&
-           tabs == o.tabs && maximised == o.maximised && moved == o.moved;
+    return hidden == o.hidden && shown == o.shown && regionSize == o.regionSize && tabs == o.tabs;
   }
 };
-// K-237: the pane a window's tab lives in (State::moved, else its home region; "" when it has none).
-std::string tabRegion(Preset p, const State& st, const std::string& window);
-// K-237: whether a window's tab may go to pane `to`: the window is homed (docked, or a part) in a pane
-// with tabs of this layout, and `to` is such a pane. The main area never takes a pane tab.
-bool canMoveTab(Preset p, const std::string& window, const std::string& to);
-// Moves a window's tab to pane `to` (back to its home: the override goes). False when refused or
-// when it is already there.
-bool moveTab(Preset p, State& st, const std::string& window, const std::string& to);
 bool visible(const Shell& sh, const State& st, const std::string& region);
 // Showing a region of a group hides the group's others. 0.7.8: always (the Clips clip view and device
 // view are one spot, one shown at a time); `alone` is kept for the callers and no longer stacks them.
@@ -134,7 +108,7 @@ struct Placed {
 // the centre region last. Rectangles of visible regions never overlap and cover the area.
 std::vector<Placed> solve(Preset p, float w, float h, const State& st);
 // The size a region takes from its parent's extent `parent` along its split axis (px).
-float regionExtent(const Region& r, float parent, const State& st, const std::string& member = "");
+float regionExtent(const Region& r, float parent, const State& st);
 // rsz-1118: the extents a divider drag may give the region in a parent that size [lo, hi] (px): the same
 // limits regionExtent keeps a dragged size to, so a band let go at a limit stays exactly there.
 void dragRange(const Region& r, float parent, float& lo, float& hi);

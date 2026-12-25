@@ -11,7 +11,7 @@ import shutil
 import subprocess
 
 # Layout ids as the app reads them (--layout), with the names users see.
-LAYOUTS = [("studio", "Studio"), ("live", "Clips"), ("logic", "Smooth"), ("tracker", "Tracker")]
+LAYOUTS = [("studio", "Studio"), ("tracker", "Tracker")]
 STATES = ["visible", "unfocused", "minimised", "hidden"]
 
 

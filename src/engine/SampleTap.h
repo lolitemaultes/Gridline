@@ -69,6 +69,15 @@ bool active();
 // The slot of (sample's file, the current owner); nullptr when no pass is
 // active or the sample's file is not watched.
 Slot* slotFor(const Sample* s);
+// K-321: the same, remembered by the caller between blocks (an audio clip keeps one: its sample
+// and owner stay while it plays). Valid for one pass and owner; any other asks again.
+struct SlotCache {
+  uint64_t pass = 0;  // the pass's serial (never reused; 0: empty)
+  ObjectId owner = kNoId;
+  const Sample* sample = nullptr;
+  Slot* slot = nullptr;
+};
+Slot* slotFor(const Sample* s, SlotCache& cache);
 // Counts a start (a note, a clip) of `s` for the current owner.
 void play(const Sample* s);
 void play(Slot* slot);
@@ -251,6 +260,10 @@ class Pass {
   struct Options {
     bool segments = false;           // K-321: log the segments (Use::segments)
     size_t segmentCapacity = 65536;  // segments a pass keeps; past it segmentsFull()
+    // K-321 c: (file, owner) pairs the pass can tell apart (a provenance recorder sizes it to the
+    // song; the receipt pass keeps kMaxPairs; rounded up to a power of two). Past it pairsFull()
+    // (the bitmaps stay complete).
+    int maxPairs = kMaxPairs;
   };
   explicit Pass(std::vector<WatchFile> files);
   Pass(std::vector<WatchFile> files, const Options& o);

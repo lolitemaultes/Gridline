@@ -22,6 +22,7 @@
 #include <vector>
 #include <atomic>
 #include "../../engine/MEnv.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::dynamics::maxref {
 
@@ -171,6 +172,7 @@ struct FirBand {
     for (int k = 0; k < N; ++k) acc += static_cast<double>(taps[static_cast<size_t>(N - 1 - k)]) * h[k];
     return static_cast<float>(acc);
   }
+  float delayed(int c) const { return line[c][static_cast<size_t>(pos + N - 1 - (N - 1) / 2)]; }  // the input, as late as the split
 };
 
 // LIN: FFT filter bank (one object per band). N = (512 << quality) scaled to the rate
@@ -333,6 +335,7 @@ struct LinBand {
       e[active].run(in, out, f);
     }
   }
+  float delayed(int c) const { return hist[c][static_cast<size_t>((hpos + N - 1 - 3 * N / 4) % N)]; }  // the input, as late as the split
 };
 
 // Effective band modes (solo, mid-only master) and the reported latency.
@@ -656,7 +659,7 @@ class Engine {
       const bool wasPeak = B.peakMode;
       const int wasN = B.N;
       B.peakMode = R(TSusMode) == 0;
-      B.N = std::clamp(std::max(B.D, static_cast<int>(std::lround(fb * timeMs(R(TWindow)) / 1000.0))), 1, B.mask - 1);
+      B.N = gl::clampSafe(std::max(B.D, static_cast<int>(std::lround(fb * timeMs(R(TWindow)) / 1000.0))), 1, B.mask - 1);
       if (s.moveLaw && !first && (B.N != wasN || B.peakMode != wasPeak)) clearDetector(B);  // moving: a new window starts empty
       {  // K-S: added smoothing stages join at the last stage's value (no step in the level)
         const int stages = R(TRel) == 0 ? 0 : std::clamp(R(TRelCurve), 1, 8);
@@ -908,7 +911,7 @@ class Engine {
     float lo[2], mid[2], hi[2], full[2] = {x[0], x[1]};
     if (splitMode_ == 1) {
       for (auto& b : fir_) b.push(x);
-      for (int c = 0; c < 2; ++c) lo[c] = fir_[0].out(c), mid[c] = midCopy_ ? x[c] : fir_[1].out(c), hi[c] = fir_[2].out(c);
+      for (int c = 0; c < 2; ++c) lo[c] = fir_[0].out(c), mid[c] = midCopy_ ? fir_[1].delayed(c) : fir_[1].out(c), hi[c] = fir_[2].out(c);
     } else if (splitMode_ == 2) {
       lin_[0].run(x, lo, fft_, xfade_);
       lin_[1].run(x, mid, fft_, xfade_);
@@ -926,6 +929,9 @@ class Engine {
       }
       hi[c] = highHp_.run(c, X);
     }
+    // The whole input comes as late as a linear-phase split: the detector hears it before the gain reaches it.
+    if (st_.masterMid && splitMode_ != 0)
+      for (int c = 0; c < 2; ++c) full[c] = splitMode_ == 1 ? fir_[1].delayed(c) : lin_[1].delayed(c);
     float* bs[3] = {lo, mid, hi};
     for (int k = 0; k < 3; ++k) {
       if (mode_[k] >= 2) continue;

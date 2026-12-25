@@ -18,7 +18,8 @@ audio files the project uses.
 * **Installed plugins.** VST3, VST2, CLAP, Audio Unit and LV2 plugins (sandboxed or not) can be
   used in a collaborative project, and a project that already uses them can be made collaborative.
   Everyone who wants to hear such a plugin needs it installed on their own computer. See
-  [Installed plugins](#installed-plugins) below.
+  [Installed plugins](#installed-plugins) below. What such a plugin saves by itself is shared with
+  the project, and can include file locations on your computer.
 
 ## Making a project collaborative
 
@@ -301,6 +302,12 @@ whatever you bound it to) and Redo (Ctrl+Y or Ctrl+Shift+Z) only ever move throu
   press says "Nothing left to undo in ...: Sam changed it after you." and the history moves on,
   so the next press goes to your step before it. A collaborator who changes your edit and then
   undoes their own change gives it back to you: your Undo works on it again.
+* **The same inside a Junction.** Each value, plugin, name, position and cable in it counts on its
+  own: your Undo takes back what you did there while a collaborator's work on other parts of the
+  same Junction stays, and Redo brings back only what your Undo took. A plugin you added stays when
+  they have changed it or connected something to it since.
+  If two of you change the same Junction before your computers have synced, only the later change
+  stays: a Junction is shared as one piece.
 * **What you made and they used stays too.** Undoing the creation of a channel, pattern, clip,
   mixer track or automation clip removes it only when nobody else has used it since. When a
   collaborator put notes in your new pattern, routed into your new mixer track or placed your new
@@ -342,6 +349,19 @@ others. Until the file has arrived and its checksum matches, the others see a **
 placeholder** (striped, with the progress) and the clip or sample is silent. Then it plays.
 Files are named by their content (SHA-256), so the same file is never stored or sent twice, and
 an interrupted transfer continues where it stopped.
+
+A file that is missing on your computer cannot be copied: the others see its name only, never the
+folder it was in. Your own computer remembers where it was, and shares the file the next time you
+open the project with the file back in its place.
+
+### Projects from FL Studio
+
+The settings that only FL Studio has stay on the computer of the person who imported the project,
+because they name folders there. Everyone can export the shared project as an FL Studio project:
+theirs is written from what Gridline has, and the export window says so. For an exact copy, ask the
+person who imported it to export it. A session started with 0.7.9 or earlier still holds these
+settings: everybody in it has them, and someone invited later gets them too. Start a new session
+to avoid that.
 
 ### Notes
 
@@ -417,6 +437,15 @@ scripts and AI assistants can add them.
   or written, and a state file over the size limit is refused. A collaborator's state still runs
   inside your copy of the plugin, so a plugin with a flaw in reading its own settings could be
   upset by one; run it in the sandbox (its menu in the plugin window) if you don't trust it.
+* **Files on your computer stay yours.** The shared project names files only as the project's own
+  (in its `Audio` folder, by checksum). A path that arrives from someone else, or that another
+  program wrote into the project folder, is never opened, looked up or shared: it shows as a missing
+  file by its name, and **File > Locate missing samples...** finds it again. A file you add joins the
+  project when it is something Gridline plays or shows: a sound, a sample bank or map, or a picture.
+  Any other file stays with you, named as missing to the others. Where your own missing files were is
+  kept in Gridline's settings folder on your computer, not in the project folder.
+  Sharing a project shares the sounds it uses, so look through a project from someone you don't know
+  before you share it yourself.
 
 Limits: both of you need the plugin installed to hear it. A plugin that changes its sound from
 something that is neither a parameter nor its saved state (a file it reads itself, a licence, the

@@ -26,6 +26,15 @@ const char* glsl();
 bool canReport();
 // Once a frame, on the main context: why it is lost (a short text for the report), or nullptr.
 const char* poll();
+// K-511: whether the native context current on this thread is the main one (as attach() found it).
+// A plugin interface with its own OpenGL can leave its context, or none, current behind SDL's back:
+// glGetString then answers nothing although the main context is fine. True where it cannot be asked.
+bool mainIsCurrent();
+// Makes the main context current again for real when it is not (SDL skips a MakeCurrent it thinks
+// is done): true when it had to.
+bool ensureMainCurrent(SDL_Window* window, SDL_GLContext gl);
+// Dev (tests): leaves no context current behind SDL's back, as such a plugin does. False when it cannot.
+bool devLeaveContext();
 // Dev scripts: the next poll reports a loss, and all that follows is the real path.
 void simulateLoss();
 // After a report: a driver still resetting says so; a new context must wait for it to end.

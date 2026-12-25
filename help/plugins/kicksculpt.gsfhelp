@@ -1,0 +1,282 @@
+--- topic
+id: plugin[gl.kicksculpt]
+kind: window
+title: Kick Sculptor
+summary: A kick drum built from a sine sweep, with a click and a sampled noise layer.
+keywords: [kick, drum, sweep, percussion]
+tags: [plugins, instruments]
+status: draft
+---
+Base, peak and slide time set the pitch sweep, and the Vary controls change each hit a little. A noise layer with its own envelope, pitch and filter plays one of several built-in noise samples.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/level
+kind: pluginParam
+param: 0
+title: Level
+summary: The kick's output level.
+keywords: [level, output, volume]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Output.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/samplingRatio
+kind: pluginParam
+param: 1
+title: Sampling ratio
+summary: Plays the kick's body higher or lower.
+keywords: [sampling, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+Shown as Sampling. It only changes the body's pitch, not the slide, click or noise.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/duration
+kind: pluginParam
+param: 2
+title: Duration
+summary: How long the kick lasts, up to a second.
+keywords: [duration, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/subBass
+kind: pluginParam
+param: 3
+title: Sub bass
+summary: Boosts the body's lows around 90 Hz.
+keywords: [sub, bass, boost]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/drive
+kind: pluginParam
+param: 4
+title: Drive
+summary: Drives the kick into soft distortion.
+keywords: [drive, saturation]
+tags: [plugins, instruments]
+status: draft
+---
+Even at 0 it rounds off loud peaks.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/attack
+kind: pluginParam
+param: 5
+title: Attack
+summary: Softens the start of the kick.
+keywords: [attack, fade in]
+tags: [plugins, instruments]
+status: draft
+---
+At low settings it has no effect.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/base
+kind: pluginParam
+param: 6
+title: Base
+summary: The kick's final pitch, from 16 to 256 Hz.
+keywords: [base, pitch, tune]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/peak
+kind: pluginParam
+param: 7
+title: Peak
+summary: How far above the base the pitch starts.
+keywords: [peak, pitch, sweep]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/slideTime
+kind: pluginParam
+param: 8
+title: Slide time
+summary: How fast the pitch falls from the peak to the base.
+keywords: [slide, sweep, time]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/varyBase
+kind: pluginParam
+param: 9
+title: Vary base
+summary: How much the base pitch changes from hit to hit.
+keywords: [vary, base, random]
+tags: [plugins, instruments]
+status: draft
+---
+Each hit moves only in the direction the knob points, by a random amount up to it.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/varyPeak
+kind: pluginParam
+param: 10
+title: Vary peak
+summary: How much the peak changes from hit to hit.
+keywords: [vary, peak, random]
+tags: [plugins, instruments]
+status: draft
+---
+Each hit moves only in the direction the knob points, by a random amount up to it.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/varySlide
+kind: pluginParam
+param: 11
+title: Vary slide
+summary: How much the slide time changes from hit to hit.
+keywords: [vary, slide, random]
+tags: [plugins, instruments]
+status: draft
+---
+Each hit moves only in the direction the knob points, by a random amount up to it.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/varyPhase
+kind: pluginParam
+param: 12
+title: Vary phase
+summary: Starts each hit at a random point in its wave.
+keywords: [vary, phase, random]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/clickCut
+kind: pluginParam
+param: 13
+title: Click cut
+summary: How long the click lasts; higher is shorter.
+keywords: [click, cut, length]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/clickTone
+kind: pluginParam
+param: 14
+title: Click tone
+summary: The pitch of the click.
+keywords: [click, tone]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/clickLevel
+kind: pluginParam
+param: 15
+title: Click level
+summary: How loud the click is.
+keywords: [click, level]
+tags: [plugins, instruments]
+status: draft
+---
+The level falls off quickly as you turn it down.
+
+--- topic
+id: plugin[gl.kicksculpt]/params/noiseAttack
+kind: pluginParam
+param: 16
+title: Noise attack
+summary: How long the noise layer takes to rise.
+keywords: [noise, attack]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/noiseDecay
+kind: pluginParam
+param: 17
+title: Noise decay
+summary: How long the noise layer takes to fall to its sustain.
+keywords: [noise, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/noiseSustain
+kind: pluginParam
+param: 18
+title: Noise sustain
+summary: The level the noise layer holds until the kick ends.
+keywords: [noise, sustain]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/noiseStart
+kind: pluginParam
+param: 19
+title: Noise start
+summary: Where in the noise sample playback starts.
+keywords: [noise, start]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/noisePitch
+kind: pluginParam
+param: 20
+title: Noise pitch
+summary: Plays the noise sample higher or lower, up to 24 semitones.
+keywords: [noise, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/noiseMix
+kind: pluginParam
+param: 21
+title: Noise mix
+summary: How loud the noise layer is.
+keywords: [noise, mix, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/noiseFilter
+kind: pluginParam
+param: 22
+title: Noise filter
+summary: Darkens the noise layer.
+keywords: [noise, filter, low-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.kicksculpt]/params/noiseSample
+kind: pluginParam
+param: 23
+title: Noise sample
+summary: Which noise sample the noise layer plays.
+keywords: [noise, sample]
+tags: [plugins, instruments]
+status: draft
+---

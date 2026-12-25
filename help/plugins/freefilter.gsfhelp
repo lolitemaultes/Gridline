@@ -1,0 +1,91 @@
+--- topic
+id: plugin[gl.freefilter]
+kind: window
+title: Biquad Filter
+summary: One biquad filter of seven types, from low-pass to shelves and peak.
+keywords: [filter, biquad, eq, shelf]
+tags: [plugins, effects]
+status: draft
+---
+Frequency, Q and gain set the filter, and Remove DC clears any offset. There are two engines, Legacy and Reference.
+
+--- topic
+id: plugin[gl.freefilter]/params/type
+kind: pluginParam
+param: 0
+title: Type
+summary: The filter type: low-pass, band-pass, high-pass, notch, shelves or peak.
+keywords: [filter, type]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.freefilter]/params/frequency
+kind: pluginParam
+param: 1
+title: Frequency
+summary: The filter's frequency.
+keywords: [frequency, cutoff]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.freefilter]/params/q
+kind: pluginParam
+param: 2
+title: Filter Q
+summary: How narrow or resonant the filter is.
+keywords: [q, resonance]
+tags: [plugins, effects]
+status: draft
+---
+Only the Legacy engine uses it.
+
+--- topic
+id: plugin[gl.freefilter]/params/gain
+kind: pluginParam
+param: 3
+title: Gain
+summary: Boosts or cuts the shelf or peak, up to 24 dB.
+keywords: [gain]
+tags: [plugins, effects]
+status: draft
+---
+Only the shelf and peak types use it.
+
+--- topic
+id: plugin[gl.freefilter]/params/removeDc
+kind: pluginParam
+param: 4
+title: Remove DC
+summary: Removes any offset that pushes the wave off centre.
+keywords: [dc offset]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.freefilter]/params/engine
+kind: pluginParam
+param: 5
+title: Engine
+summary: Legacy or Reference engine.
+keywords: [engine, reference, legacy]
+tags: [plugins, effects]
+status: draft
+---
+New instances use Reference.
+
+--- topic
+id: plugin[gl.freefilter]/params/q[#param:6]
+kind: pluginParam
+param: 6
+title: Filter Q
+summary: How narrow or resonant the filter is; for shelves, how steep.
+keywords: [q, resonance, slope]
+tags: [plugins, effects]
+status: draft
+---
+Only the Reference engine uses it.

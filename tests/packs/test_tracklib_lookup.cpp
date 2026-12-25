@@ -136,7 +136,7 @@ Measurement measurementOf(const std::vector<std::string>& files) {
     Use u;
     u.file = f;
     u.where = "Playlist track 1, audio clip";
-    u.ranges = {{1, 3}};
+    u.ranges.assign(1, decltype(u.ranges)::value_type{1, 3});
     u.plays = 1;
     m.uses.push_back(u);
   }

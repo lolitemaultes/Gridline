@@ -4,7 +4,7 @@
 #   2. Dvorak typed on keys printed QWERTY: Stop all sound (Ctrl+H) shows Ctrl+J and Copy shows Ctrl+I;
 #      the key printed J (the H place on US QWERTY) is the one that gives H; the key that types / gives /
 #      (the interface's own rule left / without a key on Dvorak); Narrower ([) shows the key printed -.
-#   3. Each choice names Stop all sound (Clips' set: Ctrl+Alt+.) and Help > Keyboard shortcuts (Ctrl+/) its own way.
+#   3. K-534: a stored Clips set opens as Studio's; each choice names Studio's Redo and Narrower its own way.
 #   4. The choice is kept after a quit.
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P keycaps_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -91,49 +91,58 @@ expect_lines("Studio, the default and Dvorak + QWERTY keys"
     "keys label tools.stopSound: Ctrl+H [Ctrl+H]"
     "keys label tools.stopSound: Ctrl+H [Ctrl+H]")
 
-# 3. Clips' set: Help > Keyboard shortcuts on F1 and Ctrl+/, each choice on a US computer. (K-452: one
-# notation in every layout; the test runs in the text notation, GRIDLINE_DEV_KEY_TEXT=1.)
+# 3. K-534: a stored Clips set ("live") resolves to Studio's (the stored value stays). Each choice on a US
+# computer names Studio's Redo (Ctrl+Y and Ctrl+Shift+Z; Stop all sound on Dvorak, whose Redo holds the list
+# separator) and Narrower ([) its own way. (K-452: one notation in
+# every layout; the test runs in the text notation, GRIDLINE_DEV_KEY_TEXT=1.)
 set(M Ctrl)
 file(WRITE "${OUT}/cfg/gridline/settings.json" "{\"version\": 1, \"values\": {\"general.launcher\": false, \"keys.profile\": \"live\"}}")
 run_app(choices "2 keys system qwerty
 4 keys label help.shortcuts
+5 keys label tools.stopSound
 6 keys say qwerty
-8 keys label help.shortcuts
+8 keys label edit.redo
+9 keys label stage.narrower
 10 keys say qwertz
-12 keys label tools.stopSound
-13 keys label help.shortcuts
+12 keys label edit.redo
+13 keys label stage.narrower
 14 keys say azerty
-16 keys label tools.stopSound
-17 keys label help.shortcuts
+16 keys label edit.redo
+17 keys label stage.narrower
 18 keys say dvorak
 20 keys label tools.stopSound
-21 keys label help.shortcuts
+21 keys label stage.narrower
 22 keys say colemak
-24 keys label tools.stopSound
-25 keys label help.shortcuts
+24 keys label edit.redo
+25 keys label stage.narrower
 26 keys system dvorak
 27 keys say qwerty
-28 keys label help.shortcuts
+28 keys label stage.narrower
 30 sdlkey #47 down ctrl
 32 keys down
 34 sdlkey #47 up ctrl
 36 quit discard
 ")
 expect_lines("each choice, US computer"
-    "keys label help.shortcuts: F1 [F1 / ${M}+/]"
-    "keys label help.shortcuts: F1 [F1 / ${M}+/]"
-    "keys label tools.stopSound: ${M}+Alt+."
-    "keys label help.shortcuts: F1 [F1 / ${M}+-]"
-    "keys label tools.stopSound: ${M}+Alt+:"
-    "keys label help.shortcuts: F1 [F1 / ${M}+!]"
-    "keys label tools.stopSound: ${M}+Alt+V"
-    "keys label help.shortcuts: F1 [F1 / ${M}+Z]"
-    "keys label tools.stopSound: ${M}+Alt+."
-    "keys label help.shortcuts: F1 [F1 / ${M}+/]"
-    "keys label help.shortcuts: F1 [F1 / ${M}+[]"
-    "keys down: /")
+    "keys label help.shortcuts: ${M}+/ [${M}+/]"
+    "keys label tools.stopSound: ${M}+H [${M}+H]"
+    "keys label edit.redo: ${M}+Y [${M}+Y / ${M}+Shift+Z]"
+    "keys label stage.narrower: [ [[]"
+    "keys label edit.redo: ${M}+Z [${M}+Z / ${M}+Shift+Y]"
+    "keys label stage.narrower: Ü [Ü]"
+    "keys label edit.redo: ${M}+Y [${M}+Y / ${M}+Shift+W]"
+    "keys label stage.narrower: ^ [^]"
+    "keys label tools.stopSound: ${M}+D [${M}+D]"
+    "keys label stage.narrower: / [/]"
+    "keys label edit.redo: ${M}+J [${M}+J / ${M}+Shift+Z]"
+    "keys label stage.narrower: [ [[]")
+file(READ "${OUT}/cfg/gridline/settings.json" kept)
+if(NOT kept MATCHES "\"keys.profile\": \"live\"")
+  message(FATAL_ERROR "FAIL: the stored Clips set was rewritten:\n${kept}")
+endif()
 
 # 4. The choice made before the quit (QWERTY, a Dvorak computer standing in again) is kept.
 run_app(kept "2 keys system dvorak\n4 keys label tools.stopSound\n6 keys state\n8 quit discard\n")
-expect_lines("the choice is kept" "keys label tools.stopSound: ${M}+Alt+E [${M}+Alt+E]" "keys state say qwerty system dvorak")
+# (Studio's Stop all sound, Ctrl+H, on the key printed J, as in part 2: the QWERTY choice is still on.)
+expect_lines("the choice is kept" "keys label tools.stopSound: ${M}+J [${M}+J]" "keys state say qwerty system dvorak")
 message(STATUS "ok - My keys say names shortcuts by the printed key that runs them; / has a key on Dvorak")

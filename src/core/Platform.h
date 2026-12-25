@@ -22,6 +22,7 @@
 #define GL_EXPORT __attribute__((visibility("default")))
 #endif
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -122,6 +123,28 @@ bool writePrivateFile(const std::string& path, const std::string& data);
 bool writable(const std::string& path);
 // Moves `from` over `to`, replacing it (atomic on POSIX and NTFS). False on failure, `err` set.
 bool replaceFile(const std::string& from, const std::string& to, std::string* err = nullptr);
+// K-472 V9: durable files, one place per system.
+// Opens a file by its UTF-8 path like fopen (Windows: _wfopen, so a path's letters do not depend on
+// the system's code page).
+std::FILE* openFile(const std::string& path, const char* mode);
+// Forces an open file's written bytes to the disk (macOS F_FULLFSYNC: plain fsync leaves them in the
+// drive's cache; other POSIX fsync; Windows FlushFileBuffers). False, errno set, only when the system
+// says data was lost (EIO, ENOSPC, EDQUOT); a drive that cannot sync (some network or FUSE drives)
+// counts as synced.
+bool syncOpenFile(std::FILE* f);
+// The same for a file by its path (opened, synced, closed). False also when it cannot be opened.
+bool syncFile(const std::string& path);
+// Makes a folder's entries durable (a new file, a rename, a new subfolder): POSIX fsync of the
+// folder. Windows: nothing to do (renames use MOVEFILE_WRITE_THROUGH; NTFS journals folder entries).
+void syncFolder(const std::string& dir);
+// Tests: called before every syncOpenFile, syncFile and syncFolder with the path ("" for an open
+// file) and whether it is a folder; a nonzero return is the errno that sync then reports as lost
+// data. Null: none.
+void setSyncHookForTests(std::function<int(const std::string& path, bool folder)> hook);
+// Windows: paths of 260 characters or more work in this process (the manifest's longPathAware and the
+// system's LongPathsEnabled). Other systems: true.
+bool longPathsOn();
+constexpr size_t kWindowsMaxPath = 259;  // the longest classic Windows path (MAX_PATH less its terminator)
 // A file time as seconds since 1970 (std::filesystem's clock has a different epoch per
 // standard library: 1970 in libc++, 2174 in libstdc++, 1601 in MSVC's). Exact and the same on
 // every call: a stamp is never moved into a neighbouring second (cached plugin times compare equal).

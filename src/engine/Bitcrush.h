@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "../core/ClampSafe.h"
 
 namespace gl::crush {
 
@@ -37,7 +38,7 @@ class Lowpass12 {
   void set(double sr, double hz) {
     static const double kInvQ[6] = {2 * 0.13052619222, 2 * 0.38268343237, 2 * 0.60876142901,
                                     2 * 0.79335334029, 2 * 0.92387953251, 2 * 0.99144486137};  // 1/Q = 2 sin((2k-1) pi / 24)
-    const double g = std::tan(3.14159265358979323846 * std::clamp(hz, 10.0, 0.49 * sr) / sr);
+    const double g = std::tan(3.14159265358979323846 * gl::clampSafe(hz, 10.0, 0.49 * sr) / sr);
     for (int k = 0; k < 6; ++k) {
       Sec& s = s_[k];
       s.a1 = 1.0 / (1.0 + g * (g + kInvQ[k]));

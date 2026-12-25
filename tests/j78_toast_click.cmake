@@ -8,7 +8,9 @@
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P j78_toast_click.cmake
 cmake_minimum_required(VERSION 3.16)  # the project's policies, also under CMake 3.x (CMP0054: a quoted "keep" is that string, never a variable)
 file(REMOVE_RECURSE "${OUT}")
-file(MAKE_DIRECTORY "${OUT}/cfg")
+# No free-space floor for kept versions: on a disk with less than 5 GB free the "Versions paused" card (an error, so it
+# stays on top) would take the click meant for the "Saved" card.
+file(WRITE "${OUT}/cfg/gridline/settings.json" "{\"format\": \"gridline-settings\", \"values\": {\"versions.freeFloorGB\": 0}}\n")
 file(READ "${DEMO}" demo)
 set(clip "{\"id\": 9001, \"length\": 1536, \"pattern\": 30, \"start\": 3840, \"track\": 12}")
 string(REPLACE "\"playlist\": [" "\"playlist\": [${clip}, " demo "${demo}")

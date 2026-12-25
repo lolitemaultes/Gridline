@@ -1,15 +1,22 @@
 // Gridline — dialogs (file, settings, project info, export, history, about,
 // shortcuts, unsaved changes) and global keyboard shortcuts.
+#include "A11yGraphUi.h"  // K-475
+#include "A11yKeys.h"
+#include "../packs/PacksUi.h"  // K-484: packs::drawPluginDialogs
+#include "HelpCard.h"
+#include "HelpWindow.h"
 #include "RecordCard.h"
 #include "RecordMoreUi.h"
+#include "RecordSetupUi.h"
 #include "WindowRaise.h"
 #include "LayoutShellUi.h"
 #include "LfoUi.h"
-#include "LiveIo.h"
-#include "LiveLook.h"
-#include "ChopUi.h"
+#include "ClipGridView.h"
+#include "TransportShared.h"
+#include "../core/HeldFeatures.h"
 #include "../core/ChromeOs.h"
 #include "../core/LayoutShell.h"
+#include "../core/MenuOps.h"
 #include "CollabUi.h"
 #include "../core/RemoteFs.h"
 #include "../core/TrackModes.h"
@@ -38,7 +45,6 @@
 #include "MenuParityUi.h"
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
-#include "../core/Backup.h"
 #include "../core/I18n.h"
 #include "../core/EditorZoom.h"
 #include "../core/UiScale.h"
@@ -47,8 +53,8 @@
 #include "../host/CrossFormat.h"
 #include "../host/HostedPlugins.h"
 #include "App.h"
-#include "LogicPlugins.h"
-#include "LogicNewTracks.h"
+#include "Credits.h"
+#include "CaptureUi.h"
 #include "LayoutPresets.h"
 #include "TrackerLook.h"
 #include "TrackerView.h"
@@ -66,6 +72,7 @@
 #include "TrackReceiptUi.h"
 #include "../core/ProjectInterop.h"
 #include "Theme.h"
+#include "VersionsUi.h"
 #include "MidiUi.h"
 #include "SettingsPages.h"
 #include "PluginFoldersUi.h"
@@ -75,11 +82,13 @@
 #include "TemplateUi.h"
 #include "FlpExportUi.h"
 #include "XmExportUi.h"
+#include "SheetMusicUi.h"
 #include "J59Ui.h"
 #include "SuiteUi.h"
 #include "UpdateUi.h"
 #include "UrlImportUi.h"
 #include "Widgets.h"
+#include "PreviewPlayer.h"
 #include "MeterUi.h"
 #include "../core/MeterEdit.h"
 #include "Windows.h"
@@ -170,7 +179,7 @@ void setDevSettingsSize(float w, float h) { gDevSettingsSize = ImVec2(w, h); }
 namespace {
 
 // J-24 appended General, Files and Debug (tab indices 0..4 stay as they were), J-55 Shortcuts and Theme.
-const char* const kSettingsPagesEn[] = {i18n::N_("Audio"), i18n::N_("MIDI"), i18n::N_("Project"), i18n::N_("Backup"), i18n::N_("Interface"), i18n::N_("General"), i18n::N_("Files"), i18n::N_("Debug"), i18n::N_("Shortcuts"), i18n::N_("Theme"), i18n::N_("Integrations"), i18n::N_("Collaboration"), i18n::N_("Plugins"), i18n::N_("Layouts")};
+const char* const kSettingsPagesEn[] = {i18n::N_("Audio"), i18n::N_("MIDI"), i18n::N_("Project"), i18n::N_("Versions and recovery"), i18n::N_("Interface"), i18n::N_("General"), i18n::N_("Files"), i18n::N_("Debug"), i18n::N_("Shortcuts"), i18n::N_("Theme"), i18n::N_("Integrations"), i18n::N_("Collaboration"), i18n::N_("Plugins"), i18n::N_("Layouts"), i18n::N_("Accessibility")};
 
 // K-93: one settings page's controls (the settings window draws it; the command palette draws
 // each page once, unseen, to find every setting). `page` may change (a button that opens another page).
@@ -186,7 +195,7 @@ void settingsPageBody(App& a, int& page, float fieldW) {
     if (jackMode) jackui::deviceRows(a, fieldW);
     if (!asioMode && !jackMode) {
       formLabel("Output device");
-      if (ui::BeginCombo("##dev", a.audioDevice.empty() ? "System default" : a.audioDevice.c_str(), fieldW)) {
+      if (ui::BeginCombo("##dev", a.audioDevice.empty() ? i18n::tr("System default") : a.audioDevice.c_str(), fieldW)) {
         // J-77: device / rate / buffer changes apply at once and ask Keep / Revert (they can cut the sound).
         if (ImGui::Selectable(i18n::tr("System default"), a.audioDevice.empty())) ui::confirmAudioDevice(a, "");
         for (const auto& d : a.audioDevices)
@@ -273,9 +282,9 @@ void settingsPageBody(App& a, int& page, float fieldW) {
       const int latFrames = bs.outputLatencyFrames > 0 ? bs.outputLatencyFrames : a.audioBuffer;
       const double latMs = bs.outputLatencyMs > 0.0 ? bs.outputLatencyMs : (1000.0 * latFrames / std::max(1, a.audioSampleRate));
       char lat[128];
-      std::snprintf(lat, sizeof lat, "%.1f ms  (%d %s)", latMs, latFrames, i18n::tr("samples"));
+      std::snprintf(lat, sizeof lat, "%.1f ms  (%s)", latMs, i18n::plural(latFrames, "%d sample", "%d samples").c_str());
       formLabel("Output latency");
-      ImGui::PushFont(livelook::numFont(a), theme::kFontNumber + 1);  // K-112c: sans in Live, as the refs' values
+      ImGui::PushFont(theme::numFont(a), theme::kFontNumber + 1);  // K-112c: sans in Live, as the refs' values
       ImGui::TextUnformatted(lat);
       ImGui::PopFont();
       if (bs.roundTripLatencyMs > latMs + 0.05) {
@@ -290,9 +299,9 @@ void settingsPageBody(App& a, int& page, float fieldW) {
         const ImVec2 txtSz = ImGui::CalcTextSize(bs.fallbackReason.c_str(), nullptr, false, std::max(80.0f, availW - pad * 2.0f - 4.0f));
         const float boxH = txtSz.y + pad * 2.0f;
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p0, ImVec2(p0.x + availW, p0.y + boxH), P.surface950, theme::kRadius);
-        dl->AddRectFilled(p0, ImVec2(p0.x + 3.0f, p0.y + boxH), P.hot, theme::kRadius);
-        dl->AddRect(p0, ImVec2(p0.x + availW, p0.y + boxH), P.line, theme::kRadius);
+        dl->AddRectFilled(p0, ImVec2(p0.x + availW, p0.y + boxH), P.surface950, theme::radius());
+        dl->AddRectFilled(p0, ImVec2(p0.x + 3.0f, p0.y + boxH), P.hot, theme::radius());
+        dl->AddRect(p0, ImVec2(p0.x + availW, p0.y + boxH), P.line, theme::radius());
         ImGui::SetCursorScreenPos(ImVec2(p0.x + pad + 3.0f, p0.y + pad));
         ImGui::PushTextWrapPos(p0.x + availW - pad);
         ImGui::TextColored(theme::vec(P.hot), "%s", bs.fallbackReason.c_str());
@@ -345,8 +354,39 @@ void settingsPageBody(App& a, int& page, float fieldW) {
       const int ol = a.engine.outputLatency();
       if (ol > 0) {
         ImGui::SameLine(0, theme::kS2);
-        ImGui::TextColored(theme::vec(P.textDim), i18n::tr("%d samples (%.1f ms)"), ol, 1000.0 * ol / std::max(1, a.audioSampleRate));
+        ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::pluralf(ol, "%d sample (%.1f ms)", "%d samples (%.1f ms)", ol, 1000.0 * ol / std::max(1, a.audioSampleRate)).c_str());
       }
+    }
+    ui::EndSection();
+    ui::BeginSection("SURROUND");  // K-480: how a 5.1 / 7.1 project is heard on this computer
+    {
+      formLabel("Hear surround on");
+      const spatial::ListenOn modes[] = {spatial::ListenOn::Speakers, spatial::ListenOn::Headphones, spatial::ListenOn::StereoFold};
+      const char* labels[3] = {i18n::tr("Speakers"), i18n::tr("Headphones (3D)"), i18n::tr("Stereo fold-down")};
+      const char* hints[3] = {"Each surround channel to its own speaker when the device has them, else a stereo fold-down",
+                              "The surround mix as two ears, for headphones", "A stereo fold-down on the first two outputs"};
+      const spatial::ListenOn cur = spatial::listenOnFromName(st.getString("audio.listenOn"));
+      int idx = 0;
+      for (int i = 0; i < 3; ++i)
+        if (modes[i] == cur) idx = i;
+      if (ui::OptionRow("listenOn", labels, 3, &idx, 160.0f, hints)) st.set("audio.listenOn", std::string(spatial::listenOnName(modes[idx])));
+      // Which head Headphones (3D) is heard through. Without the measured head's file it is not offered, and a setting that asks
+      // for it stays and says so.
+      if (cur == spatial::ListenOn::Headphones) {
+        formLabel("Head");
+        const bool there = spatial::measuredHeadThere(), asked = st.getString("audio.headphoneHead") == "measured";
+        const char* heads[2] = {i18n::tr("Calculated"), i18n::tr("Measured")};
+        const char* headHints[2] = {i18n::N_("A round head worked out by formula."), i18n::N_("The ears of a real dummy head, measured. Try both and keep the one that sounds right to you.")};
+        int which = there && asked ? 1 : 0;
+        if (ui::OptionRow("headphoneHead", heads, there ? 2 : 1, &which, 160.0f, headHints)) st.set("audio.headphoneHead", std::string(which ? "measured" : "calculated"));
+        if (asked && !there) {
+          formLabel("");
+          ImGui::PushTextWrapPos(0);
+          ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("The measured head's file is missing here, so the calculated one plays. Your choice is kept."));
+          ImGui::PopTextWrapPos();
+        }
+      }
+      ui::Hint("Only projects with surround on; files you export keep every channel");
     }
     ui::EndSection();
     ui::BeginSection("INPUT & RECORDING");
@@ -355,6 +395,7 @@ void settingsPageBody(App& a, int& page, float fieldW) {
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(theme::vec(P.textFaint), "%s", a.audioStatus.c_str());
     ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, theme::kS1));  // K-585: the page's last line keeps its descenders (the end of the page cut them)
   }
   if (page == 1) midiSettingsPage(a, fieldW);
   if (page == 2) {
@@ -467,55 +508,7 @@ void settingsPageBody(App& a, int& page, float fieldW) {
     ui::EndSection();
     collabui::projectSection(a);  // J-111
   }
-  if (page == 3) {
-    static const char* freq[] = {i18n::N_("Never (remind every 10 minutes)"), i18n::N_("Rarely (every 15 minutes)"), i18n::N_("Occasionally (every 10 minutes)"),
-                                 i18n::N_("Regularly (every 5 minutes)"), i18n::N_("Frequently (5 minutes + before risky edits)"),
-                                 i18n::N_("Very frequently (every minute + before risky edits)")};
-    int f = std::clamp(static_cast<int>(st.getNumber("backup.frequency")), 0, 5);
-    ui::BeginSection("HOW OFTEN");
-    // K-112b checkpoint 35: a pop-up menu in the Smooth layout (its preferences pick such a choice from one).
-    int picked = -1;
-    if (ui::OptionsAsMenus()) {
-      const char* labels[6];
-      for (int i = 0; i < 6; ++i) labels[i] = i18n::tr(freq[i]);
-      formLabel("Backups");
-      int idx = f;
-      if (ui::OptionRow("freq", labels, 6, &idx, fieldW)) picked = idx;
-    } else
-      for (int i = 0; i < 6; ++i)
-        if (ImGui::RadioButton(i18n::tr(freq[i]), f == i)) picked = i;
-    if (picked >= 0) {
-      const int i = picked;
-      st.set("backup.frequency", i);
-      BackupPolicy p = a.backups->policy();
-      p.frequency = static_cast<BackupFrequency>(i);
-      a.backups = std::make_unique<BackupManager>(p);
-    }
-    ui::EndSection();
-    ui::BeginSection("STORAGE");
-    int maxCount = static_cast<int>(st.getNumber("backup.maxCount"));
-    formLabel("Backups kept");
-    ImGui::SetNextItemWidth(96);
-    if (ImGui::InputInt("##maxcount", &maxCount, 0, 0)) {
-      maxCount = std::clamp(maxCount, 1, 1000);
-      st.set("backup.maxCount", maxCount);
-      BackupPolicy p = a.backups->policy();
-      p.maxCount = maxCount;
-      a.backups = std::make_unique<BackupManager>(p);
-    }
-    bool inProject = st.getString("backup.location") == "project";
-    if (ImGui::Checkbox(i18n::tr("Save backups next to the project once it has been saved"), &inProject)) {
-      st.set("backup.location", inProject ? "project" : "global");
-      BackupPolicy p = a.backups->policy();
-      p.inProjectFolder = inProject;
-      a.backups = std::make_unique<BackupManager>(p);
-    }
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(theme::vec(P.textFaint), i18n::tr("Global backup folder: %s"), a.backups->policy().globalFolder.c_str());
-    ImGui::PopTextWrapPos();
-    ui::EndSection();
-    backupRestorePanel(a, fieldW);  // J-24
-  }
+  if (page == 3) versionsui::settingsPage(a, fieldW);  // K-472 V2: Versions and recovery
   if (page == 4) {
     ui::BeginSection("LAYOUT");  // K-79: window layout presets
     ui::SectionFullWidth();      // K-112b: the cards use the whole width
@@ -616,6 +609,13 @@ void settingsPageBody(App& a, int& page, float fieldW) {
                "like the built-in plugins, and its pop-out button puts it in a window of its own. In their own windows: each one opens "
                "in a window of its own above Gridline. A plugin's window menu keeps a choice for that plugin");
     }
+    {  // K-569
+      bool inChain = st.getBool("ui.pluginsInDeviceChain");
+      formLabel("Channel plugins");
+      if (ImGui::Checkbox(i18n::tr("Show channel plugins in the Device chain"), &inChain)) st.set("ui.pluginsInDeviceChain", inChain);
+      ui::Hint("In Studio, while the Device chain is in view: clicking a channel in the Channel rack, or adding an instrument, shows its "
+               "plugin there instead of in a window. A plugin that cannot open inside Gridline still opens its window");
+    }
     // J-113: windows dragged out of the main window become windows of their own.
     bool detach = st.getBool("ui.detachWindows") && viewports::available();
     formLabel("Windows");
@@ -636,22 +636,6 @@ void settingsPageBody(App& a, int& page, float fieldW) {
       if (ImGui::Checkbox(i18n::tr("Put the menus in the system menu bar"), &sysMenu)) st.set("ui.systemMenuBar", sysMenu);
       ui::Hint("In the layouts with a menu row of their own, the menus move to the menu bar at the top of the screen (macOS) or "
                "the desktop's global menu (Linux) where there is one. Off: they stay in the window. Studio keeps its menus in its top bar");
-    }
-    // K-112: installed plugins' windows in the Live layout (shown as Clips).
-    {
-      formLabel("Plugin windows (Clips)");
-      bool onLoad = st.getBool("live.pluginWindowsOnLoad"), several = st.getBool("live.pluginWindowsSeveral"),
-           selOnly = st.getBool("live.pluginWindowsSelectedOnly");
-      if (ImGui::Checkbox(i18n::tr("Open a plugin's window when it is put on a track"), &onLoad)) st.set("live.pluginWindowsOnLoad", onLoad);
-      ui::Hint("Installed plugins you add by hand, one at a time. Opening a project, drum kits, scripts, AI tools, undo, redo and a collaborator's additions never open a window");
-      formLabel("");
-      if (ImGui::Checkbox(i18n::tr("Several plugin windows at once"), &several)) st.set("live.pluginWindowsSeveral", several);
-      ui::Hint("Off: opening a plugin's window closes the other plugin windows");
-      formLabel("");
-      if (ImGui::Checkbox(i18n::tr("Show only the selected track's plugin windows"), &selOnly)) st.set("live.pluginWindowsSelectedOnly", selOnly);
-      ui::Hint(keys::withKeys(i18n::N_("Selecting another track hides the other tracks' plugin windows (they stay open) and shows its own again. "
-                                       "%s hides or shows every plugin window"),
-                              {keys::cmdKey("view.hidePlugins", "Ctrl+Alt+P")}));
     }
     // K-249: what a double-click on an audio clip opens (the editor everywhere, or the earlier behaviour).
     {
@@ -747,6 +731,7 @@ void settingsPageBody(App& a, int& page, float fieldW) {
   if (page == 11) collabui::settingsPage(a, fieldW);  // J-111
   if (page == kPluginSettingsTab) pluginFoldersSettingsPage(a, fieldW);  // K-13
   if (page == kLayoutsSettingsTab) layoutsSettingsPage(a, fieldW);        // K-256
+  if (page == kAccessibilitySettingsTab) accessibilitySettingsPage(a, fieldW);  // K-475 A9
 }
 
 // K-112b: the Logic layout's settings tabs: a toolbar band of icon-over-label tiles, centred;
@@ -841,7 +826,7 @@ float sectionJumpBar(const std::vector<ui::SectionMark>& marks, float scrollY) {
   return jump;
 }
 
-void settingsWindow(App& a) {
+[[maybe_unused]] void settingsWindow(App& a) {
   if (!a.showSettings) return;
   // K-112c (round 29): Live's settings window is a little larger, so the value column can sit about
   // a third across the page (427, 073, 428) and the longest rows still fit.
@@ -866,14 +851,15 @@ void settingsWindow(App& a) {
   // J-24 appended General, Files and Debug (tab indices 0..4 stay as they were).
   // J-55 appended Shortcuts and Theme.
   const char* blurbs[] = {i18n::N_("Output and input devices, sample rate, buffer and recording"), i18n::N_("Controllers, keyboards and MIDI out"),
-                          i18n::N_("Defaults for new projects"), i18n::N_("Automatic backups, autosave and restoring a backup"), i18n::N_("Theme, size and hints"),
+                          i18n::N_("Defaults for new projects"), i18n::N_("Versions kept while you work, and restoring one"), i18n::N_("Theme, size and hints"),
                           i18n::N_("Startup, default template, language and updates"), i18n::N_("Folders and scripting"), i18n::N_("Log and script console"),
                           i18n::N_("Every keyboard shortcut: search, change, reset"), i18n::N_("Appearance (dark or light, colours, contrast), control style and sounds"),
                           i18n::N_("Let AI assistants (MCP clients) inspect and edit the project"),
                           i18n::N_("Your name, contact and picture for collaborators, identity and connection"),
                           i18n::N_("Where each plugin format is searched, and scanning"),
-                          i18n::N_("Each layout's control bar, panels, workspaces and pinned commands")};
-  constexpr int kPages = 14;  // K-13 appended Plugins (kPluginSettingsTab), K-256 Layouts (kLayoutsSettingsTab)
+                          i18n::N_("Each layout's control bar, panels, workspaces and pinned commands"),
+                          i18n::N_("Keyboard hints and focus outline, high contrast, reduced motion, announcements")};
+  constexpr int kPages = 15;  // K-13 appended Plugins (kPluginSettingsTab), K-256 Layouts (kLayoutsSettingsTab), K-475 Accessibility
   page = std::clamp(page, 0, kPages - 1);
   // K-112b: the Logic layout's settings: icon tabs in a toolbar band, labels right-aligned to the controls.
   // K-325: the navigation is shared with the Record window (settingsPageNav, below).
@@ -881,7 +867,7 @@ void settingsWindow(App& a) {
   {
     using I = ui::Icon;
     static const I kIcons[kPages] = {I::Wave, I::CatMidi, I::ProjectFile, I::Clock,     I::Monitor, I::Settings, I::Folder,
-                                     I::Info, I::Keyboard, I::Paint,      I::LinkSlots, I::People,  I::Plug, I::Playlist};
+                                     I::Info, I::Keyboard, I::Paint,      I::LinkSlots, I::People,  I::Plug, I::Playlist, I::Eye};
     settingsPageNav(a, "##settingstabs", kSettingsPagesEn, kIcons, kPages, &page, blurbs);
   }
   static std::vector<ui::SectionMark> marks;  // the page's sections, as last drawn
@@ -916,21 +902,11 @@ void settingsWindow(App& a) {
 
 int pendingPpq = 0;  // Project info: a lower timebase waiting for confirmation
 
-void infoWindow(App& a) {
+[[maybe_unused]] void infoWindow(App& a) {
   if (!a.showInfo) return;
-  // K-112b: in the Tracks layout this is the project's settings window, as the references have it
-  // (098, 096, 132, 215): titled with the project's name, its pages under icon tabs.
-  const bool lg = logicplug::active(a);
   centerNext(ImVec2(480, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
-  std::string title = ui::windowTitle("Project info");
-  if (lg) {
-    std::string proj = a.projectFile().empty() ? i18n::tr("Untitled project") : fs::path(a.projectFile()).stem().string();
-    // Checkpoint 28: the project's name alone ("song", not "song.gridline"), as 098 and 096 title it.
-    if (const size_t dot = proj.rfind(".gridline"); dot != std::string::npos && dot + 9 == proj.size() && dot > 0) proj.erase(dot);
-    title = proj + " - " + i18n::tr("Project settings") + "###Project info";
-    ImGui::SetNextWindowSizeConstraints(ImVec2(500, 0), ImVec2(900, 2000));
-  }
+  const std::string title = ui::windowTitle("Project info");
   bool vis = ImGui::Begin(title.c_str(), &a.showInfo, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
   ui::KeepWindowInViewport();
   ImGui::PopStyleVar();
@@ -939,30 +915,21 @@ void infoWindow(App& a) {
     return;
   }
   const Song& s = a.doc.song();
+  ui::HoldContentWidth(464.0f);
   SongInfo info = s.info;
-  static int page = 0;
-  if (lg) {
-    static const char* const kPagesEn[] = {i18n::N_("General"), i18n::N_("Timing"), i18n::N_("Contents")};
-    static const ui::Icon kPageIcons[] = {ui::Icon::ProjectFile, ui::Icon::Metronome, ui::Icon::ListBullets};
-    iconSettingsTabs(kPagesEn, kPageIcons, 3, &page);
-  }
-  const bool showGeneral = !lg || page == 0, showTiming = !lg || page == 1, showContents = !lg || page == 2;
-  ui::SetFormColumn(lg ? 120.0f : 0.0f);  // K-112b: the Tracks layout's form (labels end at the controls)
+  ui::SetFormColumn(0.0f);
   bool changed = false;
   auto field = [&](const char* label, std::string& v, bool multiline = false) {
     char buf[2048];
     std::snprintf(buf, sizeof buf, "%s", v.c_str());
     formLabel(label, 120);
     std::string id = std::string("##") + label;
-    // K-112b (second pass): in the Tracks layout the fields run to the group's right edge, so the
-    // form's right margin matches its left one.
-    const float fw = lg ? std::floor(ImGui::GetContentRegionAvail().x) : 324.0f;
-    bool ch = multiline ? ImGui::InputTextMultiline(id.c_str(), buf, sizeof buf, ImVec2(fw, 90))
+    const float fw = ImGui::GetContentRegionAvail().x;  // (K-677: to the panel's inner edge)
+    bool ch = multiline ? ImGui::InputTextMultiline(id.c_str(), buf, sizeof buf, ImVec2(fw, 90), ImGuiInputTextFlags_WordWrap)
                         : (ImGui::SetNextItemWidth(fw), ImGui::InputText(id.c_str(), buf, sizeof buf));
     ui::FocusRing();
     if (ch) v = buf, changed = true;
   };
-  if (showGeneral) {
   ui::BeginSection("PROJECT", 464);
   collabui::projectNameRow(a, 120);  // J-111f: a collaborative project's shared name (Rename...)
   field("Title", info.title);
@@ -988,8 +955,6 @@ void infoWindow(App& a) {
     }
   }
   ui::EndSection();
-  }
-  if (showTiming) {
   ui::BeginSection("TIMING", 464);
   formLabel("Meter at the start", 120);
   int num = s.timeSigNum, den = s.timeSigDen;
@@ -1057,70 +1022,42 @@ void infoWindow(App& a) {
     ImGui::EndPopup();
   }
   ui::EndSection();
-  }
   size_t notes = 0;
   for (const auto& p : s.patterns)
     for (const auto& [c, ns] : p.notes) notes += ns.size();
-  if (!lg) {
-    ImGui::TextDisabled(i18n::tr("%zu channels · %zu patterns · %zu clips · %zu notes · %zu mixer tracks"), s.channels.size(),
-                        s.patterns.size(), s.playlist.size(), notes, s.mixer.size());
-  } else if (showContents) {
-    // K-112b: what the project holds, one row a kind, the counts right-aligned (ref 215), in the
-    // same section box as the other pages.
-    const float x0 = ImGui::GetCursorPosX();
-    ui::BeginSection("CONTENTS", 464);
-    // The table spans the box: it starts at the box's padding, not at the form's control column.
-    const float back = std::max(0.0f, ImGui::GetCursorPosX() - x0 - theme::kS2);
-    if (back > 0) ImGui::Unindent(back);
-    if (ImGui::BeginTable("##projcount", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
-    ImGui::TableSetupColumn("##kind", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("##count", ImGuiTableColumnFlags_WidthFixed, 90);
-    const std::pair<const char*, size_t> rows[] = {{i18n::N_("Channels"), s.channels.size()}, {i18n::N_("Patterns"), s.patterns.size()},
-                                                   {i18n::N_("Clips"), s.playlist.size()},       {i18n::N_("Notes"), notes},
-                                                   {i18n::N_("Mixer tracks"), s.mixer.size()},   {i18n::N_("Markers"), s.markers.size()}};
-    for (const auto& [name, n] : rows) {
-      ImGui::TableNextRow(ImGuiTableRowFlags_None, 24);
-      ImGui::TableNextColumn();
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(i18n::tr(name));
-      ImGui::TableNextColumn();
-      const std::string v = std::to_string(n);
-      ImGui::AlignTextToFramePadding();
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(v.c_str()).x - 6);
-      ImGui::TextUnformatted(v.c_str());
-    }
-    ImGui::EndTable();
-    }
-    if (back > 0) ImGui::Indent(back);
-    ui::EndSection();
-  }
+  const auto L = [](size_t n) { return static_cast<long>(n); };
+  ImGui::TextDisabled("%s · %s · %s · %s · %s", i18n::plural(L(s.channels.size()), "%d channel", "%d channels").c_str(),
+                      i18n::plural(L(s.patterns.size()), "%d pattern", "%d patterns").c_str(), i18n::plural(L(s.playlist.size()), "%d clip", "%d clips").c_str(),
+                      i18n::plural(L(notes), "%d note", "%d notes").c_str(), i18n::plural(L(s.mixer.size()), "%d mixer track", "%d mixer tracks").c_str());
   ui::SetFormColumn(0);
   ui::SectionMarksReset();  // only the settings window uses them
   ImGui::End();
 }
 
-void historyWindow(App& a) { undoui::historyWindow(a); }  // K-141
+[[maybe_unused]] void historyWindow(App& a) { undoui::historyWindow(a); }  // K-141
 
-void aboutWindow(App& a) {
+[[maybe_unused]] void aboutWindow(App& a) {
   if (!a.showAbout) return;
+  const ImU32 paper = theme::rgb(0xEDEDED), grey = theme::rgb(0xA3A3A3);  // (fixed: the window is brand black in both themes)
   // Logo guide §08: the lockup in Paper on surface-950 at 56 px, with at
   // least 24u (one fifth of the mark) of clear space on every side.
   const float lockH = 56.0f, clear = lockH * 0.2f;
   const float lockW = theme::lockupWidth(lockH, a.fontLarge);
   const float pad = theme::kS6 + theme::kS2;
-  const float width = std::max(420.0f, lockW + 2 * (pad + clear));
+  const float width = std::max(560.0f, lockW + 2 * (pad + clear));  // two columns of testers
   centerNext(ImVec2(width, 0));
   ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, 2000));
   ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::vec(theme::rgb(0x0B0B0B)));
   ImGui::PushStyleColor(ImGuiCol_TitleBg, theme::vec(theme::rgb(0x0B0B0B)));
   ImGui::PushStyleColor(ImGuiCol_TitleBgActive, theme::vec(theme::rgb(0x0B0B0B)));
-  ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(theme::rgb(0xEDEDED)));
+  ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(paper));
   ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(theme::rgb(0x262626)));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
   bool vis = ImGui::Begin(ui::windowTitle("About Gridline").c_str(), &a.showAbout, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
   ui::KeepWindowInViewport();
   ImGui::PopStyleVar();
   if (vis) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(theme::kS2, theme::kS1 - 1));  // the whole list fits a 960 x 600 workspace
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float cw = ImGui::GetContentRegionAvail().x;
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1135,22 +1072,66 @@ void aboutWindow(App& a) {
     };
     centred(a.fontMono, theme::kFontLabel, theme::rgb(0x8A8A8A), "THE GRID, CUT CLEAN");
     ImGui::Dummy(ImVec2(0, theme::kS3));
-    centred(a.fontBold, theme::kFontBody, theme::rgb(0xEDEDED), "Version " GRIDLINE_VERSION);
-    centred(a.fontRegular, theme::kFontCaption + 1, theme::rgb(0xA3A3A3), "A free, open, pattern-based DAW for everybody.");
+    centred(a.fontBold, theme::kFontBody, paper, "Version " GRIDLINE_VERSION);
+    centred(a.fontRegular, theme::kFontCaption + 1, grey, "A free, open, pattern-based DAW for everybody.");
     ImGui::Dummy(ImVec2(0, theme::kS3));
-    ImVec2 lp = ImGui::GetCursorScreenPos();
-    dl->AddLine(lp, ImVec2(lp.x + cw, lp.y), theme::rgb(0x262626));
-    ImGui::Dummy(ImVec2(cw, theme::kS3));
-    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Dear ImGui (MIT) \xC2\xB7 SDL2 (zlib) \xC2\xB7 RtMidi (MIT) \xC2\xB7 dr_libs (MIT-0)");
-    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Signalsmith Stretch (MIT) \xC2\xB7 Rubber Band Library (GPL-2.0-or-later)");
-    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Inter and JetBrains Mono (SIL Open Font License)");
+    auto rule = [&] {
+      const ImVec2 lp = ImGui::GetCursorScreenPos();
+      dl->AddLine(lp, ImVec2(lp.x + cw, lp.y), theme::rgb(0x262626));
+      ImGui::Dummy(ImVec2(cw, theme::kS3));
+    };
+    rule();
+    centred(a.fontBold, theme::kFontCaption, paper, "Contributors");
+    std::string who;
+    for (const credits::Person& c : credits::kContributors) who += (who.empty() ? "" : " \xC2\xB7 ") + std::string(c.name);
+    centred(a.fontRegular, theme::kFontCaption, grey, who.c_str());
+    ImGui::Dummy(ImVec2(0, theme::kS2));
+    centred(a.fontBold, theme::kFontCaption, paper, credits::kTestersTitle);
+    // Two columns of name and handle. A character no installed font has (the CJK font comes from the system) is left out
+    // rather than drawn as a box; a name with nothing left shows its handle alone.
+    {
+      const float fs = theme::kFontCaption, gap = theme::kS2, colGap = theme::kS6 + theme::kS2, rowH = fs + theme::kS2;
+      const auto wide = [&](const std::string& t) { return a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, t.c_str()).x; };
+      constexpr int n = static_cast<int>(std::size(credits::kTesters)), rows = (n + 1) / 2;
+      std::string names[n];
+      float colW[2] = {0, 0};
+      for (int i = 0; i < n; ++i) {
+        const credits::Person& t = credits::kTesters[i];
+        for (const char* c = t.name; *c;) {
+          unsigned int cp = 0;
+          const int len = std::max(1, ImTextCharFromUtf8(&cp, c, nullptr));
+          if (a.fontRegular->IsGlyphInFont(static_cast<ImWchar>(cp))) names[i].append(c, static_cast<size_t>(len));
+          c += len;
+        }
+        colW[i / rows] = std::max(colW[i / rows], (names[i].empty() ? 0.0f : wide(names[i]) + gap) + wide(t.handle));
+      }
+      const ImVec2 q = ImGui::GetCursorScreenPos();
+      const float x0 = std::round(q.x + (cw - colW[0] - colGap - colW[1]) * 0.5f);
+      for (int i = 0; i < n; ++i) {
+        float x = i / rows ? std::round(x0 + colW[0] + colGap) : x0;
+        const float y = q.y + static_cast<float>(i % rows) * rowH;
+        if (!names[i].empty()) {
+          dl->AddText(a.fontRegular, fs, ImVec2(x, y), paper, names[i].c_str());
+          x = std::round(x + wide(names[i]) + gap);
+        }
+        dl->AddText(a.fontRegular, fs, ImVec2(x, y), grey, credits::kTesters[i].handle);
+      }
+      ImGui::Dummy(ImVec2(cw, static_cast<float>(rows) * rowH));
+    }
+    rule();
+    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070),
+            "Dear ImGui (MIT) \xC2\xB7 SDL2 (zlib) \xC2\xB7 RtMidi (MIT) \xC2\xB7 dr_libs (MIT-0) \xC2\xB7 Signalsmith Stretch (MIT)");
+    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070),
+            "Rubber Band Library (GPL-2.0-or-later) \xC2\xB7 Inter, JetBrains Mono and Bravura (SIL Open Font License)");
     centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Mixxx 2.4.2 jog wheel scratch code (GPL-2.0-or-later) \xC2\xB7 mixxx.org");
+    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), (std::string(i18n::tr("Headphones (3D)")) + ": SADIE II Database, University of York (Apache License 2.0)").c_str());
+    ImGui::PopStyleVar();
   }
   ImGui::End();
   ImGui::PopStyleColor(5);
 }
 
-void shortcutsWindow(App& a) {
+[[maybe_unused]] void shortcutsWindow(App& a) {
   if (!a.showShortcuts) return;
   centerNext(ImVec2(560, 600), ImVec2(420, 300));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
@@ -1165,7 +1146,7 @@ void shortcutsWindow(App& a) {
   ImGui::End();
 }
 
-void unsavedPrompt(App& a) {
+[[maybe_unused]] void unsavedPrompt(App& a) {
   if (a.confirmDiscard) {
     ImGui::OpenPopup("##unsaved");
     a.confirmDiscard = false;
@@ -1238,7 +1219,11 @@ void confirmPrompt(App& a) {
   }
   ImGui::Dummy(ImVec2(372, theme::kS1 + theme::kS2));
   const bool third = !c.noLabel.empty();
-  const float okW = third ? 120.0f : 100.0f;
+  // K-472 V4: a longer label ("Restore for everyone") widens its button instead of being cut.
+  const float pad = ImGui::GetStyle().FramePadding.x * 2.0f + theme::kS4;
+  float okW = third ? 120.0f : 100.0f;
+  okW = std::max(okW, ImGui::CalcTextSize(i18n::tr(c.okLabel.empty() ? "OK" : c.okLabel.c_str())).x + pad);
+  if (third) okW = std::max(okW, ImGui::CalcTextSize(i18n::tr(c.noLabel.c_str())).x + pad);
   alignRight(90 + okW + theme::kS2 + (third ? okW + theme::kS2 : 0.0f));
   if (dialogButton(a, "Cancel", 90, false) || ::gl::keys::escapePressed()) {
     c.action = c.noAction = nullptr;
@@ -1335,7 +1320,7 @@ void settingsPagePanel(float barTop, float reserveH) {
   wdl->ChannelsSetCurrent(0);
   const ImU32 bg = ImGui::GetColorU32(ImGuiCol_WindowBg);
   wdl->AddRectFilled(c0, c1, theme::mix(bg, P.dark ? P.ink : P.text, P.dark ? 0.22f : 0.04f), 6.0f);
-  wdl->AddRect(ImVec2(c0.x + 0.5f, c0.y + 0.5f), ImVec2(c1.x - 0.5f, c1.y - 0.5f), theme::mix(bg, P.text, 0.10f), 6.0f);
+  wdl->AddRect(c0, c1, theme::mix(bg, P.text, 0.10f), 6.0f);
   wdl->ChannelsMerge();
   if (!bar) ImGui::Dummy(ImVec2(0, theme::kS2));
 }
@@ -1393,9 +1378,9 @@ void importReportWindow(App& a) {
     };
     auto collectOne = [&](const PluginState& st, const std::string& loc) {
       if (isHostedType(st.type) && !findPlugin(st.type)) {
-        const host::ident::Identity sid = host::xformat::savedIdentity(st, loc);
         MissingRow row;
-        row.name = !sid.name.empty() ? sid.name : st.type;
+        row.name = host::xformat::storedName(st);  // (never the channel's or track's name)
+        if (row.name.empty()) row.name = std::string(i18n::tr("Unknown plugin")) + " (" + st.type + ")";
         row.fmt = fmtLabelOf(st.type);
         row.location = loc;
         row.type = st.type;
@@ -1420,7 +1405,7 @@ void importReportWindow(App& a) {
     for (const auto& ch : s.channels) collectOne(ch.plugin, ch.name);
     for (size_t mi = 0; mi < s.mixer.size(); ++mi) {
       const std::string tname = mixerTrackName(s, mi);
-      for (int k = 0; k < kEffectSlots; ++k) {
+      for (int k = 0; k < static_cast<int>(s.mixer[mi].slots.size()); ++k) {
         const auto& sl = s.mixer[mi].slots[static_cast<size_t>(k)];
         if (!sl.plugin.empty()) collectOne(sl.plugin, tname + " \xC2\xB7 slot " + std::to_string(k + 1));
       }
@@ -1450,8 +1435,9 @@ void importReportWindow(App& a) {
           if (ss.total > 0) ImGui::TextColored(theme::vec(P.text), i18n::tr("Scanning for plugins (%d / %d)..."), ss.done, ss.total);
           else ImGui::TextColored(theme::vec(P.text), "%s", i18n::tr("Scanning plugin folders..."));
         } else if (nUnscanned > 0 && nNotInstalled > 0) {
-          ImGui::TextColored(theme::vec(P.text), i18n::tr("%d plugin(s) not scanned yet, %d not installed. Scan now to load any that are installed."),
-                             nUnscanned, nNotInstalled);
+          ImGui::TextColored(theme::vec(P.text), "%s",
+                             i18n::pluralf(nUnscanned, "%d plugin not scanned yet, %d not installed. Scan now to load any that are installed.",
+                                           "%d plugins not scanned yet, %d not installed. Scan now to load any that are installed.", nUnscanned, nNotInstalled).c_str());
         } else if (nUnscanned > 0) {
           ImGui::TextColored(theme::vec(P.text), "%s",
                              i18n::tr("Plugins have not been scanned yet. Scan now to check whether these plugins are installed on this computer."));
@@ -1527,19 +1513,28 @@ void importReportWindow(App& a) {
       ui::EndSection();
     }
 
-    // J-54: one number column for both lists, as wide as the longest label
-    // allows (labels beyond ~62% of the width are fitted, full text on hover).
+    // J-54: one number column for the lists, as wide as the longest label allows. K-677: a label has the row up to
+    // the numbers' room, and wraps beyond it (it was cut at 62 % of the width).
     std::vector<const char*> labels;
     for (const auto& kv : r.counts) labels.push_back(kv.first.c_str());
     for (const auto& kv : r.unmapped) labels.push_back(kv.first.c_str());
     for (const auto& kv : r.mapped) labels.push_back(kv.first.c_str());
     const float sectionPad = 2 * theme::kS2;
     const float numX = ui::FormColumn(labels.data(), static_cast<int>(labels.size()), 168.0f,
-                                      std::max(168.0f, (ImGui::GetContentRegionAvail().x - 2 * sectionPad) * 0.62f), theme::kS6);
+                                      std::max(168.0f, ImGui::GetContentRegionAvail().x - sectionPad - 48.0f), theme::kS6);
+    auto rowLabel = [&](const std::string& name) {
+      const char* text = i18n::tr(name.c_str());
+      ImGui::AlignTextToFramePadding();
+      ImGui::PushTextWrapPos(numX - theme::kS2);
+      ImGui::TextColored(theme::vec(P.textDim), "%s", text);
+      ImGui::PopTextWrapPos();
+      ImGui::SameLine(numX);
+      ImGui::AlignTextToFramePadding();
+    };
     if (!r.counts.empty()) {
       ui::BeginSection("IMPORTED");
       for (const auto& [k, v] : r.counts) {
-        formLabel(k.c_str(), numX);
+        rowLabel(k);
         ImGui::PushFont(a.fontMono, theme::kFontNumber + 1);
         ImGui::Text("%d", v);
         ImGui::PopFont();
@@ -1549,7 +1544,7 @@ void importReportWindow(App& a) {
     if (!r.mapped.empty()) {  // J-94: which Gridline plugin each FL plugin became
       ui::BeginSection("PLUGINS");
       for (const auto& [k, v] : r.mapped) {
-        formLabel(k.c_str(), numX);
+        rowLabel(k);
         ImGui::PushFont(a.fontMono, theme::kFontNumber + 1);
         ImGui::Text("\xC3\x97%d", v);
         ImGui::PopFont();
@@ -1559,7 +1554,7 @@ void importReportWindow(App& a) {
     if (!r.unmapped.empty()) {
       ui::BeginSection("NO GRIDLINE EQUIVALENT YET");
       for (const auto& [k, v] : r.unmapped) {
-        formLabel(k.c_str(), numX);
+        rowLabel(k);
         ImGui::PushFont(a.fontMono, theme::kFontNumber + 1);
         const bool isUnscanned = k.find("not scanned yet") != std::string::npos;
         ImGui::TextColored(theme::vec(isUnscanned ? P.accent : P.danger), "\xC3\x97%d", v);
@@ -1569,17 +1564,21 @@ void importReportWindow(App& a) {
     }
     if (const auto miss = missingFiles(a.doc.song()); !miss.empty()) {  // J-20: link to the files that did not come across
       ui::BeginSection("MISSING FILES");
-      ImGui::TextColored(theme::vec(P.danger), i18n::tr("%zu sample(s) / file(s) could not be found"), miss.size());
+      ImGui::TextColored(theme::vec(P.danger), "%s", i18n::plural(static_cast<long>(miss.size()), "%d sample / file could not be found", "%d samples / files could not be found").c_str());
       for (size_t k = 0; k < miss.size() && k < 6; ++k)
         ImGui::TextColored(theme::vec(P.textDim), "\xC2\xB7 %s", theme::fitText(miss[k].c_str(), ImGui::GetContentRegionAvail().x - 12));
-      if (miss.size() > 6) ImGui::TextColored(theme::vec(P.textFaint), i18n::tr("and %zu more"), miss.size() - 6);
+      if (miss.size() > 6) ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::plural(static_cast<long>(miss.size() - 6), "and %d more", "and %d more").c_str());
       if (ui::TextButton("Locate missing samples...", false, 190)) exportui::openMissingSamples(a);
       ui::EndSection();
     }
     if (!r.warnings.empty()) {
-      ui::BeginSection("NOTES");
+      ui::BeginSection(C_("remarks", "NOTES"));
       ImGui::PushTextWrapPos(0);
-      for (const auto& w : r.warnings) ImGui::TextColored(theme::vec(P.textDim), "\xC2\xB7 %s", w.c_str());
+      for (const auto& w : r.warnings) {  // (K-677: a wrapped note goes on under its words, not under the dot)
+        ImGui::TextColored(theme::vec(P.textDim), "\xC2\xB7 ");
+        ImGui::SameLine(0, 0);
+        ImGui::TextColored(theme::vec(P.textDim), "%s", w.c_str());
+      }
       ImGui::PopTextWrapPos();
       ui::EndSection();
     }
@@ -1588,10 +1587,11 @@ void importReportWindow(App& a) {
       ui::DialogFooter(96);
       if (ui::TextButton("Close", false, 96)) a.showImportReport = false;
     } else {
-      ui::DialogFooter(ui::ButtonRowWidth(2, 96));
-      if (ui::TextButton("Close", false, 96)) a.showImportReport = false;
+      const float bw = std::max({96.0f, ui::TextButtonWidth("Close"), ui::TextButtonWidth("Save as...")});  // K-545: longer words
+      ui::DialogFooter(ui::ButtonRowWidth(2, bw));
+      if (ui::TextButton("Close", false, bw)) a.showImportReport = false;
       ImGui::SameLine(0, theme::kS2);
-      if (ui::PrimaryButton("Save as...", 96)) {
+      if (ui::PrimaryButton("Save as...", bw)) {
         a.saveAs();
         a.showImportReport = false;
       }
@@ -1614,10 +1614,13 @@ void drawSettingsPage(App& a, int page, float fieldW) {
 
 void drawDialogs(App& a) {
   ImGui::GetStyle().HoverDelayNormal = static_cast<float>(std::clamp(a.settings.getNumber("ui.hintDelay"), 0.0, 2.0));
+  // K-484: a single-plugin file (GRIDLINE_PLUGIN_SHELL) draws only the dialogs a plugin can open.
+#ifndef GRIDLINE_PLUGIN_SHELL
   drawTemplateDialogs(a);  // J-24: new project from template, save as template
   j59::drawDialogs(a);     // J-59: loop starter, render to sampled instrument
   flpexport::draw(a);      // J-80: FL Studio export progress and report
   xmexportui::draw(a);     // K-433: FastTracker II (.xm) export & compatibility check
+  sheetmusicui::draw(a);   // K-560: sheet music on paper
   updatePerformance(a);
   drawPerformance(a);
   grooveui::drawEditor(a);  // K-151
@@ -1634,27 +1637,34 @@ void drawDialogs(App& a) {
   receiptui::draw(a);  // J-219: Track Receipt
   historyWindow(a);
   historyui::draw(a);  // K-98: project history timeline & checkpoints
-  newtracks::draw(a);  // K-112b: the Tracks layout's New tracks dialog
   aboutWindow(a);
   shortcutsWindow(a);
   unsavedPrompt(a);
+#endif
   confirmPrompt(a);           // J-82: delete clip sources, …
+#ifndef GRIDLINE_PLUGIN_SHELL
   speechui::draw(a);          // K-107: Speech
   ui::drawDisplayConfirm(a);  // J-77: Keep / Revert for size, theme, language, layout and audio changes
   updui::draw(a);             // J-89: update check (startup / Help), its popup
   suiteui::draw(a);           // J-131: Gridline Suite, first-launch question
+#endif
   urlimportui::draw(a);       // J-192: Import from URL
+#ifndef GRIDLINE_PLUGIN_SHELL
   importReportWindow(a);
   drawPluginManager(a);
   drawRemoteDialog(a);
   j31::drawWindows(a);  // J-31: chord progression editor, audio logger, MIDI scale snap
   recordcard::draw(a);  // K-123: the Recording card
   recmore::draw(a);     // K-123 (0.7.7): the latency check
+  recsetupui::draw(a);  // K-524: set up a track to record into?
   drumkitui::draw(a);   // K-162: drum kits read on a worker, their import report
   drawProjectScriptWindow(a);  // J-57: project script settings / run
   mcpui::tick(a);                // SC-07: AI assistant server (opt-in, loopback only)
   oscui::tick(a);                // OSC server (opt-in, this computer only unless the network is switched on)
   mcpui::drawActivityWindow(a);
+#else
+  packs::drawPluginDialogs(a);  // the dialogs of this file's plugin (Loupe's stems, Patch Player's missing samples)
+#endif
   filedlgui::draw(a);  // the Open / Save dialog (FileDialogUi.h)
 }
 
@@ -1690,7 +1700,7 @@ void pointerGestureFrame(App& a) {
 namespace {
 // After the frame's editors ran: the release (or a pause of the wheel) ends the gesture.
 void endPointerGesture(App& a) {
-  if (ImGui::IsAnyMouseDown() || !a.doc.inPointerGesture()) return;
+  if (ImGui::IsAnyMouseDown() || !a.doc.inPointerGesture() || a11ygraph::moving()) return;  // (K-475: a graph's point picked up with the keys)
   WheelGesture& w = wheelGesture(a);
   if (w.open) {
     const double now = ImGui::GetTime();
@@ -1840,7 +1850,8 @@ void focusBackToMainView(App& a) {
   const bool popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
   if (cur && !chromeWindow(cur) && !(cur->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_ChildMenu | ImGuiWindowFlags_Tooltip)))
     lastReal = cur->ID;
-  barFrames = cur && barWindow(cur) && !ImGui::IsAnyMouseDown() && !popupOpen && !g.IO.WantTextInput && a.focusWindow.empty() ? barFrames + 1 : 0;
+  barFrames = cur && barWindow(cur) && !ImGui::IsAnyMouseDown() && !popupOpen && !g.IO.WantTextInput && a.focusWindow.empty() &&
+                      !a11ykeys::controlFocus() /* (K-475: the bar's focused control needs them) */ ? barFrames + 1 : 0;
   if (barFrames >= 2) {
     barFrames = 0;
     ImGuiWindow* back = lastReal ? ImGui::FindWindowByID(lastReal) : nullptr;
@@ -1908,6 +1919,7 @@ void textFieldEnded(App& a) {
 }
 }  // namespace
 
+bool isDialogWindow(const ImGuiWindow* w) { return closableWindow(w, true); }
 void closeFrontWindow(bool dialogsOnly) { closeFocusedWindow(dialogsOnly); }
 
 void handleGlobalShortcuts(App& a) {
@@ -1925,8 +1937,7 @@ void handleGlobalShortcuts(App& a) {
     if (browserui::pluginPickerOpen() && nav && std::strncmp(nav->Name, "Plugin picker##", 15) == 0) browserui::togglePluginPicker();
     else closeFocusedWindow(false);
   }
-  if (io.WantTextInput) return;
-  if (newtracks::holdsKeys()) return;  // R06-07: the New tracks dialog is modal
+  if (io.WantTextInput && !keys::injectedOverDialogs()) return;  // (a command chosen in the command search runs all the same)
   using keys::pressed;
   // K-79: with the typing keyboard on, letters and digits play notes: a command on such a key
   // without Ctrl / Alt / Cmd (the tracks set: B, X, E, R, K, ...) waits until it is off.
@@ -1940,7 +1951,6 @@ void handleGlobalShortcuts(App& a) {
   };
   if (pressed("transport.play")) {
     if (!a.engine.playing()) (void)menuparity::playPressed(a);
-    else if (layoutui::active() == layout::Preset::Logic) menuparity::tracksStop(a);  // R02-11: Space stops in place
     else menuparity::stopPressed(a);
   }  // J-109: Stop releases everything; J-112: stops plugin playback first
   undoui::frame(a);  // K-141: Undo / Redo (not while a menu or dialog is open; waits for an open edit)
@@ -1948,37 +1958,25 @@ void handleGlobalShortcuts(App& a) {
   if (pressed("file.save")) a.save();
   if (pressed("file.saveAs")) a.saveAs();
   if (pressed("file.open")) a.openDialog();
-  if (pressed("file.new")) a.guardUnsaved([&a]() {
-      a.newProject();
-      if (logicplug::active(a)) newtracks::open();  // R01-17: the Tracks layout asks for the first tracks, as the reference does
-    });
+  if (pressed("file.new")) a.guardUnsaved([&a]() { a.newProject(); });
   if (pressed("file.render")) a.showExport = true;
   if (pressed("file.importUrl")) {  // J-192 / K-408: target the focused audio-loading plugin when one has focus
     if (!urlimportui::openForFocusedPlugin(a)) urlimportui::open(a);
   }
   if (pressed("transport.tapTempo")) a.tapTempo();  // K-48
-  for (const bool audio : {true, false})  // K-112c: a new track of the Clips set, selected
+  for (const bool audio : {true, false})  // K-112c: a new audio / MIDI track, selected
     if (pressed(audio ? "track.newAudio" : "track.newMidi"))
-      livelook::newTrack(a, audio);  // N45-08: after the selected track, selected
-  if (livelook::active(a)) {  // N47-11: the Clips set's return track, detail bands and Session record keys
-    if (pressed("track.newReturn")) livelook::newReturnTrack(a);
-    if (pressed("clips.insertMidiClip")) livelook::gridInsertMidiClip(a);  // N49-07
-    if (pressed("clips.captureScene")) livelook::gridCaptureScene(a);   // grid-1118
-    if (pressed("clips.backToArrangement")) livelook::backToArrangement(a);
-    livelook::gridKeys(a);  // grid2-1118: Cmd+1 .. 5 the edit grid, Cmd+6 .. 0 the global quantisation
-    // Checkpoint 52 (S10): not while the device chain has the keyboard (the reference groups devices there).
-    const ImGuiWindow* nw = GImGui->NavWindow;
-    const bool chainKeys = nw && (std::strstr(nw->Name, "##chain"));
-    if (!chainKeys && pressed("track.group")) livelook::groupTracks(a);  // checkpoint 51
-    if (!chainKeys && pressed("track.ungroup")) livelook::ungroupTracks(a);
-    if (pressed("view.detail")) livelook::toggleDetail(a);
-    if (pressed("view.io")) liveio::toggle(a);  // checkpoint 55 (gap 2): Cmd+Alt+I, the In/Out section
-    if (pressed("view.quickHelp")) {  // checkpoint 55 (gap 9): Shift+?, the Info View
-      const bool on = layout::visible(layout::shell(layout::Preset::Live), layoutui::regionState(a, layout::Preset::Live), "live.info");
-      layoutui::setRegionVisible(a, "live.info", !on);
-    }
-    if (!a.typingKeyboard && pressed("view.automation")) livelook::toggleAutomationLanes(a);  // N52-10: A, the automation lanes
-    if (pressed("transport.sessionRecord")) livelook::toggleSessionRecord(a);
+      livelook::newTrack(a, audio);  // after the tracks in use (K-538: Studio's place; "after the selected track" was the Clips layout's)
+  // K-538: the Track and Navigate commands the Smooth layout handled (K-534 D2 removed them with its branch). They stay
+  // in the Shortcuts list, so a key bound to one works in every layout. The track ones act in the playlist, as there.
+  if (pressed("transport.cycleSelection")) cycleToSelection(a);  // R02-13
+  if (pressed("transport.prevMarker")) gotoMarker(a, -1);       // R02-15
+  if (pressed("transport.nextMarker")) gotoMarker(a, 1);
+  if (typed("transport.goToPosition")) goToPositionPrompt(a);
+  if (keys::focusContext() == keys::Context::Playlist) {
+    if (typed("track.mute")) tracksMuteSelected(a);  // R04-11
+    if (typed("track.solo")) tracksSoloSelected(a);
+    if (pressed("track.delete")) tracksDeleteSelected(a);
   }
   if (pressed("options.typingKeyboard")) a.typingKeyboard = !a.typingKeyboard;
   if (typed("options.metronome")) a.metronome = !a.metronome;
@@ -1986,11 +1984,14 @@ void handleGlobalShortcuts(App& a) {
   if (!a.typingKeyboard && pressed("transport.songMode"))
     a.engine.setMode(a.engine.mode() == PlayMode::Song ? PlayMode::Pattern : PlayMode::Song);
   if (pressed("help.shortcuts")) a.showShortcuts = !a.showShortcuts;
+  if (pressed("help.context")) helpcard::openAtPointer();  // K-482 H5: F1, the help card for the element under the pointer
+  if (pressed("help.window")) helpwindow::isOpen() ? helpwindow::close() : helpwindow::open();  // K-482 H6 (no default key)
+  if (pressed("help.whatsThis")) helpcard::setWhatsThis(!helpcard::whatsThis());  // K-482 H5: Shift+F1
   if (pressed("pattern.new")) {
     // K-106 cp25: in the Tracker, the same pattern as its other ways to make one (the menu, Ctrl+Right);
     // HUNT2-1119: as long as the current pattern.
     const trackerview::NewPatternSize ns = trackerDialogs() ? trackerview::newPatternSize(a) : trackerview::NewPatternSize{1, 16};
-    const ObjectId id = a.doc.addPattern("Pattern " + std::to_string(a.doc.song().patterns.size() + 1), ns.bars, ns.steps);
+    const ObjectId id = a.doc.addPattern(ops::nextPatternName(a.doc.song()), ns.bars, ns.steps);
     if (trackerDialogs()) {
       trackerview::showNewPattern(a, id);
     } else if (id) {
@@ -2005,9 +2006,6 @@ void handleGlobalShortcuts(App& a) {
     f = !f;
     if (f) a.focusWindow = name;
   };
-  // Smooth's pane views (editors, Smart controls, mixer, lists, notes, browser, files) follow the control
-  // bar's buttons: shown, the key closes the pane; else the view shows in its pane.
-  const bool smoothPanes = layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic);
   if (layoutui::active() == layout::Preset::Tracker) {
     // K-106: the Tracker's screens. A page comes to the front (the pages stay open behind it);
     // Files and the pattern keys swap into the header band; the band hides and comes back.
@@ -2015,11 +2013,11 @@ void handleGlobalShortcuts(App& a) {
       const char* id;
       const char* window;
     };
-    static const Pg pages[] = {{"view.patternEditor", "Pattern editor"}, {"view.playlist", "Playlist"}, {"view.pianoRoll", "Piano roll"},
+    static const Pg pages[] = {{"view.patternEditor", "Pattern editor"}, {"view.playlist", "Playlist"}, {"view.pianoRoll", "Piano roll"}, {"view.score", "Score"},
                                {"view.channelRack", "Channel rack"},     {"view.mixer", "Mixer"},      {"view.pads", "Live pads"},
                                {"view.lfoBoard", "LFO board"}};  // K-247: the LFO page
     for (const Pg& p : pages)
-      if (typed(p.id)) {
+      if ((std::strcmp(p.id, "view.score") != 0 || held::score()) && typed(p.id)) {
         if (std::strcmp(p.id, "view.mixer") == 0) stageui::setView(a, false);  // the Mix page: the mixer's strips (Stage is its own page)
         trackerview::showPage(a, p.window);
       }
@@ -2046,30 +2044,22 @@ void handleGlobalShortcuts(App& a) {
     }
     if (typed("view.channelSettings")) trackereditors::toggle(a, trackereditors::Editor::Instrument, true);  // cp18: Ctrl+Alt+I
     if (typed("view.audioEditor")) trackerview::toggleAudioPage(a);  // as the header's Audio editor button
+    if (typed("transport.cycle")) toggleCycle(a);  // K-534 D1b: as Song > Cycle (the key was Smooth's only)
   } else {
-    if (typed("view.playlist")) {
-      // K-112B: in the Tracks layout the key (Cmd+1) brings the main window to the front, as the
-      // reference's Open Main Window does; the tracks area there never closes.
-      if (layoutui::active() == layout::Preset::Logic) layoutui::showPlaylist(a);  // (c080-pads-polish: in front of the Pads too)
-      else toggle(a.showPlaylist, "Playlist");
-    }
+    if (typed("view.playlist")) toggle(a.showPlaylist, "Playlist");
     if (typed("view.channelRack")) toggle(a.showRack, "Channel rack");
     if (typed("view.pianoRoll")) toggle(a.showPiano, "Piano roll");
-    // (Smooth: the mixer and the browser as the control bar's buttons, below)
-    if (typed("view.mixer") && !smoothPanes) toggle(a.showMixer, "Mixer");
+    if (held::score() && typed("view.score")) toggle(a.showScore, "Score");  // K-560
+    if (typed("view.mixer")) toggle(a.showMixer, "Mixer");
     if (typed("view.lfoBoard")) lfoui::toggle(a);  // K-247
-    if (typed("view.patternEditor") && layoutui::active() != layout::Preset::Live)  // N46-09: not in Clips
+    if (typed("view.patternEditor"))
       if (bool* f = layoutui::windowOpenFlag(a, "Pattern editor")) toggle(*f, "Pattern editor");
-    if (typed("view.pads")) {  // c080-pads-polish: Smooth's main area shows the Pads (its switch goes back to the tracks)
-      if (layoutui::active() == layout::Preset::Logic) layoutui::showPads(a);
-      else toggle(a.showLivePads, "Live pads");
-    }
+    if (typed("view.pads")) toggle(a.showLivePads, "Live pads");
   }
-  if (typed("view.browser") && !smoothPanes) toggle(a.showBrowser, "Browser");
+  if (typed("view.browser")) toggle(a.showBrowser, "Browser");
   if (typed("view.channelSettings") && layoutui::active() != layout::Preset::Tracker) a.settingsChannel = a.settingsChannel != kNoId ? kNoId : a.selChannel;
   if (typed("view.audioEditor") && layoutui::active() != layout::Preset::Tracker) {  // the Tracker's key opens its own page (above)
-    if (layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic)) toggleTracksAudioEditor(a);  // R01-15
-    else a.settings.set("ui.loupePinned", !a.settings.getBool("ui.loupePinned"));
+    a.settings.set("ui.loupePinned", !a.settings.getBool("ui.loupePinned"));
   }
   if (typed("view.stage") && layoutui::active() != layout::Preset::Tracker) toggle(a.showStage, "Mixer");  // the mixer window's Stage view (stageui::sync opens the mixer)
   // K-124: Esc in an editor or plugin window brings the playlist (the main window) to the front,
@@ -2077,12 +2067,16 @@ void handleGlobalShortcuts(App& a) {
   // K-297: in the Tracker a page docked in the centre goes as its Exit does (Esc, Cmd+W).
   const bool trackerOn = layoutui::active() == layout::Preset::Tracker && layoutui::shellBuilt(a, layout::Preset::Tracker);
   // R8-02: the instrument steps from anywhere in the Tracker (the pattern takes the key itself).
-  if (trackerOn && !trackerview::hasKeyboard() && (io.KeyCtrl || io.KeySuper) && io.KeyShift && !io.KeyAlt &&
+  const bool fieldHasKeys = io.WantTextInput;  // (here only for a command from the command search: the real keys below stay the field's)
+  if (!fieldHasKeys && trackerOn && !trackerview::hasKeyboard() && (io.KeyCtrl || io.KeySuper) && io.KeyShift && !io.KeyAlt &&
       (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)))
     trackerview::stepInstrument(a, ImGui::IsKeyPressed(ImGuiKey_UpArrow) ? -1 : 1);
-  if (!(trackerOn && trackerview::closeFrontPageKey(a))) {
-    // N45-01: in Clips Escape never changes the main view (only Tab swaps the grid and the arrangement).
-    if (!livelook::active(a) && !keys::escapeBusy() && editorWindowFocused() && keys::pressedPastEditor("view.backToPlaylist")) layoutui::showPlaylist(a);
+  // K-612 / K-627: Esc takes a queued jump back, then stops the preview (also one that still loads), before it leaves a window.
+  const bool escPreview = !keys::escapeBusy() && !io.KeyCtrl && !io.KeyShift && !io.KeyAlt && !io.KeySuper && !io.WantTextInput &&
+                          ImGui::IsKeyPressed(ImGuiKey_Escape, false) && preview::escape(a);
+  if (escPreview) keys::claimEscape();
+  if (!escPreview && !fieldHasKeys && !(trackerOn && trackerview::closeFrontPageKey(a))) {
+    if (!keys::escapeBusy() && editorWindowFocused() && keys::pressedPastEditor("view.backToPlaylist")) layoutui::showPlaylist(a);
     // K-297: Esc in a dialog or tool window closes it (K-301 R02-19), once nothing else used the key.
     if (!keys::escapeBusy() && !io.KeyCtrl && !io.KeyShift && !io.KeyAlt && !io.KeySuper && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
         closableFocusedWindow(true)) {
@@ -2093,15 +2087,9 @@ void handleGlobalShortcuts(App& a) {
   }
   if (pressed("file.projectInfo")) a.showInfo = !a.showInfo;
   // K-79: commands the layout presets' shortcut sets put on single keys.
+  if (typed("transport.capture")) capture::run(a);  // K-479
   if (typed("transport.record")) {
-    // R05-07: in the Tracks layout R is Record: armed and playing at once (with the count-in when it
-    // is on); pressed while recording, it stops recording and playback goes on.
-    if (logicplug::active(a) && !a.recordArmed && !a.engine.playing()) {
-      a.recordArmed = true;
-      (void)menuparity::playPressed(a);
-    } else {
-      livelook::toggleArrangementRecord(a);  // (outside Clips: the switch alone)
-    }
+    livelook::toggleArrangementRecord(a);  // (outside Clips: the switch alone)
   }
   if (typed("transport.toStart")) a.engine.setPosition(0);
   if (typed("transport.rewindBar") || typed("transport.forwardBar")) {
@@ -2117,54 +2105,15 @@ void handleGlobalShortcuts(App& a) {
   if (typed("options.countIn")) a.countInBars = a.countInBars > 0 ? 0 : std::max(1, a.countInLength);
   for (int o = 1; o <= 8; ++o)  // K-112: the typing keyboard's octave picked directly (the Tracker set: F1 to F8)
     if (typed(("typing.octave" + std::to_string(o)).c_str())) a.typing.octave = o;
-  if (typed("view.toggleMain") && !(livelook::active(a) && livelook::slotDragHeld())) {  // (hunt-clips-1119)
+  if (typed("view.toggleMain")) {
     layoutui::toggleMainView(a);
   }
   if (typed("view.editors")) {
     if (layoutui::active() == layout::Preset::Studio) toggle(a.showPiano, "Piano roll");
-    else if (!smoothPanes) layoutui::toggleEditors(a);
-  }
-  if (layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic)) {  // K-112b: the layout's panes
-    const layout::Preset lp = layout::Preset::Logic;
-    auto shown = [&](const char* region) { return layout::visible(layout::shell(lp), layoutui::regionState(a, lp), region); };
-    auto pane = [&](const char* cmd, const char* region) {
-      if (typed(cmd)) layoutui::setRegionVisible(a, region, !shown(region));
-    };
-    if (typed("view.library")) {  // B: the library on the left; one browser at a time (R01-25)
-      const bool on = !shown("logic.library");
-      layoutui::setRegionVisible(a, "logic.library", on);
-      if (on && a.showBrowser) a.showBrowser = false;  // the right pane's file browser closes (its pane with it)
-    }
-    pane("view.inspector", "logic.inspector");
-    // R01-08: Quick help is a small floating window (LayoutParts.cpp quickHelpFloat), not a pane.
-    if (typed("view.quickHelp")) a.settings.set("ui.logicQuickHelp", !a.settings.getBool("ui.logicQuickHelp"));
-    if (typed("view.automation")) toggleAutomationLanes();  // R02-15: A, the selected tracks' lanes
-    if (typed("view.toolbar")) a.settings.set("ui.logicToolbar", !a.settings.getBool("ui.logicToolbar"));
-    // The pane views, as the control bar's buttons do (LayoutShellUi.h smoothViewToggle): Y the Smart controls
-    // (R01-07), E the editors, X the mixer, D the lists, O the project's files, the notes; a view shown closes
-    // its pane, another shows in its pane.
-    for (const char* cmd : {"view.editors", "view.smartControls", "view.mixer", "view.lists", "view.notes", "view.browser", "view.files"})
-      if (typed(cmd)) layoutui::smoothViewToggle(a, cmd);
-    // (V, view.hidePlugins: menuShortcuts takes it for every layout, K-297)
-    if (typed("playlist.toolMenu")) openToolMenu();  // R01-18
-    if (typed("view.globalTracks")) a.settings.set("ui.logicGlobalTracks", !a.settings.getBool("ui.logicGlobalTracks"));  // R01-15
-    // K-112B (checkpoint 39): the Track and Navigate menu keys.
-    if (pressed("track.newTracks")) newtracks::open();
-    if (typed("transport.cycle")) toggleCycle(a);
-    if (pressed("transport.cycleSelection")) cycleToSelection(a);  // R02-13
-    if (keys::focusContext() == keys::Context::Playlist) tracksNavKeys(a);  // checkpoint 47
-    if (pressed("transport.prevMarker")) gotoMarker(a, -1);       // R02-15
-    if (pressed("transport.nextMarker")) gotoMarker(a, 1);
-    if (typed("transport.goToPosition")) goToPositionPrompt(a);
-    if (pressed("track.duplicate")) tracksNewSameSettings(a);
-    if (keys::focusContext() == keys::Context::Playlist && typed("track.mute")) tracksMuteSelected(a);  // R04-11
-    if (keys::focusContext() == keys::Context::Playlist && typed("track.solo")) tracksSoloSelected(a);
-    if (pressed("track.delete")) tracksDeleteSelected(a);
+    else layoutui::toggleEditors(a);
   }
   if (keys::focusContext() == keys::Context::Playlist && typed("playlist.splitAtSongPos")) {
-    if (layoutui::active() == layout::Preset::Logic) tracksSplitAtPlayhead(a);  // the Tracks layout: the selected clips only
-    else if (livelook::active(a) && a.playlist.selEnd > a.playlist.selStart) chopui::splitAtSelection(a);  // N48-05: both edges
-    else splitClipsAtPlayhead(a);
+    splitClipsAtPlayhead(a);
   }
   const auto& pats = a.doc.song().patterns;
   int pi = a.doc.song().patternIndex(a.curPattern);

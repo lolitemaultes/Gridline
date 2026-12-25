@@ -71,7 +71,35 @@ PluginInfo multisampler() {
                      {MsResonance, 0.35f}, {MsEnvAmount, 3.5f}, {MsModDecay, 0.35f}, {MsRelease, 0.08f}}},
       {"Soft Pluck", {{MsFactorySet, 4.f}, {MsSustain, 0.f}, {MsDecay, 0.9f}, {MsFilterType, 1.f}, {MsCutoff, 1200.f},
                       {MsEnvAmount, 3.f}, {MsModDecay, 0.25f}, {MsVelCutoff, 0.5f}}},
+
+      // K-481 bank (2026-12-15): new presets on the factory sets, levelled below.
+      {"Tremolo Tines", {{MsFactorySet, 0.f}, {MsDecay, 3.f}, {MsSustain, 0.5f}, {MsRelease, 0.5f}, {MsLfoAmp, 0.4f}, {MsLfoRate, 5.f}, {MsLfoDelay, 0.f}, {MsVolume, 0.4933f}}},
+      {"Dark Tines", {{MsFactorySet, 0.f}, {MsFilterType, 1.f}, {MsCutoff, 1800.f}, {MsDecay, 2.f}, {MsSustain, 0.5f}, {MsRelease, 0.4f}, {MsVolume, 0.4663f}}},
+      {"Music Box Bells", {{MsFactorySet, 1.f}, {MsTranspose, 12.f}, {MsDecay, 1.5f}, {MsSustain, 0.f}, {MsRelease, 1.f}, {MsVolume, 0.4840f}}},
+      {"Soft Bell Pad", {{MsFactorySet, 1.f}, {MsAttack, 0.6f}, {MsRelease, 2.5f}, {MsLfoPan, 0.4f}, {MsLfoRate, 0.4f}, {MsVolume, 0.2608f}}},
+      {"Wide Warm Pad", {{MsFactorySet, 2.f}, {MsAttack, 1.2f}, {MsRelease, 3.f}, {MsLfoPan, 0.6f}, {MsLfoRate, 0.25f}, {MsLfoPitch, 6.f}, {MsVolume, 0.6970f}}},
+      {"Pad Strings", {{MsFactorySet, 2.f}, {MsAttack, 0.35f}, {MsRelease, 1.2f}, {MsFilterType, 1.f}, {MsCutoff, 4000.f}, {MsLfoPitch, 10.f}, {MsLfoRate, 5.f}, {MsVolume, 0.5402f}}},
+      {"Plucked Low Zone", {{MsFactorySet, 3.f}, {MsPlayMode, 1.f}, {MsSustain, 0.f}, {MsDecay, 0.6f}, {MsFilterType, 1.f}, {MsCutoff, 400.f}, {MsEnvAmount, 4.f}, {MsModDecay, 0.2f}, {MsRelease, 0.06f}, {MsVolume, 1.0000f}}},
+      {"Sub Glide", {{MsFactorySet, 3.f}, {MsPlayMode, 2.f}, {MsGlide, 0.12f}, {MsFilterType, 1.f}, {MsCutoff, 900.f}, {MsRelease, 0.1f}, {MsVolume, 0.5874f}}},
+      {"Zone Snap", {{MsFactorySet, 4.f}, {MsSustain, 0.f}, {MsDecay, 0.6f}, {MsFilterType, 1.f}, {MsCutoff, 3000.f}, {MsEnvAmount, 2.f}, {MsModDecay, 0.15f}, {MsVolume, 0.8642f}}},
+      {"Zone Pattern", {{MsFactorySet, 4.f}, {MsSustain, 0.f}, {MsDecay, 0.35f}, {MsRelease, 0.1f}, {MsFilterType, 1.f}, {MsCutoff, 1500.f}, {MsResonance, 0.4f}, {MsEnvAmount, 3.f}, {MsModDecay, 0.12f}, {MsVolume, 1.0000f}}},
+      {"Pitch Drop Pluck", {{MsFactorySet, 4.f}, {MsModPitch, -12.f}, {MsModDecay, 0.4f}, {MsSustain, 0.f}, {MsDecay, 0.8f}, {MsVolume, 0.9850f}}},
   };
+  // K-481 batch 2 (2026-12-12): each preset's level, fitted to -13 LUFS on its category phrase (true peak at
+  // most -0.5 dBTP): replaces the preset's own value, or adds one.
+  for (const auto& [name, level] : std::initializer_list<std::pair<const char*, float>>{
+      {"Tine Keys", 0.4089f},
+      {"Glass Bells", 0.2999f},
+      {"Slow Pad", 0.6421f},
+      {"Mono Bass", 0.5809f},
+      {"Soft Pluck", 0.7862f}})
+    for (auto& pr : p.presets)
+      if (pr.name == name) {
+        bool set = false;
+        for (auto& kv : pr.values)
+          if (kv.first == MsVolume) kv.second = level, set = true;
+        if (!set) pr.values.push_back({MsVolume, level});
+      }
   return p;
 }
 
@@ -105,6 +133,19 @@ PluginInfo scratch() {
       {"Pitched Wobble", {{ScKeyMode, 1.f}, {ScLength, 0.5f}, {ScEnd, 0.2f}}},
       {"Tight Stabs", {{ScLength, 0.5f}, {ScSmoothing, 0.1f}, {ScLoopMove, 0.f}}},
       {"Platter Ride", {{ScMotion, 1.f}, {ScLength, 2.f}, {ScEnd, 1.f}, {ScSmoothing, 0.5f}}},
+
+      // K-481 bank (2026-12-15): new presets (sample-shaping: unity gain against the source).
+      {"Quarter Scrubs", {{ScLength, 0.25f}, {ScSmoothing, 0.2f}, {ScVolume, 0.5298f}}},
+      {"Long Drag", {{ScLength, 4.f}, {ScSmoothing, 0.7f}, {ScEnd, 0.8f}, {ScRelease, 0.4f}, {ScVolume, 0.9207f}}},
+      {"Free Time Scrub", {{ScSync, 0.f}, {ScSpeed, 0.6f}, {ScSmoothing, 0.5f}, {ScVolume, 0.7770f}}},
+      {"Fast Flare", {{ScSpeed, 2.f}, {ScLength, 0.5f}, {ScSmoothing, 0.15f}, {ScVolume, 0.5305f}}},
+      {"Pitched Keys", {{ScKeyMode, 1.f}, {ScLength, 1.f}, {ScEnd, 0.3f}, {ScRelease, 0.3f}, {ScVolume, 0.6464f}}},
+      {"Half Pitch Follow", {{ScKeyMode, 1.f}, {ScPitchFollow, 0.5f}, {ScLength, 1.f}, {ScVolume, 0.6858f}}},
+      {"Speed Curve Ride", {{ScMotion, 1.f}, {ScLength, 4.f}, {ScEnd, 1.f}, {ScSmoothing, 0.7f}, {ScVolume, 0.9767f}}},
+      {"Short Window", {{ScStart, 0.1f}, {ScEnd, 0.2f}, {ScLength, 0.5f}, {ScVolume, 0.7316f}}},
+      {"Late Section", {{ScStart, 0.5f}, {ScEnd, 0.9f}, {ScLength, 2.f}, {ScVolume, 1.0000f}}},
+      {"Soft Edges", {{ScAttack, 0.05f}, {ScRelease, 0.6f}, {ScSmoothing, 0.8f}, {ScLength, 2.f}, {ScVolume, 0.7754f}}},
+      {"Raw Linear", {{ScInterp, 0.f}, {ScSmoothing, 0.f}, {ScLength, 0.5f}, {ScVolume, 0.7487f}}},
   };
   return p;
 }

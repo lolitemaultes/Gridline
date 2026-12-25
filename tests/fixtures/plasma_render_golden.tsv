@@ -67,69 +67,69 @@ mac-x64	data Drawn Glass (links)	24580d480b0a36ce
 mac-x64	data Pattern Arp (links)	5edb5bc4f1cb6a64
 mac-x64	data Soft Touch Keys (links)	8162f638c471c648
 mac-x64	everything on	125afdabe7aebf83
-linux-x64	preset Init	0b65d02a5f863e63
-linux-x64	preset Supersaw Lead	ef2399514f1d1274
-linux-x64	preset Reese Growl	23cee25af8a6da25
-linux-x64	preset Glass Pluck	6c9e78d339c91ae8
-linux-x64	preset Warm Pad	0c310d22357a0c89
-linux-x64	preset Sub Bass	9a72939c47f5a297
-linux-x64	preset Acid Line	4bdbac08e25e940d
-linux-x64	preset Bell Keys	b01aa8db2e5fb2cf
-linux-x64	preset Wobble Bass	dc1907d0c943516b
-linux-x64	preset Noise Riser	6cdae8b1c96f631f
-linux-x64	preset Hollow Organ	37f4e964f4bf83cf
-linux-x64	preset FM Bass	349f5542150b7e8f
-linux-x64	preset Granular Cloud	c677d8ee05279356
-linux-x64	preset Arp Sequence	d4f8705bdb1d485a
-linux-x64	preset Spectral Choir	e25137721d583061
-linux-x64	preset Kick Drum	ccf40bdfbf856ed3
-linux-x64	preset Snare Noise	f8ce1ec022d03591
-linux-x64	preset Hyper Stab	f2eb9271d3b46d38
-linux-x64	preset Formant Talker	d1da1dd38f8acb9d
-linux-x64	preset Sync Lead	b3c4ec11356b3e1d
-linux-x64	preset Chaos Texture	89f0874d9dfd8bdd
-linux-x64	preset Clean Keys	b9f754f902699d3d
-linux-x64	preset Tape Lo-Fi Chords	833ebafb2ff22c2f
-linux-x64	preset Frequency Shift FX	541a65c952d032ef
+linux-x64	preset Init	553030ec90d92237
+linux-x64	preset Supersaw Lead	c1760af30f3e9fd3
+linux-x64	preset Reese Growl	e5ca44e7063c200e
+linux-x64	preset Glass Pluck	3530b0463d7cfbab
+linux-x64	preset Warm Pad	35419d1c92984e7b
+linux-x64	preset Sub Bass	b6bc3915836a01ef
+linux-x64	preset Acid Line	01da44717be46c2f
+linux-x64	preset Bell Keys	f274a8505969e2e3
+linux-x64	preset Wobble Bass	a60958d556f2b21f
+linux-x64	preset Noise Riser	d3d8d58fd3a9885d
+linux-x64	preset Hollow Organ	3580406d129a1893
+linux-x64	preset FM Bass	42ad0480ff34f06b
+linux-x64	preset Granular Cloud	2607ca29a5882643
+linux-x64	preset Arp Sequence	683d1e5bc22161b0
+linux-x64	preset Spectral Choir	c16aee0d424ea516
+linux-x64	preset Kick Drum	1cdfdf1718640e23
+linux-x64	preset Snare Noise	781b973605a9fed3
+linux-x64	preset Hyper Stab	c78bed0653d20f40
+linux-x64	preset Formant Talker	76d7199aa3c698be
+linux-x64	preset Sync Lead	6aac06406a549c96
+linux-x64	preset Chaos Texture	b7ac5fc1be1a997e
+linux-x64	preset Clean Keys	7e1acd6cad95f78a
+linux-x64	preset Tape Lo-Fi Chords	42652e09122ccc1d
+linux-x64	preset Frequency Shift FX	c042cd6f0dfe57f7
 linux-x64	data Clip Groove	c6f20e5a4dfb1e9f
 linux-x64	data Drawn Wobble	253fbfcc969d4b82
 linux-x64	data Drawn Glass	33db973b929a09fb
 linux-x64	data Pattern Arp	cc6773bc3ecadf8e
 linux-x64	data Soft Touch Keys	d56bbc60661f4c0a
-linux-x64	preset Init (ultra)	a9a258a345a9b79f
-linux-x64	preset Glass Pluck (ultra)	bdd5965d965e9ed2
-linux-x64	preset Acid Line (ultra)	9f489584afa763cf
-linux-x64	preset Noise Riser (ultra)	78a1d897a7908633
-linux-x64	preset Granular Cloud (ultra)	021382a9ea0fe4a0
-linux-x64	preset Kick Drum (ultra)	242f88ff0762677b
-linux-x64	preset Formant Talker (ultra)	08bf9c920ab2b327
-linux-x64	preset Clean Keys (ultra)	d39bf7a411850705
+linux-x64	preset Init (ultra)	0c765d09db538fb7
+linux-x64	preset Glass Pluck (ultra)	d6b44f9e33f764cf
+linux-x64	preset Acid Line (ultra)	8165054be5d65b7e
+linux-x64	preset Noise Riser (ultra)	447b19736981376c
+linux-x64	preset Granular Cloud (ultra)	bdd39cae3782c5ca
+linux-x64	preset Kick Drum (ultra)	11efe8d0ddea1fff
+linux-x64	preset Formant Talker (ultra)	b0899e95d7c5f0d9
+linux-x64	preset Clean Keys (ultra)	356535fb48ccf19f
 linux-x64	data Clip Groove (ultra)	c99560897316962f
 linux-x64	data Pattern Arp (ultra)	06abb38127a41f9a
-linux-x64	preset Init (links)	abae34d8830c67bf
-linux-x64	preset Supersaw Lead (links)	0d7dfc131150b072
-linux-x64	preset Reese Growl (links)	1a4e542aeb6d1e6e
-linux-x64	preset Glass Pluck (links)	db8670285ab21513
-linux-x64	preset Warm Pad (links)	d36f2758899eeae9
-linux-x64	preset Sub Bass (links)	af4ee276a488712f
-linux-x64	preset Acid Line (links)	304376a43cf927b2
-linux-x64	preset Bell Keys (links)	ce208e9bc89b347b
-linux-x64	preset Wobble Bass (links)	b98f304799ba8369
-linux-x64	preset Noise Riser (links)	31aad93dd6ad21d3
-linux-x64	preset Hollow Organ (links)	287c0dde39406d6c
-linux-x64	preset FM Bass (links)	ab29bf0b1c609837
-linux-x64	preset Granular Cloud (links)	23fda871449b1a1f
-linux-x64	preset Arp Sequence (links)	e1598582f2a6de2f
-linux-x64	preset Spectral Choir (links)	34e3510458f66ac1
-linux-x64	preset Kick Drum (links)	d9c615817c02b367
-linux-x64	preset Snare Noise (links)	72d1163290932487
-linux-x64	preset Hyper Stab (links)	de1061e56bfef7f8
-linux-x64	preset Formant Talker (links)	dac886c41f2d522d
-linux-x64	preset Sync Lead (links)	27bc250237caa6a8
-linux-x64	preset Chaos Texture (links)	fda987880d4af656
-linux-x64	preset Clean Keys (links)	ac345db8b344309c
-linux-x64	preset Tape Lo-Fi Chords (links)	70800433e8890cba
-linux-x64	preset Frequency Shift FX (links)	3f82a0778f8d6766
+linux-x64	preset Init (links)	e081646388302bd3
+linux-x64	preset Supersaw Lead (links)	606374d8dc0d6e94
+linux-x64	preset Reese Growl (links)	ce29f0741985fd4c
+linux-x64	preset Glass Pluck (links)	d55e06ff925e3d44
+linux-x64	preset Warm Pad (links)	d7792ebd619a23dd
+linux-x64	preset Sub Bass (links)	b6f9176aec852b7f
+linux-x64	preset Acid Line (links)	9029b1a31870ffe0
+linux-x64	preset Bell Keys (links)	e6869430ffea59ee
+linux-x64	preset Wobble Bass (links)	51e177a2644701ec
+linux-x64	preset Noise Riser (links)	08d0fd01e099926d
+linux-x64	preset Hollow Organ (links)	d9420b91b7e93cfe
+linux-x64	preset FM Bass (links)	4a277f97680327cf
+linux-x64	preset Granular Cloud (links)	396e57520aecc3f8
+linux-x64	preset Arp Sequence (links)	00717d9f3f950781
+linux-x64	preset Spectral Choir (links)	f7db254aba8f9dda
+linux-x64	preset Kick Drum (links)	757fdbcbcc188c0f
+linux-x64	preset Snare Noise (links)	460b014079ecba3b
+linux-x64	preset Hyper Stab (links)	215cb6e438935e0d
+linux-x64	preset Formant Talker (links)	aa3704803f20086d
+linux-x64	preset Sync Lead (links)	763066105a9d4b93
+linux-x64	preset Chaos Texture (links)	bf13faec0fa5f9f1
+linux-x64	preset Clean Keys (links)	78499ab2461f969b
+linux-x64	preset Tape Lo-Fi Chords (links)	b7a73681910fe099
+linux-x64	preset Frequency Shift FX (links)	521fe07faa787c03
 linux-x64	data Clip Groove (links)	93c2d0a9b707ea83
 linux-x64	data Drawn Wobble (links)	6f65ce8afec2a73c
 linux-x64	data Drawn Glass (links)	28dfa8b22c66fb38

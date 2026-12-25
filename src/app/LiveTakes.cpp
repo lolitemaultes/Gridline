@@ -9,8 +9,12 @@
 #include <memory>
 #include <unordered_map>
 #include "../core/Meter.h"
+#include "../core/TrackModes.h"
+#include "../core/TrackOrder.h"
 #include "App.h"
 #include "DevSignal.h"
+#include "PadsView.h"
+#include "SessionRecord.h"
 
 namespace gl::livetake {
 
@@ -32,6 +36,7 @@ struct Feed {
 struct State {
   std::vector<Feed> feeds;
   std::vector<View> views;
+  std::map<ObjectId, int> home;  // K-94: mixer track -> the playlist track its takes were begun for (-1: deleted since)
   int closedFrames = 0;  // consecutive frames with every take closed and nothing new
   int64_t lastTotal = -1;
   std::map<std::string, Handoff> handoffs;  // committed file → its live summary
@@ -50,10 +55,27 @@ TakeCommitOptions placeOptions(const App& a) {
   o.naming = a.settings.getNumber("record.naming") > 0.5 ? TakeCommitOptions::Naming::Input : TakeCommitOptions::Naming::Insert;
   o.nameTracks = a.settings.getBool("record.nameTracks");
   o.lanes = a.settings.getBool("record.takeLanes");
+  o.homes = homes(a);
   return o;
 }
 
 }  // namespace
+
+void tracksPlaced(const std::vector<int>& to) {
+  for (auto& [mixer, t] : st().home) t = trackorder::movedTrack(to, t);
+}
+
+std::map<ObjectId, int> homes(const App& a) {
+  std::map<ObjectId, int> out;
+  const Song& s = a.doc.song();
+  if (livelook::audioTakePending(a) || padsview::audioLayerTakePending(a)) return out;  // (a clip slot's take: SessionRecord sees to it)
+  for (const auto& [mixer, t] : st().home) {
+    if (trackmodes::recordTrack(s, mixer) >= 0) continue;  // it has its audio track
+    if (t < 0) out[mixer] = -1;
+    else if (!s.mixerTrack(mixer) && trackmodes::clipAllowed(s, ClipKind::Audio, t)) out[mixer] = t;  // the mixer track alone is gone
+  }
+  return out;
+}
 
 std::vector<View>& views() { return st().views; }
 
@@ -61,6 +83,7 @@ void reset() {
   State& s = st();
   s.feeds.clear();
   s.views.clear();
+  s.home.clear();
   s.closedFrames = 0;
   s.lastTotal = -1;
 }
@@ -93,6 +116,7 @@ void update(App& a) {
       Feed f;
       f.mixer = t.mixer, f.pass = t.pass, f.startTick = t.startTick;
       s.feeds.push_back(std::move(f));
+      s.home.emplace(t.mixer, recordTrackFor(song, t.mixer));
     }
     Feed& f = s.feeds[i];
     if (!f.started) {
@@ -118,13 +142,14 @@ void update(App& a) {
   static std::vector<View> prev;  // (the rectangles drawn last frame stay with their take)
   prev.swap(s.views);
   s.views.clear();
+  const std::vector<TakePlacement> place = takePlacements(song, takes, o);
   for (size_t i = 0; i < takes.size(); ++i) {
     const RecordedTake& t = takes[i];
     if (t.frames() == 0) continue;
     View v;
     v.take = i;
     v.mixer = t.mixer;
-    v.place = takePlacement(song, takes, i, o);
+    v.place = place[i];
     v.span = takeSpan(s.map, t.startTick, t.frames(), sr);
     v.fileFrames = s.feeds[i].pad + t.frames();
     v.sampleRate = sr;
@@ -244,12 +269,26 @@ void devClipPeaks(App& a, int frame) {
   std::fflush(stdout);
 }
 
+// K-94: the audio clips' tracks: how many are in use, the other clips on each, its name.
+void devClipTracks(const Song& s) {
+  for (const Clip& c : s.playlist) {
+    if (c.kind != ClipKind::Audio) continue;
+    const auto others = std::count_if(s.playlist.begin(), s.playlist.end(), [&c](const Clip& x) { return x.track == c.track && x.id != c.id; });
+    std::printf("  cliptrack %d of %d others %d name \"%s\"\n", c.track, trackmodes::usedTrackCount(s), static_cast<int>(others),
+                playlistTrackName(s, static_cast<size_t>(c.track)).c_str());
+  }
+  std::printf("  tracks %d\n", trackmodes::usedTrackCount(s));
+  std::fflush(stdout);
+}
+
 // --dev-input "liverec ..." (J-217 checks; the input is the synthetic one, GRIDLINE_SYNTH_INPUT):
 //   liverec arm <mixer index> [mono]  · input 1 (- 2) of the insert, armed for disk recording
+//   liverec name <mixer index> <name>  · the insert's name (K-472 V7: long take names)
+//   liverec remove <mixer index>       · the insert deleted (K-472 V7: a recovered take whose track is gone)
 //   liverec select <bar0> <bar1>       · the playlist time selection (punch / loop range), 0 0 clears it
 //   liverec start                      · song mode, record button armed (audio), the transport starts
 //   liverec stop                       · the transport stops
-//   liverec trace                      · live takes (devTrace) · liverec clips: committed clips (devClipPeaks)
+//   liverec trace                      · live takes (devTrace) · liverec clips: committed clips (devClipPeaks) · liverec tracks (devClipTracks)
 //   signal livetake-clips:<n>          · n live clips drawn at once (for waitfor: a loop's passes)
 bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& args, int frame) {
   if (cmd != "liverec" || args.empty()) return false;
@@ -263,6 +302,15 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
         m.inputStereo = !mono;
         m.armed = true;
       });
+  } else if (op == "name" && args.size() >= 3) {  // K-472 V7 (dev): liverec name <mixer index> <name...>
+    const int mi = std::atoi(args[1].c_str());
+    std::string name;
+    for (size_t i = 2; i < args.size(); ++i) name += (i > 2 ? " " : "") + args[i];
+    if (mi > 0 && static_cast<size_t>(mi) < a.doc.song().mixer.size())
+      a.doc.editMixerTrack(a.doc.song().mixer[static_cast<size_t>(mi)].id, "rename track", [&](MixerTrack& m) { m.name = name; });
+  } else if (op == "remove" && args.size() >= 2) {  // K-472 V7 (dev): liverec remove <mixer index>: the insert is deleted
+    const int mi = std::atoi(args[1].c_str());
+    if (mi > 0 && static_cast<size_t>(mi) < a.doc.song().mixer.size()) a.doc.removeMixerTrack(a.doc.song().mixer[static_cast<size_t>(mi)].id);
   } else if (op == "select" && args.size() >= 3) {
     const MeterMap mm(a.doc.song());  // K-193: bar lines of the song's meters
     a.playlist.selStart = mm.barStart(std::atoi(args[1].c_str()));
@@ -278,6 +326,8 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
     st().watch = true;
   } else if (op == "trace") {
     devTrace(a, frame);
+  } else if (op == "tracks") {
+    devClipTracks(a.doc.song());
   } else if (op == "clips") {
     devClipPeaks(a, frame);
   }

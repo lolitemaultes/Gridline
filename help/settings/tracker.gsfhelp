@@ -1,0 +1,327 @@
+--- topic
+id: settings/tracker/beatHighlight
+kind: setting
+title: Beat and bar rows lit
+summary: Pattern rows on a beat or a bar, and their numbers, are lit.
+keywords: [tracker, rows, beats]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/cutCopies
+kind: setting
+title: Cut keeps a copy
+summary: A cut puts what it took in the clipboard; off, a cut only deletes.
+keywords: [tracker, cut, clipboard]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/diskAll
+kind: setting
+title: All files
+summary: The Tracker's Files screen lists every file, not only songs and samples.
+keywords: [tracker, files]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/diskFolder
+kind: setting
+title: Files folder
+summary: The folder the Tracker's Files screen last showed.
+keywords: [tracker, files, folder]
+tags: [settings]
+status: draft
+---
+Empty: the project's folder, else your home folder.
+
+--- topic
+id: settings/tracker/diskSort
+kind: setting
+title: Files sort
+summary: The Files list's order: by name, or by type then name; folders come first.
+keywords: [tracker, files, sort]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/effectColumn
+kind: setting
+title: Effect column
+summary: The pattern editor shows each note's effect letter and value.
+keywords: [tracker, effect, column]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/effectMacros
+kind: setting
+title: Effect macros
+summary: The ten effect macro slots of the pattern editor.
+keywords: [tracker, effect, macros]
+tags: [settings]
+status: draft
+---
+Press a digit with Shift and Alt held to store the effect at the cursor, and with Alt held to write it.
+
+--- topic
+id: settings/tracker/emptyDots
+kind: setting
+title: Dots in empty fields
+summary: Empty pattern fields show as faint dots; off, they are blank.
+keywords: [tracker, dots, empty]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/flats
+kind: setting
+title: Flats
+summary: Note names use flats (Db4) instead of sharps (C#4).
+keywords: [tracker, flats, notes]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/frameFold
+kind: setting
+title: Channel frame fold
+summary: The Channel frame folds when it does not fit, stays folded to one row, or shows whole.
+keywords: [tracker, channel, fold]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/insDelLength
+kind: setting
+title: Insert and delete change length
+summary: Inserting or deleting rows across every track changes the pattern's length.
+keywords: [tracker, insert, length]
+tags: [settings]
+status: draft
+---
+A bar is added when a note would be pushed off the end, and removed when the last bar is left empty.
+
+--- topic
+id: settings/tracker/multiEdit
+kind: setting
+title: Multichannel edit
+summary: Each typed note moves the cursor to the next enabled track.
+keywords: [tracker, multichannel, edit]
+tags: [settings]
+status: draft
+---
+Notes held together land on one row.
+
+--- topic
+id: settings/tracker/multiJazz
+kind: setting
+title: Multichannel play
+summary: With edit mode off, played notes sound on the enabled tracks in turn.
+keywords: [tracker, multichannel, play]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/multiRecord
+kind: setting
+title: Multichannel record
+summary: While recording, each note goes to the next enabled track.
+keywords: [tracker, multichannel, record]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/panColumn
+kind: setting
+title: Pan column
+summary: The pattern editor shows each note's pan beside it.
+keywords: [tracker, pan, column]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/patternFit
+kind: setting
+title: Fit tracks
+summary: The pattern zoom narrows the tracks as far as needed to show them all.
+keywords: [tracker, zoom, fit]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/patternZoom
+kind: setting
+title: Pattern zoom
+summary: The pattern's sideways zoom, from the plain view to the narrowest tracks.
+keywords: [tracker, zoom]
+tags: [settings]
+status: draft
+---
+Turn the wheel with Ctrl held to zoom too.
+
+--- topic
+id: settings/tracker/recSnap
+kind: setting
+title: Record snap
+summary: While recording, notes go to the nearest row that is a multiple of this.
+keywords: [tracker, record, snap]
+tags: [settings]
+status: draft
+---
+Off records on the row playing; or every 1, 2, 4, 8 or 16 rows.
+
+--- topic
+id: settings/tracker/recordKeyOff
+kind: setting
+title: Record key releases
+summary: While recording, letting go of a key ends its note on the row playing.
+keywords: [tracker, record, release]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/rowBase
+kind: setting
+title: Hexadecimal rows
+summary: Row numbers count in hexadecimal (00-3F) or decimal (00-63).
+keywords: [tracker, rows, hex]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/sampleView
+kind: setting
+title: Sample editor
+summary: Which sample editor a Sampler shows in the Tracker: classic or advanced.
+keywords: [tracker, sampler, sample editor]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/scopeLines
+kind: setting
+title: Scopes as lines
+summary: The scopes join each channel's wave into a line; off, they draw points.
+keywords: [tracker, scopes]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/songLaneWidth
+kind: setting
+title: Song lane width
+summary: The Song page lanes' width: shared, all in view, or a set width.
+keywords: [tracker, song, lanes]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/tallRows
+kind: setting
+title: Tall rows
+summary: More room between pattern rows, so fewer rows are in view.
+keywords: [tracker, rows]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/timelineZoom
+kind: setting
+title: Song timeline zoom
+summary: The Song page timeline's zoom, from the whole song in view up to 512 times.
+keywords: [tracker, song, zoom]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/trackBase
+kind: setting
+title: Count tracks from 1
+summary: Track numbers count from 1, as their instruments do, or from 0.
+keywords: [tracker, tracks, numbers]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/trackFrames
+kind: setting
+title: Lines between tracks
+summary: A line divides each two tracks; off, only the headers are divided.
+keywords: [tracker, tracks, lines]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/trackNumbers
+kind: setting
+title: Track numbers
+summary: The track headers show each track's number before its name.
+keywords: [tracker, tracks, numbers]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/trackWidth
+kind: setting
+title: Track width
+summary: Extra width added to every pattern track, 0 to 40 characters.
+keywords: [tracker, tracks, width]
+tags: [settings]
+status: draft
+---
+Drag a track header's right edge; double-click it to reset.
+
+--- topic
+id: settings/tracker/visibleTracks
+kind: setting
+title: Tracks in view
+summary: At most this many tracks share the pattern's width; the others scroll.
+keywords: [tracker, tracks, view]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/volumeColumn
+kind: setting
+title: Volume column
+summary: The pattern editor shows each note's volume beside it.
+keywords: [tracker, volume, column]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/tracker/volumeMacros
+kind: setting
+title: Volume macros
+summary: The ten volume macro slots of the pattern editor.
+keywords: [tracker, volume, macros]
+tags: [settings]
+status: draft
+---
+Press a digit with Shift and Alt held to store the volume at the cursor, and with Alt held to write it.

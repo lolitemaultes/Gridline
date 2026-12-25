@@ -17,6 +17,8 @@
 // Every control is the one the controller maps (the same Control ids and press / release);
 // parameter widgets keep the automation / MIDI-link menu. The platter is drawn from theme
 // roles (a dark record in Dark, a pale jog wheel in Light).
+#include "app/A11yTree.h"
+#include "app/PluginUI.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -24,6 +26,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "../../app/GsfLive.h"
 #include "../../app/DuskGridUi.h"
 #include "../../app/Midi.h"
 #include "../../app/PluginSkin.h"
@@ -34,6 +37,7 @@
 #include "../../core/PluginInfo.h"
 #include "../../core/Song.h"
 #include "platter_ui.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::platter::pv {
 
@@ -92,10 +96,28 @@ void segFaceL(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool on, bool hov, const c
   ImGui::PopFont();
 }
 
+// K-544 batch 3: one cell of a row drawn inside the row's dusk::segTrack, its label centred (lit labels on the baseline).
+void segCellL(const Canvas& cv, ImVec2 p0, ImVec2 p1, bool on, bool hov, const char* lbl, float pt) {
+  const theme::FaceLook l = dusk::segCell(cv, p0, p1, on, hov, 0, "platter.seg");
+  if (!lbl || !*lbl) return;
+  ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(pt));
+  const std::string shown = theme::fitTextAt(ImGui::GetFont(), cv.font(pt), lbl, std::max(4.0f, p1.x - p0.x - cv.d(6.0f)));
+  theme::centreText(cv.dl, ImGui::GetFont(), cv.font(pt), p0, p1, l.text, shown.c_str());
+  ImGui::PopFont();
+}
+
 // A flat button at screen coordinates (label and / or icon); `on` lights it.
+// K-475 A8c: describes the item just drawn for screen readers (shown text, translated), when the tree is collected.
+void a11yName(a11y::Role role, const std::string& name, uint16_t states = 0, const std::string& value = {}) {
+  if (!a11ytree::collecting()) return;
+  a11ytree::node(role, name, value);
+  if (states) a11ytree::states(states);
+}
+
 bool fbtnS(const Canvas& cv, const char* id, ImVec2 p0, ImVec2 p1, const char* label, bool on, const char* hint, int icon = -1, float pt = 10.0f) {
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+  a11yName(a11y::Role::Button, label && *label ? tr(label) : hint ? tr(hint) : "", on ? a11y::state::Pressed : 0);  // K-475 A8c
   const bool hov = ImGui::IsItemHovered();
   if (hov && hint) ui::Tooltip(tr(hint));
   if (icon < 0) {
@@ -119,19 +141,21 @@ bool mseg(const Canvas& cv, const char* id, float x, float y, float w, float h, 
   bool changed = false;
   ImGui::PushID(id);
   const float cw = w / static_cast<float>(n);
+  dusk::segTrack(cv, cv.p(x, y), cv.p(x + w, y + h));  // K-544: one joined control
   for (int i = 0; i < n; ++i) {
     const float sx = x + cw * static_cast<float>(i);
     const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < n ? 1.0f : 0.0f), y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##ms", ImVec2(p1.x - p0.x, p1.y - p0.y)) && enabled && i != cur) cur = i, changed = true;
+    const bool msHit = ImGui::InvisibleButton("##ms", ImVec2(cv.p(sx + cw, 0).x - p0.x, p1.y - p0.y));
+    gsf::live::autoItem(id, {}, "#option:" + std::to_string(i));  // K-482 H1; GSF: by the switch's id (reviewed aliases: recordAs, recordInto, deckLayout, setupDeckLayout, setupSide)
+    if (msHit && enabled && i != cur) cur = i, changed = true;
+    a11yName(a11y::Role::Radio, tr(labels[i]), static_cast<uint16_t>((i == cur ? a11y::state::Selected : 0) | (enabled ? 0 : a11y::state::Disabled)));  // K-475 A8c
     const bool hov = ImGui::IsItemHovered() && enabled;
     if (ImGui::IsItemHovered() && hints && hints[i]) ui::Tooltip(tr(hints[i]));
     if (enabled) {
-      segFaceL(cv, p0, p1, i == cur, hov, tr(labels[i]), pt);
-    } else {
-      cv.dl->AddRectFilled(p0, p1, cv.c.fieldBg, cv.d(3.0f));
-      cv.dl->AddRect(p0, p1, cv.c.fieldBorder, cv.d(3.0f));
+      segCellL(cv, p0, p1, i == cur, hov, tr(labels[i]), pt);
+    } else {  // off: the track alone, faint labels (no face)
       theme::centreText(cv.dl, ImGui::GetFont(), cv.font(pt), p0, p1, cv.c.textFaint, tr(labels[i]));
     }
     ImGui::PopID();
@@ -144,6 +168,7 @@ bool primaryBtn(const Canvas& cv, const char* id, float x, float y, float w, flo
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton(id, ImVec2(p1.x - p0.x, p1.y - p0.y));
+  a11yName(a11y::Role::Button, tr(label));  // K-475 A8c
   const bool hv = ImGui::IsItemHovered();
   if (hv && hint) ui::Tooltip(tr(hint));
   const ImU32 bg = theme::mix(cv.c.accent, theme::pal().paper, hv ? 0.08f : 0.0f);
@@ -180,6 +205,7 @@ void controllerChip(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, floa
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton("##pctl", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  a11yName(a11y::Role::ComboBox, tr("Controller"), 0, chip);  // K-475 A8c: the chosen controller as the value
   const bool hv = ImGui::IsItemHovered();
   if (hv) ui::Tooltip(tr("Choose the DJ controller that drives the setup"));
   cv.dl->AddRectFilled(p0, p1, hv ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.28f) : cv.c.fieldBg, cv.d(3.0f));
@@ -217,32 +243,21 @@ void mappingButton(const Canvas& cv, Ed& e, float x, float y, float w, float h) 
 void armButton(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, float x, float y, float w, float h, const LiveView* lv) {
   const Model& m = e.m;
   const bool capturing = lv[0].capturing || lv[1].capturing;
-  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
-  ImGui::SetCursorScreenPos(p0);
-  traceRect("arm", p0, p1);
-  if (ImGui::InvisibleButton("##parm", ImVec2(p1.x - p0.x, p1.y - p0.y))) {
+  traceRect("arm", cv.p(x, y), cv.p(x + w, y + h));
+  // K-542: record arming is an [Off | On] pair in the record colour beside its name (it was a face with a red dot and a
+  // lit red edge); while a pass is being captured the name says so.
+  dusk::OnOffOpts oo;
+  oo.accent = cv.c.danger, oo.markDev = false;
+  const int pick = dusk::onOffDraw(cv, "##parm", x, y, w, h, capturing ? i18n::N_("Recording") : i18n::N_("Record"), m.armed, oo, [&](int) {
+    if (ImGui::IsItemHovered())
+      ui::Tooltip(tr("While Gridline records, an armed setup records what you play: both decks, scratches, cuts, cues and the mixer. "
+                     "A pattern that already holds a pass of this setup is kept: the new pass goes into a new pattern."));
+  });
+  if (pick >= 0) {
     Model nm = m;
-    nm.armed = !nm.armed;
+    nm.armed = pick == 1;
     commit(a, t, e, nm, nm.armed ? i18n::N_("Arm deck recording") : i18n::N_("Disarm deck recording"));
   }
-  const bool hv = ImGui::IsItemHovered();
-  if (hv)
-    ui::Tooltip(tr("While Gridline records, an armed setup records what you play: both decks, scratches, cuts, cues and the mixer. "
-                   "A pattern that already holds a pass of this setup is kept: the new pass goes into a new pattern."));
-  dusk::segFace(cv, p0, p1, false, hv, "", 10.0f);
-  if (m.armed) cv.dl->AddRect(p0, p1, theme::withAlpha(cv.c.danger, 0.75f), cv.d(3.0f));
-  const bool blink = capturing && std::fmod(ImGui::GetTime(), 1.0) < 0.5;
-  const ImVec2 lc = cv.p(x + 12, y + h * 0.5f);
-  if (m.armed) {
-    dusk::glowDot(cv.dl, lc, cv.d(3.6f), blink ? theme::withAlpha(cv.c.danger, 0.4f) : cv.c.danger, cv.c.dark);
-  } else {
-    cv.dl->AddCircleFilled(lc, cv.d(3.6f), cv.c.fieldBg, 14);
-    cv.dl->AddCircle(lc, cv.d(3.6f), cv.c.textFaint, 14, 1.0f);
-  }
-  ImGui::PushFont(m.armed ? app().fontBold : nullptr, cv.font(10.0f));
-  rowTxt(cv, ImGui::GetFont(), 10.0f, x + 22, y, h, m.armed ? cv.c.textHi : cv.c.textDim,
-         capturing ? tr("Recording") : m.armed ? tr("Record armed") : tr("Record off"));
-  ImGui::PopFont();
 }
 
 // J-159: what a pass becomes.
@@ -343,20 +358,21 @@ void pseg(App& a, const PluginTarget& t, const Canvas& cv, int param, float x, f
   auto desc = describeParam(s, pid);
   if (!desc || desc->choices.empty()) return;
   const int n = std::min(count, static_cast<int>(desc->choices.size()));
-  const int cur = std::clamp(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
+  const int cur = gl::clampSafe(static_cast<int>(std::lround(getParam(s, pid).value_or(0.0))), 0, n - 1);
   ImGui::PushID(param);
   const float cw = w / static_cast<float>(n);
+  dusk::segTrack(cv, cv.p(x, y), cv.p(x + w, y + h));  // K-544: one joined control
   for (int i = 0; i < n; ++i) {
     const float sx = x + cw * static_cast<float>(i);
     const ImVec2 p0 = cv.p(sx, y), p1 = cv.p(sx + cw - (i + 1 < n ? 1.0f : 0.0f), y + h);
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(p0);
-    if (ImGui::InvisibleButton("##pseg", ImVec2(p1.x - p0.x, p1.y - p0.y)) && i != cur) a.doc.setParam(pid, static_cast<double>(i), false);
+    const bool psegHit = ImGui::InvisibleButton("##pseg", ImVec2(cv.p(sx + cw, 0).x - p0.x, p1.y - p0.y)); pui::nameParamItem(pid, i); if (psegHit && i != cur) a.doc.setParam(pid, static_cast<double>(i), false);
     const bool hov = ImGui::IsItemHovered();
     if (i == 0) pui::devItemHere(pid);
     pui::paramMenuItem(a, pid, *desc);
-    segFaceL(cv, p0, p1, i == cur, hov, tr(labels[i]), pt);
-    if (hov) a.setHint(desc->name + ": " + desc->choices[static_cast<size_t>(i)]);
+    segCellL(cv, p0, p1, i == cur, hov, tr(labels[i]), pt);
+    if (hov) a.setHint(std::string(i18n::trParam(desc->name)) + ": " + i18n::tr(desc->choices[static_cast<size_t>(i)].c_str()));
     ImGui::PopID();
   }
   ImGui::PopID();
@@ -524,6 +540,7 @@ void tempoFader(const Canvas& cv, App& a, const PluginTarget& t, int d, float x,
   if (std::fabs(yv - ymid) > 1) cv.dl->AddRectFilled(cv.p(cx - 1.5f, std::min(ymid, yv)), cv.p(cx + 1.5f, std::max(ymid, yv)), deckColor(d, 0.9f), 1);
   ImGui::SetCursorScreenPos(cv.p(cx - 16, t0 - 10));
   ImGui::InvisibleButton("##ptempo", cv.sz(32, len + 20));
+  pui::describeParamItem(t.pid(kp));  // K-475
   const bool hv = ImGui::IsItemHovered(), ac = ImGui::IsItemActive();
   {
     const ParamId pid = t.pid(kp);
@@ -616,6 +633,7 @@ void jog(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, int d, float cx
   // the hand
   ImGui::SetCursorScreenPos(ImVec2(c.x - R, c.y - R));
   ImGui::InvisibleButton("##pplat", ImVec2(2 * R, 2 * R), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  a11yName(a11y::Role::Image, d == 0 ? tr("Record, deck A") : tr("Record, deck B"));  // K-475
   traceRect(d == 0 ? "platterA" : "platterB", ImVec2(c.x - R, c.y - R), ImVec2(c.x + R, c.y + R));
   const ImVec2 mp = ImGui::GetIO().MousePos;
   const float dx = mp.x - c.x, dy = mp.y - c.y;
@@ -680,6 +698,7 @@ void syncButton(const Canvas& cv, App& a, const PluginTarget& t, int d, float x,
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   const bool clicked = ImGui::InvisibleButton("##psync", ImVec2(p1.x - p0.x, p1.y - p0.y));
+  pui::describeParamItem(t.pid(ks));  // K-475
   const bool hv = ImGui::IsItemHovered();
   {
     const ParamId pid = t.pid(ks);
@@ -713,7 +732,7 @@ void modeToggle(const Canvas& cv, App& a, const PluginTarget& t, int d, int whic
 
 void deckKnob(const Canvas& cv, App& a, const PluginTarget& t, int d, int which, float cx, float y, float diam, float cell) {
   static const int kParam[4] = {DStartTime, DStopTime, DFeel, DJog};
-  static const char* const kLabel[4] = {i18n::N_("Start"), i18n::N_("Brake"), i18n::N_("Hand"), i18n::N_("Jog")};
+  static const char* const kLabel[4] = {C_("start position", "Start"), i18n::N_("Brake"), i18n::N_("Hand"), i18n::N_("Jog")};
   dusk::knob(a, t, cv, deckParam(d, kParam[which]), cx, y, diam, tr(kLabel[which]), cell);
 }
 // knob cell height for a diameter (cap, label, value)
@@ -745,6 +764,7 @@ void loopStepper(const Canvas& cv, App& a, const PluginTarget& t, int d, ImVec2 
   cv.dl->AddRect(f0, f1, lv.loopOn ? cv.c.onBorder : cv.c.fieldBorder, cv.d(3.0f));
   ImGui::SetCursorScreenPos(f0);
   ImGui::InvisibleButton("##plsz", ImVec2(std::max(1.0f, f1.x - f0.x), f1.y - f0.y));
+  pui::describeParamItem(t.pid(kl));  // K-475
   {
     const ParamId pid = t.pid(kl);
     if (auto desc = describeParam(a.doc.song(), pid)) pui::paramMenuItem(a, pid, *desc);
@@ -1067,6 +1087,7 @@ DeckRows deckCard(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, int d,
   // SYNC (48) and the four modes (28) spread over the body with equal gaps
   syncButton(cv, a, t, d, cx, yy, kCtlW, 48, lv);
   const float tg = (kBodyH - 48 - 4 * 28) / 4;
+  const dusk::OnOffBlock column(cx, kCtlW, {"KEY LOCK", "VINYL", "SLIP", "QUANT"});  // K-545: one pair width down the column
   for (int k = 0; k < 4; ++k) modeToggle(cv, a, t, d, k, cx, yy + 48 + tg + static_cast<float>(k) * (28 + tg), kCtlW, 28);
   // the dials, one column with equal steps over the body
   const float ks = (kBodyH - knobH(26)) / 3;
@@ -1111,6 +1132,7 @@ float oneDeckCard(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, float 
   jog(cv, a, t, e, d, platX + P * 0.5f, yy + bodyH * 0.5f, P * 0.5f - 9, lv);
   syncButton(cv, a, t, d, cx, yy, kCtlW, 48, lv);
   const float tg = (bodyH - 48 - 4 * 28) / 4;
+  const dusk::OnOffBlock column(cx, kCtlW, {"KEY LOCK", "VINYL", "SLIP", "QUANT"});  // K-545: one pair width down the column
   for (int k = 0; k < 4; ++k) modeToggle(cv, a, t, d, k, cx, yy + 48 + tg + static_cast<float>(k) * (28 + tg), kCtlW, 28);
   const float ks = (bodyH - knobH(28)) / 3;
   for (int k = 0; k < 4; ++k) deckKnob(cv, a, t, d, k, kx + kKnobW * 0.5f, yy + static_cast<float>(k) * ks, 28, kKnobW);
@@ -1161,7 +1183,7 @@ void answerNone(App& a, const PluginTarget& t, Ed& e) {
 }
 void answerUse(App& a, const PluginTarget& t, Ed& e) {
   const auto& prof = profiles();
-  const Profile& pick = prof[static_cast<size_t>(std::clamp(e.setupProfile, 0, static_cast<int>(prof.size()) - 1))];
+  const Profile& pick = prof[static_cast<size_t>(gl::clampSafe(e.setupProfile, 0, static_cast<int>(prof.size()) - 1))];
   Model m = e.m;
   m.asked = true;
   m.layout = e.setupLayout;
@@ -1179,6 +1201,7 @@ void midiField(const Canvas& cv, App& a, Ed& e, float x, float y, float w, float
   const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
   ImGui::SetCursorScreenPos(p0);
   if (ImGui::InvisibleButton("##pdevb", ImVec2(p1.x - p0.x, p1.y - p0.y)) && a.midi) ImGui::OpenPopup("##pdevpop");
+  a11yName(a11y::Role::ComboBox, tr("MIDI input"), 0, preview);  // K-475 A8c
   const bool hv = ImGui::IsItemHovered();
   if (hv) ui::Tooltip(tr("The MIDI input the controller is on"));
   cv.dl->AddRectFilled(p0, p1, hv ? theme::mix(cv.c.fieldBg, cv.c.raisedTop, 0.25f) : cv.c.fieldBg, cv.d(3.0f));
@@ -1257,8 +1280,9 @@ void picker(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, float x, flo
     const Profile& p = prof[static_cast<size_t>(i)];
     ImGui::PushID(i);
     ImGui::SetCursorScreenPos(cv.p(xx, yy));
-    if (ImGui::InvisibleButton("##card", cv.sz(cardW, cardH))) e.setupProfile = i;
+    const bool cardHit = ImGui::InvisibleButton("##card", cv.sz(cardW, cardH)); gsf::live::item(("profiles/profile[#option:" + std::to_string(i) + "]").c_str()); if (cardHit) e.setupProfile = i;
     const bool sel = e.setupProfile == i;
+    a11yName(a11y::Role::Radio, profileTitle(p), sel ? a11y::state::Selected : 0, tr(p.note));  // K-475 A8c: a controller profile
     ImGui::PopID();
     dusk::card(cv, xx, yy, cardW, cardH, sel);
     if (sel) cv.dl->AddRect(cv.p(xx, yy), cv.p(xx + cardW, yy + cardH), cv.c.accent, cv.d(5.0f), 0, cv.d(2.0f));
@@ -1269,7 +1293,7 @@ void picker(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, float x, flo
     xx += cardW + gap;
   }
   yy += cardH + 28;
-  const Profile& pick = prof[static_cast<size_t>(std::clamp(e.setupProfile, 0, n - 1))];
+  const Profile& pick = prof[static_cast<size_t>(gl::clampSafe(e.setupProfile, 0, n - 1))];
   // layout (one deck: which side plays it) | MIDI input, on the cards' outer edges
   cap(cv, rx, yy, 28, tr("LAYOUT"));
   static const char* const kLayouts[2] = {i18n::N_("Two decks"), i18n::N_("One deck")};
@@ -1294,6 +1318,7 @@ void picker(const Canvas& cv, App& a, const PluginTarget& t, Ed& e, float x, flo
     yy += bh + 10;
     ImGui::SetCursorScreenPos(cv.p(cx - 40, yy));
     if (ImGui::InvisibleButton("##pcancel", cv.sz(80, 20))) e.setup = false;
+    a11yName(a11y::Role::Button, tr("Cancel"));  // K-475
     cenTxt(cv, app().fontRegular, 10.0f, cx, yy + 10, ImGui::IsItemHovered() ? cv.c.text : cv.c.textFaint, tr("Cancel"));
   }
 }

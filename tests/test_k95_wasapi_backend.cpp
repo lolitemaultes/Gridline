@@ -1,11 +1,15 @@
 // Gridline — K-95 unit tests: WASAPI Exclusive format negotiation, sample packing
 // (F32 / PCM32 / PCM24 / PCM24-in-32 / PCM16), period & latency math, HRESULT
 // classification, exclusive->shared fallback state machine, and settings persistence.
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Check.h"
@@ -120,6 +124,99 @@ void testFormatNegotiation() {
   }
 }
 
+// K-585: a 5.1 or 7.1 device is told where its channels go, not that it is a stereo one.
+void testChannelMasks() {
+  // The Windows speaker bits in the order the channels are interleaved.
+  constexpr uint32_t kFL = 0x1, kFR = 0x2, kFC = 0x4, kLfe = 0x8, kBL = 0x10, kBR = 0x20, kSL = 0x200, kSR = 0x400;
+  auto bits = [](uint32_t m) {
+    int n = 0;
+    for (; m; m &= m - 1) ++n;
+    return n;
+  };
+  auto first = [](int ch) { return channelMasks(ch).mask[0]; };
+  expect(first(1) == kFC && channelMasks(1).count == 1, "masks: mono is the front centre");
+  expect(first(2) == (kFL | kFR) && channelMasks(2).count == 1, "masks: stereo is front left and right");
+  const ChannelMasks m51 = channelMasks(6);
+  expect(m51.count == 2 && m51.mask[0] == (kFL | kFR | kFC | kLfe | kSL | kSR), "masks: 5.1 names the side pair first, as an exported 5.1 file does");
+  expect(m51.count == 2 && m51.mask[1] == (kFL | kFR | kFC | kLfe | kBL | kBR), "masks: 5.1 then the back pair, for devices that know only that");
+  expect(first(8) == (kFL | kFR | kFC | kLfe | kBL | kBR | kSL | kSR), "masks: 7.1 names all eight speakers");
+  for (int ch : {3, 4, 5, 7, 10, 12, 16, 32}) {
+    const ChannelMasks m = channelMasks(ch);
+    expect(m.count == 1 && m.mask[0] == 0, ("masks: " + std::to_string(ch) + " outputs are no speaker layout: none is named").c_str());
+  }
+  for (int ch = 1; ch <= 32; ++ch) {
+    const ChannelMasks m = channelMasks(ch);
+    for (int k = 0; k < m.count; ++k)
+      expect(m.mask[k] == 0 || bits(m.mask[k]) == ch, ("masks: as many speakers as channels, " + std::to_string(ch)).c_str());
+  }
+
+  NegotiatedFormat neg;
+  std::vector<uint32_t> asked;
+  // A 5.1 device that names its surrounds "back" and takes 24-bit only.
+  bool ok = negotiateFormat(FormatRequest{48000, 6, 0}, [&](const FormatCandidate& c) {
+    asked.push_back(c.channelMask);
+    return c.channels == 6 && c.format == SampleFormat::Pcm24 && c.channelMask == 0x3F;
+  }, neg);
+  expect(ok && neg.channels == 6 && neg.channelMask == 0x3F && neg.format == SampleFormat::Pcm24 && neg.exactRate,
+         "masks: a 5.1 device that takes only the back pair opens with it");
+  expect(asked.size() == 6 && asked[0] == 0x60F && asked[1] == 0x3F, "masks: both 5.1 names are asked in each format");
+  ok = negotiateFormat(FormatRequest{48000, 8, 0}, [](const FormatCandidate& c) { return c.channelMask == 0x63F; }, neg);
+  expect(ok && neg.channels == 8 && neg.channelMask == 0x63F, "masks: a 7.1 device opens as 7.1");
+  asked.clear();
+  ok = negotiateFormat(FormatRequest{48000, 2, 0}, [&](const FormatCandidate& c) { asked.push_back(c.channelMask); return false; }, neg);
+  expect(!ok && asked.size() == 20 && asked[0] == 0x3, "masks: a stereo device is asked exactly as before (5 formats at 4 rates)");
+}
+
+// K-585: a surround project opens the outputs set in Settings, a stereo project two as before.
+void testExclusiveOutputs() {
+  for (int set : {2, 4, 6, 8}) {
+    expect(exclusiveOutputs(false, set) == 2, ("outputs: a stereo project asks for two, " + std::to_string(set) + " set").c_str());
+    expect(exclusiveOutputs(true, set) == set, ("outputs: a surround project asks for the " + std::to_string(set) + " set").c_str());
+  }
+  expect(exclusiveOutputs(true, 0) == 2 && exclusiveOutputs(true, 1000) == 32, "outputs: kept between 2 and 32");
+
+  // Every channel lands in its own place, in every format.
+  constexpr int kN = 16, kCh = 6;
+  std::vector<float> in(kN * kCh);
+  for (int i = 0; i < kN; ++i)
+    for (int c = 0; c < kCh; ++c) in[static_cast<size_t>(i * kCh + c)] = static_cast<float>(0.1 * (c + 1)) * (i % 2 ? -1.f : 1.f);
+  for (SampleFormat f : {SampleFormat::Float32, SampleFormat::Pcm24In32, SampleFormat::Pcm24, SampleFormat::Pcm32, SampleFormat::Pcm16}) {
+    std::vector<unsigned char> buf(static_cast<size_t>(kN * kCh * formatContainerBytes(f)));
+    packInterleaved(in.data(), kN, f, kCh, buf.data());
+    std::vector<float> l(kN * kCh), r(kN * kCh);
+    unpackToFloat(buf.data(), f, 1, kN * kCh, l.data(), r.data());
+    bool ok = true;
+    for (size_t i = 0; i < in.size(); ++i) ok = ok && near(in[i], l[i], 1.0f / 16384.0f);
+    expect(ok, (std::string("outputs: six channels keep their places in ") + formatName(f)).c_str());
+  }
+
+#ifndef _WIN32
+  // The simulated device: what is asked, what opens, and which callback plays.
+  static std::atomic<int> multi{0}, stereo{0};
+  auto run = [](const char* device, int channels, bool withMulti) {
+    setenv("GRIDLINE_FAKE_WASAPI", device, 1);
+    multi = 0, stereo = 0;
+    ExclusiveHost host;
+    Config cfg;
+    cfg.channels = channels;
+    if (withMulti) cfg.multi = [](void*, float*, int, int ch) { multi = ch; };
+    int got = 0;
+    if (host.open(cfg, [](void*, float*, float*, int) { stereo = 1; }, nullptr) && host.start()) {
+      got = host.outputs();
+      for (int k = 0; k < 400 && multi == 0 && stereo == 0; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    host.close();
+    unsetenv("GRIDLINE_FAKE_WASAPI");
+    return got;
+  };
+  expect(run("open:6", 6, true) == 6 && multi == 6 && stereo == 0, "outputs: a 5.1 device opens with six and plays all of them");
+  expect(run("open:2", 6, true) == 2 && multi == 0 && stereo == 1, "outputs: a device that refuses six opens in stereo");
+  expect(run("open:8", 2, true) == 2 && multi == 0 && stereo == 1, "outputs: two asked, two opened, whatever the device has");
+  expect(run("open:8", 6, false) == 2 && multi == 0 && stereo == 1, "outputs: without a way to play six, stereo");
+  expect(run("1", 6, true) == 0, "outputs: no device, nothing opens");
+#endif
+}
+
 void testLatencyMath() {
   expect(framesToHns(480, 48000) == 100000, "latency: 480 frames @ 48kHz = 10 ms (100,000 HNS)");
   expect(hnsToFrames(100000, 48000) == 480, "latency: 100,000 HNS @ 48kHz = 480 frames");
@@ -195,6 +292,8 @@ void testSettingsPersistence() {
 int main() {
   testSamplePacking();
   testFormatNegotiation();
+  testChannelMasks();
+  testExclusiveOutputs();
   testLatencyMath();
   testFallbackStateMachine();
   testSettingsPersistence();

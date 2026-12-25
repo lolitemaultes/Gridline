@@ -1,0 +1,23 @@
+# K-544 (coordinator 12-17): column edges still allowed, exactly: type <TAB> box <TAB> box below (crawl px, x,y wxh).
+# Shrink-only: take a row off when its pair is fixed; never add one.
+gl.acid	800,414 50x20	802,442 48x22
+gl.acid	856,414 50x20	854,442 48x22
+gl.edison	122,18 30x28	122,62 26x26
+gl.edison	54,18 30x28	57,62 26x26
+gl.emphasis	626,462 60x26	626,500 56x26
+gl.gms	304,212 22x22	301,240 25x22
+gl.gms	304,440 22x22	301,468 25x22
+gl.gms	512,212 22x22	509,240 25x22
+gl.gms	512,440 22x22	509,468 25x22
+gl.gms	720,212 22x22	717,240 25x22
+gl.gms	720,440 22x22	717,468 25x22
+gl.gms	928,212 22x22	925,240 25x22
+gl.gms	928,440 22x22	925,468 25x22
+gl.gms	96,212 22x22	93,240 25x22
+gl.gms	96,440 22x22	93,468 25x22
+gl.matrixfm	388,302 53x22	386,336 56x18
+gl.matrixfm	388,394 53x22	386,428 56x18
+gl.plasma	676,110 168x18	672,128 176x36
+gl.plasma	888,110 168x18	884,128 176x36
+gl.slicer	605,18 28x26	608,60 24x24
+gl.vocoder	840,406 60x22	838,444 61x22

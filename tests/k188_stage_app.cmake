@@ -7,6 +7,7 @@
 #   4. a near miss next to another track never leaves the two overlapping;
 #   5. Esc during a drag puts the track back;
 #   6. keys: Tab picks a track, the arrows move it, 0 resets it, M mutes it;
+#      Alt+Up and the palette's level rows change its level;
 #   7. a click on the floor selects nothing; the Stage draws while playing.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P k188_stage_app.cmake
 cmake_minimum_required(VERSION 3.16)
@@ -206,6 +207,29 @@ sdump(keys 2)
 check("M mutes it" s_muted${t} EQUAL 1)
 sdump(keys 3)
 check("Tab moves to another track (${t} to ${s_focus})" NOT s_focus EQUAL t)
+
+# K-563: the level keys: Alt+Up as before, and the command palette's rows (they run the command without a key).
+run(level 1440x900 80 "6 focus Mixer\n8 move ${AX} ${AY}\n10 down 0\n11 up 0\n14 stage\n16 mod alt 1\n18 key up\n20 mod alt 0\n24 stage\n30 palette run cmd:stage.levelUp\n44 stage\n50 palette run cmd:stage.levelDown\n54 stage\n60 palette run cmd:stage.levelDown\n74 stage\n" --show mixer --show stage)
+sdump(level 0)
+set(t "${s_focus}")
+set(v0 "${s_vol${t}}")
+set(d0 "${s_depth${t}}")
+sdump(level 1)
+set(v1 "${s_vol${t}}")
+check("Alt+Up: a little louder, not moved (${v0} to ${v1}, depth ${s_depth${t}})" v1 GREATER v0 AND s_depth${t} EQUAL d0)
+sdump(level 2)
+set(v2 "${s_vol${t}}")
+check("Louder from the command palette: a little louder again (${v1} to ${v2})" v2 GREATER v1 AND s_depth${t} EQUAL d0)
+sdump(level 4)
+set(v4 "${s_vol${t}}")
+check("Quieter from the command palette, twice: back to the start (${v2} to ${v4})" v4 LESS v1)
+
+# K-563: in the Tracker, from its Mix page, the palette's Stage rows open the Stage page and run there.
+run(trackerpal 1440x900 60 "6 tracker page Mix\n12 stage select 2\n16 stage\n20 palette run cmd:stage.mute\n40 stage\n" --layout tracker)
+sdump(trackerpal 0)
+set(m0 "${s_muted2}")
+sdump(trackerpal 1)
+check("Tracker: the palette's Mute on the Stage runs (${m0} to ${s_muted2}, stage open ${s_open})" s_open EQUAL 1 AND m0 EQUAL 0 AND s_muted2 EQUAL 1)
 
 # ---- 7. a click on the floor selects nothing; playing ----
 math(EXPR fy "${TY0} - 40")

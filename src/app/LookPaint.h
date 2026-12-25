@@ -37,8 +37,20 @@ void gradCircle(ImDrawList* dl, ImVec2 c, float r, ImU32 top, ImU32 bottom);
 // Soft drop shadow under a rounded rect: `spread` px of falloff, `dy` offset.
 void shadowRect(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, float spread, float dy, float strength);
 void shadowCircle(ImDrawList* dl, ImVec2 c, float r, float spread, float dy, float strength);
+// K-588: one bar's place across a meter of nch bars, on whole device pixels: every bar equally wide, what is left over goes
+// to the gap (at least `gap`).
+struct MeterLane {
+  float p0, p1;
+};
+float meterInset(float lane);  // a meter bar's margin in its well: 1 px, less where the well is so narrow that the bar would fill under half of it
+MeterLane meterLane(float p0, float p1, int ch, int nch, float gap);
 // Inner shadow along the top edge of a rounded rect (recessed look).
-void innerShadow(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, float depth, float strength);
+// `toBottom`: the side lines run straight down to p1.y, for a box whose own bottom line meets them (a section, K-538);
+// otherwise they follow the lower corners (K-570 e, K-536: InsetShadow.h).
+void innerShadow(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, float depth, float strength, bool toBottom = false);
+// K-658: a read-out's (LCD's) well: the same shade, closed all round. The shade of the other wells runs open at the
+// bottom (light from above); under digits on a light panel that looked like a missing edge.
+void readoutWell(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float r, ImU32 fill, float depth, float strength);
 void innerShadowCircle(ImDrawList* dl, ImVec2 c, float r, float depth, float strength);
 // Fill between a polyline and baseY: ct at the curve, cb at the base (no seams).
 void fillUnder(ImDrawList* dl, const ImVec2* pts, int n, float baseY, ImU32 ct, ImU32 cb);

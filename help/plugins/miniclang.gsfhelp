@@ -1,0 +1,80 @@
+--- topic
+id: plugin[gl.miniclang]
+kind: window
+title: Clang
+summary: A ring modulator with a built-in carrier or a sidechain carrier.
+keywords: [ring modulator, metallic, sidechain, tremolo]
+tags: [plugins, effects]
+status: draft
+---
+The carrier's pitch, wave and stereo spread apply only to the built-in oscillator, and Bias blends from full ring modulation towards tremolo. With the sidechain as the source and nothing routed to it, the carrier is silent.
+
+--- topic
+id: plugin[gl.miniclang]/params/frequency
+kind: pluginParam
+param: 0
+title: Frequency
+summary: The pitch of the ring modulator's carrier.
+keywords: [frequency, carrier]
+tags: [plugins, effects]
+status: draft
+---
+The sidechain source ignores it.
+
+--- topic
+id: plugin[gl.miniclang]/params/shape
+kind: pluginParam
+param: 1
+title: Shape
+summary: The carrier's wave: sine, triangle, square or ramp.
+keywords: [shape, wave]
+tags: [plugins, effects]
+status: draft
+---
+The sidechain source ignores it.
+
+--- topic
+id: plugin[gl.miniclang]/params/bias
+kind: pluginParam
+param: 2
+title: Bias
+summary: Blends from full ring modulation towards tremolo and the dry sound.
+keywords: [bias, tremolo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniclang]/params/spread
+kind: pluginParam
+param: 3
+title: Spread
+summary: Tunes the right carrier slightly higher for a wider sound.
+keywords: [spread, stereo]
+tags: [plugins, effects]
+status: draft
+---
+The sidechain source ignores it.
+
+--- topic
+id: plugin[gl.miniclang]/params/source
+kind: pluginParam
+param: 4
+title: Source
+summary: Uses the built-in oscillator or the sidechain as the carrier.
+keywords: [source, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+With no sidechain routed, the carrier is silent.
+
+--- topic
+id: plugin[gl.miniclang]/params/mix
+kind: pluginParam
+param: 5
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

@@ -1,6 +1,7 @@
 // Gridline — control bar, settings panel and routing of installed plugins'
 // windows (see PluginWindowBar.h). Window-system independent.
 #include "PluginWindowBar.h"
+#include "ModLearn.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -86,6 +87,8 @@ void drawGear(ImDrawList* dl, ImVec2 c, float r, ImU32 col) { ui::drawIconFitC(d
 
 void drawPower(ImDrawList* dl, ImVec2 c, float r, ImU32 col) { ui::drawIconGlyph(dl, ui::Icon::Power, c, r * 7.0f / 5.5f, 1.8f, col); }
 
+ImFont* fr0(App& a) { return a.fontRegular ? a.fontRegular : ImGui::GetFont(); }
+
 void drawBar(pluginbar::Bar& w, host::HostedInstance* hi) {
   App& a = *w.app;
   const BarLook K;
@@ -96,6 +99,34 @@ void drawBar(pluginbar::Bar& w, host::HostedInstance* hi) {
   const float W = static_cast<float>(w.L.w), H = static_cast<float>(w.L.bar.h);
   dl->AddRectFilledMultiColor(ImVec2(o.x, by), ImVec2(o.x + W, by + H), K.top, K.top, K.bottom, K.bottom);
   dl->AddLine(ImVec2(o.x, by + 0.5f), ImVec2(o.x + W, by + 0.5f), K.edge, 1.0f);
+  // K-476 M3 (touch to link): while a modulation source is dragged, or armed for this plugin, the bar is
+  // one line saying what to do (its buttons come back after); Esc here cancels too.
+  if (const std::string line = modlearn::barLine(t); !line.empty()) {
+    const bool armed = modlearn::armedFor(t);
+    if (armed && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) modlearn::cancel();
+    ImFont* f = fr0(a);
+    const float fs = 12.0f, room = W - 24;
+    const ImU32 col = armed ? K.lcdText : K.text;
+    // One line when it fits; else two (the bar of a narrow window has two rows): split where the
+    // sentence turns ("... LFO 1" / "(Esc to cancel)", "... LFO 1," / "then move a control").
+    size_t cut = line.find(" (");
+    if (cut == std::string::npos) cut = line.find(", ");
+    const bool two = f->CalcTextSizeA(fs, 1e9f, 0, line.c_str()).x > room && cut != std::string::npos && H >= 2 * fs + 12;
+    ImGui::PushFont(f, fs);
+    if (two) {
+      const std::string a1 = theme::fitText(line.substr(0, line[cut] == ',' ? cut + 1 : cut).c_str(), room);
+      const std::string a2 = theme::fitText(line.substr(cut + (line[cut] == ',' ? 2 : 1)).c_str(), room);
+      ImGui::PopFont();
+      const float mid = by + H * 0.5f;
+      centredText(dl, f, fs, ImVec2(o.x + 12, mid - fs - 2), ImVec2(o.x + W - 12, mid - 1), col, a1.c_str());
+      centredText(dl, f, fs, ImVec2(o.x + 12, mid + 1), ImVec2(o.x + W - 12, mid + fs + 2), col, a2.c_str());
+    } else {
+      const std::string fitted = theme::fitText(line.c_str(), room);
+      ImGui::PopFont();
+      centredText(dl, f, fs, ImVec2(o.x + 12, by), ImVec2(o.x + W - 12, by + H), col, fitted.c_str());
+    }
+    return;
+  }
   const lay::BarLayout B = lay::layoutBar(w.L.w, t.isChannel(), w.dock);
   auto R = [&](lay::BarItem it, ImVec2& p0, ImVec2& p1) {
     const lay::Rect& r = B.items[it];
@@ -246,9 +277,9 @@ void drawBar(pluginbar::Bar& w, host::HostedInstance* hi) {
     R(lay::kBarCpu, p0, p1);
     float avg = 0, pk = 0;
     hostedui::cpuLoad(a, t, hi, avg, pk);
-    dl->AddRectFilled(p0, p1, K.lcd, 3.0f);
-    const float fillW = std::clamp(avg, 0.0f, 1.0f) * (p1.x - p0.x);
-    dl->AddRectFilled(ImVec2(p0.x, p1.y - 3), ImVec2(p0.x + fillW, p1.y), avg > 0.5f ? K.warn : K.btnOn, 1.0f);
+    dl->AddRectFilled(p0, p1, K.lcd, lay::kBarBoxRound);
+    const lay::LoadLine load = lay::loadLine(p0.x, p1.x, avg);
+    if (load.x1 > load.x0) dl->AddRectFilled(ImVec2(load.x0, p1.y - 3), ImVec2(load.x1, p1.y), avg > 0.5f ? K.warn : K.btnOn, 1.0f);
     const bool stuck = hi->backend()->notResponding();  // (its process is busy: Gridline goes on, the window still closes)
     char line[64];
     const double sr = hi->backend()->sampleRate() > 0 ? hi->backend()->sampleRate() : 48000.0;
@@ -314,7 +345,7 @@ void hidePanel(App& a, const PluginTarget& t) {
 // The window to show for an installed plugin: its own interface unless it
 // has none, the generic editor is chosen, or it is not running.
 bool wantsNative(App& a, const PluginTarget& t) {
-  const PluginState* st = t.state(a.doc.song());
+  const PluginState* st = t.state(a.doc);
   if (!st || !isHostedType(st->type)) return false;
   host::HostedInstance* hi = hostedInstanceFor(a, t);
   if (!hi || hi->crashed()) return false;  // Gridline's panel explains (missing / crashed)
@@ -387,7 +418,7 @@ void reopenPending(App& a) {
     for (const auto& c : s.channels)
       if (PluginTarget{c.id, -1}.key() == it->first.second) found = {c.id, -1};
     for (const auto& m : s.mixer)
-      for (int k = 0; k < kEffectSlots && k < static_cast<int>(m.slots.size()); ++k)
+      for (int k = 0; k < static_cast<int>(m.slots.size()); ++k)
         if (PluginTarget{m.id, k}.key() == it->first.second) found = {m.id, k};
     if (found.owner == kNoId) done = true;
     if (!done) {

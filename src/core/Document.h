@@ -2,8 +2,10 @@
 // edit a project; every method below records one undoable Command (UN-01).
 #pragma once
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "Automation.h"
 #include "Params.h"
@@ -17,6 +19,16 @@ namespace gl {
 // and cloned channels are named), one of the instrument's factory preset names,
 // or the stem of its sample. Anything else is a name the user typed.
 bool channelNameIsAutomatic(const Channel& c);
+
+// What became of an edit: done, or refused with the reason (English, as App::notify takes it: "This track is locked:
+// Drums"). The person has been told already (Document::onLocked); a command stops there and reports nothing done.
+struct EditResult {
+  std::string reason;  // "": done
+  operator bool() const { return reason.empty(); }
+};
+
+// What whole-song edits (editSong, and their undo and redo) took out of the song while a frame is drawn.
+struct ReplacedParts;
 
 class Document {
  public:
@@ -40,6 +52,28 @@ class Document {
     return revision_ != rev && revision_ == levelTail_ && rev >= levelRunStart_ && rev <= revision_;
   }
 
+  // K-471 P2: true when every change since revision `rev` was a plain parameter value edit (setParam of a
+  // channel or mixer track parameter, alone or with the rest of its linked mixer group: not in another
+  // group, nothing else changed with it), so a player can write those values into what it built at `rev`
+  // instead of rebuilding. `ids` gets the parameters changed since `rev` (K-471 P5: not the run's earlier
+  // ones, so one that needs a build does not make every later one build). False after any other change
+  // and when nothing changed.
+  bool paramsOnlySince(uint64_t rev, std::vector<ParamId>* ids = nullptr) const {
+    if (revision_ == rev || revision_ != paramTail_ || rev < paramRunStart_ || rev > revision_) return false;
+    if (ids) {
+      ids->clear();
+      for (const auto& [id, at] : paramRun_)
+        if (at > rev) ids->push_back(id);
+    }
+    return true;
+  }
+  // K-471 P2: the revision, except that a run of plain value edits (paramsOnlySince) keeps the revision
+  // before the run (a send level, which may add or drop a send, does not). What a view works out of the
+  // song's shape (which tracks play which strips, the automation fold, the project's end) keyed on this is
+  // kept across a knob drag instead of being worked out again every frame of it. (Values themselves are
+  // read from the song as it is.)
+  uint64_t shapeRevision() const { return revision_ == paramTail_ && !paramRunShapes_ ? paramRunStart_ : revision_; }
+
   // --- generic object edits ------------------------------------------------
   // `fn` mutates a copy of the object; the change is recorded with `label`.
   // A non-zero mergeKey folds consecutive edits with the same key (drags).
@@ -52,11 +86,54 @@ class Document {
                       uint64_t mergeKey = 0);
   bool editPlaylistTrack(int index, const std::string& label, const std::function<void(PlaylistTrack&)>& fn);
   // Whole-song edit (snapshot) for rare global operations.
-  void editSong(const std::string& label, const std::function<void(Song&)>& fn);
+  // Refused (a locked track, K-581): nothing is changed, and ids handed out in `fn` name nothing.
+  EditResult editSong(const std::string& label, const std::function<void(Song&)>& fn);
   // K-102: an edit of the song's harmony (key and chord tracks) as one step. `fn` edits a copy and may
   // hand out ids from `ids` (Song::allocateId with this song's id partition); a non-zero mergeKey folds
   // consecutive edits with the same key (a chord drag). False when nothing changed.
   bool editHarmony(const std::string& label, const std::function<void(Harmony& h, Song& ids)>& fn, uint64_t mergeKey = 0);
+  // K-581: a locked playlist track keeps its clips (core/ClipLock.h). An edit that would change them is not made: the
+  // whole edit, or in editClips the locked clips' part. `onLocked` tells the person which track it was.
+  std::function<void(const std::string& track, const std::string& kept)> onLocked;  // (kept: the pattern, audio or automation clip not deleted)
+  // `arrangement`: the track's, in Song::arrangements, when it is not the one shown.
+  void refuseLocked(int track, const std::string& kept = {}, int arrangement = -1);
+  // A whole-song edit replaces the lists it changed. The interface draws from those lists, and an edit made from inside
+  // a menu or a row (a loop over the channels, say) would leave the rest of that frame reading freed memory. While one
+  // of these lives (the app's frame), the replaced lists stay readable, as they were, and go when the outermost one
+  // ends; without one (tests, renders, a server without a window) they are freed at once. Moved, never copied; at most
+  // kReplacedMax edits a frame are kept (a script's thousands are not: nothing drawn still reads the later ones).
+  // Not for references into one object that an edit of that object changes (editChannel, editPattern, ...), nor for a
+  // list that addChannel and its like grow or shrink in place: there, take ids, or App::later.
+  static constexpr size_t kReplacedMax = 16;
+  class FrameScope {
+   public:
+    explicit FrameScope(Document& d);
+    ~FrameScope();
+    FrameScope(const FrameScope&) = delete;
+    FrameScope& operator=(const FrameScope&) = delete;
+
+   private:
+    std::shared_ptr<ReplacedParts> parts_;
+  };
+  size_t replacedKept() const;  // edits whose replaced lists are kept now
+  // For a command made of other edits: runs them; refused when one of them was. What a command reports as done
+  // comes from this or from editSong's result, never from having tried.
+  EditResult attempt(const std::function<void()>& edits);
+  uint64_t lockedCount() const { return lockedCount_; }  // refusals so far, and the last one's track
+  int lockedTrack() const { return lockedTrack_; }
+  int lockedArrangement() const { return lockedArrangement_; }
+  const std::string& lockedText() const { return lockedText_; }  // its name, with the arrangement's when that is not shown
+  // Edits that may change a locked track's clips: a version of the whole song coming back, recorded takes.
+  class PastLocks {
+   public:
+    explicit PastLocks(Document& d) : d_(d) { ++d_.pastLocks_; }
+    ~PastLocks() { --d_.pastLocks_; }
+    PastLocks(const PastLocks&) = delete;
+    PastLocks& operator=(const PastLocks&) = delete;
+
+   private:
+    Document& d_;
+  };
   // K-18: records a ready-made command (applied now), e.g. one that also moves files on disk
   // (fileops::FileMoveCommand). Never joined with a pointer gesture.
   void execute(CommandPtr cmd) { exec(std::move(cmd), false); }
@@ -201,6 +278,10 @@ class Document {
   bool addNoteFx(ObjectId channel, const std::string& type, int index = -1);
   bool removeNoteFx(ObjectId channel, int index);
   bool moveNoteFx(ObjectId channel, int from, int to);
+  // K-630: a copy of `from` with its settings at `to` (-1: right behind it); false when full.
+  bool copyNoteFx(ObjectId channel, int from, int to = -1);
+  // K-630: switches one on or off (off: the notes pass it by; settings, place and links stay).
+  bool setNoteFxOn(ObjectId channel, int index, bool on);
   // Replaces a note processor's whole state (data edits, presets) as one step.
   bool setNoteFxState(ObjectId channel, int index, const PluginState& state, const std::string& label,
                       uint64_t mergeKey = 0);
@@ -242,6 +323,10 @@ class Document {
   // K-141: per-step data (UndoStack::note); `i` indexes history().labels().
   StepNote* stepNote(size_t i, NoteSlot slot) const { return undo_.note(i, slot); }
   void setStepNote(size_t i, NoteSlot slot, StepNotePtr n) { undo_.setNote(i, slot, std::move(n)); }
+  // K-479 P6b: a note for the step the edits made so far become: outside a group the newest step's now; inside one, the
+  // step the outermost group makes when it ends (none when it makes no step, or is cancelled). An assistant's call is
+  // such a group ("AI: ..."), and a capture inside it must mark the step it ends up in.
+  void setStepNoteOnCommit(NoteSlot slot, StepNotePtr n);
   void touchStepNote(size_t i) { undo_.touchBytes(i); }
   // K-141: forgets the history (the song stays; modified stays as it was). A project that starts
   // being shared: its solo steps cannot be undone safely for collaborators.
@@ -284,6 +369,11 @@ class Document {
   // session can file the changes made so far under the previous step).
   std::function<bool(int dir)> historyHook;
   std::function<void()> beforeChange;
+  // K-94: playlist tracks were inserted or deleted, by an edit, undo, redo or a collaborator: to[old index] = new index,
+  // -1: gone (core/TrackOrder.h trackMoves). For what the app counts by track number: selections, a rename being typed.
+  std::function<void(const std::vector<int>& to)> tracksMoved;
+  // The same, and also told when tracks changed places (trackorder::trackPlaces): for what nobody else keeps with its track.
+  std::function<void(const std::vector<int>& to)> tracksPlaced;
   // Moves the history position without applying commands (see historyHook). K-141: with
   // `scratch`, the step's command is reverted / applied there (UndoStack::stepPosition).
   bool stepHistory(int dir, Song* scratch = nullptr);
@@ -317,6 +407,8 @@ class Document {
   void markUnsaved() { savedSerial_ = ~uint64_t{0}; }  // K-39: a recovered project is not on disk yet
 
  private:
+  int pastLocks_ = 0, lockedTrack_ = -1;
+  uint64_t lockedCount_ = 0;
   void exec(CommandPtr cmd, bool mayJoin = true, bool clipLevels = false);
   // J-193: applies `cmd`; when it changed the tempo map, the audio clips that
   // do not follow the tempo keep their audio (refitClipsToTempo) in the same
@@ -330,10 +422,15 @@ class Document {
   // K-247: records a change of song.lfos and song.modLinks (and nextId) as one step.
   void setLfoBoard(std::vector<SongLfo> lfos, std::vector<ModLink> links, ObjectId nextId, const std::string& label, uint64_t mergeKey);
   Song song_;
+  std::shared_ptr<ReplacedParts> replaced_ = newReplacedParts();  // (shared with the commands that fill it)
+  static std::shared_ptr<ReplacedParts> newReplacedParts();
   std::string linkRefusal_;  // K-247
   // 0.7.8: every effect slot gets a uid of its own after each change: new ones a fresh one, and of two
   // with the same uid (a copy) the one where it was before keeps it (slotAt_).
   void tagSlots();
+  void followTracks(bool tell = true);
+  std::vector<uint64_t> trackTrace_;
+  int traceArrangement_ = -1;
   std::unordered_map<uint64_t, std::pair<ObjectId, int>> slotAt_;
   UndoStack undo_;
   std::vector<std::unique_ptr<GroupCommand>> groups_;
@@ -345,6 +442,7 @@ class Document {
     bool quiet = false;  // made in a QuietPlacements scope (or a cancelled group)
   };
   std::vector<Placement> placed_;
+  std::vector<std::pair<NoteSlot, StepNotePtr>> commitNotes_;  // K-479 P6b: setStepNoteOnCommit inside a group
   int quietPlacements_ = 0;
   void notePlaced(ObjectId owner, int slot, const std::string& type);
   void flushPlaced();
@@ -364,6 +462,16 @@ class Document {
   bool tempoMapOk_ = false;
   // J-196: the current run of clip level edits: revisions (levelRunStart_, levelTail_].
   uint64_t levelRunStart_ = 0, levelTail_ = ~uint64_t{0};
+  // K-471 P2: the current run of plain parameter value edits: revisions (paramRunStart_, paramTail_] and
+  // the parameters they changed, each with the revision of its last change (at most kParamRunMax; a longer run is no run).
+  static constexpr size_t kParamRunMax = 64;
+  uint64_t paramRunStart_ = 0, paramTail_ = ~uint64_t{0};
+  std::vector<std::pair<ParamId, uint64_t>> paramRun_;
+  bool paramRunShapes_ = false;  // the run changed a send level (shapeRevision)
+  void noteParamEdit(ParamId id, uint64_t revBefore, bool keptSendsMoved);
+  int lockedArrangement_ = -1;  // K-581: with lockedTrack_
+  std::string lockedText_;
+  void applySong(const std::string& label, const std::function<void(Song&)>& fn);
 };
 
 // J-196: `a` and `b` differ at most in their levels: gain, fade lengths (and

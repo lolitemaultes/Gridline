@@ -4,31 +4,31 @@
     "homepage": "https://github.com/lolitemaultes/Gridline/blob/main/docs/gridline-suite.md",
     "license": "GPL-3.0-or-later",
     "notes": [
-        "@SUITE_NAME@ is copied into %LOCALAPPDATA%\\Programs\\Common\\VST3 and ...\\CLAP; rescan plugins in your music program.",
-        "The Gridline app (scoop gridline) already carries these plugins: install one or the other."
+        "Every plugin of @SUITE_NAME@ is copied, one file each, into %LOCALAPPDATA%\\Programs\\Common\\VST3\\@SUITE_NAME@ and ...\\CLAP\\@SUITE_NAME@; rescan plugins in your music program.",
+        "To take only some plugins, use Gridline (Settings > Files > Plugins for other programs) or the @SUITE_NAME@ setup instead; they use the same folders."
     ],
-    "url": "https://github.com/lolitemaultes/Gridline/releases/download/v@VERSION@/@SUITE_FILE@-@VERSION@-windows-all.zip",
-    "hash": "@SHA256:@SUITE_KEY@-windows-all.zip@",
-    "extract_dir": "@SUITE_NAME@",
+    "architecture": @SCOOP_ARCH@,
     "post_install": [
         "$common = \"$env:LOCALAPPDATA\\Programs\\Common\"",
-        "$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }",
-        "New-Item -ItemType Directory -Force \"$common\\VST3\", \"$common\\CLAP\" | Out-Null",
-        "Copy-Item -Recurse -Force \"$dir\\VST3\\Gridline Suite\\@SUITE_NAME@.vst3\" \"$common\\VST3\\\"",
-        "Copy-Item -Force \"$dir\\CLAP\\$arch\\Gridline Suite\\@SUITE_NAME@.clap\" \"$common\\CLAP\\\"",
-        "Copy-Item -Recurse -Force \"$dir\\CLAP\\$arch\\Gridline Suite\\@SUITE_NAME@-assets\" \"$common\\CLAP\\\""
+        "$arch = if ($architecture -eq 'arm64') { 'arm64' } else { 'x64' }",
+        "New-Item -ItemType Directory -Force \"$common\\VST3\\@SUITE_NAME@\", \"$common\\CLAP\\@SUITE_NAME@\" | Out-Null",
+        "Copy-Item -Recurse -Force \"$dir\\VST3\\@SUITE_NAME@\\*\" \"$common\\VST3\\@SUITE_NAME@\\\"",
+        "Copy-Item -Recurse -Force \"$dir\\CLAP\\$arch\\@SUITE_NAME@\\*\" \"$common\\CLAP\\@SUITE_NAME@\\\""
     ],
     "uninstaller": {
         "script": [
             "$common = \"$env:LOCALAPPDATA\\Programs\\Common\"",
-            "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \"$common\\VST3\\@SUITE_NAME@.vst3\", \"$common\\CLAP\\@SUITE_NAME@.clap\", \"$common\\CLAP\\@SUITE_NAME@-assets\""
+            "$arch = if ($architecture -eq 'arm64') { 'arm64' } else { 'x64' }",
+            "Get-ChildItem \"$dir\\VST3\\@SUITE_NAME@\" | ForEach-Object { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \"$common\\VST3\\@SUITE_NAME@\\$($_.Name)\" }",
+            "Get-ChildItem \"$dir\\CLAP\\$arch\\@SUITE_NAME@\" | ForEach-Object { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \"$common\\CLAP\\@SUITE_NAME@\\$($_.Name)\" }",
+            "foreach ($d in \"$common\\VST3\\@SUITE_NAME@\", \"$common\\CLAP\\@SUITE_NAME@\") { if ((Test-Path $d) -and -not (Get-ChildItem $d)) { Remove-Item -Force $d } }"
         ]
     },
     "checkver": {
         "github": "https://github.com/lolitemaultes/Gridline"
     },
     "autoupdate": {
-        "url": "https://github.com/lolitemaultes/Gridline/releases/download/v$version/@SUITE_FILE@-$version-windows-all.zip",
+        "architecture": @SCOOP_AUTO_ARCH@,
         "hash": {
             "url": "$baseurl/Gridline-$version-SHA256SUMS"
         }

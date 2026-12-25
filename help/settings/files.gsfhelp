@@ -1,0 +1,79 @@
+--- topic
+id: settings/files/dialogFavourites
+kind: setting
+title: File dialog favourites
+summary: The folders pinned in the Open and Save dialog.
+keywords: [files, favourites]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/files/dialogH
+kind: setting
+title: File dialog height
+summary: The Open and Save dialog's height as you last left it; 0 is the default.
+keywords: [files, dialog]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/files/dialogHidden
+kind: setting
+title: Hidden files
+summary: The Open and Save dialog shows hidden files.
+keywords: [files, hidden]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/files/dialogLast
+kind: setting
+title: Last folders
+summary: The last folder of each kind of file dialog, so each opens where it was.
+keywords: [files, folder]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/files/dialogRecent
+kind: setting
+title: Recent folders
+summary: The Open and Save dialog's recent folders.
+keywords: [files, recent]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/files/dialogSort
+kind: setting
+title: File dialog sort
+summary: The Open and Save dialog's sort column: name, size, kind or modified.
+keywords: [files, sort]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/files/dialogSortDesc
+kind: setting
+title: File dialog sort order
+summary: The Open and Save dialog sorts from the last to the first.
+keywords: [files, sort]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/files/dialogW
+kind: setting
+title: File dialog width
+summary: The Open and Save dialog's width as you last left it; 0 is the default.
+keywords: [files, dialog]
+tags: [settings]
+status: draft
+---

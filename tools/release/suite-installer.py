@@ -6,36 +6,41 @@
                        [--license LICENSE.txt]
     suite-installer.py --self-test
     suite-installer.py --print-names V        every installer file name of a release, one per line
-    suite-installer.py --real-test SUITE PLUGIN_DIR GRIDLINE_CLI   (macOS: this build's bundles)
+    suite-installer.py --real-test SUITE SINGLES_DIR GRIDLINE_CLI   (macOS: the .pkg from this build's plugin files)
+    suite-installer.py --real-run-test SINGLES_DIR GRIDLINE_CLI [ALONE_TEST]   (the .run from this build's plugin files)
 
-Every plugin of a suite is one engine binary; a member list in the bundle (gridline-members.txt)
-says which plugins hosts see. So an installer carries the engine once per format and writes, for
-each format picked, one bundle named like the suite's ("Gridline Suite.vst3") listing the picked
-plugins. Suite and Mini go through the same code; only the catalogue and the suite id differ.
+Every plugin is its own file per format and needs nothing beside it (Plasma.vst3, Plasma.clap,
+Plasma.component). An installer carries the files of every plugin of its suite and installs exactly
+the plugins and formats picked: one file per picked plugin per picked format, in a folder named
+after the suite (VST3/Gridline Suite/Plasma.vst3). Running it again changes the picks: the files of
+plugins or formats no longer picked are removed. An older form of the suite (every plugin in one
+bundle, "Gridline Suite.vst3") that this installer or Gridline put there is replaced. Suite and
+Mini go through the same code; only the catalogue and the suite id differ. --input folders are
+where the build put the plugin files (<DIR>/VST3/<suite name>/, <DIR>/CLAP/<suite name>/,
+<DIR>/Components/<suite name>/).
 
   linux, bsd  Gridline-Suite[-Mini]-<V>-<label>-setup.run, one per processor or system (LABEL is
-              "linux-x86_64", "freebsd-x86_64", ...): a shell script with the payload appended. It
+              "linux-x86_64", "freebsd-x86_64", ...): a shell script with an xz tar appended. It
               unpacks to a temporary folder and runs suite-setup/setup.sh (text picker, scripted
               options, receipt, uninstall; see that file).
   macos       Gridline-Suite[-Mini]-<V>-macos-universal.pkg (productbuild): a choice per format
               and per plugin (Instruments and Effects, by category), for everyone or for this user
-              only. The format packages install the engine bundles; each plugin choice is a tiny
-              package that records its pick; a last package writes the member lists, keeps only
-              the picked Audio Unit components, signs the changed bundles ad hoc and leaves an
+              only. One package carries every plugin file as a solid xz tar; the format and plugin
+              choices record the picks; a last package (suite-setup/mac-finish.sh) unpacks exactly
+              the picked files, removes the ones no longer picked, signs each ad hoc and leaves an
               uninstall script in Application Support/Gridline/<suite name>.
-  windows     Gridline-Suite[-Mini]-<V>-windows.iss, compiled in CI by Inno Setup into
-              Gridline-Suite[-Mini]-<V>-windows-setup.exe: one setup for x64 and ARM64 (the
-              processor's CLAP is installed), components per format and per plugin, per-user or
-              all-users install, its own entry in installed apps. --input labels: x64, arm64.
+  windows     Gridline-Suite[-Mini]-<V>-windows.iss and its files beside it, compiled in CI by Inno
+              Setup into Gridline-Suite[-Mini]-<V>-windows-setup.exe: one setup for x64 and ARM64
+              (the processor's CLAP is installed; each VST3 bundle carries both), a component per
+              format and per plugin, per-user or all-users install, its own entry in installed apps.
+              --input labels: x64, arm64.
 
 Public text only: no task numbers, no other products.
 """
 import argparse
 import hashlib
-import io
 import json
 import os
-import plistlib
 import re
 import shutil
 import stat
@@ -69,33 +74,56 @@ def _fixed_mtime():
         return 946684800
 
 
-def catalogue_tsv(catalogue):
-    clean = lambda s: str(s).replace("\t", " ").replace("\n", " ")
-    return "".join("%s\t%s\t%s\t%s\n" % (clean(m["type"]), clean(m["name"]), clean(m.get("kind", "effect")), clean(m.get("category", "")))
-                   for m in catalogue)
-
-
-def _formats(folder, sname):
-    out = {}
-    for ext in ("vst3", "clap", "component"):
-        if os.path.exists(os.path.join(folder, sname + "." + ext)):
-            out[ext] = os.path.join(folder, sname + "." + ext)
-    return out
-
-
 # ------------------------------------------------------------ linux, bsd ----
 
+# The payload is xz (solid: the plugins share most of their bytes, so the whole suite packs to a
+# small part of its files). Every Linux and BSD system the release targets has xz except OpenBSD,
+# where it is one package (pkg_add xz); the header says so instead of failing in the middle.
 RUN_HEADER = """#!/bin/sh
 # %(title)s installer. Run it with: sh %(file)s   (options: sh %(file)s --help)
 # It unpacks into a temporary folder, lets you pick plugins and formats, and installs them.
+command -v xz >/dev/null 2>&1 || { echo "Error: this installer needs xz to unpack (OpenBSD: pkg_add xz; others: install the xz or xz-utils package)." >&2; exit 1; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/gridline-suite.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT INT TERM
 L=$(awk '/^__GRIDLINE_PAYLOAD__$/ { print NR + 1; exit }' "$0")
-tail -n +"$L" "$0" | gzip -dc | (cd "$T" && tar -xf -) || { echo "Error: this installer file is damaged; download it again." >&2; exit 1; }
+tail -n +"$L" "$0" | xz -dc | (cd "$T" && tar -xf -) || { echo "Error: this installer file is damaged; download it again." >&2; exit 1; }
 sh "$T/setup.sh" "$@"
 exit $?
 __GRIDLINE_PAYLOAD__
 """
+FORMAT_DIRS = {"vst3": "VST3", "clap": "CLAP", "component": "Components"}
+
+
+def file_of(member):
+    """A plugin's file name without extension (the manifest's "file"; "Hi-hat" -> "HiHat")."""
+    if member.get("file"):
+        return member["file"]
+    return "".join(w[:1].upper() + w[1:] for w in re.findall(r"[A-Za-z0-9]+", member["name"]))
+
+
+def single_path(folder, sname, fmt, member):
+    """Where the build puts a plugin's own file: <folder>/<VST3|CLAP|Components>/<suite name>/<file>.<ext>."""
+    return os.path.join(folder, FORMAT_DIRS[fmt], sname, "%s.%s" % (file_of(member), fmt))
+
+
+def single_formats(folder, sname, catalogue, fmts=("vst3", "clap")):
+    """The formats `folder` holds a file of every plugin for (a format with some files missing is an error)."""
+    out = []
+    for fmt in fmts:
+        have = [os.path.exists(single_path(folder, sname, fmt, m)) for m in catalogue]
+        if any(have) and not all(have):
+            missing = [file_of(m) for m, h in zip(catalogue, have) if not h]
+            raise SystemExit("%s: %d plugins have no %s file in %s (%s...)" % (sname, len(missing), fmt, folder, ", ".join(missing[:5])))
+        if have and all(have):
+            out.append(fmt)
+    return out
+
+
+def catalogue_tsv(catalogue):
+    clean = lambda s: str(s).replace("\t", " ").replace("\n", " ")
+    return "".join("%s\t%s\t%s\t%s\t%s\n" % (clean(m["type"]), clean(m["name"]), clean(m.get("kind", "effect")), clean(m.get("category", "")),
+                                             clean(file_of(m)))
+                   for m in catalogue)
 
 
 def _tar_add(tar, path, arcname, mtime):
@@ -122,17 +150,39 @@ def _tar_add(tar, path, arcname, mtime):
             tar.addfile(ti, f)
 
 
+# xz settings: a dictionary several plugins long and large blocks, because the plugins share most of
+# their bytes. Measured on Suite Mini's 70 files (1.25 GB, 4 cores): -9 gives 45 MB in 186 s; a
+# 192 MiB dictionary 13.8 MB in 480 s with the default match finder, 14.1 MB in 46 s with hc4 (these).
+# Unpacking needs about 200 MB of memory. The tool uses the threads the memory allows.
+XZ_ARGS = ["-T0", "--memlimit-compress=70%", "--lzma2=preset=6,dict=192MiB,mf=hc4,nice=64", "--block-size=1GiB"]
+
+
+def _xz(src, dst):
+    """xz of a file, the same bytes on every run (fixed block size; the xz tool when there, for threads)."""
+    if shutil.which("xz"):
+        with open(src, "rb") as i, open(dst, "wb") as o:
+            subprocess.run(["xz", "-q", "-c"] + XZ_ARGS, stdin=i, stdout=o, check=True)
+        return
+    import lzma
+    filters = [{"id": lzma.FILTER_LZMA2, "preset": 6, "dict_size": 192 << 20, "mf": lzma.MF_HC4, "nice_len": 64}]
+    with open(src, "rb") as i, lzma.open(dst, "wb", format=lzma.FORMAT_XZ, filters=filters) as o:
+        shutil.copyfileobj(i, o, 1 << 20)
+
+
 def build_run(suite, version, label, catalogue, folder, out_dir, license_text=None):
-    """One .run for one processor (linux) or system (bsd)."""
+    """One .run for one processor (linux) or system (bsd). `folder` is where the build put the
+    plugins' own files (<folder>/VST3/<suite name>/Plasma.vst3, <folder>/CLAP/<suite name>/Plasma.clap)."""
     sname = SUITES[suite]["name"]
-    fmts = _formats(folder, sname)
-    if "vst3" not in fmts and "clap" not in fmts:
-        raise SystemExit("no %s bundles in %s" % (sname, folder))
+    fmts = single_formats(folder, sname, catalogue)
+    if not fmts:
+        raise SystemExit("no %s plugin files in %s" % (sname, folder))
     name = installer_name(suite, version, "linux", label)
     mtime = _fixed_mtime()
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, name)
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "p")
-        os.makedirs(os.path.join(root, "engine"))
+        os.makedirs(root)
         shutil.copy(os.path.join(HERE, "suite-setup", "setup.sh"), os.path.join(root, "setup.sh"))
         os.chmod(os.path.join(root, "setup.sh"), 0o755)
         with open(os.path.join(root, "suite.txt"), "w", encoding="utf-8", newline="\n") as f:
@@ -142,31 +192,25 @@ def build_run(suite, version, label, catalogue, folder, out_dir, license_text=No
         if license_text is not None:
             with open(os.path.join(root, "LICENSE.txt"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(license_text)
-        if "vst3" in fmts:
-            shutil.copytree(fmts["vst3"], os.path.join(root, "engine", sname + ".vst3"), symlinks=True)
-        if "clap" in fmts:
-            shutil.copy2(fmts["clap"], os.path.join(root, "engine", sname + ".clap"))
-            assets = os.path.join(folder, sname + "-assets")
-            if os.path.isdir(assets):
-                shutil.copytree(assets, os.path.join(root, "engine", sname + "-assets"), symlinks=True)
-        # The plugins read only part of the app's assets (package-plugins.py decides what).
-        pp = _load_package_plugins()
-        types = [m["type"] for m in catalogue]
-        pp.trim_assets(os.path.join(root, "engine", sname + ".vst3", "Contents", "Resources", "assets"), types)
-        pp.trim_assets(os.path.join(root, "engine", sname + "-assets"), types)
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        tar_path = os.path.join(tmp, "payload.tar")
+        with tarfile.open(tar_path, mode="w", format=tarfile.USTAR_FORMAT) as tar:
             for entry in sorted(os.listdir(root)):
                 _tar_add(tar, os.path.join(root, entry), entry, mtime)
-        import gzip
-        gz = io.BytesIO()
-        with gzip.GzipFile(fileobj=gz, mode="wb", compresslevel=9, mtime=mtime) as g:
-            g.write(buf.getvalue())
-    os.makedirs(out_dir, exist_ok=True)
-    out = os.path.join(out_dir, name)
-    with open(out, "wb") as f:
-        f.write((RUN_HEADER % {"title": "%s %s" % (sname, version), "file": name}).encode("utf-8"))
-        f.write(gz.getvalue())
+            ti = tarfile.TarInfo("plugins")
+            ti.type, ti.mode, ti.mtime = tarfile.DIRTYPE, 0o755, mtime
+            tar.addfile(ti)
+            for fmt in fmts:
+                ti = tarfile.TarInfo("plugins/" + fmt)
+                ti.type, ti.mode, ti.mtime = tarfile.DIRTYPE, 0o755, mtime
+                tar.addfile(ti)
+                # Sorted by file name, so the same plugins always pack the same way.
+                for m in sorted(catalogue, key=file_of):
+                    _tar_add(tar, single_path(folder, sname, fmt, m), "plugins/%s/%s.%s" % (fmt, file_of(m), fmt), mtime)
+        _xz(tar_path, tar_path + ".xz")
+        with open(out, "wb") as f:
+            f.write((RUN_HEADER % {"title": "%s %s" % (sname, version), "file": name}).encode("utf-8"))
+            with open(tar_path + ".xz", "rb") as x:
+                shutil.copyfileobj(x, f, 1 << 20)
     os.chmod(out, 0o755)
     return name
 
@@ -181,67 +225,34 @@ def _load_package_plugins():
 
 # ----------------------------------------------------------------- macos ----
 
-# Run by the last package, after the format packages and the plugin choices. $2 is the install
-# location (/Library/Audio/Plug-Ins, or ~/Library/Audio/Plug-Ins for "this user only").
-MAC_FINISH = r"""#!/bin/sh
-# %(sname)s: writes the picked plugins into the installed bundles (see suite-installer.py).
-DEST="${2:-/Library/Audio/Plug-Ins}"
-PICKS="${GRIDLINE_SUITE_PICKS:-/tmp/%(pkgid)s.picks}"
-CODES="$(dirname "$0")/au-codes.tsv"
-[ -f "$PICKS" ] || { echo "no plugins picked"; exit 0; }
-TYPES=$(sort -u "$PICKS")
-list() { printf '# Gridline plugin bundle: the plugins it shows to hosts\nsuite %(suite)s\n%%s\n' "$TYPES"; }
-for b in "$DEST/VST3/%(sname)s.vst3" "$DEST/CLAP/%(sname)s.clap" "$DEST/Components/%(sname)s.component"; do
-  [ -d "$b" ] || continue
-  mkdir -p "$b/Contents/Resources"
-  list > "$b/Contents/Resources/gridline-members.txt"
-  printf '%%s %%s\n' "%(owner)s" "%(version)s" > "$b/Contents/Resources/installed-by.txt"
-  case "$b" in
-    *.component)  # only the picked Audio Unit components stay in the bundle's list
-      P="$b/Contents/Info.plist"
-      n=0
-      while /usr/libexec/PlistBuddy -c "Print :AudioComponents:$n" "$P" >/dev/null 2>&1; do n=$((n + 1)); done
-      i=$((n - 1))
-      while [ "$i" -ge 0 ]; do
-        code="$(/usr/libexec/PlistBuddy -c "Print :AudioComponents:$i:type" "$P")/$(/usr/libexec/PlistBuddy -c "Print :AudioComponents:$i:subtype" "$P")"
-        keep=0
-        for t in $TYPES; do
-          if awk -F'\t' -v t="$t" -v c="$code" '$1 == t && $2 == c { f = 1 } END { exit !f }' "$CODES"; then keep=1; break; fi
-        done
-        [ "$keep" = 1 ] || /usr/libexec/PlistBuddy -c "Delete :AudioComponents:$i" "$P"
-        i=$((i - 1))
-      done ;;
-  esac
-  if [ -z "${GRIDLINE_SUITE_NO_SIGN:-}" ]; then
-    /usr/bin/codesign --force --sign - "$b" >/dev/null 2>&1 || echo "could not sign $b"
-  fi
-done
-SUP="$(dirname "$(dirname "$(dirname "$DEST")")")/Library/Application Support/Gridline/%(sname)s"
-case "$DEST" in /Library/*) SUP="/Library/Application Support/Gridline/%(sname)s" ;; esac
-mkdir -p "$SUP"
-U="$SUP/Uninstall %(sname)s.command"
-cat > "$U" <<EOF
-#!/bin/sh
-# Removes %(sname)s as its installer put it in $DEST.
-echo "Removing %(sname)s from $DEST"
-SUDO=""; [ -w "$DEST" ] || SUDO=sudo
-\$SUDO rm -rf "$DEST/VST3/%(sname)s.vst3" "$DEST/CLAP/%(sname)s.clap" "$DEST/Components/%(sname)s.component"
-for p in \$(pkgutil --pkgs | grep '^%(pkgid)s\.'); do \$SUDO pkgutil --forget "\$p" >/dev/null 2>&1; done
-\$SUDO rm -rf "$SUP"
-echo "Done. Rescan plugins in your music program."
-EOF
-chmod 755 "$U"
-rm -f "$PICKS"
-exit 0
-"""
+# Where the Audio Unit files go inside Components: in the suite's folder like VST3 and CLAP, or, if
+# macOS turns out not to find components in a subfolder there, straight in Components as
+# "Gridline <file>.component" (a Mac check decides; the build makes Components/<suite name>/).
+MAC_AU_IN_FOLDER = True
+
+
+def mac_target(sname, fmt, file):
+    """Where a plugin's file goes, relative to the Plug-Ins folder."""
+    if fmt == "component" and not MAC_AU_IN_FOLDER:
+        return "Components/Gridline %s.component" % file
+    return "%s/%s/%s.%s" % (FORMAT_DIRS[fmt], sname, file, fmt)
+
+
+# Run by the last package, after the payload, the format choices and the plugin choices. $2 is the
+# install location (/Library/Audio/Plug-Ins, or ~/Library/Audio/Plug-Ins for "this user only").
+with open(os.path.join(HERE, "suite-setup", "mac-finish.sh"), encoding="utf-8") as _f:
+    MAC_FINISH = _f.read()
+# Both shell installers decide what is theirs with the same lines, kept in setup.sh.
+with open(os.path.join(HERE, "suite-setup", "setup.sh"), encoding="utf-8") as _f:
+    SH_OWN = re.search(r"# >>> own files[^\n]*\n(.*?)# <<< own files\n", _f.read(), re.S).group(1).rstrip("\n")
 
 MAC_PICK = """#!/bin/sh
-echo "%(type)s" >> "${GRIDLINE_SUITE_PICKS:-/tmp/%(pkgid)s.picks}"
+echo "%(value)s" >> "%(file)s"
 exit 0
 """
 
 MAC_BEGIN = """#!/bin/sh
-rm -f "${GRIDLINE_SUITE_PICKS:-/tmp/%(pkgid)s.picks}"
+rm -f "${GRIDLINE_SUITE_PICKS:-/tmp/%(pkgid)s.picks}" "${GRIDLINE_SUITE_FORMATS:-/tmp/%(pkgid)s.formats}"
 exit 0
 """
 
@@ -264,7 +275,7 @@ def mac_distribution(suite, version, catalogue, fmts, pkgid, refs):
              '  <license file="LICENSE.txt" mime-type="text/plain"/>' if "license" in refs.get("_res", ()) else "",
              '  <domains enable_localSystem="true" enable_currentUserHome="true" enable_anywhere="false"/>',
              '  <options customize="always" require-scripts="false" hostArchitectures="x86_64,arm64"/>',
-             "  <choices-outline>", '    <line choice="begin"/>', '    <line choice="formats">']
+             "  <choices-outline>", '    <line choice="begin"/>', '    <line choice="payload"/>', '    <line choice="formats">']
     lines = [l for l in lines if l]
     for f in fmts:
         lines.append('      <line choice="fmt.%s"/>' % f)
@@ -292,10 +303,11 @@ def mac_distribution(suite, version, catalogue, fmts, pkgid, refs):
         groups.append((kind, title, "Pick the %s to install." % title.lower()))
     lines += ['    <line choice="finish"/>', "  </choices-outline>",
               '  <choice id="begin" visible="false"><pkg-ref id="%s.begin"/></choice>' % pkgid,
-              '  <choice id="formats" title="Formats" description="One file per format holds every plugin you pick."/>']
+              '  <choice id="payload" visible="false"><pkg-ref id="%s.payload"/></choice>' % pkgid,
+              '  <choice id="formats" title="Formats" description="Each plugin you pick is one file in each format you pick."/>']
     for f in fmts:
         lines.append('  <choice id="fmt.%s" title="%s" description="%s"><pkg-ref id="%s.%s"/></choice>' % (
-            f, fmt_titles[f], "Installed in Library/Audio/Plug-Ins/%s." % {"vst3": "VST3", "clap": "CLAP", "component": "Components"}[f], pkgid, f))
+            f, fmt_titles[f], "Installed in Library/Audio/Plug-Ins/%s/%s." % (FORMAT_DIRS[f], sname), pkgid, f))
     for cid, title, desc in groups:
         lines.append('  <choice id="%s" title="%s" description="%s"/>' % (_xml(cid), _xml(title), _xml(desc)))
     for m in catalogue:
@@ -327,38 +339,55 @@ def _script_dir(tmp, name, text, extra=None):
     return d
 
 
-def mac_scripts(suite, version, catalogue):
-    """The finish script and its AU code list (also used by the self-test without pkgbuild)."""
+def mac_scripts(suite, version, catalogue, fmts=("vst3", "clap", "component")):
+    """The finish script and its file list (also used by the self-test without pkgbuild)."""
     sname = SUITES[suite]["name"]
     pkgid = "org.gridline.suite.%s" % suite
-    finish = MAC_FINISH % {"sname": sname, "suite": suite, "version": version, "owner": OWNER, "pkgid": pkgid}
-    codes = "".join("%s\t%s\n" % (m["type"], "/".join(m.get("au", "").split("/")[:2])) for m in catalogue)
-    return pkgid, finish, codes
+    finish = MAC_FINISH % {"sname": sname, "pkgid": pkgid, "own": SH_OWN}
+    files = "".join("%s\t%s\t%s/%s/%s.%s\t%s\n" % (m["type"], f, FORMAT_DIRS[f], sname, file_of(m), f, mac_target(sname, f, file_of(m)))
+                    for m in catalogue for f in fmts)
+    return pkgid, finish, files
+
+
+def mac_payload(suite, catalogue, folder, out):
+    """Every plugin's file of every format in one solid xz tar (they share most of their bytes)."""
+    sname = SUITES[suite]["name"]
+    fmts = single_formats(folder, sname, catalogue, ("vst3", "clap", "component"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tar_path = os.path.join(tmp, "singles.tar")
+        mtime = _fixed_mtime()
+        with tarfile.open(tar_path, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            for f in fmts:  # one format after another: neighbours in the stream are alike
+                for m in sorted(catalogue, key=file_of):
+                    _tar_add(tar, single_path(folder, sname, f, m), "%s/%s/%s.%s" % (FORMAT_DIRS[f], sname, file_of(m), f), mtime)
+        _xz(tar_path, out)
+    return fmts
 
 
 def build_pkg(suite, version, catalogue, folder, out_dir, license_text=None):
+    """macOS .pkg. `folder` is where the build put the plugins' own files (VST3/, CLAP/, Components/)."""
     sname = SUITES[suite]["name"]
-    fmts = _formats(folder, sname)
-    if not fmts:
-        raise SystemExit("no %s bundles in %s" % (sname, folder))
-    pkgid, finish, codes = mac_scripts(suite, version, catalogue)
-    pp = _load_package_plugins()
-    types = [m["type"] for m in catalogue]
     name = installer_name(suite, version, "macos")
+    pkgid = "org.gridline.suite.%s" % suite
     with tempfile.TemporaryDirectory() as tmp:
         comp = os.path.join(tmp, "pkgs")
         os.makedirs(comp)
         refs = {}
-        for f in sorted(fmts):
-            root = os.path.join(tmp, "root", f)
-            os.makedirs(root)
-            dst = os.path.join(root, os.path.basename(fmts[f]))
-            shutil.copytree(fmts[f], dst, symlinks=True)
-            pp.trim_assets(os.path.join(dst, "Contents", "Resources", "assets"), types)
-            loc = "/Library/Audio/Plug-Ins/" + {"vst3": "VST3", "clap": "CLAP", "component": "Components"}[f]
+        root = os.path.join(tmp, "root", "payload")
+        os.makedirs(root)
+        fmts = mac_payload(suite, catalogue, folder, os.path.join(root, "singles.tar.xz"))
+        if not fmts:
+            raise SystemExit("no %s plugin files in %s" % (sname, folder))
+        _, finish, files = mac_scripts(suite, version, catalogue, fmts)
+        _pkgbuild(["--root", os.path.join(tmp, "root"), "--identifier", pkgid + ".payload", "--version", version,
+                   "--install-location", "/Library/Application Support/Gridline/" + sname, os.path.join(comp, "payload.pkg")])
+        refs[pkgid + ".payload"] = "payload.pkg"
+        formats_file = "${GRIDLINE_SUITE_FORMATS:-/tmp/%s.formats}" % pkgid
+        picks_file = "${GRIDLINE_SUITE_PICKS:-/tmp/%s.picks}" % pkgid
+        for f in fmts:
             fname = "fmt-%s.pkg" % f
-            _pkgbuild(["--root", root, "--identifier", "%s.%s" % (pkgid, f), "--version", version, "--install-location", loc,
-                       os.path.join(comp, fname)])
+            _pkgbuild(["--nopayload", "--scripts", _script_dir(tmp, "fmt-" + f, MAC_PICK % {"value": f, "file": formats_file}),
+                       "--identifier", "%s.%s" % (pkgid, f), "--version", version, os.path.join(comp, fname)])
             refs["%s.%s" % (pkgid, f)] = fname
         _pkgbuild(["--nopayload", "--scripts", _script_dir(tmp, "begin", MAC_BEGIN % {"pkgid": pkgid}), "--identifier", pkgid + ".begin",
                    "--version", version, os.path.join(comp, "begin.pkg")])
@@ -366,10 +395,10 @@ def build_pkg(suite, version, catalogue, folder, out_dir, license_text=None):
         for m in catalogue:
             cid = _choice_id(m["type"])
             fname = "%s.pkg" % cid
-            _pkgbuild(["--nopayload", "--scripts", _script_dir(tmp, cid, MAC_PICK % {"type": m["type"], "pkgid": pkgid}),
+            _pkgbuild(["--nopayload", "--scripts", _script_dir(tmp, cid, MAC_PICK % {"value": m["type"], "file": picks_file}),
                        "--identifier", "%s.%s" % (pkgid, cid), "--version", version, os.path.join(comp, fname)])
             refs["%s.%s" % (pkgid, cid)] = fname
-        _pkgbuild(["--nopayload", "--scripts", _script_dir(tmp, "finish", finish, {"au-codes.tsv": codes}), "--identifier", pkgid + ".finish",
+        _pkgbuild(["--nopayload", "--scripts", _script_dir(tmp, "finish", finish, {"files.tsv": files}), "--identifier", pkgid + ".finish",
                    "--version", version, "--install-location", "/Library/Audio/Plug-Ins", os.path.join(comp, "finish.pkg")])
         refs[pkgid + ".finish"] = "finish.pkg"
         res = os.path.join(tmp, "res")
@@ -382,7 +411,7 @@ def build_pkg(suite, version, catalogue, folder, out_dir, license_text=None):
             refs["_res"] = ("license",)
         dist = os.path.join(tmp, "Distribution.xml")
         with open(dist, "w", encoding="utf-8") as f:
-            f.write(mac_distribution(suite, version, catalogue, sorted(fmts), pkgid, refs))
+            f.write(mac_distribution(suite, version, catalogue, fmts, pkgid, refs))
         os.makedirs(out_dir, exist_ok=True)
         subprocess.run(["productbuild", "--quiet", "--distribution", dist, "--package-path", comp, "--resources", res,
                         os.path.join(out_dir, name)], check=True, stdout=subprocess.DEVNULL)
@@ -392,13 +421,16 @@ def build_pkg(suite, version, catalogue, folder, out_dir, license_text=None):
 def mac_welcome(suite, version):
     sname = SUITES[suite]["name"]
     return ("%s %s\n\nThis installs the %s plugins for other music programs. On the next pages, pick the\n"
-            "formats (VST3, CLAP, Audio Unit) and the plugins you want; each format is one file holding\n"
-            "every plugin you pick. Run the installer again to change your picks.\n\n"
+            "formats (VST3, CLAP, Audio Unit) and the plugins you want: each plugin you pick is one file\n"
+            "in each format you pick, in a %s folder. Run the installer again to change your\n"
+            "picks; plugins you no longer pick are removed. An older %s with every plugin in\n"
+            "one file is set aside: renamed to end in .gridline-old, so it does not show twice in your\n"
+            "music program. Delete it when you no longer need it.\n\n"
             "The installer is not signed by Apple. If macOS says it cannot verify it, open System Settings >\n"
             "Privacy & Security, scroll down and click Open Anyway, then open the installer again.\n\n"
             "The plugins look for a new version once a day (no personal data; you can turn it off in any\n"
             "plugin's menu) and never install anything by themselves.\n\n"
-            "To remove: Library/Application Support/Gridline/%s/Uninstall %s.command\n" % (sname, version, sname, sname, sname))
+            "To remove: Library/Application Support/Gridline/%s/Uninstall %s.command\n" % (sname, version, sname, sname, sname, sname, sname))
 
 
 # --------------------------------------------------------------- windows ----
@@ -411,15 +443,147 @@ def _iss_str(s):
     return str(s).replace('"', "'")
 
 
-def windows_iss(suite, version, catalogue, inputs):
-    """The Inno Setup script. inputs: {"x64": folder, "arm64": folder} with the suite's bundles
-    (the VST3 bundle in either holds both processors after package-plugins' merge, or each its own)."""
+WIN_LABELS = (("x64", "not IsArm64"), ("arm64", "IsArm64"))
+
+
+def windows_payload(suite, catalogue, inputs, work):
+    """The setup's files beside its script: vst3\\<file>.vst3 (one bundle carrying every processor) and
+    clap\\<label>\\<file>.clap per processor. inputs: [(label, folder the build put the plugin files in)]."""
+    sname = SUITES[suite]["name"]
+    pp = _load_package_plugins()
+    for label, folder in inputs:
+        for fmt in single_formats(folder, sname, catalogue):
+            for m in catalogue:
+                src = single_path(folder, sname, fmt, m)
+                if fmt == "vst3":
+                    dst = os.path.join(work, "vst3", file_of(m) + ".vst3")
+                    if os.path.isdir(dst):
+                        pp.add_vst3_processors(dst, src)
+                    else:
+                        shutil.copytree(src, dst, symlinks=True)
+                else:
+                    dst = os.path.join(work, "clap", label, file_of(m) + ".clap")
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+    return work
+
+
+def _component(m):
+    kind = m.get("kind", "effect")
+    return "%s\\c_%s\\p_%s" % (kind, _iss_name(m.get("category") or "Other"), _iss_name(m["type"]))
+
+
+WIN_OWN = r"""{ Only what this setup can prove is its own is replaced or removed: placed.txt holds a line
+  "<SHA-256><tab><path>" for every plugin it placed, and the file there must still match it. }
+function PrintsFile(): String;
+begin
+  Result := ExpandConstant('{app}\placed.txt');
+end;
+
+function FolderLines(Dir, Inside: String): String;
+var F: TFindRec;
+begin
+  Result := '';
+  if FindFirst(Dir + '\*', F) then try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') then begin
+        if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          Result := Result + FolderLines(Dir + '\' + F.Name, Inside + F.Name + '\')
+        else
+          Result := Result + GetSHA256OfFile(Dir + '\' + F.Name) + ' ' + Inside + F.Name + #10;
+      end;
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+function PrintOf(P: String): String;
+begin
+  Result := '';
+  try
+    if DirExists(P) then Result := GetSHA256OfUnicodeString(FolderLines(P, ''))
+    else if FileExists(P) then Result := GetSHA256OfFile(P);
+  except
+    Result := '';
+  end;
+end;
+
+function Proven(Path: String): Boolean;
+var P, H: String; Known: TArrayOfString; I: Integer;
+begin
+  Result := False;
+  P := ExpandConstant(Path);
+  if not LoadStringsFromFile(PrintsFile(), Known) then Exit;
+  H := PrintOf(P);
+  if H = '' then Exit;
+  for I := 0 to GetArrayLength(Known) - 1 do
+    if CompareText(Known[I], H + #9 + P) = 0 then Result := True;
+end;
+
+function MoveAside(P: String): Boolean;
+var T: String; N: Integer;
+begin
+  T := P + '.gridline-old';
+  N := 2;
+  while Present(T) do begin
+    T := P + '.gridline-old-' + IntToStr(N);
+    N := N + 1;
+  end;
+  Result := RenameFile(P, T);
+  if not Result then Exit;
+  Log('Set aside ' + P + ' as ' + T);
+  N := GetArrayLength(MovedFrom);
+  SetArrayLength(MovedFrom, N + 1);
+  SetArrayLength(MovedTo, N + 1);
+  MovedFrom[N] := P;
+  MovedTo[N] := T;
+end;
+
+{ A setup that stops before it is done: the files set aside get their own names back. }
+procedure PutBack();
+var I: Integer;
+begin
+  for I := GetArrayLength(MovedFrom) - 1 downto 0 do
+    if not Present(MovedFrom[I]) then RenameFile(MovedTo[I], MovedFrom[I]);
+  SetArrayLength(MovedFrom, 0);
+  SetArrayLength(MovedTo, 0);
+end;
+
+{ One plugin in one format. StepAside: before the install, a ticked plugin's place is freed of anything
+  that is not this setup's. StepNote: after it, what was placed is noted. StepHide, StepShow: while
+  uninstalling, a file that is not this setup's has another name, so it is not deleted. }
+procedure One(Step: Integer; Fmt, Comp, Path: String);
+var P: String;
+begin
+  P := ExpandConstant(Path);
+  if Step = StepAside then begin
+    if (Trouble = '') and WizardIsComponentSelected(Fmt) and WizardIsComponentSelected(Comp) and Present(P) and not Proven(P) then
+      if not MoveAside(P) then Trouble := P;
+  end else if Step = StepNote then begin
+    if WizardIsComponentSelected(Fmt) and WizardIsComponentSelected(Comp) and Present(P) then begin
+      SetArrayLength(Placed, GetArrayLength(Placed) + 1);
+      Placed[GetArrayLength(Placed) - 1] := PrintOf(P) + #9 + P;
+    end;
+  end else if Step = StepHide then begin
+    if Present(P) and not Proven(P) then RenameFile(P, P + '.gridline-keep');
+  end else if Step = StepShow then begin
+    if Present(P + '.gridline-keep') and not Present(P) then RenameFile(P + '.gridline-keep', P);
+  end;
+end;
+"""
+
+
+def windows_iss(suite, version, catalogue, payload):
+    """The Inno Setup script for the files windows_payload put in `payload`: a component per format
+    and per plugin; each plugin's file of each format is installed when both are ticked, and removed
+    again on a later run that unticks either."""
     sname = SUITES[suite]["name"]
     app_id = str(uuid.UUID(hashlib.md5(("gridline-suite-installer:" + suite).encode()).hexdigest()))
     asset = SUITES[suite]["asset"]
     L = []
     L += ["; %s %s: the pick-your-plugins installer (written by tools/release/suite-installer.py)." % (sname, version),
-          "; Compile with Inno Setup 6: iscc this-file.iss", "",
+          "; Every plugin is its own file per format. Compile with Inno Setup 6: iscc this-file.iss", "",
           "[Setup]",
           "AppId={{%s}" % app_id.upper(),
           "AppName=%s" % sname, "AppVersion=%s" % version, "AppVerName=%s %s" % (sname, version),
@@ -428,8 +592,9 @@ def windows_iss(suite, version, catalogue, inputs):
           "PrivilegesRequired=admin", "PrivilegesRequiredOverridesAllowed=commandline dialog",
           "ArchitecturesAllowed=x64compatible or arm64", "ArchitecturesInstallIn64BitMode=x64compatible or arm64",
           "OutputBaseFilename=%s-%s-windows-setup" % (asset, version), "OutputDir=.",
-          "Compression=lzma2/ultra64", "SolidCompression=yes", "WizardStyle=modern",
-          "UninstallDisplayName=%s" % sname, "Uninstallable=yes", "",
+          # The plugins share most of their bytes: one solid stream with a dictionary several plugins long.
+          "Compression=lzma2/ultra64", "SolidCompression=yes", "LZMADictionarySize=196608", "LZMANumFastBytes=273",
+          "WizardStyle=modern", "UninstallDisplayName=%s" % sname, "Uninstallable=yes", "",
           "[Types]",
           'Name: "full"; Description: "Every plugin, every format"',
           'Name: "custom"; Description: "Pick plugins and formats"; Flags: iscustom', "",
@@ -452,44 +617,92 @@ def windows_iss(suite, version, catalogue, inputs):
             L.append('Name: "%s"; Description: "%s"; Types: full custom' % (cn, _iss_str(c)))
             for m in ms:
                 if (m.get("category") or "Other") == c:
-                    L.append('Name: "%s\\p_%s"; Description: "%s"; Types: full custom' % (cn, _iss_name(m["type"]), _iss_str(m["name"])))
+                    L.append('Name: "%s"; Description: "%s"; Types: full custom' % (_component(m), _iss_str(m["name"])))
+    vst3_dir = "{autocf}\\VST3\\%s" % sname
+    clap_dir = "{autocf}\\CLAP\\%s" % sname
+    have_vst3 = bool(payload) and os.path.isdir(os.path.join(payload, "vst3"))
+    claps = [(label, chk) for label, chk in WIN_LABELS if payload and os.path.isdir(os.path.join(payload, "clap", label))]
     L += ["", "[Tasks]",
           'Name: "updatecheck"; Description: "Let the plugins check for updates (once a day, no personal data)"', "",
-          "[Files]"]
-    flags = "Flags: ignoreversion recursesubdirs createallsubdirs"
-    vst3_src = None
-    for label in ("x64", "arm64"):
-        if label in inputs and os.path.isdir(os.path.join(inputs[label], sname + ".vst3")):
-            vst3_src = label
-            break
-    if vst3_src:
-        L.append('Source: "%s\\%s.vst3\\*"; DestDir: "{autocf}\\VST3\\%s.vst3"; Components: fmt\\vst3; %s' % (vst3_src, sname, sname, flags))
-    for label, check in (("x64", "not IsArm64"), ("arm64", "IsArm64")):
-        if label in inputs and os.path.exists(os.path.join(inputs[label], sname + ".clap")):
-            L.append('Source: "%s\\%s.clap"; DestDir: "{autocf}\\CLAP"; Components: fmt\\clap; Check: %s; Flags: ignoreversion' % (label, sname, check))
-            L.append('Source: "%s\\%s-assets\\*"; DestDir: "{autocf}\\CLAP\\%s-assets"; Components: fmt\\clap; Check: %s; %s' % (
-                label, sname, sname, check, flags))
-    L += ["", "[UninstallDelete]",
-          'Type: files; Name: "{autocf}\\VST3\\%s.vst3\\Contents\\Resources\\gridline-members.txt"' % sname,
-          'Type: files; Name: "{autocf}\\VST3\\%s.vst3\\Contents\\Resources\\installed-by.txt"' % sname,
-          'Type: files; Name: "{autocf}\\CLAP\\%s-assets\\gridline-members.txt"' % sname,
-          'Type: files; Name: "{autocf}\\CLAP\\%s-assets\\installed-by.txt"' % sname, "",
-          "[Code]",
-          "function MemberList(): String;",
-          "var S: String;",
-          "begin",
-          "  S := '# Gridline plugin bundle: the plugins it shows to hosts' + #13#10 + 'suite %s' + #13#10;" % suite]
+          "[InstallDelete]",
+          "; The older form of the suite (every plugin in one file), when this installer put it there. Any",
+          "; other copy is set aside before the install (SetAsideOld), never deleted.",
+          'Type: filesandordirs; Name: "{autocf}\\VST3\\%s.vst3"; Check: OursOld(\'{autocf}\\VST3\\%s.vst3\\Contents\\Resources\')' % (sname, sname),
+          'Type: files; Name: "{autocf}\\CLAP\\%s.clap"; Check: OursOld(\'{autocf}\\CLAP\\%s-assets\')' % (sname, sname),
+          'Type: filesandordirs; Name: "{autocf}\\CLAP\\%s-assets"; Check: OursOld(\'{autocf}\\CLAP\\%s-assets\')' % (sname, sname),
+          "; Plugins and formats ticked before but not now."]
     for m in catalogue:
-        kind = m.get("kind", "effect")
-        comp = "%s\\c_%s\\p_%s" % (kind, _iss_name(m.get("category") or "Other"), _iss_name(m["type"]))
-        L.append("  if WizardIsComponentSelected('%s') then S := S + '%s' + #13#10;" % (comp, m["type"]))
-    L += ["  Result := S;", "end;", "",
-          "procedure WriteLists(Folder: String);",
+        f, comp = file_of(m), _component(m)
+        if have_vst3:
+            L.append('Type: filesandordirs; Name: "%s\\%s.vst3"; Components: not (fmt\\vst3 and %s); Check: Proven(\'%s\\%s.vst3\')' % (vst3_dir, f, comp, vst3_dir, f))
+        if claps:
+            L.append('Type: files; Name: "%s\\%s.clap"; Components: not (fmt\\clap and %s); Check: Proven(\'%s\\%s.clap\')' % (clap_dir, f, comp, clap_dir, f))
+    L += ["", "[Files]"]
+    flags = "Flags: ignoreversion recursesubdirs createallsubdirs"
+    # Grouped by format and processor, so similar files sit next to each other in the solid stream.
+    if have_vst3:
+        for m in catalogue:
+            f = file_of(m)
+            L.append('Source: "vst3\\%s.vst3\\*"; DestDir: "%s\\%s.vst3"; Components: fmt\\vst3 and %s; %s' % (f, vst3_dir, f, _component(m), flags))
+    for label, chk in claps:
+        for m in catalogue:
+            L.append('Source: "clap\\%s\\%s.clap"; DestDir: "%s"; Components: fmt\\clap and %s; Check: %s; Flags: ignoreversion' % (
+                label, file_of(m), clap_dir, _component(m), chk))
+    L += ["", "[UninstallDelete]",
+          'Type: files; Name: "{app}\\placed.txt"',
+          'Type: dirifempty; Name: "%s"' % vst3_dir,
+          'Type: dirifempty; Name: "%s"' % clap_dir, "",
+          "[Code]",
+          "const StepAside = 1; StepNote = 2; StepHide = 3; StepShow = 4;",
+          "var MovedFrom, MovedTo, Placed: TArrayOfString; Trouble: String; Done: Boolean;", "",
+          "function OursOld(Meta: String): Boolean;",
+          "var S: AnsiString;",
           "begin",
-          "  if DirExists(Folder) then begin",
-          "    SaveStringToFile(Folder + '\\gridline-members.txt', MemberList(), False);",
-          "    SaveStringToFile(Folder + '\\installed-by.txt', '%s %s' + #13#10, False);" % (OWNER, version),
+          "  Result := LoadStringFromFile(ExpandConstant(Meta) + '\\installed-by.txt', S) and (Pos('%s', S) = 1);" % OWNER,
+          "end;", "",
+          "function Present(P: String): Boolean;",
+          "begin",
+          "  Result := FileExists(P) or DirExists(P);",
+          "end;", "",
+          "{ An older copy this installer did not put there: renamed to end in .gridline-old, which music",
+          "  programs do not load. Never deleted. Meta: where its marks are ('' when it cannot be ours). }",
+          "procedure SetAsideOld(Path, Meta: String);",
+          "var P, T: String; N: Integer;",
+          "begin",
+          "  P := ExpandConstant(Path);",
+          "  if not Present(P) then Exit;",
+          "  if (Meta <> '') and OursOld(Meta) then Exit;",
+          "  T := P + '.gridline-old';",
+          "  N := 2;",
+          "  while Present(T) do begin",
+          "    T := P + '.gridline-old-' + IntToStr(N);",
+          "    N := N + 1;",
           "  end;",
+          "  if RenameFile(P, T) then Log('Set aside ' + P + ' as ' + T)",
+          "  else SuppressibleMsgBox('Could not set aside ' + P + '. Its plugins will show twice in your music program until you move it.', mbError, MB_OK, IDOK);",
+          "end;", "",
+          WIN_OWN, "procedure EachPlugin(Step: Integer);", "begin"]
+    for fmt, d, have in (("vst3", vst3_dir, have_vst3), ("clap", clap_dir, bool(claps))):
+        L += ["  One(Step, 'fmt\\%s', '%s', '%s\\%s.%s');" % (fmt, _component(m), d, file_of(m), fmt) for m in catalogue if have]
+    L += ["end;", "",
+          "function PrepareToInstall(var NeedsRestart: Boolean): String;",
+          "begin",
+          "  Result := '';",
+          "  Trouble := '';",
+          "  EachPlugin(StepAside);",
+          "  if Trouble <> '' then begin",
+          "    PutBack();",
+          "    Result := 'Setup did not put ' + Trouble + ' there and cannot rename it to set it aside. Close your music program, or move that file, then try again.';",
+          "  end;",
+          "end;", "",
+          "procedure DeinitializeSetup();",
+          "begin",
+          "  if not Done then PutBack();",
+          "end;", "",
+          "procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);",
+          "begin",
+          "  if CurUninstallStep = usUninstall then EachPlugin(StepHide);",
+          "  if CurUninstallStep = usPostUninstall then EachPlugin(StepShow);",
           "end;", "",
           "procedure TurnOffUpdateCheck();",
           "var Dir, F, S: String; A: AnsiString;",  # LoadStringFromFile reads into an AnsiString
@@ -508,38 +721,131 @@ def windows_iss(suite, version, catalogue, inputs):
           "  end else",
           "    SaveStringToFile(F, '{\"pluginsAuto\":false}' + #13#10, False);",
           "end;", "",
-          "function AppCopy(Path: String): Boolean;",
-          "var S: AnsiString;",
-          "begin",
-          "  Result := DirExists(Path) and not (LoadStringFromFile(Path + '\\Contents\\Resources\\installed-by.txt', S) and (Pos('%s', S) = 1));" % OWNER,
-          "end;", "",
-          "function InitializeSetup(): Boolean;",
-          "begin",
-          "  Result := True;",
-          "  if AppCopy(ExpandConstant('{commoncf64}\\VST3\\%s.vst3')) then" % sname,
-          "    Result := MsgBox('Gridline (the app) already installed every plugin of %s on this computer. ' +" % sname,
-          "      'Continuing replaces them with the plugins you pick here. Continue?', mbConfirmation, MB_YESNO) = IDYES;",
-          "end;", "",
           "procedure CurStepChanged(CurStep: TSetupStep);",
           "begin",
+          "  if CurStep = ssInstall then begin"]
+    for path, meta in (("{autocf}\\VST3\\%s.vst3", "{autocf}\\VST3\\%s.vst3\\Contents\\Resources"),
+                       ("{autocf}\\CLAP\\%s.clap", "{autocf}\\CLAP\\%s-assets"),
+                       ("{autocf}\\CLAP\\%s-assets", "{autocf}\\CLAP\\%s-assets"),
+                       (vst3_dir + "\\%s.vst3", ""), (clap_dir + "\\%s.clap", ""), (clap_dir + "\\%s-assets", "")):
+        L.append("    SetAsideOld('%s', '%s');" % (path.replace("%s", sname), meta.replace("%s", sname)))
+    L += ["  end;",
           "  if CurStep = ssPostInstall then begin",
-          "    if WizardIsComponentSelected('fmt\\vst3') then WriteLists(ExpandConstant('{autocf}\\VST3\\%s.vst3\\Contents\\Resources'));" % sname,
-          "    if WizardIsComponentSelected('fmt\\clap') then WriteLists(ExpandConstant('{autocf}\\CLAP\\%s-assets'));" % sname,
-          "    if not WizardIsTaskSelected('updatecheck') then TurnOffUpdateCheck();",
+          "    Done := True;",
+          "    EachPlugin(StepNote);",
+          "    SaveStringsToUTF8File(PrintsFile(), Placed, False);",  # paths may hold any user name
           "  end;",
+          "  if (CurStep = ssPostInstall) and not WizardIsTaskSelected('updatecheck') then TurnOffUpdateCheck();",
           "end;"]
     return "\n".join(L) + "\n"
 
 
 def build_iss(suite, version, catalogue, inputs, out_dir):
+    """The script and its payload in out_dir (compile there with iscc). inputs: [(label, folder)]."""
     name = installer_name(suite, version, "windows")
     os.makedirs(out_dir, exist_ok=True)
+    windows_payload(suite, catalogue, inputs, out_dir)
     with open(os.path.join(out_dir, name), "w", encoding="utf-8", newline="\r\n") as f:
-        f.write(windows_iss(suite, version, catalogue, dict(inputs)))
+        f.write(windows_iss(suite, version, catalogue, out_dir))
     return name
 
 
 # ------------------------------------------------------------- self test ----
+
+def _write_file(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _fake_single(folder, sname, fmt, member, arch):
+    """A small stand-in for a plugin's own file as the build makes it (the layout matters, not the code)."""
+    p = single_path(folder, sname, fmt, member)
+    if fmt == "clap":
+        _write_file(p, "single " + member["type"])
+        os.chmod(p, 0o755)
+    else:
+        exe = os.path.join(p, "Contents", arch, file_of(member) + ".so")
+        _write_file(exe, "single " + member["type"])
+        os.chmod(exe, 0o755)
+    return p
+
+
+def lines(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return [l for l in f.read().splitlines() if l and not l.startswith("#")]
+    except OSError:
+        return []
+
+
+def _own_files_test(check, what, install, uninstall, folder, share, tmp):
+    """Only files the installer can prove are its own (place and content) are replaced or removed.
+    install(plugins, extra_env) and uninstall() run one installer for CLAP and return (status, text)."""
+    at = lambda n: os.path.join(folder, n)
+
+    def put(p, text):
+        if os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p)
+        elif os.path.lexists(p):
+            os.remove(p)
+        _write_file(p, text)
+
+    def backups():
+        return lines(os.path.join(share, "backups.txt"))
+    real = lambda p: os.path.exists(p) and lines(p) != ["theirs"]
+    plasma, reverb = at("Plasma.clap"), at("Reverb.clap")
+    put(plasma, "theirs")
+    rc, text = install(["gl.plasma", "gl.reverb"])
+    check(rc == 0 and real(plasma) and lines(plasma + ".gridline-old") == ["theirs"] and backups() == [plasma + ".gridline-old"] and plasma + ".gridline-old" in text,
+          what + ": another maker's file in a plugin's place is set aside, listed and named: " + text)
+    rc, text = install(["gl.plasma", "gl.reverb"])
+    check(rc == 0 and real(plasma) and len(backups()) == 1 and not os.path.lexists(plasma + ".gridline-old-2"), what + ": its own file is simply replaced: " + text)
+    put(plasma, "changed")
+    rc, text = install(["gl.plasma", "gl.reverb"])
+    check(rc == 0 and lines(plasma + ".gridline-old-2") == ["changed"] and lines(plasma + ".gridline-old") == ["theirs"],
+          what + ": one changed since is set aside under the next number: " + text)
+    # The move into place fails: what was there is back under its own name, and nothing claims otherwise.
+    shim = os.path.join(tmp, "shim-" + what.split()[0])
+    os.makedirs(shim, exist_ok=True)
+    with open(os.path.join(shim, "mv"), "w") as f:
+        f.write('#!/bin/sh\nfor a; do last=$a; done\nfor a; do case "$a" in *.gridline-old*|*.gridline-replaced) exec %s "$@" ;; esac; done\n'
+                'case "$last" in */Plasma.clap) echo "mv: no space" >&2; exit 1 ;; esac\nexec %s "$@"\n' % (shutil.which("mv"), shutil.which("mv")))
+    os.chmod(os.path.join(shim, "mv"), 0o755)
+    path = {"PATH": shim + os.pathsep + os.environ.get("PATH", "")}
+    before = open(plasma).read()
+    rc, text = install(["gl.plasma", "gl.reverb"], path)
+    check(rc != 0 and os.path.isfile(plasma) and open(plasma).read() == before, what + ": when the move fails, the installed plugin is still there: " + text)
+    put(plasma, "theirs again")
+    rc, text = install(["gl.plasma", "gl.reverb"], path)
+    check(rc != 0 and lines(plasma) == ["theirs again"] and not os.path.lexists(plasma + ".gridline-old-3") and len(backups()) == 2,
+          what + ": and another maker's file is back in its place: %r %s" % (backups(), text))
+    # No longer picked, but not ours: left alone.
+    rc, text = install(["gl.reverb"])
+    check(rc == 0 and lines(plasma) == ["theirs again"] and real(reverb) and plasma in text, what + ": one no longer picked that is not its own stays, and is named: " + text)
+    # A link in a plugin's place; a folder beside a plugin.
+    rc, text = install(["gl.plasma", "gl.reverb"])
+    _write_file(os.path.join(at("Reverb-assets"), "note.txt"), "keep")
+    linked = os.path.join(tmp, "linked-" + what.split()[0], "their.clap")
+    _write_file(linked, "linked")
+    put(plasma, "")
+    os.remove(plasma)
+    os.symlink(linked, plasma)
+    rc, text = uninstall()
+    check(os.path.islink(plasma) and lines(linked) == ["linked"] and not os.path.lexists(reverb) and plasma in text,
+          what + ": uninstall removes its own files, and leaves and names a link: " + text)
+    check(os.path.isfile(os.path.join(at("Reverb-assets"), "note.txt")), what + ": a folder beside a plugin is not touched")
+    put(plasma, "")
+    os.remove(plasma)
+    # A list cut off part-way proves nothing about the lines it lost.
+    rc, text = install(["gl.plasma"])
+    prints = os.path.join(share, "prints.txt")
+    whole = open(prints).read() if os.path.exists(prints) else ""
+    with open(prints, "w") as f:
+        f.write(whole[:len(whole) // 2])
+    rc, text = uninstall()
+    check(rc == 0 and real(plasma) and plasma in text, what + ": with a cut-off list uninstall deletes nothing: " + text)
+
 
 def self_test():
     fails = []
@@ -556,83 +862,175 @@ def self_test():
     sys.path.insert(0, HERE)
     import downloads
     with tempfile.TemporaryDirectory() as tmp:
-        # ---- linux .run: install, change picks, uninstall, all in a scratch folder
+        # ---- linux .run: every plugin its own file; install, change picks, migrate, uninstall
         src = os.path.join(tmp, "in", "linux")
-        for fmt in ("vst3", "clap"):
-            pp._fake_bundle(src, "Gridline Suite", fmt, "linux", "x86_64-linux")
+        for m in cat:
+            _fake_single(src, "Gridline Suite", "vst3", m, "x86_64-linux")
+            _fake_single(src, "Gridline Suite", "clap", m, "x86_64-linux")
         out = os.path.join(tmp, "out")
         name = build_run("gridline", "0.8.0", "linux-x86_64", cat, src, out, "licence\n")
         check(name == "Gridline-Suite-0.8.0-linux-x86_64-setup.run", "linux installer name")
         e = downloads.classify(name, "0.8.0")
         check(e is not None and e.get("kind") == "installer" and e.get("product") == "suite", "the release page places the .run")
         run = os.path.join(out, name)
+        with open(run, "rb") as f:
+            first = f.read()
+        check(b"| xz -dc |" in first[:2000] and b"pkg_add xz" in first[:2000], "the .run unpacks with xz and says how to get it")
+        again = os.path.join(tmp, "out2")
+        build_run("gridline", "0.8.0", "linux-x86_64", cat, src, again, "licence\n")
+        with open(os.path.join(again, name), "rb") as f:
+            check(f.read() == first, "the .run is the same bytes when built again")
         dest = os.path.join(tmp, "dest")
         home = os.path.join(tmp, "home")
         os.makedirs(home)
         env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=os.path.join(home, "cfg"), XDG_DATA_HOME=os.path.join(home, "data"), TMPDIR=tmp)
-        env.pop("GRIDLINE_CONFIG_HOME", None)
+        for k in ("GRIDLINE_CONFIG_HOME", "GRIDLINE_SUITE_SYSLIB"):
+            env.pop(k, None)
 
-        def sh(*args):
-            r = subprocess.run(["sh", run] + list(args), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        def sh(*args, extra=None):
+            r = subprocess.run(["sh", run] + list(args), env=dict(env, **(extra or {})), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             return r.returncode, r.stdout
+
+        def tree(root):
+            """Every file and bundle under root, relative ("vst3/Gridline Suite/Plasma.vst3"); bundles count as one."""
+            got = []
+            for d, dirs, files in os.walk(root):
+                rel = os.path.relpath(d, root)
+                for n in list(dirs):
+                    if n.endswith((".vst3", ".component", ".clap")):
+                        got.append(os.path.normpath(os.path.join(rel, n)))
+                        dirs.remove(n)
+                got += [os.path.normpath(os.path.join(rel, n)) for n in files]
+            return sorted(got)
+
+        def plugins(root):
+            return [p for p in tree(root) if not p.startswith("share" + os.sep)]
 
         rc, text = sh("--list")
         check(rc == 0 and "Plasma" in text and "4 plugins" in text, "the .run lists the plugins: " + text[:200])
-        rc, text = sh("--dest", dest, "--yes", "--plugins", "Plasma,gl.reverb", "--formats", "vst3,clap", "--no-update-check")
-        check(rc == 0, "the .run installs: " + text)
-        vst3 = os.path.join(dest, "vst3", "Gridline Suite.vst3")
-        members = os.path.join(vst3, "Contents", "Resources", "gridline-members.txt")
-        clap_list = os.path.join(dest, "clap", "Gridline Suite-assets", "gridline-members.txt")
-
-        def lines(p):
-            try:
-                with open(p, encoding="utf-8") as f:
-                    return [l for l in f.read().splitlines() if l and not l.startswith("#")]
-            except OSError:
-                return []
-        check(lines(members) == ["suite gridline", "gl.plasma", "gl.reverb"], "the VST3 lists the picks: %r" % lines(members))
-        check(lines(clap_list) == ["suite gridline", "gl.plasma", "gl.reverb"], "the CLAP lists the picks")
-        check(os.access(os.path.join(dest, "clap", "Gridline Suite.clap"), os.X_OK), "the CLAP keeps its execute bit")
-        check(not os.path.exists(os.path.join(vst3, "Contents", "Resources", "assets", "sounds")) and
-              os.path.exists(os.path.join(vst3, "Contents", "Resources", "assets", "fonts", "Inter-Regular.ttf")), "the installer carries trimmed assets")
+        rc, text = sh("--dest", dest, "--yes", "--plugins", "Plasma", "--formats", "clap", "--no-update-check")
+        check(rc == 0 and plugins(dest) == [os.path.join("clap", "Gridline Suite", "Plasma.clap")],
+              "Plasma as CLAP installs exactly one file: %r %s" % (plugins(dest), text))
+        pclap = os.path.join(dest, "clap", "Gridline Suite", "Plasma.clap")
+        check(os.access(pclap, os.X_OK), "the CLAP keeps its execute bit")
+        with open(single_path(src, "Gridline Suite", "clap", cat[0]), "rb") as b2:
+            check(os.path.isfile(pclap) and open(pclap, "rb").read() == b2.read(), "the installed file is the plugin's own file")
         check(lines(os.path.join(home, "cfg", "gridline", "update-check.json")) == ['{"pluginsAuto":false}'], "the update check opt-out is written")
+        rc, text = sh("--dest", dest, "--yes", "--plugins", "Plasma,gl.reverb", "--formats", "vst3,clap")
+        want = sorted(os.path.join(f, "Gridline Suite", n) for f, n in
+                      (("vst3", "Plasma.vst3"), ("vst3", "Reverb.vst3"), ("clap", "Plasma.clap"), ("clap", "Reverb.clap")))
+        check(rc == 0 and plugins(dest) == want, "two plugins in two formats: four files: %r" % plugins(dest))
+        check(os.path.exists(os.path.join(dest, "vst3", "Gridline Suite", "Reverb.vst3", "Contents", "x86_64-linux", "Reverb.so")),
+              "a VST3 is copied whole")
+        receipt = os.path.join(dest, "share", "gridline", "suite", "gridline", "receipt.txt")
+        check(sorted(os.path.relpath(p, dest) for p in lines(receipt)) == want, "the receipt lists each file: %r" % lines(receipt))
         rc, text = sh("--dest", dest, "--yes", "--plugins", "instruments", "--formats", "vst3")
-        check(rc == 0 and lines(members) == ["suite gridline", "gl.plasma", "gl.hihat"], "running it again changes the picks: %r" % lines(members))
+        check(rc == 0 and plugins(dest) == [os.path.join("vst3", "Gridline Suite", "HiHat.vst3"), os.path.join("vst3", "Gridline Suite", "Plasma.vst3")],
+              "running it again changes the picks and drops what is no longer picked: %r" % plugins(dest))
+        check(not os.path.exists(os.path.join(dest, "clap", "Gridline Suite")), "an emptied suite folder is removed")
         rc, text = sh("--dest", dest, "--yes", "--plugins", "nothing-like-it")
         check(rc != 0 and "no plugin called" in text, "an unknown plugin is refused")
-        # a copy the app put there is kept unless --replace
-        other = os.path.join(tmp, "dest2")
-        os.makedirs(os.path.join(other, "vst3", "Gridline Suite.vst3"))
-        rc, text = sh("--dest", other, "--yes", "--formats", "vst3")
-        check(rc == 0 and "Kept the copy" in text and not os.path.exists(os.path.join(other, "vst3", "Gridline Suite.vst3", "Contents")),
-              "the app's copy is kept")
-        rc, text = sh("--dest", other, "--yes", "--formats", "vst3", "--replace")
-        check(rc == 0 and os.path.exists(os.path.join(other, "vst3", "Gridline Suite.vst3", "Contents", "Resources", "gridline-members.txt")),
-              "--replace replaces it")
+        rc, text = sh("--dest", dest, "--yes", "--plugins", "HiHat", "--formats", "vst3")
+        check(rc == 0 and plugins(dest) == [os.path.join("vst3", "Gridline Suite", "HiHat.vst3")], "a plugin is found by its file name too")
+        # Another vendor's plugins in the same folders are never touched.
+        _write_file(os.path.join(dest, "vst3", "Other.vst3", "Contents", "x86_64-linux", "Other.so"), "x")
+        _write_file(os.path.join(dest, "clap", "Other.clap"), "x")
         uninstall = os.path.join(dest, "share", "gridline", "suite", "gridline", "uninstall")
         r = subprocess.run(["sh", uninstall], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        check(r.returncode == 0 and not os.path.exists(vst3) and not os.path.exists(os.path.join(dest, "clap", "Gridline Suite.clap"))
-              and not os.path.exists(os.path.join(dest, "clap", "Gridline Suite-assets")), "uninstall removes everything: " + r.stdout)
+        check(r.returncode == 0 and plugins(dest) == [os.path.join("clap", "Other.clap"), os.path.join("vst3", "Other.vst3")],
+              "uninstall removes exactly what it installed: %r %s" % (plugins(dest), r.stdout))
         check(not os.path.exists(os.path.join(dest, "share", "gridline", "suite", "gridline")), "uninstall removes its receipt")
+
+        # The older all-in-one bundles: this installer's own is removed; the app's or a hand copy is set aside.
+        def legacy(root, where, owner):
+            b = os.path.join(root, where)
+            meta = (b[:-5] + "-assets") if b.endswith(".clap") else os.path.join(b, "Contents", "Resources")
+            if b.endswith(".clap"):
+                _write_file(b, "engine")
+            else:
+                _write_file(os.path.join(b, "Contents", "x86_64-linux", "Gridline Suite.so"), "engine")
+            if owner == "ours":
+                _write_file(os.path.join(meta, "installed-by.txt"), "suite-installer 0.7.9\n")
+            if owner in ("ours", "app"):
+                _write_file(os.path.join(meta, "gridline-suite.txt"), "Gridline Suite 0.7.9 1\n")
+            return b
+        old = os.path.join(tmp, "old")
+        ours_v = legacy(old, os.path.join("vst3", "Gridline Suite.vst3"), "ours")
+        app_c = legacy(old, os.path.join("clap", "Gridline Suite.clap"), "app")
+        hand_v = legacy(old, os.path.join("vst3", "Gridline Suite", "Gridline Suite.vst3"), "app")  # zips carried the version file too
+        rc, text = sh("--dest", old, "--yes", "--plugins", "Reverb")
+        check(rc == 0 and not os.path.exists(ours_v), "the installer's own older bundle is removed: " + text)
+        def aside_list(root):
+            return lines(os.path.join(root, "share", "gridline", "suite", "gridline", "backups.txt"))
+        kept = [app_c + ".gridline-old", app_c[:-5] + "-assets.gridline-old", hand_v + ".gridline-old"]
+        check(not os.path.exists(app_c) and lines(kept[0]) == ["engine"] and os.path.isfile(os.path.join(kept[1], "gridline-suite.txt")),
+              "the app's older bundle is set aside whole, with its assets: " + text)
+        check(not os.path.exists(hand_v) and lines(os.path.join(kept[2], "Contents", "x86_64-linux", "Gridline Suite.so")) == ["engine"],
+              "a hand-copied older bundle is set aside whole, never deleted")
+        check(all(k in text for k in (kept[0], kept[2])) and sorted(aside_list(old)) == sorted(kept), "the installer says so and lists them: %r" % aside_list(old))
+        # Again, with a hand copy without any mark of ours, and --replace (an older option, still accepted).
+        hand_c = legacy(old, os.path.join("clap", "Gridline Suite.clap"), "nobody")
+        rc, text = sh("--dest", old, "--yes", "--plugins", "Reverb", "--replace")
+        again = [q for q in aside_list(old) if q.startswith(hand_c + ".gridline-old-")]
+        check(rc == 0 and not os.path.exists(hand_c) and len(again) == 1 and lines(again[0]) == ["engine"] and all(os.path.exists(k) for k in kept),
+              "another one is set aside beside the first, also with --replace: %r %s" % (aside_list(old), text))
+        r = subprocess.run(["sh", os.path.join(old, "share", "gridline", "suite", "gridline", "uninstall")], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check(r.returncode == 0 and all(os.path.exists(k) for k in kept + again) and all(k in r.stdout for k in kept + again)
+              and not [q for q in plugins(old) if q.endswith((".clap", ".vst3")) and "Reverb" in q],
+              "uninstall leaves the set-aside copies and names them: " + r.stdout)
+        # A plugin the Linux package provides in /usr/lib is skipped per plugin and format; /usr/lib is never written.
+        syslib = os.path.join(tmp, "usrlib")
+        _write_file(os.path.join(syslib, "vst3", "Gridline Suite", "Plasma.vst3", "Contents", "x86_64-linux", "Plasma.so"), "pkg")
+        _write_file(os.path.join(syslib, "clap", "Gridline Suite.clap"), "pkg")
+        before = tree(syslib)
+        pdest = os.path.join(tmp, "pdest")
+        rc, text = sh("--dest", pdest, "--yes", "--plugins", "Plasma,Reverb", extra={"GRIDLINE_SUITE_SYSLIB": syslib})
+        check(rc == 0 and plugins(pdest) == [os.path.join("vst3", "Gridline Suite", "Reverb.vst3")],
+              "plugins a package provides are skipped: %r %s" % (plugins(pdest), text))
+        check("Skipped Plasma (vst3)" in text and "Skipped clap" in text, "the installer says what it skipped")
+        check(tree(syslib) == before, "the package's folder is untouched")
+        # Only its own files.
+        odest = os.path.join(tmp, "own")
+        oshare = os.path.join(odest, "share", "gridline", "suite", "gridline")
+
+        def own_uninstall():
+            r = subprocess.run(["sh", os.path.join(oshare, "uninstall")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            return r.returncode, r.stdout
+        _own_files_test(check, "linux", lambda ps, extra=None: sh("--dest", odest, "--yes", "--plugins", ",".join(ps), "--formats", "clap", extra=extra),
+                        own_uninstall, os.path.join(odest, "clap", "Gridline Suite"), oshare, tmp)
         # Mini through the same code
         msrc = os.path.join(tmp, "in", "mini")
-        for fmt in ("vst3", "clap"):
-            pp._fake_bundle(msrc, "Gridline Suite Mini", fmt, "bsd", "x86_64-freebsd")
         mcat = [{"type": "gl.minitrim", "name": "Trim", "kind": "effect", "category": "Utility", "au": "aufx/mtrm/GrLn"}]
+        for fmt in ("vst3", "clap"):
+            _fake_single(msrc, "Gridline Suite Mini", fmt, mcat[0], "x86_64-freebsd")
         mname = build_run("mini", "0.8.0", "freebsd-x86_64", mcat, msrc, out)
         check(mname == "Gridline-Suite-Mini-0.8.0-freebsd-x86_64-setup.run", "Mini BSD installer name")
         e = downloads.classify(mname, "0.8.0")
         check(e is not None and e.get("product") == "mini" and e.get("family") == "bsd", "the release page places the Mini .run")
         run = os.path.join(out, mname)
         rc, text = sh("--dest", os.path.join(tmp, "mdest"), "--yes")
-        check(rc == 0 and lines(os.path.join(tmp, "mdest", "vst3", "Gridline Suite Mini.vst3", "Contents", "Resources", "gridline-members.txt"))
-              == ["suite mini", "gl.minitrim"], "the Mini installer installs: " + text)
+        check(rc == 0 and plugins(os.path.join(tmp, "mdest")) == [os.path.join("clap", "Gridline Suite Mini", "Trim.clap"),
+                                                                  os.path.join("vst3", "Gridline Suite Mini", "Trim.vst3")],
+              "the Mini installer installs: " + text)
+        # A plugin missing from one format is an error when building, not a broken installer.
+        os.remove(single_path(msrc, "Gridline Suite Mini", "clap", mcat[0]))
+        mcat2 = mcat + [{"type": "gl.miniecho", "name": "Echo", "kind": "effect", "category": "Delay"}]
+        _fake_single(msrc, "Gridline Suite Mini", "clap", mcat2[1], "x86_64-freebsd")
+        try:
+            build_run("mini", "0.8.0", "freebsd-x86_64", mcat2, msrc, os.path.join(tmp, "bad"))
+            refused = False
+        except SystemExit as ex:
+            refused = "have no" in str(ex)
+        check(refused, "a format missing some plugins is refused")
+        run = os.path.join(out, name)
 
-        # ---- macos: the Distribution and the finish script (run against a scratch folder)
-        pkgid, finish, codes = mac_scripts("gridline", "0.8.0", cat)
-        refs = {pkgid + ".vst3": "fmt-vst3.pkg", pkgid + ".begin": "begin.pkg", pkgid + ".finish": "finish.pkg"}
+        # ---- macos: the Distribution, the payload and the finish script (run here on a scratch folder)
+        pkgid, finish, files = mac_scripts("gridline", "0.8.0", cat)
+        refs = {pkgid + ".vst3": "fmt-vst3.pkg", pkgid + ".begin": "begin.pkg", pkgid + ".finish": "finish.pkg", pkgid + ".payload": "payload.pkg"}
         refs.update({"%s.%s" % (pkgid, _choice_id(m["type"])): _choice_id(m["type"]) + ".pkg" for m in cat})
-        dist = mac_distribution("gridline", "0.8.0", cat, ["clap", "component", "vst3"], pkgid, refs)
+        dist = mac_distribution("gridline", "0.8.0", cat, ["vst3", "clap", "component"], pkgid, refs)
         import xml.dom.minidom
         try:
             xml.dom.minidom.parseString(dist)
@@ -642,37 +1040,88 @@ def self_test():
         check(parsed, "the Distribution file is well formed")
         check('enable_currentUserHome="true"' in dist and 'choice id="p.gl_plasma" title="Plasma"' in dist and "Audio Unit" in dist,
               "the Distribution offers this-user installs, plugins and formats")
-        check(dist.index('line choice="begin"') < dist.index('line choice="formats"') < dist.index('line choice="finish"'),
-              "begin first, finish last")
-        plug = os.path.join(tmp, "Library", "Audio", "Plug-Ins")
-        for fmt, d in (("vst3", "VST3"), ("clap", "CLAP"), ("component", "Components")):
-            pp._fake_bundle(os.path.join(plug, d), "Gridline Suite", fmt, "macos", "")
+        check(dist.index('line choice="begin"') < dist.index('line choice="payload"') < dist.index('line choice="formats"')
+              < dist.index('line choice="finish"'), "begin first, then the payload, finish last")
+        mac_src = os.path.join(tmp, "in", "macos")
+        for m in cat:
+            for fmt in ("vst3", "clap", "component"):
+                pp.fake_single(mac_src, "Gridline Suite", fmt, m, "macos", "")
+        home_lib = os.path.join(tmp, "machome", "Library")
+        plug = os.path.join(home_lib, "Audio", "Plug-Ins")
+        sup = os.path.join(home_lib, "Application Support", "Gridline", "Gridline Suite")
+        os.makedirs(os.path.join(sup, "payload"))
+        fmts = mac_payload("gridline", cat, mac_src, os.path.join(sup, "payload", "singles.tar.xz"))
+        check(fmts == ["vst3", "clap", "component"], "macos: the payload holds every format: %r" % fmts)
         sdir = os.path.join(tmp, "finish")
         os.makedirs(sdir)
         with open(os.path.join(sdir, "postinstall"), "w") as f:
             f.write(finish)
-        with open(os.path.join(sdir, "au-codes.tsv"), "w") as f:
-            f.write(codes)
-        picks = os.path.join(tmp, "picks")
-        with open(picks, "w") as f:
-            f.write("gl.reverb\ngl.plasma\n")
-        if os.path.exists("/usr/libexec/PlistBuddy"):
-            fenv = dict(env, GRIDLINE_SUITE_PICKS=picks, GRIDLINE_SUITE_NO_SIGN="1")
-            r = subprocess.run(["sh", os.path.join(sdir, "postinstall"), "x", plug, "/"], env=fenv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            check(r.returncode == 0, "the finish script runs: " + r.stdout)
-            for d, ext in (("VST3", "vst3"), ("CLAP", "clap"), ("Components", "component")):
-                got = lines(os.path.join(plug, d, "Gridline Suite." + ext, "Contents", "Resources", "gridline-members.txt"))
-                check(got == ["suite gridline", "gl.plasma", "gl.reverb"], "macos %s lists the picks: %r" % (ext, got))
-            with open(os.path.join(plug, "Components", "Gridline Suite.component", "Contents", "Info.plist"), "rb") as f:
-                comps = plistlib.load(f).get("AudioComponents", [])
-            check(sorted(c["subtype"] for c in comps) == ["plas", "revb"], "macos: the AU keeps only the picked components: %r" % comps)
-            check(not os.path.exists(picks), "the picks file is cleared")
-            unin = os.path.join(tmp, "Library", "Application Support", "Gridline", "Gridline Suite", "Uninstall Gridline Suite.command")
-            check(os.access(unin, os.X_OK), "the uninstall command is left in Application Support")
+        with open(os.path.join(sdir, "files.tsv"), "w") as f:
+            f.write(files)
+        picks, formats = os.path.join(tmp, "picks"), os.path.join(tmp, "formats")
+        fenv = dict(env, GRIDLINE_SUITE_PICKS=picks, GRIDLINE_SUITE_FORMATS=formats, GRIDLINE_SUITE_NO_SIGN="1")
+
+        def finish_run(types, fmts_, extra=None):
+            with open(picks, "w") as f:
+                f.write("".join(t + "\n" for t in types))
+            with open(formats, "w") as f:
+                f.write("".join(x + "\n" for x in fmts_))
+            if not os.path.exists(os.path.join(sup, "payload", "singles.tar.xz")):  # each install brings the payload again
+                os.makedirs(os.path.join(sup, "payload"), exist_ok=True)
+                mac_payload("gridline", cat, mac_src, os.path.join(sup, "payload", "singles.tar.xz"))
+            return subprocess.run(["sh", os.path.join(sdir, "postinstall"), "x", plug, "/"], env=dict(fenv, **(extra or {})), stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True)
+        # The older one-bundle suite: this installer's own is removed; the app's and a hand copy are
+        # set aside as .gridline-old (nothing the user put there is deleted).
+        _write_file(os.path.join(plug, "Components", "Gridline Suite.component", "Contents", "Resources", "gridline-suite.txt"), "app")
+        _write_file(os.path.join(plug, "CLAP", "Gridline Suite.clap", "Contents", "Resources", "installed-by.txt"), "suite-installer 0.7.9\n")
+        _write_file(os.path.join(plug, "VST3", "Gridline Suite", "Gridline Suite.vst3", "Contents", "MacOS", "Gridline Suite"), "hand")
+        r = finish_run(["gl.reverb", "gl.plasma"], ["component", "clap"])
+        check(r.returncode == 0, "macos: the finish script runs: " + r.stdout)
+        aside = lambda *p: os.path.join(plug, *p)
+        backups = [aside("Components", "Gridline Suite.component.gridline-old"), aside("VST3", "Gridline Suite", "Gridline Suite.vst3.gridline-old")]
+        bundles = [p for p in plugins(plug) if ".gridline-old" not in p]
+        check(bundles == sorted([os.path.join("CLAP", "Gridline Suite", "Plasma.clap"), os.path.join("CLAP", "Gridline Suite", "Reverb.clap"),
+                                 os.path.join("Components", "Gridline Suite", "Plasma.component"),
+                                 os.path.join("Components", "Gridline Suite", "Reverb.component")]),
+              "macos: two plugins in two formats are four bundles: %r" % bundles)
+        check(not os.path.exists(aside("CLAP", "Gridline Suite.clap")), "macos: this installer's older bundle is removed")
+        check(not os.path.exists(aside("Components", "Gridline Suite.component")) and
+              lines(os.path.join(backups[0], "Contents", "Resources", "gridline-suite.txt")) == ["app"], "macos: the app's older bundle is set aside, whole")
+        check(not os.path.exists(aside("VST3", "Gridline Suite", "Gridline Suite.vst3")) and
+              lines(os.path.join(backups[1], "Contents", "MacOS", "Gridline Suite")) == ["hand"], "macos: a hand copy is set aside, whole")
+        check(sorted(lines(os.path.join(sup, "backups.txt"))) == sorted(backups), "macos: the receipt folder lists the copies set aside")
+        check(os.path.isfile(os.path.join(plug, "Components", "Gridline Suite", "Plasma.component", "Contents", "MacOS", "Plasma")),
+              "macos: a bundle is unpacked whole")
+        check(not os.path.exists(os.path.join(sup, "payload")) and not os.path.exists(picks), "macos: the payload and the picks are cleared")
+        r = finish_run(["gl.hihat"], ["vst3"])
+        bundles = [p for p in plugins(plug) if ".gridline-old" not in p]
+        check(r.returncode == 0 and bundles == [os.path.join("VST3", "Gridline Suite", "HiHat.vst3")],
+              "macos: running it again changes the picks: %r %s" % (bundles, r.stdout))
+        unin = os.path.join(sup, "Uninstall Gridline Suite.command")
+        check(os.access(unin, os.X_OK), "macos: the uninstall command is left in Application Support")
+        _write_file(os.path.join(plug, "VST3", "Other.vst3", "Contents", "MacOS", "Other"), "x")
+        r = subprocess.run(["sh", unin], env=dict(env, PATH=os.environ.get("PATH", "")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        bundles = [p for p in plugins(plug) if ".gridline-old" not in p]
+        check(bundles == [os.path.join("VST3", "Other.vst3")] and not os.path.exists(sup),
+              "macos: uninstall removes exactly what it installed: %r" % bundles)
+        check(all(os.path.isdir(b) for b in backups) and "stay where they are" in r.stdout, "macos: uninstall leaves the copies set aside, and says so")
+        def mac_install(ps, extra=None):
+            r = finish_run(ps, ["clap"], extra)
+            return r.returncode, r.stdout
+
+        def mac_uninstall():
+            r = subprocess.run(["sh", unin], env=dict(env, PATH=os.environ.get("PATH", "")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            return r.returncode, r.stdout
+        # The payload's CLAPs are bundles there; plain files take the same way and are easier to compare.
+        flat = os.path.join(tmp, "in", "macflat")
+        for m in cat:
+            _fake_single(flat, "Gridline Suite", "clap", m, "")
+        bundles_src, mac_src = mac_src, flat
+        shutil.rmtree(sup, ignore_errors=True)
+        _own_files_test(check, "macos", mac_install, mac_uninstall, os.path.join(plug, "CLAP", "Gridline Suite"), sup, tmp)
+        mac_src = bundles_src
         if shutil.which("pkgbuild") and shutil.which("productbuild") and shutil.which("pkgutil"):
-            mac_src = os.path.join(tmp, "in", "macos")
-            for fmt in ("vst3", "clap", "component"):
-                pp._fake_bundle(mac_src, "Gridline Suite", fmt, "macos", "")
             pname = build_pkg("gridline", "0.8.0", cat, mac_src, out, "licence\n")
             check(pname == "Gridline-Suite-0.8.0-macos-universal.pkg", "macOS installer name")
             e = downloads.classify(pname, "0.8.0")
@@ -680,23 +1129,72 @@ def self_test():
             ex = os.path.join(tmp, "expanded")
             subprocess.run(["pkgutil", "--expand", os.path.join(out, pname), ex], check=True)
             parts = sorted(os.listdir(ex))
-            check("Distribution" in parts and "fmt-vst3.pkg" in parts and "finish.pkg" in parts and "p.gl_plasma.pkg" in parts,
-                  "the .pkg holds the format, plugin and finish packages: %r" % parts)
-            with open(os.path.join(ex, "Distribution"), encoding="utf-8") as f:
-                check("Gridline Suite 0.8.0" in f.read(), "the .pkg's Distribution is ours")
-        # ---- windows: the Inno script
-        iss = windows_iss("gridline", "0.8.0", cat, {"x64": src, "arm64": src})
+            check("Distribution" in parts and "payload.pkg" in parts and "fmt-vst3.pkg" in parts and "finish.pkg" in parts and "p.gl_plasma.pkg" in parts,
+                  "the .pkg holds the payload, format, plugin and finish packages: %r" % parts)
+        # ---- windows: the payload and the Inno script
+        wsrc = os.path.join(tmp, "in", "windows")
+        for label, arch in (("x64", "x86_64-win"), ("arm64", "arm64-win")):
+            for m in cat:
+                for fmt in ("vst3", "clap"):
+                    pp.fake_single(os.path.join(wsrc, label), "Gridline Suite", fmt, m, "windows", arch)
+        wout = os.path.join(tmp, "wout")
+        build_iss("gridline", "0.8.0", cat, [("x64", os.path.join(wsrc, "x64")), ("arm64", os.path.join(wsrc, "arm64"))], wout)
+        with open(os.path.join(wout, "Gridline-Suite-0.8.0-windows.iss"), encoding="utf-8") as f:
+            iss = f.read()
+        check(os.path.isdir(os.path.join(wout, "vst3", "Plasma.vst3", "Contents", "x86_64-win")) and
+              os.path.isdir(os.path.join(wout, "vst3", "Plasma.vst3", "Contents", "arm64-win")), "the setup's VST3 bundle carries both processors")
+        check(os.path.isfile(os.path.join(wout, "clap", "x64", "HiHat.clap")) and os.path.isfile(os.path.join(wout, "clap", "arm64", "HiHat.clap")),
+              "the setup carries each processor's CLAP")
         check("AppName=Gridline Suite" in iss and 'Name: "instrument\\c_Synth\\p_gl_plasma"; Description: "Plasma"' in iss, "the Inno script names components")
-        check("WizardIsComponentSelected('instrument\\c_Synth\\p_gl_plasma') then S := S + 'gl.plasma'" in iss, "the Inno script writes the picks")
+        comp = "instrument\\c_Synth\\p_gl_plasma"
+        check('Source: "vst3\\Plasma.vst3\\*"; DestDir: "{autocf}\\VST3\\Gridline Suite\\Plasma.vst3"; Components: fmt\\vst3 and %s;' % comp in iss,
+              "one VST3 entry per plugin, installed when the plugin and the format are ticked")
+        check('Source: "clap\\arm64\\Plasma.clap"; DestDir: "{autocf}\\CLAP\\Gridline Suite"; Components: fmt\\clap and %s; Check: IsArm64;' % comp in iss
+              and 'Source: "clap\\x64\\Plasma.clap"; DestDir: "{autocf}\\CLAP\\Gridline Suite"; Components: fmt\\clap and %s; Check: not IsArm64;' % comp in iss,
+              "one CLAP entry per plugin and processor")
+        check('Type: filesandordirs; Name: "{autocf}\\VST3\\Gridline Suite\\Plasma.vst3"; Components: not (fmt\\vst3 and %s)' % comp in iss and
+              'Type: files; Name: "{autocf}\\CLAP\\Gridline Suite\\Plasma.clap"; Components: not (fmt\\clap and %s)' % comp in iss,
+              "a later run that unticks a plugin or format removes its file")
+        nfiles = len(re.findall(r"^Source: ", iss, re.M))
+        ndel = len(re.findall(r"; Components: not \(", iss, re.M))
+        check(nfiles == 3 * len(cat) and ndel == 2 * len(cat), "every plugin: 1 VST3 + 2 CLAP files, 2 removals (%d, %d)" % (nfiles, ndel))
+        deleted = [l for l in iss.split("[InstallDelete]")[1].split("[Files]")[0].splitlines() if l.startswith("Type:") and "Components:" not in l]
+        check(len(deleted) == 3 and all("; Check: OursOld('" in l for l in deleted), "windows: only this setup's own older bundle is deleted: %r" % deleted)
+        for where in ("VST3\\Gridline Suite.vst3", "CLAP\\Gridline Suite.clap", "VST3\\Gridline Suite\\Gridline Suite.vst3", "CLAP\\Gridline Suite\\Gridline Suite.clap"):
+            check("SetAsideOld('{autocf}\\%s'" % where in iss, "windows: any other older bundle is set aside: " + where)
+        check("RenameFile(P, T)" in iss and ".gridline-old" in iss and "RemoveHandCopy" not in iss and "gridline-suite.txt" not in iss,
+              "windows: set aside by renaming, whatever marks it carries")
+        # Only its own files are replaced or removed (the script is only read here, not compiled or run).
+        body = lambda what: iss.split(what, 1)[1].split("\nend;", 1)[0] if what in iss else ""
+        each = body("procedure EachPlugin(Step: Integer);")
+        check(all("One(Step, 'fmt\\%s', '%s', '{autocf}\\%s\\Gridline Suite\\%s.%s');" % (f, _component(m), f.upper(), file_of(m), f) in each
+                  for m in cat for f in ("vst3", "clap")), "windows: every plugin's place is looked at")
+        check("not Proven(P)" in body("procedure One(") and "MoveAside(P" in body("procedure One("), "windows: a file not proven its own is set aside first")
+        check("EachPlugin(StepAside)" in body("function PrepareToInstall(") and "PutBack()" in body("function PrepareToInstall("),
+              "windows: before anything is installed; put back when that fails")
+        check("PutBack()" in body("procedure DeinitializeSetup("), "windows: and when the setup stops before it is done")
+        check("GetSHA256OfFile" in body("function PrintOf(") and "EachPlugin(StepNote)" in body("procedure CurStepChanged("), "windows: what it placed is noted with its print")
+        check("SaveStringsToUTF8File(PrintsFile()" in iss and "SaveStringToFile(PrintsFile()" not in iss, "windows: that list holds any user name")
+        check(all("; Check: Proven('" in l for l in iss.splitlines() if "; Components: not (" in l), "windows: one no longer ticked is removed only when proven its own")
+        check("EachPlugin(StepHide)" in body("procedure CurUninstallStepChanged(") and "EachPlugin(StepShow)" in body("procedure CurUninstallStepChanged("),
+              "windows: uninstall leaves the others where they are")
+        check("gridline-members" not in iss and "-assets\\*" not in iss, "no member lists, no assets folders")
         check("Check: IsArm64" in iss and "Check: not IsArm64" in iss, "one setup for both processors")
         check("PrivilegesRequiredOverridesAllowed=commandline dialog" in iss and "{autocf}" in iss, "per-user or all-users install")
         ids = re.findall(r"^AppId=\{\{([0-9A-F-]+)\}$", iss, re.M)
-        mini_iss = windows_iss("mini", "0.8.0", mcat, {"x64": msrc})
+        mini_iss = windows_iss("mini", "0.8.0", mcat, wout)
         check(ids and ids != re.findall(r"^AppId=\{\{([0-9A-F-]+)\}$", mini_iss, re.M), "Suite and Mini have their own installed-apps entries")
         app_iss = os.path.join(HERE, "..", "windows", "gridline.iss")
         if os.path.exists(app_iss):
             with open(app_iss, encoding="utf-8", errors="replace") as f:
-                check(ids[0] not in f.read().upper(), "the suite setup's id is not the app's")
+                app = f.read()
+            check(ids[0] not in app.upper(), "the suite setup's id is not the app's")
+            dele = app.split("[InstallDelete]")[1].split("\n[")[0] if "[InstallDelete]" in app else ""
+            check("Gridline Suite" not in dele and "UninstallDelete" not in app, "windows: the app's installer deletes no older suite copy")
+            for sname in ("Gridline Suite", "Gridline Suite Mini"):
+                for where in ("VST3\\%s.vst3", "CLAP\\%s.clap", "CLAP\\%s-assets"):
+                    check("SetAsideOld('{commoncf64}\\%s');" % (where % sname) in app, "windows: the app's installer sets it aside: " + where % sname)
+            check("RenameFile(P, T)" in app and ".gridline-old-" in app and "CurStep = ssInstall" in app, "windows: by renaming, numbered, before the install")
         for text in (iss, dist, finish, mac_welcome("gridline", "0.8.0")):
             check(not re.search("[–—]", text), "no dashes in public text")
     for f in fails:
@@ -718,10 +1216,10 @@ def release_installer_names(version):
     return out
 
 
-def real_test(suite, plugin_dir, cli):
-    """macOS: the real installers made from this build's bundles. The .pkg is built and taken apart,
-    its finish step runs on a scratch copy of the real bundles (signed ad hoc, then verified), and a
-    .run made from the same bundles installs into a scratch folder."""
+def real_test(suite, singles_dir, cli):
+    """macOS: the real .pkg made from this build's own plugin files (the plugins the build made in every
+    format). The .pkg is built and taken apart; its finish step runs on a scratch Plug-Ins folder with
+    two plugins picked, and every bundle it put there is signed ad hoc and verifies."""
     fails = []
 
     def check(ok, what):
@@ -731,61 +1229,138 @@ def real_test(suite, plugin_dir, cli):
 
     sname = SUITES[suite]["name"]
     catalogue = json.loads(subprocess.run([cli, "suite-info", suite, "--json"], check=True, capture_output=True, text=True).stdout)
-    check(len(catalogue) > 0, "%s: %d plugins in the catalogue" % (sname, len(catalogue)))
-    picks = [catalogue[0]["type"], catalogue[-1]["type"]]
+    fmts = ("vst3", "clap", "component")
+    built = [m for m in catalogue if all(os.path.exists(single_path(singles_dir, sname, f, m)) for f in fmts)]
+    check(len(built) > 0, "%s: %d of %d plugins built in every format" % (sname, len(built), len(catalogue)))
+    if not built:
+        return 1
+    built = sorted(built, key=file_of)[:REAL_RUN_PLUGINS]
+    picks = [built[0]["type"], built[-1]["type"]]
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "out")
-        name = build_pkg(suite, "0.0.0", catalogue, plugin_dir, out)
+        name = build_pkg(suite, "0.0.0", built, singles_dir, out)
         size = os.path.getsize(os.path.join(out, name))
-        check(size > 1000000, "%s built (%.1f MB)" % (name, size / 1e6))
+        check(size > 100000, "%s built (%.1f MB)" % (name, size / 1e6))
         ex = os.path.join(tmp, "expanded")
         subprocess.run(["pkgutil", "--expand", os.path.join(out, name), ex], check=True)
         parts = os.listdir(ex)
-        check(sum(1 for p in parts if p.startswith("p.")) == len(catalogue), "one choice package per plugin")
-        check(all(("fmt-%s.pkg" % f) in parts for f in ("vst3", "clap", "component")), "one package per format")
-        # The finish step on a scratch copy of the real bundles.
-        lib = os.path.join(tmp, "Library", "Audio", "Plug-Ins")
-        for d, ext in (("VST3", "vst3"), ("CLAP", "clap"), ("Components", "component")):
-            shutil.copytree(os.path.join(plugin_dir, "%s.%s" % (sname, ext)), os.path.join(lib, d, "%s.%s" % (sname, ext)), symlinks=True)
-        pkgid, finish, codes = mac_scripts(suite, "0.0.0", catalogue)
+        check(sum(1 for p in parts if p.startswith("p.")) == len(built), "one choice package per plugin")
+        check(all(("fmt-%s.pkg" % f) in parts for f in fmts) and "payload.pkg" in parts, "one package per format and the payload")
+        lib = os.path.join(tmp, "Library")
+        plug = os.path.join(lib, "Audio", "Plug-Ins")
+        sup = os.path.join(lib, "Application Support", "Gridline", sname)
+        os.makedirs(os.path.join(sup, "payload"))
+        mac_payload(suite, built, singles_dir, os.path.join(sup, "payload", "singles.tar.xz"))
+        pkgid, finish, files = mac_scripts(suite, "0.0.0", built)
         sdir = os.path.join(tmp, "finish")
         os.makedirs(sdir)
         with open(os.path.join(sdir, "postinstall"), "w") as f:
             f.write(finish)
-        with open(os.path.join(sdir, "au-codes.tsv"), "w") as f:
-            f.write(codes)
-        pf = os.path.join(tmp, "picks")
+        with open(os.path.join(sdir, "files.tsv"), "w") as f:
+            f.write(files)
+        pf, ff = os.path.join(tmp, "picks"), os.path.join(tmp, "formats")
         with open(pf, "w") as f:
             f.write("\n".join(picks) + "\n")
-        env = dict(os.environ, GRIDLINE_SUITE_PICKS=pf)
-        r = subprocess.run(["sh", os.path.join(sdir, "postinstall"), "x", lib, "/"], env=env, capture_output=True, text=True)
-        check(r.returncode == 0 and "could not sign" not in r.stdout, "the finish step runs and signs: " + r.stdout.strip())
-        for d, ext in (("VST3", "vst3"), ("CLAP", "clap"), ("Components", "component")):
-            b = os.path.join(lib, d, "%s.%s" % (sname, ext))
-            with open(os.path.join(b, "Contents", "Resources", "gridline-members.txt")) as f:
-                got = [l for l in f.read().splitlines() if l and not l.startswith("#")]
-            check(got == ["suite " + suite] + sorted(picks), "%s lists the two picks" % ext)
-            v = subprocess.run(["codesign", "--verify", "--deep", "--strict", b], capture_output=True, text=True)
-            check(v.returncode == 0, "%s: the changed bundle's ad-hoc signature verifies %s" % (ext, v.stderr.strip()))
-        with open(os.path.join(lib, "Components", sname + ".component", "Contents", "Info.plist"), "rb") as f:
-            comps = plistlib.load(f).get("AudioComponents", [])
-        want = sorted("/".join(m["au"].split("/")[:2]) for m in catalogue if m["type"] in picks)
-        check(sorted("%s/%s" % (c.get("type"), c.get("subtype")) for c in comps) == want, "the Audio Unit lists the two picked components")
-        # The .run's installer from the same bundles (the script is the same on every system).
-        vonly = os.path.join(tmp, "vst3only")  # (a macOS CLAP is a bundle; the .run carries the Linux file form)
-        shutil.copytree(os.path.join(plugin_dir, sname + ".vst3"), os.path.join(vonly, sname + ".vst3"), symlinks=True)
-        rname = build_run(suite, "0.0.0", "test", catalogue, vonly, out)
-        dest = os.path.join(tmp, "dest")
+        with open(ff, "w") as f:
+            f.write("vst3\nclap\ncomponent\n")
+        env = dict(os.environ, GRIDLINE_SUITE_PICKS=pf, GRIDLINE_SUITE_FORMATS=ff)
+        r = subprocess.run(["sh", os.path.join(sdir, "postinstall"), "x", plug, "/"], env=env, capture_output=True, text=True)
+        check(r.returncode == 0 and "could not" not in r.stdout, "the finish step runs and signs: " + r.stdout.strip())
+        for m in built:
+            for f in fmts:
+                b = os.path.join(plug, mac_target(sname, f, file_of(m)))
+                if m["type"] not in picks:
+                    check(not os.path.exists(b), "%s is not installed (not picked)" % os.path.relpath(b, plug))
+                    continue
+                check(os.path.isdir(b), "%s is installed" % os.path.relpath(b, plug))
+                v = subprocess.run(["codesign", "--verify", "--deep", "--strict", b], capture_output=True, text=True)
+                check(v.returncode == 0, "%s: its ad-hoc signature verifies %s" % (os.path.relpath(b, plug), v.stderr.strip()))
+        unin = os.path.join(sup, "Uninstall %s.command" % sname)
+        subprocess.run(["sh", unin], capture_output=True, text=True)
+        left = [os.path.join(d, n) for d, _, ns in os.walk(plug) for n in ns]
+        check(not left, "the uninstall command leaves nothing: %r" % left[:3])
+    print("%s real installers: %s" % (sname, "ok" if not fails else "%d failed" % len(fails)))
+    return 1 if fails else 0
+
+
+REAL_RUN_PLUGINS = 6
+
+
+def real_run_test(singles_dir, cli, alone):
+    """Linux and BSD: the .run made from this build's own plugin files (up to six plugins of each suite
+    that the build made in both formats). Two picked plugins are installed into a scratch folder, are
+    the built files byte for byte, then load and play from there with only system libraries
+    (`alone`: the k484_singles_alone test program); a change of picks and the uninstall leave exactly
+    what they should."""
+    fails = []
+    global XZ_ARGS
+    XZ_ARGS = ["-T0", "-1"]  # what is tested here is the installer, not how small it packs
+
+    def check(ok, what):
+        print("%s - %s" % ("ok" if ok else "not ok", what))
+        if not ok:
+            fails.append(what)
+
+    with tempfile.TemporaryDirectory() as tmp:
         home = os.path.join(tmp, "home")
         os.makedirs(home)
-        renv = dict(os.environ, HOME=home, XDG_CONFIG_HOME=os.path.join(home, "cfg"), XDG_DATA_HOME=os.path.join(home, "data"), TMPDIR=tmp)
-        r = subprocess.run(["sh", os.path.join(out, rname), "--dest", dest, "--yes", "--plugins", ",".join(picks)], env=renv,
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        check(r.returncode == 0, "the .run installs the real bundles: " + (r.stdout + r.stderr).strip()[-300:])
-        exe = os.path.join("Contents", "MacOS", sname)
-        with open(os.path.join(plugin_dir, sname + ".vst3", exe), "rb") as a, open(os.path.join(dest, "vst3", sname + ".vst3", exe), "rb") as b:
-            check(a.read() == b.read(), "the installed engine is the built one")
-    print("%s real installers: %s" % (sname, "ok" if not fails else "%d failed" % len(fails)))
+        env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=os.path.join(home, "cfg"), XDG_DATA_HOME=os.path.join(home, "data"), TMPDIR=tmp)
+        for k in ("GRIDLINE_CONFIG_HOME", "GRIDLINE_SUITE_SYSLIB"):
+            env.pop(k, None)
+        for suite in ("gridline", "mini"):
+            sname = SUITES[suite]["name"]
+            catalogue = json.loads(subprocess.run([cli, "suite-info", suite, "--json"], check=True, capture_output=True, text=True).stdout)
+            built = [m for m in catalogue if all(os.path.exists(single_path(singles_dir, sname, f, m)) for f in ("vst3", "clap"))]
+            check(len(built) > 0, "%s: %d of %d plugins built as files of their own" % (sname, len(built), len(catalogue)))
+            # A few are enough to prove the installer (the release check packs every plugin).
+            built = sorted(built, key=file_of)[:REAL_RUN_PLUGINS]
+            if not built:
+                continue
+            out = os.path.join(tmp, "out")
+            name = build_run(suite, "0.0.0", "test", built, singles_dir, out)
+            run = os.path.join(out, name)
+            raw = sum(os.path.getsize(os.path.join(d, n)) for f in ("vst3", "clap") for m in built
+                      for d, _, ns in os.walk(single_path(singles_dir, sname, f, m)) for n in ns) + \
+                sum(os.path.getsize(single_path(singles_dir, sname, "clap", m)) for m in built)
+            check(os.path.getsize(run) < raw / 2, "%s: %s packs %d files of %.1f MB into %.1f MB" % (
+                sname, name, 2 * len(built), raw / 1e6, os.path.getsize(run) / 1e6))
+            dest = os.path.join(tmp, "dest-" + suite)
+            first, last = built[0], built[-1]
+
+            def sh(*args):
+                r = subprocess.run(["sh", run] + list(args), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+                return r.returncode, r.stdout + r.stderr
+            rc, text = sh("--dest", dest, "--yes", "--plugins", "%s,%s" % (first["type"], last["type"]), "--formats", "vst3,clap")
+            check(rc == 0, "%s: the .run installs two plugins: %s" % (sname, text.strip()[-300:]))
+            placed = []
+            for m in {first["type"]: first, last["type"]: last}.values():
+                for f in ("vst3", "clap"):
+                    there = os.path.join(dest, f, sname, "%s.%s" % (file_of(m), f))
+                    src = single_path(singles_dir, sname, f, m)
+                    same = os.path.exists(there)
+                    if same and f == "clap":
+                        same = open(there, "rb").read() == open(src, "rb").read() and os.access(there, os.X_OK)
+                    elif same:
+                        for d, _, ns in os.walk(src):
+                            for n in ns:
+                                q = os.path.join(there, os.path.relpath(os.path.join(d, n), src))
+                                same = same and os.path.isfile(q) and open(q, "rb").read() == open(os.path.join(d, n), "rb").read()
+                    check(same, "%s: %s is the built file" % (sname, os.path.relpath(there, dest)))
+                    placed.append(there)
+            n_files = sum(1 for f in ("vst3", "clap") for x in os.listdir(os.path.join(dest, f, sname)))
+            check(n_files == len(placed), "%s: exactly the picked files, nothing else (%d)" % (sname, n_files))
+            if alone:
+                r = subprocess.run([alone], env=dict(env, GRIDLINE_SINGLES_ALONE_FILES="|".join(placed)), capture_output=True, text=True)
+                bad = [l for l in r.stdout.splitlines() if l.startswith("not ok")]
+                check(r.returncode == 0 and not bad, "%s: the installed files load and play on their own%s" % (sname, (": " + "; ".join(bad[:3])) if bad else ""))
+            rc, text = sh("--dest", dest, "--yes", "--plugins", first["type"], "--formats", "clap")
+            check(rc == 0 and sorted(os.listdir(os.path.join(dest, "clap", sname))) == [file_of(first) + ".clap"]
+                  and not os.path.exists(os.path.join(dest, "vst3", sname)), "%s: fewer picks remove the others" % sname)
+            r = subprocess.run(["sh", os.path.join(dest, "share", "gridline", "suite", suite, "uninstall")], env=env, capture_output=True, text=True)
+            left = [os.path.join(d, n) for d, _, ns in os.walk(dest) for n in ns]
+            check(r.returncode == 0 and not left, "%s: uninstall leaves nothing: %r" % (sname, left[:5]))
+            shutil.rmtree(out)
+    print("real .run installers: %s" % ("ok" if not fails else "%d failed" % len(fails)))
     return 1 if fails else 0
 
 
@@ -803,6 +1378,8 @@ def main(argv):
     if len(argv) == 3 and argv[1] == "--print-names":
         print("\n".join(release_installer_names(argv[2])))
         return 0
+    if len(argv) in (4, 5) and argv[1] == "--real-run-test":
+        return real_run_test(argv[2], argv[3], argv[4] if len(argv) == 5 else "")
     if len(argv) == 5 and argv[1] == "--real-test":
         return real_test(argv[2], argv[3], argv[4])
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

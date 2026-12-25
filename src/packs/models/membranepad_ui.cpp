@@ -39,6 +39,7 @@ void padSlot(App& a, const PluginTarget& t, const Canvas& cv, const PluginState&
     const ImVec2 p0 = cv.p(kStrX, kTy), p1 = cv.p(kStrX + kStrW, kTy + kCtl);
     ImGui::SetCursorScreenPos(p0);
     ImGui::InvisibleButton("##strike", ImVec2(p1.x - p0.x, p1.y - p0.y));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Button, i18n::tr("Strike"));  // K-475 A8c: plays the pad while held
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     lg::face(cv, p0, p1, act, hov, hot);
     if (t.isChannel()) keylight::drawFlash(cv.dl, p0, p1, hot, keylight::flashAny(a, t.owner) * (cv.c.dark ? 1.0f : 0.45f), cv.d(4.0f));

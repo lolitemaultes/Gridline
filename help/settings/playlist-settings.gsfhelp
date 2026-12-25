@@ -1,0 +1,79 @@
+--- topic
+id: settings/playlist/patternPreview
+kind: setting
+title: Pattern clips show
+summary: What pattern clips draw in the playlist: notes and automation, notes, or automation.
+keywords: [playlist, pattern clips]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/playlist/pickerAudition
+kind: setting
+title: Play sources while pressed
+summary: Pressing a source in the clip source picker plays it until you let go.
+keywords: [playlist, picker, audition]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/playlist/quantizeStrength
+kind: setting
+title: Warp quantize strength
+summary: How far Quantize to the grid moves audio warp markers: 25 % to 100 %.
+keywords: [warp, quantize]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/playlist/showFades
+kind: setting
+title: Fade and volume handles
+summary: Audio clips show fade handles and a volume line you can drag.
+keywords: [audio clips, fades, volume]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/playlist/sliceSnapTransients
+kind: setting
+title: Slice on transients
+summary: The slice tool cuts audio clips at the nearest transient.
+keywords: [slice, transients]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/playlist/stretchResize
+kind: setting
+title: Stretch audio clips when resizing
+summary: Resizing an audio clip stretches it in time, keeping its pitch, instead of trimming it.
+keywords: [stretch, audio clips]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/playlist/warpSnapTransients
+kind: setting
+title: Markers snap to transients
+summary: A new warp marker lands on the nearest transient.
+keywords: [warp, transients]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/playlist/zeroCross
+kind: setting
+title: Edits on zero crossings
+summary: Audio clip edges, slips and slices land on zero crossings, which avoids clicks.
+keywords: [audio clips, zero crossing]
+tags: [settings]
+status: draft
+---

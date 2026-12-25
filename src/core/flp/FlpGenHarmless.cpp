@@ -19,6 +19,7 @@
 #include "../PluginBrand.h"
 #include "../../packs/models/models.h"
 #include "FlpGen.h"
+#include "../ClampSafe.h"
 
 namespace gl::flp::gen {
 
@@ -26,7 +27,7 @@ namespace {
 
 namespace md = gl::packs::models;
 
-double clampd(double v, double lo, double hi) { return std::clamp(v, lo, hi); }
+double clampd(double v, double lo, double hi) { return gl::clampSafe(v, lo, hi); }
 
 // Control curves (controls store raw integers; x = v / 1000).
 struct HlConv {

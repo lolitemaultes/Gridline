@@ -65,7 +65,51 @@ std::vector<Note> view(const Song& s, const Pattern& p, ObjectId channel) {
   return out;
 }
 
+std::vector<Note> view(const Song& s, ObjectId pattern, ObjectId channel) {
+  const Pattern* p = s.pattern(pattern);
+  return p ? view(s, *p, channel) : std::vector<Note>{};
+}
+
+bool sameNote(const Note& a, const Note& b) { return a.start == b.start && a.pitch == b.pitch && a.length == b.length; }
+
+size_t place(const std::vector<Note>& list, const Note& n) {
+  for (size_t i = 0; i < list.size(); ++i)
+    if (list[i] == n) return i;
+  for (size_t i = 0; i < list.size(); ++i)
+    if (sameNote(list[i], n)) return i;
+  return npos;
+}
+
+std::set<size_t> places(const std::vector<Note>& list, const std::vector<Note>& wanted) {
+  std::set<size_t> out;
+  std::vector<bool> found(wanted.size(), false);
+  // The very same notes first, then those whose other values changed since.
+  for (const bool exact : {true, false})
+    for (size_t w = 0; w < wanted.size(); ++w)
+      for (size_t i = 0; i < list.size() && !found[w]; ++i)
+        if (!out.count(i) && (exact ? list[i] == wanted[w] : sameNote(list[i], wanted[w]))) {
+          out.insert(i);
+          found[w] = true;
+        }
+  return out;
+}
+
+void bake(Song& s, ObjectId pattern, ObjectId channel) {
+  Pattern* p = s.pattern(pattern);
+  if (!p || !hasSteps(s, *p, channel)) return;
+  std::vector<Note> list = view(s, *p, channel);
+  p->notes[channel] = std::move(list);
+  p->steps.erase(channel);
+  p->stepProps.erase(channel);
+}
+
+namespace {
+uint64_t gEdits = 0;
+}
+uint64_t edits() { return gEdits; }
+
 bool write(Document& d, ObjectId pattern, ObjectId channel, std::vector<Note> notes, const std::string& label, uint64_t mergeKey) {
+  ++gEdits;
   const Song& s = d.song();
   const Pattern* p = s.pattern(pattern);
   if (!p || !s.channel(channel)) return false;
@@ -103,6 +147,7 @@ Snapshot capture(const Song& s, ObjectId pattern, ObjectId channel) {
 }
 
 bool restore(Document& d, const Snapshot& snap, const std::string& label, uint64_t mergeKey) {
+  ++gEdits;
   const Pattern* p = d.song().pattern(snap.pattern);
   if (!p) return false;
   const ObjectId ch = snap.channel;

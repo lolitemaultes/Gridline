@@ -5,6 +5,7 @@
 // sample file on disk is never touched. Tested in tests/test_clip_sources.cpp.
 #pragma once
 #include <set>
+#include <string>
 #include <vector>
 #include "Document.h"
 
@@ -28,6 +29,9 @@ int clipSourceUses(const Song& s, ClipKind kind, ObjectId source);
 // Sources of `kind` no clip in any arrangement uses (patterns: every pattern
 // without a clip; audio: audio clip channels only).
 std::vector<ObjectId> unusedClipSources(const Song& s, ClipKind kind);
+
+// K-645: the name of a source holds every word of `query`; an audio source is found by its file's name too.
+bool clipSourceMatches(const Song& s, ClipKind kind, ObjectId source, const std::string& query);
 
 // Deletes the sources and every clip of them as one undo step ("delete clip
 // sources"). Audio: the channel goes, with its automation links, MIDI links,

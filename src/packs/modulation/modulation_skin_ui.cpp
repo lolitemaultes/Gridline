@@ -1,10 +1,13 @@
 // Gridline — "modulation" pack: reference-family skin helpers (see modulation_skin.h).
 #include "modulation_skin.h"
+#include "../../app/A11yTree.h"
+#include "../../core/ClampSafe.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <deque>
 #include <map>
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::modulation::sk {
 
@@ -39,8 +42,6 @@ Bound bind(const EditTarget& e, int param) {
   b.ok = true;
   return b;
 }
-
-ImU32 mix(ImU32 a, ImU32 b, float t) { return theme::mix(a, b, std::clamp(t, 0.0f, 1.0f)); }
 
 skin::Skin ctl(uint32_t fill) {
   skin::Skin s = skin::Skin::fl(0x31373B, 0x363C40, 0x293034, fill, 0x40474D, 0xB9BFC3);
@@ -277,7 +278,7 @@ bool check(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::S
   bool hov = ImGui::IsItemHovered();
   bool on = b.val >= 0.5 * (b.d.min + b.d.max) && b.val > b.d.min;
   if (pressed) e.a->doc.setParam(b.pid, on ? b.d.min : b.d.max, false), on = !on;
-  if (hov) e.a->setHint(b.d.name + ": " + (on ? "on" : "off") + "   (click to toggle)");
+  if (hov) e.a->setHint(keycaps::fill(on ? i18n::N_("%s: on   (click to toggle)") : i18n::N_("%s: off   (click to toggle)"), {b.d.name}));
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float bs = std::min(size.y - 2, 13.0f);
   ImVec2 b0(tl.x + 1, tl.y + (size.y - bs) * 0.5f), b1(b0.x + bs, b0.y + bs);
@@ -299,111 +300,24 @@ bool check(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::S
   return pressed;
 }
 
-bool button(const char* id, ImVec2 tl, ImVec2 size, const skin::Skin& k, const char* s, bool on) {
-  ImGui::SetCursorScreenPos(tl);
-  bool pressed = ImGui::InvisibleButton(id, size);
-  bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 p1(tl.x + size.x, tl.y + size.y);
-  ImU32 base = skin::lighten(k.lcdBg, 0.08f);
-  ImU32 bg = on ? mix(base, k.select, act ? 0.45f : 0.28f) : act ? skin::lighten(base, 0.12f) : hov ? skin::lighten(base, 0.07f) : base;
-  dl->AddRectFilled(tl, p1, bg, 3);
-  dl->AddRect(tl, p1, on ? k.select : skin::darken(k.panel, 0.5f), 3, 0, 1.0f);
-  dl->AddLine(ImVec2(tl.x + 3, tl.y + 1), ImVec2(p1.x - 3, tl.y + 1), theme::withAlpha(IM_COL32_WHITE, 0.06f));
-  if (s && *s) {
-    ImGui::PushFont(app().fontMonoBold, std::clamp(size.y * 0.5f, 9.0f, 12.5f));
-    ImVec2 ts = ImGui::CalcTextSize(ui::labelText(s));
-    dl->PushClipRect(tl, p1, true);
-    ui::drawLabel(dl, ImVec2(std::round(std::max(tl.x + 3, (tl.x + p1.x - ts.x) * 0.5f)), std::round((tl.y + p1.y - ts.y) * 0.5f)),
-                  on ? skin::lighten(k.select, 0.45f) : hov ? k.text : k.textDim, s);
-    dl->PopClipRect();
-    ImGui::PopFont();
-  }
-  return pressed;
-}
-
-bool toggle(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::Skin& k, const char* s) {
-  Bound b = bind(e, param);
-  if (!b.ok) return false;
-  ImGui::PushID(param + 0x5500);
-  bool on = b.val >= 0.5 * (b.d.min + b.d.max) && b.val > b.d.min;
-  std::string t = s ? std::string(s) : b.d.name;
-  bool pressed = sk::button("##tg", tl, size, k, t.c_str(), on);
-  if (ImGui::IsItemHovered()) e.a->setHint(b.d.name + ": " + (on ? "on" : "off") + "   (click to toggle)");
-  if (pressed) e.a->doc.setParam(b.pid, on ? b.d.min : b.d.max, false);
-  ImGui::PopID();
-  return pressed;
-}
-
-bool selector(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::Skin& k, const std::vector<std::string>* labels, int cols) {
-  Bound b = bind(e, param);
-  if (!b.ok) return false;
-  std::vector<std::string> names = labels ? *labels : b.d.choices;
-  if (names.empty() && b.d.kind == ParamKind::Toggle) names = {"Off", "On"};
-  if (names.empty()) return false;
-  int n = static_cast<int>(names.size());
-  cols = cols > 0 ? std::min(cols, n) : n;
-  int rows = (n + cols - 1) / cols;
-  ImGui::PushID(param + 0x5600);
-  ImGui::SetCursorScreenPos(tl);
-  ImGui::InvisibleButton("##sel", size);
-  bool hov = ImGui::IsItemHovered();
-  ImGuiIO& io = ImGui::GetIO();
-  float cw = size.x / cols, ch = size.y / rows;
-  int cur = std::clamp(static_cast<int>(std::lround(b.val - b.d.min)), 0, n - 1);
-  int hc = -1;
-  if (hov) {
-    int c = std::clamp(static_cast<int>((io.MousePos.x - tl.x) / cw), 0, cols - 1), r = std::clamp(static_cast<int>((io.MousePos.y - tl.y) / ch), 0, rows - 1);
-    hc = std::min(n - 1, r * cols + c);
-  }
-  bool changed = false;
-  if (ImGui::IsItemClicked() && hc >= 0 && hc != cur) e.a->doc.setParam(b.pid, b.d.min + hc, false), cur = hc, changed = true;
-  if (hov && io.MouseWheel != 0) {
-    int s = std::clamp(cur - static_cast<int>(io.MouseWheel), 0, n - 1);
-    if (s != cur) e.a->doc.setParam(b.pid, b.d.min + s, false), cur = s, changed = true;
-  }
-  if (hc >= 0) e.a->setHint(b.d.name + ": " + names[static_cast<size_t>(hc)]);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  ImVec2 p1(tl.x + size.x, tl.y + size.y);
-  dl->AddRectFilled(tl, p1, k.panelLo, 3);
-  float fs = std::clamp(ch * 0.55f, 9.0f, 12.5f);
-  ImGui::PushFont(app().fontMonoBold, fs);
-  for (int i = 0; i < n; ++i) {
-    int r = i / cols, c = i % cols;
-    ImVec2 c0(tl.x + c * cw + 1, tl.y + r * ch + 1), c1(tl.x + (c + 1) * cw - 1, tl.y + (r + 1) * ch - 1);
-    bool on = i == cur;
-    ImU32 bg = on ? skin::lighten(k.wellC(), 0.04f) : i == hc ? skin::lighten(k.panelLo, 0.10f) : skin::lighten(k.panelLo, 0.04f);
-    dl->AddRectFilled(c0, c1, bg, 2);
-    if (on) dl->AddLine(ImVec2(c0.x + 3, c1.y - 1), ImVec2(c1.x - 3, c1.y - 1), k.select, 2.0f);
-    const char* t = names[static_cast<size_t>(i)].c_str();
-    ImVec2 ts = ImGui::CalcTextSize(t);
-    dl->PushClipRect(c0, c1, true);
-    dl->AddText(ImVec2(std::round(std::max(c0.x + 2, (c0.x + c1.x - ts.x) * 0.5f)), std::round((c0.y + c1.y - ts.y) * 0.5f)),
-                on ? skin::lighten(k.select, 0.2f) : i == hc ? k.text : k.textDim, t);
-    dl->PopClipRect();
-  }
-  ImGui::PopFont();
-  ImGui::PopID();
-  return changed;
-}
-
 bool menuBox(const EditTarget& e, int param, ImVec2 tl, ImVec2 size, const skin::Skin& k) {
   Bound b = bind(e, param);
   if (!b.ok) return false;
   ImGui::PushID(param + 0x5700);
   ImGui::SetCursorScreenPos(tl);
   bool pressed = ImGui::InvisibleButton("##mb", size);
+  pui::describeParamItem(b.pid);  // K-475
   bool hov = ImGui::IsItemHovered();
   ImGuiIO& io = ImGui::GetIO();
   int n = b.d.choices.empty() ? static_cast<int>(b.d.max - b.d.min) + 1 : static_cast<int>(b.d.choices.size());
   n = std::max(1, n);
-  int cur = std::clamp(static_cast<int>(std::lround(b.val - b.d.min)), 0, n - 1);
+  int cur = gl::clampSafe(static_cast<int>(std::lround(b.val - b.d.min)), 0, n - 1);
   bool changed = false;
   if (hov && io.MouseWheel != 0) {
-    int s = std::clamp(cur - static_cast<int>(io.MouseWheel), 0, n - 1);
+    int s = gl::clampSafe(cur - static_cast<int>(io.MouseWheel), 0, n - 1);
     if (s != cur) e.a->doc.setParam(b.pid, b.d.min + s, false), cur = s, changed = true;
   }
-  if (hov) e.a->setHint(b.d.name + ": " + b.d.format(b.d.min + cur) + "   (click for the list · wheel steps)");
+  if (hov) e.a->setHint(keycaps::fill(i18n::N_("%s: %s   (click for the list · wheel steps)"), {b.d.name, b.d.format(b.d.min + cur)}));
   if (pressed) ImGui::OpenPopup("##mbp");
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p1(tl.x + size.x, tl.y + size.y);

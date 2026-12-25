@@ -1,0 +1,99 @@
+--- topic
+id: plugin[gl.minipress]
+kind: window
+title: Press
+summary: A compressor with knee, makeup gain and a sidechain input.
+keywords: [compressor, dynamics, sidechain]
+tags: [plugins, effects]
+status: draft
+---
+Threshold, Ratio, Attack, Release and Knee set the compression, Makeup adds up to 24 dB, and Detect reacts to peaks or RMS. Sidechain compresses from another sound when one is routed to the track.
+
+--- topic
+id: plugin[gl.minipress]/params/threshold
+kind: pluginParam
+param: 0
+title: Threshold
+summary: The level where compression starts.
+keywords: [threshold, compressor]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipress]/params/ratio
+kind: pluginParam
+param: 1
+title: Ratio
+summary: How strongly sound above the threshold is turned down.
+keywords: [ratio]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipress]/params/attack
+kind: pluginParam
+param: 2
+title: Attack
+summary: How fast the compressor grabs.
+keywords: [attack]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipress]/params/release
+kind: pluginParam
+param: 3
+title: Release
+summary: How fast the compressor lets go.
+keywords: [release]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipress]/params/knee
+kind: pluginParam
+param: 4
+title: Knee
+summary: How gently compression starts around the threshold.
+keywords: [knee, soft]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipress]/params/makeup
+kind: pluginParam
+param: 5
+title: Makeup
+summary: Boosts the compressed sound by up to 24 dB.
+keywords: [makeup, gain]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipress]/params/detect
+kind: pluginParam
+param: 6
+title: Detect
+summary: Reacts to peaks or to average level (RMS).
+keywords: [detect, peak, rms]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.minipress]/params/sidechain
+kind: pluginParam
+param: 7
+title: Sidechain
+summary: Compresses from the sidechain instead of this sound.
+keywords: [sidechain, key]
+tags: [plugins, effects]
+status: draft
+---
+Without a sidechain routed to the track, it listens to its own sound.

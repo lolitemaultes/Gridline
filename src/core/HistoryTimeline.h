@@ -57,7 +57,9 @@ bool saveCheckpoint(Document& doc, const std::string& name, const std::string& t
 
 // Restores the song state from the checkpoint with `checkpointId` as a SINGLE undoable step
 // while preserving `Song::historyCheckpoints` so no checkpoints or history are destroyed.
-bool restoreCheckpoint(Document& doc, const std::string& checkpointId, std::string* err = nullptr);
+// `projectFolder`: files the checkpoint names relative to the project (K-566: one made in, or shared by, a collab
+// session: "Audio/<hash>.wav") are found there.
+bool restoreCheckpoint(Document& doc, const std::string& checkpointId, std::string* err = nullptr, const std::string& projectFolder = {});
 
 // Deletes a saved checkpoint by id as a single undoable step.
 bool deleteCheckpoint(Document& doc, const std::string& checkpointId);
@@ -76,5 +78,7 @@ struct TimelineEntry {
 
 // Builds the filtered session timeline from `doc`'s live undo stack and saved checkpoints.
 std::vector<TimelineEntry> buildSessionTimeline(const Document& doc, Domain filter = Domain::All);
+// K-471 P3 (tests): how many times buildSessionTimeline ran so far.
+uint64_t sessionTimelineBuilds();
 
 }  // namespace gl::history

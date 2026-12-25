@@ -142,7 +142,7 @@ void testCatalogue() {
     for (int k = sp::TtPosition; k <= sp::TtTurns; ++k)
       expect(fx->params[static_cast<size_t>(k)].name == findPlugin("gl.turntable")->params[static_cast<size_t>(k)].name, "the deck's 14 controls on the same indices");
     expect(fx->params[sp::TxTimecode].name == "Timecode" && fx->params[sp::TxEmpty].name == "Empty deck", "the kept state after them");
-    expect(fx->presets.size() >= 2 && fx->presets.size() <= 6, "effect: 2 to 6 factory presets");
+    expect(fx->presets.size() == 10, "effect: 10 factory presets (K-481 batch 18)");
     expect(fx->editorWidth == 880 && fx->ownTitleBand, "effect editor: the cards editor (880 px) with its own title band");
     expect(packs::createEffect("gl.turntablefx") != nullptr, "the effect is created");
     expect(sp::turntableTelemetry(packs::createEffect("gl.turntablefx").get()) != nullptr, "telemetry of the effect");
@@ -152,7 +152,7 @@ void testCatalogue() {
   if (!info) return;
   expect(info->kind == PluginKind::Generator && info->usesSample && info->hidden, "the 0.7.1 instrument: kept, hidden from the pickers");
   expect(info->params.size() == static_cast<size_t>(sp::TtCount), "parameter count");
-  expect(info->presets.size() >= 2 && info->presets.size() <= 6, "2 to 6 factory presets");
+  expect(info->presets.size() == 16, "16 factory presets (K-481 batch 10)");
   expect(info->name == "Turntable (old)", "shown as Turntable (old) in old projects");
   expect(info->editorWidth == 880 && info->ownTitleBand, "editor: the cards editor (880 px) with its own title band");
   const PluginInfo* old = findPlugin("gl.scratcher");

@@ -1,5 +1,7 @@
 // Gridline: the audio clip editor. See ClipEditor.h.
 #include "ClipEditor.h"
+#include "ClipLockUi.h"
+#include "KnobKinds.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -23,9 +25,11 @@
 #include "../core/ClipRate.h"
 #include "../core/Fades.h"
 #include "../core/I18n.h"
+#include "../core/GsfPath.h"
 #include "../core/LayoutPreset.h"
 #include "../core/MenuParity.h"
 #include "../core/PluginParams.h"
+#include "../core/SurroundOps.h"
 #include "../engine/AudioRecord.h"
 #include "../engine/ClipAudioEdit.h"
 #include "../engine/ClipFields.h"
@@ -53,6 +57,7 @@
 #include "ClipRenderUi.h"
 #include "ExportUi.h"
 #include "GrooveUi.h"
+#include "GsfLive.h"
 #include "HostedBodies.h"
 #include "KeyGlide.h"
 #include "KeyLight.h"
@@ -60,11 +65,11 @@
 #include "LayoutPresets.h"
 #include "LayoutParts.h"
 #include "LayoutShellUi.h"
-#include "LiveLook.h"
+#include "LayoutStyleUi.h"
 #include "LiveTakes.h"
-#include "LogicPlugins.h"
 #include "MacroUi.h"
 #include "MixerHideUi.h"
+#include "PixelGrid.h"
 #include "PlaylistWarp.h"
 #include "PluginUI.h"
 #include "SampleToMidiUi.h"
@@ -74,10 +79,13 @@
 #include "TrackerEditors.h"
 #include "TrackerLook.h"
 #include "TrackerPages.h"
+#include "../engine/CompVersions.h"
+#include "CompVersionsUi.h"
 #include "TrackerView.h"
 #include "WarpWave.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../core/ClampSafe.h"
 
 namespace gl {
 
@@ -97,6 +105,17 @@ namespace fs = std::filesystem;
 using theme::pal;
 
 namespace {
+// K-480 Q6: "mono" / "stereo", or how this project plays a 5.1 / 7.1 file (its front pair, or folded to stereo).
+const char* channelsWord(const App& a, const std::string& path, const Sample& smp) {
+  if (smp.fileChannels == 6 || smp.fileChannels == 8) {
+    const bool folded = a.doc.song().surround.folds(path);
+    if (smp.fileChannels == 6) return folded ? i18n::tr("5.1 folded") : i18n::tr("5.1 front pair");
+    return folded ? i18n::tr("7.1 folded") : i18n::tr("7.1 front pair");
+  }
+  return smp.monoFile() ? i18n::tr("mono") : i18n::tr("stereo");
+}
+// K-547: a two-channel file whose sides are the same (a surround file has its own words above).
+bool sameSides(const Sample& smp) { return smp.fileChannels == 2 && smp.identicalSides(); }
 
 enum Tool : int { TPointer = 0, TWarp, TSlip, TFade, TSlice, TPencil, TScrub, TZoom, TCount };
 using clipwin::TabClip;
@@ -136,6 +155,8 @@ struct State {
   float mainCell = 0, mainCardH = 0;
   double t0 = 0, t1 = 0;  // the view, song ticks
   bool fitted = false;
+  float levelX = 0, levelW = 0, edgeX0 = 0, edgeX1 = 0;  // (dev "clipeditor levels")
+  bool fitLead = false;     // the view was just fitted: the waveform area gives the level numbers their column (K-593)
   int tab = TabClip;
   int scrollTab = -1;   // (a band) the tab whose first card is brought into view next frame (-1: none)
   std::vector<std::pair<std::string, std::pair<ImVec2, ImVec2>>> cardRects;  // (a band) its cards, as last drawn (dev "clipeditor geom")
@@ -166,6 +187,7 @@ State gHost[4];  // by Host: the window, the Clips clip band, the pane, the Clip
 // What the window and the pane show: a clip, or a sampler channel no clip plays (clip kNoId).
 struct Target {
   ObjectId clip = kNoId, channel = kNoId;
+  const App* app = nullptr;  // the window's: the Gridline it was opened in (a host can hold several)
 };
 Target gWindow;
 Target gPane;
@@ -194,10 +216,8 @@ std::string gDevLastOp;
 
 State& st(Host h) { return gHost[static_cast<int>(h)]; }
 
-bool clipsLayout() { return layoutui::active() == layout::Preset::Live; }
 // The Clips layout's two bands (the clip band, the device band) draw the band form.
 bool bandHost(Host h) { return h == Host::Clips || h == Host::Device; }
-bool smooth() { return layoutui::active() == layout::Preset::Logic; }
 bool tracker() { return layoutui::active() == layout::Preset::Tracker; }
 
 const Channel* channelOf(const Song& s, const Clip& c) { return c.kind == ClipKind::Audio ? s.channel(c.source) : nullptr; }
@@ -244,12 +264,6 @@ double snapTick(double t, Tick step, bool free) {
   return std::round(t / static_cast<double>(step)) * static_cast<double>(step);
 }
 
-// A label in the current layout's word.
-std::string word(const char* clipText) {
-  std::string t = i18n::tr(clipText);
-  return t;
-}
-
 // A knob over a clip field (one undo step per drag).
 bool fieldKnob(App& a, const char* id, ObjectId clip, clipfields::Field f, double v, double lo, double hi, double def, const char* label,
                const char* unit, bool bipolar, double step = 0, float radius = 15.0f) {
@@ -260,6 +274,7 @@ bool fieldKnob(App& a, const char* id, ObjectId clip, clipfields::Field f, doubl
   double x = v;
   bool rel = false;
   if (step > 0) ui::SetNextKnobStep(step);
+  ui::SetNextKnobKind(ui::KnobKind::FlatWell);  // K-634: dark panels
   ImGui::BeginGroup();
   const bool ch = ui::Knob(id, &x, d, radius, nullptr, bipolar, &rel);
   ImGui::EndGroup();
@@ -293,7 +308,7 @@ const Measures& measure(const std::string& path, int64_t a, int64_t b) {
     return gMeasures;
   }
   const ed::Audio au = ed::fromSample(*smp);
-  ed::Range r{std::clamp<int64_t>(a, 0, au.frames()), std::clamp<int64_t>(b, 0, au.frames())};
+  ed::Range r{gl::clampSafe<int64_t>(a, 0, au.frames()), gl::clampSafe<int64_t>(b, 0, au.frames())};
   if (r.empty()) r = ed::Range{0, au.frames()};
   gMeasures.lv = ed::measure(au, r);
   gMeasures.pitch = ed::detectPitch(au, r);
@@ -310,6 +325,7 @@ void runAudioOp(App& a, ObjectId clip, clipedit::Op op, const clipedit::Args& ar
   const Clip* c = s.clip(clip);
   const Channel* ch = c ? channelOf(s, *c) : s.channel(chanOnly);
   if (!ch || ch->plugin.data.empty()) return;
+  if (c && !cliplock::pick(a.doc, clip)) return;  // K-581: before a file is written
   int64_t fa = 0, fb = 0;
   if (!c) {
     if (clipedit::opUsesRange(op)) {
@@ -353,6 +369,7 @@ struct OpDialog {
 OpDialog gDialog;
 
 void askOp(App& a, ObjectId clip, clipedit::Op op, double selT0, double selT1, ObjectId chanOnly = kNoId) {
+  if (clip != kNoId && !cliplock::pick(a.doc, clip)) return;
   if (!clipedit::opHasDialog(op)) {
     runAudioOp(a, clip, op, clipedit::Args{}, selT0, selT1, chanOnly);
     return;
@@ -404,9 +421,9 @@ void drawOpDialog(App& a) {
       break;
     }
     case clipedit::Op::Equalize:
-      dragD(i18n::tr("Low"), &g.eqLowDb, 0.1f, -18, 18, "%+.1f dB");
-      dragD(i18n::tr("Mid"), &g.eqMidDb, 0.1f, -18, 18, "%+.1f dB");
-      dragD(i18n::tr("High"), &g.eqHighDb, 0.1f, -18, 18, "%+.1f dB");
+      dragD(i18n::tr(C_("frequency band", "Low")), &g.eqLowDb, 0.1f, -18, 18, "%+.1f dB");
+      dragD(i18n::tr(C_("frequency band", "Mid")), &g.eqMidDb, 0.1f, -18, 18, "%+.1f dB");
+      dragD(i18n::tr(C_("frequency band", "High")), &g.eqHighDb, 0.1f, -18, 18, "%+.1f dB");
       break;
     case clipedit::Op::Reverb: dragD(i18n::tr("Mix"), &g.mix, 0.005f, 0, 1, "%.2f"); break;
     case clipedit::Op::Blur:
@@ -441,9 +458,16 @@ std::string clipRegionFile(App& a, ObjectId clip) {
   return r.path;
 }
 
+// K-612: the clip heard alone last, and the scrubbed grain: a button lights for its own clip, and only its own sound is stopped.
+SamplePtr gClipSound, gScrubSound;
+ObjectId gClipSoundOf = kNoId;
+
+// Whether the clip's own preview plays (its Play button is lit).
+bool clipPlays(App& a, ObjectId clip) { return clip == gClipSoundOf && a.engine.previewingSample(gClipSound.get()); }
+
 void previewClip(App& a, ObjectId clip, bool loop) {
-  if (a.engine.previewing()) {
-    a.engine.preview(nullptr);
+  if (clipPlays(a, clip)) {
+    a.engine.stopPreviewOf(gClipSound.get());
     return;
   }
   const int sr = a.audioSampleRate > 0 ? a.audioSampleRate : 44100;
@@ -459,6 +483,7 @@ void previewClip(App& a, ObjectId clip, bool loop) {
   smp->left.assign(l, l + r.audio.frames);
   smp->right.assign(rr, rr + r.audio.frames);
   a.engine.preview(smp, true, loop ? 0 : -1);
+  gClipSound = smp, gClipSoundOf = clip;
 }
 
 void scrubAt(App& a, const Song& s, const Clip& c, const TempoMap& tm, double tick) {
@@ -471,7 +496,7 @@ void scrubAt(App& a, const Song& s, const Clip& c, const TempoMap& tm, double ti
   const double rate = src.sample->sampleRate;
   if (clipPlaysReversed(*ch, c)) sec = static_cast<double>(src.sample->frames() - 1) / rate - sec;
   const int64_t n = static_cast<int64_t>(src.sample->frames());
-  const int64_t f0 = std::clamp<int64_t>(static_cast<int64_t>(sec * rate), 0, n);
+  const int64_t f0 = gl::clampSafe<int64_t>(static_cast<int64_t>(sec * rate), 0, n);
   const int64_t len = std::min<int64_t>(n - f0, static_cast<int64_t>(rate * 0.07));
   if (len < 32) return;
   auto g = std::make_shared<Sample>();
@@ -485,12 +510,24 @@ void scrubAt(App& a, const Song& s, const Clip& c, const TempoMap& tm, double ti
   }
   g->right = std::move(r);
   a.engine.preview(g, true);
+  gScrubSound = g;
 }
 
 // ------------------------------------------------------------------ header and tool strip
 
 // The sample's orange: its tabs' cards, the "shared by" pill, the scope line of its tabs.
 ImU32 sampleOrange() { return theme::rgb(0xF5A623); }
+// A scope's colour as text (4.5:1) or as a bar (3:1) on the face it is drawn on: lighter on the dark theme and darker on
+// the light one. On the light theme the sample's is the theme's own orange (a darkened yellow turns brown).
+ImU32 scopeInk(ImU32 col, ImU32 face, float ratio = 4.5f) {
+  if (!pal().dark && col == sampleOrange()) col = pal().hot;
+  return theme::readableOnEach(col, {face}, ratio);
+}
+// The face of a card's title row.
+ImU32 cardTitleFace() {
+  const auto& P = pal();
+  return P.dark ? theme::mix(P.surface900, P.surface800, 0.25f) : theme::mix(P.surface800, P.surface700, 0.5f);
+}
 ImU32 handleBlue() { return theme::rgb(0x4C8DFF); }
 
 // The channel's sampler parameter `idx` (its default when the state is short).
@@ -505,7 +542,7 @@ ParamId smpPid(ObjectId ch, int idx) { return PluginTarget{ch, -1}.pid(idx); }
 bool mainView(const App& a) { return a.settings.getString("ui.clipWindowView") != "advanced"; }
 void setMainView(App& a, bool on) { a.settings.set("ui.clipWindowView", on ? std::string("main") : std::string("advanced")); }
 // The header's Main | Advanced pair: its width, and drawn at `at` `h` tall.
-const char* const kViewNames[2] = {i18n::N_("Main"), i18n::N_("Advanced")};
+const char* const kViewNames[2] = {C_("editor view", "Main"), i18n::N_("Advanced")};
 float viewToggleW() {
   float seg = 0;
   for (const char* n : kViewNames) seg = std::max(seg, std::ceil(ImGui::CalcTextSize(i18n::tr(n)).x + 20));
@@ -541,8 +578,8 @@ void headerMenu(App& a, const Clip* c, const Channel& ch) {
   pluginWindowMenu(a, ch.id, -1, false, true);
   ImGui::Separator();
   const ObjectId chId = ch.id;
-  if (!livelook::active(a)) reach("menu.rack");
-  if (!livelook::active(a) && ImGui::MenuItem(i18n::tr("Show in the channel rack"))) {  // clips-audit (F1): Clips has no rack
+  reach("menu.rack");
+  if (ImGui::MenuItem(i18n::tr("Show in the channel rack"))) {
     a.selectChannel(chId);
     a.showRack = true;
     a.focusWindow = "Channel rack";
@@ -605,9 +642,10 @@ void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float 
   const std::string info = path.empty() ? std::string(i18n::tr("No sample")) : fs::path(path).filename().string();
   std::string meta;
   if (const ClipSource src = clipSourceIfReady(ch); src.sample) {
-    char b[160];
-    std::snprintf(b, sizeof b, "%.1f kHz \xC2\xB7 %s \xC2\xB7 %.2f s", src.sample->sampleRate / 1000.0,
-                  src.sample->mono() ? i18n::tr("mono") : i18n::tr("stereo"), src.sample->seconds());
+    char b[200];
+    // K-547: also here (the window's header line): a stereo file whose two sides are identical says so
+    std::snprintf(b, sizeof b, "%.1f kHz \xC2\xB7 %s%s%s \xC2\xB7 %.2f s", src.sample->sampleRate / 1000.0, channelsWord(a, path, *src.sample),
+                  sameSides(*src.sample) ? " " : "", sameSides(*src.sample) ? i18n::tr("(both sides identical)") : "", src.sample->seconds());
     meta = b;
   }
   float infoX = x, infoBase = base;  // where the file's line starts (after the name, or under it)
@@ -717,7 +755,7 @@ void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float 
     const std::vector<ObjectId> sel = selectionFor(a, c->id);
     if (sel.size() > 1) {
       char b[64];
-      std::snprintf(b, sizeof b, i18n::tr("and %d more selected"), static_cast<int>(sel.size()) - 1);
+      std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(sel.size()) - 1, C_("one", "and %d more selected"), C_("many", "and %d more selected")).c_str());
       const float tw = uiFont->CalcTextSizeA(theme::kFontCaption, 1e9f, 0, b).x;
       if (rx - tw - 12 > x + 60) {
         rx -= tw;
@@ -731,10 +769,14 @@ void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float 
   const float room = rx - infoX - 8;
   const float cfs = theme::kFontCaption, infoTop = topForBaseline(uiFont, cfs, infoBase);
   char pill[64] = "";
-  if (shared > 1) std::snprintf(pill, sizeof pill, i18n::tr("shared by %d clips"), shared);
+  if (shared > 1) std::snprintf(pill, sizeof pill, "%s", i18n::plural(shared, "shared by %d clip", "shared by %d clips").c_str());
   const float pw = pill[0] ? uiFont->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, pill).x + 16 : 0.0f;
-  const bool pillFits = pill[0] && pw + 8 + 60 < room;
-  float ix = infoX, infoRoom = std::max(0.0f, pillFits ? room - pw - 8 : room);
+  const char* held = c && cliplock::locked(a.doc.song(), c->id) ? i18n::tr("Track locked") : nullptr;  // K-581
+  const float hw = held ? uiFont->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, held).x + 32 : 0.0f;
+  const bool heldFits = held && hw + 8 + 60 < room;
+  const float heldRoom = heldFits ? hw + 8 : 0.0f;
+  const bool pillFits = pill[0] && pw + 8 + heldRoom + 60 < room;
+  float ix = infoX, infoRoom = std::max(0.0f, (pillFits ? room - pw - 8 : room) - heldRoom);
   const float fw = std::min(infoRoom, uiFont->CalcTextSizeA(cfs, 1e9f, 0, info.c_str()).x);
   theme::textEllipsis(dl, uiFont, cfs, ImVec2(ix, infoTop), infoRoom, theme::mix(P.text, P.textDim, 0.35f), info.c_str());
   ix += fw;
@@ -744,12 +786,21 @@ void header(App& a, const Clip* c, const Channel& ch, ImVec2 p0, float w, float 
     theme::textEllipsis(dl, uiFont, cfs, ImVec2(ix, infoTop), infoRoom - fw, P.textDim, rest.c_str());
     ix += std::min(infoRoom - fw, uiFont->CalcTextSizeA(cfs, 1e9f, 0, rest.c_str()).x);
   }
+  const float pcy = std::round(infoBase - uiFont->GetFontBaked(cfs)->Ascent * 0.36f);
   if (pillFits) {
-    const float px = std::round(ix + 8), pcy = std::round(infoBase - uiFont->GetFontBaked(cfs)->Ascent * 0.36f);
-    const ImU32 orange = sampleOrange();
-    dl->AddRectFilled(ImVec2(px, pcy - 9), ImVec2(px + pw, pcy + 9), theme::withAlpha(orange, 0.12f), 9.0f);
+    const float px = std::round(ix + 8);
+    const ImU32 orange = scopeInk(sampleOrange(), theme::mix(P.surface800, sampleOrange(), 0.12f));
+    dl->AddRectFilled(ImVec2(px, pcy - 9), ImVec2(px + pw, pcy + 9), theme::withAlpha(sampleOrange(), 0.12f), 9.0f);
     dl->AddRect(ImVec2(px, pcy - 9), ImVec2(px + pw, pcy + 9), theme::withAlpha(orange, 0.7f), 9.0f);
     dl->AddText(uiFont, theme::kFontLabel, ImVec2(px + 8, topForBaseline(uiFont, theme::kFontLabel, infoBase)), orange, pill);
+    ix = px + pw;
+  }
+  if (heldFits) {  // why its controls are off
+    const float px = std::round(ix + 8);
+    dl->AddRectFilled(ImVec2(px, pcy - 9), ImVec2(px + hw, pcy + 9), theme::withAlpha(P.textDim, 0.12f), 9.0f);
+    dl->AddRect(ImVec2(px, pcy - 9), ImVec2(px + hw, pcy + 9), theme::withAlpha(P.textDim, 0.7f), 9.0f);
+    ui::drawIcon(dl, ui::Icon::Lock, ImVec2(px + 14, pcy - 0.5f), 9, P.textDim);
+    dl->AddText(uiFont, theme::kFontLabel, ImVec2(px + 24, topForBaseline(uiFont, theme::kFontLabel, infoBase)), P.textDim, held);
   }
 }
 
@@ -770,6 +821,11 @@ const ToolDef kTools[TCount] = {
     {ui::Icon::Scrub, i18n::N_("Scrub"), i18n::N_("drag to hear the audio under the pointer"), nullptr, theme::role::kPlay},
     {ui::Icon::ToolZoom, i18n::N_("Zoom"), i18n::N_("click zooms in, right-click zooms out (Ctrl+wheel anywhere)"), nullptr, theme::role::kZoom},
 };
+
+void toggleWarpTool(App& a, State& S) {
+  if (S.tool != TWarp && !cliplock::pick(a.doc, S.clip)) return;  // K-581
+  S.tool = S.tool == TWarp ? TPointer : TWarp;
+}
 
 void editAudioButton(App& a, State& S, const Clip* c, const Channel& ch, ImVec2 at, float h);
 void analysisReadout(App& a, State& S, const Clip* c, const Channel& ch, float x0, float x1, float cy);
@@ -797,7 +853,7 @@ void toolStrip(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
     auto segW = [&](const char* l0, const char* l1) {
       return 2 * (std::max(ImGui::CalcTextSize(i18n::tr(l0)).x, ImGui::CalcTextSize(i18n::tr(l1)).x) + 2 * pad) + 4;
     };
-    const float full = 8 + TCount * bs + (TCount - 1) * 2 + 10 + segW("Wave", "Spectrum") + 8 + segW("Bars", "Time") + 8 + bs + 4 + 90 + 10 + bs + 2 + bs + 6 +
+    const float full = 8 + TCount * bs + (TCount - 1) * 2 + 10 + segW("Wave", "Spectrum") + 8 + segW("Bars", C_("time format", "Time")) + 8 + bs + 4 + 90 + 10 + bs + 2 + bs + 6 +
                        ui::TextButtonWidth("Follow");
     if (p0.x + full + 16 > editX) {
       S.toolMenu = true;
@@ -815,7 +871,10 @@ void toolStrip(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
   const Clip& c = *cp;
   for (const char* k : {"tools", "view", "units", "snap", "preview", "follow"}) reach(k);
   ImGui::SetCursorScreenPos(ImVec2(p0.x + 8, p0.y + (h - bs) * 0.5f));
+  std::optional<cliplockui::Rows> lock;  // K-581: the tools that edit the clip (warp to pencil)
   for (int t = 0; t < TCount; ++t) {
+    if (t == TWarp) lock.emplace(a, c.id, ImGui::GetCursorScreenPos(), ImVec2(ImGui::GetCursorScreenPos().x + (TPencil - TWarp + 1) * (bs + 2), p0.y + h));
+    if (t == TPencil + 1) lock.reset();
     ImGui::PushID(t);
     if (ui::ToolButton("##cet", kTools[t].icon, S.tool == t, bs, t == TWarp ? warpwave::modeWord() : kTools[t].name, kTools[t].desc, kTools[t].key, theme::rgb(kTools[t].role))) S.tool = t;
     toolItem(S);
@@ -832,7 +891,7 @@ void toolStrip(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
   }
   ImGui::SameLine(0, 8);
   {
-    const char* units[] = {i18n::tr("Bars"), i18n::tr("Time")};
+    const char* units[] = {i18n::tr("Bars"), i18n::tr(C_("time format", "Time"))};
     int v = S.seconds ? 1 : 0;
     if (ui::Segmented("##ceunits", units, 2, &v, 0, sh)) S.seconds = v == 1;
     toolItem(S);
@@ -853,7 +912,7 @@ void toolStrip(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
     }
   }
   ImGui::SameLine(0, 10);
-  if (ui::IconButton("##ceplay", a.engine.previewing() ? ui::Icon::Stop : ui::Icon::Play, a.engine.previewing(), sh,
+  if (ui::IconButton("##ceplay", clipPlays(a, c.id) ? ui::Icon::Stop : ui::Icon::Play, clipPlays(a, c.id), sh,
                      trackerpages::active(a) ? keys::withKeys(i18n::N_("Preview: the clip alone (its channel and effects), from its start (%s)"), {keys::fixedKey("Alt+P")})
                                              : i18n::N_("Preview: the clip alone (its channel and effects), from its start")))
     previewClip(a, c.id, S.loopPreview);
@@ -923,13 +982,13 @@ void fitView(const Song& s, const Clip& c, State& S, const TempoMap& tm) {
   }
   double pre = 0, post = 0;
   if (const Ghost gh = ghostOf(s, tm, spans); gh.ok) {
-    pre = std::clamp(static_cast<double>(c.start) - gh.t0, 0.0, len * 0.25);
-    if (!toAudio) post = std::clamp(gh.t1 - (static_cast<double>(c.start) + len), 0.0, len * 0.25);
+    pre = gl::clampSafe(static_cast<double>(c.start) - gh.t0, 0.0, len * 0.25);
+    if (!toAudio) post = gl::clampSafe(gh.t1 - (static_cast<double>(c.start) + len), 0.0, len * 0.25);
   }
   const double pad = std::max(len * 0.02, 4.0);
   S.t0 = static_cast<double>(c.start) - pre - pad;
   S.t1 = static_cast<double>(c.start) + len + post + pad;
-  S.fitted = true;
+  S.fitted = S.fitLead = true;
 }
 
 void ruler(App& a, const Song& s, const State& S, const Geo& g, const TempoMap& tm, ImVec2 p0, float h) {
@@ -937,7 +996,7 @@ void ruler(App& a, const Song& s, const State& S, const Geo& g, const TempoMap& 
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(ImVec2(g.x0, p0.y), ImVec2(g.x1, p0.y + h), P.dark ? P.field : P.surface950);
   dl->AddLine(ImVec2(g.x0, p0.y + h - 0.5f), ImVec2(g.x1, p0.y + h - 0.5f), P.line);
-  ImFont* f = livelook::numFont(a);
+  ImFont* f = theme::numFont(a);
   const float fs = theme::kFontCaption, ty = std::round(p0.y + (h - 9 - fs) * 0.5f) + 1;  // (the numbers above the ticks)
   if (S.seconds) {
     const double s0 = tm.secondsAt(std::max(0.0, g.t0)), s1 = tm.secondsAt(std::max(0.0, g.t1));
@@ -1013,10 +1072,12 @@ void sampleStrip(App& a, State& S, const Channel& ch, ImVec2 o0, ImVec2 o1, bool
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(o0, o1, big ? (P.dark ? P.surface950 : P.paper) : P.surface900);
   dl->AddLine(ImVec2(o0.x, o0.y + 0.5f), ImVec2(o1.x, o0.y + 0.5f), P.line);
-  const float capW = big ? 12.0f : 66.0f;
+  // K-545: the caption's column is as wide as its word in the interface language (fr "ÉCHANTILLON" ran under the wave)
+  ImFont* capF = app().fontBold ? app().fontBold : ImGui::GetFont();
+  const char* capT = i18n::tr("SAMPLE");
+  const float capW = big ? 12.0f : std::max(66.0f, 12.0f + std::ceil(capF->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, capT).x) + 12.0f);
   if (!big) {  // its caption, as the cards' titles; the strip itself a well a step down
-    ImFont* bf = app().fontBold ? app().fontBold : ImGui::GetFont();
-    dl->AddText(bf, theme::kFontLabel, ImVec2(o0.x + 12, std::round((o0.y + o1.y - theme::kFontLabel) * 0.5f)), P.textDim, i18n::tr("SAMPLE"));
+    dl->AddText(capF, theme::kFontLabel, ImVec2(o0.x + 12, std::round((o0.y + o1.y - theme::kFontLabel) * 0.5f)), P.textDim, capT);
     if (gTrkSkin) trackerview::bevelBox(dl, ImVec2(o0.x + capW - 4, o0.y + 3), ImVec2(o1.x - 4, o1.y - 2), true);  // (the Tracker: a sunken bevel well)
     else dl->AddRectFilled(ImVec2(o0.x + capW - 4, o0.y + 4), ImVec2(o1.x - 4, o1.y - 3), P.dark ? P.surface950 : P.well, 3.0f);
   }
@@ -1113,7 +1174,7 @@ float samplePeak(const Channel& ch) {
   channelTrim(ch, sf, ef);
   const size_t n = pk.bins();
   const size_t b0 = std::min(n - 1, static_cast<size_t>(std::floor(sf * static_cast<double>(n))));
-  const size_t b1 = std::clamp(static_cast<size_t>(std::ceil(ef * static_cast<double>(n))), b0 + 1, n);
+  const size_t b1 = gl::clampSafe(static_cast<size_t>(std::ceil(ef * static_cast<double>(n))), b0 + 1, n);
   float lo = 0, hi = 0;
   pk.range(b0, b1, lo, hi);
   return std::max(hi, -lo);
@@ -1170,7 +1231,7 @@ const ed::SpecRamp& clipSpecRamp(bool dark) {
 ed::SpecView clipSpecImage(const SamplePtr& smp, const ed::SpecViewRequest& r, const std::atomic<bool>* cancel) {
   const int64_t n = static_cast<int64_t>(smp->frames());
   const int64_t pad = static_cast<int64_t>(smp->sampleRate * 1.7) + 4096;  // (the longest window at its sharpest in frequency)
-  const int64_t lo = std::clamp<int64_t>(r.from - pad, 0, n), hi = std::clamp<int64_t>(r.to + pad, lo, n);
+  const int64_t lo = gl::clampSafe<int64_t>(r.from - pad, 0, n), hi = gl::clampSafe<int64_t>(r.to + pad, lo, n);
   ed::Audio au;
   au.rate = smp->sampleRate;
   const bool stereo = !smp->right.shared() && smp->right.vec().size() == smp->left.size();
@@ -1211,9 +1272,9 @@ void drawClipSpectrum(App& a, State& S, ImDrawList* dl, const Song& s, const Tem
         const float xa = std::max(w0.x, g.xOf(ta)), xb = std::min(w1.x, g.xOf(tb));
         if (!(xb - xa > 0.01f)) return;
         auto frameAt = [&](float x) {
-          double sec = secAt(std::clamp(g.tOf(x), ta, tb));
+          double sec = secAt(gl::clampSafe(g.tOf(x), ta, tb));
           if (rev) sec = last - sec;
-          return std::clamp(sec, 0.0, last) * rate;
+          return gl::clampSafe(sec, 0.0, last) * rate;
         };
         float x = xa;
         double f = frameAt(xa);
@@ -1244,7 +1305,7 @@ void drawClipSpectrum(App& a, State& S, ImDrawList* dl, const Song& s, const Tem
         if (t < gh.t1) walk(t, gh.t1, true, [&](double tt) { return clipSourceAt(s, gh.clip, tm, tt); });
       }
       for (const AudibleSpan& sp : spans)
-        walk(sp.t0, sp.t1, false, [&](double tt) { return std::clamp(clipSourceAt(s, sp.pass, tm, tt), sp.s0, sp.s1); });
+        walk(sp.t0, sp.t1, false, [&](double tt) { return gl::clampSafe(clipSourceAt(s, sp.pass, tm, tt), sp.s0, sp.s1); });
     }
   }
   if (cs.segs.empty()) return;
@@ -1267,7 +1328,7 @@ void drawClipSpectrum(App& a, State& S, ImDrawList* dl, const Song& s, const Tem
   if ((to - from) / fq > maxCols) from = std::max(0.0, std::floor(lo)), to = std::min(n, std::ceil(hi));
   ed::SpecViewRequest want;
   want.from = static_cast<int64_t>(from), want.to = std::max(want.from + 2, static_cast<int64_t>(to));
-  want.cols = static_cast<int>(std::clamp(std::ceil(static_cast<double>(want.to - want.from) / fq), 2.0, static_cast<double>(maxCols)));
+  want.cols = static_cast<int>(gl::clampSafe(std::ceil(static_cast<double>(want.to - want.from) / fq), 2.0, static_cast<double>(maxCols)));
   want.rows = rows, want.minHz = ed::kSpecMinHz, want.resolution = ed::specResolution(a);
   ed::SpecViewRequest whole;
   whole.from = 0, whole.to = static_cast<int64_t>(n), whole.cols = static_cast<int>(std::min<int64_t>(2048, std::max<int64_t>(2, whole.to / 8)));
@@ -1328,6 +1389,8 @@ void drawClipSpectrum(App& a, State& S, ImDrawList* dl, const Song& s, const Tem
   }
 }
 
+constexpr float kLevelColumn = 34.0f;  // the waveform's level numbers at its left edge and their air, px
+
 void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, ImVec2 p0, ImVec2 p1, float ovH) {
   const auto& P = pal();
   const Song& s = a.doc.song();
@@ -1338,6 +1401,10 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
     S.fitClip = c0.id;
     S.selT0 = S.selT1 = 0;
     fitView(s, c0, S, tm);
+  }
+  if (std::exchange(S.fitLead, false)) {  // K-593: a fitted view leaves the level scale's numbers their column left of the clip's start
+    const double lead = static_cast<double>(c0.start) - S.t0, w = std::max(2.0 * kLevelColumn, static_cast<double>(p1.x - p0.x));
+    if (lead < (S.t1 - S.t0) * kLevelColumn / w) S.t0 = static_cast<double>(c0.start) - (S.t1 - static_cast<double>(c0.start)) * kLevelColumn / (w - kLevelColumn);
   }
   // K-391: a selection the Tracker's classic Sample editor handed over (trackerpage::setSelection)
   if (host == Host::Pane && gPendSel.on && gPendSel.clip == c0.id) {
@@ -1480,12 +1547,19 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
   dl->AddTriangleFilled(ImVec2(xe, w0.y), ImVec2(xe - 7, w0.y), ImVec2(xe, w0.y + 7), edge);
   // The level scale's numbers (dB at the clip's gain), on small plates at the left edge.
   {
-    ImFont* nf = livelook::numFont(a);
+    ImFont* nf = theme::numFont(a);
     const float lfs = theme::kFontCaption - 1;
+    // K-593: one column at the left edge; while the view is scrolled so that a clip edge runs through it, the whole
+    // column stands right of that edge and goes back with it (one step as the edge comes in, none as it leaves)
+    float tx = w0.x + 7, colW = 0;
+    for (const auto& m : levelMarks) colW = std::max(colW, nf->CalcTextSizeA(lfs, 1e9f, 0, m.second.c_str()).x);
+    for (const float line : {xs, xe})
+      if (line > tx - 6 && line < tx + colW + 6) tx = line + 6;
+    S.levelX = tx, S.levelW = colW, S.edgeX0 = xs, S.edgeX1 = xe;
     for (const auto& [y, t] : levelMarks) {
       dl->AddLine(ImVec2(w0.x, y), ImVec2(w0.x + 5, y), theme::withAlpha(P.text, 0.4f));
       const ImVec2 ts = nf->CalcTextSizeA(lfs, 1e9f, 0, t.c_str());
-      const ImVec2 t0(w0.x + 7, std::round(y - ts.y * 0.5f));
+      const ImVec2 t0(tx, std::round(y - ts.y * 0.5f));
       dl->AddRectFilled(ImVec2(t0.x - 2, t0.y - 1), ImVec2(t0.x + ts.x + 2, t0.y + ts.y + 1), theme::withAlpha(P.dark ? P.surface950 : P.paper, 0.85f), 2.0f);
       dl->AddText(nf, lfs, t0, P.textDim, t.c_str());
     }
@@ -1510,7 +1584,9 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
   auto gainY = [&](double d) { return wy0 + static_cast<float>(std::clamp((12.0 - d) / 72.0, 0.0, 1.0)) * (wy1 - wy0); };
   auto dbAtY = [&](float y) { return 12.0 - static_cast<double>((y - wy0) / std::max(1.0f, wy1 - wy0)) * 72.0; };
   const float gy = std::round(gainY(std::max(db, -60.0))) + 0.5f;
-  for (float x = xs + 30; x < xe - 30; x += 10) dl->AddLine(ImVec2(x, gy), ImVec2(std::min(x + 6, xe - 30), gy), theme::withAlpha(P.text, 0.75f), 1.0f);
+  const bool fixed = cliplock::locked(s, c);            // K-581: the line and the fade handles are shown, not to grab
+  const float grab = fixed ? ImGui::GetStyle().DisabledAlpha : 1.0f;
+  for (float x = xs + 30; x < xe - 30; x += 10) dl->AddLine(ImVec2(x, gy), ImVec2(std::min(x + 6, xe - 30), gy), theme::withAlpha(P.text, 0.75f * grab), 1.0f);
   {
     char b[64];
     std::snprintf(b, sizeof b, "%s %s", i18n::tr("Gain"), clipgain::label(c.gain).c_str());  // (the clip's gain, not a level)
@@ -1523,7 +1599,7 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
       const ImVec2 b0(std::round(rEdge - ts.x - 12), std::round(gy - 9)), b1(std::round(rEdge), std::round(gy + 9));
       dl->AddRectFilled(b0, b1, theme::withAlpha(P.dark ? P.surface800 : P.paper, 0.95f), 3.0f);
       dl->AddRect(b0, b1, theme::withAlpha(P.text, 0.22f), 3.0f);
-      dl->AddText(lf, lfs, ImVec2(b0.x + 6, std::round(gy - lfs * 0.5f) - 1), P.text, b);
+      dl->AddText(lf, lfs, ImVec2(b0.x + 6, std::round(gy - lfs * 0.5f) - 1), fixed ? P.textDim : P.text, b);
     }
   }
   // Fades: the curves and their handles.
@@ -1552,7 +1628,7 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
   curve(false);
   auto square = [&](float x, bool hot) {
     const float r = hot ? 4.5f : 3.5f;
-    dl->AddRectFilled(ImVec2(x - r, w0.y + 1), ImVec2(x + r, w0.y + 1 + 2 * r), fadeCol);
+    dl->AddRectFilled(ImVec2(x - r, w0.y + 1), ImVec2(x + r, w0.y + 1 + 2 * r), theme::withAlpha(fadeCol, grab));
   };
   // Curve handles: the middle of each fade.
   auto curveHandle = [&](bool in) {
@@ -1622,15 +1698,18 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
       else if (m.x > xs && m.x < xe && io.KeyCtrl && io.KeyShift) over = 3;
       else over = 9;
     }
+    if (fixed && over != 0) over = 9;
     if (over == 1 || over == 2) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     if (over == 4 || over == 5) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     if (over == 6 || over == 7 || over == 8) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
     square(fiX, over == 4);
     square(foX, over == 5);
-    if (fd.in.len > 0) dl->AddCircleFilled(chIn, over == 6 ? 4.5f : 3.5f, fadeCol);
-    if (fd.out.len > 0) dl->AddCircleFilled(chOut, over == 7 ? 4.5f : 3.5f, fadeCol);
+    if (fd.in.len > 0) dl->AddCircleFilled(chIn, over == 6 ? 4.5f : 3.5f, theme::withAlpha(fadeCol, grab));
+    if (fd.out.len > 0) dl->AddCircleFilled(chOut, over == 7 ? 4.5f : 3.5f, theme::withAlpha(fadeCol, grab));
     const bool press = ImGui::IsMouseClicked(ImGuiMouseButton_Left), dbl = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-    if (press) {
+    if (press && fixed && (S.tool == TWarp || S.tool == TSlip || S.tool == TFade || S.tool == TSlice || S.tool == TPencil)) {
+      cliplock::pick(a.doc, c.id);
+    } else if (press) {
       S.base = *cp;
       S.x0 = m.x, S.y0 = m.y, S.tick0 = mt;
       switch (S.tool) {
@@ -1698,7 +1777,7 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
     const Clip* now = s.clip(c.id);
     if (!down || !now) {
       if (S.drag == 10) plwarp::end();
-      if (S.drag == 12) a.engine.preview(nullptr);
+      if (S.drag == 12) a.engine.stopPreviewOf(gScrubSound.get());
       if (S.drag == 9 && std::fabs(S.selT1 - S.selT0) < 1) S.selT0 = S.selT1 = 0;
       S.drag = 0;
       a.doc.endGesture();
@@ -1714,12 +1793,12 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
         case 3: commit(clipgest::slip(s, tm, S.base, static_cast<Tick>(std::llround(dt)), false), "slip clip"); break;
         case 4:
         case 5: {
-          const double at = std::clamp(tm.secondsAt(std::max(0.0, mt)) - sec0, 0.0, dur);
+          const double at = gl::clampSafe(tm.secondsAt(std::max(0.0, mt)) - sec0, 0.0, dur);
           const int kind = S.drag == 4 ? 1 : 2;
           double v = clipgest::fadeLength(kind, at, dur, kind == 1 ? fd.out.len : fd.in.len);
           if (S.tool == TFade) {  // as long as the span dragged over the edge
-            const double from = std::clamp(tm.secondsAt(std::max(0.0, S.tick0)) - sec0, 0.0, dur);
-            v = std::clamp(std::fabs(at - (kind == 1 ? 0.0 : dur)) - std::fabs(from - (kind == 1 ? 0.0 : dur)) + std::fabs(from - (kind == 1 ? 0.0 : dur)), 0.0,
+            const double from = gl::clampSafe(tm.secondsAt(std::max(0.0, S.tick0)) - sec0, 0.0, dur);
+            v = gl::clampSafe(std::fabs(at - (kind == 1 ? 0.0 : dur)) - std::fabs(from - (kind == 1 ? 0.0 : dur)) + std::fabs(from - (kind == 1 ? 0.0 : dur)), 0.0,
                            std::max(0.0, dur - (kind == 1 ? fd.out.len : fd.in.len)));
           }
           setField(a, c.id, kind == 1 ? clipfields::Field::FadeIn : clipfields::Field::FadeOut, v);
@@ -1770,6 +1849,8 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
       Op op;
       const char* key;
     };
+    {
+    const cliplockui::Rows lock(a, c.id);  // K-581
     const Row rows[] = {{Op::Cut, "Ctrl+X"}, {Op::Silence, nullptr}, {Op::TrimToSelection, "Ctrl+T"}};
     for (const Row& r : rows)
       if (ImGui::MenuItem(i18n::tr(clipedit::opName(r.op)), keys::namedText(r.key), false, a1 > a0 || r.op == Op::Silence)) askOp(a, c.id, r.op, a0, a1);
@@ -1778,9 +1859,10 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
       if (ImGui::MenuItem(i18n::tr(clipedit::opName(op)))) askOp(a, c.id, op, a0, a1);
     ImGui::Separator();
     const Tick at = static_cast<Tick>(std::llround(S.selT0 > 0 ? S.selT0 : mt));
-    if (ImGui::MenuItem(word("Split the clip here").c_str(), nullptr, false, at > c.start && at < static_cast<Tick>(ce))) {
+    if (ImGui::MenuItem(i18n::tr("Split the clip here"), nullptr, false, at > c.start && at < static_cast<Tick>(ce))) {
       const ObjectId id = c.id;
       a.doc.editSong("slice clip", [&](Song& x) { pltools::sliceClips(x, {id}, at, false); });
+    }
     }
     if (ImGui::MenuItem(i18n::tr("Clear the selection"), nullptr, false, a1 > a0)) S.selT0 = S.selT1 = 0;
     ImGui::EndPopup();
@@ -1800,7 +1882,7 @@ void waveArea(App& a, State& S, Host host, const Clip& c0, const Channel& ch, Im
       const double last = static_cast<double>(src.sample->frames() - 1) / src.sample->sampleRate;
       const bool rev = clipPlaysReversed(ch, c);
       auto fileFrac = [&](double t) {
-        double sec = clipSourceAt(s, gh.clip, tm, std::clamp(t, gh.t0, gh.t1));
+        double sec = clipSourceAt(s, gh.clip, tm, gl::clampSafe(t, gh.t0, gh.t1));
         if (rev) sec = last - sec;
         return std::clamp(sec / std::max(1e-9, secs), 0.0, 1.0);
       };
@@ -1943,7 +2025,7 @@ void filterGraph(ImVec2 p0, ImVec2 p1, int type, double cutoff, double reso, ImU
   dl->AddRectFilled(p0, p1, P.well, 4);
   const float pad = 4, h = p1.y - p0.y - 2 * pad;
   const double top = 18, bottom = -30;
-  auto Y = [&](double db) { return p0.y + pad + static_cast<float>((top - std::clamp(db, bottom, top)) / (top - bottom)) * h; };
+  auto Y = [&](double db) { return p0.y + pad + static_cast<float>((top - gl::clampSafe(db, bottom, top)) / (top - bottom)) * h; };
   for (double f : {100.0, 1000.0, 10000.0}) {  // the decades
     const float x = std::round(p0.x + static_cast<float>(std::log10(f / 20.0) / 3.0) * (p1.x - p0.x)) + 0.5f;
     dl->AddLine(ImVec2(x, p0.y + 2), ImVec2(x, p1.y - 2), P.line);
@@ -1997,12 +2079,13 @@ std::string scopeLine(App& a, int tab, const Clip* c, const Channel& ch) {
   switch (clipwin::scopeOf(tab)) {
     case clipwin::Scope::Clip: {
       const size_t sel = c ? selectionFor(a, c->id).size() : 1;
-      if (sel > 1) std::snprintf(b, sizeof b, i18n::tr("Changes this clip and the %d selected with it"), static_cast<int>(sel) - 1);
+      if (sel > 1)
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(sel) - 1, C_("one", "Changes this clip and the %d selected with it"), C_("many", "Changes this clip and the %d selected with it")).c_str());
       else std::snprintf(b, sizeof b, "%s", i18n::tr("Changes this clip"));
       break;
     }
     case clipwin::Scope::Sample:
-      if (n > 1) std::snprintf(b, sizeof b, i18n::tr("Changes the sample: its %d clips and its notes"), n);
+      if (n > 1) std::snprintf(b, sizeof b, "%s", i18n::plural(n, "Changes the sample: its %d clip and its notes", "Changes the sample: its %d clips and its notes").c_str());
       else if (n == 1) std::snprintf(b, sizeof b, "%s", i18n::tr("Changes the sample: this clip and its notes"));
       else std::snprintf(b, sizeof b, "%s", i18n::tr("Changes the sample the channel's notes play"));
       break;
@@ -2053,11 +2136,9 @@ ImU32 scopeCol(MScope s) {
     default: return theme::rgb(0x3DB38A);
   }
 }
-// The scope colour as text: a step darker on the light theme, so it reads on pale faces.
-ImU32 scopeText(MScope s) {
-  const auto& P = pal();
-  return P.dark ? scopeCol(s) : theme::mix(scopeCol(s), P.ink, 0.35f);
-}
+// The scope colour as text, and as the bars beside titles and under the chosen tab.
+ImU32 scopeText(MScope s, ImU32 face) { return scopeInk(scopeCol(s), face); }
+ImU32 scopeBar(MScope s, ImU32 face) { return scopeInk(scopeCol(s), face, 3.0f); }
 const char* scopeWord(MScope s) {
   switch (s) {
     case MScope::Clip: return i18n::tr("clip");
@@ -2081,6 +2162,48 @@ struct LaidMod {
   float titleEnd = 0, rightStart = 0;  // where the title ends, where the scope word, switch and menu start
   std::vector<LaidCtl> ctl;
 };
+// K-480 Q6: the Fold to stereo button as last drawn (dev "clipeditor foldbtn"; frame -1: not drawn).
+struct FoldBtnSeen {
+  int frame = -1;
+  ImVec2 a{0, 0}, b{0, 0};
+  bool folded = false;
+  std::string word;
+};
+FoldBtnSeen gFoldBtn;
+// The Main view's sample line as last drawn: its text, and whether it still had to be cut with "..." (dev: clipeditor sampleline).
+struct SampleLineSeen {
+  int frame = -1;
+  bool cut = false;
+  std::string text;
+};
+SampleLineSeen gSampleLine;
+// The line in the width it has: whole trailing fields dropped (never part of one); a name too long even alone keeps its
+// extension and at least 8 characters of its start, then "..."; `cut` is set when even that does not fit.
+std::string fitSampleLine(ImFont* f, float size, float maxW, const std::string& name, const std::vector<std::string>& fields, bool* cut) {
+  auto w = [&](const std::string& t) { return f->CalcTextSizeA(size, 1e9f, 0, t.c_str()).x; };
+  *cut = false;
+  std::string line = name;
+  if (w(line) > maxW) {
+    const size_t dot = name.rfind('.');
+    const std::string ext = dot == std::string::npos ? std::string() : name.substr(dot);
+    const std::string stem = name.substr(0, name.size() - ext.size());
+    std::vector<size_t> at;  // where each character of the stem starts (UTF-8: never half a character)
+    for (size_t i = 0; i < stem.size(); ++i)
+      if ((static_cast<unsigned char>(stem[i]) & 0xC0) != 0x80) at.push_back(i);
+    for (size_t n = at.size(); n-- > 8;) {
+      line = stem.substr(0, at[n]) + "\xE2\x80\xA6" + ext;
+      if (w(line) <= maxW) return line;
+    }
+    *cut = true;
+    return line;
+  }
+  for (const std::string& fld : fields) {
+    const std::string more = line + "    " + fld;
+    if (w(more) > maxW) break;
+    line = more;
+  }
+  return line;
+}
 std::vector<LaidMod> gLaid[5];  // by Host, then Smooth's inspector (4)
 int gLaidHost = 0;
 LaidMod* laidNow() { return gLaid[gLaidHost].empty() ? nullptr : &gLaid[gLaidHost].back(); }
@@ -2100,7 +2223,9 @@ enum class Form { Grid, Band, Rows };
 // row A and row B, the knobs' names, knobs and values along the foot.
 constexpr float kBandTitleH = 22, kBandKnobR = 14, kBandKnobOff = 13, kBandValueOff = 42, kBandKnobsH = 56, kBandMinH = 152;
 // A short band (under kBandMinH): the compact card: smaller knobs, the rows closer (down to this).
-constexpr float kBandCompactKnobR = 9, kBandCompactKnobOff = 10, kBandCompactValueOff = 29, kBandCompactKnobsH = 41, kBandCompactMinH = 120;
+// (GitHub #91: the compact knobs are the app's smallest, 22 px: values, foot and floor 4 px lower than with 18 px knobs)
+constexpr float kBandCompactKnobR = ui::kKnobMinRadius, kBandCompactKnobOff = 10, kBandCompactValueOff = 33, kBandCompactKnobsH = 45,
+                kBandCompactMinH = 124;
 struct BandGeo {
   float rowA = 0, rowB = 0, nameY = 0, dispY = 0, dispH = 0;
   float knobR = kBandKnobR, knobOff = kBandKnobOff, valueOff = kBandValueOff;
@@ -2126,7 +2251,7 @@ BandGeo bandGeo(float h, int variant) {
 }
 
 // Rows: the next free place down the column, the line of buttons being filled, the knob row drawn.
-constexpr float kRowsKnobR = 9, kRowsLineH = 24, kRowsGap = 4;
+constexpr float kRowsKnobR = ui::kKnobMinRadius, kRowsLineH = 24, kRowsGap = 4;  // GitHub #91 (was 9)
 struct Flow {
   float y = 0;          // the next free y (screen)
   float lineY = -1;     // the open line of buttons (-1: none)
@@ -2154,6 +2279,7 @@ struct Cx {
   // (Rows) the labels of buttons left out here (their place has its own row: Smooth's Mute and Loop)
   const std::vector<std::string>* omit = nullptr;
   bool showDisp = true;  // (Rows) the module's display shows (the inspector's rows have none)
+  float wellH = 0;       // (compact) the display's height in a card that is its display alone
   bool head = false;     // (Band) the head card: the display holds the clip's file, not Output's notes
   bool rows() const { return form == Form::Rows; }
   float cellX(int c) const {
@@ -2172,13 +2298,14 @@ struct Cx {
   float knobOff() const { return form == Form::Band ? band.knobOff : kKnobOff; }
   float valueOff() const { return form == Form::Band ? band.valueOff : kValueOff; }
   float dispH() const {
+    if (wellH > 0) return wellH;
     if (form == Form::Band) return band.dispH;
     if (rows()) return variant == 0 ? 40.0f : variant == 1 ? 46.0f : variant == 2 ? 52.0f : 120.0f;
     return variant == 0 ? 56.0f : variant == 1 ? 88.0f : variant == 2 ? 120.0f : 206.0f;
   }
   float dispY() const { return form == Form::Band ? band.dispY : rows() ? 0.0f : kDispY; }
   // The module shows its display (a short band card has no room for it).
-  bool disp() const { return !compact && showDisp && dispH() >= 22.0f; }
+  bool disp() const { return (!compact || wellH > 0) && showDisp && dispH() >= 22.0f; }
   ImVec2 d0() const { return ImVec2(rows() ? o.x : o.x + kPad, o.y + dispY()); }
   ImVec2 d1() const { return ImVec2(rows() ? o.x + w : o.x + w - kPad, o.y + dispY() + dispH()); }
   // The display's part over cells c0 .. c0 + n - 1.
@@ -2248,8 +2375,8 @@ void well(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
     laid(p0, p1, 0, 2);
     return;
   }
-  dl->AddRectFilled(p0, p1, wellFill(), theme::kRadius);
-  dl->AddRect(p0, p1, theme::withAlpha(P.text, P.dark ? 0.08f : 0.14f), theme::kRadius);
+  dl->AddRectFilled(p0, p1, wellFill(), theme::radius());
+  dl->AddRect(p0, p1, theme::withAlpha(P.text, P.dark ? 0.08f : 0.14f), theme::radius());
   laid(p0, p1, 0, 2);
 }
 // A short readout in a display's corner (`right`, `bottom`), cut to `room` when given.
@@ -2318,6 +2445,12 @@ void knobAt(const Cx& x, int c) {
   laid(ImVec2(x.cellX(c), x.knobY(c)), ImVec2(x.cellX(c) + spanW(1), x.knobY(c) + x.valueOff() + kTextFs + 3), 0, 1);
 }
 
+// A parameter's value as shown: a worded one ("Off") in the interface language; one with a number as it is (every
+// number asked of the catalogue would stay in its cache).
+std::string shownValue(const ParamDesc& d, double v) {
+  const std::string t = d.format(v);
+  return t.find_first_of("0123456789") == std::string::npos ? std::string(i18n::tr(t.c_str())) : t;
+}
 // A knob over a document parameter (the channel's or the sampler's): its automation, links and
 // controller menus are the knob's own.
 void knobP(const Cx& x, int c, const char* key, ParamId pid, const char* name, bool bipolar, double step = 0) {
@@ -2326,13 +2459,14 @@ void knobP(const Cx& x, int c, const char* key, ParamId pid, const char* name, b
   ImGui::PushID(key);
   if (step > 0) ui::SetNextKnobStep(step);
   const ImVec2 kp = ImGui::GetCursorScreenPos();
+  ui::SetNextKnobKind(ui::KnobKind::FlatWell);  // K-634: dark panels
   ui::ParamKnob("##k", pid, x.knobR(), nullptr, bipolar);  // (its own menu: the parameter's)
   pui::devItemHere(pid, kp, ImVec2(kp.x + 2 * x.knobR(), kp.y + 2 * x.knobR()));
   if (x.rows()) ui::Hint(name);
   ImGui::PopID();
   std::string val;
   if (const auto d = describeParam(x.a.doc.song(), pid))
-    if (const auto v = getParam(x.a.doc.song(), pid)) val = d->format(*v);
+    if (const auto v = getParam(x.a.doc.song(), pid)) val = shownValue(*d, *v);
   cellValue(x, c, val);
 }
 // A knob over a clip field (one undo step per drag; every selected clip with it).
@@ -2368,7 +2502,7 @@ bool button(const Cx& x, int c, int span, int row, const char* label, bool on = 
 // One of n (English labels), its segments over `span` cells.
 // `shown` (when given): the rectangle it took (none when not drawn).
 bool seg(const Cx& x, int c, int span, int row, const char* id, const char* const* labels, int n, int* idx, const char* const* hints = nullptr,
-         std::pair<ImVec2, ImVec2>* shown = nullptr) {
+         std::pair<ImVec2, ImVec2>* shown = nullptr, bool alone = false) {
   if (shown) *shown = {ImVec2(0, 0), ImVec2(0, 0)};
   if (x.compact) return false;
   std::vector<const char*> tl;
@@ -2379,7 +2513,7 @@ bool seg(const Cx& x, int c, int span, int row, const char* id, const char* cons
     const float w = placeAt(x, c, 4, row, x.w);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     bool r = false;
-    const int cur = std::clamp(*idx, 0, n - 1);
+    const int cur = gl::clampSafe(*idx, 0, n - 1);
     if (ui::BeginCombo(id, tl[static_cast<size_t>(cur)], w)) {
       for (int k = 0; k < n; ++k) {
         if (ImGui::Selectable(tl[static_cast<size_t>(k)], k == cur) && k != cur) *idx = k, r = true;
@@ -2391,8 +2525,15 @@ bool seg(const Cx& x, int c, int span, int row, const char* id, const char* cons
     if (shown) *shown = {p, ImVec2(p.x + w, p.y + kRowH)};
     return r;
   }
-  const float w = placeAt(x, c, x.rows() ? 4 : span, row, x.rows() ? need * static_cast<float>(n) + 4 : 0.0f);
-  const ImVec2 p = ImGui::GetCursorScreenPos();
+  float w = placeAt(x, c, x.rows() ? 4 : span, row, x.rows() ? need * static_cast<float>(n) + 4 : 0.0f);
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  if (alone && !x.rows() && need * static_cast<float>(n) + 4 > w) {
+    // K-545: longer words in the interface language: the track widens into the module's free room about its own middle,
+    // or from its left edge when the module's cells start at the card's (fr "Coupure" was "Cou...")
+    const float left = x.o.x + kPad, room = x.w - 2 * kPad, nw = std::min(room, need * static_cast<float>(n) + 4);
+    p.x = std::round(gl::clampSafe(p.x - (x.gx > 0 ? (nw - w) * 0.5f : 0.0f), left, left + room - nw)), w = nw;
+    ImGui::SetCursorScreenPos(p);
+  }
   const float segW = std::floor((w - 4) / static_cast<float>(n));
   const bool r = ui::Segmented(id, tl.data(), n, idx, segW, kRowH, hints);
   laid(p, ImVec2(p.x + w, p.y + kRowH), need > segW ? need * static_cast<float>(n) : 0);
@@ -2404,10 +2545,10 @@ void paramMenuOver(const Cx& x, ParamId pid, const std::pair<ImVec2, ImVec2>& r)
   if (r.second.x > r.first.x) pui::paramContextMenu(x.a, pid, r.first, r.second);
 }
 // The same over a sampler choice (one undo step; right-click: the parameter's menu).
-void pseg(const Cx& x, const Channel& ch, int idx, int c, int span, int row, const char* id, const char* const* labels, int n, const char* hint = nullptr) {
-  int cur = std::clamp(static_cast<int>(std::lround(smpPar(ch, idx, 0))), 0, n - 1);
+void pseg(const Cx& x, const Channel& ch, int idx, int c, int span, int row, const char* id, const char* const* labels, int n, const char* hint = nullptr, bool alone = false) {
+  int cur = gl::clampSafe(static_cast<int>(std::lround(smpPar(ch, idx, 0))), 0, n - 1);
   std::pair<ImVec2, ImVec2> r;
-  if (seg(x, c, span, row, id, labels, n, &cur, nullptr, &r)) x.a.doc.setParam(smpPid(ch.id, idx), cur, false);
+  if (seg(x, c, span, row, id, labels, n, &cur, nullptr, &r, alone)) x.a.doc.setParam(smpPid(ch.id, idx), cur, false);
   if (hint && !x.compact) ui::Hint(hint);
   paramMenuOver(x, smpPid(ch.id, idx), r);
 }
@@ -2430,10 +2571,14 @@ struct Mod {
   int tab;
   std::function<void(Cx&)> body;
   std::function<void()> menu;
+  std::function<void()> compactMenu;  // (compact) the menu's first rows: what the card does not show then
+  bool dispOnly = false;  // all it has is in its display (compact: shown at the height that is left, `ownH`, or not at all)
+  float ownH = 0;
   bool free = false;  // the body is a widget of its own, laid under the title (it scrolls when taller)
   const char* switchLabel = nullptr;  // one module switch in the title row
   bool switchOn = false;
   std::function<void()> onSwitch;
+  ObjectId lock = kNoId;  // K-581: the clip its controls change (they are off while its track is locked)
   // As laid in its tab: the width it was given past its cells (its cells in its middle), its knobs
   // per row when folded (compact, a narrow pane), a free module's narrower width.
   float grow = 0;
@@ -2443,7 +2588,7 @@ struct Mod {
       : id(id_), title(title_), scope(scope_), cols(cols_), variant(variant_), tab(tab_) {}
   float w() const { return narrowW > 0 ? narrowW : fold > 0 ? modW(fold) : modW(cols) + grow; }
   int knobRows() const { return fold > 0 ? (cols + fold - 1) / fold : 1; }
-  float h(bool compact) const { return compact ? kCompactNameY + static_cast<float>(knobRows()) * kKnobRowH : kModH; }
+  float h(bool compact) const { return compact && ownH > 0 ? ownH : compact ? kCompactNameY + static_cast<float>(knobRows()) * kKnobRowH : kModH; }
 };
 
 void drawModule(App& a, Mod& m, ImVec2 o, bool compact) {
@@ -2459,16 +2604,16 @@ void drawModule(App& a, Mod& m, ImVec2 o, bool compact) {
     trackerview::bevelBox(dl, ImVec2(o.x + 3, o.y + 3), ImVec2(p1.x - 3, o.y + kTitleH - 2), false);
   } else {
     // The face one surface step up, the title row a shade darker, a hairline round it.
-    dl->AddRectFilled(o, p1, P.dark ? theme::mix(P.surface900, P.surface800, 0.6f) : P.surface800, theme::kRadiusLg);
-    dl->AddRectFilled(o, ImVec2(p1.x, o.y + kTitleH), P.dark ? theme::mix(P.surface900, P.surface800, 0.25f) : theme::mix(P.surface800, P.surface700, 0.5f),
-                      theme::kRadiusLg, ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilled(o, p1, P.dark ? theme::mix(P.surface900, P.surface800, 0.6f) : P.surface800, theme::radiusLg());
+    dl->AddRectFilled(o, ImVec2(p1.x, o.y + kTitleH), cardTitleFace(),
+                      theme::radiusLg(), ImDrawFlags_RoundCornersTop);
     dl->AddLine(ImVec2(o.x, o.y + kTitleH - 0.5f), ImVec2(p1.x, o.y + kTitleH - 0.5f), theme::withAlpha(P.text, P.dark ? 0.07f : 0.12f));
-    dl->AddRect(o, p1, theme::withAlpha(P.text, P.dark ? 0.10f : 0.16f), theme::kRadiusLg);
+    dl->AddRect(o, p1, theme::withAlpha(P.text, P.dark ? 0.10f : 0.16f), theme::radiusLg());
   }
   // The title row: the scope tick, the title, the scope word, the switch, the menu.
-  dl->AddRectFilled(ImVec2(o.x + kPad, o.y + 10), ImVec2(o.x + kPad + 3, o.y + 22), scopeCol(m.scope), 1.0f);
+  dl->AddRectFilled(ImVec2(o.x + kPad, o.y + 10), ImVec2(o.x + kPad + 3, o.y + 22), scopeBar(m.scope, cardTitleFace()), 1.0f);
   std::string t = i18n::tr(m.title);
-  std::transform(t.begin(), t.end(), t.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+  t = i18n::upper(t);
   ImFont* bold = a.fontBold ? a.fontBold : ImGui::GetFont();
   const float ty = std::round(o.y + (kTitleH - kTextFs) * 0.5f);
   dl->AddText(bold, kTextFs, ImVec2(o.x + kPad + 9, ty), P.text, t.c_str());
@@ -2481,7 +2626,12 @@ void drawModule(App& a, Mod& m, ImVec2 o, bool compact) {
     if (ui::IconButton("##modmenu", ui::Icon::Menu, false, kRowH, "More options")) ImGui::OpenPopup("##modmenupop");
     ImGui::SetNextWindowPos(ImVec2(rx + kRowH, o.y + kTitleH - 2), ImGuiCond_Appearing, ImVec2(1, 0));
     if (ImGui::BeginPopup("##modmenupop")) {
+      if (compact && m.compactMenu) m.compactMenu();
       m.menu();
+      const ImVec2 mp = ImGui::GetWindowPos();
+      const ImGuiViewport* vp = ImGui::GetMainViewport();
+      const float over = mp.y + ImGui::GetWindowSize().y - (vp->WorkPos.y + vp->WorkSize.y - 4);
+      if (over > 0.5f) ImGui::SetWindowPos(ImVec2(mp.x, std::max(vp->WorkPos.y + 4, mp.y - over)));  // (a low window: the whole menu stays in it)
       ImGui::EndPopup();
     }
     rx -= 4;
@@ -2489,17 +2639,22 @@ void drawModule(App& a, Mod& m, ImVec2 o, bool compact) {
   if (m.switchLabel && !compact) {
     const float bw = std::max(spanW(1), ui::TextButtonWidth(m.switchLabel));
     rx -= bw;
-    ImGui::SetCursorScreenPos(ImVec2(rx, o.y + (kTitleH - kRowH) * 0.5f));
-    if (ui::TextButton(m.switchLabel, m.switchOn, bw) && m.onSwitch) m.onSwitch();
+    const float bh = ImGui::GetFrameHeight();  // K-640: the Tracker's button is lower than a row: on the title's line, a whole screen pixel
+    ImGui::SetCursorScreenPos(ImVec2(rx, bh < kRowH ? pixelgrid::edge(ty + kTextFs * 0.5f - bh * 0.5f, pixelgrid::frameScale()) : o.y + (kTitleH - kRowH) * 0.5f));
+    {
+      const cliplockui::Rows lock(a, m.lock, ImGui::GetCursorScreenPos(), ImVec2(rx + bw, o.y + kTitleH));  // K-581
+      if (ui::TextButton(m.switchLabel, m.switchOn, bw) && m.onSwitch) m.onSwitch();
+    }
     rx -= 8;
   }
   {
     const char* word = scopeWord(m.scope);
     const float sw = ImGui::GetFont()->CalcTextSizeA(kTextFs, 1e9f, 0, word).x;
-    if (rx - sw - 8 > titleEnd) dl->AddText(ImGui::GetFont(), kTextFs, ImVec2(std::round(rx - sw - 4), ty), scopeText(m.scope), word);
+    if (rx - sw - 8 > titleEnd) dl->AddText(ImGui::GetFont(), kTextFs, ImVec2(std::round(rx - sw - 4), ty), scopeText(m.scope, cardTitleFace()), word);
   }
   if (LaidMod* lm = laidNow()) lm->titleEnd = titleEnd, lm->rightStart = rx;
   Cx c{a, dl, o, w, m.variant, compact};
+  if (compact && m.ownH > 0) c.wellH = m.ownH - kDispY - kPad;
   if (m.fold > 0) c.fold = m.fold;
   else if (m.grow > 0) c.gx = std::floor(m.grow * 0.5f);
   if (m.free) {  // its own widget under the title, in a child of its own (it scrolls when taller)
@@ -2511,6 +2666,7 @@ void drawModule(App& a, Mod& m, ImVec2 o, bool compact) {
     ImGui::PopStyleVar();
   } else {
     if (!compact && m.variant != 3) well(dl, c.d0(), c.d1());
+    const cliplockui::Rows lock(a, m.lock, ImVec2(o.x, o.y + kTitleH), p1);  // K-581
     m.body(c);
   }
   ImGui::PopID();
@@ -2542,13 +2698,16 @@ void takesMenu(App& a, const Clip& c) {
     ui::Hint("Record over this clip with take lanes on: its takes and their ratings show here");
   } else {
     const std::vector<int> ks = takesInGroup(s2, c.takeGroup);
+    const bool locked = comps::locked(s2, c.takeGroup);  // K-574: on a locked track the comp stays as it is
     char cur[48];
     std::snprintf(cur, sizeof cur, i18n::tr("Take %d of %d"), c.take + 1, static_cast<int>(ks.size()));
     if (ImGui::BeginMenu(cur)) {
       for (int k : ks) {
         char nm[32];
         std::snprintf(nm, sizeof nm, i18n::tr("Take %d"), k + 1);
-        if (ImGui::MenuItem(nm, nullptr, k == c.take)) {
+        const bool pick = ImGui::MenuItem(nm, nullptr, k == c.take, !locked);
+        compui::lockedHint(a, locked);
+        if (pick) {
           const ObjectId gid = c.takeGroup;
           const Tick a0 = c.start, b0 = c.start + s2.clipLength(c);
           a.doc.editSong("comp take", [&](Song& xs) { compTakes(xs, gid, a0, b0, k); });
@@ -2557,7 +2716,7 @@ void takesMenu(App& a, const Clip& c) {
       ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(i18n::tr("Rating"))) {
-      static const char* const kStars[] = {"No rating", "1 star", "2 stars", "3 stars"};
+      static const char* const kStars[] = {i18n::N_("No rating"), i18n::N_("1 star"), i18n::N_("2 stars"), i18n::N_("3 stars")};
       for (int r = 0; r <= 3; ++r)
         if (ImGui::MenuItem(i18n::tr(kStars[r]), nullptr, r == c.takeRating) && r != c.takeRating) {
           const ObjectId gid = c.takeGroup;
@@ -2575,7 +2734,8 @@ void takesMenu(App& a, const Clip& c) {
 
 Mod clipModule(App& a, const Clip& c, const Channel& ch) {
   using clipfields::Field;
-  Mod m("clip", "Clip", MScope::Clip, 4, 0, TabClip);
+  Mod m("clip", i18n::N_("Clip"), MScope::Clip, 4, 0, TabClip);
+  m.lock = c.id;
   m.body = [&a, &c, &ch](Cx& x) {
     for (const char* k : {"gain", "pan", "normgain", "reverse.clip", "mute", "semis", "cents", "loopclip", "takes"}) reach(k);
     const Song& s2 = a.doc.song();
@@ -2583,7 +2743,10 @@ Mod clipModule(App& a, const Clip& c, const Channel& ch) {
     char gainText[32];
     std::snprintf(gainText, sizeof gainText, "%+.1f dB", db);
     if (x.disp()) {
-      sampleWaveIn(x.dl, ch, x.d0(), x.d1(), c.muted ? 0.25f : 0.55f);
+      // K-640: the wave ends before the gain's number (they lay over each other; the room is its longest value's)
+      ImFont* f = a.fontMono ? a.fontMono : ImGui::GetFont();
+      const float room = std::ceil(f->CalcTextSizeA(kTextFs, 1e9f, 0, "-60.0 dB").x) + 12;
+      sampleWaveIn(x.dl, ch, x.d0(), ImVec2(std::max(x.d0().x + 24, x.d1().x - room), x.d1().y), c.muted ? 0.25f : 0.55f);
       dispNote(x, x.d0(), x.d1(), gainText, true, true);
     }
     if (button(x, 0, 2, 0, "Normalize gain", false, "The clip's gain so its audio peaks at 0 dB (the file is not changed)")) {
@@ -2624,8 +2787,11 @@ Mod clipModule(App& a, const Clip& c, const Channel& ch) {
     knobF(x, 3, "cents", c.id, Field::Cents, cents, -50, 50, 0, "Cents", "ct", true, b2, 1.0);
   };
   m.menu = [&a, &c] {
-    if (ImGui::MenuItem(i18n::tr("Reset loop start"))) setField(a, c.id, clipfields::Field::LoopStart, 0, false);
-    ui::Hint("The first pass starts at the start of the clip's audio");
+    {
+      const cliplockui::Rows lock(a, c.id);
+      if (ImGui::MenuItem(i18n::tr("Reset loop start"))) setField(a, c.id, clipfields::Field::LoopStart, 0, false);
+      ui::Hint("The first pass starts at the start of the clip's audio");
+    }
     ImGui::Separator();
     takesMenu(a, c);
   };
@@ -2634,7 +2800,8 @@ Mod clipModule(App& a, const Clip& c, const Channel& ch) {
 
 Mod fadesModule(App& a, const Clip& c) {
   using clipfields::Field;
-  Mod m("fades", "Fades", MScope::Clip, 4, 0, TabClip);
+  Mod m("fades", i18n::N_("Fades"), MScope::Clip, 4, 0, TabClip);
+  m.lock = c.id;
   m.body = [&a, &c](Cx& x) {
     reach("fades");
     reach("autoxfade");
@@ -2646,35 +2813,39 @@ Mod fadesModule(App& a, const Clip& c) {
       const double len = std::max(1e-3, tm.secondsAt(static_cast<double>(c.start + a.doc.song().clipLength(c))) - tm.secondsAt(static_cast<double>(c.start)));
       const bool low = d1.y - d0.y < 64;  // (a short display: the labels sit under the line, inside the level)
       const float x0 = d0.x + 6, x1 = d1.x - 6, top = d0.y + (low ? 6 : 16), bot = d1.y - 4;
-      const float fi = static_cast<float>(std::clamp(c.fadeIn / len, 0.0, 0.5)), fo = static_cast<float>(std::clamp(c.fadeOut / len, 0.0, 0.5));
+      // K-538: the fades as they play (resolveFades: an overlap's automatic crossfade included) through the engine's
+      // own law (fadeGain): its own law here drew Smooth as a power curve and Single without its tension
+      const ClipFades fd = resolveFades(a.doc.song(), tm, c);
+      const float fi = static_cast<float>(std::clamp(fd.in.len / len, 0.0, 1.0)), fo = static_cast<float>(std::clamp(fd.out.len / len, 0.0, 1.0));
       std::vector<ImVec2> pts;
-      auto shape = [](double t, int sh, double tension) {  // 0..1 along a fade: its level
-        if (sh == 1) return t;
-        const double k = std::clamp(static_cast<double>(fadeTensionToUi(tension)), -1.0, 1.0);
-        return k >= 0 ? std::pow(t, 1.0 / (1.0 + 2.0 * k)) : std::pow(t, 1.0 - 2.0 * k);
-      };
       const float fiX = x0 + fi * (x1 - x0), foX = x1 - fo * (x1 - x0);
-      for (int k = 0; k <= 16; ++k) {
-        const double t = k / 16.0;
-        pts.emplace_back(x0 + static_cast<float>(t) * (fiX - x0), bot - static_cast<float>(shape(t, c.fadeInShape, c.fadeInTension)) * (bot - top));
+      constexpr int kN = 40;
+      for (int k = 0; k <= kN; ++k) {
+        const double t = static_cast<double>(k) / kN;
+        const double gn = fd.in.len > 0 ? fadeGain(t, fd.in.shape, fd.in.tension) : 1.0;
+        pts.emplace_back(x0 + static_cast<float>(t) * (fiX - x0), bot - static_cast<float>(gn) * (bot - top));
       }
-      for (int k = 0; k <= 16; ++k) {
-        const double t = k / 16.0;
-        pts.emplace_back(foX + static_cast<float>(t) * (x1 - foX), bot - static_cast<float>(shape(1.0 - t, c.fadeOutShape, c.fadeOutTension)) * (bot - top));
+      for (int k = 0; k <= kN; ++k) {
+        const double t = static_cast<double>(k) / kN;
+        const double gn = fd.out.len > 0 ? fadeGain(1.0 - t, fd.out.shape, fd.out.tension) : 1.0;
+        pts.emplace_back(foX + static_cast<float>(t) * (x1 - foX), bot - static_cast<float>(gn) * (bot - top));
       }
       const ImU32 col = scopeCol(MScope::Clip);
       for (size_t k = 1; k < pts.size(); ++k)
-        x.dl->AddQuadFilled(ImVec2(pts[k - 1].x, bot), pts[k - 1], pts[k], ImVec2(pts[k].x, bot), theme::withAlpha(col, 0.14f));
+        if (std::abs(pts[k].x - pts[k - 1].x) > 1e-3f)
+          x.dl->AddQuadFilled(ImVec2(pts[k - 1].x, bot), pts[k - 1], pts[k], ImVec2(pts[k].x, bot), theme::withAlpha(col, 0.14f));
+      for (const bool in : {true, false})  // no fade: a straight edge
+        if ((in ? fi : fo) <= 0) x.dl->AddRectFilled(ImVec2((in ? x0 : x1) - 1, top), ImVec2((in ? x0 : x1) + 1, bot), col);
       x.dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), col, 0, 1.5f);
       // the fade handles at the line's top corners, as on the clip
       for (const float hx : {fiX, foX}) x.dl->AddRectFilled(ImVec2(hx - 3, top - 3), ImVec2(hx + 3, top + 3), col, 1.0f);
       char b[32];
       if (low) {
         ImFont* f = x.a.fontMono ? x.a.fontMono : ImGui::GetFont();
-        const float ty = std::round(bot - kTextFs - 3);
-        std::snprintf(b, sizeof b, "%s %.0f ms", i18n::tr("In"), c.fadeIn * 1000.0);
+        const float ty = std::round(d1.y - 4 - kTextFs);  // (K-545: dispNote's bottom line: the cards of a row share it)
+        std::snprintf(b, sizeof b, "%s %.0f ms", i18n::tr(C_("fade", "In")), c.fadeIn * 1000.0);
         x.dl->AddText(f, kTextFs, ImVec2(x0 + 6, ty), P.textDim, b);
-        std::snprintf(b, sizeof b, "%s %.0f ms", i18n::tr("Out"), c.fadeOut * 1000.0);
+        std::snprintf(b, sizeof b, "%s %.0f ms", i18n::tr(C_("fade", "Out")), c.fadeOut * 1000.0);
         x.dl->AddText(f, kTextFs, ImVec2(std::round(x1 - 6 - f->CalcTextSizeA(kTextFs, 1e9f, 0, b).x), ty), P.textDim, b);
       } else {
         std::snprintf(b, sizeof b, "%.0f ms", c.fadeIn * 1000.0);
@@ -2686,7 +2857,7 @@ Mod fadesModule(App& a, const Clip& c) {
     for (int in = 1; in >= 0; --in) {
       ImGui::PushID(in);
       const int c0 = in ? 0 : 2;
-      static const char* const shapes[] = {"Smooth", "Straight"};
+      static const char* const shapes[] = {C_("curve shape", "Smooth"), C_("curve shape", "Straight")};
       int sh = in ? c.fadeInShape : c.fadeOutShape;
       if (seg(x, c0, 2, 0, "##shape", shapes, 2, &sh)) setField(a, c.id, in ? Field::FadeInShape : Field::FadeOutShape, sh, false);
       if (!x.compact) {
@@ -2701,11 +2872,11 @@ Mod fadesModule(App& a, const Clip& c) {
       const double cv = fadeTensionToUi(in ? c.fadeInTension : c.fadeOutTension);
       char b[24];
       std::snprintf(b, sizeof b, "%+.0f %%", cv * 100);
-      knobF(x, c0, "curve", c.id, in ? Field::FadeInCurve : Field::FadeOutCurve, cv, -1, 1, 0, in ? "In curve" : "Out curve", "", true, b);
+      knobF(x, c0, "curve", c.id, in ? Field::FadeInCurve : Field::FadeOutCurve, cv, -1, 1, 0, in ? i18n::N_("In curve") : i18n::N_("Out curve"), "", true, b);
       ImGui::PopID();
     }
   };
-  m.switchLabel = "Auto crossfade";
+  m.switchLabel = i18n::N_("Auto crossfade");
   m.switchOn = !c.fadeInManual && !c.fadeOutManual;
   m.onSwitch = [&a, &c] {
     const bool on = !(!c.fadeInManual && !c.fadeOutManual);
@@ -2719,6 +2890,37 @@ Mod fadesModule(App& a, const Clip& c) {
 
 // ---- Warp (the clip's tempo and markers) with the sample's stretch engine beside it
 
+bool gWellsOut = false;  // (compact) the sample's own warp card has no room on the shown tab (addWells)
+
+// The stretch engine of the channel's sample: which of the three, a new one, and the tempo it follows.
+int engineIndex(const Channel& ch) {
+  const stretch::Mode cur = stretch::choiceOf(stretch::modeOf(smpPar(ch, pp::SmpStretchMode, 0)));
+  return cur == stretch::kChoices[1] ? 1 : cur == stretch::kChoices[2] ? 2 : 0;
+}
+void pickEngine(App& a, const Clip* c, const Channel& ch, int idx) {
+  const int pick = static_cast<int>(stretch::kChoices[idx]);
+  if (c) {
+    const ObjectId id = c->id;
+    const double sf = c->stretch;
+    a.doc.editSong("stretch mode", [&](Song& xs) { setClipStretchMode(xs, id, sf, pick); });
+  } else {
+    a.doc.setParam(smpPid(ch.id, pp::SmpStretchMode), pick, false);
+  }
+}
+void fitTempoField(App& a, const Clip* c, const Channel& ch) {
+  const double from = c && c->syncBpm > 0 ? c->syncBpm : smpPar(ch, pp::SmpFitTempo, 0);
+  float v = static_cast<float>(from);
+  if (ImGui::DragFloat("##fit", &v, 0.5f, 0.0f, 1000.0f, from > 0 ? i18n::tr("from %.1f BPM") : i18n::tr("fixed"))) {
+    double nextBpm = std::clamp(static_cast<double>(v), 0.0, 1000.0);
+    if (from <= 0.0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left) && nextBpm > 0.0 && nextBpm < 10.0)
+      nextBpm = std::clamp(a.doc.song().tempo, 20.0, 300.0);
+    a.doc.setParam(smpPid(ch.id, pp::SmpFitTempo), nextBpm, true);
+  }
+  if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+  ui::Hint("Set, the sample follows the tempo: a stretch keeps its beats at any tempo (0: fixed). Fit to tempo sets it");
+  pui::paramContextMenu(a, smpPid(ch.id, pp::SmpFitTempo));
+}
+
 // The stretch engine's part: cells c0 .. c0 + 3 (orange: it changes every clip of the sample and its notes).
 void stretchPart(const Cx& x, int c0, const Clip* c, const Channel& ch) {
   App& a = x.a;
@@ -2726,15 +2928,14 @@ void stretchPart(const Cx& x, int c0, const Clip* c, const Channel& ch) {
   reach("pitchshift");
   reach("timestretch");
   reach("fittempo");
-  const stretch::Mode cur = stretch::choiceOf(stretch::modeOf(smpPar(ch, pp::SmpStretchMode, 0)));
   const double from = c && c->syncBpm > 0 ? c->syncBpm : smpPar(ch, pp::SmpFitTempo, 0);
   if (x.disp()) {
     const ImVec2 q0 = x.dp0(c0), q1 = x.dp1(c0, 4);
     const int n = c ? clipsSharing(a.doc.song(), ch.id) : 0;
     char note[96];
-    if (n > 1) std::snprintf(note, sizeof note, i18n::tr("Stretch engine: the sample's, %d clips"), n);
+    if (n > 1) std::snprintf(note, sizeof note, "%s", i18n::plural(n, "Stretch engine: the sample's, %d clip", "Stretch engine: the sample's, %d clips").c_str());
     else std::snprintf(note, sizeof note, "%s", i18n::tr("Stretch engine: the sample's"));
-    if (c) dispNote(x, q0, q1, note, false, false, scopeText(MScope::Sample));  // (in Warp: the part that is the sample's)
+    if (c) dispNote(x, q0, q1, note, false, false, scopeText(MScope::Sample, pal().field));  // (in Warp: the part that is the sample's)
     char b[64];
     if (from > 0) std::snprintf(b, sizeof b, i18n::tr("follows the tempo from %.1f BPM"), from);
     else std::snprintf(b, sizeof b, "%s", i18n::tr("fixed: keeps its own tempo"));
@@ -2742,40 +2943,73 @@ void stretchPart(const Cx& x, int c0, const Clip* c, const Channel& ch) {
   }
   const char* names[3] = {stretch::modeName(stretch::kChoices[0]), stretch::modeName(stretch::kChoices[1]), stretch::modeName(stretch::kChoices[2])};
   const char* hints[3] = {stretch::modeHint(stretch::kChoices[0]), stretch::modeHint(stretch::kChoices[1]), stretch::modeHint(stretch::kChoices[2])};
-  int idx = cur == stretch::kChoices[1] ? 1 : cur == stretch::kChoices[2] ? 2 : 0;
+  int idx = engineIndex(ch);
   std::pair<ImVec2, ImVec2> engR;
-  if (seg(x, c0, 4, 0, "##ceeng", names, 3, &idx, hints, &engR)) {
-    const int pick = static_cast<int>(stretch::kChoices[idx]);
-    if (c) {
-      const ObjectId id = c->id;
-      const double sf = c->stretch;
-      a.doc.editSong("stretch mode", [&](Song& xs) { setClipStretchMode(xs, id, sf, pick); });
-    } else {
-      a.doc.setParam(smpPid(ch.id, pp::SmpStretchMode), pick, false);
-    }
-  }
+  if (seg(x, c0, 4, 0, "##ceeng", names, 3, &idx, hints, &engR)) pickEngine(a, c, ch, idx);
   paramMenuOver(x, smpPid(ch.id, pp::SmpStretchMode), engR);
   if (!x.compact) {
-    float v = static_cast<float>(from);
     ImGui::SetNextItemWidth(placeAt(x, c0, 2, 1));
-    if (ImGui::DragFloat("##fit", &v, 0.5f, 0.0f, 1000.0f, from > 0 ? i18n::tr("from %.1f BPM") : i18n::tr("fixed"))) {
-      double nextBpm = std::clamp(static_cast<double>(v), 0.0, 1000.0);
-      if (from <= 0.0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left) && nextBpm > 0.0 && nextBpm < 10.0)
-        nextBpm = std::clamp(a.doc.song().tempo, 20.0, 300.0);
-      a.doc.setParam(smpPid(ch.id, pp::SmpFitTempo), nextBpm, true);
-    }
-    if (ImGui::IsItemDeactivated()) a.doc.endGesture();
+    fitTempoField(a, c, ch);
     laid(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-    ui::Hint("Set, the sample follows the tempo: a stretch keeps its beats at any tempo (0: fixed). Fit to tempo sets it");
-    pui::paramContextMenu(a, smpPid(ch.id, pp::SmpFitTempo));
   }
   knobP(x, c0, "pshift", smpPid(ch.id, pp::SmpPitchShift), "Pitch shift", true, 1.0);
   knobP(x, c0 + 1, "tstretch", smpPid(ch.id, pp::SmpTimeStretch), "Time stretch", false);
 }
 
+// The Warp card's buttons, and the rows of its menu while the card is compact.
+struct WarpAction {
+  int cell, span, row;
+  const char* label;
+  bool on;
+  const char* hint;
+  std::function<void()> run;
+};
+std::vector<WarpAction> warpActions(App& a, const Clip& c, const TempoMap& tm, Tick grid, double strength) {
+  using clipfields::Field;
+  const bool follow = c.syncBpm > 0;
+  return {
+      {0, 2, 0, i18n::N_("Follow tempo"), follow,
+       i18n::N_("On: the clip keeps its bars when the tempo changes. Off: it keeps its audio and its length follows the tempo"),
+       [&a, &c, follow] { setField(a, c.id, Field::FollowTempo, follow ? 0 : 1, false); }},
+      {2, 2, 0, i18n::N_("Fit to tempo"), false, i18n::N_("Guess the number of beats and make the clip follow the tempo"),
+       [&a, &c] {
+         const ObjectId id = c.id;
+         int beats = 0;
+         const EditResult made = a.doc.editSong("fit clip to tempo", [&](Song& xs) { beats = fitClipToTempo(xs, id); });
+         if (made && beats > 0) a.notify(i18n::plural(beats, "Fitted to %d beat; the clip now follows the tempo", "Fitted to %d beats; the clip now follows the tempo"));
+       }},
+      {4, 1, 0, i18n::N_("Half"), false, i18n::N_("Half as long"), [&a, &c] { setField(a, c.id, Field::Stretch, c.stretch * 0.5, false); }},
+      {5, 1, 0, i18n::N_("Twice"), false, i18n::N_("Twice as long"), [&a, &c] { setField(a, c.id, Field::Stretch, c.stretch * 2.0, false); }},
+      {0, 1, 1, i18n::N_("Original"), false, i18n::N_("The clip's own length again"),
+       [&a, &c] {
+         const ObjectId id = c.id;
+         a.doc.editSong("stretch clip", [&](Song& xs) { resetClipStretch(xs, id); });
+       }},
+      {1, 2, 1, i18n::N_("Add at transients"), false, i18n::N_("Warp markers at the clip's transients"),
+       [&a, &c, &tm] {
+         Clip after = c;
+         const int n = warpMarkersAtTransients(a.doc.song(), after, tm);
+         if (n > 0) a.doc.editClip(c.id, "warp markers at transients", [&after](Clip& k) { k.warp = after.warp; });
+         a.setHint(n > 0 ? i18n::plural(n, "%d warp marker added", "%d warp markers added") : std::string(i18n::tr("No transients found")));
+       }},
+      {3, 2, 1, i18n::N_("Quantize to grid"), false, i18n::N_("Moves the warp markers onto the grid by the strength"),
+       [&a, &c, &tm, grid, strength] {
+         Clip after = c;
+         const int n = quantizeAudioClip(a.doc.song(), after, tm, grid, strength);
+         if (!(after.warp == c.warp)) a.doc.editClip(c.id, "quantize audio", [&after](Clip& k) { k.warp = after.warp; });
+         a.setHint(i18n::plural(n, "%d warp marker quantized", "%d warp markers quantized"));
+       }},
+      {5, 1, 1, i18n::N_("Clear"), false, i18n::N_("Removes every warp marker: the clip plays at its own speed again"),
+       [&a, &c] {
+         if (!c.warp.empty()) a.doc.editClip(c.id, "clear warp markers", [](Clip& k) { k.warp.clear(); });
+       }},
+  };
+}
+
 Mod warpModule(App& a, const Clip& c, const Channel& ch) {
   using clipfields::Field;
-  Mod m("warp", "Warp", MScope::Clip, 10, 0, TabTime);
+  Mod m("warp", i18n::N_("Warp"), MScope::Clip, 10, 0, TabTime);
+  m.lock = c.id;
   m.body = [&a, &c, &ch](Cx& x) {
     for (const char* k : {"tempo", "stretch", "speed", "warpops"}) reach(k);
     const Song& s = a.doc.song();
@@ -2785,9 +3019,9 @@ Mod warpModule(App& a, const Clip& c, const Channel& ch) {
     const double strength = std::clamp(a.settings.getNumber("playlist.quantizeStrength"), 0.0, 1.0);
     if (x.disp()) {  // the clip's part of the display: its sample, its markers, its tempo; a rule before the engine's
       const ImVec2 q0 = x.dp0(0), q1 = x.dp1(0, 6);
-      sampleWaveIn(x.dl, ch, q0, q1, 0.45f);
+      sampleWaveIn(x.dl, ch, ImVec2(q0.x, q0.y + kTextFs + 5), q1, 0.45f);  // (K-593: the two notes have their own strip over it)
       char b[64];
-      std::snprintf(b, sizeof b, i18n::tr("%d markers"), static_cast<int>(c.warp.size()));
+      std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(c.warp.size()), "%d marker", "%d markers").c_str());
       dispNote(x, q0, q1, b, true, false, c.warp.empty() ? 0 : theme::rgb(theme::role::kWarp));
       if (c.syncBpm > 0) std::snprintf(b, sizeof b, i18n::tr("source %.1f BPM"), c.syncBpm);
       else std::snprintf(b, sizeof b, "%s", i18n::tr("own tempo"));
@@ -2795,35 +3029,8 @@ Mod warpModule(App& a, const Clip& c, const Channel& ch) {
       const float rx = std::round(x.cellX(6) - kGut * 0.5f) + 0.5f;
       if (!x.rows()) x.dl->AddLine(ImVec2(rx, x.d0().y + 4), ImVec2(rx, x.rowY(1) + kRowH), theme::withAlpha(pal().text, 0.10f));
     }
-    const bool follow = c.syncBpm > 0;
-    if (button(x, 0, 2, 0, "Follow tempo", follow, "On: the clip keeps its bars when the tempo changes. Off: it keeps its audio and its length follows the tempo"))
-      setField(a, c.id, Field::FollowTempo, follow ? 0 : 1, false);
-    if (button(x, 2, 2, 0, "Fit to tempo", false, "Guess the number of beats and make the clip follow the tempo")) {
-      const ObjectId id = c.id;
-      int beats = 0;
-      a.doc.editSong("fit clip to tempo", [&](Song& xs) { beats = fitClipToTempo(xs, id); });
-      if (beats > 0) a.notify("Fitted to " + std::to_string(beats) + (beats == 1 ? " beat" : " beats") + "; the clip now follows the tempo");
-    }
-    if (button(x, 4, 1, 0, "Half", false, "Half as long")) setField(a, c.id, Field::Stretch, c.stretch * 0.5, false);
-    if (button(x, 5, 1, 0, "Twice", false, "Twice as long")) setField(a, c.id, Field::Stretch, c.stretch * 2.0, false);
-    if (button(x, 0, 1, 1, "Original", false, "The clip's own length again")) {
-      const ObjectId id = c.id;
-      a.doc.editSong("stretch clip", [&](Song& xs) { resetClipStretch(xs, id); });
-    }
-    if (button(x, 1, 2, 1, "Add at transients", false, "Warp markers at the clip's transients")) {
-      Clip after = c;
-      const int n = warpMarkersAtTransients(s, after, tm);
-      if (n > 0) a.doc.editClip(c.id, "warp markers at transients", [&after](Clip& k) { k.warp = after.warp; });
-      a.setHint(n > 0 ? std::to_string(n) + " " + i18n::tr("warp markers added") : std::string(i18n::tr("No transients found")));
-    }
-    if (button(x, 3, 2, 1, "Quantize to grid", false, "Moves the warp markers onto the grid by the strength")) {
-      Clip after = c;
-      const int n = quantizeAudioClip(s, after, tm, grid, strength);
-      if (!(after.warp == c.warp)) a.doc.editClip(c.id, "quantize audio", [&after](Clip& k) { k.warp = after.warp; });
-      a.setHint(std::to_string(n) + " " + i18n::tr("warp markers quantized"));
-    }
-    if (button(x, 5, 1, 1, "Clear", false, "Removes every warp marker: the clip plays at its own speed again") && !c.warp.empty())
-      a.doc.editClip(c.id, "clear warp markers", [](Clip& k) { k.warp.clear(); });
+    for (const WarpAction& w : warpActions(a, c, tm, grid, strength))
+      if (button(x, w.cell, w.span, w.row, w.label, w.on, w.hint)) w.run();
     char b[32];
     std::snprintf(b, sizeof b, "x %.3f", c.stretch);
     knobF(x, 0, "stretch", c.id, Field::Stretch, c.stretch, 0.0625, 16.0, 1.0, "Stretch", "x", false, b);
@@ -2840,6 +3047,7 @@ Mod warpModule(App& a, const Clip& c, const Channel& ch) {
       double v = std::round(strength * 4.0) * 25.0;
       v = std::clamp(v, 25.0, 100.0);
       ui::SetNextKnobStep(25.0);
+      ui::SetNextKnobKind(ui::KnobKind::FlatWell);  // K-634: dark panels
       if (ui::Knob("##qstr", &v, d, x.knobR(), nullptr, false)) a.settings.set("playlist.quantizeStrength", std::clamp(v, 25.0, 100.0) / 100.0);
       ui::Hint("Quantize strength: 100 lands the markers on the grid, 50 moves them halfway");
       std::snprintf(b, sizeof b, "%.0f %%", v);
@@ -2847,11 +3055,41 @@ Mod warpModule(App& a, const Clip& c, const Channel& ch) {
     }
     stretchPart(x, 6, &c, ch);
   };
+  m.compactMenu = [&a, &c, &ch] {  // K-593: the buttons, the stretch engine and (no room for its card) the sample's warp
+    static TempoMap tm;
+    const Song& s = a.doc.song();
+    tm.build(s);
+    const double strength = std::clamp(a.settings.getNumber("playlist.quantizeStrength"), 0.0, 1.0);
+    ImGui::BeginDisabled(cliplock::locked(s, c.id));
+    for (const WarpAction& w : warpActions(a, c, tm, std::max<Tick>(1, s.beatTicks() / 4), strength)) {
+      if (ImGui::MenuItem(i18n::tr(w.label), nullptr, w.on)) w.run();
+      ui::Hint(w.hint);
+    }
+    if (ImGui::BeginMenu(i18n::tr("Stretch engine"))) {
+      const int cur = engineIndex(ch);
+      for (int k = 0; k < 3; ++k) {
+        if (ImGui::MenuItem(i18n::tr(stretch::modeName(stretch::kChoices[k])), nullptr, k == cur) && k != cur) pickEngine(a, &c, ch, k);
+        ui::Hint(stretch::modeHint(stretch::kChoices[k]));
+      }
+      ImGui::Separator();
+      ImGui::SetNextItemWidth(spanW(2));
+      fitTempoField(a, &c, ch);
+      ImGui::EndMenu();
+    }
+    ImGui::EndDisabled();
+    if (gWellsOut) reach("samplewarp");
+    if (gWellsOut && ImGui::BeginMenu(i18n::tr("Sample warp"))) {
+      const std::string path = samplePath(ch);
+      warpwave::channelMenu(a, ch.id, path.empty() ? nullptr : sampleCache().request(path));
+      ImGui::EndMenu();
+    }
+    ImGui::Separator();
+  };
   m.menu = [&a, &c] {
     static TempoMap tm;
     tm.build(a.doc.song());
     const double strength = std::clamp(a.settings.getNumber("playlist.quantizeStrength"), 0.0, 1.0);
-    if (ImGui::MenuItem(i18n::tr("Swing to the song's groove"))) grooveui::swingClip(a, c.id, tm, strength);
+    if (ImGui::MenuItem(i18n::tr("Swing to the song's groove"), nullptr, false, !cliplock::locked(a.doc.song(), c.id))) grooveui::swingClip(a, c.id, tm, strength);
     ui::Hint("Warp markers on the transients, moved onto the song's swung grid");
     if (ImGui::MenuItem(i18n::tr("Take its groove as the swing"))) {
       if (grooveui::fromClip(a, c.id, tm)) a.showGroove = true;
@@ -2865,7 +3103,7 @@ Mod warpModule(App& a, const Clip& c, const Channel& ch) {
 
 // The stretch engine alone (a sampler channel no clip plays).
 Mod stretchModule(App& a, const Channel& ch) {
-  Mod m("stretch", "Stretch engine", MScope::Sample, 4, 0, TabSample);
+  Mod m("stretch", i18n::N_("Stretch engine"), MScope::Sample, 4, 0, TabSample);
   m.body = [&ch](Cx& x) { stretchPart(x, 0, nullptr, ch); };
   (void)a;
   return m;
@@ -2875,7 +3113,7 @@ Mod stretchModule(App& a, const Channel& ch) {
 
 
 Mod sampleModule(App& a, const Clip* c, const Channel& ch) {
-  Mod m("sample", "Sample", MScope::Sample, 4, 0, TabSample);
+  Mod m("sample", i18n::N_("Sample"), MScope::Sample, 4, 0, TabSample);
   m.body = [c, &ch](Cx& x) {
     for (const char* k : {"file", "startend", "removedc", "polarity", "swapstereo", "normalize.sample", "smpfades"}) reach(k);
     if (c) reach("unique");
@@ -2886,14 +3124,16 @@ Mod sampleModule(App& a, const Clip* c, const Channel& ch) {
     if (x.disp()) {  // the file, its start and end (the blue handles), and what it is
       const ImVec2 d0 = x.d0(), d1 = x.d1();
       const std::string path = samplePath(ch);
-      sampleWaveIn(x.dl, ch, ImVec2(d0.x, d0.y + 12), d1, 0.5f);
-      markAt(x.dl, ImVec2(d0.x, d0.y + 12), d1, sf, handleBlue());
-      markAt(x.dl, ImVec2(d0.x, d0.y + 12), d1, ef, handleBlue());
+      const bool normalized = smpPar(ch, pp::SmpNormalize, 0) >= 0.5f;
+      const ImVec2 v0(d0.x, d0.y + 12), v1(d1.x, d1.y - (normalized ? kTextFs + 5 : 0));  // (K-593: the note under it has its own strip)
+      sampleWaveIn(x.dl, ch, v0, v1, 0.5f);
+      markAt(x.dl, v0, v1, sf, handleBlue());
+      markAt(x.dl, v0, v1, ef, handleBlue());
       std::string line = path.empty() ? std::string(i18n::tr("No sample")) : fs::path(path).filename().string();
       ImU32 col = 0;
       if (src.sample) {
         char b[96];
-        std::snprintf(b, sizeof b, " \xC2\xB7 %.1f kHz \xC2\xB7 %s", src.sample->sampleRate / 1000.0, src.sample->mono() ? i18n::tr("mono") : i18n::tr("stereo"));
+        std::snprintf(b, sizeof b, " \xC2\xB7 %.1f kHz \xC2\xB7 %s", src.sample->sampleRate / 1000.0, channelsWord(x.a, path, *src.sample));
         line += b;
       } else if (!path.empty()) {
         std::error_code ec;
@@ -2904,7 +3144,7 @@ Mod sampleModule(App& a, const Clip* c, const Channel& ch) {
       dispNote(x, d0, d1, line, false, false, col);
       // 0.7.8: the sample's own Normalize switch is gone. A project that has it on keeps sounding the
       // same and says so here; the module menu makes it a normalized file instead (one undo step).
-      if (smpPar(ch, pp::SmpNormalize, 0) >= 0.5f) dispNote(x, d0, d1, i18n::tr("Plays normalized (an older setting): see the menu"), false, true, sampleOrange());
+      if (normalized) dispNote(x, d0, d1, i18n::tr("Plays normalized (an older setting): see the menu"), false, true, scopeText(MScope::Sample, wellFill()));
     }
     ptoggle(x, ch, pp::SmpRemoveDc, 0, 2, 0, "Remove DC", "Removes a constant offset from the sample");
     ptoggle(x, ch, pp::SmpPolarity, 2, 2, 0, "Invert polarity", "Turns the sample's waveform upside down");
@@ -2937,7 +3177,7 @@ Mod sampleModule(App& a, const Clip* c, const Channel& ch) {
     ui::Hint("Import audio from a web link into this sample");
     if (c) {
       const ObjectId id = c->id;
-      if (ImGui::MenuItem(i18n::tr("Make this clip's sample unique"), nullptr, false, clipsSharing(a.doc.song(), ch.id) > 1))
+      if (ImGui::MenuItem(i18n::tr("Make this clip's sample unique"), nullptr, false, clipsSharing(a.doc.song(), ch.id) > 1 && !cliplock::locked(a.doc.song(), id)))
         a.later([&a, id] {
           if (ops::makeAudioClipUnique(a.doc, id) != kNoId) a.setHint(i18n::tr("The clip has its own sample now"));
         });
@@ -2961,7 +3201,8 @@ Mod sampleModule(App& a, const Clip* c, const Channel& ch) {
 
 // The sample's own warp (the sampler's well): markers that stretch the sample its notes play.
 Mod sampleWarpModule(App& a, const Channel& ch) {
-  Mod m("smpwarp", "Sample warp", MScope::Sample, 4, 3, TabTime);
+  Mod m("smpwarp", i18n::N_("Sample warp"), MScope::Sample, 4, 3, TabTime);
+  m.dispOnly = true;
   m.body = [&a, &ch](Cx& x) {
     reach("samplewarp");
     if (!x.disp()) return;
@@ -2976,15 +3217,20 @@ Mod sampleWarpModule(App& a, const Channel& ch) {
       return;
     }
     const SampleWarp sw = sampleWarpOf(ch.plugin);
+    // K-593: the Warp button and the note have a strip each, over and under the waveform (a low well: no note, the
+    // pointer over it says the same in the hint line)
+    const float noteH = kTextFs + 8;
+    const bool note = !sw.on && q1.y - q.y >= 96;
+    const float waveTop = q.y + warpwave::buttonStrip(q1.y - q.y), waveBottom = q1.y - (note ? noteH : 4);
     if (const std::shared_ptr<const Sample> shown = warpwave::shownSample(sw, smp))
-      fileWave(x.dl, *shown, q.x + 4, q.y + 4, q1.x - 4, q1.y - 4, theme::mix(theme::content(ch.color), P.text, 0.3f), true);
+      fileWave(x.dl, *shown, q.x + 4, waveTop, q1.x - 4, waveBottom, theme::mix(theme::content(ch.color), P.text, 0.3f), true);
     ImGui::SetCursorScreenPos(q);
     ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##smpwarpbg", ImVec2(q1.x - q.x, q1.y - q.y));
     if (ImGui::IsItemHovered() && !sw.on)
       a.setHint(i18n::tr("The sample's warp: turn Warp on to place markers that stretch the sample its notes play; right-click for the Warp menu"));
     warpwave::sampleWell(a, ch.id, "##cesmpwarpw", q, q1, smp, theme::rgb(theme::role::kWarp));
-    if (!sw.on) dispNote(x, q, q1, i18n::tr("the notes' warp: right-click for the Warp menu"), false, true);
+    if (note) dispNote(x, q, q1, i18n::tr("the notes' warp: right-click for the Warp menu"), false, true);
   };
   return m;
 }
@@ -2992,7 +3238,7 @@ Mod sampleWarpModule(App& a, const Channel& ch) {
 // ---- Playback and Voice
 
 Mod playbackModule(App& a, const Channel& ch) {
-  Mod m("playback", "Playback", MScope::Sample, 4, 0, TabPlayback);
+  Mod m("playback", i18n::N_("Playback"), MScope::Sample, 4, 0, TabPlayback);
   m.body = [&ch](Cx& x) {
     for (const char* k : {"oneshot", "reverse.notes", "loop.notes", "declick"}) reach(k);
     if (x.disp()) {  // the file, its notes' loop
@@ -3012,7 +3258,7 @@ Mod playbackModule(App& a, const Channel& ch) {
       dispNote(x, d0, d1, loop ? i18n::tr("notes loop while held") : one ? i18n::tr("one shot") : i18n::tr("notes play while held"));
     }
     ptoggle(x, ch, pp::SmpLoop, 0, 2, 0, "Loop", "Held notes repeat the loop between the loop points");
-    static const char* const modes[] = {"Forward", "Ping-pong"};
+    static const char* const modes[] = {i18n::N_("Forward"), i18n::N_("Ping-pong")};
     pseg(x, ch, pp::SmpLoopMode, 2, 2, 0, "##lmode", modes, 2);
     ptoggle(x, ch, pp::SmpOneShot, 0, 2, 1, "One shot", "Each note plays the sample to its end, however short the note");
     ptoggle(x, ch, pp::SmpReverse, 2, 2, 1, "Reverse sample",
@@ -3028,7 +3274,7 @@ Mod playbackModule(App& a, const Channel& ch) {
 
 
 Mod voiceModule(App& a, const Channel& ch) {
-  Mod m("voice", "Voice", MScope::Sample, 6, 0, TabPlayback);
+  Mod m("voice", i18n::N_("Voice"), MScope::Sample, 6, 0, TabPlayback);
   m.body = [&a, &ch](Cx& x) {
     reach("root");
     reach("voice");
@@ -3039,7 +3285,7 @@ Mod voiceModule(App& a, const Channel& ch) {
       const float lh = std::min(28.0f, d1.y - d0.y - 8), ly = std::round(d0.y + (d1.y - d0.y - lh) * 0.5f);
       ui::Lcd(x.dl, ImVec2(d0.x + 8, ly), ImVec2(72, lh), r.c_str(), false, false);
       const bool two = d1.y - d0.y >= 46;
-      x.dl->AddText(ImGui::GetFont(), kTextFs, ImVec2(d0.x + 88, two ? ly : std::round(ly + (lh - kTextFs) * 0.5f)), pal().textDim, i18n::tr("Root note"));
+      x.dl->AddText(ImGui::GetFont(), kTextFs, ImVec2(d0.x + 88, two ? ly : std::round(ly + (lh - kTextFs) * 0.5f)), pal().textDim, i18n::tr(C_("sample root key", "Root note")));
       if (two) x.dl->AddText(ImGui::GetFont(), kTextFs, ImVec2(d0.x + 88, ly + 15), pal().textFaint, i18n::tr("right-click a key below to set it"));
     }
     if (!x.compact) {
@@ -3051,7 +3297,7 @@ Mod voiceModule(App& a, const Channel& ch) {
       laid(k0, ImVec2(k0.x + kw, k0.y + kh));
     }
     int k = 0;
-    for (auto [key, idx, name, bip, step] : {std::tuple<const char*, int, const char*, bool, double>{"root", pp::SmpRoot, "Root", false, 1.0},
+    for (auto [key, idx, name, bip, step] : {std::tuple<const char*, int, const char*, bool, double>{"root", pp::SmpRoot, C_("root note", "Root"), false, 1.0},
                                              {"fine", pp::SmpFine, "Fine", true, 1.0},
                                              {"npan", pp::SmpPan, "Pan", true, 0.0},
                                              {"voices", pp::SmpVoices, "Voices", false, 1.0},
@@ -3066,7 +3312,7 @@ Mod voiceModule(App& a, const Channel& ch) {
 
 
 Mod envelopeModule(App& a, const Channel& ch) {
-  Mod m("env", "Envelope", MScope::Sample, 7, 2, TabEnvelope);
+  Mod m("env", i18n::N_("Envelope"), MScope::Sample, 7, 2, TabEnvelope);
   m.body = [&ch](Cx& x) {
     reach("volenv");
     if (x.disp()) {
@@ -3090,7 +3336,7 @@ Mod envelopeModule(App& a, const Channel& ch) {
 
 // The filter and its envelope in one module: the type, its curve and its envelope's shape.
 Mod filterModule(App& a, const Channel& ch) {
-  Mod m("filter", "Filter", MScope::Sample, 9, 1, TabFilter);
+  Mod m("filter", i18n::N_("Filter"), MScope::Sample, 9, 1, TabFilter);
   m.body = [&ch](Cx& x) {
     reach("filter");
     if (x.disp()) {
@@ -3100,13 +3346,13 @@ Mod filterModule(App& a, const Channel& ch) {
       const double ts[6] = {0, smpPar(ch, pp::SmpFiltAttack, 0), 0, smpPar(ch, pp::SmpFiltDecay, 0.3f), 0.5, smpPar(ch, pp::SmpFiltRelease, 0.3f)};
       envGraph(e0, e1, ts, 6, smpPar(ch, pp::SmpFiltSustain, 1), sampleOrange());
     }
-    static const char* const ft[] = {"Off", "LP", "LP24", "BP", "HP", "Notch"};
-    pseg(x, ch, pp::SmpFilterType, 0, 6, 1, "##ft", ft, 6, "The filter on each note: off, low pass (12 or 24 dB), band pass, high pass or notch");
+    static const char* const ft[] = {i18n::N_("Off"), "LP", i18n::N_("LP24"), "BP", "HP", i18n::N_("Notch")};
+    pseg(x, ch, pp::SmpFilterType, 0, 6, 1, "##ft", ft, 6, "The filter on each note: off, low pass (12 or 24 dB), band pass, high pass or notch", true);
     int k = 0;
     for (auto [key, idx, name, bip] : {std::tuple<const char*, int, const char*, bool>{"fcut", pp::SmpCutoff, "Cutoff", false},
                                        {"fres", pp::SmpReso, "Resonance", false},
                                        {"fenv", pp::SmpFiltEnv, "Env amount", true},
-                                       {"fkey", pp::SmpKeyCutoff, "Key", true},
+                                       {"fkey", pp::SmpKeyCutoff, C_("key tracking", "Key"), true},
                                        {"fvel", pp::SmpVelCutoff, "Velocity", true},
                                        {"fatt", pp::SmpFiltAttack, "Attack", false},
                                        {"fdec", pp::SmpFiltDecay, "Decay", false},
@@ -3119,16 +3365,16 @@ Mod filterModule(App& a, const Channel& ch) {
 }
 
 Mod lfoModule(App& a, const Channel& ch) {
-  Mod m("lfo", "LFO", MScope::Sample, 3, 0, TabEnvelope);
+  Mod m("lfo", i18n::N_("LFO"), MScope::Sample, 3, 0, TabEnvelope);
   m.body = [&ch](Cx& x) {
     reach("lfo");
     if (x.disp())
       lfoGraph(x.d0(), x.d1(), static_cast<int>(std::lround(smpPar(ch, pp::SmpLfoShape, 0))), smpPar(ch, pp::SmpLfoAmount, 0), smpPar(ch, pp::SmpLfoDelay, 0),
                smpPar(ch, pp::SmpLfoTarget, 0) >= 0.5f, sampleOrange());
-    static const char* const tg[] = {"Off", "Vol", "Pan", "Cut", "Pitch"};
-    pseg(x, ch, pp::SmpLfoTarget, 0, 3, 0, "##lt", tg, 5, "What the LFO moves: the volume, pan, the filter's cutoff or the pitch");
-    static const char* const sh[] = {"Sine", "Triangle", "Pulse"};
-    pseg(x, ch, pp::SmpLfoShape, 0, 3, 1, "##lsh", sh, 3);
+    static const char* const tg[] = {i18n::N_("Off"), i18n::N_("Vol"), i18n::N_("Pan"), C_("cutoff", "Cut"), i18n::N_("Pitch")};
+    pseg(x, ch, pp::SmpLfoTarget, 0, 3, 0, "##lt", tg, 5, "What the LFO moves: the volume, pan, the filter's cutoff or the pitch", true);
+    static const char* const sh[] = {i18n::N_("Sine"), i18n::N_("Triangle"), i18n::N_("Pulse")};
+    pseg(x, ch, pp::SmpLfoShape, 0, 3, 1, "##lsh", sh, 3, nullptr, true);
     knobP(x, 0, "lrate", smpPid(ch.id, pp::SmpLfoRate), "Speed", false);
     knobP(x, 1, "lamt", smpPid(ch.id, pp::SmpLfoAmount), "Amount", true);
     knobP(x, 2, "ldel", smpPid(ch.id, pp::SmpLfoDelay), "Delay", false);
@@ -3145,7 +3391,7 @@ void renderedNote(const Cx& x) {
 }
 
 Mod fxShapeModule(App& a, const Channel& ch) {
-  Mod m("fxshape", "FX shape", MScope::Rendered, 5, 1, TabSampleFx);
+  Mod m("fxshape", i18n::N_("FX shape"), MScope::Rendered, 5, 1, TabSampleFx);
   m.body = [&ch](Cx& x) {
     reach("fx.shape");
     if (x.disp()) {  // the ramps over the sample
@@ -3173,7 +3419,7 @@ Mod fxShapeModule(App& a, const Channel& ch) {
 }
 
 Mod fxToneModule(App& a, const Channel& ch) {
-  Mod m("fxtone", "FX tone", MScope::Rendered, 5, 2, TabSampleFx);
+  Mod m("fxtone", i18n::N_("FX tone"), MScope::Rendered, 5, 2, TabSampleFx);
   m.body = [&ch](Cx& x) {
     reach("fx.tone");
     if (x.disp()) {
@@ -3193,11 +3439,11 @@ Mod fxToneModule(App& a, const Channel& ch) {
 }
 
 Mod fxSpaceModule(App& a, const Channel& ch) {
-  Mod m("fxspace", "FX space", MScope::Rendered, 2, 1, TabSampleFx);
+  Mod m("fxspace", i18n::N_("FX space"), MScope::Rendered, 2, 1, TabSampleFx);
   m.body = [&ch](Cx& x) {
     reach("fx.space");
     if (x.disp()) sampleWaveIn(x.dl, ch, x.d0(), x.d1(), 0.35f);
-    static const char* const rt[] = {"Room", "Hall"};
+    static const char* const rt[] = {i18n::N_("Room"), i18n::N_("Hall")};
     pseg(x, ch, pp::SmpPreReverbType, 0, 2, 1, "##rt", rt, 2);
     knobP(x, 0, "prev", smpPid(ch.id, pp::SmpPreReverbMix), "Reverb", false);
   };
@@ -3214,6 +3460,7 @@ struct Slot {
 };
 NoteGrid gridOf(const Cx& x, std::vector<int> knobs, std::vector<Slot> toggles, std::vector<Slot> lists) {
   NoteGrid g;
+  g.dark = true;
   const Cx cx = x;
   // (a band card and rows: the smaller knob, its value nearer)
   if (x.form == Form::Band) g.knobRadius = x.band.knobR, g.knobOff = x.band.knobOff, g.valueOff = x.band.valueOff;
@@ -3256,7 +3503,7 @@ NoteGrid gridOf(const Cx& x, std::vector<int> knobs, std::vector<Slot> toggles, 
 }
 
 Mod channelModule(App& a, const Channel& ch) {
-  Mod m("channel", "Channel", MScope::Channel, 6, 0, TabChannel);  // (Transpose, Fine, Bend, Swing, Shift, then Expression)
+  Mod m("channel", i18n::N_("Channel"), MScope::Channel, 6, 0, TabChannel);  // (Transpose, Fine, Bend, Swing, Shift, then Expression)
   const ObjectId id = ch.id;
   m.body = [&a, id](Cx& x) {
     reach("tune");
@@ -3271,7 +3518,7 @@ Mod channelModule(App& a, const Channel& ch) {
 }
 
 Mod polyModule(App& a, const Channel& ch) {
-  Mod m("poly", "Polyphony", MScope::Channel, 4, 1, TabChannel);
+  Mod m("poly", i18n::N_("Polyphony"), MScope::Channel, 4, 1, TabChannel);
   const ObjectId id = ch.id;
   m.body = [&a, id](Cx& x) {
     reach("poly");
@@ -3279,7 +3526,7 @@ Mod polyModule(App& a, const Channel& ch) {
     if (x.disp())
       if (const Channel* c = a.doc.song().channel(id)) {
         char b[96];
-        std::snprintf(b, sizeof b, i18n::tr("voices: %s"), c->polyphony == 0 ? i18n::tr("all") : std::to_string(c->polyphony).c_str());
+        std::snprintf(b, sizeof b, i18n::tr("voices: %s"), c->polyphony == 0 ? i18n::tr(C_("voices", "all")) : std::to_string(c->polyphony).c_str());
         dispNote(x, x.d0(), x.d1(), b);
         std::snprintf(b, sizeof b, i18n::tr("cut group: %s"), c->cutGroup ? std::to_string(c->cutGroup).c_str() : i18n::tr("off"));
         dispNote(x, x.d0(), x.d1(), b, false, true);
@@ -3293,7 +3540,7 @@ Mod polyModule(App& a, const Channel& ch) {
 }
 
 Mod echoModule(App& a, const Channel& ch) {
-  Mod m("echo", "Echo", MScope::Channel, 7, 1, TabNoteFx);
+  Mod m("echo", i18n::N_("Echo"), MScope::Channel, 7, 1, TabNoteFx);
   const ObjectId id = ch.id;
   m.body = [&a, id](Cx& x) {
     reach("echo");
@@ -3318,7 +3565,7 @@ Mod echoModule(App& a, const Channel& ch) {
 }
 
 Mod layerModule(App& a, const Channel& ch) {
-  Mod m("layer", "Layer and MIDI", MScope::Channel, 4, 0, TabMidi);
+  Mod m("layer", i18n::N_("Layer and MIDI"), MScope::Channel, 4, 0, TabMidi);
   const ObjectId id = ch.id;
   m.body = [&a, id](Cx& x) {
     reach("layer");
@@ -3336,18 +3583,18 @@ Mod layerModule(App& a, const Channel& ch) {
 }
 
 Mod noteFxModule(App& a, const Channel& ch) {
-  Mod m("notefx", "Note processors", MScope::Channel, 5, 0, TabNoteFx);
+  Mod m("notefx", i18n::N_("Note effects"), MScope::Channel, 5, 0, TabNoteFx);
   const ObjectId id = ch.id;
   m.body = [&a, id](Cx&) {
     reach("notefx");
-    packs::modulation::drawChannelNoteFx(a, id, ImGui::GetContentRegionAvail().x);
+    packs::modulation::drawChannelNoteFx(a, id, ImGui::GetContentRegionAvail().x, false);
   };
   m.free = true;
   return m;
 }
 
 Mod macrosModule(App& a, const Channel& ch) {
-  Mod m("macros", "Macros", MScope::Channel, 7, 0, TabMidi);
+  Mod m("macros", i18n::N_("Macros"), MScope::Channel, 7, 0, TabMidi);
   const ObjectId id = ch.id;
   m.body = [&a, id](Cx&) {
     reach("macros");
@@ -3357,27 +3604,10 @@ Mod macrosModule(App& a, const Channel& ch) {
   return m;
 }
 
-// A clip of the clip grid: its launch settings (mode, quantisation, legato) with its follow action under
-// them, one card as the MIDI clip view's Launch column (c080-clips-c: the band is tall enough, and the two
-// 4-cell cards left the clip's own card past the band's edge, clips-audit P10).
-Mod launchModule(App& a, const Clip& c) {
-  Mod m("launch", "Launch", MScope::Clip, 3, 0, TabClip);
-  m.body = [&a, &c](Cx&) {
-    reach("launch");
-    livelook::clipLaunchParts(a, c.id, livelook::kLaunchPartLaunch | livelook::kLaunchPartFollow);
-  };
-  m.free = true;
-  return m;
-}
-
 // The modules, in order: this clip, its sample, its channel.
 std::vector<Mod> modulesOf(App& a, const Clip* c, const Channel& ch) {
   std::vector<Mod> v;
-  const Song& s = a.doc.song();
   if (c) {
-    if (clipsLayout() && c->start < s.live.areaEnd) {
-      v.push_back(launchModule(a, *c));
-    }
     v.push_back(clipModule(a, *c, ch));
     v.push_back(fadesModule(a, *c));
     v.push_back(warpModule(a, *c, ch));
@@ -3408,7 +3638,7 @@ std::vector<Mod> modulesOf(App& a, const Clip* c, const Channel& ch) {
 bool routeInHeader(Host host) { return !bandHost(host); }
 Mod outputModule(App& a, const Clip* c, const Channel& ch, Host host) {
   const bool route = !routeInHeader(host);
-  Mod m("output", "Output", MScope::Channel, 3, route ? 0 : 1, TabChannel);
+  Mod m("output", i18n::N_("Output"), MScope::Channel, 3, route ? 0 : 1, TabChannel);
   m.body = [&a, c, &ch, host, route](Cx& x) {
     for (const char* k : {"vol", "pan", "pitch", "loupe"}) reach(k);
     const Song& s = a.doc.song();
@@ -3480,14 +3710,15 @@ void editAudioItems(App& a, State& S, const Clip* c, const Channel& ch) {
     std::vector<Op> ops;
   };
   static const Group groups[] = {
-      {"Cut and silence", {Op::Cut, Op::TrimToSelection, Op::Silence, Op::InsertSilence, Op::TrimSideSilence}},
-      {"Level and fades", {Op::FadeIn, Op::FadeOut, Op::Normalize, Op::Amplify, Op::Gate}},
-      {"Repair", {Op::RemoveDc, Op::Denoise, Op::Declick, Op::Invert}},
-      {"Time and pitch", {Op::Reverse, Op::StretchPitch, Op::TuneToNote, Op::Resample}},
-      {"Effects", {Op::Equalize, Op::Reverb, Op::Blur}},
-      {"Stereo", {Op::Mono, Op::Stereo, Op::Swap}},
+      {i18n::N_("Cut and silence"), {Op::Cut, Op::TrimToSelection, Op::Silence, Op::InsertSilence, Op::TrimSideSilence}},
+      {i18n::N_("Level and fades"), {Op::FadeIn, Op::FadeOut, Op::Normalize, Op::Amplify, Op::Gate}},
+      {i18n::N_("Repair"), {Op::RemoveDc, Op::Denoise, Op::Declick, Op::Invert}},
+      {i18n::N_("Time and pitch"), {Op::Reverse, Op::StretchPitch, Op::TuneToNote, Op::Resample}},
+      {i18n::N_("Effects"), {Op::Equalize, Op::Reverb, Op::Blur}},
+      {i18n::N_("Stereo"), {Op::Mono, Op::Stereo, Op::Swap}},
   };
   for (const Group& g : groups) {
+    const cliplockui::Rows lock(a, clipId);  // K-581
     if (!ImGui::BeginMenu(i18n::tr(g.name))) continue;
     for (Op op : g.ops) {
       // (Normalize and Reverse here rewrite the file: said so, beside the clip's and the sample's own)
@@ -3514,9 +3745,10 @@ void editAudioItems(App& a, State& S, const Clip* c, const Channel& ch) {
     if (ImGui::MenuItem(i18n::tr("Convert to MIDI..."))) a.later([&a, clipId] { s2mui::openForClip(a, clipId); });
     ui::Hint("Extract melody, chords or rhythm from this clip into Piano Roll MIDI notes");
     // K-447: the selection when there is one (as every tool here), else the whole clip
-    if (ImGui::MenuItem(i18n::tr("Split stems...")))
+    const bool free = !cliplock::locked(a.doc.song(), clipId);
+    if (ImGui::MenuItem(i18n::tr("Split stems..."), nullptr, false, free))
       stemsui::openForClip(a, clipId, a1 > a0 ? static_cast<Tick>(std::llround(a0)) : 0, a1 > a0 ? static_cast<Tick>(std::llround(a1)) : 0);
-    if (ImGui::MenuItem(i18n::tr("Chop"))) chopui::open(a, clipId, 0);
+    if (ImGui::MenuItem(i18n::tr("Chop"), nullptr, false, free)) chopui::open(a, clipId, 0);
     ui::Hint("Slices the clip at the grid, into parts or at its transients");
     if (ImGui::MenuItem(i18n::tr("To sampler"))) {
       const std::string p = clipRegionFile(a, clipId);
@@ -3530,9 +3762,10 @@ void editAudioItems(App& a, State& S, const Clip* c, const Channel& ch) {
     ui::Hint("The clip's audio on a new Kerf channel, sliced at its transients");
     if (ImGui::MenuItem(i18n::tr("Export WAV"))) exportui::exportClipAudio(a, clipId);
     ui::Hint("The clip's sound as a WAV file");
-    if (ImGui::MenuItem(i18n::tr("Consolidate"))) {
+    if (ImGui::MenuItem(i18n::tr("Consolidate"), nullptr, false, free)) {
       a.later([&a, clipId] {
         ObjectId nid = kNoId;
+        if (!cliplock::pick(a.doc, clipId)) return;
         const std::string dir = renderedDir(a);
         const double sr = a.engine.sampleRate();
         a.doc.editSong("consolidate clips", [&](Song& x) { nid = consolidateClips(x, {clipId}, dir, sr, true); });
@@ -3588,7 +3821,7 @@ void analysisReadout(App& a, State& S, const Clip* c, const Channel& ch, float x
   ImFont* uf = ImGui::GetFont();
   ImFont* mf = a.fontMono ? a.fontMono : uf;
   auto caps = [](std::string t) {
-    std::transform(t.begin(), t.end(), t.begin(), [](unsigned char k) { return static_cast<char>(std::toupper(k)); });
+    t = i18n::upper(t);
     return t;
   };
   const float gap = 14, ty = std::round(cy - kTextFs * 0.5f);
@@ -3667,7 +3900,11 @@ const char* tabLabel(int tab) {
 }
 
 // A module is on `tab`: its own; with no clip (no Warp tab) the sample's warp is on the Sample tab.
-bool onTab(const Mod& m, int tab, bool hasClip) { return m.tab == tab || (!hasClip && tab == TabSample && m.tab == TabTime); }
+// `compact`: a card that is its display alone comes after the others, when there is height for it (addWells).
+bool onTab(const Mod& m, int tab, bool hasClip, bool compact = false) {
+  if (compact && m.dispOnly) return false;
+  return m.tab == tab || (!hasClip && tab == TabSample && m.tab == TabTime);
+}
 // The tab of modules shown for `tab`: itself, else (Edit audio and Analysis are the tools row's)
 // the Clip tab, or Playback with no clip.
 int moduleTab(int tab, bool hasClip) {
@@ -3767,6 +4004,44 @@ Lay layTab(const std::vector<Mod*>& ms, Mod& out, float w, bool compact) {
   return layRows(all, tabRoom(w, out, false), compact, true);
 }
 
+// Compact, the tab's cards that are their display alone (K-593): each under the others at the height that is left, as
+// wide as the card over it; in a pane too low for that, beside the last row's cards (the Tracker's panel). With no room
+// for one, it is left out and gWellsOut says so (its menu is in another card's).
+constexpr float kWellMinH = 100, kWellMinW = 240;
+void addWells(std::vector<Mod*>& on, std::vector<Mod>& ms, size_t n, Lay& L, const Mod& out, int tab, bool hasClip, float room, float hAvail) {
+  gWellsOut = false;
+  for (size_t i = 0; i < n; ++i) {
+    Mod& m = ms[i];
+    if (!m.dispOnly || !onTab(m, tab, hasClip)) continue;
+    m.grow = 0, m.fold = 0, m.narrowW = 0, m.ownH = 0;
+    const float y = L.rowsH > 0 ? L.rowsH + kModGap : 0, left = std::floor(hAvail - y);
+    if (left < kWellMinH || m.w() > room) {
+      float y0 = 0, x = 0, rh = 0;  // the last row: its top, where it is free from, its height
+      for (const ImVec2& at : L.at) y0 = std::max(y0, at.y);
+      for (size_t k = 0; k < L.at.size(); ++k) {
+        const Mod& c = k < on.size() ? *on[k] : out;  // (not pinned: Output is the last)
+        if (L.at[k].y >= y0 - 0.5f) x = std::max(x, L.at[k].x + c.w() + kModGap), rh = std::max(rh, c.h(true));
+      }
+      if (rh < kWellMinH || room - x < kWellMinW) {
+        gWellsOut = true;
+        continue;
+      }
+      m.ownH = rh;
+      m.narrowW = std::floor(std::min(room - x, kLoneW));
+      on.push_back(&m);
+      L.at.insert(L.pinned ? L.at.end() : L.at.end() - 1, ImVec2(x, y0));
+      continue;
+    }
+    m.ownH = std::min(left, kModH);
+    m.grow = std::max(0.0f, std::floor(std::min(room, std::max(kLoneW, on.empty() ? 0.0f : on.back()->w())) - m.w()));
+    on.push_back(&m);
+    L.at.insert(L.pinned ? L.at.end() : L.at.end() - 1, ImVec2(0, y));  // (not pinned: Output is the last)
+    L.rowsH = y + m.ownH;
+    L.h = std::max(L.h, L.rowsH);
+    ++L.rows;
+  }
+}
+
 // The tab bar: the tabs shown, grouped by what they change (a tick in the group's colour, its caption
 // when there is room); the shown tab lit and underlined in its colour. Tabs with no room go under
 // More at the right (the shown one always keeps its place).
@@ -3777,7 +4052,7 @@ void tabBar(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, floa
   const bool hasClip = cp != nullptr;
   const float fs = kTextFs + 1, capGap = 12, groupGap = 16, tick = 11;
   auto caps = [](std::string t) {
-    std::transform(t.begin(), t.end(), t.begin(), [](unsigned char k) { return static_cast<char>(std::toupper(k)); });
+    t = i18n::upper(t);
     return t;
   };
   std::vector<int> vis;
@@ -3819,11 +4094,11 @@ void tabBar(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, floa
     if (groupOf(sc) != g) {
       if (g >= 0) x += groupGap;
       g = groupOf(sc);
-      dl->AddRectFilled(ImVec2(x, cy - 5), ImVec2(x + 3, cy + 5), scopeCol(sc), 1.0f);
+      dl->AddRectFilled(ImVec2(x, cy - 5), ImVec2(x + 3, cy + 5), scopeBar(sc, P.surface800), 1.0f);
       x += tick;
       if (captions) {
         const std::string cap = caps(groupCaption(sc));
-        dl->AddText(uf, kTextFs, ImVec2(x, std::round(cy - kTextFs * 0.5f)), P.textFaint, cap.c_str());
+        dl->AddText(uf, kTextFs, ImVec2(x, std::round(cy - kTextFs * 0.5f)), scopeInk(P.textFaint, P.surface800), cap.c_str());
         x += uf->CalcTextSizeA(kTextFs, 1e9f, 0, cap.c_str()).x + capGap;
       }
     }
@@ -3837,10 +4112,10 @@ void tabBar(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, floa
     ImGui::PopID();
     ui::Hint(scopeLine(a, t, cp, ch).c_str());
     const bool on = t == S.tab;
-    if (on) dl->AddRectFilled(a0, a1, theme::withAlpha(P.text, P.dark ? 0.07f : 0.09f), theme::kRadius, ImDrawFlags_RoundCornersTop);
-    else if (hov) dl->AddRectFilled(a0, a1, theme::withAlpha(P.text, 0.04f), theme::kRadius, ImDrawFlags_RoundCornersTop);
+    if (on) dl->AddRectFilled(a0, a1, theme::withAlpha(P.text, P.dark ? 0.07f : 0.09f), theme::radius(), ImDrawFlags_RoundCornersTop);
+    else if (hov) dl->AddRectFilled(a0, a1, theme::withAlpha(P.text, 0.04f), theme::radius(), ImDrawFlags_RoundCornersTop);
     dl->AddText(uf, fs, ImVec2(x + pad, std::round(cy - fs * 0.5f + 1)), on || hov ? P.text : P.textDim, label);
-    if (on) dl->AddRectFilled(ImVec2(a0.x, a1.y - 2), a1, scopeCol(sc));
+    if (on) dl->AddRectFilled(ImVec2(a0.x, a1.y - 2), a1, scopeBar(sc, P.surface800));
     S.tabRects.emplace_back(a0, a1);
     x += cw;
   }
@@ -3850,7 +4125,7 @@ void tabBar(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, floa
     const bool hit = ImGui::InvisibleButton("##cetabmore", ImVec2(moreW, a1.y - a0.y));
     const bool hov = ImGui::IsItemHovered();
     ui::Hint("The tabs with no room in the bar");
-    if (hov) dl->AddRectFilled(a0, a1, theme::withAlpha(P.text, 0.04f), theme::kRadius, ImDrawFlags_RoundCornersTop);
+    if (hov) dl->AddRectFilled(a0, a1, theme::withAlpha(P.text, 0.04f), theme::radius(), ImDrawFlags_RoundCornersTop);
     dl->AddText(uf, fs, ImVec2(a0.x + 10, std::round(cy - fs * 0.5f + 1)), hov ? P.text : P.textDim, i18n::tr("More"));
     ui::drawIcon(dl, ui::Icon::ChevronDown, ImVec2(a1.x - 12, cy + 1), 10, hov ? P.text : P.textDim);
     S.tabRects.emplace_back(a0, a1);
@@ -3888,7 +4163,7 @@ void tabModules(App& a, State& S, const std::vector<Mod*>& ms, Mod& out, const L
   // The wheel over the panel (not taken by a knob under it) scrolls it.
   const ImGuiIO& io = ImGui::GetIO();
   if (scrolls && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && io.MouseWheel != 0 && !ui::wheelTaken() && !io.KeyCtrl)
-    ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() - io.MouseWheel * 48.0f, 0.0f, ImGui::GetScrollMaxY()));
+    ImGui::SetScrollY(gl::clampSafe(ImGui::GetScrollY() - io.MouseWheel * 48.0f, 0.0f, ImGui::GetScrollMaxY()));
   ImGui::EndChild();
   if (L.pinned) {  // the hairline, then Output
     if (!scrolls) {
@@ -3914,7 +4189,6 @@ struct NativeCheck {
 };
 NativeCheck gNative[5];
 bool gMeasure = false;  // (dev) measure what the next frames draw
-int gInspFrame = -100;  // Smooth's inspector drew the region's rows
 
 // The visible bounds of what `dl` drew from index `idx0` on (each triangle cut to its command's clip).
 void drawnBounds(const ImDrawList* dl, int idx0, ImVec2& lo, ImVec2& hi, bool& any) {
@@ -3986,10 +4260,10 @@ void bandCard(App& a, Mod& m, ImVec2 o, float h) {
   const ImVec2 p1(o.x + w, o.y + h);
   const bool folded = gBandFolded.count(m.id) > 0;
   ImGui::PushID(m.id);
-  dl->AddRectFilled(o, p1, P.surface800, theme::kRadiusLg);
+  dl->AddRectFilled(o, p1, P.surface800, theme::radiusLg());
   if (folded) {  // a strip: its scope tick and its name reading upwards; a click unfolds it
-    dl->AddRectFilled(o, p1, P.surface700, theme::kRadiusLg);
-    dl->AddRectFilled(ImVec2(std::round(o.x + w * 0.5f - 1.5f), o.y + 8), ImVec2(std::round(o.x + w * 0.5f + 1.5f), o.y + 20), scopeCol(m.scope), 1.0f);
+    dl->AddRectFilled(o, p1, P.surface700, theme::radiusLg());
+    dl->AddRectFilled(ImVec2(std::round(o.x + w * 0.5f - 1.5f), o.y + 8), ImVec2(std::round(o.x + w * 0.5f + 1.5f), o.y + 20), scopeBar(m.scope, P.surface700), 1.0f);
     ImGui::SetCursorScreenPos(o);
     if (ImGui::InvisibleButton("##unfold", ImVec2(w, h))) gBandFolded.erase(m.id);
     ui::Hint("Click to unfold it");
@@ -4001,10 +4275,10 @@ void bandCard(App& a, Mod& m, ImVec2 o, float h) {
   }
   gLaid[gLaidHost].emplace_back();
   gLaid[gLaidHost].back().id = m.id, gLaid[gLaidHost].back().a = o, gLaid[gLaidHost].back().b = p1;
-  dl->AddRectFilled(o, ImVec2(p1.x, o.y + kBandTitleH), P.surface700, theme::kRadiusLg, ImDrawFlags_RoundCornersTop);
+  dl->AddRectFilled(o, ImVec2(p1.x, o.y + kBandTitleH), P.surface700, theme::radiusLg(), ImDrawFlags_RoundCornersTop);
   dl->AddLine(ImVec2(o.x, o.y + kBandTitleH - 0.5f), ImVec2(p1.x, o.y + kBandTitleH - 0.5f), theme::withAlpha(P.ink, 0.45f));
   // The title strip: the scope tick, the fold arrow, the name; at the right the menu, the switch, the scope word.
-  dl->AddRectFilled(ImVec2(o.x + 6, o.y + 6), ImVec2(o.x + 9, o.y + kBandTitleH - 6), scopeCol(m.scope), 1.0f);
+  dl->AddRectFilled(ImVec2(o.x + 6, o.y + 6), ImVec2(o.x + 9, o.y + kBandTitleH - 6), scopeBar(m.scope, P.surface700), 1.0f);
   {
     ImGui::SetCursorScreenPos(ImVec2(o.x + 12, o.y + 2));
     const bool hit = ImGui::InvisibleButton("##fold", ImVec2(16, kBandTitleH - 4));
@@ -4031,9 +4305,12 @@ void bandCard(App& a, Mod& m, ImVec2 o, float h) {
   if (m.switchLabel) {
     const float bw = ui::TextButtonWidth(m.switchLabel);
     rx -= bw;
-    ImGui::SetCursorScreenPos(ImVec2(rx, o.y + 1));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 1));
-    if (ui::TextButton(m.switchLabel, m.switchOn, bw) && m.onSwitch) m.onSwitch();
+    ImGui::SetCursorScreenPos(ImVec2(rx, o.y + std::round((kBandTitleH - ImGui::GetFrameHeight()) * 0.5f)));  // K-640: it stood 3 px too high
+    {
+      const cliplockui::Rows lock(a, m.lock, ImGui::GetCursorScreenPos(), ImVec2(rx + bw, o.y + kTitleH));  // K-581
+      if (ui::TextButton(m.switchLabel, m.switchOn, bw) && m.onSwitch) m.onSwitch();
+    }
     ImGui::PopStyleVar();
     rx -= 6;
   }
@@ -4042,7 +4319,7 @@ void bandCard(App& a, Mod& m, ImVec2 o, float h) {
     const char* word = scopeWord(m.scope);
     const float sw = ImGui::GetFont()->CalcTextSizeA(kTextFs, 1e9f, 0, word).x;
     if (rx - sw - 10 > tx + titleW) {
-      dl->AddText(ImGui::GetFont(), kTextFs, ImVec2(std::round(rx - sw - 2), theme::textTop(ImGui::GetFont(), kTextFs, o.y, kBandTitleH)), scopeText(m.scope), word);
+      dl->AddText(ImGui::GetFont(), kTextFs, ImVec2(std::round(rx - sw - 2), theme::textTop(ImGui::GetFont(), kTextFs, o.y, kBandTitleH)), scopeText(m.scope, P.surface700), word);
     }
   }
   // (the name: a double-click folds the card)
@@ -4062,9 +4339,10 @@ void bandCard(App& a, Mod& m, ImVec2 o, float h) {
     ImGui::PopStyleVar();
   } else {
     if (c.disp() && m.variant != 3) well(dl, c.d0(), c.d1());
+    const cliplockui::Rows lock(a, m.lock, ImVec2(o.x, o.y + kBandTitleH), p1);  // K-581
     m.body(c);
   }
-  dl->AddRect(o, p1, theme::withAlpha(P.ink, 0.35f), theme::kRadiusLg);
+  dl->AddRect(o, p1, theme::withAlpha(P.ink, 0.35f), theme::radiusLg());
   ImGui::PopID();
 }
 
@@ -4094,7 +4372,10 @@ void bandTools(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
   ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + std::round((h - bs) * 0.5f)));
   const bool allTools = p0.x + TCount * (bs + 1) + 8 + 4 * (bs + 1) + 12 <= editX;
   if (allTools) {
+    std::optional<cliplockui::Rows> lock;  // K-581
     for (int t = 0; t < TCount; ++t) {
+      if (t == TWarp) lock.emplace(a, c.id, ImGui::GetCursorScreenPos(), ImVec2(ImGui::GetCursorScreenPos().x + (TPencil - TWarp + 1) * (bs + 1), p0.y + h));
+      if (t == TPencil + 1) lock.reset();
       ImGui::PushID(t);
       if (ui::ToolButton("##cbt", kTools[t].icon, S.tool == t, bs, t == TWarp ? warpwave::modeWord() : kTools[t].name, kTools[t].desc, kTools[t].key,
                          theme::rgb(kTools[t].role)))
@@ -4116,7 +4397,7 @@ void bandTools(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
     if (pick || more) ImGui::OpenPopup("##cetoolpop");
     if (ImGui::BeginPopup("##cetoolpop")) {
       for (int k = 0; k < TCount; ++k)
-        if (ImGui::MenuItem(k == TWarp ? warpwave::modeWord() : i18n::tr(kTools[k].name), nullptr, S.tool == k)) S.tool = k;
+        if (ImGui::MenuItem(k == TWarp ? warpwave::modeWord() : i18n::tr(kTools[k].name), nullptr, S.tool == k, k < TWarp || k > TPencil || !cliplock::locked(a.doc.song(), c.id))) S.tool = k;
       ImGui::EndPopup();
     }
   }
@@ -4125,7 +4406,7 @@ void bandTools(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
     S.snap = S.snap ? 0 : 2;
   toolItem(S);
   ImGui::SameLine(0, 1);
-  if (ui::IconButton("##ceplay", a.engine.previewing() ? ui::Icon::Stop : ui::Icon::Play, a.engine.previewing(), bs,
+  if (ui::IconButton("##ceplay", clipPlays(a, c.id) ? ui::Icon::Stop : ui::Icon::Play, clipPlays(a, c.id), bs,
                      "Preview: the clip alone (its channel and effects), from its start"))
     previewClip(a, c.id, S.loopPreview);
   toolItem(S);
@@ -4143,7 +4424,7 @@ void bandTools(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, f
     if (ImGui::MenuItem(i18n::tr("Spectrum"), nullptr, S.spectrum)) S.spectrum = true;
     ImGui::Separator();
     if (ImGui::MenuItem(i18n::tr("Bars"), nullptr, !S.seconds)) S.seconds = false;
-    if (ImGui::MenuItem(i18n::tr("Time"), nullptr, S.seconds)) S.seconds = true;
+    if (ImGui::MenuItem(i18n::tr(C_("time format", "Time")), nullptr, S.seconds)) S.seconds = true;
     ImGui::Separator();
     if (ImGui::BeginMenu(i18n::tr("Snap"))) {
       const char* snaps[] = {i18n::tr("Off"), i18n::tr("Bar"), i18n::tr("Beat"), i18n::tr("1/2 beat"), i18n::tr("1/4 beat")};
@@ -4163,7 +4444,7 @@ void waveSection(App& a, State& S, Host host, const Clip* cp, const Channel& ch,
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p1(o.x + w, o.y + h);
-  dl->AddRectFilled(o, p1, P.surface800, theme::kRadiusLg);
+  dl->AddRectFilled(o, p1, P.surface800, theme::radiusLg());
   const float toolH = 28;
   S.toolMenu = false;
   bandTools(a, S, cp, ch, ImVec2(o.x + 6, o.y + 2), w - 12, toolH - 4);
@@ -4179,7 +4460,7 @@ void waveSection(App& a, State& S, Host host, const Clip* cp, const Channel& ch,
       sampleStrip(a, S, ch, w0, w1, true, ViewOnFile{});
     }
   }
-  dl->AddRect(o, p1, theme::withAlpha(P.ink, 0.35f), theme::kRadiusLg);
+  dl->AddRect(o, p1, theme::withAlpha(P.ink, 0.35f), theme::radiusLg());
 }
 
 // The clip's head card: its colour and name, the menu and the presets in the title strip; the
@@ -4193,8 +4474,8 @@ void headCard(App& a, State& S, Host host, const Clip* c, const Channel& ch, ImV
   const float w = headCardW();
   const ImVec2 p1(o.x + w, o.y + h);
   ImGui::PushID("head");
-  dl->AddRectFilled(o, p1, P.surface800, theme::kRadiusLg);
-  dl->AddRectFilled(o, ImVec2(p1.x, o.y + kBandTitleH), P.surface700, theme::kRadiusLg, ImDrawFlags_RoundCornersTop);
+  dl->AddRectFilled(o, p1, P.surface800, theme::radiusLg());
+  dl->AddRectFilled(o, ImVec2(p1.x, o.y + kBandTitleH), P.surface700, theme::radiusLg(), ImDrawFlags_RoundCornersTop);
   dl->AddLine(ImVec2(o.x, o.y + kBandTitleH - 0.5f), ImVec2(p1.x, o.y + kBandTitleH - 0.5f), theme::withAlpha(P.ink, 0.45f));
   // the colour, the name
   reach("colour");
@@ -4257,29 +4538,31 @@ void headCard(App& a, State& S, Host host, const Clip* c, const Channel& ch, ImV
       line(file, P.text);
     }
     if (const ClipSource src = clipSourceIfReady(ch); src.sample) {
-      char b[160];
-      std::snprintf(b, sizeof b, "%.1f kHz \xC2\xB7 %s \xC2\xB7 %.2f s", src.sample->sampleRate / 1000.0, src.sample->mono() ? i18n::tr("mono") : i18n::tr("stereo"),
-                    src.sample->seconds());
+      char b[200];
+      // K-547: a stereo file whose two sides are identical is kept as one copy, but it is stereo: said here
+      std::snprintf(b, sizeof b, "%.1f kHz \xC2\xB7 %s%s%s \xC2\xB7 %.2f s", src.sample->sampleRate / 1000.0, channelsWord(a, path, *src.sample),
+                    sameSides(*src.sample) ? " " : "", sameSides(*src.sample) ? i18n::tr("(both sides identical)") : "", src.sample->seconds());
       line(b, P.textDim);
     }
     const int shared = clipsSharing(s, ch.id);
     if (shared > 1) {
       char b[64];
-      std::snprintf(b, sizeof b, i18n::tr("shared by %d clips"), shared);
-      line(b, sampleOrange());
+      std::snprintf(b, sizeof b, "%s", i18n::plural(shared, "shared by %d clip", "shared by %d clips").c_str());
+      line(b, scopeText(MScope::Sample, P.surface800));
     }
+    if (c && cliplock::locked(s, c->id)) line(i18n::tr("Track locked"), P.textDim);  // K-581
     if (c) {
       const std::vector<ObjectId> sel = selectionFor(a, c->id);
       if (sel.size() > 1) {
         char b[64];
-        std::snprintf(b, sizeof b, i18n::tr("and %d more selected"), static_cast<int>(sel.size()) - 1);
+        std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(sel.size()) - 1, C_("one", "and %d more selected"), C_("many", "and %d more selected")).c_str());
         line(b, P.textDim);
       }
     }
     // the room left over the route: the sample's thumbnail (its start and end marked)
     if (lim - 2 - (y + 2) >= 16) {
       const ImVec2 t0(o.x + kPad, y + 2), t1(p1.x - kPad, lim - 2);
-      dl->AddRectFilled(t0, t1, P.surface900, theme::kRadiusSm);
+      dl->AddRectFilled(t0, t1, P.surface900, theme::radiusSm());
       sampleWaveIn(dl, ch, ImVec2(t0.x + 2, t0.y + 2), ImVec2(t1.x - 2, t1.y - 2), 0.6f);
       double sf = 0, ef = 1;
       channelTrim(ch, sf, ef);
@@ -4288,7 +4571,7 @@ void headCard(App& a, State& S, Host host, const Clip* c, const Channel& ch, ImV
     }
   }
   out.body(x);
-  dl->AddRect(o, p1, theme::withAlpha(P.ink, 0.35f), theme::kRadiusLg);
+  dl->AddRect(o, p1, theme::withAlpha(P.ink, 0.35f), theme::radiusLg());
   ImGui::PopID();
 }
 
@@ -4379,7 +4662,7 @@ void clipsBandRows(App& a, State& S, Host host, const Clip* cp, const Channel& c
   // The wheel over the band (not taken by a knob) moves through its rows.
   const ImGuiIO& io = ImGui::GetIO();
   if (L.rows > 1 && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && io.MouseWheel != 0 && !ui::wheelTaken() && !io.KeyCtrl)
-    ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() - io.MouseWheel * 60.0f, 0.0f, ImGui::GetScrollMaxY()));
+    ImGui::SetScrollY(gl::clampSafe(ImGui::GetScrollY() - io.MouseWheel * 60.0f, 0.0f, ImGui::GetScrollMaxY()));
   S.panelScrolls = false;  // (never sideways)
   S.panelA = p0, S.panelB = ImVec2(p0.x + size.x, p0.y + size.y);
   S.tabsA = S.panelA, S.tabsB = S.panelB;
@@ -4454,7 +4737,7 @@ void nativeBand(App& a, State& S, Host host, const Clip* cp, const Channel& ch, 
   // The wheel over the band (not taken by a knob) moves along the cards.
   const ImGuiIO& io = ImGui::GetIO();
   if (scrolls && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && (io.MouseWheel != 0 || io.MouseWheelH != 0) && !ui::wheelTaken() && !io.KeyCtrl)
-    ImGui::SetScrollX(std::clamp(ImGui::GetScrollX() - (io.MouseWheel + io.MouseWheelH) * 60.0f, 0.0f, ImGui::GetScrollMaxX()));
+    ImGui::SetScrollX(gl::clampSafe(ImGui::GetScrollX() - (io.MouseWheel + io.MouseWheelH) * 60.0f, 0.0f, ImGui::GetScrollMaxX()));
   S.panelScrolls = scrolls;
   S.panelA = p0, S.panelB = ImVec2(p0.x + size.x, p0.y + size.y);
   S.tabsA = S.panelA, S.tabsB = S.panelB;
@@ -4468,258 +4751,11 @@ void nativeBand(App& a, State& S, Host host, const Clip* cp, const Channel& ch, 
 std::set<std::string> gRowsFolded = {"smpwarp", "voice", "lfo", "fxshape", "fxtone", "fxspace", "channel", "poly", "echo", "layer", "notefx", "macros"};
 bool gRowsUnfoldAll = false;  // (dev) every section open
 
-// A module as rows down the column at the cursor, `w` wide: its controls (a row per knob, the buttons
-// in lines), its display a short strip on top when `displays`. `heading`: a line naming it, with its
-// switch and its menu (the Region card's parts); `omit` the buttons left out (their rows are the card's).
-void rowsBody(App& a, Mod& m, float w, bool displays, const std::vector<std::string>* omit) {
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 o = ImGui::GetCursorScreenPos();
-  gLaid[gLaidHost].emplace_back();
-  gLaid[gLaidHost].back().id = m.id, gLaid[gLaidHost].back().a = o;
-  Flow flow;
-  flow.y = o.y;
-  Cx x{a, dl, o, w, m.variant, false};
-  x.form = Form::Rows;
-  x.flow = &flow;
-  x.cols = std::max(1, m.cols);
-  x.omit = omit;
-  x.showDisp = displays && !m.free;
-  ImGui::PushID(m.id);
-  if (m.free) {
-    ImGui::SetCursorScreenPos(o);
-    ImGui::BeginGroup();
-    ImGui::PushItemWidth(w);
-    m.body(x);
-    ImGui::PopItemWidth();
-    ImGui::EndGroup();
-    flow.y = std::max(flow.y, ImGui::GetItemRectMax().y + kRowsGap);
-  } else {
-    if (x.disp()) {
-      if (m.variant != 3) well(dl, x.d0(), x.d1());
-      flow.y = x.d1().y + kRowsGap + 2;
-      flow.rows = 1;  // (the first row has its line under the display)
-    }
-    m.body(x);
-    x.closeLine();
-  }
-  ImGui::PopID();
-  gLaid[gLaidHost].back().b = ImVec2(o.x + w, flow.y);
-  ImGui::SetCursorScreenPos(ImVec2(o.x, flow.y));
-  ImGui::Dummy(ImVec2(w, 0));
-}
-
-// A section's heading in Smooth's look (a hairline, the name dim, a disclosure arrow); `menu`, `sw`:
-// the module's menu and switch at its right. A click on it folds or unfolds the section.
-bool rowsHeading(App& a, Mod& m, bool foldable, bool open) {
-  const auto& P = pal();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 p = ImGui::GetCursorScreenPos();
-  const float w = ImGui::GetContentRegionAvail().x, h = 24;
-  float rx = p.x + w;
-  ImGui::PushID(m.id);
-  if (m.menu) {
-    rx -= 20;
-    ImGui::SetCursorScreenPos(ImVec2(rx, p.y + 2));
-    if (ui::IconButton("##modmenu", ui::Icon::More, false, 20, "More options")) ImGui::OpenPopup("##modmenupop");
-    ImGui::SetNextWindowPos(ImVec2(rx + 20, p.y + h), ImGuiCond_Appearing, ImVec2(1, 0));
-    if (ImGui::BeginPopup("##modmenupop")) {
-      m.menu();
-      ImGui::EndPopup();
-    }
-    rx -= 4;
-  }
-  if (m.switchLabel && open) {
-    const float bw = ui::TextButtonWidth(m.switchLabel);
-    rx -= bw;
-    ImGui::SetCursorScreenPos(ImVec2(rx, p.y + 2));
-    if (ui::TextButton(m.switchLabel, m.switchOn, bw) && m.onSwitch) m.onSwitch();
-    rx -= 4;
-  }
-  ImGui::SetCursorScreenPos(p);
-  bool toggled = false;
-  if (foldable) {
-    toggled = ImGui::InvisibleButton("##fold", ImVec2(std::max(4.0f, rx - p.x), h));
-    if (ImGui::IsItemHovered()) dl->AddRectFilled(p, ImVec2(rx, p.y + h), theme::withAlpha(P.text, 0.04f));
-  }
-  const float fs = ImGui::GetFontSize();
-  const float ty = std::round(p.y + (h - fs) * 0.5f);
-  float tx = p.x + 2;
-  if (foldable) {
-    ui::drawIcon(dl, open ? ui::Icon::ChevronDown : ui::Icon::Chevron, ImVec2(p.x + 6, p.y + h * 0.5f), 8, P.textDim);
-    tx += 14;
-  }
-  theme::textEllipsis(dl, a.fontBold ? a.fontBold : ImGui::GetFont(), fs, ImVec2(tx, ty), std::max(10.0f, rx - tx - 4), P.text, i18n::tr(m.title));
-  ImGui::PopID();
-  ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
-  ImGui::Dummy(ImVec2(w, 2));
-  return toggled;
-}
-
-// Smooth's audio editor (the lower pane's Audio tab): the local inspector on the left (the clip
-// and its channel at its head, then a section per module of the sample and the channel, Output
-// last), the tools and the waveform on the right. The clip's own settings are the inspector's
-// Region card.
-void smoothPane(App& a, State& S, const Clip* cp, const Channel& ch, ImVec2 p0, ImVec2 size) {
-  const auto& P = pal();
-  const Song& s = a.doc.song();
-  Measure meas(static_cast<int>(Host::Pane), p0, ImVec2(p0.x + size.x, p0.y + size.y), "pane");
-  // (a tab asked for: its sections open in the local inspector)
-  if (S.scrollTab >= 0) {
-    for (const Mod& m : modulesOf(a, cp, ch))
-      if (onTab(m, S.scrollTab, cp != nullptr)) gRowsFolded.erase(m.id);
-    S.scrollTab = -1;
-  }
-  const float iw = std::floor(std::clamp(size.x * 0.26f, 220.0f, 268.0f));
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  // ---- the local inspector
-  ImGui::SetCursorScreenPos(p0);
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface800));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 8));
-  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 8.0f);
-  ImGui::BeginChild("##celocal", ImVec2(iw, size.y), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_None);
-  ImGui::PopStyleVar(2);
-  ImGui::PopStyleColor();
-  gLaidHost = static_cast<int>(Host::Pane);
-  gLaid[gLaidHost].clear();
-  int cards = 0;
-  {
-    ImDrawList* idl = ImGui::GetWindowDrawList();
-    const ImVec2 q = ImGui::GetCursorScreenPos();
-    const float w = ImGui::GetContentRegionAvail().x;
-    // the head: the colour, the clip's (or channel's) name and its file; the menu and the presets
-    reach("colour");
-    ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + 3));
-    uint32_t rgb = ch.color;
-    if (ui::ColorSwatch("##cecol", &rgb, ImVec2(14, 14)) && rgb != ch.color) ops::setChannelsColor(a.doc, {ch.id}, rgb);
-    ui::Hint("Colour of the region's channel (every region of the sample)");
-    reach("menu");
-    ImGui::SetCursorScreenPos(ImVec2(q.x + w - 20, q.y));
-    const bool menuClick = ui::IconButton("##cemenu", ui::Icon::Menu, false, 20, "Channel menu: presets, state, rename, clone, replace or delete the channel");
-    if (menuClick || std::exchange(S.menuDev, false)) ImGui::OpenPopup("##cemenupop");
-    ImGui::SetNextWindowPos(ImVec2(q.x + w, q.y + 22), ImGuiCond_Appearing, ImVec2(1, 0));
-    if (ImGui::BeginPopup("##cemenupop")) {
-      headerMenu(a, cp, ch);
-      ImGui::EndPopup();
-    }
-    reach("presets");
-    {
-      const PluginTarget t{ch.id, -1};
-      ImGui::SetCursorScreenPos(ImVec2(q.x + w - 20 - 4 - 40, q.y));
-      if (ui::IconButton("##cepprev", ui::Icon::Left, false, 20, "Previous preset")) stepPluginPreset(a, t, -1);
-      ImGui::SameLine(0, 0);
-      if (ui::IconButton("##cepnext", ui::Icon::Right, false, 20, "Next preset")) stepPluginPreset(a, t, 1);
-    }
-    reach("name");
-    reach("info");
-    const std::string name = cp && !cp->name.empty() ? cp->name : ch.name;
-    theme::textEllipsis(idl, a.fontBold, theme::kFontBody, ImVec2(q.x + 20, q.y + 2), w - 20 - 68, P.text, name.c_str());
-    const std::string path = samplePath(ch);
-    std::string line2 = path.empty() ? std::string(i18n::tr("No sample")) : fs::path(path).filename().string();
-    if (cp) line2 = std::string(i18n::tr("on")) + " " + ch.name + "  \xC2\xB7  " + line2;
-    theme::textEllipsis(idl, a.fontRegular, theme::kFontCaption, ImVec2(q.x + 20, q.y + 21), w - 20, P.textDim, line2.c_str());
-    float y = q.y + 38;
-    std::string line3;
-    if (const ClipSource src = clipSourceIfReady(ch); src.sample) {
-      char b[160];
-      std::snprintf(b, sizeof b, "%.1f kHz \xC2\xB7 %s \xC2\xB7 %.2f s", src.sample->sampleRate / 1000.0, src.sample->mono() ? i18n::tr("mono") : i18n::tr("stereo"),
-                    src.sample->seconds());
-      line3 = b;
-    }
-    if (cp && !cp->warp.empty()) {
-      const float bw = warpwave::badge(idl, ImVec2(q.x + 20, y), static_cast<int>(cp->warp.size()));
-      theme::textEllipsis(idl, a.fontRegular, theme::kFontCaption, ImVec2(q.x + 26 + bw, y + 1), w - 26 - bw, P.textDim, line3.c_str());
-    } else {
-      theme::textEllipsis(idl, a.fontRegular, theme::kFontCaption, ImVec2(q.x + 20, y), w - 20, P.textDim, line3.c_str());
-    }
-    y += 16;
-    const int shared = clipsSharing(s, ch.id);
-    if (shared > 1) {
-      char b[64];
-      std::snprintf(b, sizeof b, i18n::tr("shared by %d regions"), shared);
-      theme::textEllipsis(idl, a.fontRegular, theme::kFontCaption, ImVec2(q.x + 20, y), w - 20, sampleOrange(), b);
-      y += 16;
-    }
-    if (cp) {
-      reach("selcount");
-      const std::vector<ObjectId> sel = selectionFor(a, cp->id);
-      if (sel.size() > 1) {
-        char b[64];
-        std::snprintf(b, sizeof b, i18n::tr("and %d more selected"), static_cast<int>(sel.size()) - 1);
-        theme::textEllipsis(idl, a.fontRegular, theme::kFontCaption, ImVec2(q.x + 20, y), w - 20, P.textDim, b);
-        y += 16;
-      }
-    }
-    // The mixer track the channel plays through, under the name: the box and the free track's
-    // button, as a plugin window's header has them.
-    {
-      reach("route");
-      reach("routefree");
-      const ObjectId chId = ch.id;
-      const float rb = ImGui::GetFrameHeight();
-      ImGui::SetCursorScreenPos(ImVec2(q.x, y + 4));
-      if (chanroute::box(a, chId, "##ceroute", w - rb - 4, "ceroute")) a.later([&a, chId] { chanroute::routeToFree(a, chId); });
-      ImGui::SetCursorScreenPos(ImVec2(q.x + w - rb, y + 4));
-      if (chanroute::button(a, chId, rb)) a.later([&a, chId] { chanroute::routeToFree(a, chId); });
-      devNoteRect("ceroutefree");
-      y += rb + 8;
-    }
-    ImGui::SetCursorScreenPos(ImVec2(q.x, y + 2));
-    ImGui::Dummy(ImVec2(w, 0));
-    // the sections: the sample's and the channel's modules (the clip's are the inspector's Region card), Output last
-    std::vector<Mod> mods = modulesOf(a, cp, ch);
-    mods.push_back(outputModule(a, cp, ch, Host::Pane));
-    for (Mod& m : mods) {
-      if (cp && (m.scope == MScope::Clip)) continue;
-      const bool open = gRowsUnfoldAll || !gRowsFolded.count(m.id);
-      const ImVec2 hp = ImGui::GetCursorScreenPos();
-      idl->AddLine(ImVec2(hp.x - 10, hp.y + 0.5f), ImVec2(hp.x + w + 10, hp.y + 0.5f), P.line);
-      ImGui::Dummy(ImVec2(0, 2));
-      if (rowsHeading(a, m, true, open)) {
-        if (open) gRowsFolded.insert(m.id), gRowsUnfoldAll = false;
-        else gRowsFolded.erase(m.id);
-      }
-      ++cards;
-      if (!open) continue;
-      rowsBody(a, m, w, true, nullptr);
-      ImGui::Dummy(ImVec2(0, 4));
-    }
-  }
-  ImGui::EndChild();
-  dl->AddLine(ImVec2(p0.x + iw + 0.5f, p0.y), ImVec2(p0.x + iw + 0.5f, p0.y + size.y), P.line);
-  // ---- the editor: its tools row, then the waveform (or the channel's whole sample)
-  const ImVec2 e0(p0.x + iw + 1, p0.y);
-  const float ew = size.x - iw - 1;
-  const float toolH = 34;
-  if (cp && ew >= 820) {
-    toolStrip(a, S, cp, ch, e0, ew, toolH);
-  } else {
-    dl->AddRectFilled(e0, ImVec2(e0.x + ew, e0.y + toolH), P.surface900);
-    S.toolMenu = false;
-    bandTools(a, S, cp, ch, ImVec2(e0.x + 8, e0.y + 5), ew - 20, toolH - 10);
-  }
-  const ImVec2 w0(e0.x, e0.y + toolH), w1(e0.x + ew, p0.y + size.y);
-  if (w1.y - w0.y > 40) {
-    if (cp) {
-      waveArea(a, S, Host::Pane, *cp, ch, w0, w1, 32.0f);
-    } else {
-      reach("overview");
-      reach("wave");
-      S.waveA = w0, S.waveB = w1;
-      S.ovA = S.waveA, S.ovB = S.waveB;
-      sampleStrip(a, S, ch, w0, w1, true, ViewOnFile{});
-    }
-  }
-  S.panelA = p0, S.panelB = ImVec2(p0.x + iw, p0.y + size.y);
-  S.tabsA = p0, S.tabsB = ImVec2(p0.x + size.x, p0.y + size.y);
-  S.panelScrolls = false;
-  meas.end(cards);
-}
-
 }  // namespace
 
 // ------------------------------------------------------------------ public
 
-const char* clipWord() { return smooth() ? i18n::tr("region") : tracker() ? i18n::tr("sample clip") : i18n::tr("clip"); }
+const char* clipWord() { return tracker() ? i18n::tr("sample clip") : i18n::tr("clip"); }
 
 ObjectId windowClip() { return gWindow.channel != kNoId ? gWindow.clip : kNoId; }
 ObjectId windowChannel() { return gWindow.channel; }
@@ -4753,8 +4789,9 @@ bool showsChannel(const App& a, ObjectId channel) {
     const Clip* c = t.clip != kNoId ? s.clip(t.clip) : nullptr;
     return c && c->kind == ClipKind::Audio && c->source == channel;
   };
-  if (tracker()) return of(gWindow);  // K-391: the Tracker's floating window (its band page is the Sample editor's own)
-  return of(gWindow) || (gPaneOn && of(gPane));
+  const bool here = !gWindow.app || gWindow.app == &a;  // (another Gridline window's: not this song's channel)
+  if (tracker()) return here && of(gWindow);  // K-391: the Tracker's floating window (its band page is the Sample editor's own)
+  return (here && of(gWindow)) || (gPaneOn && of(gPane));
 }
 
 void closeChannel(const App& a, ObjectId channel) {
@@ -4763,7 +4800,7 @@ void closeChannel(const App& a, ObjectId channel) {
     const Clip* c = t.clip != kNoId ? s.clip(t.clip) : nullptr;
     return t.channel == channel || (c && c->kind == ClipKind::Audio && c->source == channel);
   };
-  if (of(gWindow)) gWindow = {};
+  if ((!gWindow.app || gWindow.app == &a) && of(gWindow)) gWindow = {};
   if (gPaneOn && of(gPane)) gPaneOn = false;
 }
 
@@ -4790,7 +4827,7 @@ namespace {
 // Each group sits in a box as the old window had them, its name in capitals, a row of boxes per page.
 // The page fits the window while it can (its knobs a little smaller first), then scrolls.
 namespace mainv {
-enum class K { Knob, Toggle, Seg, Engine, Fit, ChanKnob, Loupe, Replace, SampleToMidi };
+enum class K { Knob, Toggle, Seg, Engine, Fit, ChanKnob, CutKnob, Loupe, Replace, SampleToMidi };  // CutKnob: a cut group knob of the note settings (idx 0 Cuts, 1 Cut by)
 struct C {
   K k;
   int idx = 0;
@@ -4809,11 +4846,11 @@ struct G {
   std::vector<C> chips, knobs;
   std::vector<const char*> keys;  // (dev) the checklist's keys it holds
 };
-const char* const kLoopModes[] = {"Forward", "Ping-pong"};
-const char* const kFilterTypes[] = {"Off", "LP", "LP24", "BP", "HP", "Notch"};
-const char* const kLfoTargets[] = {"Off", "Vol", "Pan", "Cut", "Pitch"};
-const char* const kLfoShapes[] = {"Sine", "Triangle", "Pulse"};
-const char* const kRooms[] = {"Room", "Hall"};
+const char* const kLoopModes[] = {i18n::N_("Forward"), i18n::N_("Ping-pong")};
+const char* const kFilterTypes[] = {i18n::N_("Off"), "LP", i18n::N_("LP24"), "BP", "HP", i18n::N_("Notch")};
+const char* const kLfoTargets[] = {i18n::N_("Off"), i18n::N_("Vol"), i18n::N_("Pan"), C_("cutoff", "Cut"), i18n::N_("Pitch")};
+const char* const kLfoShapes[] = {i18n::N_("Sine"), i18n::N_("Triangle"), i18n::N_("Pulse")};
+const char* const kRooms[] = {i18n::N_("Room"), i18n::N_("Hall")};
 C knob(int idx, const char* name, bool bip = false, double step = 0) { return C{K::Knob, idx, name, bip, step}; }
 C chan(ChannelParam p, const char* name, bool bip = false, double step = 0) { return C{K::ChanKnob, static_cast<int>(p), name, bip, step}; }
 C toggle(int idx, const char* name, const char* hint) { return C{K::Toggle, idx, name, false, 0, nullptr, 0, hint}; }
@@ -4821,51 +4858,52 @@ C segc(int idx, const char* const* o, int n, const char* hint = nullptr) { retur
 const std::vector<G>& groups() {
   using namespace pp;
   static const std::vector<G> v = {
-      {"playback", "Playback", 0, 2,
+      {"playback", i18n::N_("Playback"), 0, 2,
        {toggle(SmpLoop, "Loop", "Held notes repeat the loop between the loop points"), segc(SmpLoopMode, kLoopModes, 2),
         toggle(SmpReverse, "Reverse", "The sampler plays the sample backwards: its notes and every clip of it"),
         toggle(SmpOneShot, "One shot", "Each note plays the sample to its end, however short the note")},
        {knob(SmpDeclick, "Declick", false, 1.0)},
        {"loop.notes", "reverse.notes", "oneshot", "declick"}},
-      {"stretch", "Time stretching", 0, 1, {C{K::Engine}, C{K::Fit}}, {knob(SmpPitchShift, "Pitch", true, 1.0), knob(SmpTimeStretch, "Time")},
+      {"stretch", i18n::N_("Time stretching"), 0, 1, {C{K::Engine}, C{K::Fit}}, {knob(SmpPitchShift, "Pitch", true, 1.0), knob(SmpTimeStretch, C_("duration", "Time"))},
        {"engine", "fittempo", "pitchshift", "timestretch"}},
-      {"process", "Processing", 0, 2,
+      {"process", i18n::N_("Processing"), 0, 2,
        {toggle(SmpNormalize, "Normalize", "Plays the sample at its loudest without clipping"),
         toggle(SmpRemoveDc, "Remove DC", "Removes a constant offset from the sample"),
         toggle(SmpPolarity, "Invert polarity", "Turns the sample's waveform upside down"),
         toggle(SmpSwapStereo, "Swap stereo", "Swaps the sample's left and right")},
        {knob(SmpFadeIn, "Fade in"), knob(SmpFadeOut, "Fade out"), knob(SmpLoopXfade, "Crossfade")},
        {"normalize.sample", "removedc", "polarity", "swapstereo", "smpfades"}},
-      {"env", "Volume envelope", 1, 1, {},
+      {"env", i18n::N_("Volume envelope"), 1, 1, {},
        {knob(SmpEnvDelay, "Delay"), knob(SmpAttack, "Attack"), knob(SmpEnvHold, "Hold"), knob(SmpDecay, "Decay"), knob(SmpSustain, "Sustain"),
         knob(SmpRelease, "Release"), knob(SmpVelVolume, "Velocity")},
        {"volenv"}},
-      {"filter", "Filter", 1, 1, {segc(SmpFilterType, kFilterTypes, 6, "The filter on each note: off, low pass (12 or 24 dB), band pass, high pass or notch")},
+      {"filter", i18n::N_("Filter"), 1, 1, {segc(SmpFilterType, kFilterTypes, 6, "The filter on each note: off, low pass (12 or 24 dB), band pass, high pass or notch")},
        {knob(SmpCutoff, "Cutoff"), knob(SmpReso, "Resonance"), knob(SmpFiltEnv, "Env amount", true), knob(SmpFiltAttack, "Attack"),
         knob(SmpFiltDecay, "Decay"), knob(SmpFiltSustain, "Sustain"), knob(SmpFiltRelease, "Release"), knob(SmpVelCutoff, "Velocity", true),
-        knob(SmpKeyCutoff, "Key", true)},
+        knob(SmpKeyCutoff, C_("key tracking", "Key"), true)},
        {"filter"}},
-      {"lfo", "LFO", 1, 1, {segc(SmpLfoTarget, kLfoTargets, 5, "What the LFO moves: the volume, pan, the filter's cutoff or the pitch"), segc(SmpLfoShape, kLfoShapes, 3)},
+      {"lfo", i18n::N_("LFO"), 1, 1, {segc(SmpLfoTarget, kLfoTargets, 5, "What the LFO moves: the volume, pan, the filter's cutoff or the pitch"), segc(SmpLfoShape, kLfoShapes, 3)},
        {knob(SmpLfoRate, "Speed"), knob(SmpLfoAmount, "Amount", true), knob(SmpLfoDelay, "Delay")},
        {"lfo"}},
-      {"voice", "Root and voice", 2, 1, {},
-       {knob(SmpRoot, "Root", false, 1.0), knob(SmpFine, "Fine", true, 1.0), knob(SmpPan, "Pan", true), knob(SmpVoices, "Voices", false, 1.0),
+      {"voice", i18n::N_("Root and voice"), 2, 1, {},
+       {knob(SmpRoot, C_("root note", "Root"), false, 1.0), knob(SmpFine, "Fine", true, 1.0), knob(SmpPan, "Pan", true), knob(SmpVoices, "Voices", false, 1.0),
         knob(SmpGlide, "Glide"), knob(SmpVolume, "Volume")},
        {"root", "voice"}},
-      {"channel", "Channel", 2, 1, {C{K::Loupe}},
-       {chan(ChannelParam::Volume, "Volume"), chan(ChannelParam::Pan, "Pan", true), chan(ChannelParam::Pitch, "Pitch", true, 1.0)},
-       {"vol", "pan", "pitch", "loupe"}},
-      {"fxshape", "FX shape", 3, 2,
+      {"channel", i18n::N_("Channel"), 2, 1, {C{K::Loupe}},
+       {chan(ChannelParam::Volume, "Volume"), chan(ChannelParam::Pan, "Pan", true), chan(ChannelParam::Pitch, "Pitch", true, 1.0),
+        C{K::CutKnob, 0, "Cuts"}, C{K::CutKnob, 1, "Cut by"}},
+       {"vol", "pan", "pitch", "loupe", "cut"}},
+      {"fxshape", i18n::N_("FX shape"), 3, 2,
        {toggle(SmpPreClip, "Boost clips", "The boost clips the peaks instead of letting them through"),
         toggle(SmpPreFadeStereo, "Stereo fade", "The sound moves from one side to the other over the sample")},
        {knob(SmpPreRampIn, "Ramp in"), knob(SmpPreRampOut, "Ramp out"), knob(SmpPreWarp, "Time warp", true), knob(SmpPreBoost, "Boost"),
         knob(SmpPreStereoDelay, "Stereo delay", true)},
        {"fx.shape"}},
-      {"fxtone", "FX tone", 3, 1, {},
+      {"fxtone", i18n::N_("FX tone"), 3, 1, {},
        {knob(SmpPreCutoff, "Cutoff"), knob(SmpPreReso, "Resonance"), knob(SmpPreTilt, "Tilt", true), knob(SmpPreRingMix, "Ring mix"),
         knob(SmpPreRingFreq, "Ring freq")},
        {"fx.tone"}},
-      {"fxspace", "FX space", 3, 1, {segc(SmpPreReverbType, kRooms, 2)}, {knob(SmpPreReverbMix, "Reverb")}, {"fx.space"}},
+      {"fxspace", i18n::N_("FX space"), 3, 1, {segc(SmpPreReverbType, kRooms, 2)}, {knob(SmpPreReverbMix, "Reverb")}, {"fx.space"}},
   };
   return v;
 }
@@ -4970,8 +5008,9 @@ void drawChip(Ctx& x, const C& c, ImVec2 at, float w, int id) {
   auto choice = [&](const char* const* o, int n, int cur, const char* const* hints) {
     int idx = cur;
     if (w + 0.5f >= segW(o, n)) {
+    pui::nameNextSegmented(smpPid(ch.id, c.k == K::Engine ? static_cast<int>(pp::SmpStretchMode) : c.idx));  // GSF: audioClip/params/loopMode[#option:k], not seg[#option:k]
       ui::Segmented("##seg", o, n, &idx, std::floor((w - 4) / static_cast<float>(n)), x.g.chipH, hints);
-    } else if (ui::BeginCombo("##segc", i18n::tr(o[std::clamp(cur, 0, n - 1)]), w)) {
+    } else if (ui::BeginCombo("##segc", i18n::tr(o[gl::clampSafe(cur, 0, n - 1)]), w)) {
       for (int k = 0; k < n; ++k)
         if (ImGui::Selectable(i18n::tr(o[k]), k == cur)) idx = k;
       ImGui::EndCombo();
@@ -4987,7 +5026,7 @@ void drawChip(Ctx& x, const C& c, ImVec2 at, float w, int id) {
       break;
     }
     case K::Seg: {
-      const int cur = std::clamp(static_cast<int>(std::lround(smpPar(ch, c.idx, 0))), 0, c.n - 1);
+      const int cur = gl::clampSafe(static_cast<int>(std::lround(smpPar(ch, c.idx, 0))), 0, c.n - 1);
       const int idx = choice(c.opts, c.n, cur, nullptr);
       if (c.hint) ui::Hint(c.hint);
       if (idx != cur) a.doc.setParam(smpPid(ch.id, c.idx), idx, false);
@@ -5072,7 +5111,7 @@ void drawChips(Ctx& x, const G& gr, ImVec2 at, float w) {
 ParamId pidOf(const Ctx& x, const C& c) { return c.k == K::ChanKnob ? channelParam(x.ch.id, static_cast<ChannelParam>(c.idx)) : smpPid(x.ch.id, c.idx); }
 std::string valueOf(const Ctx& x, ParamId pid) {
   if (const auto d = describeParam(x.a.doc.song(), pid))
-    if (const auto v = getParam(x.a.doc.song(), pid)) return d->format(*v);
+    if (const auto v = getParam(x.a.doc.song(), pid)) return shownValue(*d, *v);
   return {};
 }
 // (dev "clipeditor mainpage") the boxes' spacing as last drawn: a line's boxes, their headings, the
@@ -5100,14 +5139,38 @@ void drawKnob(Ctx& x, const C& c, ImVec2 at, float cw, int id) {
   ImGui::PushID(id);
   if (c.step > 0) ui::SetNextKnobStep(c.step);
   const ImVec2 kp = ImGui::GetCursorScreenPos();
+  ui::SetNextKnobKind(ui::KnobKind::FlatWell);  // K-634: dark panels
   ui::ParamKnob("##k", pid, g.r, nullptr, c.bip);  // (its own menu: the parameter's)
   pui::devItemHere(pid, kp, ImVec2(kp.x + 2 * g.r, kp.y + 2 * g.r));
+  if (c.k == K::ChanKnob) gsf::live::item((std::string("channel/") + gsf::camel(c.name)).c_str());  // GSF: the Channel group's knobs (not sampler parameters): channel/volume, channel/pan, channel/pitch
   ImGui::PopID();
   centred(x.dl, mono, kTextFs, cx, at.y + g.nameH + 2 * g.r + 4, cw - 4, P.text, v.c_str());
   // (laid as what shows: its name, the knob and a value up to the widest the page shows, in its cell)
   const float need = std::max(textW(f, kTextFs, i18n::tr(c.name)), textW(mono, kTextFs, v.c_str())) + 4;
   const float vis = std::min(cw, std::max({need, 2 * g.r, kValueVis}));
   laid(ImVec2(cx - vis * 0.5f, at.y), ImVec2(cx + vis * 0.5f, at.y + g.knobH()), need, 1);
+}
+// K-549: the channel's cut group knobs (Cuts, Cut by) in their cells: the note settings' own, as on
+// the Advanced view's Polyphony card and the channel window's Misc page.
+void drawCutKnobs(Ctx& x, const std::vector<std::pair<ImVec2, float>>& cells) {
+  const MGeo& g = x.g;
+  NoteGrid ng;
+  ng.dark = true;
+  ng.place = [&](int, int i, float& w) {
+    const auto& c = cells[static_cast<size_t>(gl::clampSafe(i, 0, static_cast<int>(cells.size()) - 1))];
+    w = c.second;
+    return c.first;
+  };
+  ng.knobRadius = g.r;
+  ng.knobOff = g.nameH;
+  ng.valueOff = g.nameH + 2 * g.r + 4;
+  ng.dimNames = true;
+  drawNoteSettingsPart(x.a, x.ch.id, 2, &ng);
+  for (size_t k = 0; k < cells.size(); ++k) {
+    const float cx = std::round(cells[k].first.x + cells[k].second * 0.5f), vis = std::min(cells[k].second, kValueVis), y = cells[k].first.y;
+    laid(ImVec2(cx - vis * 0.5f, y), ImVec2(cx + vis * 0.5f, y + g.knobH()), 0, 1);
+    devNoteRectAt(k == 0 ? "cemaincuts" : "cemaincutby", cx - g.r, y + g.nameH, cx + g.r, y + g.nameH + 2 * g.r);
+  }
 }
 // How far a knob cell at a box's edge reaches past what it shows (its name, the knob, a value up to
 // the widest the page shows): the box's padding is measured from what shows.
@@ -5153,11 +5216,14 @@ void drawGroup(Ctx& x, const G& gr, ImVec2 at, float w, float bottom) {
     }
   }
   if (!gr.knobs.empty() && !gSpace.empty()) gSpace.back().name.push_back(ky);
+  std::vector<std::pair<ImVec2, float>> cuts;  // the cut group knobs' cells
   for (size_t k = 0; k < gr.knobs.size(); ++k) {
     const float cw = cellW(gr.knobs[k], g);
-    drawKnob(x, gr.knobs[k], ImVec2(std::round(kx), ky), cw, 100 + static_cast<int>(k));
+    if (gr.knobs[k].k == K::CutKnob) cuts.push_back({ImVec2(std::round(kx), ky), cw});
+    else drawKnob(x, gr.knobs[k], ImVec2(std::round(kx), ky), cw, 100 + static_cast<int>(k));
     kx += cw;
   }
+  if (!cuts.empty()) drawCutKnobs(x, cuts);
 }
 void beginGroup(const G& gr, ImVec2 a, ImVec2 b, std::vector<std::pair<std::string, std::pair<ImVec2, ImVec2>>>& rects) {
   gLaid[gLaidHost].emplace_back();
@@ -5255,7 +5321,7 @@ void drawBoxes(Ctx& x, const std::vector<G>& gs, ImVec2 o, float w, float spare,
       x.dl->AddRectFilled(a, b, P.dark ? theme::mix(P.surface900, P.surface950, 0.55f) : theme::mix(P.surface900, P.surface800, 0.45f), 6);
       x.dl->AddRect(a, b, P.line, 6);
       std::string t = i18n::tr(gr.title);
-      std::transform(t.begin(), t.end(), t.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+      t = i18n::upper(t);
       label(x.dl, boldFont(x), theme::kFontLabel, ImVec2(a.x + kPadX, a.y + kPadTop), P.textDim, t.c_str());
       SpaceLine& sl = gSpace.back();
       sl.l.push_back(a.x), sl.r.push_back(b.x), sl.top.push_back(a.y), sl.bot.push_back(b.y), sl.head.push_back(a.y + kPadTop);
@@ -5349,7 +5415,7 @@ void mainPage(App& a, State& S, Host host, const Clip* cp, const Channel& chan, 
       }
     }
   const float pageH = need(g, nullptr);
-  const float stripH = scrolls ? stripMin : std::floor(std::clamp(room - pageH + stripMin, stripMin, stripMax));
+  const float stripH = scrolls ? stripMin : std::floor(gl::clampSafe(room - pageH + stripMin, stripMin, stripMax));
   // The whole sample: its start and end handles, the notes' loop; drop a file to replace it.
   reach("overview");
   const ImVec2 s0(b0.x + padX, b0.y + padY), s1(b0.x + bs.x - padX, b0.y + padY + stripH);
@@ -5369,24 +5435,62 @@ void mainPage(App& a, State& S, Host host, const Clip* cp, const Channel& chan, 
     channelTrim(ch, sf, ef);
     const float ry = s1.y + kGap, rh = std::round(ImGui::GetFrameHeight());
     const std::string path = samplePath(ch);
-    std::string line = path.empty() ? std::string(i18n::tr("No sample")) : fs::path(path).filename().string();
+    const std::string name = path.empty() ? std::string(i18n::tr("No sample")) : fs::path(path).filename().string();
+    std::vector<std::string> fields;
     if (src.sample) {
-      char b[160];
-      std::snprintf(b, sizeof b, "    %s %.3f s    %s %.3f s    %.1f kHz %s", i18n::tr("start"), sf * secs, i18n::tr("end"), ef * secs,
-                    src.sample->sampleRate / 1000.0, src.sample->mono() ? i18n::tr("mono") : i18n::tr("stereo"));
-      line += b;
+      char b[96];
+      std::snprintf(b, sizeof b, "%s %.3f s", i18n::tr("start"), sf * secs);
+      fields.emplace_back(b);
+      std::snprintf(b, sizeof b, "%s %.3f s", i18n::tr("end"), ef * secs);
+      fields.emplace_back(b);
+      std::snprintf(b, sizeof b, "%.1f kHz %s", src.sample->sampleRate / 1000.0, channelsWord(a, path, *src.sample));
+      fields.emplace_back(b);
     }
     ImFont* mono = a.fontMono ? a.fontMono : ImGui::GetFont();
     const float rw = chipW(C{K::Replace});
     const float uw = std::ceil(labelNeed(i18n::tr("Import from URL...")) + 16.0f);
     const float sw = chipW(C{K::SampleToMidi});
-    // The sample line, then (right to left) Replace, Import from URL and Convert to MIDI.
+    // K-480 Q6: a 5.1 / 7.1 file: Fold to stereo (this project plays it folded, or its front pair).
+    const bool surroundFile = src.sample && (src.sample->fileChannels == 6 || src.sample->fileChannels == 8);
+    const bool folded = surroundFile && a.doc.song().surround.folds(path);
+    const float fw = surroundFile ? std::ceil(std::max(labelNeed(i18n::tr("Fold to stereo")), labelNeed(i18n::tr("Folded to stereo"))) + 16.0f) : 0.0f;
+    // The sample line, then (right to left) Replace, Import from URL, Convert to MIDI and Fold to stereo.
     const float btnsX = s1.x - rw - kGap - uw - kGap - sw;
-    const float textMaxW = std::max(40.0f, btnsX - s0.x - 12.0f);
+    const float foldX = btnsX - (surroundFile ? fw + kGap : 0.0f);
+    const float textMaxW = std::max(40.0f, foldX - s0.x - 12.0f);
+    bool lineCut = false;
+    const std::string line = fitSampleLine(mono, kTextFs, textMaxW, name, fields, &lineCut);
+    gSampleLine.frame = ImGui::GetFrameCount(), gSampleLine.cut = lineCut, gSampleLine.text = line;
     theme::textEllipsis(dl, mono, kTextFs, ImVec2(s0.x, std::round(ry + (rh - mono->CalcTextSizeA(kTextFs, 1e9f, 0, "0").y) * 0.5f)), textMaxW, P.textDim, line.c_str());
     gLaid[gLaidHost].emplace_back();
     gLaid[gLaidHost].back().id = "sampleline", gLaid[gLaidHost].back().a = ImVec2(s0.x, ry), gLaid[gLaidHost].back().b = ImVec2(s1.x, ry + rh);
     drawChip(x, C{K::SampleToMidi}, ImVec2(btnsX, ry), sw, 899);
+    if (surroundFile) {
+      gFoldBtn.frame = ImGui::GetFrameCount(), gFoldBtn.a = ImVec2(foldX, ry), gFoldBtn.b = ImVec2(foldX + fw, ry + rh);
+      gFoldBtn.folded = folded, gFoldBtn.word = channelsWord(a, path, *src.sample);
+      ImGui::SetCursorScreenPos(ImVec2(foldX, ry));
+      // A lone push button among raised ones: the same raised face (shape, height, shadow) as its neighbours, and when
+      // folded the lit switch colours over it (inside its rim). With classic controls TextButton's own lit face is that.
+      const bool overlay = folded && ui::styledControls();
+      const char* label = folded ? i18n::tr("Folded to stereo") : i18n::tr("Fold to stereo");
+      const bool clicked = ui::TextButton(label, folded && !overlay, fw,
+                                          folded ? "Every speaker of this surround file is mixed into left and right. Click to hear only its front pair again"
+                                                 : "Only the front left and right of this surround file play. Click to mix every speaker into left and right");
+      if (overlay) {
+        const ImVec2 q0 = ImGui::GetItemRectMin(), q1 = ImGui::GetItemRectMax();
+        const theme::FaceLook lit = theme::switchLook(P, true, ImGui::IsItemHovered(), ImGui::IsItemActive());
+        ImDrawList* bdl = ImGui::GetWindowDrawList();
+        bdl->AddRectFilled(ImVec2(q0.x + 1.0f, q0.y + 1.0f), ImVec2(q1.x - 1.0f, q1.y - 1.0f), lit.face, std::max(0.0f, theme::radius() - 1.0f));
+        const ImU32 ink = theme::readableOnEach(lit.text, {lit.face});
+        if (layoutui::styled()) {  // (where TextButton places its own label: the same line as the buttons beside it)
+          theme::centreText(bdl, ImGui::GetFont(), ImGui::GetFontSize(), q0, q1, ink, label);
+        } else {
+          const ImVec2 ts = ImGui::CalcTextSize(label), al = ImGui::GetStyle().ButtonTextAlign;
+          bdl->AddText(ImVec2(q0.x + std::max(0.0f, (q1.x - q0.x - ts.x) * al.x), q0.y + std::max(0.0f, (q1.y - q0.y - ts.y) * al.y)), ink, label);
+        }
+      }
+      if (clicked) surround::setFileFolded(a.doc, path, !folded);
+    }
     ImGui::SetCursorScreenPos(ImVec2(s1.x - rw - kGap - uw, ry));
     if (ui::TextButton(i18n::tr("Import from URL..."), false, uw, "Import audio from a web link directly into this sample"))
       urlimportui::openForPlugin(a, PluginTarget{ch.id, -1, 0});
@@ -5408,7 +5512,7 @@ void mainPage(App& a, State& S, Host host, const Clip* cp, const Channel& chan, 
   ImGui::Dummy(ImVec2(pageW, pageH));
   const ImGuiIO& io = ImGui::GetIO();
   if (scrolls && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && io.MouseWheel != 0 && !ui::wheelTaken() && !io.KeyCtrl)
-    ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() - io.MouseWheel * 48.0f, 0.0f, ImGui::GetScrollMaxY()));
+    ImGui::SetScrollY(gl::clampSafe(ImGui::GetScrollY() - io.MouseWheel * 48.0f, 0.0f, ImGui::GetScrollMaxY()));
   ImGui::EndChild();
   S.panelA = ImVec2(b0.x + padX - 0.5f, s1.y), S.panelB = ImVec2(b0.x + bs.x - padX + 0.5f, top + cardsH);
   S.tabsA = b0, S.tabsB = ImVec2(b0.x + bs.x, b0.y + bs.y);
@@ -5420,13 +5524,9 @@ void drawTarget(App& a, State& S, Host host, const Clip* cp, const Channel& chan
   const Song& s = a.doc.song();
   const bool hasClip = cp != nullptr;
   S.tab = clipwin::shownTab(S.tab, hasClip);
-  // The Clips layout's bands and Smooth's audio editor: the layout's own view (nothing over the views above).
+  // The Clips layout's bands: the layout's own view (nothing over the views above).
   if (bandHost(host)) {
     nativeBand(a, S, host, cp, chan, p0, size);
-    return;
-  }
-  if (host == Host::Pane && smooth()) {
-    smoothPane(a, S, cp, chan, p0, size);
     return;
   }
   S.chipsMode = false;
@@ -5451,11 +5551,13 @@ void drawTarget(App& a, State& S, Host host, const Clip* cp, const Channel& chan
     Mod out = outputModule(a, cp, chan, host);
     for (int t = 0; t < TabEdit; ++t) {
       if (!clipwin::tabShown(t, hasClip)) continue;
-      std::vector<Mod*> on;
-      for (Mod& m : ms)
+      std::vector<Mod*> on, onc;
+      for (Mod& m : ms) {
         if (onTab(m, t, hasClip)) on.push_back(&m);
+        if (onTab(m, t, hasClip, true)) onc.push_back(&m);
+      }
       if (on.empty()) continue;
-      const Lay lf = layTab(on, out, size.x, false), lc = layTab(on, out, size.x, true);
+      const Lay lf = layTab(on, out, size.x, false), lc = layTab(onc, out, size.x, true);
       fullOk = fullOk && lf.ok;
       fullPanel = std::max(fullPanel, tabH + panelPad + lf.h + panelPad);
       compactPanel = std::max(compactPanel, tabH + panelPad + lc.h + panelPad);
@@ -5496,7 +5598,7 @@ void drawTarget(App& a, State& S, Host host, const Clip* cp, const Channel& chan
     ImGui::InvisibleButton("##cedivider", ImVec2(size.x, 6));
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
     if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.0f))
-      S.panelH = std::clamp(p0.y + size.y - ImGui::GetIO().MousePos.y, std::min(compactPanel, most), most);
+      S.panelH = gl::clampSafe(p0.y + size.y - ImGui::GetIO().MousePos.y, std::min(compactPanel, most), most);
     if (ImGui::IsItemDeactivated() && S.panelH > 0) a.settings.set("ui.clipWindowPanel", static_cast<double>(S.panelH / std::max(1.0f, size.y)));
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       S.panelH = 0;
@@ -5526,18 +5628,18 @@ void drawTarget(App& a, State& S, Host host, const Clip* cp, const Channel& chan
   Mod out = outputModule(a, cnow, *chnow, host);
   std::vector<Mod*> on;
   for (Mod& m : mods)
-    if (onTab(m, S.tab, hasClip)) on.push_back(&m);
-  const Lay L = layTab(on, out, size.x, compact);
+    if (onTab(m, S.tab, hasClip, compact)) on.push_back(&m);
+  Lay L = layTab(on, out, size.x, compact);
   gLaidHost = static_cast<int>(host);
   gLaid[gLaidHost].clear();
   const float modTop = t0.y + tabH + panelPad;
-  if (L.ok) tabModules(a, S, on, out, L, ImVec2(p0.x, modTop), size.x, std::max(1.0f, p0.y + size.y - panelPad - modTop), compact);
+  const float modH = std::max(1.0f, p0.y + size.y - panelPad - modTop);
+  if (L.ok && compact) addWells(on, mods, mods.size(), L, out, S.tab, hasClip, tabRoom(size.x, out, L.pinned), modH);
+  if (L.ok) tabModules(a, S, on, out, L, ImVec2(p0.x, modTop), size.x, modH, compact);
   (void)s;
 }
 
 }  // namespace
-
-void drawBody(App& a, ObjectId clipId, ImVec2 size, Host host) { drawTargetBody(a, clipId, kNoId, size, host); }
 
 void drawTargetBody(App& a, ObjectId clipId, ObjectId channelId, ImVec2 size, Host host) {
   State& S = st(host);
@@ -5569,7 +5671,7 @@ void drawTargetBody(App& a, ObjectId clipId, ObjectId channelId, ImVec2 size, Ho
   drawOpDialog(a);
   // W: warp mode while the editor is under the pointer (Alt+W in Clips, Smooth and Tracker).
   if (c && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
-    if (keys::pressed("wave.warpMode")) S.tool = S.tool == TWarp ? TPointer : TWarp;
+    if (keys::pressed("wave.warpMode")) toggleWarpTool(a, S);
     if (keys::pressed("wave.spectrum")) S.spectrum = !S.spectrum;
   }
   // The Tracker's Audio page: Alt+P plays the clip (again: stops), as the Sample editor's Alt+P
@@ -5579,7 +5681,7 @@ void drawTargetBody(App& a, ObjectId clipId, ObjectId channelId, ImVec2 size, Ho
     if (ImGui::IsKeyPressed(ImGuiKey_P, false) && io.KeyAlt && !io.KeyCtrl && !io.KeyShift && !io.KeySuper && !io.WantTextInput &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
       previewClip(a, c->id, S.loopPreview);
-      gDevLastOp = a.engine.previewing() ? "alt+p play" : "alt+p stop";
+      gDevLastOp = clipPlays(a, c->id) ? "alt+p play" : "alt+p stop";
     }
   }
   ImGui::SetCursorScreenPos(p0);
@@ -5591,31 +5693,7 @@ void drawTargetBody(App& a, ObjectId clipId, ObjectId channelId, ImVec2 size, Ho
 namespace {
 
 // Shows `t` in the current layout's place for it, on `tab` (-1: the tab it was on).
-void show(App& a, Target t, int tab, bool band) {
-  if (band) {  // Clips: the clip band shows the selected clip
-    layoutui::setRegionVisible(a, "live.clip", true);
-    if (bool* f = layoutui::windowOpenFlag(a, "Piano roll")) *f = true;
-    if (tab >= 0) st(Host::Clips).tab = tab, st(Host::Clips).scrollTab = tab;
-    return;
-  }
-  if (smooth()) {  // the lower pane's audio editor; the clip's own settings in the inspector's Region card
-    layoutui::setRegionVisible(a, "logic.lower", true);
-    a.showPiano = a.showRack = a.showMixer = false;
-    a.settings.set("ui.loupePinned", true);
-    gPane = t, gPaneOn = true;
-    if (tab >= 0) st(Host::Pane).tab = tab;
-    if (t.clip != kNoId) layoutparts::openRegionCard();
-    // (the tab asked for: its sections open in the local inspector)
-    if (tab >= 0 && clipwin::scopeOf(tab) != clipwin::Scope::Clip) {
-      const Song& s = a.doc.song();
-      if (const Channel* ch = s.channel(t.channel)) {
-        const Clip* c = t.clip != kNoId ? s.clip(t.clip) : nullptr;
-        for (const Mod& m : modulesOf(a, c, *ch))
-          if (onTab(m, tab, c != nullptr)) gRowsFolded.erase(m.id);
-      }
-    }
-    return;
-  }
+void show(App& a, Target t, int tab) {
   if (tracker()) {  // 0.7.8: the Sample editor page (the lower band), the window's parts in the Tracker's look
     gPane = t, gPaneOn = true;
     if (tab >= 0) st(Host::Pane).tab = tab;
@@ -5623,6 +5701,7 @@ void show(App& a, Target t, int tab, bool band) {
     return;
   }
   gWindow = t;
+  gWindow.app = &a;
   if (tab >= 0) st(Host::Window).tab = tab;
   a.focusWindow = "Audio clip";
 }
@@ -5634,7 +5713,7 @@ void open(App& a, ObjectId clip, int tab) {
   const Clip* c = s.clip(clip);
   if (!c || c->kind != ClipKind::Audio) return;
   if (!a.playlist.selected.count(clip)) a.playlist.selected = {clip};
-  show(a, Target{clip, c->source}, tab, clipsLayout());
+  show(a, Target{clip, c->source}, tab);
 }
 
 namespace {
@@ -5664,30 +5743,18 @@ bool openChannel(App& a, ObjectId channel, int tab) {
   if (!takesChannel(a, channel)) return false;
   // The clip to show with it: the one shown already, else a selected one, else its first; none:
   // the channel alone (the clip's tabs hidden).
-  const Target& cur = smooth() ? gPane : gWindow;
+  const Target cur = gWindow.app == &a ? gWindow : Target{};
   const ObjectId clip = clipOfChannel(a, channel, cur.clip, kNoId);
-  // Clips: its band homes a channel's settings, so a sampler's settings asked for as a window (a
-  // device's) open as a window. K-391: the Tracker too: a Sampler's settings float in this window,
+  // K-391: the Tracker: a Sampler's settings float in this window,
   // as in Studio (its Sample button and a clip's double-click open the Sample editor page instead).
-  if (clipsLayout() || tracker()) {
-    gWindow = Target{clip, channel};
+  if (tracker()) {
+    gWindow = Target{clip, channel, &a};
     if (tab >= 0) st(Host::Window).tab = tab;
     a.focusWindow = "Audio clip";
     return true;
   }
-  show(a, Target{clip, channel}, tab, false);
+  show(a, Target{clip, channel}, tab);
   return true;
-}
-
-void drawDeviceBand(App& a, ObjectId channel, ImVec2 size) {
-  // (the clip follows the playlist's selection; else the one it showed, else the channel's first)
-  const State& S = st(Host::Device);
-  const ObjectId clip = clipOfChannel(a, channel, kNoId, S.channel == channel ? S.clip : kNoId);
-  drawTargetBody(a, clip, channel, size, Host::Device);
-}
-
-void deviceBandTab(int tab) {
-  if (tab >= 0 && tab < TabCount) st(Host::Device).tab = tab, st(Host::Device).scrollTab = tab;
 }
 
 void openFromDoubleClick(App& a, ObjectId clip) {
@@ -5705,6 +5772,7 @@ void openFromDoubleClick(App& a, ObjectId clip) {
 
 void drawWindow(App& a) {
   if (gWindow.clip == kNoId && gWindow.channel == kNoId) return;
+  if (gWindow.app && gWindow.app != &a) return;  // K-615: another Gridline window's
   // 0.7.8: a window left open in another layout waits while the Tracker is in front. K-391: one the
   // Tracker floated for a Sampler's settings shows while they are open (not held by the band).
   if (tracker() && !(gWindow.channel != kNoId && gWindow.channel == a.settingsChannel && trackereditors::pluginWindowOpen(a))) return;
@@ -5720,11 +5788,15 @@ void drawWindow(App& a) {
   }
   if (c && gPaneOn && gPane.clip == c->id && hostbody::claimed(hostbody::Body::ClipEditor)) return;  // (the pane shows it)
   bool open = true;
-  ImGuiViewport* vp = ImGui::GetMainViewport();
-  ImGui::SetNextWindowSize(ImVec2(std::min(1340.0f, vp->WorkSize.x - 60), std::min(760.0f, vp->WorkSize.y - 60)), ImGuiCond_Appearing);
-  ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+  // K-518: sized and placed in the editor room (between the top bars and the status bar, as every editor
+  // window): the viewport's work size also holds the status bar, so at 1280 x 720 the window ran over it.
+  ImVec2 r0, r1;
+  ui::WorkArea(r0, r1);
+  const ImVec2 room(r1.x - r0.x, r1.y - r0.y);
+  ImGui::SetNextWindowSize(ImVec2(std::min(1340.0f, room.x - 60), std::min(760.0f, room.y - 16)), ImGuiCond_Appearing);
+  ImGui::SetNextWindowPos(ImVec2(r0.x + room.x * 0.5f, r0.y + room.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
   if (gDevWinSize.x > 0) ImGui::SetNextWindowSize(std::exchange(gDevWinSize, ImVec2(0, 0)), ImGuiCond_Always);
-  ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(720.0f, vp->WorkSize.x - 20), std::min(420.0f, vp->WorkSize.y - 20)), ImVec2(1e6f, 1e6f));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(720.0f, room.x - 20), std::min(420.0f, room.y - 16)), ImVec2(1e6f, 1e6f));
   const std::string title = std::string(i18n::tr("Audio clip")) + "###Audio clip";
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   const bool vis = ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -5748,38 +5820,6 @@ bool drawPane(App& a, ImVec2 avail) {
   drawTargetBody(a, c ? c->id : kNoId, gPane.channel, avail, Host::Pane);
   return true;
 }
-
-void drawInspectorRegion(App& a, ObjectId clipId) {
-  const Song& s = a.doc.song();
-  const Clip* cp = s.clip(clipId);
-  const Channel* chp = cp ? channelOf(s, *cp) : nullptr;
-  if (!cp || !chp) return;
-  // (copies: an edit below may move the song's clips and channels)
-  const Clip c = *cp;
-  const Channel ch = *chp;
-  const ImVec2 wa = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-  Measure meas(4, wa, ImVec2(wa.x + ws.x, wa.y + ws.y), "inspector");
-  gLaidHost = 4;
-  gLaid[4].clear();
-  ImGui::PushID("ceinsp");
-  // (the card's own rows have Mute and Loop: a region loops on to the next one here)
-  static const std::vector<std::string> omit = {"Mute", "Loop"};
-  const float w = ImGui::GetContentRegionAvail().x - 8;
-  std::vector<Mod> mods;
-  mods.push_back(clipModule(a, c, ch));
-  mods.push_back(fadesModule(a, c));
-  mods.push_back(warpModule(a, c, ch));
-  for (Mod& m : mods) {
-    ImGui::Dummy(ImVec2(0, 2));
-    rowsHeading(a, m, false, true);
-    rowsBody(a, m, w, false, &omit);
-  }
-  ImGui::PopID();
-  meas.end(static_cast<int>(mods.size()));
-  gInspFrame = ImGui::GetFrameCount();
-}
-
-bool inspectorShown() { return gInspFrame >= ImGui::GetFrameCount() - 1; }
 
 // ---- 0.7.8: the Tracker's Sample editor page (TrackerEditors.cpp draws the frame) ----
 
@@ -5825,7 +5865,7 @@ bool take(App& a, ObjectId channel) {
     return c && c->kind == ClipKind::Audio && c->source == channel && t.channel == kNoId;
   };
   if (!(gPaneOn && ofIt(gPane))) {
-    gPane = Target{clipOfChannel(a, channel, kNoId, kNoId), channel};
+    gPane = Target{clipOfChannel(a, channel, kNoId, kNoId), channel, nullptr};
     gPaneOn = true;
   }
   if (gPane.clip != kNoId) {  // the clip went: the channel alone
@@ -5852,7 +5892,7 @@ Info info(App& a) {
   r.file = path.empty() ? std::string() : fs::u8path(path).filename().u8string();
   if (const ClipSource src = clipSourceIfReady(*ch); src.sample) {
     char b[96];
-    std::snprintf(b, sizeof b, "%.1f kHz   %s   %.2f s", src.sample->sampleRate / 1000.0, src.sample->mono() ? i18n::tr("mono") : i18n::tr("stereo"),
+    std::snprintf(b, sizeof b, "%.1f kHz   %s   %.2f s", src.sample->sampleRate / 1000.0, channelsWord(a, path, *src.sample),
                   src.sample->seconds());
     r.meta = b;
   }
@@ -5905,7 +5945,7 @@ void end(App& a) {
   const bool hasClip = gPage.clip.has_value();
   // W: warp mode while the page is under the pointer (Alt+W in the Tracker); Shift+W the spectrum.
   if (hasClip && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
-    if (keys::pressed("wave.warpMode")) S.tool = S.tool == TWarp ? TPointer : TWarp;
+    if (keys::pressed("wave.warpMode")) toggleWarpTool(a, S);
     if (keys::pressed("wave.spectrum")) S.spectrum = !S.spectrum;
   }
   // Alt+P plays the clip (again: stops), as the Tracker Sampler's Alt+P plays its sample
@@ -5915,7 +5955,7 @@ void end(App& a) {
     if (ImGui::IsKeyPressed(ImGuiKey_P, false) && io.KeyAlt && !io.KeyCtrl && !io.KeyShift && !io.KeySuper && !io.WantTextInput &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
       previewClip(a, gPage.clip->id, S.loopPreview);
-      gDevLastOp = a.engine.previewing() ? "alt+p play" : "alt+p stop";
+      gDevLastOp = clipPlays(a, gPage.clip->id) ? "alt+p play" : "alt+p stop";
     }
   }
   ImGui::PopID();
@@ -6011,7 +6051,7 @@ float tabHeight(App& a, float w, bool compact) {
   const bool hasClip = gPage.clip.has_value();
   std::vector<Mod*> on;
   for (size_t i = 0; i + 1 < gPage.mods.size(); ++i)
-    if (onTab(gPage.mods[i], moduleTab(S.tab, hasClip), hasClip)) on.push_back(&gPage.mods[i]);
+    if (onTab(gPage.mods[i], moduleTab(S.tab, hasClip), hasClip, compact)) on.push_back(&gPage.mods[i]);
   const Lay L = layTab(on, gPage.mods.back(), w, compact);
   (void)a;
   return L.ok ? L.h : -1;
@@ -6024,21 +6064,28 @@ std::vector<Laid> tabPanel(App& a, ImVec2 p0, float w, float hAvail, bool compac
   const bool hasClip = gPage.clip.has_value();
   S.tab = moduleTab(S.tab, hasClip);
   std::vector<Mod*> on;
-  for (size_t i = 0; i + 1 < gPage.mods.size(); ++i)
-    if (onTab(gPage.mods[i], S.tab, hasClip)) on.push_back(&gPage.mods[i]);
+  const auto pick = [&] {
+    on.clear();
+    for (size_t i = 0; i + 1 < gPage.mods.size(); ++i)
+      if (onTab(gPage.mods[i], S.tab, hasClip, compact)) on.push_back(&gPage.mods[i]);
+  };
+  pick();
   Mod& out = gPage.mods.back();
   Lay L = layTab(on, out, w, compact);
-  if (!L.ok && !compact) L = layTab(on, out, w, compact = true);
+  if (!L.ok && !compact) compact = true, pick(), L = layTab(on, out, w, compact);
   S.compactDev = compact;
   S.tabsA = p0, S.tabsB = ImVec2(p0.x + w, p0.y + hAvail);  // (the strip check: Output inside, 12 px in)
   S.tabRects.clear();  // (the page list is the Tracker's: no tab bar)
   S.moreTabs = 0;
   gLaidHost = static_cast<int>(Host::Pane);
   gLaid[gLaidHost].clear();
+  if (L.ok && compact) addWells(on, gPage.mods, gPage.mods.size() - 1, L, out, S.tab, hasClip, tabRoom(w, out, L.pinned), hAvail);
   if (L.ok) tabModules(a, S, on, out, L, p0, w, hAvail, compact);
   for (const LaidMod& m : gLaid[gLaidHost]) r.push_back(Laid{m.id, m.a, m.b});
   return r;
 }
+
+bool plays(App& a) { return gPage.clip && clipPlays(a, gPage.clip->id); }
 
 void preview(App& a) {
   if (gPage.clip) previewClip(a, gPage.clip->id, st(Host::Pane).loopPreview);
@@ -6147,6 +6194,12 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
   } else if (what == "host" && args.size() > 1) {  // the host the dev commands act on: clips|device|pane|window|auto
     const std::string n = args[1];
     gDevHost = n == "clips" ? 1 : n == "pane" ? 2 : n == "device" ? 3 : n == "window" ? 0 : -1;
+  } else if (what == "foldbtn") {  // K-480 Q6: the Fold to stereo button (a 5.1 / 7.1 sample) and what the line says
+    std::printf("clipeditor foldbtn frame %d seen %d rect %.0f %.0f %.0f %.0f folded %d says %s\n", ImGui::GetFrameCount(), gFoldBtn.frame, gFoldBtn.a.x,
+                gFoldBtn.a.y, gFoldBtn.b.x, gFoldBtn.b.y, gFoldBtn.folded ? 1 : 0, gFoldBtn.word.c_str());
+  } else if (what == "sampleline") {  // the Main view's sample line: cut 1 when it still needed "..."
+    std::printf("clipeditor sampleline frame %d seen %d cut %d text %s\n", ImGui::GetFrameCount(), gSampleLine.frame, gSampleLine.cut ? 1 : 0,
+                gSampleLine.text.c_str());
   } else if (what == "geom") {
     std::printf("clipeditor geom frame %d wave %.0f %.0f %.0f %.0f overview %.0f %.0f %.0f %.0f tabs %.0f %.0f %.0f %.0f edges %.0f %.0f view %.1f %.1f\n",
                 ImGui::GetFrameCount(), S.waveA.x, S.waveA.y, S.waveB.x, S.waveB.y, S.ovA.x, S.ovA.y, S.ovB.x, S.ovB.y, S.tabsA.x, S.tabsA.y, S.tabsB.x,
@@ -6252,6 +6305,9 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
     }
     std::printf("clipeditor toolrow frame %d width %.0f items %d menu %d outside %d overlaps %d\n", ImGui::GetFrameCount(), static_cast<double>(S.toolB.x - S.toolA.x),
                 static_cast<int>(v.size()), S.toolMenu ? 1 : 0, outside, overlaps);
+  } else if (what == "preview") {  // K-612: the Play button of the clip shown: "click" presses it; whether it is lit
+    if (args.size() > 1 && args[1] == "click" && S.clip != kNoId) previewClip(a, S.clip, S.loopPreview);
+    std::printf("clipeditor preview frame %d lit %d\n", ImGui::GetFrameCount(), S.clip != kNoId && clipPlays(a, S.clip) ? 1 : 0);
   } else if (what == "editmenu") {
     S.editDev = true;
   } else if (what == "tab" && args.size() > 1) {  // (the window: on its Advanced view, where the tabs are)
@@ -6306,6 +6362,12 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
   } else if (what == "zoom" && args.size() > 1) {  // zoom the view about its middle (2: twice as close)
     const double k = std::max(1e-3, std::atof(args[1].c_str())), mid = (S.t0 + S.t1) * 0.5, half = (S.t1 - S.t0) * 0.5 / k;
     S.t0 = mid - half, S.t1 = mid + half;
+  } else if (what == "shift" && args.size() > 1) {  // the view moved by so many pixels (> 0: later), as a scroll
+    const double d = std::atof(args[1].c_str()) * (S.t1 - S.t0) / std::max(1.0, static_cast<double>(S.waveB.x - S.waveA.x));
+    S.t0 += d, S.t1 += d;
+  } else if (what == "levels") {  // K-593: the level numbers' column and the clip's edges, as last drawn
+    std::printf("clipeditor levels frame %d at %.1f width %.1f edges %.1f %.1f left %.1f\n", ImGui::GetFrameCount(), static_cast<double>(S.levelX),
+                static_cast<double>(S.levelW), static_cast<double>(S.edgeX0), static_cast<double>(S.edgeX1), static_cast<double>(S.waveA.x));
   } else if (what == "select" && args.size() > 2) {
     S.selT0 = std::atof(args[1].c_str()), S.selT1 = std::atof(args[2].c_str());
   } else if (what == "dbl" && args.size() > 1) {
@@ -6322,12 +6384,9 @@ bool devCommand(App& a, const std::string& cmd, const std::vector<std::string>& 
     // The old controls not drawn since "reach on" (core/ClipWindow.h): none means each has a home.
     const Song& s = a.doc.song();
     const Clip* c = S.clip != kNoId ? s.clip(S.clip) : nullptr;
-    const bool launch = c && clipsLayout() && c->start < s.live.areaEnd;
     // ("checklist main": the old sampler window's controls the Main view must show)
     std::vector<std::string> miss = args.size() > 1 && args[1] == "main" ? clipwin::missingMain(gReached, c != nullptr)
-                                                                         : clipwin::missing(gReached, c != nullptr, launch);
-    if (clipsLayout())  // clips-audit (F1, user decision): Clips has no channel rack, so its "Show in the channel rack" has no home there
-      miss.erase(std::remove(miss.begin(), miss.end(), std::string("menu.rack")), miss.end());
+                                                                         : clipwin::missing(gReached, c != nullptr, false);
     std::string list;
     for (const std::string& k : miss) list += " " + k;
     std::printf(args.size() > 1 && args[1] == "main" ? "clipeditor checklist main reached %d missing %d%s\n" : "clipeditor checklist reached %d missing %d%s\n", static_cast<int>(gReached.size()), static_cast<int>(miss.size()), list.c_str());

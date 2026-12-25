@@ -1,0 +1,63 @@
+--- topic
+id: settings/freeze/autoHibernate
+kind: setting
+title: Hibernate unused plugins
+summary: Plugins the song does not use are put to sleep by themselves.
+keywords: [freeze, hibernate, cpu]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/freeze/autoRefreeze
+kind: setting
+title: Refreeze out-of-date freezes
+summary: A frozen part that is out of date renders again by itself; off, it plays live.
+keywords: [freeze, refreeze]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/freeze/restSilent
+kind: setting
+title: Rest silent instruments
+summary: Silent instruments with no notes to play stop using the processor until a note comes.
+keywords: [freeze, cpu, instruments]
+tags: [settings]
+see: [docs/plugin-safety.md#keeping-installed-plugins-light-on-the-processor]
+status: draft
+---
+While the song plays, an effect that reports its tail rests once it has been silent for that tail plus 4 seconds; any note, parameter change or jump wakes it. Keep processing in silence, in a plugin's window, keeps one running.
+
+--- topic
+id: settings/freeze/sleepUntilPlay
+kind: setting
+title: Keep hibernating plugins asleep until Play
+summary: While stopped, hibernating plugins stay unloaded and load when you press Play.
+keywords: [freeze, hibernate, memory]
+tags: [settings]
+see: [docs/freeze.md#hibernate]
+status: draft
+---
+Off: channels in the current pattern or near the song position stay loaded while stopped, so Play starts at once. On: their first notes can start a little late.
+
+--- topic
+id: settings/freeze/sleepSeconds
+kind: setting
+title: Woken plugins sleep again after
+summary: How long a woken plugin stays awake before sleeping again, or never.
+keywords: [freeze, hibernate]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/freeze/zipLeaveOut
+kind: setting
+title: Leave out frozen audio
+summary: Zipped project exports leave out frozen audio, so they are smaller.
+keywords: [freeze, zip, export]
+tags: [settings]
+status: draft
+---

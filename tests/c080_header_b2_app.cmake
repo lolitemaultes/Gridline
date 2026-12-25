@@ -11,8 +11,8 @@
 #     is checked) and keeps its own 32 px strip with its wordmark there and in its own window.
 # Sweeps: the default window at interface scale 1, and the smallest window (75 %) at scale 2 on a small
 # screen, where the header folds. The fold rules: Plasma's header (a long preset group, switches and pages)
-# folds in the narrow sweep but keeps its menu, preset group and window items, and its pages always sit in
-# the strip.
+# folds in the narrow sweep but keeps its menu, preset group and window items, and its pages sit on the row
+# (K-543: one header row, no strip).
 #   cmake -DAPP=<gridline-app> -DDEMO=<song.gridline.json> -DOUT=<dir> -P c080_header_b2_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -83,8 +83,8 @@ endfunction()
 sweep(wide 1 default 1920x1080)
 foreach(c IN LISTS lastChecks)
   if(c MATCHES "^B2CHECK gl.plasma .* fold ([0-9]) strip ([0-9])")
-    if(NOT CMAKE_MATCH_2 EQUAL 1)
-      list(APPEND failures "wide: Plasma's pages are not in the strip: ${c}")
+    if(NOT CMAKE_MATCH_2 EQUAL 0)  # K-543: the pages are on the row (one header row, no strip)
+      list(APPEND failures "wide: Plasma's header drew a strip: ${c}")
     endif()
   endif()
 endforeach()

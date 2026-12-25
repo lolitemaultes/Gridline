@@ -7,13 +7,17 @@
 // Folder click: select it (its presets and its sub-folders'), open it; arrow:
 // open / close. Preset click: select, double-click / Enter: open, Up / Down:
 // step and open. The search filters the selected folder; the column heads sort.
+#include "app/GsfLive.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <map>
 #include "../../app/DevSignal.h"
+#include "../../app/LayoutAudit.h"
+#include "../../app/ListFade.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../../core/I18n.h"
 #include "../../core/Presets.h"
@@ -21,6 +25,7 @@
 #include <fstream>
 #include "plasma_ui.h"
 #include "plasma_vital.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma::ui {
 
@@ -241,6 +246,8 @@ void saveAsButton(Ctx& c, const char* id, float x, float y, float w, float h, bo
       layoutBox(c, x, y, w, h, "Save as");
       ImGui::SetCursorScreenPos(c.p(x, y));
       hit = ImGui::InvisibleButton("##sv", c.F.sz(w, h));
+      gsf::live::item("saveAs");
+      sgA11y(i18n::N_("Save as"));
       const bool hv = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
       sgRaised(c, x, y, w, h, hv, act, 3.0f);
       iconSave(c.dl, c.p(x + 18.f, y + h * 0.5f), c.s(13.f), hv ? c.P.text : c.P.textDim);
@@ -253,9 +260,12 @@ void saveAsButton(Ctx& c, const char* id, float x, float y, float w, float h, bo
       std::snprintf(saveName, sizeof saveName, "%s", c.m.presetName.c_str());
       ImGui::OpenPopup("##psave");
     }
+    // under its button (it opened at the pointer, over the button and A / B), in the editor's type
+    popupUnder(c, x, y, w, h, 200);
     if (ImGui::BeginPopup("##psave")) {
+      ImGui::PushFont(c.a.fontRegular, font(c, T(12)));
       ImGui::TextUnformatted(i18n::tr("Save to the preset library (folders with /)"));
-      ImGui::SetNextItemWidth(c.s(240));
+      ImGui::SetNextItemWidth(std::max(c.s(240), ImGui::GetContentRegionAvail().x));
       if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
       const bool enter = ImGui::InputText("##pn", saveName, sizeof saveName, ImGuiInputTextFlags_EnterReturnsTrue);
       if ((enter || ImGui::Button(i18n::tr("Save"))) && saveName[0]) {
@@ -285,6 +295,7 @@ void saveAsButton(Ctx& c, const char* id, float x, float y, float w, float h, bo
         }
         ImGui::CloseCurrentPopup();
       }
+      ImGui::PopFont();
       ImGui::EndPopup();
     }
   ImGui::PopID();
@@ -430,11 +441,12 @@ void presetBrowser(Ctx& c) {
     // the label is clipped before the count
     const ImVec2 c0 = c.p(lx, y), c1 = c.p(SX + kSideW - M(18) - cw, y + kRowH);
     c.dl->PushClipRect(c0, c1, true);
-    text(c, lx, y + kRowH * 0.5f - T(12) * 0.68f, label.c_str(), on ? c.P.text : c.P.textDim, depth ? T(11.5f) : T(12), false);
+    const float lpx = depth ? T(11.5f) : T(12);
+    textL(c, lx, y + kRowH * 0.5f, label.c_str(), on ? c.P.text : c.P.textDim, lpx, false);
     c.dl->PopClipRect();
     if (cnt[0]) {
       MonoText mono;
-      textR(c, SX + kSideW - M(18), y + kRowH * 0.5f - T(10) * 0.68f, cnt, c.P.textFaint, T(10), false);
+      textL(c, SX + kSideW - M(18) - textW(c, cnt, T(10), false), y + kRowH * 0.5f, cnt, c.P.textFaint, T(10), false, lpx);  // (on the name's line)
     }
     ImGui::PopID();
     return hit;
@@ -543,7 +555,7 @@ void presetBrowser(Ctx& c) {
     }
   };
   if (tree.empty()) {
-    text(c, SX + M(18), y + M(2), snap->indexing ? "Looking for preset folders\xE2\x80\xA6" : "No preset folders found. Add one below", c.P.textFaint, T(11.5f), false);
+    text(c, SX + M(18), y + M(2), snap->indexing ? "Looking for preset folders\xE2\x80\xA6" : "No preset folders found", c.P.textFaint, T(11.5f), false);
     y += M(24);
     bottomButtons(y);
   } else {
@@ -568,13 +580,13 @@ void presetBrowser(Ctx& c) {
         treeScroll -= ImGui::GetIO().MouseWheel * kRowH * 3;
       }
     }
-    treeScroll = std::clamp(treeScroll, 0.f, std::max(0.f, total - viewH));
+    treeScroll = gl::clampSafe(treeScroll, 0.f, std::max(0.f, total - viewH));
     ImGui::PushClipRect(a0, a1, true);
     y = top - treeScroll;
     const auto visible = [&] { return y + kRowH > top && y < bottom; };
     if (visible()) {
       devRow(y, -3);
-      if (row("sall", "Found on this computer", kSerum, 0, static_cast<int>(snap->presets.size()), 0, false)) u.browserDir = kSerum;
+      if (row("sall", i18n::N_("Found on this computer"), kSerum, 0, static_cast<int>(snap->presets.size()), 0, false)) u.browserDir = kSerum;
     }
     y += kRowH;
     for (int i : vis) {
@@ -636,11 +648,11 @@ void presetBrowser(Ctx& c) {
   // ---- the count and Read again, over the list (the search is in the Library's header)
   {
     char b[48];
-    std::snprintf(b, sizeof b, i18n::tr("%d sounds"), static_cast<int>(shown.size()));
+    std::snprintf(b, sizeof b, "%s", i18n::plural(static_cast<long>(shown.size()), "%d sound", "%d sounds").c_str());
     const float ty = kTopY + M(14);
     {
       MonoText mono;
-      text(c, SX + kSideW + M(16), ty + M(13) - T(11) * 0.68f, b, c.P.textFaint, T(11), false);
+      textL(c, SX + kSideW + M(16), ty + M(13), b, c.P.textFaint, T(11), false, T(11.5f));  // (on the buttons' line)
     }
     const float rw = M(100), sw = M(146);
     if (btnLook(c, "showusr", kInfoX - M(16) - rw - M(8) - sw, ty, sw, M(26), "Show preset folder", false, false, T(11.5f)))
@@ -690,6 +702,13 @@ void presetBrowser(Ctx& c) {
     const float rowH = c.s(M(42));
     const ImVec2 w0 = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     devRows.x0 = w0.x, devRows.y0 = w0.y, devRows.x1 = w0.x + ws.x, devRows.y1 = w0.y + ws.y;
+    // the list scrolls on below: a soft fade in the list's own colour over its last few px, so a row cut by the
+    // body's edge reads as "more below", not as a row cut through its words
+    // (from the rows' own height: on the list's first frame ImGui does not know yet that it scrolls)
+    const bool fadeOn = static_cast<float>(shown.size()) * rowH - ImGui::GetScrollY() > ws.y + 0.5f;
+    gl::audit::scrollArea(w0, ImVec2(w0.x + ws.x, w0.y + ws.y), false);  // a row cut at its edge is scrolled, not cut
+    const float fadeH = c.s(M(28));
+    int nearEdge = 0, nearFaded = 0;  // dev (GL_PLASMA_LISTEDGE): rows whose words reach the body's bottom edge
     ImGuiListClipper clip;
     clip.Begin(static_cast<int>(shown.size()), rowH);
     while (clip.Step()) {
@@ -698,7 +717,8 @@ void presetBrowser(Ctx& c) {
         const BrowserRow& e = all.rows[ei];
         ImGui::PushID(r);
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
-        if (ImGui::InvisibleButton("##row", ImVec2(c.s(lw), rowH))) sel = r, selId = entryId(all.entries[ei]);
+        // (the list's own width: a row a fraction wider than its list read as overlapping it, K-539 crawl)
+        if (ImGui::InvisibleButton("##row", ImVec2(std::min(c.s(lw), ImGui::GetContentRegionAvail().x), std::max(1.0f, std::min(rowH, devRows.y1 - p0.y))))) sel = r, selId = entryId(all.entries[ei]);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) sel = r, selId = entryId(all.entries[ei]), loadNow = true;
         const bool on = sel == r, hv = ImGui::IsItemHovered();
         if (p0.y + rowH * 0.5f > devRows.y0 && p0.y + rowH * 0.5f < devRows.y1)
@@ -715,19 +735,22 @@ void presetBrowser(Ctx& c) {
         }
         ImFont* f = c.a.fontRegular;
         const float fsz = font(c, T(12));
-        const float ty = p0.y + (rowH - fsz) * 0.5f;
+        const float mid = (p0.y + rowH * 0.5f - c.p(0, 0).y) / c.F.s;  // the row's middle, where its play mark is
+        const float ty = c.p(0, lineTop(c, mid, T(12))).y;
+        if (ty < devRows.y1 && ty + fsz > devRows.y1 - c.s(4)) ++nearEdge, nearFaded += fadeOn && ty + fsz > devRows.y1 - fadeH;
         // each column clipped to its width
         const float cx[3] = {p0.x + c.s(M(50)), p0.x + c.s(lw * 0.42f), p0.x + c.s(lw * 0.6f)};
         const std::string* cols[3] = {&e.name, &e.folder, &e.source};
         const ImU32 colC[3] = {c.P.text, c.P.textDim, c.P.textDim};
         for (int k = 0; k < 3; ++k) {
           const float x1 = k < 2 ? cx[k + 1] - c.s(8) : p0.x + c.s(lw);
-          dl->PushClipRect(ImVec2(cx[k], p0.y), ImVec2(x1, p0.y + rowH), true);
+          // (from a little left of the text: a W or A overhangs its start, and a clip at the text's own x trims it)
+          dl->PushClipRect(ImVec2(cx[k] - c.s(M(4)), p0.y), ImVec2(x1, p0.y + rowH), true);
           if (k == 1) {  // the folder as a tag
             const float ts = fsz * 0.86f, tw = f->CalcTextSizeA(ts, 1e9f, 0, cols[k]->c_str()).x;
             dl->AddRectFilled(ImVec2(cx[k], p0.y + rowH * 0.5f - c.s(M(9))), ImVec2(cx[k] + tw + c.s(M(14)), p0.y + rowH * 0.5f + c.s(M(9))),
                               theme::mix(c.P.panelHi, c.P.accent, 0.14f), c.s(M(4)));
-            dl->AddText(f, ts, ImVec2(cx[k] + c.s(M(7)), p0.y + (rowH - ts) * 0.5f), colC[k], cols[k]->c_str());
+            dl->AddText(f, ts, ImVec2(cx[k] + c.s(M(7)), c.p(0, lineTop(c, mid, T(12) * 0.86f)).y), colC[k], cols[k]->c_str());
           } else {
             dl->AddText(f, fsz, ImVec2(cx[k], ty), colC[k], cols[k]->c_str());
           }
@@ -736,6 +759,11 @@ void presetBrowser(Ctx& c) {
         ImGui::PopID();
       }
     }
+    if (fadeOn)  // the list's own ground (drawn under it above); not over the scrollbar
+      gl::ui::listBottomFade(dl, devRows.x0, devRows.y1, devRows.x1 - (ImGui::GetScrollMaxY() > 0 ? ImGui::GetStyle().ScrollbarSize : 0.0f), fadeH,
+                         theme::mix(c.P.panel, c.P.frame, 0.3f));
+    if (std::getenv("GL_PLASMA_LISTEDGE"))
+      std::fprintf(stderr, "plasma list edge: near %d faded %d fade %d\n", nearEdge, nearFaded, fadeOn ? 1 : 0);
     if (ImGui::IsWindowFocused() && !shown.empty()) {
       if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) moveTo = std::min(static_cast<int>(shown.size()) - 1, sel + 1);
       if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) moveTo = std::max(0, sel - 1);
@@ -773,17 +801,18 @@ void presetBrowser(Ctx& c) {
     if (has) {
       const BrowserRow& e = all.rows[ei];
       c.dl->PushClipRect(c.p(x, iy), c.p(x + w, iy + M(24)), true);
-      text(c, x, iy + M(10) - T(15) * 0.68f, e.name.c_str(), c.P.text, T(15), true);
+      textL(c, x, iy + M(10), e.name.c_str(), c.P.text, T(15), true);
       const float nw = textW(c, e.name.c_str(), T(15), true);
-      text(c, x + nw + M(8), iy + M(11) - T(11) * 0.68f, (e.source + ", " + e.folder).c_str(), c.P.textFaint, T(11), false);
+      textL(c, x + nw + M(8), iy + M(10), (e.source == e.folder ? e.source : e.source + ", " + e.folder).c_str(), c.P.textFaint, T(11), false, T(15));
       c.dl->PopClipRect();
     } else {
-      text(c, x, iy + M(10) - T(12) * 0.68f, "Choose a sound", c.P.textFaint, T(12), false);
+      textL(c, x, iy + M(10), "Choose a sound", c.P.textFaint, T(12), false);
     }
     // what it sounds like: the open sound's first layer (Up / Down open the sounds as you go)
     const float wy = iy + M(24), wh = M(200);
     wellLook(c, x, wy, w, wh);
-    gridLook(c, x, wy, w, wh, 8, 4, true);
+    const bool words = has && all.rows[ei].name != c.m.presetName;  // (no grid behind them: its middle line ran through the words)
+    if (!words) gridLook(c, x, wy, w, wh, 8, 4, true);
     capsText(c, x + M(9), wy + M(8), "What it sounds like", c.P.textFaint, T(9), M(1));
     if (has && all.rows[ei].name == c.m.presetName) {
       for (int o = 0; o < 3; ++o)
@@ -791,19 +820,19 @@ void presetBrowser(Ctx& c) {
           layerPicture(c, o, x + M(4), wy + M(22), w - M(8), wh - M(26));
           break;
         }
-    } else if (has) {
-      textC(c, x + w * 0.5f, wy + wh * 0.5f - T(11) * 0.68f, "Double-click or Enter to hear it", c.P.textFaint, T(11), false);
+    } else if (words) {
+      textC(c, x + w * 0.5f, lineTop(c, wy + wh * 0.5f, T(11)), "Double-click or Enter to hear it", c.P.textFaint, T(11), false);
     }
     float ty = wy + wh + M(12);
     if (has) {  // its folder, source, style, and author as tags
       float tx = x;
       const Entry& ent = all.entries[ei];
       for (const std::string* t : {&all.rows[ei].folder, &all.rows[ei].source, &ent.style, &ent.author}) {
-        if (t->empty()) continue;
+        if (t->empty() || (t == &all.rows[ei].source && *t == all.rows[ei].folder)) continue;  // (folder and source the same: said once)
         const float tw = textW(c, t->c_str(), T(10.5f), false) + M(18);
         if (tx + tw > x + w) continue;
         c.dl->AddRect(c.p(tx, ty), c.p(tx + tw, ty + M(20)), c.P.line, c.s(M(10)));
-        text(c, tx + M(9), ty + M(10) - T(10.5f) * 0.68f, t->c_str(), c.P.textDim, T(10.5f), false);
+        textL(c, tx + M(9), ty + M(10), t->c_str(), c.P.textDim, T(10.5f), false);
         tx += tw + M(6);
       }
       ty += M(30);

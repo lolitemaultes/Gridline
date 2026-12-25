@@ -1,0 +1,401 @@
+--- topic
+id: plugin[gl.membranepad]
+kind: window
+title: Membrane Pad
+summary: A single physically modelled drum: a mallet striking a membrane.
+keywords: [drum, membrane, physical model, percussion]
+tags: [plugins, instruments]
+status: draft
+---
+Mallet, membrane, a low cut, an added sine, a mid band and a high shelf shape the hit, with lo-fi, hold and four velocity routes. There are two engines: Modal plays the drum from the keys like an instrument, and Reference, the default for new pads, plays it at a fixed pitch.
+
+--- topic
+id: plugin[gl.membranepad]/params/malletRetrigger
+kind: pluginParam
+param: 0
+title: Mallet retrigger
+summary: Adds a second mallet hit, or in Reference makes every hit's noise the same.
+keywords: [retrigger, mallet, flam]
+tags: [plugins, instruments]
+status: draft
+---
+In Modal, a second, softer hit follows just after the first. In Reference, every hit starts its noise from the same point, set by noise pattern.
+
+--- topic
+id: plugin[gl.membranepad]/params/midRepeat
+kind: pluginParam
+param: 1
+title: Mid repeat
+summary: Restarts the middle band's envelope after each hit, for a clap-like sound.
+keywords: [repeat, clap, mid]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/malletLevel
+kind: pluginParam
+param: 2
+title: Mallet level
+summary: How hard the mallet strikes, from −80 dB to full.
+keywords: [mallet, level, strike]
+tags: [plugins, instruments]
+status: draft
+---
+In Modal a harder strike also bends a slack membrane further.
+
+--- topic
+id: plugin[gl.membranepad]/params/malletDecay
+kind: pluginParam
+param: 3
+title: Mallet decay
+summary: How long the mallet's strike lasts; higher is longer.
+keywords: [mallet, decay]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/malletNoise
+kind: pluginParam
+param: 4
+title: Mallet noise
+summary: Blends the mallet's click into a noise burst.
+keywords: [mallet, noise]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/noisePattern
+kind: pluginParam
+param: 5
+title: Noise pattern
+summary: Picks which random noise the mallet uses.
+keywords: [noise, pattern, seed]
+tags: [plugins, instruments]
+status: draft
+---
+In Modal each hit still varies a little. In Reference it only acts with mallet retrigger on.
+
+--- topic
+id: plugin[gl.membranepad]/params/membraneDecay
+kind: pluginParam
+param: 6
+title: Membrane decay
+summary: How long the membrane rings after a hit.
+keywords: [membrane, decay, ring]
+tags: [plugins, instruments]
+status: draft
+---
+In Modal, from 20 ms to about 5 s.
+
+--- topic
+id: plugin[gl.membranepad]/params/membraneCutoff
+kind: pluginParam
+param: 7
+title: Membrane cutoff
+summary: How bright the membrane rings; lower settings dull the upper tones.
+keywords: [membrane, cutoff, brightness]
+tags: [plugins, instruments]
+status: draft
+---
+In Reference, higher also rings longer.
+
+--- topic
+id: plugin[gl.membranepad]/params/tension
+kind: pluginParam
+param: 8
+title: Tension
+summary: How tight the membrane is.
+keywords: [tension, tune]
+tags: [plugins, instruments]
+status: draft
+---
+In Modal it tunes the drum up to 18 semitones either way, and a slack membrane starts sharp and settles. In Reference it changes how the tones are spread.
+
+--- topic
+id: plugin[gl.membranepad]/params/strikePhase
+kind: pluginParam
+param: 9
+title: Strike phase
+summary: Where the mallet hits, which changes the mix of tones.
+keywords: [strike, position, phase]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/material
+kind: pluginParam
+param: 10
+title: Material
+summary: Changes the membrane's material, from soft to stiff and metallic.
+keywords: [material, timbre]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/size
+kind: pluginParam
+param: 11
+title: Size
+summary: How big the drum is; bigger is lower.
+keywords: [size, pitch]
+tags: [plugins, instruments]
+status: draft
+---
+In Modal it spans 4.5 octaves.
+
+--- topic
+id: plugin[gl.membranepad]/params/shape
+kind: pluginParam
+param: 12
+title: Shape
+summary: Changes the drum's shape and how many tones it has.
+keywords: [shape, timbre]
+tags: [plugins, instruments]
+status: draft
+---
+In Reference it sets how many lines are heard, shown in the read-out.
+
+--- topic
+id: plugin[gl.membranepad]/params/lowFreq
+kind: pluginParam
+param: 13
+title: Low freq
+summary: Cuts the lows below this frequency, up to about 8 kHz; 0 is off.
+keywords: [low cut, high-pass]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/lowReso
+kind: pluginParam
+param: 14
+title: Low reso
+summary: How sharply the low cut peaks at its frequency.
+keywords: [low cut, resonance, q]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/sineFreq
+kind: pluginParam
+param: 15
+title: Sine freq
+summary: The frequency of the extra sine tone, about 60 Hz to 1.5 kHz.
+keywords: [sine, frequency, sub]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/sineDecay
+kind: pluginParam
+param: 16
+title: Sine decay
+summary: How the sine tone dies away, or in Reference how fast its pitch falls.
+keywords: [sine, decay, sweep]
+tags: [plugins, instruments]
+status: draft
+---
+In Modal, higher makes the sine tone shorter.
+
+--- topic
+id: plugin[gl.membranepad]/params/sineLevel
+kind: pluginParam
+param: 17
+title: Sine level
+summary: How loud the extra sine tone is; at 0 it is off.
+keywords: [sine, level, sub]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/midFreq
+kind: pluginParam
+param: 18
+title: Mid freq
+summary: The centre of the middle band.
+keywords: [mid, frequency, eq]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/midLevel
+kind: pluginParam
+param: 19
+title: Mid level
+summary: Boosts or cuts the middle band by up to 16 dB.
+keywords: [mid, level, eq]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/midReso
+kind: pluginParam
+param: 20
+title: Mid reso
+summary: How narrow the middle band is.
+keywords: [mid, resonance, width]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/midFreqMod
+kind: pluginParam
+param: 21
+title: Mid freq mod
+summary: How far the mid envelope moves the middle band's frequency, up or down.
+keywords: [mid, envelope, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none.
+
+--- topic
+id: plugin[gl.membranepad]/params/midLevelMod
+kind: pluginParam
+param: 22
+title: Mid level mod
+summary: How far the mid envelope raises or lowers the middle band, up to 24 dB.
+keywords: [mid, envelope, level]
+tags: [plugins, instruments]
+status: draft
+---
+The middle is none.
+
+--- topic
+id: plugin[gl.membranepad]/params/midAttack
+kind: pluginParam
+param: 23
+title: Mid attack
+summary: How slowly the mid envelope rises after a hit.
+keywords: [mid, envelope, attack]
+tags: [plugins, instruments]
+status: draft
+---
+In Modal it then falls with the ring; in Reference it stays up.
+
+--- topic
+id: plugin[gl.membranepad]/params/highFreq
+kind: pluginParam
+param: 24
+title: High freq
+summary: Where the high shelf starts, from about 250 Hz to 4.4 kHz.
+keywords: [high, shelf, frequency]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/highLevel
+kind: pluginParam
+param: 25
+title: High level
+summary: Boosts or cuts the highs by up to 18 dB.
+keywords: [high, shelf, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/highReso
+kind: pluginParam
+param: 26
+title: High reso
+summary: How sharp the high shelf's edge is.
+keywords: [high, resonance]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/loFi
+kind: pluginParam
+param: 27
+title: Lo-fi
+summary: Lowers the bit depth for a gritty sound; at 0 it is off.
+keywords: [lo-fi, bit depth, crush]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/hold
+kind: pluginParam
+param: 28
+title: Hold
+summary: How long the drum sounds before it is faded out, up to 3 seconds.
+keywords: [hold, gate, length]
+tags: [plugins, instruments]
+status: draft
+---
+Letting go of the key does not stop the drum; this does.
+
+--- topic
+id: plugin[gl.membranepad]/params/pitch
+kind: pluginParam
+param: 29
+title: Pitch
+summary: Tunes the whole drum up or down by up to 12 semitones.
+keywords: [pitch, tune]
+tags: [plugins, instruments]
+status: draft
+---
+In Reference it speeds up or slows down the whole drum, like a tape, and the keys you play do not change the pitch. In Modal the keys play it like an instrument.
+
+--- topic
+id: plugin[gl.membranepad]/params/velocity{n}To
+kind: pluginParam
+param: 30
+title: Velocity {n} to
+summary: Which control velocity {n} moves.
+keywords: [velocity, target, route]
+tags: [plugins, instruments]
+status: draft
+---
+Velocity only changes the sound through these routes; route 1 starts on mallet level.
+
+--- topic
+id: plugin[gl.membranepad]/params/velocity{n}Amount
+kind: pluginParam
+param: 34
+title: Velocity {n} amount
+summary: How far velocity {n} moves its control.
+keywords: [velocity, amount]
+tags: [plugins, instruments]
+status: draft
+---
+Modal adds this much at full velocity. Reference moves the control towards this value as you play harder.
+
+--- topic
+id: plugin[gl.membranepad]/params/output
+kind: pluginParam
+param: 38
+title: Output
+summary: The drum's output level.
+keywords: [output, volume, level]
+tags: [plugins, instruments]
+status: draft
+---
+
+--- topic
+id: plugin[gl.membranepad]/params/engine
+kind: pluginParam
+param: 39
+title: Engine
+summary: Modal plays the drum from the keys; Reference models it at a fixed pitch.
+keywords: [engine, modal, reference]
+tags: [plugins, instruments]
+status: draft
+---
+New pads start on Reference.

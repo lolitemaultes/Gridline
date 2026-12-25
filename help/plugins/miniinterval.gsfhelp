@@ -1,0 +1,65 @@
+--- topic
+id: plugin[gl.miniinterval]
+kind: window
+title: Interval
+summary: A grain pitch shifter that shifts by up to 24 semitones.
+keywords: [pitch shift, grains, transpose, harmony]
+tags: [plugins, effects]
+status: draft
+---
+Pitch and Fine set the shift, and Grain sets the grain length: shorter is tighter, longer is smoother. Jitter varies the grains at random.
+
+--- topic
+id: plugin[gl.miniinterval]/params/pitch
+kind: pluginParam
+param: 0
+title: Pitch
+summary: Shifts the pitch by up to 24 semitones.
+keywords: [pitch, shift]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniinterval]/params/fine
+kind: pluginParam
+param: 1
+title: Fine
+summary: Shifts the pitch by up to 100 cents.
+keywords: [fine, cents]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniinterval]/params/grain
+kind: pluginParam
+param: 2
+title: Grain
+summary: How long each grain is: shorter is tighter, longer is smoother.
+keywords: [grain, length]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniinterval]/params/jitter
+kind: pluginParam
+param: 3
+title: Jitter
+summary: Varies the grains at random.
+keywords: [jitter, random]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.miniinterval]/params/mix
+kind: pluginParam
+param: 4
+title: Mix
+summary: How much of the effect is heard against the dry sound.
+keywords: [mix, dry, wet]
+tags: [plugins, effects]
+status: draft
+---

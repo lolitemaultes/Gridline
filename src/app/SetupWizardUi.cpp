@@ -1,4 +1,7 @@
 // Gridline - K-105: First-run setup wizard (see SetupWizardUi.h).
+#include "A11yKeys.h"
+#include "A11yTree.h"
+#include "GsfLive.h"
 #include "SetupWizardUi.h"
 #include <algorithm>
 #include <cmath>
@@ -37,6 +40,7 @@ struct WizardState {
   bool open = false;
   bool firstRun = false;
   int step = 0;
+  int saidStep = -1;  // the page a screen reader heard of last (-1: just opened, the window's title is read)
   bool scanPluginsNow = false;
   bool scanStartedHere = false;
   double testToneUntil = -1.0;
@@ -118,7 +122,7 @@ void drawLookMiniPreview(ImDrawList* dl, ImVec2 p0, ImVec2 p1, LookPreset preset
 
   const float w = p1.x - p0.x;
   const float h = p1.y - p0.y;
-  const float rad = theme::kRadiusLg;
+  const float rad = theme::radiusLg();
   dl->AddRectFilled(p0, p1, mp.surface950, rad);
 
   // Top chrome bar
@@ -191,11 +195,27 @@ void drawLookMiniPreview(ImDrawList* dl, ImVec2 p0, ImVec2 p1, LookPreset preset
   dl->AddRect(p0, p1, mp.lineStrong, rad);
 }
 
+std::string stepName(int i, const char* label) {
+  char at[48];
+  std::snprintf(at, sizeof at, tr("Step %d of %d"), i + 1, setuptour::kWizardStepCount);  // count-ok
+  return std::string(at) + ": " + label;
+}
+// A card of a page, for a screen reader: its title, what it is about, and whether it is the choice made.
+void cardNode(a11y::Role role, const char* title, const char* about, bool chosen) {
+  if (!a11ytree::collecting()) return;
+  a11ytree::node(role, title);
+  a11ytree::hint(about);
+  if (chosen) a11ytree::states(a11y::state::Selected | a11y::state::Checked);
+}
+
 void drawStepPills(App& a, ImDrawList* dl, ImVec2 origin, float width) {
   const auto& P = theme::pal();
   const WizardState& s = st();
   static const char* const kLabels[setuptour::kWizardStepCount] = {
-      i18n::N_("Workspace"), i18n::N_("Look"), i18n::N_("Audio"), i18n::N_("Start")};
+      i18n::N_("Workspace"), i18n::N_("Look"), i18n::N_("Audio"), C_("begin", "Start")};
+
+  if (s.saidStep >= 0 && s.saidStep != s.step) a11y::announcer().push(stepName(s.step, tr(kLabels[s.step])), a.now);
+  st().saidStep = s.step;
 
   const int n = setuptour::kWizardStepCount;
   const float pillH = 28.0f;
@@ -217,12 +237,18 @@ void drawStepPills(App& a, ImDrawList* dl, ImVec2 origin, float width) {
     ImGui::SetCursorScreenPos(p0);
     ImGui::PushID(i);
     const bool clicked = ImGui::InvisibleButton("##step_pill", ImVec2(pillW, pillH));
+    gsf::live::item(("steps/step[#step:" + std::to_string(i + 1) + "]").c_str());  // K-482 H1
     const bool hov = ImGui::IsItemHovered();
+    const ImGuiID pill = ImGui::GetItemID();
     ImGui::PopID();
     if (clicked) st().step = i;
 
     const bool active = (i == s.step);
     const bool done = (i < s.step);
+    if (a11ytree::collecting()) {
+      a11ytree::nodeFor(pill, a11y::Role::Button, stepName(i, tr(kLabels[i])), done ? tr(C_("step", "done")) : active ? tr(C_("step", "current")) : "");
+      if (active) a11ytree::statesFor(pill, a11y::state::Selected);
+    }
     const ImU32 bg = active ? P.accent
                      : done ? theme::mix(P.surface800, P.accent, hov ? 0.28f : 0.16f)
                             : (hov ? P.surface700 : P.surface800);
@@ -268,7 +294,9 @@ void drawStepWorkspace(App& a, float width) {
   ImGui::PopTextWrapPos();
   ImGui::Dummy(ImVec2(0, theme::kS3));
 
-  // 2x2 grid of crisp visual mini-preview cards using layoutui::drawPreview (fits cleanly with no scrollbar).
+  // The offered layouts' mini-preview cards, using layoutui::drawPreview (fits cleanly with no scrollbar).
+  // K-534 D5-R6: Studio and the Tracker (the retired Clips and Smooth are not offered): with two, one centred
+  // column at the cards' size, so the step fills the box as the 2x2 grid did (the box is every step's size).
   const float gap = theme::kS3;
   const float cardW = std::floor((width - gap) * 0.5f);
   const float thumbH = std::floor(cardW * 0.30f);
@@ -276,40 +304,44 @@ void drawStepWorkspace(App& a, float width) {
   const layout::Preset cur = layoutui::active();
   const ImVec2 base = ImGui::GetCursorScreenPos();
 
-  for (int i = 0; i < layout::kPresetCount; ++i) {
-    const auto preset = static_cast<layout::Preset>(i);
-    const int col = i % 2;
-    const int row = i / 2;
-    const ImVec2 p0(base.x + static_cast<float>(col) * (cardW + gap), base.y + static_cast<float>(row) * (cardH + gap));
+  layout::Preset offered[layout::kPresetCount];
+  const int nOffered = layoutui::offered(offered);
+  for (int k = 0; k < nOffered; ++k) {
+    const auto preset = offered[k];
+    const int i = static_cast<int>(preset);
+    const int cols = nOffered <= 2 ? 1 : 2;
+    const int col = k % cols;
+    const int row = k / cols;
+    const float x0 = cols == 1 ? std::round(base.x + (width - cardW) * 0.5f) : base.x;
+    const ImVec2 p0(x0 + static_cast<float>(col) * (cardW + gap), base.y + static_cast<float>(row) * (cardH + gap));
     const ImVec2 p1(p0.x + cardW, p0.y + cardH);
 
     ImGui::SetCursorScreenPos(p0);
     ImGui::PushID(i);
     const bool clicked = ImGui::InvisibleButton("##ws_card", ImVec2(cardW, cardH));
+    gsf::live::item(("layouts/layout[#layout:" + std::to_string(i) + "]").c_str());  // K-482 H1: a layout preset
     const bool hov = ImGui::IsItemHovered();
     ImGui::PopID();
 
     if (clicked) layoutui::choose(a, preset, layout::linkedFromSettings(a.settings));
 
     const bool sel = (preset == cur);
+    if (sel || k == 0) a11ykeys::firstStop();
+    cardNode(a11y::Role::Radio, tr(layout::displayName(preset)), layout::blurb(preset), sel);
     const ImU32 cardBg = sel ? theme::mix(P.surface800, P.accent, 0.10f) : (hov ? P.surface700 : P.surface800);
     const ImU32 border = sel ? P.accent : (hov ? P.lineStrong : P.line);
-    dl->AddRectFilled(p0, p1, cardBg, theme::kRadiusLg + 2.0f);
+    dl->AddRectFilled(p0, p1, cardBg, theme::radiusLg() + 2.0f);
 
     // Mini layout preview
     const ImVec2 t0(p0.x + 8.0f, p0.y + 8.0f);
     const ImVec2 t1(p1.x - 8.0f, p0.y + 8.0f + thumbH);
     layoutui::drawPreview(dl, t0, t1, preset);
-    dl->AddRect(t0, t1, P.line, theme::kRadius);
+    dl->AddRect(t0, t1, P.line, theme::radius());
 
     // Title + selected check pill
     const float textY = t1.y + 8.0f;
     const char* name = tr(layout::displayName(preset));
     dl->AddText(a.fontBold, theme::kFontBody, ImVec2(std::round(p0.x + 12.0f), std::round(textY)), P.text, name);
-    if (layout::isBeta(preset)) {  // still being finished: the Beta tag after the name
-      const float nameW = a.fontBold->CalcTextSizeA(theme::kFontBody, FLT_MAX, 0, name).x;
-      ui::BetaBadge(dl, ImVec2(std::round(p0.x + 12.0f + nameW + 8.0f), std::round(textY)), 16.0f);
-    }
     if (sel) {
       const float br = 9.0f;
       const ImVec2 bc(p1.x - 18.0f, std::round(textY + 8.0f));
@@ -322,9 +354,10 @@ void drawStepWorkspace(App& a, float width) {
     dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(std::round(p0.x + 12.0f), std::round(textY + 19.0f)),
                 P.textDim, blurb, nullptr, cardW - 24.0f);
 
-    dl->AddRect(p0, p1, border, theme::kRadiusLg + 2.0f, 0, sel ? 2.0f : 1.0f);
+    dl->AddRect(p0, p1, border, theme::radiusLg() + 2.0f, 0, sel ? 2.0f : 1.0f);
   }
-  ImGui::SetCursorScreenPos(ImVec2(base.x, base.y + 2.0f * cardH + gap + theme::kS2));
+  const int rows = nOffered <= 2 ? nOffered : (nOffered + 1) / 2;
+  ImGui::SetCursorScreenPos(ImVec2(base.x, base.y + static_cast<float>(rows) * cardH + static_cast<float>(rows - 1) * gap + theme::kS2));
   ImGui::Dummy(ImVec2(1, 1));
 }
 
@@ -368,9 +401,11 @@ void drawStepLook(App& a, float width) {
     }
 
     const bool sel = (preset == activeLook);
+    if (sel || i == 0) a11ykeys::firstStop();
+    cardNode(a11y::Role::Radio, tr(sp.name), sp.blurb, sel);
     const ImU32 cardBg = sel ? theme::mix(P.surface800, P.accent, 0.10f) : (hov ? P.surface700 : P.surface800);
     const ImU32 border = sel ? P.accent : (hov ? P.lineStrong : P.line);
-    dl->AddRectFilled(p0, p1, cardBg, theme::kRadiusLg + 2.0f);
+    dl->AddRectFilled(p0, p1, cardBg, theme::radiusLg() + 2.0f);
 
     const ImVec2 t0(p0.x + 8.0f, p0.y + 8.0f);
     const ImVec2 t1(p1.x - 8.0f, p0.y + 8.0f + thumbH);
@@ -387,7 +422,7 @@ void drawStepLook(App& a, float width) {
     dl->AddText(a.fontRegular, theme::kFontCaption, ImVec2(std::round(p0.x + 12.0f), std::round(textY + 19.0f)),
                 P.textDim, tr(sp.blurb), nullptr, cardW - 24.0f);
 
-    dl->AddRect(p0, p1, border, theme::kRadiusLg + 2.0f, 0, sel ? 2.0f : 1.0f);
+    dl->AddRect(p0, p1, border, theme::radiusLg() + 2.0f, 0, sel ? 2.0f : 1.0f);
   }
   ImGui::SetCursorScreenPos(ImVec2(base.x, base.y + 2.0f * cardH + gap + theme::kS2));
 
@@ -419,7 +454,7 @@ void drawStepAudio(App& a, float width) {
   // Audio card
   ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface800));
   ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(P.line));
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::kRadiusLg + 2.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::radiusLg() + 2.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
   if (ImGui::BeginChild("##wiz_audio_card", ImVec2(width, 206.0f), ImGuiChildFlags_Borders)) {
     const float fieldW = std::min(340.0f, std::max(180.0f, width - 210.0f));
@@ -433,7 +468,9 @@ void drawStepAudio(App& a, float width) {
     // Output device
     ui::FormLabelFit(tr("Output device"), labelX, P.textDim);
     const std::string devLabel = a.audioDevice.empty() ? std::string(tr("System default")) : a.audioDevice;
-    if (ui::BeginCombo("##wiz_dev", devLabel.c_str(), fieldW)) {
+    const bool devOpen = ui::BeginCombo("##wiz_dev", devLabel.c_str(), fieldW);
+    if (!devOpen) a11ykeys::firstStop();
+    if (devOpen) {
       if (ImGui::Selectable(tr("System default"), a.audioDevice.empty())) {
         cfg.set("audio.device", std::string());
         a.audioDevice.clear();
@@ -471,11 +508,11 @@ void drawStepAudio(App& a, float width) {
     static constexpr int kBufs[] = {64, 128, 256, 512, 1024, 2048};
     ui::FormLabelFit(tr("Buffer size"), labelX, P.textDim);
     char curBuf[32];
-    std::snprintf(curBuf, sizeof curBuf, tr("%d samples"), a.audioBuffer);
+    std::snprintf(curBuf, sizeof curBuf, "%s", i18n::plural(a.audioBuffer, "%d sample", "%d samples").c_str());
     if (ui::BeginCombo("##wiz_buf", curBuf, 160.0f)) {
       for (int b : kBufs) {
         char buf[32];
-        std::snprintf(buf, sizeof buf, tr("%d samples"), b);
+        std::snprintf(buf, sizeof buf, "%s", i18n::plural(b, "%d sample", "%d samples").c_str());
         if (ImGui::Selectable(buf, b == a.audioBuffer)) {
           cfg.set("audio.bufferFrames", b);
           a.audioBuffer = b;
@@ -511,7 +548,7 @@ void drawStepAudio(App& a, float width) {
   // Installed plugins card
   ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface800));
   ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(P.line));
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::kRadiusLg + 2.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, theme::radiusLg() + 2.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
   if (ImGui::BeginChild("##wiz_plug_card", ImVec2(width, 94.0f), ImGuiChildFlags_Borders)) {
     ImGui::PushFont(a.fontMono, theme::kFontLabel);
@@ -567,8 +604,8 @@ void drawStepReady(App& a, float width) {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float h = 34.0f;
     const ImVec2 p1(p0.x + width, p0.y + h);
-    dl->AddRectFilled(p0, p1, P.surface800, theme::kRadiusLg);
-    dl->AddRect(p0, p1, P.line, theme::kRadiusLg);
+    dl->AddRectFilled(p0, p1, P.surface800, theme::radiusLg());
+    dl->AddRect(p0, p1, P.line, theme::radiusLg());
     ui::drawIcon(dl, ui::Icon::Check, ImVec2(p0.x + 18.0f, p0.y + h * 0.5f), 14.0f, P.led);
     const float ty = theme::textTop(a.fontMono, theme::kFontCaption, p0.y, h);
     theme::textEllipsis(dl, a.fontMono, theme::kFontCaption, ImVec2(p0.x + 34.0f, ty), width - 46.0f, P.text, summary);
@@ -598,6 +635,8 @@ void drawStepReady(App& a, float width) {
 
     ImGui::PushID(200 + i);
     const bool clicked = ImGui::InvisibleButton("##ready_act", ImVec2(width, h));
+    if (i == 0) a11ykeys::firstStop();
+    cardNode(a11y::Role::Button, tr(cards[i].title), cards[i].desc, false);
     const bool hov = ImGui::IsItemHovered();
     ImGui::PopID();
 
@@ -605,8 +644,8 @@ void drawStepReady(App& a, float width) {
                          ? theme::mix(P.surface800, P.accent, hov ? 0.24f : 0.14f)
                          : (hov ? P.surface700 : P.surface800);
     const ImU32 border = cards[i].primary ? P.accent : (hov ? P.lineStrong : P.line);
-    dl->AddRectFilled(p0, p1, bg, theme::kRadiusLg + 2.0f);
-    dl->AddRect(p0, p1, border, theme::kRadiusLg + 2.0f, 0, cards[i].primary ? 1.8f : 1.0f);
+    dl->AddRectFilled(p0, p1, bg, theme::radiusLg() + 2.0f);
+    dl->AddRect(p0, p1, border, theme::radiusLg() + 2.0f, 0, cards[i].primary ? 1.8f : 1.0f);
 
     // Icon badge
     const float badgeSz = 36.0f;
@@ -614,7 +653,7 @@ void drawStepReady(App& a, float width) {
     const ImU32 badgeBg = cards[i].primary ? P.accent : P.surface700;
     const ImU32 iconCol = cards[i].primary ? theme::contrastText(P.accent) : P.text;
     dl->AddRectFilled(ImVec2(ic.x - badgeSz * 0.5f, ic.y - badgeSz * 0.5f),
-                      ImVec2(ic.x + badgeSz * 0.5f, ic.y + badgeSz * 0.5f), badgeBg, theme::kRadiusLg);
+                      ImVec2(ic.x + badgeSz * 0.5f, ic.y + badgeSz * 0.5f), badgeBg, theme::radiusLg());
     ui::drawIcon(dl, cards[i].icon, ic, 18.0f, iconCol);
 
     const float tx = p0.x + 64.0f;
@@ -653,6 +692,7 @@ void open(App& a, bool firstRun) {
   s.open = true;
   s.firstRun = firstRun;
   s.step = 0;
+  s.saidStep = -1;
   s.scanStartedHere = false;
   s.scanPluginsNow = false;
   s.testToneUntil = -1.0;
@@ -709,7 +749,7 @@ void draw(App& a) {
   ImGui::SetNextWindowViewport(vp->ID);
 
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 20.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme::kRadiusLg + 6.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme::radiusLg() + 6.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::vec(P.surface900));
   ImGui::PushStyleColor(ImGuiCol_Border, theme::vec(P.lineStrong));
@@ -718,17 +758,19 @@ void draw(App& a) {
                                  ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings;
   if (ImGui::Begin("##setup_wizard", nullptr, flags)) {
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+    a11ykeys::overlay(true);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float innerW = ImGui::GetContentRegionAvail().x;
     const ImVec2 topPos = ImGui::GetCursorScreenPos();
 
     // Soft top accent bar
     dl->AddRectFilled(ImVec2(pos.x + 1.0f, pos.y + 1.0f), ImVec2(pos.x + winW - 1.0f, pos.y + 4.0f), P.accent,
-                      theme::kRadiusLg + 5.0f, ImDrawFlags_RoundCornersTop);
+                      theme::radiusLg() + 5.0f, ImDrawFlags_RoundCornersTop);
 
     // Header: Gridline mark + Title + Skip button
     theme::drawMark(dl, ImVec2(topPos.x, topPos.y + 2.0f), 26.0f, P.logo, P.surface900);
     const char* title = s.firstRun ? tr("Welcome to Gridline") : tr("Gridline setup wizard");
+    a11ytree::windowTitle(title);
     dl->AddText(a.fontBold, 19.0f, ImVec2(std::round(topPos.x + 36.0f), std::round(topPos.y + 4.0f)), P.text, title);
 
     const float skipW = ui::TextButtonWidth("Skip");
@@ -774,7 +816,7 @@ void draw(App& a) {
       const float btnY = footY + 12.0f;
       if (s.step > 0) {
         ImGui::SetCursorScreenPos(ImVec2(topPos.x, btnY));
-        if (ui::TextButton("Back", false, 84.0f)) s.step = std::max(0, s.step - 1);
+        if (ui::TextButton(C_("go back", "Back"), false, 84.0f)) s.step = std::max(0, s.step - 1);
       }
 
       char stepNote[48];
@@ -794,7 +836,7 @@ void draw(App& a) {
     }
 
     // Esc dismisses cleanly when no popup is open inside the wizard.
-    if (s.open && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+    if (s.open && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) && !keys::escapeBusy() &&
         keys::escapePressed()) {
       finishWizard(a, true);
     }

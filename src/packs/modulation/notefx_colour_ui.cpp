@@ -87,13 +87,16 @@ void colourEditorB(EditTarget& e) {
       const float yy = gy + g * rh;
       if (g % 2 == 0) cv.dl->AddRectFilled(cv.p(x0 + 8, yy), cv.p(x0 + W - 8, yy + rh), theme::withAlpha(cv.c.text, 0.035f), cv.d(3.0f));
       const ImU32 sw = src == CsNoteColour ? nfx::groupColour(e, g) : theme::withAlpha(hot, 0.25f + 0.75f * g / 15.0f);
-      cv.dl->AddRectFilled(cv.p(x0 + 14, yy + 5), cv.p(x0 + 26, yy + 17), sw, cv.d(3.0f));
+      const float mid = std::round(cv.p(0, yy + rh * 0.5f).y);  // the row's middle on a whole pixel: the square, the name and the dots
+      cv.dl->AddRectFilled(ImVec2(cv.p(x0 + 14, 0).x, mid - cv.d(6.0f)), ImVec2(cv.p(x0 + 26, 0).x, mid + cv.d(6.0f)), sw, cv.d(3.0f));
       const std::string gn = groupName(src, g);
       cv.dl->PushClipRect(cv.p(x0 + 30, yy), cv.p(gx - 4, yy + rh), true);
-      lg::text(cv, nullptr, 10.5f, x0 + 32, yy + 4, cv.c.textDim, gn.c_str());
+      ImGui::PushFont(nullptr, cv.font(10.5f));
+      cv.dl->AddText(ImVec2(cv.p(x0 + 32, 0).x, theme::textTop(ImGui::GetFont(), ImGui::GetFontSize(), mid - cv.d(11.0f), cv.d(22.0f))), cv.c.textDim, gn.c_str());
+      ImGui::PopFont();
       cv.dl->PopClipRect();
       for (int j = 0; j < kOuts; ++j) {
-        const ImVec2 c = cv.p(gx + (j + 0.5f) * cw, yy + rh * 0.5f);
+        const ImVec2 c(cv.p(gx + (j + 0.5f) * cw, 0).x, mid);
         if (dest[g] == j) {
           const ImU32 col = j == 9 ? cv.c.danger : hot;
           if (cv.c.dark) cv.dl->AddCircleFilled(c, cv.d(7.0f), theme::withAlpha(col, 0.22f), 16);
@@ -109,6 +112,7 @@ void colourEditorB(EditTarget& e) {
     const ImVec2 m0 = cv.p(gx, gy), m1 = cv.p(gx + cw * kOuts, gy + 16 * rh);
     ImGui::SetCursorScreenPos(m0);
     ImGui::InvisibleButton("##matrix", ImVec2(m1.x - m0.x, m1.y - m0.y));
+    if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Groups \xE2\x86\x92 outputs"));  // K-475 A8c: the card's title
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     const ImGuiIO& io = ImGui::GetIO();
     const float mx = (io.MousePos.x - cv.o.x) / cv.s, my = (io.MousePos.y - cv.o.y) / cv.s;
@@ -138,7 +142,7 @@ void colourEditorB(EditTarget& e) {
       const int c = act ? strokeCol : col;
       cv.dl->AddRect(cv.p(gx + c * cw + 1, gy + row * rh + 1), cv.p(gx + (c + 1) * cw - 1, gy + (row + 1) * rh - 1), theme::withAlpha(cv.c.text, 0.5f), cv.d(3.0f), 0, 1.0f);
       nfx::readout(a, groupName(src, row) + " \xE2\x86\x92 " + outName[c] + (dest[row] == c ? std::string(i18n::tr(" (now)")) : std::string()),
-                   "click or drag down a column, scroll a row, double-click: here");
+                   "click or drag down a column, scroll a row, double-click: here", m0, m1);
     }
   }
   dusk::end(cv);

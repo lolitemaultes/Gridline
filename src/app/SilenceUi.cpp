@@ -1,5 +1,6 @@
 // Gridline: the silence tools' rows (K-253). See SilenceUi.h.
 #include "SilenceUi.h"
+#include "ClipLockUi.h"
 #include <set>
 #include <string>
 #include "../../third_party/imgui/imgui.h"
@@ -55,7 +56,9 @@ void settingsRows(App& a, bool ripple) {
   }
 }
 
-int applyToClips(App& a, const std::set<ObjectId>& clips, bool remove) {
+int applyToClips(App& a, const std::set<ObjectId>& all, bool remove) {
+  std::set<ObjectId> clips = all;
+  if (!cliplock::pick(a.doc, clips)) return 0;  // K-581
   const silence::Options o = options(a);
   std::vector<ObjectId> ids;
   std::string problem;
@@ -82,6 +85,7 @@ bool clipItems(App& a, ObjectId clip) {
   if (!c || c->kind != ClipKind::Audio) return false;
   std::set<ObjectId> sel = a.playlist.selected;
   if (!sel.count(clip)) sel = {clip};
+  const cliplockui::Rows lock(a, clip);
   if (ImGui::MenuItem(i18n::tr("Trim silence at the ends"))) {
     a.later([&a, sel] { applyToClips(a, sel, false); });
     return true;

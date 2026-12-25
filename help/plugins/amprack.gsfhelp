@@ -1,0 +1,317 @@
+--- topic
+id: plugin[gl.amprack]
+kind: window
+title: Pedal Rack
+summary: A rack of guitar effects with three models: guitar rack, module rack and pedal board.
+keywords: [guitar, amp, pedal, distortion, cabinet]
+tags: [plugins, effects]
+status: draft
+---
+The guitar rack has six slots. Each slot holds an effect such as drive, fuzz, amp, EQ, modulation, delay or reverb, with six knobs and a mix. The module rack chains up to four distortion, filter, chorus or cabinet modules, and the pedal board has its own settings. Each module's automation block is kept for FL projects; it does not change the sound.
+
+--- topic
+id: plugin[gl.amprack]/params/rackModel
+kind: pluginParam
+param: 58
+title: Rack model
+summary: Which rack plays: the guitar rack, the module rack or the pedal board.
+keywords: [rack, model, guitar, pedal]
+tags: [plugins, effects]
+status: draft
+---
+Each one keeps its own settings, and only the chosen one is heard.
+
+--- topic
+id: plugin[gl.amprack]/params/input
+kind: pluginParam
+param: 0
+title: Input
+summary: Boosts or cuts the sound going into the guitar rack, up to 24 dB.
+keywords: [input, gain]
+tags: [plugins, effects]
+status: draft
+---
+Guitar rack only.
+
+--- topic
+id: plugin[gl.amprack]/params/output
+kind: pluginParam
+param: 1
+title: Output
+summary: Boosts or cuts the guitar rack's output, up to 24 dB.
+keywords: [output, gain]
+tags: [plugins, effects]
+status: draft
+---
+Guitar rack only.
+
+--- topic
+id: plugin[gl.amprack]/params/softClipOutput
+kind: pluginParam
+param: 2
+title: Soft clip output
+summary: Rounds off peaks at the guitar rack's output instead of letting them clip.
+keywords: [soft clip, output]
+tags: [plugins, effects]
+status: draft
+---
+Guitar rack only. It starts on.
+
+--- topic
+id: plugin[gl.amprack]/params/oversampling
+kind: pluginParam
+param: 3
+title: Oversampling
+summary: Runs the overdrive, fuzz and amp slots at 2 or 4 times the rate for a cleaner sound.
+keywords: [oversampling, quality, aliasing]
+tags: [plugins, effects]
+status: draft
+---
+Guitar rack only.
+
+--- topic
+id: plugin[gl.amprack]/params/slot{n}Module
+kind: pluginParam
+param: 4
+title: Slot {n} module
+summary: Which effect slot {n} holds: drive, fuzz, amp, EQ, modulation, delay, reverb and more.
+keywords: [slot, module, effect]
+tags: [plugins, effects]
+status: draft
+---
+The six slots play in order, 1 to 6. They start as overdrive, amp and cabinet, graphic EQ, chorus, delay and reverb. Move buttons in the editor swap neighbouring slots.
+
+--- topic
+id: plugin[gl.amprack]/params/slot{n}On
+kind: pluginParam
+param: 5
+title: Slot {n} on
+summary: Turns slot {n} on or off.
+keywords: [slot, on, bypass]
+tags: [plugins, effects]
+status: draft
+---
+Slots 4 and 5 start off.
+
+--- topic
+id: plugin[gl.amprack]/params/slot{n}Mix
+kind: pluginParam
+param: 12
+title: Slot {n} mix
+summary: How much of slot {n}'s effect is heard against the sound going in.
+keywords: [slot, mix, wet]
+tags: [plugins, effects]
+status: draft
+---
+It starts at 35% for reverb and at full for the rest.
+
+--- topic
+id: plugin[gl.amprack]/params/slot{n}Knob{m}
+kind: pluginParam
+param: 6
+title: Slot {n} knob {m}
+summary: One of slot {n}'s six knobs; what it does depends on the slot's effect.
+keywords: [slot, knob]
+tags: [plugins, effects]
+status: draft
+---
+Knobs a type does not use are hidden and do nothing.
+
+- **Overdrive:** 1 drive, 2 tone, 3 body, 4 bias, 6 level.
+- **Fuzz:** 1 fuzz, 2 tone, 3 bias, 4 octave, 5 gate threshold, 6 level.
+- **Amp + cab:** 1 gain, 2 bass, 3 mid, 4 treble, 5 cabinet, 6 level.
+- **Compressor:** 1 threshold, 2 ratio, 3 attack, 4 release, 5 makeup gain.
+- **Graphic EQ:** 1 to 6 the bands at 100 Hz, 300 Hz, 800 Hz, 2 kHz, 5 kHz and 10 kHz.
+- **Wah:** 1 pedal position, 2 auto (follows the playing), 3 LFO rate, 4 Q, 5 range, 6 level.
+- **Chorus:** 1 rate, 2 depth, 3 delay, 4 feedback, 5 tone, 6 width.
+- **Phaser:** 1 rate, 2 depth, 3 feedback, 4 stages, 5 centre, 6 spread.
+- **Delay:** 1 time, 2 feedback, 3 tone, 4 tempo sync, 5 ping-pong.
+- **Reverb:** 1 size, 2 decay, 3 damping, 4 pre-delay, 5 width.
+- **Noise gate:** 1 threshold, 2 range, 3 attack, 4 hold, 5 release.
+- **Tremolo:** 1 rate, 2 depth, 3 shape, 4 tempo sync, 5 stereo phase.
+
+--- topic
+id: plugin[gl.amprack]/params/softClipOutputModules
+kind: pluginParam
+param: 59
+title: Soft clip output (modules)
+summary: Rounds off peaks at the module rack's output.
+keywords: [soft clip, output]
+tags: [plugins, effects]
+status: draft
+---
+Module rack only. It starts on.
+
+--- topic
+id: plugin[gl.amprack]/params/modules
+kind: pluginParam
+param: 60
+title: Modules
+summary: How many of the four modules the module rack uses, in order.
+keywords: [modules, count]
+tags: [plugins, effects]
+status: draft
+---
+Module rack only. The editor's add and remove buttons change it.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}AutomationBlock
+kind: pluginParam
+param: 61
+title: Module {n} automation block
+summary: Kept for FL projects: it keeps an imported value and does not change the sound.
+keywords: [module, fl projects]
+tags: [plugins, effects]
+status: draft
+---
+An imported project uses it to connect its automation to the right module; it is written back unchanged on export.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}Kind
+kind: pluginParam
+param: 65
+title: Module {n} kind
+summary: What module {n} is: distortion, filter, chorus or cabinet.
+keywords: [module, kind]
+tags: [plugins, effects]
+status: draft
+---
+Module rack only.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}Algorithm
+kind: pluginParam
+param: 66
+title: Module {n} algorithm
+summary: Which distortion shape module {n} uses, from 18.
+keywords: [distortion, shape, algorithm]
+tags: [plugins, effects]
+status: draft
+---
+The editor calls it Shape. Each shape has its own knobs; see Module {n} p{m}.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}Oversampling
+kind: pluginParam
+param: 67
+title: Module {n} oversampling
+summary: Runs module {n} at a higher rate for a cleaner sound.
+keywords: [oversampling, quality]
+tags: [plugins, effects]
+status: draft
+---
+Distortion offers up to 16 times, filters up to 4 times; chorus and cabinet ignore it.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}RemoveDc
+kind: pluginParam
+param: 68
+title: Module {n} remove DC
+summary: Removes any offset a distortion module adds.
+keywords: [dc, offset, distortion]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}Disabled
+kind: pluginParam
+param: 69
+title: Module {n} disabled
+summary: Skips module {n} without removing it.
+keywords: [module, bypass]
+tags: [plugins, effects]
+status: draft
+---
+The editor shows it as an On switch: on means not disabled.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}FilterType
+kind: pluginParam
+param: 70
+title: Module {n} filter type
+summary: Which of 22 filter types a filter module uses.
+keywords: [filter, type]
+tags: [plugins, effects]
+status: draft
+---
+Low-pass, high-pass and band-pass slopes, notch, peak, combs, vowel, phases, shelves and all-pass. The B versions sound the same as the plain ones.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}Smoothing
+kind: pluginParam
+param: 71
+title: Module {n} smoothing
+summary: Smooths sudden cutoff and resonance changes in a filter module.
+keywords: [filter, smoothing]
+tags: [plugins, effects]
+status: draft
+---
+It starts on.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}Impulse
+kind: pluginParam
+param: 72
+title: Module {n} impulse
+summary: Which cabinet a cabinet module models.
+keywords: [cabinet, impulse, model]
+tags: [plugins, effects]
+status: draft
+---
+With a cabinet folder set, it plays the matching impulse file; without one it uses a built-in approximation.
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}ChorusMode
+kind: pluginParam
+param: 73
+title: Module {n} chorus mode
+summary: How a chorus module spreads: stereo, wide or cross.
+keywords: [chorus, mode, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.amprack]/params/module{n}P{m}
+kind: pluginParam
+param: 74
+title: Module {n} value {m}
+summary: One of module {n}'s settings, numbered from 0; which one depends on its kind.
+keywords: [module, setting]
+tags: [plugins, effects]
+status: draft
+---
+Values 36 to 38 are input, mix and output for every kind. The rest belong to one kind or shape and do nothing otherwise.
+
+- **Distortion, tube drive:** 0 band, 1 colour, 2 drive, 3 level, 4 tone, 5 boost.
+- **Hard clip:** 16 pre, 17 threshold, 18 post, 19 mix, 20 type.
+- **Soft clip:** 21 threshold, 22 post.
+- **The waveshapes (tanh to bit jam):** 23 drive, 24 asymmetry, 25 wet, 26 dry, 27 filter.
+- **Folder:** 6 drive, 7 split, 8 asymmetry, 9 threshold.
+- **Aperture:** 10 drive, 11 split, 12 asymmetry, 13 threshold, 14 warp, 15 mode.
+- **Abrasive:** 28 drive, 29 gate threshold, 30 noise mix, 31 level, 32 noise frequency, 33 noise filter.
+- **Crusher:** 34 rate, 35 bits.
+- **Filter:** 39 cutoff, 40 resonance.
+- **Cabinet:** 41 stereo separation in, 42 stereo separation out.
+- **Chorus:** 43 delay, 44 feedback, 45 speed, 46 depth, 47 blur, 48 colour.
+
+--- topic
+id: plugin[gl.amprack]/params/boardValue{n}
+kind: pluginParam
+param: 297
+title: Board value {n}
+summary: One pedal board setting, numbered from 0: gains, EQ, cabinet or a pedal's knob.
+keywords: [pedal board, setting]
+tags: [plugins, effects]
+status: draft
+---
+Pedal board only.
+
+- **0 and 1:** input and output gain, up to 24 dB either way.
+- **2:** EQ on; **3 to 10:** the EQ bands at 125 Hz to 16 kHz.
+- **11:** the cabinet, or none.
+- **13 to 16, 18 to 21, 23 to 26, 28 to 31, 33 to 36:** the four knobs of pedals 1 to 5.
+- **39 to 43:** pedals 1 to 5 on.
+- **45 to 49:** the type of pedals 1 to 5: drive, chorus, flanger, phaser, reverb, echo, gate, EQ, compressor, wobble or tube.
+- **12, 17, 22, 27, 32, 37, 38 and 44:** not used.

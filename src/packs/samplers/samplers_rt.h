@@ -13,6 +13,7 @@
 #include "../../core/SfzMap.h"
 #include "sfz_fx.h"
 #include "../../engine/RegionActivity.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::samplers {
 
@@ -130,10 +131,10 @@ std::shared_ptr<const MsRuntime> buildMsRuntime(const std::string& data, int set
     r.z = z;
     r.smp = s;
     r.n = static_cast<int64_t>(s->frames());
-    r.start = std::clamp<int64_t>(z.start, 0, r.n - 2);
-    r.end = z.end > 0 ? std::clamp<int64_t>(z.end, r.start + 2, r.n) : r.n;
-    r.ls = std::clamp<int64_t>(z.loopStart, 0, r.end - 2);
-    r.le = z.loopEnd > 0 ? std::clamp<int64_t>(z.loopEnd, r.ls + 2, r.end) : r.end;
+    r.start = gl::clampSafe<int64_t>(z.start, 0, r.n - 2);
+    r.end = z.end > 0 ? gl::clampSafe<int64_t>(z.end, r.start + 2, r.n) : r.n;
+    r.ls = gl::clampSafe<int64_t>(z.loopStart, 0, r.end - 2);
+    r.le = z.loopEnd > 0 ? gl::clampSafe<int64_t>(z.loopEnd, r.ls + 2, r.end) : r.end;
     r.hasLoop = (z.loop == LoopForward || z.loop == LoopSustain || z.loop == LoopBounce) && r.le - r.ls >= 2;
     r.xf = std::min({z.xfade, r.ls, r.le - r.ls});
     r.gainLin = static_cast<float>(dsp::dbToGain(z.gain));
@@ -651,7 +652,7 @@ class MultiSamplerGen final : public Generator {
     v.ftype = type;
     if (type != FiltOff) {
       double oct = keyTrack_ * (v.pitch - 60.0) / 12.0 + velCut_ * 4.0 * (v.vel - 1.0) + envAmt_ * modE + lfoCut_ * lfo;
-      double hz = std::clamp(fc * std::exp2(oct), 16.0, sr_ * 0.49);
+      double hz = gl::clampSafe(fc * std::exp2(oct), 16.0, sr_ * 0.49);
       v.fL.set(sr_, hz, reso_);
       v.fR.set(sr_, hz, reso_);
     }
@@ -771,7 +772,7 @@ class MultiSamplerGen final : public Generator {
             v.pos = ls + std::fmod(ls - v.pos, len);
             v.dir = 1;
           }
-          v.pos = std::clamp(v.pos, ls, top);
+          v.pos = gl::clampSafe(v.pos, ls, top);
         } else if (v.dir > 0 && v.pos >= le) {
           v.pos = ls + std::fmod(v.pos - ls, len);
         } else if (v.dir < 0 && v.pos < ls) {

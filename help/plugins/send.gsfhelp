@@ -1,0 +1,65 @@
+--- topic
+id: plugin[gl.send]
+kind: window
+title: Mixer Send
+summary: Sends part of the sound to another mixer track, with its own level and pan.
+keywords: [send, routing, mixer, bus]
+tags: [plugins, effects]
+status: draft
+---
+You pick the target track and set the send level, the send pan and how much dry sound stays on this track. Targets are counted either as mixer tracks or as this track's routes.
+
+--- topic
+id: plugin[gl.send]/params/targetTrack
+kind: pluginParam
+param: 0
+title: Target track
+summary: Which mixer track the sound is sent to, or none.
+keywords: [target, track, send]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.send]/params/sendLevel
+kind: pluginParam
+param: 1
+title: Send level
+summary: How much of the sound is sent, up to 125%.
+keywords: [send, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.send]/params/sendPan
+kind: pluginParam
+param: 2
+title: Send pan
+summary: Moves the sent sound left or right.
+keywords: [pan, send]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.send]/params/dryLevel
+kind: pluginParam
+param: 3
+title: Dry level
+summary: How much of the sound stays on this track.
+keywords: [dry, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.send]/params/targetNumbering
+kind: pluginParam
+param: 4
+title: Target numbering
+summary: Counts targets as mixer tracks, or as this track's routes.
+keywords: [numbering, route]
+tags: [plugins, effects]
+status: draft
+---

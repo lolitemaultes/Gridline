@@ -22,6 +22,7 @@
 #include "../../core/PluginInfo.h"
 #include "../../core/Zip.h"
 #include "plasma_dsp.h"
+#include "../../core/ClampSafe.h"
 
 namespace gl::packs::plasma {
 
@@ -1717,11 +1718,11 @@ bool importVitalJson(const Json& root, const std::string& fallbackName, PluginSt
   // the knob change a Vital amount makes (unipolar: base -> base + a R; bipolar: base -/+ a R / 2)
   auto knobAmount = [](const DestMap& dm, double base, double a, bool bipolar) {
     const double R = dm.hi - dm.lo;
-    auto at = [&](double v) { return dm.knob(dm.linear ? v : std::clamp(v, dm.lo, dm.hi)); };
+    auto at = [&](double v) { return dm.knob(dm.linear ? v : gl::clampSafe(v, dm.lo, dm.hi)); };
     const double lo = bipolar ? base - 0.5 * a * R : base, hi = bipolar ? base + 0.5 * a * R : base + a * R;
     double k = at(hi) - at(lo);
     // at the end of the range (e.g. a level at 1 pushed up): the slope of the side that can move
-    const double want = std::fabs(a) * R, got = std::fabs(std::clamp(hi, dm.lo, dm.hi) - std::clamp(lo, dm.lo, dm.hi));
+    const double want = std::fabs(a) * R, got = std::fabs(gl::clampSafe(hi, dm.lo, dm.hi) - gl::clampSafe(lo, dm.lo, dm.hi));
     if (want > 1e-9 && got < 0.5 * want) {
       const double lo2 = bipolar ? lo : base - a * R, hi2 = bipolar ? hi : base;
       const double k2 = at(hi2) - at(lo2);

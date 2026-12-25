@@ -1,11 +1,13 @@
 // Gridline — "edison" pack: Loupe's controls (J-207). See edison_style.h.
 #include "edison_style.h"
+#include "../../app/ButtonFace.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include "../../app/A11yTree.h"  // K-475
 #include "../../app/PluginSkin.h"
 #include "../../app/Theme.h"
 #include "edison_ui.h"
@@ -34,9 +36,11 @@ void face(ImDrawList* dl, ImVec2 a, ImVec2 b, bool hov, bool act, const Btn& o) 
     skin::insetField(dl, a, b, C(col::BtnLo), r);
     return;
   }
-  ImU32 bg = hov && o.enabled ? C(col::BtnHi) : C(col::Btn);
-  if (o.lit) bg = theme::mix(bg, litCol(o), 0.14f);
-  skin::raisedFace(dl, a, b, bg, r);
+  if (o.lit && o.enabled) {  // K-633: the one button face: its colour's soft tint, no bar
+    ui::face::toggle(dl, a, b, r, true, hov, false, false, litCol(o), "loupe::face");
+    return;
+  }
+  skin::raisedFace(dl, a, b, hov && o.enabled ? C(col::BtnHi) : C(col::Btn), r);
 }
 
 ImU32 glyphCol(bool hov, const Btn& o) {
@@ -45,17 +49,23 @@ ImU32 glyphCol(bool hov, const Btn& o) {
   return hov ? C(col::Text) : C(col::Glyph);
 }
 
-// Lit mark: a short bar under the glyph (the latched state reads without colour too).
-void litMark(ImDrawList* dl, ImVec2 a, ImVec2 b, const Btn& o) {
-  if (!o.lit || o.flat || !o.mark) return;
-  const float w = std::round((b.x - a.x) * 0.4f), x = std::round((a.x + b.x - w) * 0.5f);
-  dl->AddRectFilled(ImVec2(x, b.y - 4), ImVec2(x + w, b.y - 2), litCol(o), 1.0f);
+// K-475: a button's spoken name from its hint: what a left click does ("Undo / right-click: redo" is "Undo",
+// "Auto-scroll: follow the playback position" is "Auto-scroll", "Blur..." is "Blur").
+std::string spokenName(const std::string& hint) {
+  std::string n = hint.substr(0, std::min({hint.find(" / "), hint.find(": "), hint.find(" ("), hint.size()}));
+  while (!n.empty() && (n.back() == '.' || n.back() == ' ')) n.pop_back();
+  return n;
 }
 
-bool item(const char* id, ImVec2 a, ImVec2 b, const Btn& o, bool& hov, bool& act) {
+// `label`: the text the button shows (null: an icon, named by its hint).
+bool item(const char* id, ImVec2 a, ImVec2 b, const Btn& o, bool& hov, bool& act, const char* label = nullptr) {
   ImGui::SetCursorScreenPos(a);
   ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, b.x - a.x), std::max(1.0f, b.y - a.y)),
                          ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  if (a11ytree::collecting()) {  // K-475: it read its code id
+    a11ytree::node(a11y::Role::Button, label ? a11y::labelText(label) : o.hint ? spokenName(i18n::tr(o.hint)) : std::string());
+    a11ytree::states(static_cast<uint16_t>((o.lit ? a11y::state::Pressed : 0) | (o.enabled ? 0 : a11y::state::Disabled)));
+  }
   hov = ImGui::IsItemHovered();
   act = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
   const bool clicked = o.enabled && ImGui::IsItemClicked(ImGuiMouseButton_Left);
@@ -85,21 +95,19 @@ bool iconButton(const char* id, ImVec2 a, ImVec2 b, ui::Icon icon, float iconPx,
   const bool clicked = item(id, a, b, o, hov, act);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   face(dl, a, b, hov, act, o);
-  const ImVec2 c(std::round((a.x + b.x) * 0.5f), std::round((a.y + b.y) * 0.5f - (o.lit && !o.flat && o.mark ? 1.0f : 0.0f)));
+  const ImVec2 c(std::round((a.x + b.x) * 0.5f), std::round((a.y + b.y) * 0.5f));
   ui::drawIcon(dl, icon, c, iconPx, glyphCol(hov, o));
-  litMark(dl, a, b, o);
   return clicked;
 }
 
 bool textButton(const char* id, ImVec2 a, ImVec2 b, const char* label, ImFont* font, float fs, const Btn& o) {
   bool hov = false, act = false;
-  const bool clicked = item(id, a, b, o, hov, act);
+  const bool clicked = item(id, a, b, o, hov, act, label);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   face(dl, a, b, hov, act, o);
   const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, ui::labelText(label));
   const ImU32 c = !o.enabled ? C(col::TextDim, 0.6f) : o.lit ? skin::light::ink(litCol(o)) : hov ? C(col::Text) : o.text ? o.text : C(col::Text, 0.88f);  // K-457: lit text at 4.5:1 in Light
   ui::drawLabel(dl, font, fs, ImVec2(std::round((a.x + b.x - ts.x) * 0.5f), std::round((a.y + b.y - ts.y) * 0.5f)), c, label);
-  if (!o.flat) litMark(dl, a, b, o);
   return clicked;
 }
 
@@ -108,16 +116,22 @@ int segmented(const char* id, ImVec2 a, ImVec2 b, const char* const* labels, int
   ImGui::PushID(id);
   int clicked = -1;
   const float w = b.x - a.x;
+  // K-633: one joined control: a track, the chosen part the soft tint
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ui::face::track(dl, a, b, kRadius);
   for (int i = 0; i < n; ++i) {
     const float x0 = std::round(a.x + w * static_cast<float>(i) / static_cast<float>(n));
     const float x1 = std::round(a.x + w * static_cast<float>(i + 1) / static_cast<float>(n));
     Btn o;
-    o.lit = i == sel;
     o.hint = hints ? hints[i] : nullptr;
     char cid[16];
     std::snprintf(cid, sizeof cid, "##s%d", i);
-    // Cells of a switch touch: one control, one face per cell, a hairline between.
-    if (textButton(cid, ImVec2(x0, a.y), ImVec2(x1, b.y), labels[i], font, fs, o)) clicked = i;
+    bool hov = false, act = false;
+    if (item(cid, ImVec2(x0, a.y), ImVec2(x1, b.y), o, hov, act, labels[i])) clicked = i;
+    const ImVec2 f0(x0 + 1, a.y + 2), f1(x1 - 1, b.y - 2);
+    const theme::FaceLook look = ui::face::segment(dl, f0, f1, kRadius, i == sel, hov, act, false, C(col::Lit), "loupe::segmented");
+    const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, ui::labelText(labels[i]));
+    ui::drawLabel(dl, font, fs, ImVec2(std::round((x0 + x1 - ts.x) * 0.5f), std::round((a.y + b.y - ts.y) * 0.5f)), look.text, labels[i]);
   }
   ImGui::PopID();
   return clicked;

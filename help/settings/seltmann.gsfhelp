@@ -1,0 +1,20 @@
+--- topic
+id: settings/seltmann/height
+kind: setting
+title: Seltmann height
+summary: The Seltmann editor's height: automatic, compact, standard or full.
+keywords: [seltmann, height]
+tags: [settings]
+status: draft
+---
+
+--- topic
+id: settings/seltmann/hoverPreview
+kind: setting
+title: Play on hover
+summary: A Seltmann layout card plays while the pointer rests on it.
+keywords: [seltmann, preview]
+tags: [settings]
+status: draft
+---
+Off: it plays while you hold the mouse on it.

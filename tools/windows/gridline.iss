@@ -99,15 +99,6 @@ Name: "assocproject"; Description: "Open Gridline projects (.gridline, .gridline
 Name: "assocmodule"; Description: "Offer Gridline in ""Open with"" for tracker modules (.xm, .mod)"; GroupDescription: "File types:"
 Name: "assocflp"; Description: "Offer Gridline in ""Open with"" for FL Studio projects (.flp)"; GroupDescription: "File types:"; Flags: unchecked
 
-[InstallDelete]
-; An update replaces the Gridline Suite bundles whole: no file of an older version stays behind.
-Type: filesandordirs; Name: "{commoncf64}\VST3\Gridline Suite.vst3"
-Type: filesandordirs; Name: "{commoncf64}\CLAP\Gridline Suite-assets"
-Type: files; Name: "{commoncf64}\CLAP\Gridline Suite.clap"
-Type: filesandordirs; Name: "{commoncf64}\VST3\Gridline Suite Mini.vst3"
-Type: filesandordirs; Name: "{commoncf64}\CLAP\Gridline Suite Mini-assets"
-Type: files; Name: "{commoncf64}\CLAP\Gridline Suite Mini.clap"
-
 [Files]
 Source: "{#Stage}\gridline-app.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\gridline.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -118,13 +109,6 @@ Source: "{#Stage}\tools\*"; DestDir: "{app}\tools"; Flags: ignoreversion recurse
 Source: "{#Stage}\plugins\VST3\Gridline.vst3\*"; DestDir: "{commoncf64}\VST3\Gridline.vst3"; Tasks: plugins; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\plugins\CLAP\Gridline.clap"; DestDir: "{commoncf64}\CLAP"; Tasks: plugins; Flags: ignoreversion
 Source: "{#Stage}\plugins\CLAP\Gridline-assets\*"; DestDir: "{commoncf64}\CLAP\Gridline-assets"; Tasks: plugins; Flags: ignoreversion recursesubdirs createallsubdirs
-; Gridline Suite and Gridline Suite Mini (Gridline's instruments and effects as plugins for other hosts): always installed.
-Source: "{#Stage}\plugins\VST3\Gridline Suite.vst3\*"; DestDir: "{commoncf64}\VST3\Gridline Suite.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Stage}\plugins\CLAP\Gridline Suite.clap"; DestDir: "{commoncf64}\CLAP"; Flags: ignoreversion
-Source: "{#Stage}\plugins\CLAP\Gridline Suite-assets\*"; DestDir: "{commoncf64}\CLAP\Gridline Suite-assets"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Stage}\plugins\VST3\Gridline Suite Mini.vst3\*"; DestDir: "{commoncf64}\VST3\Gridline Suite Mini.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Stage}\plugins\CLAP\Gridline Suite Mini.clap"; DestDir: "{commoncf64}\CLAP"; Flags: ignoreversion
-Source: "{#Stage}\plugins\CLAP\Gridline Suite Mini-assets\*"; DestDir: "{commoncf64}\CLAP\Gridline Suite Mini-assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\Gridline"; Filename: "{app}\gridline-app.exe"; WorkingDir: "{app}"
@@ -175,3 +159,41 @@ Root: HKA; Subkey: "Software\Classes\Gridline.FLP\shell\open\command"; ValueType
 
 [Run]
 Filename: "{app}\gridline-app.exe"; Description: "{cm:LaunchProgram,Gridline}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ K-484: Gridline no longer installs the Gridline Suite and Suite Mini; it downloads the plugins a person
+  ticks (Settings > Files > Plugins for other programs), one file each, into their own folders. The
+  one-file bundles an older Gridline installer put in Common Files would show every plugin twice, and
+  nothing tells them from a copy put there by hand: they are renamed to end in .gridline-old (-2, -3...
+  while that name is taken), which music programs do not load. Never deleted. A rename that fails is
+  only logged: an update installs without questions. }
+function Present(P: String): Boolean;
+begin
+  Result := FileExists(P) or DirExists(P);
+end;
+
+procedure SetAsideOld(Path: String);
+var P, T: String; N: Integer;
+begin
+  P := ExpandConstant(Path);
+  if not Present(P) then Exit;
+  T := P + '.gridline-old';
+  N := 2;
+  while Present(T) do begin
+    T := P + '.gridline-old-' + IntToStr(N);
+    N := N + 1;
+  end;
+  if RenameFile(P, T) then Log('Set aside ' + P + ' as ' + T) else Log('Could not set aside ' + P);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then begin
+    SetAsideOld('{commoncf64}\VST3\Gridline Suite.vst3');
+    SetAsideOld('{commoncf64}\CLAP\Gridline Suite.clap');
+    SetAsideOld('{commoncf64}\CLAP\Gridline Suite-assets');
+    SetAsideOld('{commoncf64}\VST3\Gridline Suite Mini.vst3');
+    SetAsideOld('{commoncf64}\CLAP\Gridline Suite Mini.clap');
+    SetAsideOld('{commoncf64}\CLAP\Gridline Suite Mini-assets');
+  end;
+end;

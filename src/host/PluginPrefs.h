@@ -26,6 +26,9 @@ struct HostOptions {
   // CLAP: links and automation reach modulatable parameters as
   // non-destructive modulation (the plugin keeps the song's value).
   bool modulation = false;
+  // K-476 (Q3): the Modulation board's sources (LFO, Chaos, Random, Envelope) reach modulatable
+  // parameters as non-destructive modulation (CLAP); links and automation stay as `modulation` says.
+  bool boardModulation = true;
   // Open the generic parameter editor instead of the plugin's own interface.
   bool genericEditor = false;
   // K-144: how per-note pitch (slide notes, porta, bend lines) reaches the plugin.
@@ -42,16 +45,20 @@ struct HostOptions {
   // GitHub #92: never left out while nothing comes in and the transport is stopped (a recorder, an
   // analyser): the engine calls it every block. Off: it rests like any silent plugin (GitHub #66).
   bool keepRunning = false;
+  // K-477 H5 (R13): send the song's chord lane in the VST3 process context (off: for a plugin that
+  // misreads the chord field).
+  bool sendChords = true;
   bool operator==(const HostOptions& o) const {
     return fixedBuffers == o.fixedBuffers && fixedSize == o.fixedSize && maxBuffers == o.maxBuffers && notifyRender == o.notifyRender &&
            modulation == o.modulation && genericEditor == o.genericEditor && notePitch == o.notePitch && mpeBendRange == o.mpeBendRange &&
-           window == o.window && keepRunning == o.keepRunning;
+           window == o.window && keepRunning == o.keepRunning && sendChords == o.sendChords && boardModulation == o.boardModulation;
   }
   bool operator!=(const HostOptions& o) const { return !(*this == o); }
   // Options that need a new instance when they change.
   bool sameStructure(const HostOptions& o) const {
     return fixedBuffers == o.fixedBuffers && (!fixedBuffers || fixedSize == o.fixedSize) && maxBuffers == o.maxBuffers &&
-           modulation == o.modulation && notePitch == o.notePitch && mpeBendRange == o.mpeBendRange && keepRunning == o.keepRunning;
+           modulation == o.modulation && notePitch == o.notePitch && mpeBendRange == o.mpeBendRange && keepRunning == o.keepRunning &&
+           boardModulation == o.boardModulation;
   }
 };
 
@@ -65,6 +72,12 @@ struct PluginPrefs {
   std::set<std::string> noDefaultFolders;
   std::set<std::string> disabledFormats;      // format ids not scanned / not listed ("vst2", …)
   std::set<std::string> sandbox;              // hosted types that run in a child process
+  // K-473: hosted types moved to a child process because they closed Gridline (the user can undo it:
+  // keepInside then says to ask, never to move it again by itself), and types turned off after a
+  // crash (not loaded: their placeholder keeps their state). Older builds ignore these keys.
+  std::set<std::string> autoSandbox;
+  std::set<std::string> keepInside;
+  std::set<std::string> disabled;
   // K-437: hosted types kept off the internet (they run in the sandbox, restricted by the system,
   // sandbox/NetBlock.h), and whether plugins found from now on are added to them.
   std::set<std::string> netBlock;
@@ -81,6 +94,7 @@ struct PluginPrefs {
   bool operator==(const PluginPrefs& o) const {
     return extraFolders == o.extraFolders && formatFolders == o.formatFolders && disabledFolders == o.disabledFolders &&
            noDefaultFolders == o.noDefaultFolders && disabledFormats == o.disabledFormats && sandbox == o.sandbox && netBlock == o.netBlock &&
+           autoSandbox == o.autoSandbox && keepInside == o.keepInside && disabled == o.disabled &&
            netBlockNew == o.netBlockNew && favourites == o.favourites &&
            categories == o.categories && options == o.options && preferredFormat == o.preferredFormat && preferTypes == o.preferTypes &&
            browserAllFormats == o.browserAllFormats;
@@ -100,6 +114,12 @@ void setPluginPrefs(const PluginPrefs& p);
 // environment variable GRIDLINE_SANDBOX_ALL is set, and whenever its internet access is blocked).
 bool runsInSandbox(const std::string& type);
 void setRunInSandbox(const std::string& type, bool on);
+// K-473: moved to its own process after a crash (on), or back inside Gridline by the user (off: it is
+// then kept inside, and a later crash asks first).
+void setAutoSandbox(const std::string& type, bool on);
+// K-473: turned off after a crash: Gridline does not load it (its placeholder keeps its settings).
+bool pluginDisabled(const std::string& type);
+void setPluginDisabled(const std::string& type, bool on);
 // K-437: internet access of a hosted type. The saved choice (Blocked: in netBlock) and, for this run
 // of Gridline only, "allowed until Gridline closes" on top of a blocked one (never saved).
 enum class NetAccess { Allowed, Blocked, AllowedUntilClose };

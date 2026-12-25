@@ -30,18 +30,11 @@ ditto "$SRC/assets" "$app/Contents/Resources/assets"
 rm -rf "$app/Contents/Resources/assets/sounds/src"
 cp "$SRC/assets/icons/Gridline.icns" "$app/Contents/Resources/Gridline.icns"
 
-# The Gridline Suite (Gridline's instruments and effects as plugins for other music programs)
-# travels inside the app: Gridline installs it into ~/Library/Audio/Plug-Ins on first launch
-# (with the user's consent), and `gridline suite install` does the same from a terminal.
-SUITE_BUNDLES=("Gridline Suite.vst3" "Gridline Suite.clap" "Gridline Suite.component"
-               "Gridline Suite Mini.vst3" "Gridline Suite Mini.clap" "Gridline Suite Mini.component")
+# K-484: the app carries no plugins for other music programs. Gridline downloads the ones a
+# person ticks (Settings > Files > Plugins for other programs), one file each, from the release;
+# the Gridline Suite and Suite Mini installers do the same without the app. A stale Suite folder
+# from an older package of this tree is removed.
 rm -rf "$app/Contents/Resources/Suite"
-mkdir -p "$app/Contents/Resources/Suite"
-for p in "${SUITE_BUNDLES[@]}"; do
-  test -d "$BUILD/plugins/$p" || { echo "missing $BUILD/plugins/$p (build targets gridline_suite_gridline, gridline_suite_mini)" >&2; exit 1; }
-  ditto "$BUILD/plugins/$p" "$app/Contents/Resources/Suite/$p"
-  rm -rf "$app/Contents/Resources/Suite/$p/Contents/Resources/assets/sounds/src"
-done
 
 # J-192: yt-dlp and ffmpeg for Import from URL (GRIDLINE_MEDIA_TOOLS: a folder made by
 # tools/release/fetch-media-tools.py --target macos-universal; without it Gridline installs them
@@ -65,7 +58,6 @@ codesign --force --sign - --timestamp=none "$app/Contents/MacOS/gridline"
 for t in yt-dlp ffmpeg ffprobe; do
   if [ -f "$app/Contents/Resources/tools/$t" ]; then codesign --force --sign - --timestamp=none "$app/Contents/Resources/tools/$t"; fi
 done
-for p in "${SUITE_BUNDLES[@]}"; do codesign --force --sign - --timestamp=none "$app/Contents/Resources/Suite/$p"; done
 codesign --force --sign - --timestamp=none "$app"  # no hardened runtime: it would refuse unsigned plugins
 for p in Gridline.vst3 Gridline.clap Gridline.component; do codesign --force --sign - --timestamp=none "$ROOT/Plugins/$p"; done
 codesign --force --sign - --timestamp=none "$ROOT/gridline"

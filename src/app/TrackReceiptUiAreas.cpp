@@ -23,7 +23,7 @@ std::string areaPlace(const Area& ar) {
   char b[96];
   if (ar.bar1 > ar.bar0) std::snprintf(b, sizeof b, i18n::tr("bars %d-%d"), ar.bar0, ar.bar1);
   else std::snprintf(b, sizeof b, i18n::tr("bar %d"), ar.bar0);
-  return std::string(b) + "  ·  " + timeText(ar.a) + " - " + timeText(ar.b);
+  return std::string(b) + "  ·  " + rangeText(ar.a, ar.b);
 }
 
 // Text right-aligned so that it ends at `right` (window x).

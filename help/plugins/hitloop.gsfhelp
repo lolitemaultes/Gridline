@@ -1,0 +1,328 @@
+--- topic
+id: plugin[gl.hitloop]
+kind: window
+title: Hit Repeater
+summary: Catches each hit in the sound and repeats it in two loops.
+keywords: [stutter, repeat, loop, glitch]
+tags: [plugins, effects]
+status: draft
+---
+Each detected hit, tempo trigger or manual retrigger captures loops A and B, with B shorter by the A / B ratio. Reverse, octave and skip chances vary each loop, and the two loops can be spread apart or auto-panned.
+
+--- topic
+id: plugin[gl.hitloop]/params/dryLevel
+kind: pluginParam
+param: 0
+title: Dry level
+summary: How loud the dry sound is.
+keywords: [dry, level]
+tags: [plugins, effects]
+status: draft
+---
+The top is 0 dB; the bottom is silent.
+
+--- topic
+id: plugin[gl.hitloop]/params/loopALevel
+kind: pluginParam
+param: 1
+title: Loop A level
+summary: How loud loop A is.
+keywords: [loop a, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/loopBLevel
+kind: pluginParam
+param: 2
+title: Loop B level
+summary: How loud loop B is.
+keywords: [loop b, level]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/reverseChance
+kind: pluginParam
+param: 3
+title: Reverse chance
+summary: How often a new loop plays backwards.
+keywords: [reverse, chance, random]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/octaveChance
+kind: pluginParam
+param: 4
+title: Octave chance
+summary: How often a new loop is shifted an octave.
+keywords: [octave, chance, pitch]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/octaveUpChance
+kind: pluginParam
+param: 5
+title: Octave up chance
+summary: When a loop is shifted, how often it goes up rather than down.
+keywords: [octave, up, down]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/spreadAutoPan
+kind: pluginParam
+param: 6
+title: Spread / auto pan
+summary: Spreads loops A and B apart; below the middle it pans them back and forth instead.
+keywords: [spread, pan, auto pan]
+tags: [plugins, effects]
+status: draft
+---
+Above the middle, A moves left and B right. Below it, the loops sweep faster the further you go, up to 20 times a second.
+
+--- topic
+id: plugin[gl.hitloop]/params/minimumLength
+kind: pluginParam
+param: 7
+title: Minimum length
+summary: The shortest loop; hits closer together than this are ignored.
+keywords: [length, minimum]
+tags: [plugins, effects]
+status: draft
+---
+In Bounce mode it is the loop length. Tempo mode ignores it.
+
+--- topic
+id: plugin[gl.hitloop]/params/aBRatio
+kind: pluginParam
+param: 8
+title: A / B ratio
+summary: How many times shorter loop B is than loop A.
+keywords: [ratio, loop b]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/hitSensitivity
+kind: pluginParam
+param: 9
+title: Hit sensitivity
+summary: How easily a hit is detected; higher catches softer hits.
+keywords: [sensitivity, detect, hit]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/bounce
+kind: pluginParam
+param: 10
+title: Bounce
+summary: Makes each repeat shorter or longer, like a bouncing ball.
+keywords: [bounce, speed up, slow down]
+tags: [plugins, effects]
+status: draft
+---
+Only in Bounce mode. Above the middle the repeats speed up; below it they slow down.
+
+--- topic
+id: plugin[gl.hitloop]/params/holdLoops
+kind: pluginParam
+param: 11
+title: Hold loops
+summary: Keeps the current loops; new hits are ignored.
+keywords: [hold, freeze]
+tags: [plugins, effects]
+status: draft
+---
+Tempo triggers and retrigger still capture new loops.
+
+--- topic
+id: plugin[gl.hitloop]/params/clearLoops
+kind: pluginParam
+param: 12
+title: Clear loops
+summary: Empties both loops and fades them out.
+keywords: [clear, reset]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/lengthMode
+kind: pluginParam
+param: 13
+title: Length mode
+summary: How long the loops are: from the hits, fixed, adapted, or from the tempo.
+keywords: [length, mode, tempo]
+tags: [plugins, effects]
+status: draft
+---
+Hits uses the time between the last two hits. Bounce uses minimum length and bounce. Adapt follows the average gap between hits. Tempo uses tempo length.
+
+--- topic
+id: plugin[gl.hitloop]/params/bypass
+kind: pluginParam
+param: 14
+title: Bypass
+summary: Passes the dry sound only; recording carries on.
+keywords: [bypass]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/retriggerA
+kind: pluginParam
+param: 15
+title: Retrigger A
+summary: Captures loop A again now.
+keywords: [retrigger, loop a]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/retriggerB
+kind: pluginParam
+param: 16
+title: Retrigger B
+summary: Captures loop B again now.
+keywords: [retrigger, loop b]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/retriggerAB
+kind: pluginParam
+param: 17
+title: Retrigger A + B
+summary: Captures both loops again now.
+keywords: [retrigger, loops]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/fixedChoices
+kind: pluginParam
+param: 18
+title: Fixed choices
+summary: Makes the reverse, octave and skip choices repeatable instead of random.
+keywords: [fixed, random, choices]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/tempoLength
+kind: pluginParam
+param: 19
+title: Tempo length
+summary: The loop length in Tempo mode, as a note value.
+keywords: [tempo, length, note]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/tempoTrigger
+kind: pluginParam
+param: 20
+title: Tempo trigger
+summary: Captures new loops on every note value of the tempo, or off.
+keywords: [tempo, trigger, grid]
+tags: [plugins, effects]
+status: draft
+---
+Only in Bounce and Tempo modes.
+
+--- topic
+id: plugin[gl.hitloop]/params/skipChance
+kind: pluginParam
+param: 21
+title: Skip chance
+summary: How often a hit or trigger is ignored.
+keywords: [skip, chance, random]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/detectFrom
+kind: pluginParam
+param: 22
+title: Detect from
+summary: Which side the hits are detected from: left, right or both.
+keywords: [detect, input, channel]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/capture
+kind: pluginParam
+param: 23
+title: Capture
+summary: Mono records both loops from both sides; stereo records A from the left, B from the right.
+keywords: [capture, mono, stereo]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/clearOnStop
+kind: pluginParam
+param: 24
+title: Clear on stop
+summary: Empties the loops when playback stops.
+keywords: [clear, stop]
+tags: [plugins, effects]
+status: draft
+---
+
+--- topic
+id: plugin[gl.hitloop]/params/lookAhead
+kind: pluginParam
+param: 25
+title: Look-ahead
+summary: Detects hits 5 ms early so loops start cleanly.
+keywords: [look-ahead, latency]
+tags: [plugins, effects]
+status: draft
+---
+It delays the sound by 5 ms, which Gridline makes up for.
+
+--- topic
+id: plugin[gl.hitloop]/params/loopsToRoute
+kind: pluginParam
+param: 26
+title: Loops to route
+summary: Sends loop A and loop B to a route of the mixer track, A left and B right.
+keywords: [route, send, output]
+tags: [plugins, effects]
+status: draft
+---
+The send is taken before the level faders and spread.
+
+--- topic
+id: plugin[gl.hitloop]/params/detectionRoute
+kind: pluginParam
+param: 27
+title: Detection route
+summary: Where hits are detected from: the sidechain, this sound, or an input route.
+keywords: [detect, sidechain, route]
+tags: [plugins, effects]
+status: draft
+---
+Shown as Detect from.

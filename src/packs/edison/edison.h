@@ -22,6 +22,10 @@
 #include <string>
 #include <vector>
 #include "../../core/PluginInfo.h"
+// (K-321d: the trail type, defined in core/ReceiptOrigin.h)
+namespace gl::receipt {
+struct OriginV2;
+}
 #include "../../core/TimeWarp.h"
 #include "../../engine/Effects.h"
 #include "../../engine/Sample.h"
@@ -85,6 +89,12 @@ struct Content {
   std::vector<Marker> markers;  // sorted by position
   std::vector<Region> regions;  // sorted by start
   int64_t loopStart = -1, loopEnd = -1;  // -1 = no loop points
+  // K-321d: where this audio came from, second for second (the Track Receipt's trail; in this
+  // Content's own seconds). Shared and immutable like `audio`; null = not known. It holds only for
+  // the audio it was made for (`provFor`): an edit that made new audio without mapping it leaves
+  // it stale, and a stale trail counts as not known (setProv / trailOf).
+  std::shared_ptr<const receipt::OriginV2> prov;
+  std::weak_ptr<const Audio> provFor;
   int64_t frames() const { return audio ? audio->frames() : 0; }
   double rate() const { return audio ? audio->rate : 44100.0; }
   const Audio& a() const;
@@ -108,15 +118,39 @@ Range rangeAfterEdit(const Content& before, const Content& after, Range edited);
 //    `thresholdDb` is kept, found in the audio before the edit (trim side silence).
 //  Scale: the whole file changed its sample rate (resample).
 //  None: positions stay where they were (clamped to the new length).
+//  K-321d: Reverse: `r` plays backwards (positions stay). A Replace says what fills the range:
+//    the range's own audio at another speed (Scaled: stretch, varispeed, tune), silence (an
+//    insert), or `pasted` audio (its own trail). Unknown: positions stay, and the trail keeps only
+//    which parts of its files the audio holds (a script's result).
 struct EditMap {
-  enum Kind : uint8_t { None = 0, Replace, Crop, TrimSilence, Scale };
+  enum Kind : uint8_t { None = 0, Replace, Crop, TrimSilence, Scale, Reverse, Unknown };
+  enum Fill : uint8_t { Scaled = 0, Silence, Pasted };
   Kind kind = None;
   Range r;
   double thresholdDb = -60;
-  static EditMap replace(Range r) { return EditMap{Replace, r, -60}; }
-  static EditMap crop(Range r) { return EditMap{Crop, r, -60}; }
-  static EditMap trimSilence(double db) { return EditMap{TrimSilence, {}, db}; }
-  static EditMap scale() { return EditMap{Scale, {}, -60}; }
+  Fill fill = Scaled;
+  std::shared_ptr<const receipt::OriginV2> pasted;  // Fill::Pasted (null: not known)
+  static EditMap make(Kind k, Range r, double db = -60) {
+    EditMap m;
+    m.kind = k, m.r = r, m.thresholdDb = db;
+    return m;
+  }
+  static EditMap replace(Range r) { return make(Replace, r); }
+  static EditMap crop(Range r) { return make(Crop, r); }
+  static EditMap trimSilence(double db) { return make(TrimSilence, {}, db); }
+  static EditMap scale() { return make(Scale, {}); }
+  static EditMap reverse(Range r) { return make(Reverse, r); }
+  static EditMap unknown() { return make(Unknown, {}); }
+  static EditMap insertSilence(Range r) {
+    EditMap m = make(Replace, r);
+    m.fill = Silence;
+    return m;
+  }
+  static EditMap paste(Range r, std::shared_ptr<const receipt::OriginV2> what) {
+    EditMap m = make(Replace, r);
+    m.fill = Pasted, m.pasted = std::move(what);
+    return m;
+  }
 };
 int64_t mapFrame(const Content& before, const Content& after, const EditMap& m, int64_t pos);
 // A selection through the edit: empty stays empty, and one whose audio the edit removed is empty.
@@ -368,7 +402,54 @@ enum class FileFormat { Wav = 0, Flac };
 bool writeWavFile(const std::string& path, const Content& c, int bits, std::string* err = nullptr);
 // FLAC: 16 or 24-bit, fixed predictors + Rice coding (lossless).
 bool writeFlacFile(const std::string& path, const Audio& a, int bits, std::string* err = nullptr);
+bool writeFlacPlanes(const std::string& path, const float* const* planes, int chans, int64_t frames, double sampleRate, int bits,
+                     std::string* err = nullptr);
 bool exportFile(const std::string& path, const Content& c, Range r, FileFormat f, int bits, std::string* err = nullptr);
+// ---- K-321d: the trail (edison_prov_dsp.cpp) -------------------------------------
+// Sets `c`'s trail for its current audio; trailOf is the trail when it still holds (else null).
+void setProv(Content& c, std::shared_ptr<const receipt::OriginV2> p);
+std::shared_ptr<const receipt::OriginV2> trailOf(const Content& c);
+// A file as it is: it maps onto itself, second for second (its own trail, if any, is followed
+// from its sidecar by the receipt). Null for an empty path or length.
+std::shared_ptr<const receipt::OriginV2> provOfFile(const std::string& path, double seconds);
+// The trail after an edit: `before`'s trail through `m` onto `after` (seconds). An edit that keeps
+// the length and has no map (gain, fade, EQ...) keeps the trail and notes `op`; one that changes
+// the length without a map keeps only which parts of the sources are in it (incomplete).
+std::shared_ptr<const receipt::OriginV2> mapProv(const Content& before, const Content& after, const EditMap& m, const std::string& op = {});
+// The trail of frames `r` of `c` (the whole of it for an empty r), starting at 0.
+std::shared_ptr<const receipt::OriginV2> sliceProv(const Content& c, Range r);
+// The same on a trail in seconds, for editors that keep no Content (the Tracker's sample editor):
+// an edit of [a, b) of audio `l0` seconds long that leaves `l1` seconds (TrimSilence is a Crop to
+// what it kept). mapTrail(null) and sliceTrail(null) are null.
+struct TrailEdit {
+  EditMap::Kind kind = EditMap::None;
+  double a = 0, b = 0;
+  EditMap::Fill fill = EditMap::Scaled;
+  std::shared_ptr<const receipt::OriginV2> pasted;
+};
+std::shared_ptr<const receipt::OriginV2> mapTrail(const std::shared_ptr<const receipt::OriginV2>& before, double l0, double l1, const TrailEdit& e, const std::string& op = {});
+std::shared_ptr<const receipt::OriginV2> sliceTrail(const std::shared_ptr<const receipt::OriginV2>& p, double length, double a, double b);
+// Audio laid over audio (a mix, an echo's copies): each layer's trail, `length` seconds of it, from
+// `at` seconds, within `out` seconds. Null when any layer's trail is not known.
+struct TrailLayer {
+  std::shared_ptr<const receipt::OriginV2> prov;
+  double length = 0, at = 0;
+};
+std::shared_ptr<const receipt::OriginV2> layerTrails(const std::vector<TrailLayer>& layers, double out, const std::string& op = {});
+// A piecewise-linear edit (a warp, the parts kept by a silence removal): each piece plays
+// [inA, inB) of the old audio over [outA, outB) of the new, `out` seconds long.
+struct TrailPiece {
+  double inA = 0, inB = 0, outA = 0, outB = 0;
+};
+std::shared_ptr<const receipt::OriginV2> pieceTrail(const std::shared_ptr<const receipt::OriginV2>& before, const std::vector<TrailPiece>& pieces, double out,
+                                                    const std::string& op = {});
+// The pieces of a warp rendered into the audio (engine/SampleWarpRender): file `fileSec` long.
+std::vector<TrailPiece> warpPieces(const std::vector<WarpMarker>& markers, double fileSec);
+// Writes trail `p` as the sidecar of `path` (sources' hashes filled; none: a stale sidecar goes).
+bool writeTrail(const std::string& path, std::shared_ptr<const receipt::OriginV2> p);
+// Writes the sidecar of `path` from `c`'s trail (frames `r`; empty = all). False (and nothing
+// written) when `c` has no trail.
+bool writeProv(const std::string& path, const Content& c, Range r = {});
 // Loads any supported sample file; WAV markers / regions / loop points are read back.
 bool loadContent(const std::string& path, Content& out, std::string* err = nullptr);
 // Parses a RIFF/WAVE image in memory (PCM 8/16/24/32, float 32/64).

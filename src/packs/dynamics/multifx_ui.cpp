@@ -72,16 +72,21 @@ void padWell(App& a, const PluginTarget& t, const dk::Canvas& cv, const PluginSt
   if (ref && kind == 4) {  // the filter turns from low-pass to high-pass where 0.8 x + 0.1 passes 0.5
     const ImVec2 s0 = at(0.5, 0), s1 = at(0.5, 1);
     dusk::dashedLine(cv.dl, s0, s1, theme::withAlpha(K.io, 0.8f), cv.d(4.0f), cv.d(3.0f), cv.d(1.2f));
-    dk::tag(cv, (s0.x - cv.o.x) / cv.s - 8, y + 14, tr("LOW-PASS"), cv.c.textDim, true);
-    dk::tag(cv, (s0.x - cv.o.x) / cv.s + 8, y + 14, tr("HIGH-PASS"), cv.c.textDim);
   }
   const double X = ui::val(st, px), Y = ui::val(st, py);
+  // Where the set point and the moving dot can stand: the pad's words keep clear of it.
+  ImVec2 taken[128];
+  int nTaken = 0;
+  ImVec2 fill0, fill1;  // the area the random shapes move in: an even fill, a word may stand on it
+  const ImU32 well = cv.c.wellBg | IM_COL32_A_MASK, filled = theme::mix(well, K.mod, 0.14f);
+  taken[nTaken++] = at(X, Y);
   if (ref) {
     const double aX = efref::modAmount(ui::val(st, EfRawModX)), aY = efref::modAmount(ui::val(st, EfRawModY));
     if (aX != 0 || aY != 0) {  // one LFO moves both axes: the path is a line through the set point
       ImVec2 path[2] = {at(std::clamp(X - aX, 0.0, 1.0), std::clamp(Y - aY, 0.0, 1.0)), at(std::clamp(X + aX, 0.0, 1.0), std::clamp(Y + aY, 0.0, 1.0))};
       dusk::glowPoly(cv.dl, path, 2, theme::withAlpha(K.mod, 0.9f), cv.d(1.6f), cv.c.dark);
       for (const ImVec2& e : path) cv.dl->AddCircle(e, cv.d(3.0f), K.mod, 12, cv.d(1.2f));
+      for (int i = 0; i <= 96; ++i) taken[nTaken++] = ImVec2(path[0].x + (path[1].x - path[0].x) * i / 96.0f, path[0].y + (path[1].y - path[0].y) * i / 96.0f);
     }
   } else {
     const double mx = ui::val(st, EfModX), my = ui::val(st, EfModY);
@@ -91,7 +96,9 @@ void padWell(App& a, const PluginTarget& t, const dk::Canvas& cv, const PluginSt
         const ImVec2 a0 = at(std::clamp(X - std::fabs(mx) * 0.5, 0.0, 1.0), std::clamp(Y - std::fabs(my) * 0.5, 0.0, 1.0));
         const ImVec2 a1 = at(std::clamp(X + std::fabs(mx) * 0.5, 0.0, 1.0), std::clamp(Y + std::fabs(my) * 0.5, 0.0, 1.0));
         cv.dl->AddRectFilled(ImVec2(a0.x, a1.y), ImVec2(a1.x, a0.y), theme::withAlpha(K.mod, 0.14f));
+        fill0 = ImVec2(a0.x, a1.y), fill1 = ImVec2(a1.x, a0.y);
         cv.dl->AddRect(ImVec2(a0.x, a1.y), ImVec2(a1.x, a0.y), theme::withAlpha(K.mod, 0.7f), 0, 0, 1.0f);
+        for (int i = 0; i < 121; ++i) taken[nTaken++] = ImVec2(a0.x + (a1.x - a0.x) * (i % 11) / 10.0f, a0.y + (a1.y - a0.y) * (i / 11) / 10.0f);
       } else {  // X follows the shape, Y the same shape a quarter cycle later
         ImVec2 path[97];
         for (int i = 0; i <= 96; ++i) {
@@ -100,22 +107,94 @@ void padWell(App& a, const PluginTarget& t, const dk::Canvas& cv, const PluginSt
           q -= std::floor(q);
           path[i] = at(std::clamp(X + mx * 0.5 * effectorShape(shape, ph, 0, 0), 0.0, 1.0), std::clamp(Y + my * 0.5 * effectorShape(shape, q, 0, 0), 0.0, 1.0));
         }
+        for (const ImVec2& p : path) taken[nTaken++] = p;
         dusk::glowPoly(cv.dl, path, 97, theme::withAlpha(K.mod, 0.9f), cv.d(1.4f), cv.c.dark);
       }
     }
   }
-  const ImVec2 sp = at(X, Y);
-  cv.dl->AddCircleFilled(sp, cv.d(6.0f), cv.c.wellBg, 18);
-  cv.dl->AddCircle(sp, cv.d(6.0f), K.pad, 18, cv.d(2.0f));
-  dusk::glowDot(cv.dl, at(liveX, liveY), cv.d(4.0f), K.live, cv.c.dark);
+  // K-660: the pad's words stand at the edge that the set point, the path and the moving dot leave free, or beside a path that
+  // takes both edges. Their ground is the colour they stand on, the pad's or the area's: it shows only where a line of the grid,
+  // the path or the area's border would run through a word.
+  ImGui::PushFont(app().fontMono, cv.font(9.0f));
+  const auto wide = [&](const char* s) { return ::gl::ui::TextSizeExact(s).x / cv.s; };
+  const float yTop = y + 14, yBottom = y + h - 22;
+  ImVec4 words[4];  // the words already placed (x, y, width)
+  int nWords = 0;
+  const auto free = [&](float wx, float ww, float wy, bool pointOnly = false, float more = 0) {
+    for (int i = 0; i < nWords; ++i)
+      if (words[i].y == wy && wx < words[i].x + words[i].z + 8 && wx + ww + 8 > words[i].x) return false;
+    const ImVec2 a0 = cv.p(wx - 10 - more, wy - 9 - more), a1 = cv.p(wx + ww + 10 + more, wy + 20 + more);
+    return std::none_of(taken, taken + (pointOnly ? 1 : nTaken), [&](const ImVec2& q) { return q.x > a0.x && q.x < a1.x && q.y > a0.y && q.y < a1.y; });
+  };
+  // One word: at its place, at the other edge, or slid along the edges as far as `last`.
+  const auto place = [&](float& wx, float ww, float& wy, float first, float other, float step, float last) {
+    for (float sx = wx; step > 0 ? sx <= last : sx >= last; sx += step)
+      for (const float sy : {first, other})
+        if (free(sx, ww, sy)) {
+          wx = sx;
+          wy = sy;
+          return;
+        }
+    if (!free(wx, ww, first, true)) wy = other;  // (never over the set point)
+  };
+  const auto label = [&](float wx, float wy, float ww, ImU32 col, const char* s) {  // (4.8: thin letters do not reach their full ink)
+    const ImVec2 a0 = cv.p(wx, wy), a1 = cv.p(wx + ww, wy + 11);  // (its letters)
+    const bool on = a0.x - 3 > fill0.x && a0.y - 1 > fill0.y && a1.x + 3 < fill1.x && a1.y < fill1.y;  // (whole on the area)
+    dusk::plotLabel(cv.dl, a0, theme::readableOnEach(col, {well, filled}, 4.8f), s, on ? filled : well);
+  };
+  const auto pair = [&](float x1, const char* s1, ImU32 c1, float x2, const char* s2, ImU32 c2, float first, float other, bool outward = false) {
+    const float w1 = wide(s1), w2 = wide(s2), own1 = x1, own2 = x2;
+    float y1 = first, y2 = first;
+    // A pair stays where it stands while that place is free, and goes back to its own place only once that is free by 6 px
+    // more: dragging the set point along the border does not make the words flip. (kept as the offsets from its own place)
+    ImGuiStorage* mem = ImGui::GetStateStorage();
+    const ImGuiID id = ImGui::GetID(outward ? "##efwordsF" : "##efwordsA");
+    float *dx1 = mem->GetFloatRef(id, 0), *dx2 = mem->GetFloatRef(id + 1, 0);
+    int* side = mem->GetIntRef(id + 2, 0);  // bit 0, 1: the word stands at the other edge
+    const bool moved = *side || *dx1 != 0 || *dx2 != 0;
+    if (!free(x1, w1, first, false, moved ? 6.0f : 0.0f) || !free(x2, w2, first, false, moved ? 6.0f : 0.0f)) {
+      const float ox1 = x1 + *dx1, ox2 = x2 + *dx2, oy1 = *side & 1 ? other : first, oy2 = *side & 2 ? other : first;
+      if (moved && free(ox1, w1, oy1) && free(ox2, w2, oy2)) x1 = ox1, y1 = oy1, x2 = ox2, y2 = oy2;
+      else if (free(x1, w1, other) && free(x2, w2, other)) y1 = y2 = other;  // both together where they can
+      else {
+        place(x1, w1, y1, first, other, outward ? -4.0f : 4.0f, outward ? x + 14 : x + w * 0.5f - w1 - 8);
+        place(x2, w2, y2, first, other, outward ? 4.0f : -4.0f, outward ? x + w - 14 - w2 : x + w * 0.5f + 8);
+      }
+    }
+    *dx1 = x1 - own1, *dx2 = x2 - own2, *side = (y1 == other ? 1 : 0) | (y2 == other ? 2 : 0);
+    words[nWords++] = ImVec4(x1, y1, w1, 0);
+    words[nWords++] = ImVec4(x2, y2, w2, 0);
+    label(x1, y1, w1, c1, s1);
+    label(x2, y2, w2, c2, s2);
+  };
+  if (ref && kind == 4) {
+    const float mid = (at(0.5, 0).x - cv.o.x) / cv.s;
+    pair(mid - 8 - wide(tr("LOW-PASS")), tr("LOW-PASS"), cv.c.textDim, mid + 8, tr("HIGH-PASS"), cv.c.textDim, yTop, yBottom, true);
+  }
   // Axis names at the edges, "not used" for an axis the effect does not read.
   char lx[48], ly[48];
   std::snprintf(lx, sizeof lx, "X  %s", ax ? ax : tr("not used by this effect"));
   std::snprintf(ly, sizeof ly, "Y  %s", ay ? ay : tr("not used by this effect"));
-  dk::tag(cv, x + 14, y + h - 22, lx, ax ? K.pad : cv.c.textDim);
-  dk::tag(cv, x + w - 14, y + h - 22, ly, ay ? K.mod : cv.c.textDim, true);
+  pair(x + 14, lx, ax ? K.pad : cv.c.textDim, x + w - 14 - wide(ly), ly, ay ? K.mod : cv.c.textDim, yBottom, yTop);
+  ImGui::PopFont();
+  // The set point and the moving dot are above the words: over an area that fills the pad the dot passes them.
+  const ImVec2 sp = at(X, Y);
+  cv.dl->AddCircleFilled(sp, cv.d(6.0f), cv.c.wellBg, 18);
+  cv.dl->AddCircle(sp, cv.d(6.0f), K.pad, 18, cv.d(2.0f));
+  dusk::glowDot(cv.dl, at(liveX, liveY), cv.d(4.0f), K.live, cv.c.dark);
   const std::string hint = std::string("X / Y pad: drag to move ") + (ax ? ax : "X") + " across and " + (ay ? ay : "Y") + " up";
-  dusk::graphDrag(a, t, "##efpad", p0, p1, ax ? px : -1, ay ? py : -1, hint);
+  // K-538: the values travel over the inset square the set point is drawn in (the whole well stays the hit area)
+  dusk::graphDrag(a, t, "##efpad", p0, p1, ax ? px : -1, ay ? py : -1, hint, &q0, &q1);
+  pui::DevPoints dp;  // (--dev-input "ptat ef.pad 0")
+  dp.x0 = q0.x, dp.y0 = q0.y, dp.x1 = q1.x, dp.y1 = q1.y;
+  dp.pts.assign(1, {X, Y, 0.0});
+  dp.at.assign(1, sp);
+  dp.drag = ImGui::IsItemActive() ? 0 : -1;
+  pui::devPointsSet("ef.pad", dp);
+  dp.pts.clear(), dp.at.clear(), dp.span = 1;  // ("pts ef.words": where the pad's words stand and how wide they are, design px)
+  for (int i = 0; i < nWords; ++i) dp.pts.push_back({words[i].x, words[i].y, words[i].z}), dp.at.push_back(cv.p(words[i].x, words[i].y));
+  dp.pts.push_back({(at(liveX, liveY).x - cv.o.x) / cv.s, (at(liveX, liveY).y - cv.o.y) / cv.s, 0.0}), dp.at.push_back(at(liveX, liveY));  // the last one: the dot
+  pui::devPointsSet("ef.words", dp);
 }
 
 // Live output spectrum of the effect (its tap), on a log frequency axis.
@@ -250,8 +329,8 @@ void editorEffector(App& a, const PluginTarget& t, float width) {
     char xl[40], yl[40];
     std::snprintf(xl, sizeof xl, "X  %s", ax ? ax : tr("not used"));
     std::snprintf(yl, sizeof yl, "Y  %s", ay ? ay : tr("not used"));
-    dusk::valueBar(a, t, cv, ref ? EfRawX : EfX, 22, 294, 190, 28, xl, ax ? K.pad : cv.c.textDim, pct);
-    dusk::valueBar(a, t, cv, ref ? EfRawY : EfY, 222, 294, 190, 28, yl, ay ? K.mod : cv.c.textDim, pct);
+    dusk::valueBar(a, t, cv, ref ? EfRawX : EfX, 22, 294, 190, 28, xl, ax ? K.pad : cv.c.textDim, pct, !ax);
+    dusk::valueBar(a, t, cv, ref ? EfRawY : EfY, 222, 294, 190, 28, yl, ay ? K.mod : cv.c.textDim, pct, !ay);
   }
   {
     dk::cardHead(cv, 430, 44, 418, 112, tr("Output spectrum"), K.io, kindName);
@@ -265,11 +344,12 @@ void editorEffector(App& a, const PluginTarget& t, float width) {
     char cap[48];
     std::snprintf(cap, sizeof cap, "%.3g beat  %.0f ms", beats, beats * 60000.0 / tempo);
     dk::cardHead(cv, 430, 164, 418, 170, tr("Modulation"), K.mod, cap);
-    lfoWell(cv, st, ref, K, 440, 190, 150, 70);
+    // K-544 (batch 4): the shape rows share the rate grid's row lines (same height, same bottom), the well above 8 px clear
+    lfoWell(cv, st, ref, K, 440, 190, 150, ref ? 60 : 56);
     if (ref) {
       static const char* shp[3] = {"Sine", "Saw", "Square"};
       const int cur = efref::shapeOf(ui::val(st, EfRawShape));
-      dk::segCells(a, t, cv, EfRawShape, 440, 268, 150, 24, shp, 3, cur, [](int i) { return i / 2.0; }, K.mod);
+      dk::segCells(a, t, cv, EfRawShape, 440, 258, 150, 34, shp, 3, cur, [](int i) { return i / 2.0; }, K.mod);
       static const char* rates[9] = {"1/8", "1/4", "3/8", "1/2", "3/4", "1", "2", "4", "8"};
       static const char* rateHints[9] = {"1/8 beat", "1/4 beat", "3/8 beat", "1/2 beat", "3/4 beat", "1 beat", "2 beats", "4 beats", "8 beats"};
       const int rc = efref::rateOf(ui::val(st, EfRawRate));
@@ -283,7 +363,7 @@ void editorEffector(App& a, const PluginTarget& t, float width) {
       dk::tag(cv, 440, 302, tr("SHAPE"), cv.c.textDim);
     } else {
       static const char* shp[6] = {"Sine", "Tri", "Ramp", "Square", "Random", "Smooth"};
-      dk::segTone(a, t, cv, EfModShape, 440, 268, 150, 50, shp, 6, K.mod, 9.2f, 2);
+      dk::segTone(a, t, cv, EfModShape, 440, 254, 150, 64, shp, 6, K.mod, 9.2f, 2);
       static const char* rates[8] = {"1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars", "8 bars"};
       dk::segTone(a, t, cv, EfModRate, 600, 190, 120, 128, rates, 8, K.mod, 9.2f, 4);
       dusk::tintKnob(a, t, cv, EfModX, 768, 190, 32, tr("Mod X"), 76, K.pad, false, pctSigned);

@@ -11,22 +11,30 @@
 //     Tempo sync, rate or length, Delay).
 // Every edit goes through the document (parameters) or EditTarget::set (the point data), so undo and collaboration
 // work. All 204 parameters have a control; ids, ranges and defaults are unchanged.
+#include "app/GsfLive.h"
+#include "../../app/A11yTree.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include "../../app/DuskPianoUi.h"
+#include "../../app/GraphPoint.h"
 #include "../../core/Automation.h"
 #include "../../core/AutomationEdit.h"
 #include "../../core/FlCurves.h"
 #include "../../core/I18n.h"
+#include "../../core/KeyCaps.h"  // K-475 A8g
 #include "../../core/PluginParams.h"
 #include "../models/b21_ui.h"
 #include "envc.h"
+#include "g2_ui.h"
 #include "modulation.h"
 #include "modulation_dsp.h"
 #include "modulation_editors.h"
+#include "../../core/ClampSafe.h"
+#include "../../core/KeyCaps.h"
 
 namespace gl::packs::modulation {
 
@@ -93,29 +101,22 @@ std::string pctText(double v) { return b21::fmt("%.0f%%", v * 100.0); }
 std::string signedPct(double v) { return b21::fmt("%+.0f%%", v * 100.0); }
 
 // A switch that is not a parameter (a bit of the articulator data): LED, label, lit when on.
-bool ledButton(const Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, bool on, ImU32 tint, const char* hint) {
-  const ImVec2 p0 = cv.p(x, y), p1 = cv.p(x + w, y + h);
-  ImGui::SetCursorScreenPos(p0);
-  const bool clicked = ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
-  const bool hov = ImGui::IsItemHovered();
-  lg::face(cv, p0, p1, on, hov, tint);
-  const ImVec2 lc(p0.x + cv.d(12.0f), (p0.y + p1.y) * 0.5f);
-  if (on) {
-    if (cv.c.dark) cv.dl->AddCircleFilled(lc, cv.d(6.0f), theme::withAlpha(tint, 0.25f), 14);
-    cv.dl->AddCircleFilled(lc, cv.d(3.2f), tint, 14);
-  } else {
-    cv.dl->AddCircleFilled(lc, cv.d(3.2f), cv.c.fieldBg, 14);
-    cv.dl->AddCircle(lc, cv.d(3.2f), cv.c.textFaint, 14, 1.0f);
-  }
-  ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(lg::kFBody));
-  const float ty = theme::textTop(ImGui::GetFont(), cv.font(lg::kFBody), p0.y, p1.y - p0.y);
-  cv.dl->PushClipRect(ImVec2(p0.x + cv.d(20.0f), p0.y), ImVec2(p1.x - cv.d(4.0f), p1.y), true);
-  cv.dl->AddText(ImVec2(p0.x + cv.d(22.0f), ty), on ? cv.c.textHi : hov ? cv.c.text : cv.c.textDim, i18n::tr(label));
-  cv.dl->PopClipRect();
-  ImGui::PopFont();
-  if (hov && hint) app().setHint(i18n::tr(hint));
-  lg::geo("btn", label, x, y, w, h);
-  return clicked;
+// K-542: one width for a column of [Off | On] switches, wide enough for its longest name beside the full pair (a
+// tight name would squeeze its pair to the compact width and the column's pairs would no longer share a left edge)
+float switchColW(const Canvas& cv, std::initializer_list<const char*> names, float minW) {
+  float nw = 0;  // as drawn when on (bold), with the pair's own margin: the pair keeps its full width (K-545)
+  for (const char* n : names) nw = std::max(nw, dusk::onOffNameW(cv, n, lg::kFBody));
+  return std::max(minW, std::ceil(nw + dusk::onOffPairW(cv, lg::kFBody)));
+}
+// K-542 (user 2026-12-17): a named [Off | On] pair (true: the caller flips the state); it was a lit box with an LED dot
+bool switchRow(const Canvas& cv, const char* id, float x, float y, float w, float h, const char* label, bool on, ImU32 tint, const char* hint) {
+  dusk::OnOffOpts o;
+  o.accent = tint, o.fontPt = lg::kFBody;
+  const int pick = dusk::onOffDraw(cv, id, x, y, w, h, label, on, o, [&](int side) {
+    if (side < 0) gsf::live::autoItem(id);
+    if (ImGui::IsItemHovered() && hint) app().setHint(i18n::tr(hint));
+  });
+  return pick >= 0;
 }
 
 // The output scopes: the controller's live outputs over the last seconds (the editor's history), one per
@@ -131,32 +132,60 @@ void outputScopes(App& a, const Canvas& cv, EditTarget& e, float x, float y, flo
     const auto pw = dusk::well(cv, sx, sy, cw, sh);
     ImGui::SetCursorScreenPos(pw.first);
     ImGui::PushID(k + 700);
-    if (ImGui::InvisibleButton("##scope", ImVec2(pw.second.x - pw.first.x, pw.second.y - pw.first.y))) sel = k;
+    const bool scopeHit = ImGui::InvisibleButton("##scope", ImVec2(pw.second.x - pw.first.x, pw.second.y - pw.first.y)); gsf::live::item(("outputs/output[#output:" + std::to_string(k + 1) + "]").c_str()); if (scopeHit) sel = k;
+    if (a11ytree::collecting()) {  // K-475 A8g: a click edits this output
+      a11ytree::node(a11y::Role::Button, keycaps::fill(i18n::N_("Output %s"), {std::string(1, static_cast<char>('A' + k))}));
+      a11ytree::states(k == sel ? a11y::state::Selected : 0);
+    }
     const bool hov = ImGui::IsItemHovered();
+    {  // K-476 M1: drag a scope onto any control to link that output (a click still selects it)
+      static const char* const kNames[8] = {"Env A", "Env B", "Env C", "Env D", "Env E", "Env F", "Env G", "Env H"};
+      g2ui::outputDragSource(e.owner, e.slot, k, kNames[k & 7]);
+    }
     ImGui::PopID();
     const bool on = k == sel;
-    if (on) cv.dl->AddRect(ImVec2(pw.first.x - cv.d(2), pw.first.y - cv.d(2)), ImVec2(pw.second.x + cv.d(2), pw.second.y + cv.d(2)), theme::withAlpha(tint, 0.8f), cv.d(5), 0, 1.0f);
+    static const char* const nm0[8] = {"output A", "output B", "output C", "output D", "output E", "output F", "output G", "output H"};
+    // K-542 (batch 5): the chosen output is the whole cell on the shared chosen face (it was a lit ring round the
+    // scope); its letter and trace on top
+    const ImVec2 f0(pw.first.x + cv.d(1), pw.first.y + cv.d(1)), f1(pw.second.x - cv.d(1), pw.second.y - cv.d(1));
+    const theme::FaceLook fl = ui::face::segment(cv.dl, f0, f1, cv.d(3.0f), on, hov, false, false, tint, "envctl::output");
+    lg::geo("cell", nm0[k & 7], sx, sy, cw, sh);
     const float lx = sx + 16;
     w::drawHistory(cv.dl, ImVec2(cv.p(lx, 0).x, pw.first.y + cv.d(2)), ImVec2(cv.d(cw - 20), pw.second.y - pw.first.y - cv.d(4)), e.key, k,
                    on ? tint : theme::withAlpha(cv.c.textDim, 0.8f), cv.d(1.2f));
     char nm[2] = {static_cast<char>('A' + k), 0};
     ImGui::PushFont(app().fontMonoBold, cv.font(10.0f));
     const float ty = theme::textTop(ImGui::GetFont(), cv.font(10.0f), pw.first.y, pw.second.y - pw.first.y);
-    cv.dl->AddText(ImVec2(cv.p(sx + 6, 0).x, ty), on ? tint : cv.c.textDim, nm);
+    cv.dl->AddText(ImVec2(cv.p(sx + 6, 0).x, ty), on ? fl.text : cv.c.textDim, nm);
     ImGui::PopFont();
-    if (hov) a.setHint(b21::fmt("Output %.0f: ", k + 1.0) + std::string(1, static_cast<char>('A' + k)) + b21::fmt(" now %.0f%%", e.output(k) * 100.0) +
-                       "   (" + i18n::tr("click to edit it") + ")");
+    if (hov) a.setHint(keycaps::fill(i18n::N_("Output %s: %s now %s   (%s \xC2\xB7 %s)"),
+                                    {b21::fmt("%.0f", k + 1.0), std::string(1, static_cast<char>('A' + k)), b21::fmt("%.0f%%", e.output(k) * 100.0),
+                                     i18n::tr("click to edit it"), i18n::tr("Drag onto a control to modulate it")}));
   }
 }
 
 // ---------------------------------------------------------------- the articulator point editor
 // Maps run over 0..1; envelopes over their total time (pre-delay included).
+// K-538: a graph's x span for the item just drawn: `fit` normally, the span at the press while the item is held.
+double frozenView(double fit) {
+  static std::map<ImGuiID, double> held;
+  const ImGuiID id = ImGui::GetItemID();
+  if (ImGui::IsItemActivated()) held[id] = fit;
+  if (!ImGui::IsItemActive()) {
+    held.erase(id);
+    return fit;
+  }
+  const auto it = held.find(id);
+  return it != held.end() ? it->second : fit;
+}
+
 void pointEditor(const Canvas& cv, EditTarget& e, EnvcModel& m, UiState& u, ImVec2 p0, ImVec2 size, const Look& k, double centre) {
   EnvcArt& art = m.arts[static_cast<size_t>(u.art)];
   flart::Record& r = partRecord(art, u.part);
   const bool isMap = u.part >= 2;
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##pts", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Curve editor"), i18n::plural(static_cast<int>(r.pts.size()), "%d point", "%d points"));
   const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
   ImDrawList* dl = cv.dl;
   const float pad = cv.d(10);
@@ -168,7 +197,9 @@ void pointEditor(const Canvas& cv, EditTarget& e, EnvcModel& m, UiState& u, ImVe
     total += std::isfinite(r.pts[i].time) ? std::max(0.0, r.pts[i].time) : 0.0;
     at[i] = total;
   }
-  const double view = isMap ? 1.0 : std::max(1.0, total * 1.15);
+  // K-538: fitted to the envelope, but frozen while a point is dragged (fitted every frame, the end point ran away
+  // from the pointer as the axis stretched); it fits again on release.
+  const double view = frozenView(isMap ? 1.0 : std::max(1.0, total * 1.15));
   auto X = [&](double t) { return x0 + static_cast<float>(t / view) * gw; };
   auto Y = [&](double v) { return y0 + gh - static_cast<float>(std::clamp(v, 0.0, 1.0)) * gh; };
   const double step = isMap ? 0.125 : (view > 8 ? 1.0 : 0.25);
@@ -239,8 +270,32 @@ void pointEditor(const Canvas& cv, EditTarget& e, EnvcModel& m, UiState& u, ImVe
       dl->AddCircle(h, cv.d(th ? 4.5f : 3.0f), theme::withAlpha(cv.c.textHi, th ? 0.9f : 0.45f), 12, cv.d(1.2f));
     }
   }
+  {  // K-538 (--dev-input "sdlpt / pts / ptat envc.points"): the points where they are drawn
+    pui::DevPoints dp;
+    dp.x0 = x0, dp.y0 = y0, dp.x1 = x0 + gw, dp.y1 = y0 + gh, dp.span = view, dp.drag = u.drag, dp.hot = hover;
+    for (size_t i = 0; i < n; ++i) {
+      dp.pts.push_back({at[i], r.pts[i].value, static_cast<double>(r.pts[i].tension)});
+      dp.at.emplace_back(X(at[i]), Y(r.pts[i].value));
+    }
+    pui::devPointsSet("envc.points", dp);
+  }
   const float lv = e.output(u.art);
   dl->AddLine(ImVec2(x0, Y(lv)), ImVec2(x0 + gw, Y(lv)), theme::withAlpha(k.accent, 0.6f), 1.0f);
+  if (u.part == 0 && line.size() >= 2) {  // K-538: where the envelope is in time, on its drawn line
+    bool art = false;
+    int seg = -1;
+    double phi = 0;
+    if (auto rt = e.a->builder.channelRuntime(e.owner); rt && rt->gen && envctlPosition(rt->gen.get(), u.art, art, seg, phi) && art && seg >= 0 &&
+                                                         static_cast<size_t>(seg) < n) {
+      const double t0 = seg > 0 ? at[static_cast<size_t>(seg) - 1] : 0.0, t = t0 + (at[static_cast<size_t>(seg)] - t0) * phi;
+      const float dx = X(t), dy = graphpt::polylineYAt(line.data(), static_cast<int>(line.size()), dx, Y(0));
+      dl->AddLine(ImVec2(dx, y0), ImVec2(dx, y0 + gh), theme::withAlpha(k.accent, 0.35f), 1.0f);
+      dusk::glowDot(dl, ImVec2(dx, dy), cv.d(3.8f), k.accent, cv.c.dark);
+      pui::devDotSet("envc.live", ImVec2(dx, dy), line.data(), static_cast<int>(line.size()), true);
+    } else {
+      pui::devDotSet("envc.live", ImVec2(x0, y0 + gh), line.data(), static_cast<int>(line.size()), false);
+    }
+  }
   const uint64_t mergeKey = e.key ^ 0x4152544Eull ^ (static_cast<uint64_t>(u.art) << 8) ^ static_cast<uint64_t>(u.part);
   if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
     u.drag = hover;
@@ -255,7 +310,7 @@ void pointEditor(const Canvas& cv, EditTarget& e, EnvcModel& m, UiState& u, ImVe
       double t = (io.MousePos.x - x0) / gw * view - prev;
       if (isMap) {
         const double next = static_cast<size_t>(u.drag + 1) < n ? at[static_cast<size_t>(u.drag + 1)] : 1.0;
-        t = std::clamp(t, 0.0, std::max(0.0, next - prev));
+        t = gl::clampSafe(t, 0.0, std::max(0.0, next - prev));
         if (u.drag == 0) t = 0;
         if (static_cast<size_t>(u.drag) == n - 1) t = std::max(0.0, 1.0 - prev);
       }
@@ -288,7 +343,7 @@ void pointEditor(const Canvas& cv, EditTarget& e, EnvcModel& m, UiState& u, ImVe
       fix(r.decay), fix(r.loop), fix(r.sustain);
       commit(e, m, "delete articulator point", 0);
     } else if (hover < 0) {
-      const double t = std::clamp((io.MousePos.x - x0) / gw * view, 0.0, view);
+      const double t = gl::clampSafe((io.MousePos.x - x0) / gw * view, 0.0, view);
       size_t i = 0;
       while (i < n && at[i] < t) ++i;
       flart::Point p;
@@ -313,7 +368,7 @@ void pointEditor(const Canvas& cv, EditTarget& e, EnvcModel& m, UiState& u, ImVe
     if (pi >= 0 && static_cast<size_t>(pi) < r.pts.size()) {
       ImGui::TextDisabled(i18n::tr("Segment into point %d"), pi + 1);
       for (int s = 0; s < flcurve::kShapeCount; ++s)
-        if (ImGui::MenuItem(shapeName(s), nullptr, r.pts[static_cast<size_t>(pi)].shape == s)) {
+        if (ImGui::MenuItem(i18n::tr(shapeName(s)), nullptr, r.pts[static_cast<size_t>(pi)].shape == s)) {
           r.pts[static_cast<size_t>(pi)].shape = static_cast<uint8_t>(s);
           commit(e, m, "articulator point shape", 0);
         }
@@ -337,14 +392,14 @@ void pointEditor(const Canvas& cv, EditTarget& e, EnvcModel& m, UiState& u, ImVe
     if (hover >= 0)
       std::snprintf(buf, sizeof buf, "Point %d: %s %.3f, level %.0f%%, %s   (drag; right-click: shape and markers; double-click: delete)", hover + 1,
                     isMap ? "at" : "after", r.pts[static_cast<size_t>(hover)].time, r.pts[static_cast<size_t>(hover)].value * 100.0,
-                    shapeName(r.pts[static_cast<size_t>(hover)].shape));
+                    i18n::tr(shapeName(r.pts[static_cast<size_t>(hover)].shape)));
     else if (hoverTen > 0)
       std::snprintf(buf, sizeof buf, "Tension %.2f: drag up or down to bend the segment", r.pts[static_cast<size_t>(hoverTen)].tension);
     else
       std::snprintf(buf, sizeof buf, isMap ? "Map over %s (0..1 across)   (double-click: add a point)" : "%s: time in %s   (double-click: add a point)",
                     isMap ? kInputs[u.part - 2] : kParts[u.part], (r.flags & flart::kTempoTime) ? "beats" : "units of 0.5 s");
     e.a->setHint(buf);
-    if (hover >= 0) dusk::graphReadout(b21::fmt("point %.0f", hover + 1.0) + b21::fmt("  %.0f%%", r.pts[static_cast<size_t>(hover)].value * 100.0));
+    if (hover >= 0) dusk::graphReadout(b21::fmt("point %.0f", hover + 1.0) + b21::fmt("  %.0f%%", r.pts[static_cast<size_t>(hover)].value * 100.0), p0, ImVec2(p0.x + size.x, p0.y + size.y));
   }
 }
 
@@ -358,9 +413,10 @@ void simpleGraph(const Canvas& cv, App& a, const PluginTarget& t, EditTarget& e,
     levels[i] = e.p(envPointLevel(art, i));
     total += times[i];
   }
-  const double view = std::max(1.0, total * 1.15);
   ImGui::SetCursorScreenPos(p0);
   ImGui::InvisibleButton("##env", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+  if (a11ytree::collecting()) a11ytree::node(a11y::Role::Image, i18n::tr("Curve editor"), i18n::plural(np, "%d point", "%d points"));
+  const double view = frozenView(std::max(1.0, total * 1.15));  // K-538: as pointEditor's
   ImDrawList* dl = cv.dl;
   const float pad = cv.d(10);
   const float x0 = p0.x + pad, y0 = p0.y + pad + cv.d(10), gw = size.x - 2 * pad, gh = size.y - 2 * pad - cv.d(10);
@@ -393,11 +449,37 @@ void simpleGraph(const Canvas& cv, App& a, const PluginTarget& t, EditTarget& e,
   ImGui::PopFont();
   const float lv = e.output(art);
   dl->AddLine(ImVec2(x0, y0 + gh - lv * gh), ImVec2(x0 + gw, y0 + gh - lv * gh), theme::withAlpha(k.accent, 0.7f), 1.0f);
+  {  // K-538: where the envelope is in time, on its drawn line (stage k runs from point k-1 to point k)
+    bool artModel = true;
+    int seg = -1;
+    double phi = 0;
+    if (auto rt = a.builder.channelRuntime(e.owner); rt && rt->gen && envctlPosition(rt->gen.get(), art, artModel, seg, phi) && !artModel && seg >= 0 &&
+                                                       seg < np) {
+      double t = 0;
+      for (int i = 0; i < seg; ++i) t += times[i];
+      t += times[seg] * phi;
+      const float dx = x0 + static_cast<float>(t / view) * gw, dy = graphpt::polylineYAt(pts, np + 1, dx, y0 + gh);
+      dl->AddLine(ImVec2(dx, y0), ImVec2(dx, y0 + gh), theme::withAlpha(k.accent, 0.35f), 1.0f);
+      dusk::glowDot(dl, ImVec2(dx, dy), cv.d(3.8f), k.accent, cv.c.dark);
+      pui::devDotSet("envc.simplelive", ImVec2(dx, dy), pts, np + 1, true);
+    }
+  }
   ImGuiIO& io = ImGui::GetIO();
   int hover = -1;
   for (int i = 0; i < np; ++i)
     if (std::hypot(io.MousePos.x - pts[i + 1].x, io.MousePos.y - pts[i + 1].y) < cv.d(9)) hover = i;
   if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) u.simpleDrag = hover;
+  {  // K-538 (--dev-input "sdlpt / pts / ptat envc.simple")
+    pui::DevPoints dp;
+    dp.x0 = x0, dp.y0 = y0, dp.x1 = x0 + gw, dp.y1 = y0 + gh, dp.span = view, dp.drag = u.simpleDrag, dp.hot = hover;
+    double t = 0;
+    for (int i = 0; i < np; ++i) {
+      t += times[i];
+      dp.pts.push_back({t, levels[i], 0.0});
+      dp.at.push_back(pts[i + 1]);
+    }
+    pui::devPointsSet("envc.simple", dp);
+  }
   for (int i = 0; i < np; ++i) {
     const bool hot = i == hover || u.simpleDrag == i;
     const float rr = cv.d(hot ? 5.5f : 4.0f);
@@ -425,7 +507,7 @@ void simpleGraph(const Canvas& cv, App& a, const PluginTarget& t, EditTarget& e,
     else
       std::snprintf(buf, sizeof buf, "Envelope: %d points, %.2f s   (drag the points)", np, total);
     a.setHint(buf);
-    if (hover >= 0) dusk::graphReadout(b21::fmt("point %.0f", hover + 1.0) + b21::fmt("  %.0f ms", times[hover] * 1000.0) + b21::fmt("  %.0f%%", levels[hover] * 100.0));
+    if (hover >= 0) dusk::graphReadout(b21::fmt("point %.0f", hover + 1.0) + b21::fmt("  %.0f ms", times[hover] * 1000.0) + b21::fmt("  %.0f%%", levels[hover] * 100.0), p0, ImVec2(p0.x + size.x, p0.y + size.y));
   }
   (void)t;
 }
@@ -435,6 +517,7 @@ void simpleGraph(const Canvas& cv, App& a, const PluginTarget& t, EditTarget& e,
 void keyRange(const Canvas& cv, App& a, const char* id, float x, float y, float w, float h, int lo, int hi, ImU32 tint, int* setLo, int* setHi) {
   const pn::Keys keys = pn::layout(x, y, w, h, kKeyLo, kKeyHi);
   const int over = pn::draw(cv, keys, id, {}, [&](int k) { return k < lo || k > hi; }, true, nullptr);
+  if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID(id), a11y::Role::Image, i18n::tr("Key range"), pn::noteName(lo) + " - " + pn::noteName(hi));
   if (over >= 0 && ImGui::IsItemClicked(ImGuiMouseButton_Left)) *setLo = over;
   if (over >= 0 && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) *setHi = over;
   if (over >= 0) a.setHint(pn::noteName(over) + "   (" + i18n::tr("left-click: lowest key, right-click: highest key") + ")");
@@ -489,7 +572,9 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
     u.art = std::clamp(u.art, 0, kArts - 1);
     u.part = std::clamp(u.part, 0, 6);
     float y = 54;
-    const float h1 = 150, ow = 222, aw = 210, mw = 140, kw = W - ow - aw - mw - 3 * kG;
+    // K-542/K-544: the articulator card is wide enough for its mode switch (one segmented control) and
+    // "Continuous" with its whole name; Outputs and Key range give up the room.
+    const float h1 = 150, ow = 200, aw = 290, mw = 140, kw = W - ow - aw - mw - 3 * kG;
     outputScopes(a, cv, e, kM, y, ow, h1, nOut, 2, u.art, fam);
     EnvcArt& art = m.arts[static_cast<size_t>(u.art)];
     ImGui::PushID(u.art);
@@ -502,15 +587,36 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
       lg::knob(a, t, cv, artParam(u.art, AfBase), cx(0), y + 34, kKnob, "Base", cell, fam, [](double v) { return pctText(v); });
       lg::knob(a, t, cv, artParam(u.art, AfEnvAmt), cx(1), y + 34, kKnob, "Envelope", cell, fam, [](double v) { return signedPct(v); });
       lg::knob(a, t, cv, artParam(u.art, AfLfoAmt), cx(2), y + 34, kKnob, "LFO", cell, fam, [](double v) { return signedPct(v); });
-      const float by = y + h1 - kIn - lg::kCtl, bw = (aw - 2 * kIn - kG) / 2.0f;
+      // Sum / Product is one of two: one segmented control (K-544), then Continuous [Off | On] (K-542)
+      const float by = y + h1 - kIn - lg::kCtl, sw = 116.0f;
       const bool bi = art.bipolar();
-      if (lg::button(cv, "##pol", x + kIn, by, bw, lg::kCtl, bi ? "Sum \xC2\xB1" : "Product", true,
-                     "Sum: envelope, LFO and maps add around the base (centre 50%). Product: they multiply (neutral 100%). Click to switch",
-                     fam)) {
-        art.flags ^= 1;
-        commit(e, m, "articulator polarity", 0);
+      {
+        static const char* const kPolLbl[2] = {"Sum \xC2\xB1", "Product"};
+        static const char* const kPolHint[2] = {"Sum: envelope, LFO and maps add around the base (centre 50%)",
+                                                "Product: envelope, LFO and maps multiply (neutral 100%)"};
+        const ImVec2 tr[2] = {cv.p(x + kIn, by), cv.p(x + kIn + sw, by + lg::kCtl)};
+        dusk::segTrack(cv, tr[0], tr[1]);
+        for (int i = 0; i < 2; ++i) {
+          const float sx = x + kIn + sw * 0.5f * static_cast<float>(i);
+          const ImVec2 p0 = cv.p(sx, by), p1 = cv.p(sx + sw * 0.5f, by + lg::kCtl);
+          ImGui::PushID(i);
+          ImGui::SetCursorScreenPos(p0);
+          const bool hit = ImGui::InvisibleButton("##pol", ImVec2(std::max(1.0f, p1.x - p0.x), std::max(1.0f, p1.y - p0.y)));
+          gsf::live::autoItem("##pol", {}, "#option:" + std::to_string(i));  // K-482 H1: each side its option (one path each)
+          a11ytree::node(a11y::Role::Radio, i18n::tr(kPolLbl[i]));
+          a11ytree::states((i == 0) == bi ? a11y::state::Selected : 0);
+          const bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive(), chosen = (i == 0) == bi;
+          dusk::segInTrack(cv, tr[0], tr[1], 2, i, chosen, hov, held, false, fam, i18n::tr(kPolLbl[i]), lg::kFBody, "envctl::polarity");
+          if (hov) a.setHint(i18n::tr(kPolHint[i]));
+          ImGui::PopID();
+          if (hit && !chosen) {
+            art.flags ^= 1;
+            commit(e, m, "articulator polarity", 0);
+          }
+        }
+        lg::geo("btn", "polarity", x + kIn, by, sw, lg::kCtl);
       }
-      lg::toggle(a, t, cv, EcContinuous, x + kIn + bw + kG, by, bw, lg::kCtl, "Continuous", fam, false, "continuous");
+      lg::toggle(a, t, cv, EcContinuous, x + kIn + sw + kG, by, aw - 2 * kIn - sw - kG, lg::kCtl, "Continuous", fam, false, "continuous");
     }
     {  // Key range
       const float x = kM + ow + aw + 2 * kG;
@@ -518,6 +624,7 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
       const int lo = std::clamp(art.keyLo, 0, 127), hi = std::clamp(art.keyHi, 0, 127);
       int setLo = -1, setHi = -1;
       keyRange(cv, a, "##kb", x + kIn, y + 34, kw - 2 * kIn, 58, lo, hi, keyCol, &setLo, &setHi);
+      gsf::live::item("keyRange");
       if (setLo >= 0) {
         art.keyLo = setLo;
         if (art.keyHi < setLo) art.keyHi = setLo;
@@ -530,7 +637,7 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
       const float by = y + h1 - kIn - lg::kCtl, bw = 80;
       const std::string keys = art.keyLo <= 0 && art.keyHi >= 127 ? std::string(i18n::tr("all keys")) : pn::noteName(art.keyLo) + " to " + pn::noteName(art.keyHi);
       dusk::readout(cv, x + kIn, by, kw - 2 * kIn - bw - kG, lg::kCtl, i18n::tr("Keys"), keys.c_str(), 0, 0, false, C.textHi);
-      if (lg::button(cv, "##allkeys", x + kw - kIn - bw, by, bw, lg::kCtl, "All", false, "Every key triggers this articulator")) {
+      const bool allkeysHit = lg::button(cv, "##allkeys", x + kw - kIn - bw, by, bw, lg::kCtl, "All", false, "Every key triggers this articulator"); gsf::live::item("allKeys"); if (allkeysHit) {
         art.keyLo = 0, art.keyHi = 256;
         commit(e, m, "articulator key range", 0);
       }
@@ -546,7 +653,11 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
     y += h1 + kG;
     // Part tabs.
     {
-      const float tw = (W - 6 * 6.0f) / 7.0f;
+      // K-544 (batch 5): the seven parts are one choice, so one track (they were buttons 6 px apart); a part in use keeps
+      // its dot, the chosen one is the soft tint of its colour
+      const ImVec2 ta = cv.p(kM, y), tb = cv.p(kM + W, y + lg::kCtl);
+      dusk::segTrack(cv, ta, tb);
+      const float tw = (tb.x - ta.x) / 7.0f;
       for (int pt = 0; pt < 7; ++pt) {
         const flart::Record& r = partRecord(art, pt);
         bool used;
@@ -558,9 +669,16 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
         }
         const std::string label = std::string(i18n::tr(kParts[pt])) + (used ? "  \xE2\x80\xA2" : "");
         ImGui::PushID(pt + 40);
-        if (lg::button(cv, "##part", kM + static_cast<float>(pt) * (tw + 6), y, tw, lg::kCtl, label.c_str(), pt == u.part,
-                       used ? "This part is in use (the dot)" : nullptr, pt == 1 ? lfoCol : fam))
-          u.part = pt;
+        ImGui::SetCursorScreenPos(ImVec2(ta.x + tw * static_cast<float>(pt), ta.y));
+        const bool partHit = ImGui::InvisibleButton("##part", ImVec2(tw, tb.y - ta.y));
+        gsf::live::item(("part[#option:" + std::to_string(pt) + "]").c_str());
+        a11ytree::node(a11y::Role::Tab, i18n::tr(kParts[pt]));
+        a11ytree::states(pt == u.part ? a11y::state::Selected : 0);
+        const bool phov = ImGui::IsItemHovered();
+        if (phov && used) a.setHint(i18n::tr("This part is in use (the dot)"));
+        dusk::segInTrack(cv, ta, tb, 7, pt, pt == u.part, phov, ImGui::IsItemActive(), false, pt == 1 ? lfoCol : fam, label.c_str(), lg::kFBody,
+                         "envctl::part");
+        if (partHit) u.part = pt;
         ImGui::PopID();
       }
       y += lg::kCtl + kG;
@@ -578,11 +696,11 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
       flart::Record& r = partRecord(art, u.part);
       const float br = y + 38, bw = 130;
       if (u.part == 0) {
+        const float bw = switchColW(cv, {"Enabled", "Tempo time"}, 130);
         lg::card(cv, "settings", kM, y, W, h, "Envelope", fam, i18n::tr("right-click a point: shape, sustain, loop, decay start"));
-        if (ledButton(cv, "##en", ix, br, bw, lg::kCtl, "Enabled", r.on(), fam, "This articulator's envelope runs on each note"))
+        const bool enHit = switchRow(cv, "##en", ix, br, bw, lg::kCtl, "Enabled", r.on(), fam, "This articulator's envelope runs on each note"); gsf::live::item("enabled"); if (enHit)
           r.enabled = r.on() ? 0 : -1, commit(e, m, "Enabled", 0);
-        if (ledButton(cv, "##tt", ix, br + lg::kCtl + 8, bw, lg::kCtl, "Tempo time", (r.flags & flart::kTempoTime) != 0, fam,
-                      "Point times in beats (else in units of 0.5 s)"))
+        const bool ttHit = switchRow(cv, "##tt", ix, br + lg::kCtl + 8, bw, lg::kCtl, "Tempo time", (r.flags & flart::kTempoTime) != 0, fam,  "Point times in beats (else in units of 0.5 s)"); gsf::live::item("tempoTime"); if (ttHit)
           r.flags ^= flart::kTempoTime, commit(e, m, "Tempo time", 0);
         const float cell = 75, kx = ix + bw + 16;
         lg::knob(a, t, cv, artParam(u.art, AfAttack), kx + cell * 0.5f, y + 32, kKnob, "Attack", cell, fam, [](double v) { return b21::fmt("%.2fx", v); });
@@ -590,23 +708,37 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
         lg::knob(a, t, cv, artParam(u.art, AfSustain), kx + cell * 2.5f, y + 32, kKnob, "Sustain", cell, fam, [](double v) { return signedPct(v); });
         lg::knob(a, t, cv, artParam(u.art, AfRelease), kx + cell * 3.5f, y + 32, kKnob, "Release", cell, fam, [](double v) { return b21::fmt("%.2fx", v); });
         const float nx = kx + 4 * cell + 24;
-        lg::text(cv, nullptr, lg::kFCap + 0.5f, nx, br + 2, C.textFaint, i18n::tr("Scalers multiply the attack, decay / loop and release"));
-        lg::text(cv, nullptr, lg::kFCap + 0.5f, nx, br + 20, C.textFaint, i18n::tr("segments; sustain moves the decay target and the"));
-        lg::text(cv, nullptr, lg::kFCap + 0.5f, nx, br + 38, C.textFaint, i18n::tr("loop levels."));
+        // the note on the knob captions' grid: its second line on their names' baseline, its third on their values', its
+        // first one caption pitch above (clear of the Enabled row), so each of its lines is level with the texts beside it
+        const auto capBase = [&](ImFont* f, float px, float top) { return theme::baselineOf(f, px, top); };
+        const float lTop = cv.p(0, y + 32 + kKnob + 4.0f).y;  // lg::knob: its name's top, its value 15 below
+        const float nameBase = capBase(app().fontRegular ? app().fontRegular : ImGui::GetFont(), cv.font(lg::kFLabel), lTop);
+        const float valBase = capBase(app().fontMono ? app().fontMono : ImGui::GetFont(), cv.font(lg::kFValue), lTop + cv.d(15.0f));
+        const float pitch = valBase - nameBase;
+        const auto noteLine = [&](float base, const char* s) {
+          ImGui::PushFont(nullptr, cv.font(lg::kFCap + 0.5f));
+          cv.dl->AddText(ImVec2(cv.p(nx, 0).x, std::round(base - theme::baselineOf(ImGui::GetFont(), cv.font(lg::kFCap + 0.5f), 0.0f))), C.textFaint, s);
+          ImGui::PopFont();
+        };
+        noteLine(nameBase - pitch, i18n::tr("Scalers multiply the attack, decay / loop and release"));
+        noteLine(nameBase, i18n::tr("segments; sustain moves the decay target and the"));
+        noteLine(valBase, i18n::tr("loop levels."));
       } else if (u.part == 1) {
+        const float bw = switchColW(cv, {"Enabled", "Tempo time"}, 130), bw2 = switchColW(cv, {"Global phase", "Frozen"}, 130),
+                    bw3 = switchColW(cv, {"Bipolar bend"}, 130);
         lg::card(cv, "settings", kM, y, W, h, "LFO", lfoCol, i18n::tr("the curve above is the LFO's amplitude (50% = none)"));
-        if (ledButton(cv, "##en", ix, br, bw, lg::kCtl, "Enabled", r.on(), lfoCol, "This articulator's LFO runs")) r.enabled = r.on() ? 0 : -1, commit(e, m, "Enabled", 0);
-        if (ledButton(cv, "##tt", ix, br + lg::kCtl + 8, bw, lg::kCtl, "Tempo time", (r.flags & flart::kTempoTime) != 0, lfoCol, "The speed in cycles per beat"))
+        if (switchRow(cv, "##en", ix, br, bw, lg::kCtl, "Enabled", r.on(), lfoCol, "This articulator's LFO runs")) r.enabled = r.on() ? 0 : -1, commit(e, m, "Enabled", 0);
+        if (switchRow(cv, "##tt", ix, br + lg::kCtl + 8, bw, lg::kCtl, "Tempo time", (r.flags & flart::kTempoTime) != 0, lfoCol, "The speed in cycles per beat"))
           r.flags ^= flart::kTempoTime, commit(e, m, "Tempo time", 0);
         const float x2 = ix + bw + 8;
-        if (ledButton(cv, "##gp", x2, br, bw, lg::kCtl, "Global phase", (r.flags & flart::kShared) != 0, lfoCol, "Every note shares one LFO phase"))
+        if (switchRow(cv, "##gp", x2, br, bw2, lg::kCtl, "Global phase", (r.flags & flart::kShared) != 0, lfoCol, "Every note shares one LFO phase"))
           r.flags ^= flart::kShared, commit(e, m, "Global phase", 0);
-        if (ledButton(cv, "##fr", x2, br + lg::kCtl + 8, bw, lg::kCtl, "Frozen", (r.flags & flart::kFrozen) != 0, lfoCol, "The LFO holds its value"))
+        if (switchRow(cv, "##fr", x2, br + lg::kCtl + 8, bw2, lg::kCtl, "Frozen", (r.flags & flart::kFrozen) != 0, lfoCol, "The LFO holds its value"))
           r.flags ^= flart::kFrozen, commit(e, m, "Frozen", 0);
-        const float x3 = x2 + bw + 8;
-        if (ledButton(cv, "##bb", x3, br, bw, lg::kCtl, "Bipolar bend", (r.flags & flart::kBipolarTen) != 0, lfoCol, "Bend shapes both halves of the wave"))
+        const float x3 = x2 + bw2 + 8;
+        if (switchRow(cv, "##bb", x3, br, bw3, lg::kCtl, "Bipolar bend", (r.flags & flart::kBipolarTen) != 0, lfoCol, "Bend shapes both halves of the wave"))
           r.flags ^= flart::kBipolarTen, commit(e, m, "Bipolar bend", 0);
-        const float cell = 75, kx = x3 + bw + 16;
+        const float cell = 75, kx = x3 + bw3 + 16;
         lg::knob(a, t, cv, artParam(u.art, AfLfoSpeed), kx + cell * 0.5f, y + 32, kKnob, "Speed", cell, lfoCol, [](double v) { return pctText(v); });
         lg::knob(a, t, cv, artParam(u.art, AfLfoTension), kx + cell * 1.5f, y + 32, kKnob, "Bend", cell, lfoCol, [](double v) { return signedPct(v); });
         lg::knob(a, t, cv, artParam(u.art, AfLfoSkew), kx + cell * 2.5f, y + 32, kKnob, "Skew", cell, lfoCol, [](double v) { return signedPct(v); });
@@ -668,7 +800,7 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
     }
     y += h1 + kG;
     {
-      const float gh = 232;
+      const float gh = 218;  // leaves the cards below room for their two rows and the usual margin
       lg::card(cv, "graph", kM, y, W, gh);
       const auto pw = dusk::well(cv, kM + 10, y + 10, W - 20, gh - 20);
       simpleGraph(cv, a, t, e, u, art, pw.first, ImVec2(pw.second.x - pw.first.x, pw.second.y - pw.first.y), lookOf(cv, fam));
@@ -681,7 +813,8 @@ void envEditorB(App& a, const PluginTarget& t, float width) {
       const int np = std::clamp(e.ip(envParam(art, EaNumPoints), 4), 2, kEnvPoints);
       caption(ix, cy, "Points");
       if (lg::button(cv, "##less", ix, ry, lg::kCtl, lg::kCtl, "-", false, "One point fewer") && np > 2) e.setParam(envParam(art, EaNumPoints), np - 1, false);
-      lg::field(cv, "##np", ix + lg::kCtl + 4, ry, q - 2 * lg::kCtl - 8, lg::kCtl, b21::fmt("%.0f", np).c_str(), false);
+      lg::field(cv, "##np", ix + lg::kCtl + 8, ry, q - 2 * lg::kCtl - 16, lg::kCtl, b21::fmt("%.0f", np).c_str(), false);
+      if (a11ytree::collecting()) a11ytree::node(a11y::Role::Status, i18n::tr("Points"), std::to_string(np));  // K-475
       if (lg::button(cv, "##more", ix + q - lg::kCtl, ry, lg::kCtl, lg::kCtl, "+", false, "One point more") && np < kEnvPoints)
         e.setParam(envParam(art, EaNumPoints), np + 1, false);
       caption(ix + q + kG, cy, "Sustain");
