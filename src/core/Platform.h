@@ -111,6 +111,8 @@ bool setEnv(const char* name, const char* value, bool overwrite = true);
 // K-267: a variable's value as UTF-8 ("" when not set). Windows: read as UTF-16, so a folder with
 // letters outside the system's code page keeps them.
 std::string getEnv(const char* name);
+// Windows: the system's own programs (C:\\Windows\\System32), from the system, not from PATH. "" elsewhere.
+std::string systemFolder();
 bool unsetEnv(const char* name);
 // Absolute path of the running executable, empty when unknown.
 std::string executablePath();

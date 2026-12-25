@@ -57,6 +57,7 @@ ALLOWED = {
 }
 # These add audio clips on tracks that are not locked, each with its own new audio channel, and nothing else (added_only).
 ADDS = ("cmd:playlist.consolidateTime", "As an audio clip", "menu:Tools/Freeze and hibernate/Render selected channels to audio clips")
+RENDERS = ADDS[1:]  # a background job each (the first renders at once)
 LOCKED = 1  # the only locked track of the song (song())
 # The track itself moves or goes, and its clips with it.
 STRAIGHT = (828, 690)  # the Fades card's fade in shape in the Audio clip window
@@ -199,15 +200,20 @@ seen_rows = {}
 JOBS = max(2, min(4, (os.cpu_count() or 2) - 1))
 
 
+def rendered(key, frame):
+    """The rows that render in the background: the script goes on once the render is in the song, however busy the machine is."""
+    return "%d waitfor render-to-audio 60\n" % frame if key in RENDERS else ""
+
+
 def act(kind, locked, path):
     s, f = menu(kind, path)
-    s += "%d down 0\n%d up 0\n%d dump\n" % (f - 1, f, f + 12)
+    s += "%d down 0\n%d up 0\n%s%d dump\n" % (f - 1, f, rendered(path[-1], f + 2), f + 12)
     return run("row " + kind + " " + " ".join(path), kind, locked, s, f + 12)
 
 
 def command(locked, cid):  # with every clip of the track selected, and a time selection over the first one
-    s = "11 dump\n12 timerange %d %d %d\n13 clipsel %s\n18 palette run \"%s\"\n34 dump\n" % (
-        2 * BAR + 96, 3 * BAR, 2 * BAR + 200, " ".join(str(c) for k in SEL for c in SEL[k]), cid)
+    s = "11 dump\n12 timerange %d %d %d\n13 clipsel %s\n18 palette run \"%s\"\n%s34 dump\n" % (
+        2 * BAR + 96, 3 * BAR, 2 * BAR + 200, " ".join(str(c) for k in SEL for c in SEL[k]), cid, rendered(cid, 24))
     return run("cmd " + cid, "audio", locked, s, 34)
 
 

@@ -42,6 +42,7 @@
 #endif
 #endif
 
+#include "../common/TestEnv.h"
 #include "Probe.h"
 #if defined(__APPLE__) || defined(GRIDLINE_TEST_X11_VIEW)
 #include "../common/TestView.h"
@@ -63,7 +64,7 @@ void uiCall() {
 // hang-process (processing never returns), slow:<microseconds> (each block takes that long).
 volatile int gFaultZero = 0;
 const char* faultWanted() {
-  const char* f = std::getenv("GRIDLINE_TEST_PLUGIN_FAULT");
+  const char* f = testEnv("GRIDLINE_TEST_PLUGIN_FAULT");
   return f ? f : "";
 }
 bool fault(const char* kind) { return std::strcmp(faultWanted(), kind) == 0; }
@@ -93,7 +94,7 @@ bool onPoolThread() {
 // at most 1023), switched by its Long parameter through a restart as before.
 int gainLatencyFor(bool longMode) {
   int sh = 16, lo = 64;
-  if (const char* e = std::getenv("GRIDLINE_TEST_GAIN_LATENCY"); e && *e) {
+  if (const char* e = testEnv("GRIDLINE_TEST_GAIN_LATENCY"); e && *e) {
     sh = std::atoi(e);
     if (const char* c = std::strchr(e, ':')) lo = std::atoi(c + 1);
   }
@@ -141,7 +142,7 @@ bool anyUiFault() {
 // own that never ends), dronetrem=<Hz, full depth>, latency=<samples>, midi (takes MIDI notes only).
 // It then has eight voices and follows the sustain pedal.
 double synthWish(const char* name, double none) {
-  const char* e = std::getenv("GRIDLINE_TEST_SYNTH");
+  const char* e = testEnv("GRIDLINE_TEST_SYNTH");
   if (!e) return none;
   const size_t n = std::strlen(name);
   for (const char* p = e; p; p = std::strchr(p, ',')) {
@@ -163,7 +164,7 @@ struct Ringing {
   int latency = 0, pos = 0, next = 0;
   float late[4][8192] = {};
   void configure() {
-    active = std::getenv("GRIDLINE_TEST_SYNTH") != nullptr;
+    active = testEnv("GRIDLINE_TEST_SYNTH") != nullptr;
     ignore = synthWish("ignore", 0) > 0, drone = synthWish("drone", 0) > 0;
     release = synthWish("release", 0), trem = synthWish("trem", 0), droneTrem = synthWish("dronetrem", 0);
     latency = std::clamp(static_cast<int>(synthWish("latency", 0)), 0, 8191);
@@ -595,7 +596,7 @@ const clap_plugin_preset_load_t kPresetLoad = {presetFromLocation};
 // threads of interface calls, on any system, in the process that loads the plugin);
 // GRIDLINE_TEST_GUI_CLOSE_HANGS: closing it never returns (a plugin hanging behind a bridge);
 // GRIDLINE_TEST_GUI_CLOSE_MS=<ms>: closing it takes that long.
-bool plainGui() { return std::getenv("GRIDLINE_TEST_PLAIN_GUI") != nullptr; }
+bool plainGui() { return testEnv("GRIDLINE_TEST_PLAIN_GUI") != nullptr; }
 
 #if defined(__APPLE__)
 constexpr const char* kGuiApi = CLAP_WINDOW_API_COCOA;
@@ -610,7 +611,7 @@ constexpr const char* kGuiApi = CLAP_WINDOW_API_X11;
 bool ownGui() { return true; }
 void* viewParent(const clap_window_t* win) { return win ? win->cocoa : nullptr; }
 #elif defined(GRIDLINE_TEST_X11_VIEW)
-bool ownGui() { return std::getenv("GRIDLINE_TEST_X11_GUI") != nullptr; }
+bool ownGui() { return testEnv("GRIDLINE_TEST_X11_GUI") != nullptr; }
 void* viewParent(const clap_window_t* win) { return win ? reinterpret_cast<void*>(static_cast<uintptr_t>(win->x11)) : nullptr; }
 #else
 bool ownGui() { return false; }
@@ -633,10 +634,10 @@ const clap_plugin_gui_t kSynthGui = {
     },
     [](const clap_plugin_t* p) {
       Synth* s = synthOf(p);
-      if (std::getenv("GRIDLINE_TEST_GUI_CLOSE_HANGS"))
+      if (testEnv("GRIDLINE_TEST_GUI_CLOSE_HANGS"))
         for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
       // GRIDLINE_TEST_GUI_CLOSE_MS=<ms>: closing it takes that long (a heavy interface; the host waits).
-      if (const char* ms = std::getenv("GRIDLINE_TEST_GUI_CLOSE_MS"))
+      if (const char* ms = testEnv("GRIDLINE_TEST_GUI_CLOSE_MS"))
         std::this_thread::sleep_for(std::chrono::milliseconds(std::max(0, std::atoi(ms))));
 #if defined(__APPLE__) || defined(GRIDLINE_TEST_X11_VIEW)
       if (s->view) {
@@ -664,7 +665,7 @@ const clap_plugin_gui_t kSynthGui = {
     [](const clap_plugin_t* p, const clap_window_t* win) {
       Synth* s = synthOf(p);
       // GRIDLINE_TEST_GUI_REFUSES: it has an interface but takes no window (the host learns it only when it tries).
-      if (std::getenv("GRIDLINE_TEST_GUI_REFUSES")) return false;
+      if (testEnv("GRIDLINE_TEST_GUI_REFUSES")) return false;
       if (plainGui()) return s->gui && win;
 #if defined(__APPLE__) || defined(GRIDLINE_TEST_X11_VIEW)
       if (!s->gui || s->view || !viewParent(win)) return false;
@@ -709,7 +710,7 @@ const clap_plugin_t* makeSynth(const clap_host_t* host) {
     // A plugin that loads slowly, from its third instance on (the scan makes one, the project one, a render the next).
     static std::atomic<int> made{0};
     const int n = made.fetch_add(1);
-    if (const char* ms = std::getenv("GRIDLINE_TEST_SLOW_NEXT_INSTANCE_MS"); ms && n > 1)
+    if (const char* ms = testEnv("GRIDLINE_TEST_SLOW_NEXT_INSTANCE_MS"); ms && n > 1)
       std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(ms)));
     return true;
   };
@@ -724,7 +725,7 @@ const clap_plugin_t* makeSynth(const clap_host_t* host) {
   };
   p.deactivate = [](const clap_plugin_t*) {
     uiCall();
-    if (std::getenv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
+    if (testEnv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
   };
   p.start_processing = [](const clap_plugin_t*) { return true; };
   p.stop_processing = [](const clap_plugin_t*) {};
@@ -873,15 +874,15 @@ const clap_plugin_latency_t kGainLatency = {gainLatency};
 //   GRIDLINE_TEST_GUI_RESIZE=loop   resizable; it asks for another size on every timer tick (20 a second);
 //   GRIDLINE_TEST_LOG_GUI           each set_size and request_resize to stderr ("testgui ...").
 int envMs(const char* name) {
-  const char* e = std::getenv(name);
+  const char* e = testEnv(name);
   return e ? std::max(0, std::atoi(e)) : 0;
 }
 bool resizeMode(const char* mode) {
-  const char* e = std::getenv("GRIDLINE_TEST_GUI_RESIZE");
+  const char* e = testEnv("GRIDLINE_TEST_GUI_RESIZE");
   return e && !std::strcmp(e, mode);
 }
 // GRIDLINE_TEST_RESIZABLE_GUI (K-404 tests): resizable in 20 px steps within [240..800] x [160..480].
-bool gainResizableGui() { return std::getenv("GRIDLINE_TEST_RESIZABLE_GUI") != nullptr; }
+bool gainResizableGui() { return testEnv("GRIDLINE_TEST_RESIZABLE_GUI") != nullptr; }
 uint32_t snapStep(uint32_t v, uint32_t lo, uint32_t hi, uint32_t step) {
   const uint32_t clamped = std::clamp(v, lo, hi);
   return lo + ((clamped - lo) / step) * step;
@@ -890,17 +891,17 @@ bool guiResizable() { return resizeMode("echo") || resizeMode("loop") || gainRes
 // GRIDLINE_TEST_GUI_SIZE=<w>x<h> (Device chain tests): the gain's interface is that fixed size
 // (not resizable), e.g. 360x700, an interface taller than the panel. Default 320 x 200.
 uint32_t fixedGuiW() {
-  const char* e = std::getenv("GRIDLINE_TEST_GUI_SIZE");
+  const char* e = testEnv("GRIDLINE_TEST_GUI_SIZE");
   const int w = e ? std::atoi(e) : 0;
   return w >= 64 ? static_cast<uint32_t>(w) : kGuiW;
 }
 uint32_t fixedGuiH() {
-  const char* e = std::getenv("GRIDLINE_TEST_GUI_SIZE");
+  const char* e = testEnv("GRIDLINE_TEST_GUI_SIZE");
   const char* x = e ? std::strchr(e, 'x') : nullptr;
   const int h = x ? std::atoi(x + 1) : 0;
   return h >= 48 ? static_cast<uint32_t>(h) : kGuiH;
 }
-bool logGui() { return std::getenv("GRIDLINE_TEST_LOG_GUI") != nullptr; }
+bool logGui() { return testEnv("GRIDLINE_TEST_LOG_GUI") != nullptr; }
 const clap_host_gui_t* hostGui(const Gain* g) {
   return g->host && g->host->get_extension ? static_cast<const clap_host_gui_t*>(g->host->get_extension(g->host, CLAP_EXT_GUI)) : nullptr;
 }
@@ -1125,8 +1126,8 @@ const clap_plugin_gui_t kGainGui = {
 };
 
 const void* gainExt(const clap_plugin_t*, const char* id) {
-  if (!std::strcmp(id, CLAP_EXT_GUI) && std::getenv("GRIDLINE_TEST_GAIN_GUI")) return &kGainGui;
-  if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) && std::getenv("GRIDLINE_TEST_GAIN_GUI")) return &kGainTimer;
+  if (!std::strcmp(id, CLAP_EXT_GUI) && testEnv("GRIDLINE_TEST_GAIN_GUI")) return &kGainGui;
+  if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT) && testEnv("GRIDLINE_TEST_GAIN_GUI")) return &kGainTimer;
   if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kGainParams;
   if (!std::strcmp(id, CLAP_EXT_STATE)) return &kGainState;
   if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kGainPorts;
@@ -1154,7 +1155,7 @@ const clap_plugin_t* makeGain(const clap_host_t* host) {
     return true;
   };
   p.deactivate = [](const clap_plugin_t*) {
-    if (std::getenv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
+    if (testEnv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
   };
   p.start_processing = [](const clap_plugin_t*) { return true; };
   p.stop_processing = [](const clap_plugin_t*) {};

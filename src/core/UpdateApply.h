@@ -153,8 +153,11 @@ void cleanup(const std::string& dir, const std::string& target, int64_t now);
 // `seconds` without confirm-<version> appearing, rolls back (`j.mode` "file" / "folder") and runs
 // `command` again (the old version, which says so). Written to <updates>/watcher.sh.
 std::string watcherScript();
-std::string watcherCmdScript();  // Windows: runs the setup with elevation, then Gridline
+std::string watcherCmdScript(bool elevate = true);  // Windows: runs the setup with elevation (tests: without), then Gridline
 std::vector<std::string> watcherArgs(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command);
-bool startWatcher(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command, std::string* err);
+// True only once the watcher runs (it leaves watching-<version>): Gridline may quit. False: nothing
+// runs, Gridline must go on.
+bool startWatcher(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command, std::string* err,
+                  bool elevate = true);
 
 }  // namespace gl::update::apply

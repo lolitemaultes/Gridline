@@ -38,7 +38,7 @@ jobs:
     # The GUI jobs run the window tests under Xvfb on top of the rest: all of them in one job needed
     # more than four hours, so they are split into eight shards (ctest -I shard,,8), each its own job. Two at a time: with
     # four, a slow machine made window tests run out of their own time (K-754).
-    timeout-minutes: ${{ matrix.gui == 'ON' && 240 || 150 }}
+    timeout-minutes: ${{ matrix.gui == 'ON' && 240 || 210 }}  # (K-782: Arch on a slow machine: 83 min to build, 66 for 1,059 of 1,099 tests)
     strategy:
       fail-fast: false
       matrix:
@@ -57,7 +57,7 @@ jobs:
           - { name: Debian 12, image: "debian:12", pm: apt, werror: "ON", gui: "OFF", a11y: "OFF" }
           # The system the Linux release is built on (GCC 10, glibc 2.31); its .deb goes on to the
           # Debian 11, 12 and 13 install checks below.
-          - { name: Debian 11 (release base), image: "debian:11", pm: apt, werror: "ON", gui: "OFF", deb: true }
+          - { name: Debian 11 (release base), image: "debian:11", pm: apt, werror: "ON", gui: "OFF", a11y: "ON", deb: true }
           # Q-16: built as Fedora builds its packages, with libstdc++'s checks on (a std::clamp with crossed
           # bounds, an index past the end, front() of an empty vector... stop the test that hits them).
           - { name: Fedora, image: "fedora:latest", pm: dnf, werror: "OFF", gui: "OFF", cxxflags: "-D_GLIBCXX_ASSERTIONS" }
@@ -86,8 +86,12 @@ jobs:
           # (the Windows and macOS adapters type-check here too: tests k475_a7_bridge_check_*)
           "$HOME/.cargo/bin/rustup" target add x86_64-pc-windows-msvc aarch64-apple-darwin
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # K-763: the release is built with the bridge on Debian 11, so this job is too, with the same installer.
+      - name: Rust (release base)
+        if: matrix.deb
+        run: sh tools/ci/install-rust.sh
       - name: Cargo cache (screen-reader bridge)
-        if: matrix.gui == 'ON'
+        if: matrix.gui == 'ON' || matrix.deb
         uses: actions/cache@v4
         with:
           path: |
@@ -132,6 +136,7 @@ jobs:
           (cd build && cpack -G DEB)
           mkdir -p dist && mv build/Gridline-*.deb dist/
           bash tools/release/deb-depends.sh dist/Gridline-*.deb
+          bash tools/release/check-a11y-bridge.sh dist/Gridline-*.deb
       - uses: actions/upload-artifact@v4
         if: matrix.deb
         with:
@@ -208,6 +213,17 @@ jobs:
         run: cmake --build build -j4 --target gridline-app gridline_tests_k475_platform
       - name: Bridge tests
         run: ctest --test-dir build --output-on-failure -R "k475_a7_(bridge_rust|licences_selftest)|k475_platform"
+      # GitHub's Windows machines have no graphics driver, so only OpenGL 1.1: Mesa's software one is put beside the app,
+      # for this job alone (nothing of it goes into a download; MSYS2's pacman checks its signature).
+      - name: Software OpenGL (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: |
+          p=mingw-w64-ucrt-x86_64
+          C:/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed $p-mesa $p-gcc-libs $p-llvm-libs $p-zstd $p-zlib"
+          cp -v C:/msys64/ucrt64/bin/opengl32.dll C:/msys64/ucrt64/bin/libgallium_wgl.dll build/
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
       - name: Smoke (UI Automation)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -219,7 +235,7 @@ jobs:
   linux-arm64:
     name: Linux arm64 (Ubuntu 24.04)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 150
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v4
       - run: sudo sh tools/ci/install-deps.sh apt
@@ -255,7 +271,7 @@ jobs:
   macos-universal:
     name: macOS universal2 (bundled SDL2)
     runs-on: macos-15
-    timeout-minutes: 150
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v4
       - run: brew install --quiet ninja || true
@@ -273,7 +289,7 @@ jobs:
   windows:
     name: Windows ${{ matrix.name }}
     runs-on: windows-latest
-    timeout-minutes: 210  # (MSVC: about 95 min to build, then the tests)
+    timeout-minutes: 270  # (MSVC: 95 to 140 min to build, then the tests)
     strategy:
       fail-fast: false
       matrix:

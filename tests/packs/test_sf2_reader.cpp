@@ -207,8 +207,7 @@ int main() {
     b.samples = {Sample{"S", dc(100), {}, {}, 44100, 60, 0, 0, 0, 1, 0}};
     b.insts = {Inst{"I", {Zone{}.g(SampleId, 0)}}};
     b.presets = {Preset{"P", 0, 0, {Zone{}.g(Instrument, 0)}}};
-    const char* tmp = std::getenv("TMPDIR");
-    const std::string path = std::string(tmp ? tmp : "/tmp") + "/cache test.sf2";
+    const std::string path = gl::test::hermeticTestEnv("sf2") + "/tmp/cache test.sf2";
     writeFile(path, b.build());
     bool failed = true;
     auto f1 = requestSf2(path, &failed);

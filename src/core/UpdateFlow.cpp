@@ -61,7 +61,9 @@ std::string which(const std::string& name) {
   const char* exts[] = {""};
 #endif
   std::string dirs = platform::getEnv("PATH");
-#if !defined(_WIN32)
+#if defined(_WIN32)
+  dirs = platform::systemFolder() + ";" + dirs;  // Windows' own tar.exe reads a .zip; another one on PATH may not
+#else
   dirs += ":/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin";
 #endif
   std::stringstream ss(dirs);
@@ -736,7 +738,21 @@ void Flow::work() {
   relaunch = relaunchCommand(env_.install, platform::executablePath(), env_.relaunchArgs);
   if (env_.startWatcher) {
     std::string err;
-    if (!ap::startWatcher(dir, env_.pid, j, env_.watchSeconds, relaunch, &err)) ap::log(dir, "watcher: " + err, env_.now());
+    if (!ap::startWatcher(dir, env_.pid, j, env_.watchSeconds, relaunch, &err, env_.elevate)) {
+      // Nothing would start Gridline again: this version goes on instead of quitting (K-789).
+      ap::log(dir, "watcher: " + err, env_.now());
+      std::string back;
+      if (j.mode != "none") {
+        if (!ap::rollBack(dir, j, env_.ops, &back)) {  // the new version stays in place: it runs from the next start on
+          ap::log(dir, "the previous version could not be put back: " + back, env_.now());
+          return finish(Outcome::Staged, "Gridline " + ver + " runs from the next start on");
+        }
+      } else if (env_.install.kind != InstallKind::WindowsInstaller) {
+        return finish(Outcome::Staged, "Gridline " + ver + " is installed; it runs from the next start on");
+      }
+      ap::clearJournal(dir);
+      return fail("the setup could not be started (" + err + ")");
+    }
   }
   finish(Outcome::Relaunch, "Gridline " + ver + " is installed");
 }

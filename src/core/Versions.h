@@ -132,6 +132,8 @@ struct FileChanges {
   bool empty() const { return missing.empty() && changed.empty(); }
 };
 FileChanges compareFiles(const std::vector<FileStamp>& then);
+// The same with the disk's state given (`now`: one stamp for each of `then`).
+FileChanges compareStamps(const std::vector<FileStamp>& then, const std::vector<FileStamp>& now);
 // (dev, tests) The interface thread is marked at start; stampFiles counts the times it was called there (it never is:
 // the version's files are read on the versions worker and the restore's check runs off it, network drives included).
 void markInterfaceThread();

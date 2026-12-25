@@ -14,6 +14,7 @@
 #include <initializer_list>
 #include <vector>
 #include "../../core/I18n.h"
+#include "../../app/Keys.h"
 #include "../../app/Theme.h"
 #include "../../app/ProgressUi.h"
 #include "../../app/Widgets.h"
@@ -257,6 +258,7 @@ void drawToolDialogs(App& a, Session& s) {
     }
     return;
   }
+  if (::gl::keys::escapePressed()) ImGui::CloseCurrentPopup();  // (as Cancel)
   const Range tr = target(s);
   if (drawRepairDialog(a, s, tr)) {
     ImGui::EndPopup();

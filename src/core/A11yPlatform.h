@@ -18,6 +18,8 @@ uint64_t hashId(const std::string& stableId);  // FNV-1a 64; never 0 or 1 (1 is 
 
 enum class Live : uint8_t { Off, Polite, Assertive };
 
+inline bool bridgeBuiltIn = false;  // K-763: this program has the bridge (set by host/a11y/ScreenReader.cpp; About names it)
+
 // K-475 A7b: what a screen reader may ask of a node (gl_a11y_node.actions; the bridge advertises them).
 namespace action {
 enum : uint8_t {

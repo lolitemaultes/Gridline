@@ -83,6 +83,31 @@ int main() {
     expect(c0.empty(), "nothing changed yet");
   }
 
+  // K-772: the same with Windows' file times (counted from 1601: microseconds above 2^53, where a JSON number holds only
+  // every second one), on every system: written into a version's meta and read back, nothing has changed; a file written
+  // a millisecond later has.
+  {
+    constexpr int64_t kWin2026 = 13'411'000'000'000'000;
+    std::vector<versions::FileStamp> disk;
+    for (int64_t i = 0; i < 8; ++i) disk.push_back({(samples / ("w" + std::to_string(i) + ".wav")).u8string(), 1000 + i, kWin2026 + i});
+    const versions::Store ws(versions::storeDirFor(root, "ffeeddccbbaa9988"));
+    versions::WriteRequest in;
+    in.text = "{}";
+    in.files = disk;
+    in.listFiles = true;
+    expect(ws.write(in, 1'800'000'000, lim).ok, "a version with Windows' file times is written");
+    const auto kept = ws.list();
+    expect(kept.size() == 1 && kept[0].files.size() == disk.size(), "and listed with its eight files");
+    if (kept.size() == 1 && kept[0].files.size() == disk.size()) {
+      const versions::FileChanges w0 = versions::compareStamps(kept[0].files, disk);
+      expect(w0.empty(), ("Windows' file times read back as unchanged (" + std::to_string(w0.changed.size()) + " of 8 changed)").c_str());
+      std::vector<versions::FileStamp> later = disk;
+      later[3].mtime += 1000;
+      const versions::FileChanges w1 = versions::compareStamps(kept[0].files, later);
+      expect(w1.changed.size() == 1 && w1.changed[0] == disk[3].path, "and one written a millisecond later as changed");
+    }
+  }
+
   // A sample deleted, another rewritten.
   fs::remove(snare, ec);
   std::this_thread::sleep_for(std::chrono::milliseconds(20));

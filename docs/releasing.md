@@ -9,14 +9,23 @@ exists, otherwise the CHANGELOG.md section `## <version>` (the section must exis
 the notes may not contain em or en dashes). When the repository has the signing key, the workflow
 also signs `SHA256SUMS` for automatic updates ([updates.md](updates.md#release-signing)).
 "Run workflow" with `dry_run` (the default) builds and checks everything without publishing.
+A dry run keeps all release files as the artifact `Gridline-<version>-all` for a week.
+
+The release is a draft until every file is uploaded, and only then becomes visible, so a failed upload
+never leaves half a release for people or for Gridline's update check. If an upload fails for good, the
+draft is deleted; if the job itself is stopped, the draft stays, seen only by people who may edit releases.
+Either way, run the failed job again: it uploads everything into a new draft and publishes that one.
+Delete an old draft by hand on the releases page. A version that is already published is refused.
 
 The `media-tools` job first fetches yt-dlp and builds FFmpeg for Import from URL
-(`tools/release/fetch-media-tools.py`, pinned in `tools/release/media-tools.json`); the macOS,
-Windows and Linux packages carry them, and `Gridline-<version>-media-tools-<system>.zip` is a
-release file of its own that Gridline installs on first use where a package has none
-(`docs/import-url.md`), and from which installed copies update their FFmpeg when a newer
+(`tools/release/fetch-media-tools.py`, pinned in `tools/release/media-tools.json`). The release packages do
+not carry them: `Gridline-<version>-media-tools-<system>.zip` is a release file of its own, from which
+Gridline sets up FFmpeg ([import-url.md](import-url.md)) and installed copies update it when a newer
 release carries a newer one ([updates.md](updates.md#yt-dlp-and-ffmpeg)). To move to newer
 versions, change the manifest's versions, URLs and SHA-256 values.
+
+The AppImage is made with linuxdeploy and the AppImage runtime at the releases and SHA-256 values in
+`tools/release/fetch-linuxdeploy.sh`; to move to newer ones, change them there.
 
 ## Where the version is set
 
@@ -133,6 +142,7 @@ To check a release by hand on a Linux computer with Docker:
 Each release also has `Gridline-<version>-symbols-<target>.zip` (macOS, Windows and Linux): the debug
 line tables of `gridline-app`, so a crash code from that release resolves to functions and lines with
 `tools/crash_symbolize.py` ([crash-reports.md](crash-reports.md)). The programs themselves stay small.
+Gridline Suite's and Suite Mini's plugins have no line tables in a release: over 20 GB per processor.
 
 Each release also has `Gridline-<version>-source.tar.gz` (in `SHA256SUMS` like every file), and
 the release workflow uploads the workflow artifact `packaging-<version>`: the Flathub manifest,
@@ -145,8 +155,10 @@ Each release also carries the plugin downloads of Gridline Suite and Suite Mini
 (`Gridline-Suite[-Mini]-<version>-macos-universal.pkg`, `-windows-setup.exe` for x64 and ARM64,
 `-linux-<x86_64|aarch64>-setup.run`, `-<freebsd|openbsd|netbsd>-x86_64-setup.run`) and the
 all-plugins zips (Gridline Suite: one per format and processor or system, `-linux-x86_64-vst3.zip`,
-macOS one per format; Suite Mini: one per family, `-<macos|windows|linux|bsd>-all.zip`; the split is
-`ZIPS` in `tools/release/package-plugins.py`). `downloads.json` lists every plugin file in the zips
+macOS two per format, `-macos-vst3-instruments.zip` and `-effects.zip`, because each file there holds
+both processors; Suite Mini: one per family, `-<windows|linux|bsd>-all.zip`, macOS one per format; the
+split is `zip_plan` in `tools/release/package-plugins.py`, which stops as soon as a zip is near the
+2 GiB GitHub takes). `downloads.json` lists every plugin file in the zips
 with its size and SHA-256; Gridline reads it (checked against `SHA256SUMS`) to download only the
 plugins a person ticks, with HTTP range requests. The app downloads carry no suite. The macOS job
 makes its own; `windows-plugins` puts together the plugin files of both Windows builds, and

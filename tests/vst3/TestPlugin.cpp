@@ -51,6 +51,7 @@
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vstspeaker.h"
+#include "../common/TestEnv.h"
 #include "Probe.h"
 #include "pluginterfaces/gui/iplugview.h"
 #if defined(__APPLE__) || defined(GRIDLINE_TEST_X11_VIEW)
@@ -102,15 +103,7 @@ struct Chip {
   double busyUs = 0;  // processor time each block costs
   uint32_t rng = 0x1234567u;
   explicit Chip(bool forEffect) {
-    // (Windows: the process's environment itself. This module has its own static C runtime, whose
-    // copy of the environment was taken when it was loaded, before the test set the variable.)
-#if defined(_WIN32)
-    char buf[64] = {};
-    const DWORD len = GetEnvironmentVariableA("GRIDLINE_TEST_CHIP", buf, sizeof buf);
-    const char* e = len > 0 && len < sizeof buf ? buf : nullptr;
-#else
-    const char* e = std::getenv("GRIDLINE_TEST_CHIP");
-#endif
+    const char* e = testEnv("GRIDLINE_TEST_CHIP");
     double db = 0, us = 0;
     char kind[8] = {};
     if (!e) return;
@@ -212,7 +205,7 @@ const FIDString kViewType = kPlatformTypeNSView;
 bool ownGui() { return true; }
 #else
 const FIDString kViewType = kPlatformTypeX11EmbedWindowID;
-bool ownGui() { return std::getenv("GRIDLINE_TEST_X11_GUI") != nullptr; }
+bool ownGui() { return testEnv("GRIDLINE_TEST_X11_GUI") != nullptr; }
 #endif
 // The synth's own interface: a fixed 360 x 220 view (macOS; Linux with GRIDLINE_TEST_X11_GUI set).
 class TestView final : public RefCounted, public IPlugView {
@@ -273,20 +266,8 @@ class TestView final : public RefCounted, public IPlugView {
 
 // --------------------------------------------------------------- K-506: an interface that misbehaves
 
-// The process's environment (Windows: this module's static C runtime took its own copy when it was
-// loaded, before the test set the variable; see Chip).
-const char* envValue(const char* name, char* buf, size_t cap) {
-#if defined(_WIN32)
-  const DWORD len = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(cap));
-  return len > 0 && len < cap ? buf : nullptr;
-#else
-  (void)buf, (void)cap;
-  return std::getenv(name);
-#endif
-}
 bool vst3GuiWanted() {
-  char buf[16];
-  return envValue("GRIDLINE_TEST_VST3_GUI", buf, sizeof buf) != nullptr;
+  return testEnv("GRIDLINE_TEST_VST3_GUI") != nullptr;
 }
 // What GRIDLINE_TEST_PLUGIN_FAULT asks of the gain's interface (read at each call: a test may change it).
 struct UiFaults {
@@ -302,8 +283,7 @@ struct UiFaults {
 };
 UiFaults uiFaults() {
   UiFaults f;
-  char buf[256];
-  const char* e = envValue("GRIDLINE_TEST_PLUGIN_FAULT", buf, sizeof buf);
+  const char* e = testEnv("GRIDLINE_TEST_PLUGIN_FAULT");
   if (!e) return f;
   auto has = [e](const char* w) {
     const size_t n = std::strlen(w);
@@ -421,8 +401,7 @@ class FaultView final : public RefCounted, public IPlugView, public Linux::ITime
     if (!frame_ || depth_ >= kMaxDepth) return kResultFalse;
     ViewRect r = rect;
     const tresult res = frame_->resizeView(this, &r);
-    char buf[8];
-    if (envValue("GRIDLINE_TEST_LOG_GUI", buf, sizeof buf))  // (as the CLAP gain's "testgui" lines)
+    if (testEnv("GRIDLINE_TEST_LOG_GUI"))  // (as the CLAP gain's "testgui" lines)
       std::fprintf(stderr, "testgui vst3 resizeView %dx%d -> %d\n", static_cast<int>(rect.getWidth()), static_cast<int>(rect.getHeight()), static_cast<int>(res));
     return res;
   }
@@ -523,7 +502,7 @@ class SynthProcessor final : public RefCounted, public IComponent, public IAudio
   tresult PLUGIN_API getRoutingInfo(RoutingInfo&, RoutingInfo&) override { return kNotImplemented; }
   tresult PLUGIN_API activateBus(MediaType, BusDirection, int32, TBool) override { return kResultOk; }
   tresult PLUGIN_API setActive(TBool state) override {
-    if (!state && std::getenv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
+    if (!state && testEnv("GRIDLINE_TEST_THROW_ON_CLOSE")) throw std::runtime_error("write: Broken pipe");
     active_ = state;
     return kResultOk;
   }
@@ -820,7 +799,7 @@ class SynthController final : public RefCounted,
   // GitHub #87: GRIDLINE_TEST_NOTE_VOLUME=1 also lists the volume note expression (the processor
   // always follows it), so a test can play the synth with and without per-note volume.
   static bool noteVolume() {
-    const char* v = std::getenv("GRIDLINE_TEST_NOTE_VOLUME");
+    const char* v = testEnv("GRIDLINE_TEST_NOTE_VOLUME");
     return v && v[0] == '1';
   }
   int32 PLUGIN_API getNoteExpressionCount(int32 bus, int16 channel) override { return bus == 0 && channel == 0 ? (noteVolume() ? 2 : 1) : 0; }

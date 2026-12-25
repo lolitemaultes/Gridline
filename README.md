@@ -108,7 +108,7 @@ Get the files for your system from the [latest release](https://github.com/lolit
 
 | System | Architectures | Files |
 |---|---|---|
-| **Windows 10 / 11** | x64, ARM64 | `-setup.exe` installer or portable `.zip` |
+| **Windows 10 / 11** | x64, ARM64 | `-installer.exe` or portable `.zip` |
 | **macOS 11 or later** | Apple Silicon and Intel (universal) | `.dmg` with the app, the command line tool and the VST3, CLAP and AU plugins |
 | **Linux** | x86_64, aarch64 | `.AppImage`, `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE) or `.tar.gz` |
 | **Debian 11 to 13, Ubuntu 22.04+** | amd64, arm64 | `.deb`, see [docs/debian.md](docs/debian.md) |
@@ -126,9 +126,9 @@ Every plugin is a file of its own per format (`Plasma.vst3`, `Plasma.clap` and, 
 | Way | macOS | Windows | Linux | FreeBSD, OpenBSD, NetBSD |
 |---|---|---|---|---|
 | **Installer**: tick the plugins your music program should list, and the formats | `Gridline-Suite-<version>-macos-universal.pkg` | `Gridline-Suite-<version>-windows-setup.exe` (x64 and ARM64) | `Gridline-Suite-<version>-linux-x86_64-setup.run` (or `aarch64`) | `Gridline-Suite-<version>-<system>-x86_64-setup.run` |
-| **All plugins**: every plugin of one format, no installer | `Gridline-Suite-<version>-macos-vst3.zip` (or `-clap`, `-au`) | `...-windows-x64-vst3.zip` (or `arm64`, `-clap`) | `...-linux-x86_64-vst3.zip` (or `aarch64`, `-clap`) | `...-<system>-x86_64-vst3.zip` (or `-clap`) |
+| **All plugins**: every plugin of one format, no installer | `Gridline-Suite-<version>-macos-vst3-instruments.zip` and `-effects.zip` (or `-clap-`, `-au-`) | `...-windows-x64-vst3.zip` (or `arm64`, `-clap`) | `...-linux-x86_64-vst3.zip` (or `aarch64`, `-clap`) | `...-<system>-x86_64-vst3.zip` (or `-clap`) |
 
-Suite Mini files are named the same way with `Gridline-Suite-Mini-`; its all-plugins download is one zip for macOS, Windows, Linux and the BSDs each (`Gridline-Suite-Mini-<version>-linux-all.zip` and so on) with every format. Formats: VST3 and CLAP everywhere, Audio Unit on macOS.
+Suite Mini files are named the same way with `Gridline-Suite-Mini-`; its all-plugins download is one zip for Windows, Linux and the BSDs each (`Gridline-Suite-Mini-<version>-linux-all.zip` and so on) with every format, and one per format for macOS (`Gridline-Suite-Mini-<version>-macos-vst3.zip`). Formats: VST3 and CLAP everywhere, Audio Unit on macOS.
 
 **Which file do I want?**
 
@@ -653,7 +653,7 @@ Gridline is free software, released under the GNU General Public License v3.0 (s
 
 <br>
 
-- Bundled libraries keep their own licences, all GPL-compatible: Dear ImGui (MIT), Lua 5.4 (MIT), RtMidi (MIT-style), Signalsmith Stretch and Signalsmith Linear (MIT), the Rubber Band Library (GPL-2.0-or-later, used under the GPL-3.0), CLAP headers (MIT), VST3 plug-in interfaces (MIT), LV2 headers (ISC), dr_libs and stb_vorbis (public domain or MIT-0), nanosvg (zlib), and for collaborative projects libjuice and libplum (MPL-2.0), Monocypher (BSD-2-Clause or CC0), stb_image and stb_image_write (public domain or MIT). See `third_party/NOTICE.md` and each folder under `third_party/`.
+- Bundled libraries keep their own licences, all GPL-compatible: Dear ImGui (MIT), Lua 5.4 (MIT), RtMidi (MIT-style), Signalsmith Stretch and Signalsmith Linear (MIT), the Rubber Band Library (GPL-2.0-or-later, used under the GPL-3.0), CLAP headers (MIT), VST3 plug-in interfaces (MIT), LV2 headers (ISC), dr_libs and stb_vorbis (public domain or MIT-0), nanosvg (zlib), and for collaborative projects libjuice and libplum (MPL-2.0), Monocypher (BSD-2-Clause or CC0), stb_image and stb_image_write (public domain or MIT). Screen reader support uses AccessKit and other Rust libraries (MIT, Apache-2.0 and similar); the Linux downloads carry their licence texts in `share/gridline/licences`. See `third_party/NOTICE.md` and each folder under `third_party/`.
 - The ASIO backend on Windows uses Steinberg's ASIO interface under the GPLv3 option of its dual licence; no SDK file is included (see [docs/asio.md](docs/asio.md)). ASIO is a trademark of Steinberg Media Technologies GmbH.
 - The interface icons in `assets/icons/ui/` use geometry from Lucide (ISC) and Tabler Icons (MIT); see `assets/icons/ui/NOTICE.md`.
 - Platter's controller jog wheel uses scratch code from [Mixxx](https://mixxx.org) 2.4.2 ([source](https://github.com/mixxxdj/mixxx), GPL-2.0-or-later, Copyright (C) 2001-2024 Mixxx Development Team), modified for Gridline (`src/packs/platter/platter_mixxx_scratch.h`); the rest of Platter's scratching follows Mixxx's approach in Gridline's own code. See `third_party/NOTICE.md`.

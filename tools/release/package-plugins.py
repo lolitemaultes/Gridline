@@ -15,10 +15,13 @@ The all-plugins downloads hold every plugin as its own file, under a folder name
 with README.txt (where each folder goes), PLUGINS.txt (every plugin and its file name) and
 LICENSE.txt. Zips compress each file on its own, so Gridline Suite is split to stay well under the
 2 GiB a release file may have (ZIPS):
-  Gridline Suite       macOS: one zip per format, Gridline-Suite-<V>-macos-<vst3|clap|au>.zip;
+  Gridline Suite       macOS: per format one zip of the instruments and one of the effects (each file holds
+                       both processors), Gridline-Suite-<V>-macos-<vst3|clap|au>-<instruments|effects>.zip;
                        Windows, Linux: one per processor and format, Gridline-Suite-<V>-linux-x86_64-vst3.zip;
                        BSD: one per system and format, Gridline-Suite-<V>-freebsd-x86_64-clap.zip
-  Gridline Suite Mini  one zip per family, Gridline-Suite-Mini-<V>-<family>-all.zip
+  Gridline Suite Mini  one zip per family, Gridline-Suite-Mini-<V>-<family>-all.zip; macOS: one per format,
+                       Gridline-Suite-Mini-<V>-macos-<vst3|clap|au>.zip
+A zip over FILE_LIMIT stops the run right after it is written.
 People who want some of the plugins use the installers (suite-installer.py).
 
 --singles (or --singles-only) also writes one zip per plugin, Gridline-Suite[-Mini]-<Plugin>-<V>-<family>.zip,
@@ -49,8 +52,11 @@ FORMAT_DIRS = {"vst3": "VST3", "clap": "CLAP", "component": "Components"}
 FORMAT_WORD = {"vst3": "vst3", "clap": "clap", "component": "au"}  # in zip names
 FORMAT_TITLE = {"vst3": "VST3", "clap": "CLAP", "component": "Audio Unit"}
 # How each suite's all-plugins downloads are split: "format" (Gridline Suite: one zip per processor
-# or system and format, macOS per format) or "family" (one zip per family).
+# or system and format) or "family" (one zip per family). macOS files hold two processors, which
+# makes them twice as large, so its zips are split once more (zip_plan).
 ZIPS = {"gridline": "format", "mini": "family"}
+KINDS = {"instruments": "instrument", "effects": "effect"}  # the parts of a macOS zip name, and the catalogue's kind
+FILE_LIMIT = int(2 * 1024 ** 3 * 0.9)  # GitHub takes 2 GiB per release file; stop at 90 % of it
 
 MAC_NOTE = ("These plugins are not signed by Apple. If a host says a plugin cannot be opened, open System\n"
             "Settings > Privacy & Security and click Open Anyway, or run once in Terminal:\n"
@@ -106,20 +112,36 @@ def all_name(suite, version, family):
     return "%s-%s-%s-all.zip" % (SUITES[suite]["asset"], version, family)
 
 
-def format_name(suite, version, family, label, fmt):
-    """Gridline Suite's zip of one format (and processor or system): -macos-au.zip, -linux-x86_64-vst3.zip."""
+def format_name(suite, version, family, label, fmt, part=None):
+    """A suite's zip of one format (and processor or system): -linux-x86_64-vst3.zip, -macos-au-effects.zip."""
     system = "macos" if family == "macos" else (label if family == "bsd" else "%s-%s" % (family, label))
-    return "%s-%s-%s-%s.zip" % (SUITES[suite]["asset"], version, system, FORMAT_WORD[fmt])
+    return "%s-%s-%s-%s%s.zip" % (SUITES[suite]["asset"], version, system, FORMAT_WORD[fmt], "-" + part if part else "")
 
 
 def zip_plan(suite, family, version, groups):
-    """The release zips of one suite and family: [(name, [(label, fmt), ...])], groups = [(label, fmts)]."""
-    if ZIPS[suite] == "family":
-        return [(all_name(suite, version, family), [(l, f) for l, fmts in groups for f in fmts])]
+    """The release zips of one suite and family: [(name, [(label, fmt), ...], part)], groups = [(label, fmts)].
+    part: "instruments" or "effects" (KINDS), or None for every plugin of the suite."""
     if family == "macos":
         label, fmts = groups[0]
-        return [(format_name(suite, version, family, label, f), [(label, f)]) for f in fmts]
-    return [(format_name(suite, version, family, l, f), [(l, f)]) for l, fmts in groups for f in fmts]
+        return [(format_name(suite, version, family, label, f, part), [(label, f)], part) for f in fmts
+                for part in (KINDS if ZIPS[suite] == "format" else (None,))]
+    if ZIPS[suite] == "family":
+        return [(all_name(suite, version, family), [(l, f) for l, fmts in groups for f in fmts], None)]
+    return [(format_name(suite, version, family, l, f), [(l, f)], None) for l, fmts in groups for f in fmts]
+
+
+def part_of(members, part):
+    """The plugins a zip's part holds."""
+    return [m for m in members if part is None or m.get("kind") == KINDS[part]]
+
+
+def check_size(path):
+    """A release file GitHub would refuse stops the job that writes it, not the last job hours later."""
+    size = os.path.getsize(path)
+    if size > FILE_LIMIT:
+        raise SystemExit("%s is %.0f MB: over the %.0f MB a release file may have (GitHub takes 2 GiB)" % (
+            os.path.basename(path), size / 1e6, FILE_LIMIT / 1e6))
+    print("%s: %.1f MB" % (os.path.basename(path), size / 1e6), flush=True)
 
 
 def _place(family, label, fmt, sname, file):
@@ -152,14 +174,14 @@ def _sign(bundle):
     subprocess.run(["codesign", "--force", "--sign", "-", bundle], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def add_vst3_processors(target, src):
+def add_vst3_processors(target, src, copy=shutil.copy2):
     """Adds src's per-processor folders (Contents/<arch>) to the VST3 bundle at target (one bundle, every processor)."""
     contents = os.path.join(src, "Contents")
     for arch in sorted(os.listdir(contents)):
         s = os.path.join(contents, arch)
         t = os.path.join(target, "Contents", arch)
         if os.path.isdir(s) and not os.path.exists(t):
-            shutil.copytree(s, t, symlinks=True)
+            shutil.copytree(s, t, symlinks=True, copy_function=copy)
 
 
 # ------------------------------------------------------------- archives ----
@@ -212,7 +234,8 @@ def write_zip(root, out_path):
         for name in sorted(files):
             entries.append(os.path.join(d, name))
     entries = sorted(set(entries), key=lambda p: os.path.relpath(p, base).replace(os.sep, "/"))
-    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    # Level 6: the plugins are over 10 GB per family; level 9 takes 2.5 times as long for a file 0.35 % smaller.
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for p in entries:
             rel = os.path.relpath(p, base).replace(os.sep, "/")
             st = os.lstat(p)
@@ -325,16 +348,19 @@ def package(suite, family, version, catalogue, inputs, out_dir, license_path=Non
             shutil.rmtree(os.path.dirname(top))
         if singles_only:
             return written
-        for name, pairs in zip_plan(suite, family, version, groups):
+        for name, pairs, part in zip_plan(suite, family, version, groups):
             top = os.path.join(tmp, "all", name, sname)
-            fill(top, members, pairs)
+            here = part_of(members, part)
+            fill(top, here, pairs)
             fmts = sorted({f for _, f in pairs}, key=list(FORMAT_DIRS).index)
-            what = "every plugin" + ("" if ZIPS[suite] == "family" else ", " + " and ".join(FORMAT_TITLE[f] for f in fmts) +
-                                     ("" if family in ("macos", "bsd") else " for " + pairs[0][0]) +
-                                     (" (" + pairs[0][0] + ")" if family == "bsd" else ""))
+            what = "every " + (KINDS[part] if part else "plugin")
+            if family == "macos" or ZIPS[suite] != "family":
+                what += ", " + " and ".join(FORMAT_TITLE[f] for f in fmts) + (
+                    "" if family == "macos" else " (%s)" % pairs[0][0] if family == "bsd" else " for " + pairs[0][0])
             _write(os.path.join(top, "README.txt"), readme(suite, family, version, what, fmts))
-            _write(os.path.join(top, "PLUGINS.txt"), plugins_txt(suite, version, members, fmts))
+            _write(os.path.join(top, "PLUGINS.txt"), plugins_txt(suite, version, here, fmts))
             write_zip(top, os.path.join(out_dir, name))
+            check_size(os.path.join(out_dir, name))
             written.append(name)
             shutil.rmtree(os.path.dirname(top))
     return written
@@ -409,7 +435,7 @@ def self_test():
             out = os.path.join(tmp, "release", family)
             release = package("gridline", family, "0.8.0", cat, inputs, out, lic)
             if family == "macos":
-                want = ["Gridline-Suite-0.8.0-macos-%s.zip" % w for w in ("vst3", "clap", "au")]
+                want = ["Gridline-Suite-0.8.0-macos-%s-%s.zip" % (w, p) for w in ("vst3", "clap", "au") for p in ("instruments", "effects")]
             elif family == "bsd":
                 want = ["Gridline-Suite-0.8.0-%s-%s.zip" % (l, w) for l, _ in procs for w in ("vst3", "clap")]
             else:
@@ -420,7 +446,8 @@ def self_test():
                 check(e is not None and e.get("product") == "suite" and e.get("kind") == "all" and e.get("family") == family,
                       family + ": the release page places " + n)
             mini = package("mini", family, "0.8.0", cat, inputs, out, lic)
-            check(mini == ["Gridline-Suite-Mini-0.8.0-%s-all.zip" % family], family + ": Suite Mini has one zip: %s" % mini)
+            check(mini == (["Gridline-Suite-Mini-0.8.0-macos-%s.zip" % w for w in ("vst3", "clap", "au")] if family == "macos" else
+                           ["Gridline-Suite-Mini-0.8.0-%s-all.zip" % family]), family + ": Suite Mini's zips: %s" % mini)
             e = downloads.classify(mini[0], "0.8.0")
             check(e is not None and e.get("product") == "mini" and e.get("kind") == "all", family + ": the release page places the Mini zip")
             # Every zip: each plugin its own file, nothing else but the three texts; no member lists, no assets folders.
@@ -437,7 +464,11 @@ def self_test():
                         mode = (z.getinfo(x).external_attr >> 16) & 0o777
                         check(mode == 0o755, n + ": " + x + " keeps its execute bit")
                     plugins = z.read(sname + "/PLUGINS.txt").decode()
-                    check("HiHat" in plugins and "4 plugins" in plugins, n + ": PLUGINS.txt names each plugin's file")
+                    part = n.rpartition("-")[2][:-4]  # the plugins this zip holds, each one listed
+                    held = [file_of(m) for m in part_of(cat, part if part in KINDS else None)]
+                    check(all(f in plugins for f in held) and "%d plugins" % len(held) in plugins, n + ": PLUGINS.txt names each plugin's file")
+                    got = {re.split(r"[./]", x.split("/%s/" % sname, 1)[1])[0] for x in bins}
+                    check(got == set(held), n + ": holds %s" % sorted(got))
                     readme_text = z.read(sname + "/README.txt").decode()
                     check(not re.search("[\u2013\u2014]", readme_text) and "-assets" not in readme_text, n + ": README wording")
             with zipfile.ZipFile(os.path.join(out, release[0])) as z:
@@ -462,7 +493,7 @@ def self_test():
                         check("Gridline Suite Mini/CLAP/%s/Gridline Suite Mini/Plasma.clap" % label in listing,
                               family + ": the Mini zip's CLAP for " + label)
             if family == "macos":
-                with zipfile.ZipFile(os.path.join(out, "Gridline-Suite-0.8.0-macos-au.zip")) as z:
+                with zipfile.ZipFile(os.path.join(out, "Gridline-Suite-0.8.0-macos-au-instruments.zip")) as z:
                     pl = plistlib.loads(z.read("Gridline Suite/Components/Gridline Suite/Plasma.component/Contents/Info.plist"))
                     check([c["subtype"] for c in pl["AudioComponents"]] == ["plas"], "macos: the AU file is the built one, as it is")
             # Single-plugin zips stay for tests; the release page does not place them.
@@ -476,6 +507,16 @@ def self_test():
             for n in release:
                 with open(os.path.join(out, n), "rb") as f1, open(os.path.join(again, n), "rb") as f2:
                     check(f1.read() == f2.read(), family + ": the same zip twice: " + n)
+        # A zip GitHub would refuse stops the run that writes it, with its size.
+        global FILE_LIMIT
+        keep, FILE_LIMIT, said = FILE_LIMIT, 1000, ""
+        try:
+            package("gridline", "bsd", "0.8.0", cat, inputs, os.path.join(tmp, "large"), lic)
+        except SystemExit as ex:
+            said = str(ex)
+        FILE_LIMIT = keep
+        check("Gridline-Suite-0.8.0-freebsd-x86_64-vst3.zip is" in said and os.listdir(os.path.join(tmp, "large")) ==
+              ["Gridline-Suite-0.8.0-freebsd-x86_64-vst3.zip"], "a zip over the limit stops the run at once: " + said)
         # A format missing some plugins is refused.
         bad = os.path.join(tmp, "in", "bad")
         fake_single(bad, "Gridline Suite", "clap", cat[0], "linux", "x86_64-linux")

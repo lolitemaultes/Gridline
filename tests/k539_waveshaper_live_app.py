@@ -46,13 +46,15 @@ def at(pic, x, y):
     return tuple(pic[2][i:i + 3])
 
 doc = json.load(open(song))
-# a tone that never changes, on the kick's channel
-def steady(name, level):
+# a tone that never changes, on the kick's channel. The song starts it again in every bar, and it is longer than a bar: one or two of
+# them sound at a time, 6 dB apart. held: the channel plays one voice, so the level is the same in every picture
+def steady(name, level, held=False):
     tone, song2 = os.path.join(out, name + ".wav"), os.path.join(out, name + ".gridline.json")
     with wave.open(tone, "wb") as f:
         f.setnchannels(2), f.setsampwidth(2), f.setframerate(44100)
         f.writeframes(b"".join(struct.pack("<hh", *(2 * [level if i // 50 % 2 else -level])) for i in range(44100 * 8)))
     doc["channels"][0]["plugin"] = {"type": "gl.sampler", "params": [], "data": tone}
+    doc["channels"][0]["mono"] = held
     for p in doc["patterns"]:
         if "20" in p.get("steps", {}): p["steps"]["20"] = [120] + [0] * 15
     json.dump(doc, open(song2, "w"))
@@ -71,12 +73,13 @@ def dot(texts, pic):  # where the live level stands: its line, on the straight c
     x1, y1 = max(t[1] + t[3] / 2 for t in ends), max(t[2] for t in ends) - 3.5  # (the lower "+1" stands 3.5 px under the graph)
     px = live_line(pic, x0 + 7, x1 - 6, y0 + 23, y0 + 63)
     return px, y1 - (px - x0) / (x1 - x0) * (y1 - y0)
-at0 = dot(*run("wave", quiet, wave_args, "3 move 3 3\n"))
+held = steady("held-tone", 10000, True)  # (as loud as two of the quiet tone)
+at0 = dot(*run("wave", held, wave_args, "3 move 3 3\n"))
 expect(at0 is not None, "its graph and the live level are there")
 if at0:
-    # (the sound runs in its own time: if it was just starting in one of the pictures, the level differs; up to three tries)
+    # (the sound runs in its own time: if it was only just starting in one of the pictures, again; up to three tries)
     for go in range(3):
-        texts, pic = run("wave-readout%d" % go, quiet, wave_args, "3 move 3 3\n150 move %d %d\n" % (at0[0] - 70, at0[1] + 17))
+        texts, pic = run("wave-readout%d" % go, held, wave_args, "3 move 3 3\n150 move %d %d\n" % (at0[0] - 70, at0[1] + 17))
         pill, now = [t for t in texts if t[0].startswith("in") and "out" in t[0]], dot(texts, pic)
         met = len(pill) == 1 and now and pill[0][1] < now[0] < pill[0][1] + pill[0][3] and pill[0][2] - 2 < now[1] < pill[0][2] + pill[0][4] + 2
         if met: break
@@ -89,7 +92,7 @@ if at0:
         expect(blue == 0, "the live dot lies under the readout, not over its numbers (%d of its pixels)" % blue)
 # a low level: the live line stands where the words "UNITY (y = x)" are, and starts below them
 for go in range(3):
-    texts, pic = run("wave-low%d" % go, steady("low-tone", 2300), wave_args, "3 move 3 3\n")
+    texts, pic = run("wave-low%d" % go, steady("low-tone", 4600, True), wave_args, "3 move 3 3\n")
     word, now = [t for t in texts if t[0].startswith("UNITY")], dot(texts, pic)
     px = now and now[0]
     met = word and now and word[0][1] < px < word[0][1] + word[0][3]

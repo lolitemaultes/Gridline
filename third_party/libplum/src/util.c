@@ -134,7 +134,7 @@ int xml_extract(const char *str, const char *tag, char *buffer, size_t size) {
     return ret;
 }
 
-const char *xml_find_matching_child(const char *str, const char *tag, const char *child_tag,
+char *xml_find_matching_child(const char *str, const char *tag, const char *child_tag,
                                     const char *child_value) {
 	if (*tag == '\0' || *child_tag == '\0')
 		return NULL;
@@ -177,8 +177,12 @@ const char *xml_find_matching_child(const char *str, const char *tag, const char
 				child_end = end;
 
 			if (strncmp(child_value, child_pos, child_end - child_pos) == 0) {
+				// Gridline (K-807): a copy, the caller frees it: this pointed into str2 after its free
+				char *found = malloc(strlen(pos) + 1);
+				if (found)
+					strcpy(found, pos);
                 free(str2);
-				return pos;
+				return found;
             }
 		}
 	}

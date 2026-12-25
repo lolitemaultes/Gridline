@@ -188,8 +188,8 @@ def load_dir(help_dir):
         for n in names:
             if n.endswith('.gsfhelp'):
                 files.append(os.path.join(root, n))
-    for p in sorted(files):
-        rel = os.path.relpath(p, help_dir)
+    for p in sorted(files, key=lambda f: f.replace(os.sep, '/')):
+        rel = os.path.relpath(p, help_dir).replace(os.sep, '/')  # (the same names on Windows)
         parse_text(open(p, encoding='utf-8').read(), rel, ts)
     return ts
 

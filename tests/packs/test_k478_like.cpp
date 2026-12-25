@@ -119,10 +119,10 @@ void testIndexSearch() {
   auto wav = [&](const std::string& rel, const k478::Item& it) {
     AudioBuffer b(1, it.L.size());
     for (size_t i = 0; i < it.L.size(); ++i) b.at(0, i) = it.L[i];
-    const fs::path p = root / rel;
+    fs::path p = root / rel;
     fs::create_directories(p.parent_path());
     writeWav(p.string(), b, static_cast<int>(k478::kSr), 16);
-    return p.string();
+    return p.make_preferred().string();  // (the system's own spelling; Windows: with a backslash)
   };
   const std::string snare = wav("PackA/Snares/my snare 1.wav", k478::snare(4));
   const std::string copy = wav("PackB/Snares/snare copy.wav", k478::changedCopy(k478::snare(4)));
@@ -134,7 +134,7 @@ void testIndexSearch() {
   ix.start();
   ix.waitIdle();
   auto r = ix.search(browse::parseQuery("like:\"" + snare + "\""));
-  expect(r.size() == 4 && r[0].path == copy, "index like: the copy first, the file itself left out");
+  expect(r.size() == 4 && r[0].path == fs::path(copy).generic_string(), "index like: the copy first, the file itself left out");
   expect(r.size() == 4 && r[1].type == "snare", "index like: then its own type");
   auto q = browse::parseQuery("like:\"" + snare + "\"");
   q.likeSamePack = true;

@@ -20,8 +20,8 @@ stage   copies both suites' plugin files (every plugin its own file per format) 
         unpack opens it again.
 build   writes, for Gridline Suite and Suite Mini, the all-plugins zips (package-plugins.py) and the
         pick-your-plugins installers (suite-installer.py) of one system family:
-          macos    LABEL empty: Gridline-Suite[-Mini]-V-macos-universal.pkg; zips -macos-<vst3|clap|au>.zip
-                   (Suite), -macos-all.zip (Mini)
+          macos    LABEL empty: Gridline-Suite[-Mini]-V-macos-universal.pkg; zips -macos-<vst3|clap|au>-<instruments|effects>.zip
+                   (Suite), -macos-<vst3|clap|au>.zip (Mini)
           windows  LABEL x64 / arm64: Gridline-Suite[-Mini]-V-windows-setup.exe (with --iscc; each VST3
                    bundle carries both processors); zips -windows-<x64|arm64>-<vst3|clap>.zip (Suite),
                    -windows-all.zip (Mini)
@@ -55,8 +55,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SUITES = {"gridline": "Gridline Suite", "mini": "Gridline Suite Mini"}
 ASSET = {"gridline": "Gridline-Suite", "mini": "Gridline-Suite-Mini"}
 FAMILIES = ("macos", "windows", "linux", "bsd")
-GITHUB_FILE_LIMIT = 2 * 1024 ** 3  # GitHub's limit per release file
-SIZE_MARGIN = 0.9  # fail at 90 % of it
 
 
 def _load(name, file):
@@ -261,15 +259,18 @@ def build(family, version, inputs, out, license_path=None, sign=False, iscc=None
         # The installers.
         if family == "macos":
             written.append(si.build_pkg(sid, version, cat, inputs[0][1], out, lic))
+            pp.check_size(os.path.join(out, written[-1]))
         elif family == "windows":
             exe = _windows_setup(sid, version, cat, inputs, out, iscc, si)
             if exe:
                 written.append(exe)
+                pp.check_size(os.path.join(out, exe))
         else:
             for label, folder in inputs:
                 if not want("run:%s:%s" % (sid, label)):
                     continue
                 written.append(si.build_run(sid, version, ("linux-" + label) if family == "linux" else label, cat, folder, out, lic))
+                pp.check_size(os.path.join(out, written[-1]))
     for n in written:
         print(n)
     return written
@@ -279,7 +280,7 @@ def build(family, version, inputs, out, license_path=None, sign=False, iscc=None
 
 _BIN_DIR = re.compile(r"/Contents/(MacOS|[a-z0-9_]+-(win|linux|freebsd|openbsd|netbsd))/[^/]+$")
 _PLUGIN = re.compile(r"^(.*/(VST3|CLAP|Components)(?:/[^/]+)?/(Gridline Suite(?: Mini)?))/([^/]+)\.(vst3|clap|component)(/|$)")
-_FORMAT_ZIP = re.compile(r"^Gridline-Suite-[0-9][^-]*(?:-[a-z0-9.]+)?-(macos|(?:windows|linux|freebsd|openbsd|netbsd)-[a-z0-9_]+)-(vst3|clap|au)\.zip$")
+_FORMAT_ZIP = re.compile(r"^Gridline-Suite-[0-9][^-]*(?:-[a-z0-9.]+)?-(macos|(?:windows|linux|freebsd|openbsd|netbsd)-[a-z0-9_]+)-(vst3|clap|au)(?:-(?:instruments|effects))?\.zip$")
 
 
 _BUNDLE = re.compile(r"^(.*/([^/]+\.(?:vst3|component)))/Contents/(?:(MacOS|[a-z0-9_]+-(?:win|linux|freebsd|openbsd|netbsd))(?:/([^/]*))?)?(?:/|$)")
@@ -311,11 +312,14 @@ def _hollow(entries):
 
 
 def _zip_problems(path, files_by_suite):
-    """What is wrong with an all-plugins zip (an empty list: nothing). files_by_suite: each suite's
-    plugin file names without extension (from the catalogue), or nothing to skip that comparison."""
+    """What is wrong with an all-plugins zip (an empty list: nothing). files_by_suite: the plugin file
+    names without extension per suite, and per (suite, "instruments" or "effects") for a zip of only
+    those (from the catalogue), or nothing to skip that comparison."""
     bad = []
     sid = "mini" if os.path.basename(path).startswith("Gridline-Suite-Mini-") else "gridline"
-    want = set(files_by_suite[sid]) if files_by_suite.get(sid) else None
+    part = os.path.basename(path)[:-4].rpartition("-")[2]
+    want = files_by_suite.get((sid, part)) if part in ("instruments", "effects") else files_by_suite.get(sid)
+    want = set(want) if want else None
     with zipfile.ZipFile(path) as z:
         infos = z.infolist()
         groups = {}  # (folder, extension) -> plugin files in it
@@ -365,11 +369,14 @@ def check(family, version, folder, catalogues=None, install=False):
                 cat = json.load(f)
             types[sid] = [m["type"] for m in cat]
             files[sid] = [pp.file_of(m) for m in cat]
+            for part in pp.KINDS:
+                files[(sid, part)] = [pp.file_of(m) for m in pp.part_of(cat, part)]
     dl = _load("downloads", "downloads.py")
     names = sorted(n for n in os.listdir(folder) if n.startswith("Gridline-Suite-") and os.path.isfile(os.path.join(folder, n)))
-    fmt_words = ("vst3", "clap", "au") if family == "macos" else ("vst3", "clap")
     for sid in SUITES:
-        if pp.ZIPS[sid] == "family":
+        if family == "macos":
+            expect = [z[0] for z in pp.zip_plan(sid, family, version, [("", ["vst3", "clap", "component"])])]
+        elif pp.ZIPS[sid] == "family":
             expect = [pp.all_name(sid, version, family)]
         else:  # every system of the family has a zip of each format
             systems = {}
@@ -379,7 +386,7 @@ def check(family, version, folder, catalogues=None, install=False):
                     systems.setdefault(m.group(1), set()).add(m.group(2))
             if not systems:
                 fails.append("no %s zips for %s" % (SUITES[sid], family))
-            expect = ["%s-%s-%s-%s.zip" % (ASSET[sid], version, system, w) for system in sorted(systems) for w in fmt_words]
+            expect = ["%s-%s-%s-%s.zip" % (ASSET[sid], version, system, w) for system in sorted(systems) for w in ("vst3", "clap")]
         if family == "macos":
             expect.append("%s-%s-macos-universal.pkg" % (ASSET[sid], version))
         elif family == "windows":
@@ -400,7 +407,7 @@ def check(family, version, folder, catalogues=None, install=False):
         e = dl.classify(n, version)
         if e is None or e.get("product") not in ("suite", "mini"):
             fails.append("the release page cannot place " + n)
-        if size > GITHUB_FILE_LIMIT * SIZE_MARGIN:
+        if size > pp.FILE_LIMIT:
             fails.append("%s is %.0f MB, near GitHub's 2 GiB limit per release file" % (n, size / 1e6))
         if n.endswith(".zip"):
             bad, nbin, nfiles = _zip_problems(p, files)
@@ -705,7 +712,8 @@ def self_test():
     if len(names) != len(set(names)) or any(dl.classify(n, "0.8.0") is None for n in names):
         fails.append("every release name is unique and placed on the release page: %r" % names)
     for n in ("Gridline-Suite-0.8.0-linux-x86_64-setup.run", "Gridline-Suite-0.8.0-windows-setup.exe", "Gridline-Suite-Mini-0.8.0-macos-universal.pkg",
-              "Gridline-Suite-0.8.0-linux-aarch64-clap.zip", "Gridline-Suite-0.8.0-macos-au.zip", "Gridline-Suite-Mini-0.8.0-bsd-all.zip"):
+              "Gridline-Suite-0.8.0-linux-aarch64-clap.zip", "Gridline-Suite-0.8.0-macos-au-effects.zip", "Gridline-Suite-0.8.0-macos-au-instruments.zip",
+              "Gridline-Suite-Mini-0.8.0-macos-clap.zip", "Gridline-Suite-Mini-0.8.0-bsd-all.zip"):
         if n not in names:
             fails.append("the release names include " + n)
     for f in fails:
@@ -728,7 +736,7 @@ def release_names(version):
     for sid in SUITES:
         for family, labels in RELEASE_LABELS.items():
             fmts = ["vst3", "clap", "component"] if family == "macos" else ["vst3", "clap"]
-            names += [n for n, _ in pp.zip_plan(sid, family, version, [(label, fmts) for label in labels])]
+            names += [z[0] for z in pp.zip_plan(sid, family, version, [(label, fmts) for label in labels])]
     return names
 
 

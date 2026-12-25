@@ -176,7 +176,7 @@ def source_files():
               os.path.join(ROOT, "src", "packs", "models", "models_dusk.h"),  # K-542: "Sustain" on the shared envelope graph
               os.path.join(ROOT, "src", "packs", "tracker", "tracker_session.cpp"),
               os.path.join(ROOT, "src", "packs", "plasma", "plasma_info.cpp")]  # K-545i: Plasma's choice names (ch lists, drawn translated)
-    return sorted(files)
+    return sorted(files, key=lambda p: p.replace(os.sep, "/"))
 
 
 def decode(lit_seq):
@@ -365,9 +365,10 @@ NUMBERED = re.compile(r"([A-Z][A-Za-z ]*) \d+ (\S.*)")
 def param_texts():
     out = []
     files = sorted(glob.glob(os.path.join(ROOT, "src", "packs", "*", "*_info.cpp")) + [os.path.join(ROOT, "src", "core", "PluginInfo.cpp")]
-                   + [os.path.join(ROOT, f) for f in NAME_REGIONS if not f.endswith("_info.cpp")])
+                   + [os.path.join(ROOT, f) for f in NAME_REGIONS if not f.endswith("_info.cpp")],
+                   key=lambda p: p.replace(os.sep, "/"))
     for path in files:
-        rel = os.path.relpath(path, ROOT)
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")  # (the template names files the same way on Windows)
         s = strip_comments(open(path, encoding="utf-8", errors="replace").read())
         # K-545l: a setting's choices, written out or as a list of the file with a name ("kFilterTypes")
         lists = {m.group(1): m.group(2) for m in re.finditer(r"std::vector<std::string>\s+(k\w+)\s*=\s*\{([^{}]*)\}", s)}
@@ -394,7 +395,7 @@ def param_texts():
             var = re.search(r"std::string\s+(\w+)\s*=\s*" + m.group(1) + r"\[", s)
             for q in re.finditer(r"=\s*[\w:]+\(\s*" + var.group(1) + r"\s*\+\s*(\"[^\" ][^\"]*\")", s) if var else ():
                 out += [(decode(x) + decode(q.group(1)), rel) for x in re.findall(STR, m.group(2))]
-        for start, end in NAME_REGIONS.get(rel.replace(os.sep, "/"), []):
+        for start, end in NAME_REGIONS.get(rel, []):
             i = s.index(start)
             region = s[i:s.index(end, i)]
             for m in re.finditer(r'"([A-Z][A-Za-z ]*) "\s*\+\s*std::to_string\([^"]*\)\s*\+\s*"( [^"]+)"', region):
@@ -415,7 +416,7 @@ def extract():
     order = []
     call = re.compile(r"\b(i18n::tr|tr|i18n::N_|N_|" + "|".join(set(HELPERS) | set(DUSK_HELPERS) | set(ROW_HELPERS)) + r")\s*\(")
     for path in source_files():
-        rel = os.path.relpath(path, ROOT)
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")  # (the template names files the same way on Windows)
         s = strip_comments(open(path, encoding="utf-8", errors="replace").read())
         for m in call.finditer(s):
             name = m.group(1).split("::")[-1]
@@ -468,7 +469,7 @@ def extract():
                             found[t] = set()
                             order.append(t)
                         found[t].add(rel)
-        own = dict(FILE_HELPERS.get(rel.replace(os.sep, "/"), {}))
+        own = dict(FILE_HELPERS.get(rel, {}))
         for ns in ("k401fx", "b21"):  # K-545: the cards called by their bare name in a file that opens the kit's namespace
             if "using namespace " + ns in s:
                 own.update({k: v for k, v in NS_HELPERS[ns].items() if k not in own})
@@ -485,7 +486,7 @@ def extract():
                             found[t] = set()
                             order.append(t)
                         found[t].add(rel)
-        if rel.replace(os.sep, "/").startswith("src/packs/plasma/"):  # K-545h: Plasma draws its labels translated
+        if rel.startswith("src/packs/plasma/"):  # K-545h: Plasma draws its labels translated
             for m in PLASMA_CALL.finditer(s):
                 pre = s[max(0, m.start() - 12):m.start()]
                 if re.search(r"(void|bool|float|int|auto|::)\s*$", pre) or re.search(r"(\.|->)\s*$", pre):

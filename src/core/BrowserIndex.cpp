@@ -23,6 +23,7 @@
 #include "ClampSafe.h"
 #include "SoundAnalysis.h"
 #include "Json.h"
+#include "JsonMend.h"
 #include "PluginBrand.h"
 #include "Project.h"
 
@@ -1935,7 +1936,7 @@ bool Index::load() {
   std::stringstream ss;
   ss << in.rdbuf();
   Json j;
-  if (!jsonParse(ss.str(), j) || j.text("format") != "gridline-browser-index") return false;
+  if (!jsonParseOrMend(ss.str(), j, "Browser index") || j.text("format") != "gridline-browser-index") return false;
   std::string like;
   if (std::ifstream lf(likenessPathOf(file), std::ios::binary); lf)
     like.assign(std::istreambuf_iterator<char>(lf), std::istreambuf_iterator<char>());

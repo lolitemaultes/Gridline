@@ -341,7 +341,7 @@ StartupAction startupAction(const std::vector<InstallStatus>& suites, const std:
   if (any) return StartupAction::None;
   // Nothing installed: ask once ("yes" from an older Gridline that copied every plugin asks again when
   // its one-file copies are there); never download what was not ticked.
-  if (pref.empty() || (old && pref != "no")) return StartupAction::Ask;
+  if (pref.empty() || pref == "ask" || (old && pref != "no")) return StartupAction::Ask;
   return StartupAction::None;
 }
 

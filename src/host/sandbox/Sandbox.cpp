@@ -23,6 +23,9 @@
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 #else
 #include <fcntl.h>
 #include <poll.h>
@@ -31,6 +34,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
+#include "../Dylib.h"
 #include "../PluginPrefs.h"
 #include "../PluginScan.h"
 #include "../ui/NativeView.h"
@@ -169,6 +173,14 @@ struct Chan {
 
 #if defined(_WIN32)
 HANDLE handleOf(std::intptr_t h) { return reinterpret_cast<HANDLE>(h); }
+
+// K-770 (UI thread): the system's clock steps of 1 ms, asked for and given back in pairs; false when Windows says no.
+bool fineClock(bool on) {
+  using Fn = UINT(WINAPI*)(UINT);
+  static const HMODULE winmm = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  void* f = winmm ? dl::sym(reinterpret_cast<void*>(winmm), on ? "timeBeginPeriod" : "timeEndPeriod") : nullptr;
+  return f && toFunction<Fn>(f)(1) == 0;
+}
 
 bool writeAll(const Chan& c, const char* p, size_t n) {
   while (n > 0) {
@@ -527,6 +539,10 @@ class SandboxBackend final : public Backend {
     closeChan(rpc_);
     closeChan(wake_);
     closeChan(done_);
+#if defined(_WIN32)
+    if (waitTimer_ != -1) CloseHandle(handleOf(waitTimer_));
+    if (fineClock_) fineClock(false);
+#endif
     // The child exits on EOF; give it a moment, then make sure.
     for (int i = 0; i < 100 && !exited_.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if (!exited_.load()) proc_.kill();
@@ -1233,7 +1249,7 @@ class SandboxBackend final : public Backend {
         const int leftMs = static_cast<int>((budget - waited) * 1000.0);
         if ((waited > kSpinSeconds || !spinFirst) && leftMs >= 1 && done_.r != -1) {
 #if defined(_WIN32)
-          WaitForSingleObject(handleOf(done_.r), static_cast<DWORD>(leftMs));
+          waitDone(leftMs);
 #else
           pollfd pf{static_cast<int>(done_.r), POLLIN, 0};
           ::poll(&pf, 1, leftMs);
@@ -1266,6 +1282,24 @@ class SandboxBackend final : public Backend {
   // ... spinning first pays only for answers well inside the spin: a sleep and wake-up costs a few
   // microseconds of CPU, a spin to a 40 us answer costs all 40.
   static constexpr double kSpinFirstUs = 10;
+#if defined(_WIN32)
+  // K-770 (audio thread): asleep until the child's "done" event, at most `ms`. A wait with a time-out of its own ends on
+  // Windows' clock step, up to 15.6 ms later: a plugin that was late then held up the whole mix, not only itself. The
+  // precise timer (made with the connection) ends it on time. Without one (Windows before 10 1803) the connection asked
+  // for clock steps of 1 ms, and the wait ends at most one of them later: no spinning either way.
+  void waitDone(int ms) {
+    if (waitTimer_ != -1) {
+      LARGE_INTEGER due;
+      due.QuadPart = -10000LL * ms;  // (relative, in 100 ns)
+      if (SetWaitableTimer(handleOf(waitTimer_), &due, 0, nullptr, nullptr, FALSE)) {
+        const HANDLE both[2] = {handleOf(done_.r), handleOf(waitTimer_)};
+        WaitForMultipleObjects(2, both, FALSE, INFINITE);
+        return;
+      }
+    }
+    WaitForSingleObject(handleOf(done_.r), static_cast<DWORD>(ms));
+  }
+#endif
   // K-277 (audio thread): the "done" bytes waiting (non-blocking reads); Windows: the event reset.
   void drainDone() {
 #if defined(_WIN32)
@@ -1318,6 +1352,10 @@ class SandboxBackend final : public Backend {
       if (err) *err = "cannot create the sandbox channels";
       return false;
     }
+    if (HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS))
+      waitTimer_ = reinterpret_cast<std::intptr_t>(t);
+    else
+      fineClock_ = fineClock(true);
     DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;  // the audio thread's wake-up never blocks
     SetNamedPipeHandleState(wakeW, &mode, nullptr, nullptr);
     rpc_ = Chan{reinterpret_cast<std::intptr_t>(fromChildR), reinterpret_cast<std::intptr_t>(toChildW)};
@@ -1553,6 +1591,10 @@ class SandboxBackend final : public Backend {
   Shm* shm_ = nullptr;
   ShmMap map_;
   Chan rpc_, wake_, done_;  // (done_: the child's "done" pipe, Windows: its "done" event, K-277)
+#if defined(_WIN32)
+  std::intptr_t waitTimer_ = -1;  // K-770: ends waitDone on time (-1: this Windows has none ...
+  bool fineClock_ = false;        // ... and was asked for clock steps of 1 ms instead)
+#endif
   platform::Process proc_;
   std::thread watcher_;
   std::atomic<bool> exited_{false}, crashed_{false};

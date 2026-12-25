@@ -49,7 +49,7 @@ int main() {
   r.version = update::parseVersion(v);
   for (const std::string& n : names) r.assets.push_back({n, "https://example.invalid/" + n, 1});
   // The rest of the release, which must never be picked for a plugin's notice.
-  for (const char* other : {"Gridline-0.9.0-macos-universal.dmg", "Gridline-0.9.0-windows-x64-setup.exe", "Gridline-0.9.0-windows-arm64-setup.exe",
+  for (const char* other : {"Gridline-0.9.0-macos-universal.dmg", "Gridline-0.9.0-windows-x64-installer.exe", "Gridline-0.9.0-windows-arm64-installer.exe",
                             "Gridline-0.9.0-linux-x86_64.AppImage", "Gridline-0.9.0-freebsd-x86_64.tar.gz", "Gridline-Suite-0.9.0-macos-all.zip",
                             "Gridline-Suite-Plasma-0.9.0-macos.zip", "Gridline-Suite-Mini-Trim-0.9.0-linux.zip", "Gridline-0.9.0-SHA256SUMS"})
     r.assets.push_back({other, std::string("https://example.invalid/") + other, 1});

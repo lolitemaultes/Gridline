@@ -14,6 +14,7 @@
 #include "ClipGridView.h"
 #include "TransportShared.h"
 #include "../core/HeldFeatures.h"
+#include "../core/A11yPlatform.h"
 #include "../core/ChromeOs.h"
 #include "../core/LayoutShell.h"
 #include "../core/MenuOps.h"
@@ -1123,7 +1124,10 @@ int pendingPpq = 0;  // Project info: a lower timebase waiting for confirmation
             "Dear ImGui (MIT) \xC2\xB7 SDL2 (zlib) \xC2\xB7 RtMidi (MIT) \xC2\xB7 dr_libs (MIT-0) \xC2\xB7 Signalsmith Stretch (MIT)");
     centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070),
             "Rubber Band Library (GPL-2.0-or-later) \xC2\xB7 Inter, JetBrains Mono and Bravura (SIL Open Font License)");
-    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), "Mixxx 2.4.2 jog wheel scratch code (GPL-2.0-or-later) \xC2\xB7 mixxx.org");
+    // (K-763: AccessKit only where the screen-reader bridge is built in)
+    centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070),
+            (std::string(a11y::platform::bridgeBuiltIn ? "AccessKit (MIT or Apache-2.0) \xC2\xB7 " : "") +
+             "Mixxx 2.4.2 jog wheel scratch code (GPL-2.0-or-later) \xC2\xB7 mixxx.org").c_str());
     centred(a.fontRegular, theme::kFontCaption, theme::rgb(0x707070), (std::string(i18n::tr("Headphones (3D)")) + ": SADIE II Database, University of York (Apache License 2.0)").c_str());
     ImGui::PopStyleVar();
   }

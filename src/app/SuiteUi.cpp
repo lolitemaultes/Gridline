@@ -26,6 +26,8 @@
 #include "App.h"
 #include "BrowserUi.h"
 #include "DialogLayout.h"
+#include "GuidedTourUi.h"
+#include "SetupWizardUi.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -166,10 +168,11 @@ void startOffer() {
       for (const suite::Suite& su : suite::suites())
         for (const suite::Member& mem : suite::members(su.id))
           for (const std::string& f : formatsHere()) {
-            const suite::download::Archive* a = suite::download::archiveFor(list.archives, suite::download::productOf(su.id), m, f);
+            const std::string root = suite::download::pluginRoot(su.name, m, f, singles::fileName(mem.name));
+            const suite::download::Archive* a = suite::download::archiveFor(list.archives, suite::download::productOf(su.id), m, f, root);
             if (!a) continue;
             uint64_t n = 0;
-            for (const suite::download::Member* x : suite::download::pluginMembers(*a, suite::download::pluginRoot(su.name, m, f, singles::fileName(mem.name)), m)) n += x->size;
+            for (const suite::download::Member* x : suite::download::pluginMembers(*a, root, m)) n += x->size;
             bytes[std::string(su.id) + "|" + mem.type + "|" + f] = n;
           }
     }
@@ -227,6 +230,7 @@ void collect(App& a) {
 bool goodMoment(App& a) {
   if (a.engine.playing() || a.engine.recordingOn()) return false;
   if (a.confirmDiscard || ImGui::GetTopMostPopupModal() != nullptr) return false;
+  if (setupwizard::visible() || guidedtour::active()) return false;  // K-812: after the first-start windows, never over them
   return S().frames >= kStartupDelayFrames;
 }
 

@@ -103,6 +103,21 @@ int main() {
     delete[] p;
     expect(gDamaged.load() == 1, "a write one byte past the end is found");
     gDamaged = 0, tDamaged = 0;
+    // (the no-throw forms are guarded too, and give null when there is no memory: a C++ library's own forms are neither)
+    auto* one = new (std::nothrow) char;
+    auto* many = new (std::nothrow) char[100];
+    q = one, q[1] = 1;
+    q = many, q[100] = 1;
+    delete one;
+    delete[] many;
+    expect(gDamaged.load() == 2, "a write one byte past the end of memory asked for without exceptions is found");
+    gDamaged = 0, tDamaged = 0;
+    volatile size_t tooMuch = SIZE_MAX / 2;
+    void* none = ::operator new(tooMuch, std::nothrow);
+    void* nones = ::operator new[](tooMuch, std::nothrow);
+    void* aligned = ::operator new(tooMuch, std::align_val_t(64), std::nothrow);
+    expect(!none && !nones && !aligned, "with no memory left, the forms without exceptions give null");
+    ::operator delete(none), ::operator delete[](nones), ::operator delete(aligned, std::align_val_t(64));
   }
   struct Job {
     const PluginInfo* info;

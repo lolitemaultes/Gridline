@@ -46,7 +46,7 @@ Every release also has the suites on their own, for other music programs (names 
 | `Gridline-Suite-<version>-macos-universal.pkg` | Installer: pick formats (VST3, CLAP, Audio Unit) and plugins, for everyone or for you only |
 | `Gridline-Suite-<version>-windows-setup.exe` | Installer for x64 and ARM64: pick formats (VST3, CLAP) and plugins, for everyone or for you only |
 | `Gridline-Suite-<version>-linux-<processor>-setup.run`, `-<bsd system>-x86_64-setup.run` | Installer in a terminal: `sh <file>`; `--help` for the scripted options |
-| `Gridline-Suite-<version>-<system>-<format>.zip` | Every plugin of one format as its own file, to copy yourself (`README.txt` inside says where each folder goes) |
+| `Gridline-Suite-<version>-<system>-<format>.zip` | Every plugin of one format as its own file, to copy yourself (`README.txt` inside says where each folder goes). On macOS Gridline Suite has two per format, `-instruments` and `-effects`; Suite Mini has one zip with every format per system elsewhere (`-linux-all.zip`) |
 
 An installer installs exactly the plugins and formats you tick, even just one; running it again changes the picks (the files of plugins or formats no longer picked are removed).
 
@@ -232,3 +232,4 @@ Plugins that only make sense inside Gridline are left out: routing and controlle
 - Every built-in instrument and effect joins the suite `gridline` unless it is excluded (`kExcluded` in `src/core/PluginSuite.cpp`).
 - To put a plugin in another suite, add one line to `kAssignments` in `src/core/PluginSuite.cpp`: `{"gl.<name>", "<suite id>"}`.
 - A new suite is one line in `kSuites` (`{"<id>", "<bundle name>", "<macOS bundle id>"}`) and one `gridline_suite(<id> "<bundle name>" <bundle id>)` line in `cmake/GridlinePlugins.cmake`. Its plugins are then built one file each by the `gridline_singles` target (`build/plugins/singles/<format>/<suite name>/`), and the release, the installers (`tools/release/suite-installer.py`), the zips (`tools/release/package-plugins.py`), the release's download list (`tools/release/downloads.py`) and the app's picker pick the suite up from the catalogue (`gridline suite-info <id> --json`); the installers and zips need one line in their `SUITES` tables for the file names. The one-file `<bundle name>.vst3` / `.clap` / `.component` targets are still built for tests (the test `suite`); no download or package carries them.
+- For packagers: `gridline suite check-release <folder>` takes a release's files (the zips, `Gridline-<v>-downloads.json`, `Gridline-<v>-SHA256SUMS`) and lets the app's own installer take plugins out of them for every system; the release job runs it before anything is uploaded.

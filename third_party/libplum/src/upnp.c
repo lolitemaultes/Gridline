@@ -350,7 +350,7 @@ int upnp_impl_query_control_url(upnp_impl_t *impl, timestamp_t end_timestamp) {
 
 	// Try to find WANIPConnection:2
 	const char *serviceType = "urn:schemas-upnp-org:service:WANIPConnection:2";
-	const char *service =
+	char *service = // Gridline (K-807): ours to free
 	    xml_find_matching_child(response.body, "service", "serviceType", serviceType);
 	if (service) {
         impl->service = "WANIPConnection";
@@ -393,7 +393,9 @@ int upnp_impl_query_control_url(upnp_impl_t *impl, timestamp_t end_timestamp) {
     }
 
 	char control_url[HTTP_MAX_URL_LEN];
-	if (xml_extract(service, "controlURL", control_url, HTTP_MAX_URL_LEN) <= 0) {
+	ret = xml_extract(service, "controlURL", control_url, HTTP_MAX_URL_LEN);
+	free(service);
+	if (ret <= 0) {
 		PLUM_LOG_WARN("Missing control URL for UPnP-IGN service");
 		http_free(&response);
 		return PROTOCOL_ERR_PROTOCOL_FAILED;

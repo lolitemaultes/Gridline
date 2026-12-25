@@ -250,6 +250,11 @@ function(gridline_single type suiteId suiteName file)
       endforeach()
       file(WRITE ${CMAKE_BINARY_DIR}/generated/${t}.exports "${list}")
       target_link_options(${t} PRIVATE "LINKER:-exported_symbols_list,${CMAKE_BINARY_DIR}/generated/${t}.exports")
+      if(GRIDLINE_RELEASE_SYMBOLS)
+        # K-798: a release's files carry neither the names of their local functions nor the map to the build's
+        # object files, which only dsymutil reads (the macOS symbol files are the app's).
+        target_link_options(${t} PRIVATE "LINKER:-x" "LINKER:-S")
+      endif()
       add_custom_command(TARGET ${t} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${bundle}/Contents/Resources"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/assets/icons/Gridline.icns "${bundle}/Contents/Resources/Gridline.icns"
@@ -302,12 +307,10 @@ function(gridline_single type suiteId suiteName file)
       if(X11_FOUND)
         target_link_libraries(${t} PRIVATE X11::X11)
       endif()
-      # A release build's line tables leave each file as soon as it is linked: all files with them inside do not
-      # fit on a release runner's disk (tools/release/split-symbols.sh collects symbols-singles).
-      if(GRIDLINE_RELEASE_SYMBOLS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_custom_command(TARGET ${t} POST_BUILD
-          COMMAND bash ${CMAKE_SOURCE_DIR}/tools/release/split-symbols.sh --one $<TARGET_FILE:${t}> ${CMAKE_BINARY_DIR}/symbols-singles
-          VERBATIM)
+      # K-798: a release's own files come without line tables (they would be over ten times as large, and all of
+      # them fit neither the runner's disk nor a release file). Their function names stay.
+      if(GRIDLINE_RELEASE_SYMBOLS)
+        target_link_options(${t} PRIVATE "LINKER:-S")
       endif()
     endif()
     list(APPEND made ${t})
@@ -479,7 +482,7 @@ if(NOT APPLE AND NOT WIN32 AND X11_FOUND)  # the editors open in an X11 window o
   target_compile_definitions(gridline_tests_k484_singles PRIVATE GL_TEST_X11)
 endif()
 add_test(NAME k484_singles COMMAND gridline_tests_k484_singles WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(k484_singles PROPERTIES ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1" TIMEOUT 900)
+set_tests_properties(k484_singles PROPERTIES ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1" TIMEOUT 900 RESOURCE_LOCK plugin_window)  # (K-810)
 
 # A single works on its own: copied into an empty folder, loaded and played from there with an empty
 # cache, needing only system libraries (tests/test_k484_singles_alone.cpp).

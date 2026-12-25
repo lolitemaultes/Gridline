@@ -8,6 +8,7 @@
 // The process that runs this needs the Accessibility permission (System Settings > Privacy & Security >
 // Accessibility); without it every AX call fails and the script says so.
 //   swift tools/ci/a11y-smoke-macos.swift <gridline-app> <song> <work dir>
+// When there is no window it says why: whether the app still runs, its exit code, its output and its log.
 // Exit code 0 when every check passed. Unverified until it has run on a GitHub runner (continue-on-error there).
 import ApplicationServices
 import Foundation
@@ -44,7 +45,30 @@ env["SDL_AUDIODRIVER"] = "dummy"
 env["GRIDLINE_NO_PLUGIN_SCAN"] = "1"
 env["GRIDLINE_HIDE_PLUGINS"] = "all"
 proc.environment = env
+// (files, not pipes: a full pipe would stop the app)
+fm.createFile(atPath: work + "/out.txt", contents: nil)
+fm.createFile(atPath: work + "/err.txt", contents: nil)
+proc.standardOutput = FileHandle(forWritingAtPath: work + "/out.txt")
+proc.standardError = FileHandle(forWritingAtPath: work + "/err.txt")
 try! proc.run()
+
+// Why there is nothing to read.
+func explain() {
+  if proc.isRunning {
+    print("  the app still runs (process \(proc.processIdentifier))")
+  } else {
+    print("  the app has ended, \(proc.terminationReason == .uncaughtSignal ? "signal" : "exit code") \(proc.terminationStatus)")
+  }
+  var files = [work + "/out.txt", work + "/err.txt"]
+  if let all = fm.enumerator(atPath: work + "/cfg") {
+    for case let f as String in all where f.hasSuffix(".log") { files.append(work + "/cfg/" + f) }
+  }
+  for f in files {
+    print("  --- \(f)")
+    let data = fm.contents(atPath: f) ?? Data()
+    for l in String(decoding: data, as: UTF8.self).split(separator: "\n").suffix(60) { print("    \(l)") }
+  }
+}
 
 func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
   var v: AnyObject?
@@ -78,17 +102,22 @@ func waitFind(_ root: AXUIElement, _ name: String, _ role: String?, _ seconds: D
 let axApp = AXUIElementCreateApplication(proc.processIdentifier)
 var window: AXUIElement?
 let end = Date().addingTimeInterval(120)
-while window == nil && Date() < end {
+while window == nil && Date() < end && proc.isRunning {
   if let wins = attr(axApp, kAXWindowsAttribute as String) as? [AXUIElement], let w = wins.first { window = w }
   else { Thread.sleep(forTimeInterval: 0.5) }
 }
 check(window != nil, "the app's window")
+if window == nil {
+  if !AXIsProcessTrusted() { print("  this process may not use the Accessibility API: nothing can be read, whatever the app does") }
+  explain()
+}
 if let win = window {
   if let play = waitFind(win, "Play / pause", kAXButtonRole as String, 60) {
     check(true, "the transport's Play / pause button (AXButton)")
     check(AXUIElementPerformAction(play, kAXPressAction as CFString) == .success, "pressed (AXPress)")
   } else {
     check(false, "the transport's Play / pause button (AXButton)")
+    explain()
   }
   if let vol = waitFind(win, "Volume", kAXSliderRole as String, 30) {
     let v0 = (attr(vol, kAXValueAttribute as String) as? NSNumber)?.doubleValue ?? -1

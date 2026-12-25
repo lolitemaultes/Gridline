@@ -7,6 +7,7 @@
 #include <fstream>
 #include <string>
 #include "Check.h"
+#include "OtherProcess.h"
 #include "core/Crash.h"
 #include "core/Platform.h"
 #include "core/RecordSpill.h"
@@ -83,6 +84,7 @@ void fresh() {
 }  // namespace
 
 int main() {
+  if (testproc::waitIfOther()) return 0;
   base = fs::temp_directory_path() / ("gridline_k597_" + std::to_string(platform::processId()));
   cfg = base / "config";
 
@@ -159,9 +161,11 @@ int main() {
     for (const auto& e : fs::directory_iterator(reports())) n += e.path().extension() == ".txt" ? 1 : 0;
     expect(n == 1, "with one report, however often it starts (" + std::to_string(n) + ")");
   }
-  // 6. The copies of a session still running, this one or a second Gridline (pid 1 stands in: always alive), are never
+  // 6. The copies of a session still running, this one or a second Gridline (OtherProcess.h stands in), are never
   // swept, nor offered, nor given a report: neither the copy in the recovery folder nor the live file in a store.
-  for (const std::string& pid : {std::to_string(platform::processId()), std::string("1")}) {
+  testproc::Other other;
+  expect(other.pid() != "0" && crash::processAlive(std::stoll(other.pid())), "a second process runs");
+  for (const std::string& pid : {std::to_string(platform::processId()), other.pid()}) {
     fresh();
     const std::string sid = "1700000099-" + pid;
     const fs::path own = rec() / (sid + ".gridline"), meta = rec() / (sid + ".meta"), live = base / "store" / (sid + ".gridline");
@@ -169,12 +173,17 @@ int main() {
     write(own, "x");
     write(meta, "original=/songs/x.gridline\nsaved=1700000000\ncopy=" + live.u8string() + "\n");
     for (const fs::path& p : {own, meta, live}) age(p, 40);
-    const std::string who = pid == "1" ? "a second running Gridline's" : "a running session's";
+    const std::string who = pid == other.pid() ? "a second running Gridline's" : "a running session's";
     expect(crash::collectPending(cfg.u8string()).empty() && fs::is_empty(reports()), who + " copy is not offered and gets no report");
     fs::remove(own);
     expect(crash::collectPending(cfg.u8string()).empty() && fs::is_empty(reports()), who + " live file alone neither");
     crash::sweep(cfg.u8string());
     expect(fs::exists(live) && fs::exists(meta), who + " files are not swept, however long it runs");
+  }
+  // (K-772) And once that second process has ended (where it can be ended), its copy is offered.
+  if (const std::string pid = other.pid(); other.end()) {
+    write(rec() / ("1700000099-" + pid + ".gridline"), "x");
+    expect(!crash::processAlive(std::stoll(pid)) && crash::collectPending(cfg.u8string()).size() == 1, "the second process ended: its copy is offered");
   }
   std::error_code ec;
   fs::remove_all(base, ec);

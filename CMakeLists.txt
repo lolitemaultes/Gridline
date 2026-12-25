@@ -63,7 +63,7 @@ else()
     endif()
     # GCC 11 and 12 inline more than 13, and the single plugins have a size budget (tests/k484_singles_lean.cmake).
     # Measured with 11.4, JunctionFX (budget 47,104 KB): 47,264 KB as is, 45,392 with the interface at -O2 and the line
-    # above. 12.x: not measured yet. No audio code is in that library.
+    # above. With 12.3: 44,224. No audio code is in that library.
     if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
       set(GRIDLINE_UI_OPTIMISE $<$<CONFIG:Release>:-O2>)  # the gridline_ui library: windows and editors
     endif()
@@ -117,6 +117,9 @@ endif()
 if(WIN32)
   # gridline-app has its own WinMain (src/app/main.cpp); Windows 10 APIs (GetDpiForWindow, ...).
   add_compile_definitions(SDL_MAIN_HANDLED _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+endif()
+if(UNIX AND NOT APPLE AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  add_compile_definitions(_FILE_OFFSET_BITS=64)  # K-779: files past 2 GB (off_t, fseeko) on 32-bit Linux too
 endif()
 if(CMAKE_SYSTEM_NAME MATCHES "BSD|DragonFly")
   # The BSDs use the Linux plugin conventions (VST3 bundle layout, X11 editors). The vendored
@@ -315,14 +318,14 @@ if(GRIDLINE_COLLAB)
   if(WIN32)
     target_link_libraries(gridline_juice PUBLIC ws2_32 bcrypt)
   endif()
-  # libplum 0.6.0 (MPL-2.0, vendored unmodified): router port mapping (PCP / NAT-PMP / UPnP-IGD).
+  # libplum 0.6.0 (MPL-2.0, vendored with two small changes, see its VERSION.txt): router port mapping (PCP / NAT-PMP / UPnP-IGD).
   file(GLOB GRIDLINE_PLUM_SRC CONFIGURE_DEPENDS third_party/libplum/src/*.c)
   add_library(gridline_plum STATIC ${GRIDLINE_PLUM_SRC})
   target_include_directories(gridline_plum SYSTEM PUBLIC third_party/libplum/include)
   target_include_directories(gridline_plum PRIVATE third_party/libplum/include/plum third_party/libplum/src)
   target_compile_definitions(gridline_plum PUBLIC PLUM_STATIC PRIVATE PLUM_EXPORTS $<$<CONFIG:Release>:RELEASE=1>)
   # libjuice and libplum share internal helper names (addr.c, udp.c, timestamp.c): the plum copies
-  # are renamed at compile time so both link into one program (sources unmodified).
+  # are renamed at compile time so both link into one program (by the definitions below, not in the sources).
   target_compile_definitions(gridline_plum PRIVATE
     addr_get_len=gl_plum_addr_get_len
     addr_get_port=gl_plum_addr_get_port
@@ -407,7 +410,7 @@ if(GRIDLINE_COLLAB)
 endif()
 
 add_executable(gridline src/cli/main.cpp src/cli/Bench.cpp src/cli/BenchMod.cpp src/cli/FlpTools.cpp src/cli/McpCli.cpp src/cli/CollabCli.cpp src/cli/SuiteCli.cpp
-               src/cli/StemsCli.cpp)
+               src/cli/SuiteReleaseCheck.cpp src/cli/StemsCli.cpp)
 target_link_libraries(gridline PRIVATE gridline_core)
 
 # K-323: optional 32-bit plugin bridge child executable (gridline-bridge32), built in a 32-bit
@@ -854,6 +857,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME cmake_match_groups COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/cmake_match_groups.py ${CMAKE_SOURCE_DIR})
   # No source nests its blocks deeper than half of what MSVC takes (C1061): it counts every else-if as one more.
   add_test(NAME nesting_depth COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/nesting_depth.py ${CMAKE_SOURCE_DIR})
+  # K-779: no fseek or ftell: their position has 32 bits on Windows, so a file past 2 GB fails there only.
+  add_test(NAME k779_file_positions COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k779_file_positions.py ${CMAKE_SOURCE_DIR})
   # K-545: a name with a context mark (C_) is shown through i18n::tr, never written raw.
   add_test(NAME k545_context_names COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k545_context_names.py ${CMAKE_SOURCE_DIR})
   # K-321 c: every audio file writer in src/ says how the file keeps its Track Receipt trail.
@@ -899,6 +904,9 @@ if(Python3_Interpreter_FOUND)
   # K-308: the release and packaging workflows' plugin downloads (stage, build, check; tools/release/suite-release.py).
   add_test(NAME k308_suite_release COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/release/suite-release.py --self-test
            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  # K-792: what the release tool writes for every system, read by the installer the app uses (stand-in plugins).
+  add_test(NAME k792_release_downloads COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k792_release_downloads.py
+           $<TARGET_FILE:gridline> ${CMAKE_SOURCE_DIR} WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   # K-474 T-9 / K-471 P0 (0.8.0): the benchmark tools themselves: `gridline bench --realtime` gives a complete
   # JSON for a short paced run, --make-project writes a project that loads, --micro reports its measures,
   # and tools/perf/compare.py judges two runs (format checks, never timing).
@@ -1675,7 +1683,7 @@ add_test(NAME update_check COMMAND gridline_tests_update WORKING_DIRECTORY ${CMA
 # Automatic updates: signatures (SHA-512, Ed25519, minisign), how this copy was installed and what
 # may be done for it, the swap / rollback / recovery machinery, and the splash flow against a local
 # stand-in server with faults (127.0.0.1 only; never GitHub).
-foreach(t update_verify update_install update_apply update_flow)
+foreach(t update_verify update_install update_apply update_flow k789_update_watcher)
   add_executable(gridline_tests_${t} tests/test_${t}.cpp)
   target_link_libraries(gridline_tests_${t} PRIVATE gridline_core)
   target_include_directories(gridline_tests_${t} PRIVATE tests)
@@ -1684,7 +1692,7 @@ foreach(t update_verify update_install update_apply update_flow)
   set_tests_properties(${t} PROPERTIES ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1" TIMEOUT 600)
 endforeach()
 # (the flow's offline, slow-server and stall cases are timed in seconds against a local server)
-set_tests_properties(update_flow PROPERTIES RUN_SERIAL TRUE)
+set_tests_properties(update_flow k789_update_watcher PROPERTIES RUN_SERIAL TRUE)
 # J-125: the forms of the version (0.7.0-beta.1, 0.7.0, 0.7.0~beta.1, rpm Release) agree in CMake,
 # tools/release/version.sh, GridlineVersion.h, `gridline --version`, the Info.plists and .rc files.
 add_test(NAME version_forms COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DBIN=${CMAKE_BINARY_DIR} -DCLI=$<TARGET_FILE:gridline>
@@ -1720,6 +1728,16 @@ target_include_directories(gridline_tests_collab_join PRIVATE tests)
 target_compile_options(gridline_tests_collab_join PRIVATE ${GL_WARN})
 add_test(NAME k174_collab_join COMMAND gridline_tests_collab_join WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(k174_collab_join PROPERTIES TIMEOUT 600)
+# K-807: what libplum asks a router for and how it reads a router's description (127.0.0.1 only, no router is asked)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET gridline_plum)
+  add_executable(gridline_tests_k807_plum tests/test_k807_plum.c)
+  target_include_directories(gridline_tests_k807_plum PRIVATE $<TARGET_PROPERTY:gridline_plum,INCLUDE_DIRECTORIES>)
+  target_compile_definitions(gridline_tests_k807_plum PRIVATE $<TARGET_PROPERTY:gridline_plum,COMPILE_DEFINITIONS>)
+  set_target_properties(gridline_tests_k807_plum PROPERTIES C_STANDARD 11)
+  target_link_libraries(gridline_tests_k807_plum PRIVATE gridline_plum Threads::Threads)
+  add_test(NAME k807_plum COMMAND gridline_tests_k807_plum WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k807_plum PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+endif()
 # K-328: quitting while the router port mapper's threads still run (libplum's cleanup is never
 # joined): its state outlives static teardown, so the process ends cleanly (was: abort, exit 134).
 add_executable(gridline_tests_collab_quit tests/test_collab_quit.cpp)
@@ -4122,10 +4140,10 @@ set_tests_properties(test_k478_like test_k478_query PROPERTIES RUN_SERIAL TRUE)
 set_tests_properties(test_furrow_cpu PROPERTIES LABELS "perf" RUN_SERIAL TRUE)
 # K-321o: timed acceptance checks of the Track Receipt (out of the non-GUI gate; skip on a loaded machine).
 set_tests_properties(test_track_receipt_big PROPERTIES LABELS "perf" RUN_SERIAL TRUE SKIP_RETURN_CODE 77 TIMEOUT 1800)
-# K-321i: the fingerprint code refers to nothing that reaches the network (its object's symbols).
+# K-321i: the fingerprint code refers to nothing that reaches the network (its object's symbols; .obj on Windows).
 if(CMAKE_NM)
   add_test(NAME k321_fingerprint_offline COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}
-           -DOBJ=${CMAKE_BINARY_DIR}/CMakeFiles/gridline_core.dir/src/engine/Fingerprint.cpp.o -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/k321_fingerprint_offline.cmake)
+           -DOBJ=${CMAKE_BINARY_DIR}/CMakeFiles/gridline_core.dir/src/engine/Fingerprint.cpp${CMAKE_CXX_OUTPUT_EXTENSION} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/k321_fingerprint_offline.cmake)
 endif()
 # K-321m: the projects of the Track Receipt window's app test (k321_receipt_timeline_app) and screenshots.
 add_executable(gridline_track_receipt_fixture tests/packs/track_receipt_fixture.cpp)
@@ -4517,11 +4535,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     # The layout audit's frame clock (GSF G5 (b)): two audit runs of one binary are pixel-identical but for the masked
     # live-engine elements (tests/audit_live_states.tsv); the self-test covers the checker (masks, its PNG reader).
     add_test(NAME audit_still_check_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/audit_still_check.py --self-test)
-    add_test(NAME audit_still_app
-             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DPY=${Python3_EXECUTABLE} -DSRC=${CMAKE_SOURCE_DIR}
-                     -DOUT=${CMAKE_BINARY_DIR}/audit_still_app -P ${CMAKE_SOURCE_DIR}/tests/audit_still_app.cmake
-             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-    set_tests_properties(audit_still_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    if(GRIDLINE_GUI_TESTS)  # the real app's window: only where the GUI tests run (GitHub's Windows machines have no OpenGL for it)
+      add_test(NAME audit_still_app
+               COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DPY=${Python3_EXECUTABLE} -DSRC=${CMAKE_SOURCE_DIR}
+                       -DOUT=${CMAKE_BINARY_DIR}/audit_still_app -P ${CMAKE_SOURCE_DIR}/tests/audit_still_app.cmake
+               WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+      set_tests_properties(audit_still_app PROPERTIES TIMEOUT 3600 LABELS gui)
+    endif()
     # K-600: a picture on a button, tab, menu, list or header is an SVG file, never drawn in code. The list of what is
     # still drawn only shrinks; shapes that follow a value stay, each with its reason.
     add_test(NAME k600_drawn_icon_lint COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k600_drawn_icon_lint.py ${CMAKE_SOURCE_DIR}
@@ -5323,7 +5343,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
       add_test(NAME k078_tracker_perf
                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k078_tracker_perf_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k078_tracker_perf)
-      set_tests_properties(k078_tracker_perf PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)  # K-754: it waits for a history of loads
+      set_tests_properties(k078_tracker_perf PROPERTIES TIMEOUT 600)
       # The Tracker Sampler's sample entries in the Tracker: pick an empty entry, load into it from the Files page
       # and the Browser, its menu's keys, a note plays it, a range To entry > Next free (one undo step), and the
       # play line walking back on a ping-pong loop.
@@ -8649,6 +8669,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_hidden_opens_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_hidden_opens)
       set_tests_properties(k475_hidden_opens_app PROPERTIES TIMEOUT 300 LABELS gui)
+      # K-812: the question about plugins for other music programs comes at the start of a new installation, after the
+      # first-start setup, again after Not now and no more after Never.
+      add_test(NAME k812_suite_question_app
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k812_suite_question_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_BINARY_DIR}/k812_suite_question)
+      set_tests_properties(k812_suite_question_app PROPERTIES TIMEOUT 600 LABELS gui)
     endif()
     # K-475: the knobs the plugin editors draw themselves take the keys, in their windows and in a Braid card.
     if(Python3_Interpreter_FOUND)
@@ -8735,6 +8761,11 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_question_start
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k475_question_start_app PROPERTIES TIMEOUT 600)
+    # K-808: a damaged DAWproject file is refused with a message; Gridline stays open.
+    add_test(NAME k808_damaged_dawproject_app
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k808_damaged_dawproject_app.py $<TARGET_FILE:gridline-app> ${CMAKE_BINARY_DIR}/k808_damaged_dawproject
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k808_damaged_dawproject_app PROPERTIES TIMEOUT 300)
     # K-475: Enter in Export's box for the name keeps the name and starts no export.
     add_test(NAME k475_export_name_enter_app
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_export_name_enter_app.py $<TARGET_FILE:gridline-app>
@@ -9909,6 +9940,17 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   else()
     install(TARGETS gridline-app gridline RUNTIME DESTINATION bin)
     install(DIRECTORY assets/ DESTINATION share/gridline/assets PATTERN "sounds/src" EXCLUDE)  # J-48: sound sources stay in the tree
+  endif()
+  if(UNIX AND NOT APPLE)
+    # K-763: Gridline's licence and those of the bundled libraries (cmake/GridlineA11y.cmake adds the Rust ones on Linux;
+    # tools/release/licences.sh does the same for the Windows and macOS downloads).
+    install(FILES LICENSE DESTINATION share/gridline/licences)
+    file(GLOB_RECURSE licenceTexts RELATIVE ${CMAKE_SOURCE_DIR}/third_party ${CMAKE_SOURCE_DIR}/third_party/NOTICE*
+         ${CMAKE_SOURCE_DIR}/third_party/LICEN?E* ${CMAKE_SOURCE_DIR}/third_party/COPYING*)
+    foreach(f IN LISTS licenceTexts)
+      get_filename_component(d "${f}" DIRECTORY)
+      install(FILES third_party/${f} DESTINATION share/gridline/licences/third_party/${d})
+    endforeach()
   endif()
   # J-192: the release packages carry yt-dlp and ffmpeg for Import from URL (a folder made by
   # tools/release/fetch-media-tools.py; empty in normal builds, which install them on first use).

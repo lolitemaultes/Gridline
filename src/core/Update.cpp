@@ -298,7 +298,7 @@ const Asset* assetWithSuffix(const Release& r, std::string suffix) {
 const Asset* pickAsset(const Release& r, const Target& t) {
   if (t.os == "macos") return assetWithSuffix(r, "-macos-universal.dmg");
   if (t.os == "windows" && (t.arch == "x86_64" || t.arch == "aarch64"))
-    return assetWithSuffix(r, std::string("-windows-") + (t.arch == "aarch64" ? "arm64" : "x64") + "-setup.exe");
+    return assetWithSuffix(r, std::string("-windows-") + (t.arch == "aarch64" ? "arm64" : "x64") + "-installer.exe");
   if (t.os == "linux" && (t.arch == "x86_64" || t.arch == "aarch64")) {
     // The distribution's own package where we ship one for it; the AppImage everywhere else.
     const Asset* pkg = nullptr;
@@ -804,7 +804,7 @@ Release fakeRelease(const std::string& version) {
       "* Windows: the installer keeps the chosen plugin folder.\n\n"
       "<!-- assets are attached below -->\n"
       "<img src=\"https://example.invalid/badge.svg\" alt=\"build\">\n";
-  const char* suffixes[] = {"-macos-universal.dmg", "-windows-x64-setup.exe", "-windows-arm64-setup.exe", "-linux-x86_64.AppImage",
+  const char* suffixes[] = {"-macos-universal.dmg", "-windows-x64-installer.exe", "-windows-arm64-installer.exe", "-linux-x86_64.AppImage",
                             "-linux-aarch64.AppImage", "-linux-amd64.deb", "-linux-arm64.deb", "-linux-x86_64.rpm", "-linux-aarch64.rpm", "-linux-x86_64.tar.gz", "-freebsd-x86_64.tar.gz", "-openbsd-x86_64.tar.gz",
                             "-netbsd-x86_64.tar.gz"};
   for (const char* s : suffixes) {

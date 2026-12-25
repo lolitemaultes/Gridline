@@ -138,6 +138,11 @@ unzip Gridline-0.7.3-symbols-linux-x86_64.zip -d symbols
 python3 tools/crash_symbolize.py code.txt --symbols symbols
 ```
 
+That zip has the app, `gridline` and the Gridline plugin. Gridline Suite's and Suite Mini's plugins have no
+line tables in a release; on Linux the plugin file itself still has its function names. For a crash code
+with a frame in one of them, put that release's file beside the others (`symbols/Plasma.so` out of
+`Plasma.vst3`, or `symbols/Plasma.clap`). Lines need a build of the same commit, made the same way.
+
 `code.txt` can be the whole message the code was pasted in, quote marks included; `-` reads standard
 input. It needs `atos` (macOS), `addr2line` or `llvm-symbolizer` (Linux, BSD), or `llvm-symbolizer`
 (Windows). Frames ending in ` ?` came from scanning the stack where the frame chain ended early and

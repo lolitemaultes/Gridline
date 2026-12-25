@@ -57,7 +57,7 @@ std::string read(const fs::path& p) {
 }
 
 // The shared object inside a single: the file itself (CLAP on Linux, Windows) or the binary in a bundle.
-fs::path binaryOf(const fs::path& copy) {
+[[maybe_unused]] fs::path binaryOf(const fs::path& copy) {
   if (fs::is_regular_file(copy)) return copy;
   for (const auto& e : fs::recursive_directory_iterator(copy))
     if (e.is_regular_file() && e.path().parent_path().parent_path().filename() == "Contents" &&
@@ -66,7 +66,7 @@ fs::path binaryOf(const fs::path& copy) {
   return {};
 }
 
-// ---- ELF: the libraries a shared object needs and its search paths (Linux, the BSDs) ----
+// ---- ELF: the libraries a shared object needs and its search paths (Linux, the BSDs; [[maybe_unused]]: macOS has no ELF) ----
 struct Dynamic {
   bool ok = false;
   std::vector<std::string> needed, paths;  // DT_NEEDED; DT_RPATH and DT_RUNPATH
@@ -79,7 +79,7 @@ bool at(const std::string& b, uint64_t off, T& v) {
   return true;
 }
 
-Dynamic dynamicOf(const fs::path& file) {
+[[maybe_unused]] Dynamic dynamicOf(const fs::path& file) {
   Dynamic d;
   const std::string b = read(file);
   // 64-bit little-endian ELF only (the systems the singles build for).
@@ -115,7 +115,7 @@ Dynamic dynamicOf(const fs::path& file) {
 }
 
 // What a plugin may need from the system: the C and C++ runtimes, OpenGL and X11 for its window.
-bool systemLibrary(const std::string& lib) {
+[[maybe_unused]] bool systemLibrary(const std::string& lib) {
 #if !defined(__linux__)
   // The BSDs count their libraries' versions up on their own: by name. libexecinfo: backtrace(), of their base systems.
   static const std::set<std::string> names = {"libc", "libm", "libstdc++", "libgcc_s", "libpthread", "libthr", "libdl", "librt", "libGL",
@@ -159,7 +159,7 @@ void checkDependencies(const fs::path& file, const std::string& label, const std
 }
 
 // The files this process has mapped (Linux).
-std::vector<std::string> mappedFiles() {
+[[maybe_unused]] std::vector<std::string> mappedFiles() {
   std::vector<std::string> v;
   std::ifstream f("/proc/self/maps");
   for (std::string line; std::getline(f, line);) {

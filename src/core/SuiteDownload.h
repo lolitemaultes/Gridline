@@ -56,8 +56,11 @@ struct Machine {
 Machine machineFor(const update::Target& t);
 // The formats this computer's plug-in folders take: vst3, clap (and au on macOS).
 std::vector<std::string> formatsFor(const Machine& m);
-// The zip of `product` that holds `fmt` ("vst3", "clap", "component") for this computer, or nullptr.
-const Archive* archiveFor(const std::vector<Archive>& list, const std::string& product, const Machine& m, const std::string& fmt);
+// The zip of `product` that holds `fmt` ("vst3", "clap", "component") for this computer, or nullptr. A
+// format can be split over several zips (macOS: instruments and effects): the one with `root` in it
+// (pluginRoot below), else the first.
+const Archive* archiveFor(const std::vector<Archive>& list, const std::string& product, const Machine& m, const std::string& fmt,
+                          const std::string& root);
 // Inside that zip, the top of one plugin's file of `fmt`: "<suite>/VST3/<suite>/Plasma.vst3",
 // "<suite>/CLAP/x86_64/<suite>/Plasma.clap", "<suite>/freebsd-x86_64/CLAP/<suite>/Plasma.clap".
 std::string pluginRoot(const std::string& suiteName, const Machine& m, const std::string& fmt, const std::string& file);
@@ -89,11 +92,14 @@ class RangeSource : public remotefs::ByteSource {
   void hint(uint64_t offset, uint64_t length);              // a region read next, in full
   uint64_t fetched() const { return fetched_; }
   int requests() const { return requests_; }
+  // Why the last request failed ("" when none did): the zip reader words a failed read as a damaged file.
+  const std::string& failure() const { return failure_; }
   std::function<void(uint64_t bytes)> onBytes;
 
  private:
   bool fill(uint64_t offset, uint64_t length, std::string* err);
-  std::string url_;
+  bool request(uint64_t offset, uint64_t length, std::string* err);
+  std::string url_, failure_;
   uint64_t size_ = 0, budget_ = 0, fetched_ = 0;
   int requests_ = 0;
   RangeFetcher fetch_;

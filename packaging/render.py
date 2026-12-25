@@ -63,7 +63,7 @@ RELEASE_FILES = [
     "source.tar.gz",
     "linux-x86_64.tar.gz", "linux-aarch64.tar.gz",
     "macos-universal.dmg",
-    "windows-x64-setup.exe", "windows-arm64-setup.exe",
+    "windows-x64-installer.exe", "windows-arm64-installer.exe",
     "windows-x64.zip", "windows-arm64.zip",
     "Suite-macos-universal.pkg", "Suite-windows-setup.exe",
     "Suite-Mini-macos-universal.pkg", "Suite-Mini-windows-setup.exe",

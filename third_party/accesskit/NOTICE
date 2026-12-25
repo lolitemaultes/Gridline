@@ -1,0 +1,8 @@
+AccessKit's crates (accesskit, accesskit_consumer, accesskit_atspi_common, accesskit_unix), https://accesskit.dev
+Copyright 2021 to 2026 The AccessKit Authors. All rights reserved. Licensed under MIT or Apache-2.0.
+
+They also hold parts of other projects, as their source files say:
+- Chromium's accessibility abstraction, Copyright 2017, 2018 and 2021 The Chromium Authors. All rights reserved.
+  (LICENSE.chromium)
+- kurbo, Copyright 2018 The kurbo Authors (MIT or Apache-2.0)
+- zbus, Copyright 2024 Zeeshan Ali Khan (MIT)

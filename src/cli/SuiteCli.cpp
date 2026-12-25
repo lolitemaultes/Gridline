@@ -9,6 +9,7 @@
 //   gridline suite install --plugins LIST [--formats LIST] [--suite ID]
 //                                                          (K-484) download those plugins from this version's release
 //   gridline suite update                                  bring installed plugins to this version
+//   gridline suite check-release FOLDER                    the plugin downloads of a release's files install (release job)
 //   gridline suite remove [--plugins LIST] [--formats LIST] [--suite ID]   (no --plugins: every one)
 #include <algorithm>
 #include <cctype>
@@ -26,6 +27,8 @@
 #include "core/SuiteInstall.h"
 #include "host/net/Http.h"
 #include "packs/Packs.h"
+
+int suiteReleaseCheck(const std::string& folder);  // SuiteReleaseCheck.cpp
 
 namespace {
 
@@ -261,6 +264,7 @@ int suiteCliMain(int argc, char** argv) {
   }
   // gridline suite status|install|update|remove (K-484: single plugins, downloaded)
   const std::string what = argc >= 3 ? argv[2] : "status";
+  if (what == "check-release" && argc >= 4) return suiteReleaseCheck(argv[3]);
   const bool json = flag(argc, argv, "--json");
   if (what != "status" && what != "install" && what != "update" && what != "remove") {
     std::fprintf(stderr, "usage: gridline suite status [--json] | install --plugins LIST [--formats LIST] [--suite ID] | update | "

@@ -75,10 +75,11 @@ struct InstallStatus {
 };
 InstallStatus installStatus(const std::string& suiteId, const Places& at = places(), const std::string& version = std::string());
 
-// What Gridline does at start-up. "suite.install" holds the answer to its question: "" (not asked),
-// "yes" (installed something: keep it at this version), "no" (said no). Installed copies from another
-// version are brought to this one whatever the answer; nothing is ever downloaded that the person did
-// not tick (a "yes" with nothing installed downloads nothing).
+// What Gridline does at start-up. "suite.install" holds the answer to its question: "ask" (its
+// starting value; "" from older files: not answered yet), "yes" (installed something: keep it at this
+// version), "no" (said no). Installed copies from another version are brought to this one whatever the
+// answer; nothing is ever downloaded that the person did not tick (a "yes" with nothing installed
+// downloads nothing).
 enum class StartupAction { None, Ask, Update };
 StartupAction startupAction(const std::vector<InstallStatus>& suites, const std::string& pref);
 

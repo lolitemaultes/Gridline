@@ -4,6 +4,7 @@
 // (the fault switch, a quota) or too little free space stops it for good with one reason; the versions store's size
 // never counts a recording in progress (its thinning would otherwise delete versions for it); and the cost of a spill
 // on the interface thread for 16 tracks at 48 kHz, 24-bit.
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -16,10 +17,12 @@
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
+#include <winioctl.h>
 #else
 #include <time.h>
 #endif
 #include "Check.h"
+#include "OtherProcess.h"
 #include "core/Platform.h"
 #include "core/Crash.h"
 #include "core/Project.h"
@@ -62,10 +65,25 @@ recspill::TakeInfo info(int channels, int bits) {
 // which a busy test machine adds at random and the interface's own work does not cost.
 double threadCpuSeconds() {
 #if defined(_WIN32)
-  FILETIME c, e, k, u;
-  if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
-  auto sec = [](const FILETIME& t) { return static_cast<double>((static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime) * 1e-7; };
-  return sec(k) + sec(u);
+  // K-772: GetThreadTimes moves in the scheduler's ticks of 15.6 ms, too coarse for a bound of 4 ms. The thread's cycle
+  // counter is exact; its rate is measured once: the most cycles a busy 5 ms had (one that was descheduled has fewer).
+  const auto cycles = [] {
+    ULONG64 n = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &n);
+    return static_cast<double>(n);
+  };
+  static const double perSecond = [&] {
+    double most = 1;
+    for (int i = 0; i < 20; ++i) {
+      const auto t0 = std::chrono::steady_clock::now();
+      const double c0 = cycles();
+      double wall = 0;
+      while (wall < 0.005) wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      most = std::max(most, (cycles() - c0) / wall);
+    }
+    return most;
+  }();
+  return cycles() / perSecond;
 #else
   timespec ts{};
   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
@@ -98,6 +116,7 @@ int64_t fileBytes(const fs::path& p) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (testproc::waitIfOther()) return 0;
   // --perf: only the interface-cost check, run on its own (k538_record_spill_perf, RUN_SERIAL: a timing bound must not
   // share the machine with other tests); without it, everything else.
   const bool perfOnly = argc > 1 && std::string(argv[1]) == "--perf";
@@ -325,6 +344,70 @@ int main(int argc, char** argv) {
       recspill::setSpaceProbeForTests(plenty);
     }
 
+    // ---- K-779: a long take. Past 2 GB (stereo, 32-bit, 48 kHz: 93 minutes) and up to the 4 GB a WAV file can count, the
+    // frames go where they belong. The file has a hole instead of the first hours, so it takes no room.
+    {
+      const fs::path lf = base / "long" / "1-0.wav";
+      fs::create_directories(lf.parent_path(), ec);
+      recspill::TakeFile t;
+      std::string why;
+      int e = 0;
+      expect(t.create(lf.u8string(), info(2, 32), &e, &why), "a long take's file");
+#if defined(_WIN32)
+      if (HANDLE h = CreateFileW(lf.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); h != INVALID_HANDLE_VALUE) {
+        DWORD got = 0;
+        DeviceIoControl(h, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got, nullptr);
+        CloseHandle(h);
+      }
+#endif
+      auto u32At = [&](int64_t at) {
+        std::ifstream in(lf, std::ios::binary);
+        uint8_t b[4] = {};
+        in.seekg(at);
+        in.read(reinterpret_cast<char*>(b), 4);
+        return in ? uint32_t{b[0]} | uint32_t{b[1]} << 8 | uint32_t{b[2]} << 16 | uint32_t{b[3]} << 24 : 0u;
+      };
+      auto floatAt = [&](int64_t at) {
+        const uint32_t u = u32At(at);
+        float x;
+        std::memcpy(&x, &u, 4);
+        return x;
+      };
+      constexpr int64_t kMost = 0xFFFFFFF0ll / 8;  // frames a WAV file holds
+      for (const int64_t before : {int64_t{100}, int64_t{300'000'000}, kMost - 2}) {
+        t.assumeFrames(before);
+        const float l[2] = {0.25f, -0.5f}, r[2] = {0.75f, -1.0f};
+        e = 0;
+        const bool ok = t.append(l, r, 2, &e, &why);
+        const int64_t at = 44 + before * 8;
+        expect(ok && t.frames() == before + 2 && fileBytes(lf) == at + 16 && floatAt(at) == 0.25f && floatAt(at + 4) == 0.75f && floatAt(at + 8) == -0.5f &&
+                   floatAt(at + 12) == -1.0f && u32At(40) == static_cast<uint32_t>((before + 2) * 8),
+               "frames behind the first " + std::to_string(before) + " are at their place and counted" + (ok ? "" : " (errno " + std::to_string(e) + ")"));
+      }
+      expect(u32At(4) == 0xFFFFFFFFu, "a full file's size field holds its most, not a small number");
+      const float one = 0.5f;
+      e = 0;
+      expect(!t.append(&one, &one, 1, &e, &why) && e == EFBIG && u32At(40) == 0xFFFFFFF0u && fileBytes(lf) == 44 + 0xFFFFFFF0ll,
+             "one frame more than a WAV file holds is refused, the file stays whole");
+      t.close();
+      fs::remove_all(lf.parent_path(), ec);
+    }
+    // (K-779: a take is read back in pieces of 262 144 frames)
+    for (const int ch : {1, 2}) {
+      const fs::path d = base / "pieces", pf = d / "1-0.wav";
+      fs::create_directories(d, ec);
+      const std::vector<float> l = wave(600'001, 0, 1, 0.5f), r = wave(600'001, 7, 2, 0.25f);
+      recspill::TakeFile t;
+      std::string why;
+      int e = 0;
+      const bool wrote = t.create(pf.u8string(), info(ch, 32), &e, &why) && t.append(l.data(), ch == 2 ? r.data() : nullptr, 600'001, &e, &why);
+      t.close();
+      const std::vector<recspill::Take> got = recspill::readFolder(d.u8string(), &why);
+      expect(wrote && got.size() == 1 && same(got[0].L, l) && (ch == 2 ? same(got[0].R, r) : got[0].R.empty()),
+             "a take longer than a piece reads back exactly (" + std::to_string(ch) + " channel)");
+      fs::remove_all(d, ec);
+    }
+
     // ---- the next start: a crashed session's report names its spilled recording; it goes with the copy (discard) or
     // after 30 days (sweep), never a folder that is not a spill folder
     {
@@ -345,7 +428,7 @@ int main(int argc, char** argv) {
       // process with one of them would count as a running Gridline and turn these checks)
       const fs::path d1 = spillFor("1700000000-20190011"), d2 = spillFor("1700000000-20190022");
       const fs::path report = fs::u8path(crash::reportsDir(config.u8string())) / "crash-1.txt";
-      std::ofstream(report) << "id: GL-00000000\nkind: crash\nsession: 1700000000-20190011\n";
+      std::ofstream(report, std::ios::binary) << "id: GL-00000000\nkind: crash\nsession: 1700000000-20190011\n";
       const crash::PendingReport r = crash::readReport(config.u8string(), report.u8string());
       expect(r.recordingDir == d1.u8string() && r.recordingTakes == 1, "the report names the session's spilled recording (" + r.recordingDir + ")");
       // A pointer naming a folder that is not a spill folder is ignored, and never removed.
@@ -353,7 +436,7 @@ int main(int argc, char** argv) {
       fs::create_directories(other, ec);
       std::ofstream(other / "keep.wav") << "x";
       writeFileSynced((rec / "1700000000-20190033.recording").u8string(), recspill::pointerText({other.u8string(), ""}));
-      std::ofstream(report) << "id: GL-00000000\nkind: crash\nsession: 1700000000-20190033\n";
+      std::ofstream(report, std::ios::binary) << "id: GL-00000000\nkind: crash\nsession: 1700000000-20190033\n";
       expect(crash::readReport(config.u8string(), report.u8string()).recordingDir.empty(), "a pointer to another folder is ignored");
       crash::discardRecovery(config.u8string(), "1700000000-20190033");
       expect(fs::exists(other / "keep.wav"), "and discarding never touches that folder");
@@ -370,13 +453,16 @@ int main(int argc, char** argv) {
         expect(p.size() == 2 && p[0].sessionId == "1700000000-20190011" && p[0].dir == d1.u8string() && p[0].takes == 1 &&
                    p[0].pointer == (rec / "1700000000-20190011.recording").u8string() && p[1].sessionId == "1700000000-20190022",
                "both recordings are pending, oldest first, the other folder's pointer not (" + got + ")");
-        // This session's own recording and another running Gridline's (pid 1 stands in: always alive) are not pending.
+        // This session's own recording and another running Gridline's (OtherProcess.h stands in) are not pending.
         spillFor("1700000000-20190044");
-        spillFor("1700000000-1");
+        const testproc::Other second;
+        expect(second.pid() != "0" && crash::processAlive(std::stoll(second.pid())), "a second process runs");
+        const std::string running = "1700000000-" + second.pid();
+        spillFor(running);
         expect(crash::pendingSpills(config.u8string(), "1700000000-20190044").size() == 2, "this session's own and a running one's recordings are not pending");
         expect(crash::pendingSpills(config.u8string(), "").size() == 3, "(the own one is pending to another session)");
         recspill::removeSpill((rec / "1700000000-20190044.recording").u8string(), "1700000000-20190044");
-        recspill::removeSpill((rec / "1700000000-1.recording").u8string(), "1700000000-1");
+        recspill::removeSpill((rec / (running + ".recording")).u8string(), running);
       }
       recspill::removeSpill((rec / "1700000000-20190011.recording").u8string(), "1700000000-20190011");  // Discard recording
       expect(!fs::exists(d1) && !fs::exists(rec / "1700000000-20190011.recording") && fs::exists(d2), "discarding the recording removes it and its pointer");
@@ -398,6 +484,14 @@ int main(int argc, char** argv) {
     const FrameCost slept = measureFrame([] { std::this_thread::sleep_for(std::chrono::milliseconds(6)); });
     expect(slept.wall >= kFrameBudget && slept.cpu < kFrameBudget && !overBudget(slept),
            "a frame descheduled for 6 ms is over the budget on the wall clock but not by its CPU time");
+    // K-772: and a frame that works for 6 ms is over it by its CPU time (a clock that stands still or moves in coarse steps
+    // is found here; the best of ten, as a busy machine may take the processor away).
+    double busy = 0;
+    for (int i = 0; i < 10; ++i)
+      busy = std::max(busy, measureFrame([] {
+                              for (const auto t0 = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(6);) {}
+                            }).cpu);
+    expect(busy >= kFrameBudget && busy < 0.009, "a frame that works for 6 ms is over the budget by its CPU time (" + std::to_string(busy * 1000) + " ms)");
     recspill::Spiller sp;
     std::string why;
     const fs::path pdir = base / "perf" / "recording" / sid;

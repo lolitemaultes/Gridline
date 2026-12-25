@@ -54,7 +54,12 @@ int main(int argc, char** argv) {
   fs::remove_all(dir, ec);
   fs::create_directories(dir, ec);
   const fs::path trace = dir / "trace.txt", out = dir / "child.txt";
+#ifdef _WIN32  // cmd.exe sets variables with a command of its own; it takes the outermost pair of quotes off
+  const std::string cmd = "\"set \"GRIDLINE_DEV_STILL=1\"&& set \"GRIDLINE_DEV_I18N_TRACE=" + trace.string() + "\"&& \"" + std::string(argv[0]) +
+                          "\" --child > \"" + out.string() + "\"\"";
+#else
   const std::string cmd = "GRIDLINE_DEV_STILL=1 GRIDLINE_DEV_I18N_TRACE=\"" + trace.string() + "\" \"" + std::string(argv[0]) + "\" --child > \"" + out.string() + "\"";
+#endif
   expect(std::system(cmd.c_str()) == 0, "the child ran");
   std::ifstream o(out);
   std::string line;

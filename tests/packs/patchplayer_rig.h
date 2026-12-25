@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "../Hermetic.h"
 #include "core/PluginInfo.h"
 #include "engine/Generators.h"
 #include "packs/Packs.h"
@@ -13,10 +14,8 @@
 
 namespace pptest {
 
-inline std::string tmpPath(const std::string& name) {
-  const char* t = std::getenv("TMPDIR");
-  return std::string(t ? t : "/tmp") + "/" + name;
-}
+// A file in the test's own folder (Hermetic.h; "/tmp" is not there on Windows).
+inline std::string tmpPath(const std::string& name) { return gl::test::hermeticTestEnv("patchplayer") + "/tmp/" + name; }
 
 // Writes the bank to a file of its own and returns the path.
 inline std::string writeBank(const sf2t::Bank& b, const std::string& name) {

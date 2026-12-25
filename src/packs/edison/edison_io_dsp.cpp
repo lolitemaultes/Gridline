@@ -46,6 +46,7 @@ bool writeBytes(const std::string& path, const std::vector<uint8_t>& b, std::str
     return false;
   }
   f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+  f.flush();  // (K-786: a disk that fills up with the last bytes is an error too)
   if (!f) {
     if (err) *err = "write failed: " + path;
     return false;

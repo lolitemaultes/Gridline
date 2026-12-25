@@ -252,6 +252,7 @@ jobs:
         with:
           name: gridline-suite-macos
           path: suite-dist/Gridline-Suite-*
+          compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: gridline-macos
@@ -294,6 +295,7 @@ jobs:
           rm -rf dist && mkdir -p "$stage/plugins/VST3" "$stage/plugins/CLAP"
           cp build/gridline-app.exe build/gridline.exe "$stage/"
           cp -r assets "$stage/assets" && rm -rf "$stage/assets/sounds/src"
+          bash tools/release/licences.sh "$stage/licences"  # K-763
           cp -r build/plugins/Gridline.vst3 "$stage/plugins/VST3/"
           cp build/plugins/Gridline.clap "$stage/plugins/CLAP/"
           cp -r build/plugins/Gridline-assets "$stage/plugins/CLAP/"
@@ -351,15 +353,15 @@ jobs:
           $stage = (Resolve-Path $env:STAGE).Path
           $out = (Resolve-Path dist).Path
           iscc /Q "/DAppVersion=$env:VER" "/DAppNumVersion=$env:VERNUM" "/DArch=${{ matrix.arch }}" "/DStage=$stage" "/DOutDir=$out" tools\windows\gridline.iss
-          if (-not (Test-Path "dist\Gridline-$env:VER-windows-${{ matrix.arch }}-setup.exe")) { throw "no installer" }
-          $v = (Get-Item "dist\Gridline-$env:VER-windows-${{ matrix.arch }}-setup.exe").VersionInfo.ProductVersion
+          if (-not (Test-Path "dist\Gridline-$env:VER-windows-${{ matrix.arch }}-installer.exe")) { throw "no installer" }
+          $v = (Get-Item "dist\Gridline-$env:VER-windows-${{ matrix.arch }}-installer.exe").VersionInfo.ProductVersion
           Write-Output "installer version: $v"
       - name: Installer installs and uninstalls
         if: matrix.test
         shell: pwsh
         run: |
           $dir = "$env:RUNNER_TEMP\GridlineInstall"
-          $p = Start-Process -Wait -PassThru "dist\Gridline-$env:VER-windows-x64-setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/TASKS=plugins"
+          $p = Start-Process -Wait -PassThru "dist\Gridline-$env:VER-windows-x64-installer.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/TASKS=plugins"
           if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
           $out = & "$dir\gridline.exe" --version
           if ($out -ne "Gridline $env:VER") { throw "installed gridline.exe says $out" }
@@ -370,10 +372,18 @@ jobs:
           if (Test-Path "$env:CommonProgramFiles\CLAP\Gridline Suite.clap") { throw "the app's setup must not install the Gridline Suite" }
           & "$dir\gridline.exe" suite status
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Gridline\Gridline.lnk")) { throw "no Start menu entry" }
-          if (-not (Test-Path "$dir\tools\ffmpeg.exe")) { throw "Import from URL's ffmpeg not installed" }
-          & "$dir\tools\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+          # K-498: no yt-dlp / ffmpeg in the setup, as in the .tar.gz and the disk image (Gridline sets them up behind the splash)
+          if (Test-Path "$dir\tools") { throw "the setup carries media tools" }
           $p = Start-Process -Wait -PassThru "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"
           if ($p.ExitCode -ne 0) { throw "uninstall exit $($p.ExitCode)" }
+          # The uninstaller finishes in a copy of itself: a moment, then nothing it installed may be left.
+          for ($i = 0; $i -lt 60; $i++) {
+            $left = @(Get-ChildItem -Recurse -File -ErrorAction SilentlyContinue -Path $dir, "$env:CommonProgramFiles\VST3\Gridline.vst3",
+              "$env:CommonProgramFiles\CLAP\Gridline.clap", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Gridline")
+            if ($left.Count -eq 0) { break }
+            Start-Sleep -Seconds 1
+          }
+          if ($left.Count -ne 0) { throw "the uninstaller left $($left.Count) files, first $($left[0].FullName)" }
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path "$env:STAGE" -DestinationPath "dist\$env:NAME.zip"
@@ -391,7 +401,7 @@ jobs:
           name: gridline-windows-${{ matrix.arch }}
           path: |
             dist/*.zip
-            dist/*-setup.exe
+            dist/*-installer.exe
 
   windows-plugins:
     # K-308: Gridline Suite and Suite Mini for Windows: one pick-your-plugins setup per suite for x64
@@ -400,7 +410,7 @@ jobs:
     name: Plugin downloads (Windows)
     needs: [version, windows]
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       VER: ${{ needs.version.outputs.version }}
     defaults:
@@ -408,6 +418,16 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Room on the disk
+        # Both processors' plugin files, the zips, the setups and the test install need about 30 GB together:
+        # on the drive with more room (the workspace's can be a small one).
+        run: |
+          df -h || true
+          room() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
+          work="$(cygpath -m "$PWD")"
+          if [ "$(room /c/)" -gt "$(room "$PWD")" ]; then work="C:/gridline-plugins"; fi
+          mkdir -p "$work"
+          echo "WORK=$work" | tee -a "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           pattern: suite-bundles-windows-*
@@ -423,14 +443,19 @@ jobs:
           "ISCC=$(Join-Path $iscc 'ISCC.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Setups and all-plugins zips
         run: |
-          for a in x64 arm64; do python tools/release/suite-release.py unpack "suite-tars/suite-bundles-windows-$a.tar.xz" "suite-in/$a"; done
-          python tools/release/suite-release.py build --family windows --version "$VER" --input x64=suite-in/x64 --input arm64=suite-in/arm64 \
-            --out suite-dist --license LICENSE --iscc "$ISCC"
-          python tools/release/suite-release.py check --family windows --version "$VER" --dir suite-dist --catalogues suite-in/x64 --install
+          for a in x64 arm64; do python tools/release/suite-release.py unpack "suite-tars/suite-bundles-windows-$a.tar.xz" "$WORK/suite-in/$a"; done
+          rm -rf suite-tars
+          df -h || true
+          python tools/release/suite-release.py build --family windows --version "$VER" --input "x64=$WORK/suite-in/x64" --input "arm64=$WORK/suite-in/arm64" \
+            --out "$WORK/suite-dist" --license LICENSE --iscc "$ISCC"
+          df -h || true
+          rm -rf "$WORK"/suite-in/*/VST3 "$WORK"/suite-in/*/CLAP  # (packed; the check needs the catalogues and the test install the room)
+          python tools/release/suite-release.py check --family windows --version "$VER" --dir "$WORK/suite-dist" --catalogues "$WORK/suite-in/x64" --install
       - uses: actions/upload-artifact@v4
         with:
           name: gridline-suite-windows
-          path: suite-dist/Gridline-Suite-*
+          path: ${{ env.WORK }}/suite-dist/Gridline-Suite-*
+          compression-level: 0
 
   windows-arm64-check:
     name: Windows arm64 (run on ARM)
@@ -491,6 +516,7 @@ jobs:
             -e DEBIAN_FRONTEND=noninteractive debian:11 sleep infinity
           docker exec gl-build sh tools/ci/debian-archive.sh
           docker exec gl-build sh tools/ci/install-deps.sh apt
+          docker exec gl-build sh tools/ci/install-rust.sh  # K-763: for the screen-reader bridge
           docker exec gl-build apt-get install -y -q --no-install-recommends rpm dpkg-dev file desktop-file-utils curl binutils
           docker exec gl-build git config --global --add safe.directory "$GITHUB_WORKSPACE"
           docker exec gl-build sh -c 'echo "Debian $(cat /etc/debian_version), $(ldd --version | head -1), $(c++ --version | head -1), $(cmake --version | head -1)"'
@@ -501,13 +527,16 @@ jobs:
       - name: Build
         shell: docker exec gl-build bash -e {0}
         run: |
+          umask 022  # nothing in a package may be writable by every user
           # K-498: no Import from URL tools in the packages (Gridline sets them up behind the splash)
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DGRIDLINE_DEV_ASSETS=OFF \
-            -DGRIDLINE_INSTALL_PLUGINS=ON -DGRIDLINE_GUI_TESTS=OFF -DGRIDLINE_RELEASE_SYMBOLS=ON
+            -DGRIDLINE_INSTALL_PLUGINS=ON -DGRIDLINE_GUI_TESTS=OFF -DGRIDLINE_RELEASE_SYMBOLS=ON -DGRIDLINE_A11Y=ON
           cmake --build build -j4 --target gridline gridline-app gridline_vst3 gridline_clap
+          rm -rf build/rust/release  # K-763: linked into the app by now, and the plugins below need the room
           cmake --build build -j4 --target gridline_singles  # every plugin its own file (the plugin downloads)
           # A crash code resolves to functions and lines with these (tools/crash_symbolize.py); the programs stay small.
           # K-498: every shipped binary (the app, the CLI, each plugin .clap and VST3 .so), before anything is packed.
+          # K-798: the plugins' own files are linked without line tables and keep their function names.
           bash tools/release/split-symbols.sh build symbols
           (cd symbols && python3 -m zipfile -c "Gridline-$VER-symbols-linux-${{ matrix.arch }}.zip" *.debug)
           rm -f symbols/*.debug
@@ -516,6 +545,7 @@ jobs:
       - name: Packages (.deb, .rpm, .tar.gz)
         shell: docker exec gl-build bash -e {0}
         run: |
+          umask 022
           mkdir -p dist
           (cd build && cpack -G "DEB;RPM")
           mv build/Gridline-$VER-linux-*.deb build/Gridline-$VER-linux-*.rpm dist/
@@ -532,6 +562,7 @@ jobs:
       - name: Plugin files for the plugin downloads (K-308, packed in the linux-plugins job)
         shell: docker exec gl-build bash -e {0}
         run: |
+          umask 022
           python3 tools/release/suite-release.py stage build suite-in --cli build/gridline --tar "suite-bundles-linux-${{ matrix.arch }}.tar.xz"
           df -h .
       - name: Desktop entry and AppStream metadata
@@ -545,9 +576,9 @@ jobs:
       - name: AppImage
         shell: docker exec gl-build bash -e {0}
         run: |
+          umask 022
           arch="${{ matrix.arch }}"
-          curl -fsSL -o linuxdeploy "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$arch.AppImage"
-          chmod +x linuxdeploy
+          sh tools/release/fetch-linuxdeploy.sh "$arch" .  # K-765: linuxdeploy and the image's runtime, pinned
           rm -rf AppDir
           DESTDIR="$PWD/AppDir" cmake --install build
           # K-484: no plugins for other programs inside the image (Gridline downloads the ticked ones).
@@ -606,6 +637,7 @@ jobs:
             cp -L "$(ldconfig -p | awk -v l="$lib" '$1 == l { print $NF; exit }')" AppDir/usr/lib/
           done
           LINUXDEPLOY_OUTPUT_VERSION="$VER" OUTPUT="dist/Gridline-$VER-linux-$arch.AppImage" LDAI_OUTPUT="dist/Gridline-$VER-linux-$arch.AppImage" \
+            LDAI_RUNTIME_FILE="$PWD/appimage-runtime" \
             ./linuxdeploy --appdir AppDir --output appimage
           bash tools/ci/check-linux-icons.sh AppDir/usr AppDir  # K-14: also the AppImage's root icon and .DirIcon
           # Nothing may need a newer C library than the build system's (glibc 2.31, Debian 11).
@@ -633,12 +665,17 @@ jobs:
           sudo apt-get install -y -q x11-utils
           xvfb-run -a bash tools/ci/check-x11-window.sh "$app" "$RUNNER_TEMP/wincfg"  # K-14: WM_CLASS and _NET_WM_ICON of the AppImage's window
           deb="$(ls dist/*.deb)"; rpm="$(ls dist/*.rpm)"
+          bash tools/release/check-a11y-bridge.sh "$app" "$deb" "$rpm" "dist/Gridline-$VER-linux-$arch.tar.gz"  # K-763
           dpkg-deb -f "$deb" Package Version Architecture Depends
           test "$(dpkg-deb -f "$deb" Version)" = "$DEBVER"   # 0.7.0~beta.1 sorts before 0.7.0
           dpkg-deb -f "$deb" Depends | grep -q 'libasound2 ([^)]*) | libasound2t64'  # tools/release/deb-depends.sh
           rpm -qp --queryformat '%{NAME} %{VERSION} %{RELEASE} %{ARCH}\n' "$rpm"
           test "$(rpm -qp --queryformat '%{VERSION}' "$rpm")" = "$VERNUM"
           test "$(rpm -qp --queryformat '%{RELEASE}' "$rpm")" = "$RPMREL"  # 0.1.beta.1 (Fedora prerelease) / 1
+          # Nothing may be writable by every user: anyone could put a plugin into /usr/lib/vst3 then.
+          { dpkg-deb -c "$deb"; rpm -qplv "$rpm"; tar -tvzf "dist/Gridline-$VER-linux-$arch.tar.gz"; } > "$RUNNER_TEMP/modes.txt"
+          if grep -E '^[-d].{7}w' "$RUNNER_TEMP/modes.txt" | head -20 | grep .; then echo "::error::files in the packages are writable by every user"; exit 1; fi
+          if find "$RUNNER_TEMP/squashfs-root" -perm -o+w ! -type l | head -20 | grep .; then echo "::error::files in the AppImage are writable by every user"; exit 1; fi
           sudo apt-get install -y -q "./$deb"
           test "$(/usr/bin/gridline --version)" = "Gridline $VER"
           test -f /usr/lib/vst3/Gridline.vst3/Contents/$arch-linux/Gridline.so
@@ -750,6 +787,7 @@ jobs:
         with:
           name: gridline-suite-linux
           path: suite-dist/Gridline-Suite-*
+          compression-level: 0
 
   bsd:
     name: ${{ matrix.name }}
@@ -881,6 +919,10 @@ jobs:
       VER: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/download-artifact@v4
         with:
           pattern: suite-bundles-bsd-*
@@ -899,6 +941,8 @@ jobs:
             python3 tools/release/suite-release.py unpack "$t" "suite-in/$label" && cp cat/catalogue-*.json "suite-in/$label/"
             inputs+=(--input "$label=suite-in/$label")
           done
+          rm -f suite-tars/*.tar.xz
+          df -h .
           test "${#inputs[@]}" -eq 6 || { echo "::error::expected the plugin files of three BSD systems"; exit 1; }
           python3 tools/release/suite-release.py build --family bsd --version "$VER" "${inputs[@]}" --out suite-dist --license LICENSE ${{ matrix.only }}
       - uses: actions/upload-artifact@v4
@@ -936,6 +980,7 @@ jobs:
         with:
           name: gridline-suite-bsd
           path: suite-dist/Gridline-Suite-*
+          compression-level: 0
 
   debian:
     # The Linux .deb and AppImage of this release, installed with apt into fresh Debian 11, 12 and 13
@@ -1007,6 +1052,7 @@ jobs:
     name: Checksums and release
     needs: [version, media-tools, macos, windows, windows-plugins, linux, linux-plugins, linux-plugins-check, bsd, bsd-runcheck, bsd-plugins, bsd-plugins-check, debian, chromeos]
     runs-on: ubuntu-latest
+    timeout-minutes: 240  # about 35 GB down, checked, and up again
     env:
       VER: ${{ needs.version.outputs.version }}
       PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -1014,6 +1060,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: src
+      - name: Room on the disk
+        # All systems' files are about 35 GB together (nearly all of it the plugin zips), and the runner has less free.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
+          df -h /
       # The release files (gridline-*) and the notes; not the build-only artifacts (suite bundles, media tool folders).
       - uses: actions/download-artifact@v4
         with:
@@ -1026,7 +1078,8 @@ jobs:
       - name: Collect and checksum
         run: |
           mkdir -p files
-          find dl -type f \( -name "Gridline-$VER-*" -o -name "Gridline-Suite-*$VER*" \) -exec cp {} files/ \;
+          find dl -type f \( -name "Gridline-$VER-*" -o -name "Gridline-Suite-*$VER*" \) -exec mv {} files/ \;
+          df -h /
           cp dl/release-notes/notes.md .
           cd files
           for f in *; do case "$f" in *"$VER"*) ;; *) echo "::error::$f has no version in its name"; exit 1 ;; esac; done
@@ -1044,14 +1097,27 @@ jobs:
           { echo "### Release files ($n)"; echo; echo '```'; ls -l | awk 'NR > 1 { printf "%10.1f MB  %s\n", $5 / 1e6, $9 }'; du -ch . | tail -1; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # Gridline-<v>-downloads.json (every file: product, kind, system, size, SHA-256; and every file inside
           # the all-plugins zips, which the app downloads one plugin at a time) before SHA256SUMS, which covers it.
+          # (K-789: it refuses Gridline-<v>-windows-<arch>-setup.exe, a name Gridline 0.7.9 must never find.)
           python3 -I ../src/tools/release/downloads.py list . --version "$VER" --out "Gridline-$VER-downloads.json"
           sha256sum Gridline-* > "Gridline-$VER-SHA256SUMS"
           cat "Gridline-$VER-SHA256SUMS"
           sha256sum -c "Gridline-$VER-SHA256SUMS"
+          df -h /
+      - name: The plugin downloads install (K-792)
+        run: |
+          # This release's own program and installer, on the files and the list as they are uploaded: the largest
+          # and the smallest plugin of each suite in each format, for every system. Files only, no network.
+          mkdir -p "$RUNNER_TEMP/check"
+          tar -C "$RUNNER_TEMP/check" --strip-components=1 -xzf "files/Gridline-$VER-linux-x86_64.tar.gz"
+          HOME="$RUNNER_TEMP/check" "$RUNNER_TEMP/check/bin/gridline" suite check-release files
+      # A trial's result, to look at. A real release holds the same files itself.
       - uses: actions/upload-artifact@v4
+        if: needs.version.outputs.publish != 'true'
         with:
           name: Gridline-${{ needs.version.outputs.version }}-all
           path: files/*
+          compression-level: 0
+          retention-days: 7
       - name: The release page's download sections
         run: |
           # The release body: the notes, then Downloads with the app, Gridline Suite, Suite Mini and Extras
@@ -1102,5 +1168,8 @@ jobs:
         run: |
           # A prerelease label: a GitHub pre-release, never "Latest" (/releases/latest, which the
           # stable update check reads, keeps answering the newest release).
+          # Every file goes up into a draft, which is published only when all of them are there: a failed upload
+          # (each file is tried four times) deletes the draft, a job stopped halfway leaves it behind unpublished.
+          # Running the job again makes a new draft; an old one is deleted by hand (docs/releasing.md).
           if [ "$PRERELEASE" = "true" ]; then kind=(--prerelease --latest=false); else kind=(--latest); fi
           gh release create "v$VER" --repo "$GITHUB_REPOSITORY" --title "Gridline $VER" --notes-file notes.md --verify-tag "${kind[@]}" files/*

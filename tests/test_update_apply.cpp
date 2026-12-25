@@ -372,6 +372,114 @@ int main(int argc, char** argv) {
     expect(s.installed(j) == "new 0.9.0", "a second confirm changes nothing");
   }
 
+  // ---- the unpacked .tar.gz folder: what its owner keeps in it stays (K-805)
+  for (int way = 0; way < 4; ++way) {
+    // 0: the usual way; 1: ended while the old folder was being cleared away, the next start goes on;
+    // 2: the new version is put back; 3: old and new swapped with two renames.
+    const std::string tag = "own files (" + std::to_string(way) + "): ";
+    const auto check = [&](bool ok, const char* what) { expect(ok, (tag + what).c_str()); };
+    Sandbox s("own-files-" + std::to_string(way));
+    const fs::path top = s.apps / "Gridline-0.8.0-linux-x86_64";
+    const auto shipped = fs::file_time_type::clock::now() - std::chrono::hours(24 * 30);
+    for (const char* f : {"bin/gridline", "bin/gridline-app", "share/gridline/assets/sounds/kick.wav", "share/gridline/assets/sounds/gone.wav",
+                          "share/gridline/retired/a.txt", "share/applications/gridline.desktop", "README.txt", "install.sh"})
+      writeFile(top / f, "old 0.8.0");
+    std::vector<fs::path> all;
+    for (const auto& e : fs::recursive_directory_iterator(top)) all.push_back(e.path());
+    for (const fs::path& f : all) fs::last_write_time(f, shipped);
+    fs::last_write_time(top, shipped);
+    const char* own[] = {"my song.glp", "Projects/deep/song.glp", "Gridline ideas/gridline.txt", "bin/my-script", "share/notes.txt",
+                         "share/gridline/assets/mine/snare.wav",
+                         "share/gridline/assets/samples from 2023.wav"};
+    for (const char* f : own) writeFile(top / f, std::string("mine: ") + f);
+    fs::last_write_time(top / "Projects/deep/song.glp", shipped - std::chrono::hours(24 * 900));  // an old file is still mine
+    fs::last_write_time(top / "share/gridline/assets/samples from 2023.wav", shipped - std::chrono::hours(24 * 900));
+    fs::create_directories(top / "Empty folder");
+#if !defined(_WIN32)
+    writeFile(s.root / "elsewhere" / "far.wav", "far");
+    fs::create_directory_symlink(s.root / "elsewhere", top / "Samples");
+#endif
+    const fs::path st = fs::u8path(stagingDirFor(top.u8string()));
+    const fs::path fresh = st / "new-0.9.0" / "Gridline-0.9.0-linux-x86_64";
+    for (const char* f : {"bin/gridline", "bin/gridline-app", "share/gridline/assets/sounds/kick.wav", "share/applications/gridline.desktop",
+                          "README.txt", "install.sh"})
+      writeFile(fresh / f, "new 0.9.0");
+    Journal j;
+    j.from = "0.8.0";
+    j.to = "0.9.0";
+    j.kind = "tarball";
+    j.mode = "folder";
+    j.target = top.u8string();
+    j.staged = fresh.u8string();
+    std::string err;
+    FileOps ops;
+    ops.atomicExchange = way != 3;
+    check(swapIn(s.updates.u8string(), j, ops, &err), "swapped");
+    const std::string sp = (s.config / "settings.json").u8string();
+    recover(s.updates.u8string(), "0.9.0", sp, ops, T0);
+    auto mine = [&] {
+      bool ok = true;
+      for (const char* f : own) ok = ok && readFile(top / f) == std::string("mine: ") + f;
+#if !defined(_WIN32)
+      ok = ok && fs::is_symlink(top / "Samples") && readFile(top / "Samples" / "far.wav") == "far";
+#endif
+      return ok && fs::is_directory(top / "Empty folder");
+    };
+    check(mine(), "there when the new version starts: a project opened with it is found");
+    if (way == 2) {
+      recover(s.updates.u8string(), "0.9.0", sp, ops, T0 + 1);
+      const Recovery r = recover(s.updates.u8string(), "0.9.0", sp, ops, T0 + 2);
+      check(r.what == Recovery::What::RollBackSelf && readFile(top / "bin/gridline-app") == "old 0.8.0" && mine(), "there when the old version is put back");
+      check(fs::exists(top / "share/gridline/assets/sounds/gone.wav"), "the old version is whole");
+      continue;
+    }
+    if (way == 1) {
+      Journal k;
+      readJournal(s.updates.u8string(), k);
+      for (const char* f : own) fs::remove(top / f);  // nothing was brought over yet (a disk without hard links)
+      k.phase = Phase::Confirmed;
+      writeJournal(s.updates.u8string(), k);
+      cleanup(s.updates.u8string(), top.u8string(), T0 + 5);
+    } else {
+      confirm(s.updates.u8string(), "0.9.0", T0 + 5);
+      check(mine() && !fs::exists(j.backup), "there when the update is final");
+      cleanup(s.updates.u8string(), top.u8string(), T0 + 9);  // the next start
+    }
+    check(mine(), "there after the old version is gone");
+    check(readFile(top / "bin/gridline-app") == "new 0.9.0" && readFile(top / "share/gridline/assets/sounds/kick.wav") == "new 0.9.0", "the program is the new one");
+    check(!fs::exists(top / "share/gridline/assets/sounds/gone.wav"), "an old sound of Gridline's own does not come along");
+    check(!fs::exists(top / "share/gridline/retired"), "nor a folder of its own");
+    check(!fs::exists(st), "the staging folder is gone");
+#if !defined(_WIN32)
+    check(readFile(s.root / "elsewhere" / "far.wav") == "far", "what a link points to is not touched");
+#endif
+  }
+
+  {
+    // A file of theirs that has no place in the new version (it has a folder of that name): nothing is deleted.
+    Sandbox s("own-files-no-place");
+    const fs::path top = s.apps / "Gridline", old = fs::u8path(stagingDirFor(top.u8string())) / "previous-0.8.0";
+    writeFile(top / "bin/gridline-app", "new 0.9.0");
+    writeFile(top / "extras" / "x", "new 0.9.0");
+    writeFile(old / "bin/gridline-app", "old 0.8.0");
+    writeFile(old / "extras", "mine");
+    writeFile(old / "song.glp", "mine too");
+    Journal j;
+    j.from = "0.8.0";
+    j.to = "0.9.0";
+    j.kind = "tarball";
+    j.mode = "folder";
+    j.target = top.u8string();
+    j.backup = old.u8string();
+    j.phase = Phase::Trial;
+    fs::create_directories(s.updates);
+    writeJournal(s.updates.u8string(), j);
+    confirm(s.updates.u8string(), "0.9.0", T0);
+    cleanup(s.updates.u8string(), top.u8string(), T0 + 1);
+    expect(readFile(old / "extras") == "mine" && readFile(top / "song.glp") == "mine too" && readFile(top / "extras" / "x") == "new 0.9.0",
+           "own files: one with no place in the new version stays beside it, the others come over");
+  }
+
   // ---- cleanup
   {
     Sandbox s("cleanup");

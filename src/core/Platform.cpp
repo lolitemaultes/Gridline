@@ -821,6 +821,16 @@ std::string formatDouble(const char* fmt, double v) {
   return s;
 }
 
+std::string systemFolder() {
+#if defined(_WIN32)
+  wchar_t sys[MAX_PATH] = {};
+  const UINT n = GetSystemDirectoryW(sys, MAX_PATH);
+  return n > 0 && n < MAX_PATH ? narrow(sys) : std::string();
+#else
+  return {};
+#endif
+}
+
 std::string shellQuote(const std::string& word) {
 #if defined(_WIN32)
   std::string q = "\"";
@@ -1007,6 +1017,12 @@ bool Process::start(const std::string& exe, const std::vector<std::string>& args
   si.lpAttributeList = attrOk ? attrs : nullptr;
   PROCESS_INFORMATION pi{};
   std::wstring wexe = widen(exe);
+  // CreateProcess looks for a program named without a folder only in the current one: the system's own
+  // (cmd.exe, tar.exe) come from the system folder (K-789).
+  if (wexe.find_first_of(L"\\/:") == std::wstring::npos) {
+    const std::wstring full = widen(systemFolder()) + L"\\" + wexe;
+    if (GetFileAttributesW(full.c_str()) != INVALID_FILE_ATTRIBUTES) wexe = full;
+  }
   for (auto& c : wexe)
     if (c == L'/') c = L'\\';
   // J-192: kTree starts the child suspended inside a job object, so everything it starts is in the job too.

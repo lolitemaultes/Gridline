@@ -56,7 +56,7 @@ run(report "${OUT}/song.gridline.json" "${PICK}20 pluginsafety plugins
 unset(ENV{GRIDLINE_TEST_PLUGIN_FAULT})
 must(report "${out}" "pluginreport frame 150: rows [1-9]" "the report lists the project's plugins")
 must(report "${out}" "\n  ${GAIN} \\| [^|]+ slot 1 \\| CLAP \\| Inside Gridline \\| cpu [0-9]+\\.[0-9]+ peak [0-9]+\\.[0-9]+ \\| lat [0-9]+ \\| \n" "the test plugin: where, format, runs inside, CPU and latency")
-string(REGEX MATCH "\n  ${GAIN} [^\n]*cpu (0\\.[0-9]+)" m "${out}")
+string(REGEX MATCH "\n  ${GAIN} [^\n]*cpu ([0-9]+\\.[0-9]+)" m "${out}")  # (a slow machine: above one core)
 if(NOT CMAKE_MATCH_1 GREATER 0.1)
   message(FATAL_ERROR "FAIL (report): a plugin taking 2.5 ms of each block shows its CPU (${CMAKE_MATCH_1})\n${out}")
 endif()

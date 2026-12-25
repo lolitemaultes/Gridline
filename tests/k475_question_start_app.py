@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Gridline - K-475: a question that can lose work starts, by keyboard, on the button that keeps it. "Save changes?" starts on
-# Save whichever way leads to it, so Enter and Enter again keeps the changes; a question that removes or replaces starts on Cancel.
+# Save whichever way leads to it, so Enter and Enter again keeps the changes; a question that removes or replaces starts on Cancel,
+# and Esc answers it once.
 #   python3 k475_question_start_app.py <gridline-app> <song.gridline.json> <out dir>
 import os
 import shutil
@@ -26,8 +27,8 @@ def tree(d, name):
 shutil.rmtree(OUT, ignore_errors=True)
 
 
-def run(tag, args, steps, files={}):
-    """files: put into the settings folder first, name to text"""
+def run(tag, args, steps, files={}, more={}):
+    """files: put into the settings folder first, name to text; more: variables"""
     d = os.path.join(OUT, tag)
     os.makedirs(os.path.join(d, "gridline"), exist_ok=True)
     with open(os.path.join(d, "gridline", "settings.json"), "w") as f:
@@ -50,7 +51,7 @@ def run(tag, args, steps, files={}):
     with open(script, "w") as f:
         f.write("\n".join(lines) + "\n")
     env = dict(os.environ, SDL_AUDIODRIVER="dummy", GRIDLINE_NO_PLUGIN_SCAN="1", GRIDLINE_NO_SCREEN_READER="1", GRIDLINE_NO_NETWORK="1",
-               GRIDLINE_CONFIG_HOME=d, HOME=d)
+               GRIDLINE_CONFIG_HOME=d, HOME=d, **more)
     r = subprocess.run([APP, *args, "--hidden", "--no-draw", "--no-ui-sounds", "--no-update-check", "--fixed-dt", "16", "--size", "1440x900", "--dev-input", script,
                         "--frames", str(at + 40)], env=env, capture_output=True, text=True, timeout=280)
     ok(r.returncode == 0, "%s: the app ran (%s)" % (tag, r.returncode))
@@ -129,6 +130,30 @@ for what, args, keys, window, still in (
     ok(not shows(tree(d, "after"), window), "%s: Enter closes the question" % what)
     if still:
         ok(still(tree(d, "after")), "%s: and nothing is changed" % what)
+    # K-767: one Esc is Cancel too, and the plugin's window behind it stays. (Closed by the editor behind its back, the Tracker's opened again.)
+    d = run(what.split()[0] + "Esc", args, keys + ["@asked", "escape", "+16", "@after"])
+    t, u = tree(d, "asked"), tree(d, "after")
+    behind = "settings/" if window == "##mcplistenconfirm" else "channelSettings["
+    ok(shows(t, window) and not shows(u, window), "%s: Esc closes the question" % what)
+    ok(any(r[1].startswith(behind) for r in t) and any(r[1].startswith(behind) for r in u), "%s: what it asked over stays open" % what)
+    if still:
+        ok(still(u), "%s: Esc changes nothing" % what)
+
+# 3. A tool's box in Loupe took Esc by that way only: it still closes. A list open in it closes alone, the box with the next Esc.
+LOUPE = dict(args=[song, "--plugin", "gl.edison"], more={"GRIDLINE_EDISON_DEMO": "1", "GRIDLINE_EDISON_TOOL": "1"})
+d = run("tool", steps=["+40", "@asked", "escape", "+16", "@after"], **LOUPE)
+t, u = tree(d, "asked"), tree(d, "after")
+ok(shows(t, "edtool") and not shows(u, "edtool"), "Loupe's tool box: Esc closes it")
+ok(shows(u, "fxeditor"), "Loupe's tool box: Loupe stays open")
+row = [r[7].split(",") for r in t if r[1].startswith("edtool/") and r[3].startswith("Stretch:")]
+if row:
+    x, y = (sum(int(float(v)) for v in row[0][k::2]) // 2 for k in (0, 1))
+    d = run("toolList", steps=["+40", "move %d %d" % (x, y), "down 0", "up 0", "+10", "@list", "escape", "+16", "@box", "escape", "+16", "@after"], **LOUPE)
+    listed = lambda name: [r[1] for r in tree(d, name) if r[0] == "1" and r[1] not in [q[1] for q in t]]
+    ok(listed("list") and shows(tree(d, "box"), "edtool") and not listed("box"), "a list in it: the first Esc closes the list alone (%s)" % listed("list"))
+    ok(not shows(tree(d, "after"), "edtool"), "a list in it: the second Esc closes the box")
+else:
+    ok(False, "the box shows its lists")
 
 print("%d failures" % fails)
 sys.exit(1 if fails else 0)

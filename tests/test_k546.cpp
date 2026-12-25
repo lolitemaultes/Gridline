@@ -2,12 +2,14 @@
 // (GridlineHeavy.clap, tests/clap/HeavyPlugin.cpp).
 //   park      (fix 1) the engine's threads park when they have nothing to do in a block instead of spinning:
 //             P-1  bit-identical output with parking on and off (four tracks, 4 threads, 64 and 256 frames);
-//             P-2  threads with nothing to do park and are woken (counts), never left to the timeout alone.
+//             P-2  threads with nothing to do park and are woken (counts), never left to the timeout alone;
+//             P-5  threads parked behind a track that must run on the audio thread are woken when it takes it.
 //   parkcpu   (fix 1, perf label: real CPU time, run on an idle machine)
 //             P-3  four sandboxed effects waiting on their processes, 4 threads: Gridline's CPU stays within
 //                  1.5x (+ 5 points) of the same song on 1 thread (before K-546: about 10x);
 //             P-4  four effects inside Gridline on twice as many threads as cores: CPU within 1.5x (+ 5
-//                  points) of 1 thread (before: about 10x).
+//                  points) of 1 thread (before: about 10x);
+//             P-6  every track kept on the audio thread: the others are not woken for each of them.
 //   sandbox   (fix 2) S-1  a plugin in its own process runs with the same float mode as Gridline's own DSP
 //             threads (denormals flushed), as it does inside Gridline.
 //   sandboxcpu (fix 2, perf label) S-2  a sandboxed plugin that answers in tens of microseconds costs
@@ -58,12 +60,21 @@
 #if defined(__linux__)
 #include <dirent.h>
 #include <sched.h>
-#include <unistd.h>
 #include <fstream>
 #include <iterator>
 #endif
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <tlhelp32.h>
+#else
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 #include "Check.h"
 #include "clap/HeavyProbe.h"
@@ -78,6 +89,7 @@
 #include "engine/Effects.h"
 #include "engine/Program.h"
 #include "host/Backend.h"
+#include "host/Dylib.h"
 #include "host/HostedPlugins.h"
 #include "host/PluginPrefs.h"
 #include "host/PluginReport.h"
@@ -153,11 +165,13 @@ struct Run {
   std::vector<float> out;
   uint64_t parks = 0, wakes = 0, timeouts = 0;
   double cpuPct = 0;  // Gridline's process, % of one core (Linux)
+  double blockMs = 0;  // a block's time, mean
 };
 
 // `blocks` blocks of `frames`; paced in real time when `paced` (the CPU then means something).
-Run play(const Song& s, int threads, int frames, int blocks, bool parking, bool paced) {
+Run play(const Song& s, int threads, int frames, int blocks, bool parking, bool paced, const std::map<ObjectId, double>& weights = {}) {
   ProgramBuilder b;
+  b.setTaskWeights(weights);
   b.setSampleRate(kSr);
   b.setPdc(true);
   AudioEngine e(kSr);
@@ -177,7 +191,9 @@ Run play(const Song& s, int threads, int frames, int blocks, bool parking, bool 
 #endif
   const auto t0 = std::chrono::steady_clock::now();
   for (int k = 0; k < blocks; ++k) {
+    const auto b0 = std::chrono::steady_clock::now();
     e.processInterleaved(r.out.data() + static_cast<size_t>(k) * static_cast<size_t>(frames) * 2, frames);
+    r.blockMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - b0).count() / blocks;
     if (paced) std::this_thread::sleep_until(t0 + period * (k + 1));
   }
   const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -216,6 +232,34 @@ void parkSame() {
   unsetenv("GRIDLINE_HEAVY_IIR");
 }
 
+// P-5: a mixer track kept on the audio thread ("Threaded" off) holds the queue's head until that thread takes
+// it; the threads that parked behind it are told then, not left to the timeout.
+void parkBehindOwnTrack() {
+  setenv("GRIDLINE_HEAVY_DSP_US", "600", 1);
+  registerHeavy();
+  // The audio thread starts with the heaviest: an instrument into the master, with nothing waiting for it alone. The
+  // others play the kicks meanwhile and park behind track 1.
+  Document d(fourTracks());
+  const ObjectId synth = d.addChannel("synth", kHeavySynth);
+  d.routeChannel(synth, d.song().mixer[0].id);
+  for (int st = 0; st < 16; ++st) d.setStep(d.song().patterns[0].id, synth, st, 100);
+  Song s = d.song();
+  std::map<ObjectId, double> weights;
+  for (const auto& c : s.channels) weights[c.id] = c.id == synth ? 100 : 1;
+  const int frames = 256, blocks = static_cast<int>(3.0 * kSr / frames);
+  const Run all = play(s, 4, frames, blocks, true, true, weights);
+  s.mixer[1].threaded = false;
+  const Run own = play(s, 4, frames, blocks, true, true, weights);
+  const Run spin = play(s, 4, frames, blocks, false, true, weights);
+  std::printf("# P-5: a block takes %.2f ms with every track on any thread, %.2f ms with one kept on the audio thread (spinning: %.2f ms)\n", all.blockMs, own.blockMs,
+              spin.blockMs);
+  char why[220];
+  std::snprintf(why, sizeof why, "P-5: a track kept on the audio thread: the threads parked behind it are woken (%llu parks, %llu woken, %llu timed out)",
+                static_cast<unsigned long long>(own.parks), static_cast<unsigned long long>(own.wakes), static_cast<unsigned long long>(own.timeouts));
+  expect(own.parks > 0 && own.timeouts * 20 <= own.parks, why);
+  unsetenv("GRIDLINE_HEAVY_DSP_US");
+}
+
 // P-3, P-4
 void parkCpu() {
 #if defined(__linux__)
@@ -242,6 +286,18 @@ void parkCpu() {
     std::snprintf(why, sizeof why, "P-4: four effects inside, %d threads on %d cores: Gridline's CPU %.1f%% against %.1f%% on 1 thread (limit 1.5x + 5)", many, cores,
                   lots.cpuPct, one.cpuPct);
     expect(lots.cpuPct <= one.cpuPct * 1.5 + 5.0, why);
+  }
+  {  // P-6: every track kept on the audio thread: nothing behind them is for the others
+    setenv("GRIDLINE_HEAVY_DSP_US", "200", 1);
+    registerHeavy();
+    Song own = fourTracks();
+    for (auto& m : own.mixer) m.threaded = false;
+    const int n64 = static_cast<int>(3.0 * kSr / 64);
+    const Run r = play(own, 4, 64, n64, park, true);
+    const double perBlock = static_cast<double>(r.wakes) / n64;
+    char why[240];
+    std::snprintf(why, sizeof why, "P-6: every track kept on the audio thread, 4 threads, 64 frames: %.1f wake-ups a block (limit 7), Gridline's CPU %.1f%%", perBlock, r.cpuPct);
+    expect(perBlock <= 7.0, why);
   }
   unsetenv("GRIDLINE_HEAVY_DSP_US");
 #else
@@ -429,15 +485,17 @@ void sandboxCpu() {
 
 // ---------------------------------------------------------------- fix 4
 GridlineHeavyProbe* heavyProbe() {
-#if defined(_WIN32)
-  return nullptr;  // (the call counts are read on Linux and macOS)
-#else
   static GridlineHeavyProbe* pr = [] {
+#if defined(_WIN32)
+    void* h = host::dl::open(GRIDLINE_CLAP_HEAVYPLUG, nullptr, true);
+    void* f = h ? host::dl::sym(h, "gridline_heavy_probe") : nullptr;
+    return f ? host::toFunction<GridlineHeavyProbe* (*)()>(f)() : nullptr;
+#else
     void* h = dlopen(GRIDLINE_CLAP_HEAVYPLUG, RTLD_NOW);
     return h ? reinterpret_cast<GridlineHeavyProbe* (*)()>(dlsym(h, "gridline_heavy_probe"))() : nullptr;
+#endif
   }();
   return pr;
-#endif
 }
 
 // A kick on channel 0 into insert 1 at step 0 of a one-bar pattern (at 15 BPM: one bar is 16 s), the heavy
@@ -903,8 +961,18 @@ void sandboxRpc() {
 #elif !defined(_WIN32)
       killed = std::system(("exec pkill -KILL -P " + std::to_string(getpid())).c_str()) == 0;  // (macOS, the BSDs; exec: no shell of its own among the children)
 #else
-      std::printf("# RP-7: its process is not killed on Windows; here the check runs on a live one\n");
-      killed = true;
+      if (const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); all != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W e{};
+        e.dwSize = sizeof e;
+        for (BOOL more = Process32FirstW(all, &e); more; more = Process32NextW(all, &e)) {
+          if (e.th32ParentProcessID != GetCurrentProcessId()) continue;
+          if (const HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, e.th32ProcessID)) {
+            killed = TerminateProcess(p, 9) != 0 || killed;
+            CloseHandle(p);
+          }
+        }
+        CloseHandle(all);
+      }
 #endif
       for (int k = 0; k < 300 && !hi->crashed(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
       const auto t0 = std::chrono::steady_clock::now();
@@ -1304,31 +1372,48 @@ void paramsCpu() {
     expect(best < 200000, why);
   }
   {  // PC-2: a block with nothing changed costs no more with 2048 parameters than with 4
-    auto blockUs = [&](int nParams) {
+    // Four instances of each, measured in turns in many short rounds, the best of each kind (K-795): a burst of other
+    // work meets both kinds alike, and about one instance in a few hundred is 0.6 us a block slower for as long as it
+    // lives, whatever its parameters, by the physical memory it got. (Before: one kind after the other, the 4 parameters
+    // with two instances to be the best of, the 2048 with one.)
+    struct Fx {
+      std::unique_ptr<Effect> fx;
+      PluginState st;
+    };
+    std::vector<Fx> few, many;
+    std::vector<float> L(128, 0.01f), R(128, 0.01f);
+    ProcessContext c;
+    c.sampleRate = kSr, c.tempo = 120, c.ppq = 96, c.playing = true;
+    const ScopedFlushDenormals ftz;
+    auto blockUs = [&](Fx& f, int count) {
+      const uint64_t t0 = threadNs();
+      for (int k = 0; k < count; ++k) f.fx->processAux(f.st, ChannelAux{}, c, L.data(), R.data(), 128);
+      return static_cast<double>(threadNs() - t0) / 1e3 / count;
+    };
+    auto start = [&](std::vector<Fx>& to, int nParams) {
       setenv("GRIDLINE_HEAVY_PARAMS", std::to_string(nParams).c_str(), 1);
       registerHeavy();
-      auto fx = createEffect(kHeavyFx);
-      if (!fx) return -1.0;
-      PluginState st = defaultPluginState(kHeavyFx);
-      fx->prepareHost(st, kSr);
-      ProcessContext c;
-      c.sampleRate = kSr, c.tempo = 120, c.ppq = 96, c.playing = true;
-      std::vector<float> L(128, 0.01f), R(128, 0.01f);
-      const ScopedFlushDenormals ftz;
-      for (int k = 0; k < 100; ++k) fx->processAux(st, ChannelAux{}, c, L.data(), R.data(), 128);
-      double best = 1e9;
-      for (int round = 0; round < 5; ++round) {
-        const uint64_t t0 = threadNs();
-        for (int k = 0; k < 2000; ++k) fx->processAux(st, ChannelAux{}, c, L.data(), R.data(), 128);
-        best = std::min(best, static_cast<double>(threadNs() - t0) / 1e3 / 2000);
+      for (int k = 0; k < 4; ++k) {
+        Fx f;
+        f.fx = createEffect(kHeavyFx);
+        if (!f.fx) return false;
+        f.st = defaultPluginState(kHeavyFx);
+        f.fx->prepareHost(f.st, kSr);
+        blockUs(f, 100);
+        to.push_back(std::move(f));
       }
-      return best;
+      return true;
     };
-    const double few = blockUs(4), many = blockUs(2048), few2 = blockUs(4);
-    const double base = std::min(few, few2);
+    const bool made = start(few, 4) && start(many, 2048);
+    double bestFew = 1e9, bestMany = 1e9;
+    for (int round = 0; made && round < 100; ++round)
+      for (size_t k = 0; k < few.size(); ++k) {
+        bestFew = std::min(bestFew, blockUs(few[k], 200));
+        bestMany = std::min(bestMany, blockUs(many[k], 200));
+      }
     char why[220];
-    std::snprintf(why, sizeof why, "PC-2: a block with nothing changed: %.2f us with 2048 parameters (990 in the song), %.2f us with 4 (at most 0.8 us more; before: 2.3 us more)", many, base);
-    expect(few > 0 && many > 0 && many - base < 0.8, why);
+    std::snprintf(why, sizeof why, "PC-2: a block with nothing changed: %.2f us with 2048 parameters (990 in the song), %.2f us with 4 (at most 0.8 us more; before: 2.3 us more)", bestMany, bestFew);
+    expect(made && many[0].st.params.size() > 900 && bestMany - bestFew < 0.8, why);
     unsetenv("GRIDLINE_HEAVY_PARAMS");
     registerHeavy();
   }
@@ -1545,6 +1630,7 @@ int main(int argc, char** argv) {
   expect(registerHeavy(), "the heavy CLAP test plugin registers");
   const std::string part = argc > 1 ? argv[1] : "all";
   if (part == "park" || part == "all") parkSame();
+  if (part == "park" || part == "all") parkBehindOwnTrack();
   if (part == "parkcpu" || part == "all") parkCpu();
   if (part == "sandbox" || part == "all") sandboxFtz();
   if (part == "sandboxcpu" || part == "all") sandboxCpu();

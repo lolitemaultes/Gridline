@@ -44,7 +44,9 @@ DefaultGroupName=Gridline
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\gridline-app.exe
 OutputDir={#OutDir}
-OutputBaseFilename=Gridline-{#AppVersion}-windows-{#Arch}-setup
+; Never "-setup" again: Gridline 0.7.9 would download that name by itself, cannot start it and would not
+; open any more (K-789; tools/release/downloads.py refuses the name).
+OutputBaseFilename=Gridline-{#AppVersion}-windows-{#Arch}-installer
 Compression=lzma2/max
 SolidCompression=yes
 PrivilegesRequired=admin
@@ -104,7 +106,8 @@ Source: "{#Stage}\gridline-app.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\gridline.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\README.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "{#Stage}\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
-; J-192: yt-dlp and ffmpeg for Import from URL (release packages; without them Gridline installs them on first use)
+Source: "{#Stage}\licences\*"; DestDir: "{app}\licences"; Flags: ignoreversion recursesubdirs createallsubdirs
+; J-192: yt-dlp and ffmpeg for Import from URL, when the staged folder has them (K-498: a release has none, Gridline sets them up itself)
 Source: "{#Stage}\tools\*"; DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#Stage}\plugins\VST3\Gridline.vst3\*"; DestDir: "{commoncf64}\VST3\Gridline.vst3"; Tasks: plugins; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\plugins\CLAP\Gridline.clap"; DestDir: "{commoncf64}\CLAP"; Tasks: plugins; Flags: ignoreversion

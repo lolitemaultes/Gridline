@@ -36,12 +36,12 @@ shutil.rmtree(OUT, ignore_errors=True)
 os.makedirs(OUT)
 
 
-def run(tag, layout, script, size="1440x900", scale=1, frames=120, env_extra=None):
+def run(tag, layout, script, size="1440x900", scale=1, frames=120, env_extra=None, threads=0):
     cfg = os.path.join(OUT, "cfg_" + tag)
     os.makedirs(os.path.join(cfg, "gridline"))
     os.makedirs(os.path.join(cfg, "home"))
     with open(os.path.join(cfg, "gridline", "settings.json"), "w") as f:
-        json.dump({"format": "gridline-settings", "values": {"ui.layoutChosen": True, "ui.layout": layout}}, f)
+        json.dump({"format": "gridline-settings", "values": {"ui.layoutChosen": True, "ui.layout": layout, "audio.threads": threads}}, f)
     song = os.path.join(cfg, "song.gridline.json")
     shutil.copyfile(DEMO, song)
     sp = os.path.join(OUT, tag + ".txt")
@@ -71,14 +71,17 @@ def report(out, frame):
 
 
 # ---- the Tracker: its own look, wide enough, at two window sizes and two scales ----
+# (K-777: one audio thread, so no worker and no Threads note, whatever the machine allows. Where real-time priority is
+# refused, as in GitHub's containers, the note took the room the load history has at 200 percent.)
 for size in ("1440x900", "1024x700"):
     for scale in (1, 2):
         tag = "trk_%s_%dx" % (size, scale)
-        out = run(tag, "tracker", "5 toasts clear\n8 layout open Performance\n10 key space\n60 perfpanel\n70 quit discard\n", size, scale, 80)
+        out = run(tag, "tracker", "5 toasts clear\n8 layout open Performance\n10 key space\n60 perfpanel\n70 quit discard\n", size, scale, 80, threads=1)
         r = report(out, 60)
         ok(r is not None and r["open"] and r["tracker"] and r["drawn"], "%s: the Tracker draws its own Performance panel" % tag)
         if r is None:
             continue
+        ok(not r["note"], "%s: no Threads note with one audio thread" % tag)
         ok(r["need"] > 200 and r["w"] + 1 >= r["need"], "%s: the panel is as wide as it needs (%.0f for %.0f)" % (tag, r["w"], r["need"]))
         ok(r["texts"] >= 8 and r["clipped"] == 0 and r["wrapped"] == 0, "%s: no text cut or wrapped (%d texts:%s)" % (tag, r["texts"], r["cut"]))
         ok(r["history"] or size == "1024x700", "%s: the load history shows" % tag)
@@ -88,7 +91,7 @@ for size in ("1440x900", "1024x700"):
     for scale in (1, 2):
         tag = "nort_%s_%dx" % (size, scale)
         out = run(tag, "tracker", "5 toasts clear\n8 layout open Performance\n10 key space\n60 perfpanel\n70 quit discard\n", size, scale, 80,
-                  {"GRIDLINE_NO_REALTIME": "1"})
+                  {"GRIDLINE_NO_REALTIME": "1"}, threads=2)
         r = report(out, 60)
         ok(r is not None and r["drawn"] and r["note"], "%s: the Threads note shows" % tag)
         if r is None:

@@ -41,6 +41,15 @@ bool syncFile(std::FILE* f, int* errnum) {
   return false;
 }
 
+// K-779: fseek's position is a long, 32 bits on Windows: past 2 GB it was negative and the take's file stopped there.
+bool seekTo(std::FILE* f, uint64_t pos) {
+#if defined(_WIN32)
+  return _fseeki64(f, static_cast<long long>(pos), SEEK_SET) == 0;
+#else
+  return fseeko(f, static_cast<off_t>(pos), SEEK_SET) == 0;
+#endif
+}
+
 void syncFolder(const fs::path& dir) { platform::syncFolder(dir.empty() ? std::string(".") : dir.u8string()); }
 
 void put16(uint8_t* p, uint32_t v) {
@@ -65,7 +74,7 @@ void header(uint8_t* h, int channels, double sr, int bits, uint64_t dataBytes) {
   const uint32_t rate = static_cast<uint32_t>(std::lround(sr));
   const uint32_t data = static_cast<uint32_t>(std::min<uint64_t>(dataBytes, 0xFFFFFFF0ull));
   std::memcpy(h, "RIFF", 4);
-  put32(h + 4, 36 + data);
+  put32(h + 4, static_cast<uint32_t>(std::min<uint64_t>(uint64_t{36} + data, 0xFFFFFFFFull)));  // (a full file: the most it holds)
   std::memcpy(h + 8, "WAVEfmt ", 8);
   put32(h + 16, 16);
   put16(h + 20, bits == 32 ? 3 : 1);
@@ -289,14 +298,14 @@ bool TakeFile::flush(int* errnum, std::string* err) {
     if (err) *err = std::strerror(e);
     return false;
   }
-  const long dataAt = static_cast<long>(kHeader + static_cast<uint64_t>(frames_) * static_cast<uint64_t>(ch * bps));
+  const uint64_t dataAt = kHeader + static_cast<uint64_t>(frames_) * static_cast<uint64_t>(ch * bps);
   int e = 0;
-  bool ok = std::fseek(f_, dataAt, SEEK_SET) == 0 && std::fwrite(pending_.data(), 1, pending_.size(), f_) == pending_.size() &&
+  bool ok = seekTo(f_, dataAt) && std::fwrite(pending_.data(), 1, pending_.size(), f_) == pending_.size() &&
             syncFile(f_, &e);
   if (ok) {  // the frames are on the disk: now the header counts them
     uint8_t h[kHeader];
     header(h, ch, info_.sampleRate, info_.bits, newData);
-    ok = std::fseek(f_, 0, SEEK_SET) == 0 && std::fwrite(h, 1, kHeader, f_) == kHeader && syncFile(f_, &e);
+    ok = seekTo(f_, 0) && std::fwrite(h, 1, kHeader, f_) == kHeader && syncFile(f_, &e);
   }
   if (!ok) {
     e = e ? e : (errno ? errno : EIO);
@@ -717,29 +726,37 @@ std::vector<Take> readFolder(const std::string& dir, std::string* err) {
     const uint64_t onDisk = fs::file_size(w.wav, ec) - kHeader;
     const uint64_t align = static_cast<uint64_t>(ch * bits / 8);
     const uint64_t data = std::min<uint64_t>(get32(h + 40), ec ? 0 : onDisk) / align * align;  // the header's count: the last spill
-    std::vector<uint8_t> b(static_cast<size_t>(data));
-    if (data > 0 && !in.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(data))) continue;
     const size_t frames = static_cast<size_t>(data / align);
     t.L.resize(frames);
     if (ch == 2) t.R.resize(frames);
-    const uint8_t* p = b.data();
     const int bps = bits / 8;
-    for (size_t i = 0; i < frames; ++i)
-      for (int c = 0; c < ch; ++c) {
-        float x;
-        if (bps == 4) {
-          const uint32_t u = get32(p);
-          std::memcpy(&x, &u, 4);
-        } else {
-          int32_t q = p[0] | p[1] << 8;
-          if (bps == 3) q |= p[2] << 16;
-          const int shift = 32 - bits;
-          q = static_cast<int32_t>(static_cast<uint32_t>(q) << shift) >> shift;
-          x = static_cast<float>(static_cast<double>(q) / static_cast<double>(1 << (bits - 1)));
+    // K-779: in pieces: one read of a take past 2 GB fails with some C++ libraries on Windows (and it needs half the memory).
+    constexpr size_t kPiece = 1 << 18;
+    std::vector<uint8_t> b(std::min(frames, kPiece) * static_cast<size_t>(align));
+    bool whole = true;
+    for (size_t from = 0; from < frames; from += kPiece) {
+      const size_t to = std::min(frames, from + kPiece);
+      whole = static_cast<bool>(in.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>((to - from) * static_cast<size_t>(align))));
+      if (!whole) break;
+      const uint8_t* p = b.data();
+      for (size_t i = from; i < to; ++i)
+        for (int c = 0; c < ch; ++c) {
+          float x;
+          if (bps == 4) {
+            const uint32_t u = get32(p);
+            std::memcpy(&x, &u, 4);
+          } else {
+            int32_t q = p[0] | p[1] << 8;
+            if (bps == 3) q |= p[2] << 16;
+            const int shift = 32 - bits;
+            q = static_cast<int32_t>(static_cast<uint32_t>(q) << shift) >> shift;
+            x = static_cast<float>(static_cast<double>(q) / static_cast<double>(1 << (bits - 1)));
+          }
+          (c == 0 ? t.L : t.R)[i] = x;
+          p += bps;
         }
-        (c == 0 ? t.L : t.R)[i] = x;
-        p += bps;
-      }
+    }
+    if (!whole) continue;
     out.push_back(std::move(t));
   }
   return out;

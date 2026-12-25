@@ -459,12 +459,22 @@ jobs:
     name: Plugin downloads (Windows)
     needs: plugins-windows-build
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Room on the disk
+        # Both processors' plugin files, the zips, the setups and the test install need about 30 GB together:
+        # on the drive with more room (the workspace's can be a small one).
+        run: |
+          df -h || true
+          room() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
+          work="$(cygpath -m "$PWD")"
+          if [ "$(room /c/)" -gt "$(room "$PWD")" ]; then work="C:/gridline-plugins"; fi
+          mkdir -p "$work"
+          echo "WORK=$work" | tee -a "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           pattern: suite-test-bundles-windows-*
@@ -481,14 +491,18 @@ jobs:
       - name: Setups and all-plugins zips
         run: |
           eval "$(bash tools/release/version.sh)"
-          for a in x64 arm64; do python tools/release/suite-release.py unpack "suite-tars/suite-test-bundles-windows-$a.tar.xz" "suite-in/$a"; done
-          python tools/release/suite-release.py build --family windows --version "$full" --input x64=suite-in/x64 --input arm64=suite-in/arm64 \
-            --out suite-dist --license LICENSE --iscc "$ISCC"
-          python tools/release/suite-release.py check --family windows --version "$full" --dir suite-dist --catalogues suite-in/x64 --install
+          for a in x64 arm64; do python tools/release/suite-release.py unpack "suite-tars/suite-test-bundles-windows-$a.tar.xz" "$WORK/suite-in/$a"; done
+          rm -rf suite-tars
+          df -h || true
+          python tools/release/suite-release.py build --family windows --version "$full" --input "x64=$WORK/suite-in/x64" --input "arm64=$WORK/suite-in/arm64" \
+            --out "$WORK/suite-dist" --license LICENSE --iscc "$ISCC"
+          df -h || true
+          rm -rf "$WORK"/suite-in/*/VST3 "$WORK"/suite-in/*/CLAP  # (packed; the check needs the catalogues and the test install the room)
+          python tools/release/suite-release.py check --family windows --version "$full" --dir "$WORK/suite-dist" --catalogues "$WORK/suite-in/x64" --install
       - uses: actions/upload-artifact@v4
         with:
           name: suite-test-windows
-          path: suite-dist/Gridline-Suite-*
+          path: ${{ env.WORK }}/suite-dist/Gridline-Suite-*
           retention-days: 7
 
   plugins-linux-build:

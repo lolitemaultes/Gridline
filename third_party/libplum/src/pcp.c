@@ -269,7 +269,7 @@ static int write_pcp_header(struct pcp_request_header *header, uint8_t opcode, u
 	memset(header, 0, sizeof(*header));
 	header->version = PCP_VERSION;
 	header->opcode = opcode;
-	header->lifetime = lifetime;
+	header->lifetime = htonl(lifetime); // Gridline (K-807): was in host byte order, so 2 hours became 17 years
 
 	addr_record_t local;
 	if (net_get_default_interface(AF_INET, &local)) {

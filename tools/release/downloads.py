@@ -19,7 +19,8 @@ Names follow the plan's asset table; a name it cannot place fails the run,
 but it is still listed (under Extras) with a warning, so a file is never left off the page. Public text only: no task numbers, no other products.
 
 Every plugin is its own file. Gridline Suite's all-plugins downloads are one zip per format (and
-processor or system), Suite Mini's one zip per system family. There are no single-plugin zips on the
+processor or system; macOS: two, instruments and effects), Suite Mini's one zip per system family (macOS: one per
+format). There are no single-plugin zips on the
 page: a person who wants one plugin ticks it in the installer, so a single-plugin zip name is not placed.
 """
 import argparse
@@ -59,7 +60,7 @@ def classify(name, version):
         (r"Gridline-Suite(-Mini)?-%s-(windows)-setup\.exe" % v, "installer"),
         (r"Gridline-Suite(-Mini)?-%s-((?:linux|freebsd|openbsd|netbsd)-[a-z0-9_]+)-setup\.run" % v, "installer"),
         (r"Gridline-Suite(-Mini)?-%s-(macos|windows|linux|bsd)-all\.zip" % v, "all"),
-        (r"Gridline-Suite(-Mini)?-%s-(macos|(?:windows|linux|freebsd|openbsd|netbsd)-[a-z0-9_]+)-(vst3|clap|au)\.zip" % v, "all"),
+        (r"Gridline-Suite(-Mini)?-%s-(macos|(?:windows|linux|freebsd|openbsd|netbsd)-[a-z0-9_]+)-(vst3|clap|au)(?:-(instruments|effects))?\.zip" % v, "all"),
         # ---- extras
         (r"Gridline-%s-media-tools-([a-z0-9_-]+)\.zip" % v, "media-tools"),
         (r"Gridline-%s-symbols-([a-z0-9_-]+)\.zip" % v, "symbols"),
@@ -68,7 +69,7 @@ def classify(name, version):
         (r"Gridline-%s-downloads\.json" % v, "list"),
         # ---- the app
         (r"Gridline-%s-(macos-universal)\.dmg" % v, "app"),
-        (r"Gridline-%s-(windows-(?:x64|arm64))-setup\.exe" % v, "app"),
+        (r"Gridline-%s-(windows-(?:x64|arm64))-installer\.exe" % v, "app"),
         (r"Gridline-%s-(windows-(?:x64|arm64))\.zip" % v, "portable"),
         (r"Gridline-%s-(linux-[a-z0-9_]+)\.(AppImage|deb|rpm|tar\.gz)" % v, "app"),
         (r"Gridline-%s-((?:freebsd|openbsd|netbsd)-[a-z0-9_]+)\.tar\.gz" % v, "app"),
@@ -85,6 +86,8 @@ def classify(name, version):
             e["family"] = _family_of(g[1]) or g[1]
             if len(g) > 2 and g[2]:
                 e["format"] = g[2]
+            if len(g) > 3 and g[3]:
+                e["part"] = g[3]
         elif kind in ("app", "portable"):
             e["product"] = "app"
             e["system"] = g[0]
@@ -126,6 +129,15 @@ def zip_members(path):
     return out
 
 
+def refuse_old_setup_names(names):
+    """Gridline 0.7.9 for Windows downloads a file of this name by itself, cannot start it and then
+    never opens again (K-789). No release may carry the name, whatever its version."""
+    bad = [n for n in names if re.search(r"^Gridline-(?!Suite).*-windows-(x64|arm64)-setup\.exe$", n, re.I)]
+    if bad:
+        raise SystemExit("downloads.py: %s: this name stops Gridline 0.7.9 on Windows from starting; "
+                         "the app's Windows setup is called -installer.exe" % ", ".join(bad))
+
+
 def build_list(files_dir, version, sums_path=None):
     """The list of every release file. Without `sums` each file's SHA-256 is computed here (the list
     is then written before SHA256SUMS, which covers it)."""
@@ -136,6 +148,7 @@ def build_list(files_dir, version, sums_path=None):
                 parts = line.split()
                 if len(parts) == 2:
                     sums[parts[1].lstrip("*")] = parts[0]
+    refuse_old_setup_names(os.listdir(files_dir))
     out, unknown = [], []
     for name in sorted(os.listdir(files_dir)):
         if name == "Gridline-%s-downloads.json" % version:
@@ -196,9 +209,9 @@ def _suite_section(version, files, product):
     alls = [f for f in mine if f["kind"] == "all"]
     if alls:
         lines += ["**All plugins**: every plugin as its own file, no installer (a README inside says where each folder goes).", ""]
-        if all("format" not in f for f in alls):  # one zip per system family
-            lines.append("- " + ", ".join(_link(version, f["name"], FAMILY_NAME[f["family"]]) for fam in FAMILIES for f in alls
-                                           if f["family"] == fam))
+        if any("format" not in f for f in alls):  # one zip per system family (macOS: one per format)
+            lines.append("- " + ", ".join(_link(version, f["name"], FAMILY_NAME[f["family"]] + (" " + _all_text(f) if "format" in f else ""))
+                                           for fam in FAMILIES for f in alls if f["family"] == fam))
         else:  # one zip per format (and processor or system)
             for fam in FAMILIES:
                 these = [f for f in alls if f["family"] == fam]
@@ -217,7 +230,7 @@ def _all_text(f):
         return "every format"
     system = f["system"]
     where = "" if system == "macos" else (system if f["family"] == "bsd" else system.split("-", 1)[1]) + " "
-    return where + FORMAT_TEXT.get(f["format"], f["format"])
+    return where + FORMAT_TEXT.get(f["format"], f["format"]) + (" " + f["part"] if f.get("part") else "")
 
 
 def _extras_section(version, files):
@@ -257,12 +270,13 @@ def render_body(data, notes=""):
 def self_test():
     v = "0.8.0"
     names = [
-        "Gridline-0.8.0-macos-universal.dmg", "Gridline-0.8.0-windows-x64-setup.exe", "Gridline-0.8.0-windows-arm64-setup.exe",
+        "Gridline-0.8.0-macos-universal.dmg", "Gridline-0.8.0-windows-x64-installer.exe", "Gridline-0.8.0-windows-arm64-installer.exe",
         "Gridline-0.8.0-windows-x64.zip", "Gridline-0.8.0-linux-amd64.deb", "Gridline-0.8.0-linux-x86_64.rpm",
         "Gridline-0.8.0-linux-x86_64.AppImage", "Gridline-0.8.0-linux-aarch64.tar.gz", "Gridline-0.8.0-freebsd-x86_64.tar.gz",
         "Gridline-Suite-0.8.0-macos-universal.pkg", "Gridline-Suite-0.8.0-windows-setup.exe",
         "Gridline-Suite-0.8.0-linux-x86_64-setup.run", "Gridline-Suite-0.8.0-netbsd-x86_64-setup.run",
-        "Gridline-Suite-0.8.0-macos-vst3.zip", "Gridline-Suite-0.8.0-macos-au.zip", "Gridline-Suite-0.8.0-linux-x86_64-clap.zip",
+        "Gridline-Suite-0.8.0-macos-vst3-instruments.zip", "Gridline-Suite-0.8.0-macos-au-effects.zip",
+        "Gridline-Suite-Mini-0.8.0-macos-clap.zip", "Gridline-Suite-0.8.0-linux-x86_64-clap.zip",
         "Gridline-Suite-0.8.0-linux-aarch64-vst3.zip", "Gridline-Suite-0.8.0-windows-arm64-clap.zip", "Gridline-Suite-0.8.0-freebsd-x86_64-vst3.zip",
         "Gridline-Suite-Mini-0.8.0-windows-setup.exe", "Gridline-Suite-Mini-0.8.0-linux-all.zip",
         "Gridline-0.8.0-media-tools-linux-x86_64.zip", "Gridline-0.8.0-symbols-macos-universal.zip",
@@ -287,7 +301,7 @@ def self_test():
     check(got["Gridline-Suite-Mini-0.8.0-linux-all.zip"]["kind"] == "all" and got["Gridline-Suite-Mini-0.8.0-linux-all.zip"]["product"] == "mini",
           "Mini all zip")
     check(got["Gridline-Suite-0.8.0-netbsd-x86_64-setup.run"]["family"] == "bsd", "BSD installer")
-    for n, fam, fmt in (("Gridline-Suite-0.8.0-macos-au.zip", "macos", "au"), ("Gridline-Suite-0.8.0-linux-x86_64-clap.zip", "linux", "clap"),
+    for n, fam, fmt in (("Gridline-Suite-0.8.0-macos-au-effects.zip", "macos", "au"), ("Gridline-Suite-0.8.0-linux-x86_64-clap.zip", "linux", "clap"),
                         ("Gridline-Suite-0.8.0-freebsd-x86_64-vst3.zip", "bsd", "vst3"), ("Gridline-Suite-0.8.0-windows-arm64-clap.zip", "windows", "clap")):
         e = got[n] or {}
         check(e.get("kind") == "all" and e.get("product") == "suite" and e.get("family") == fam and e.get("format") == fmt, "a zip of one format: " + n)
@@ -316,6 +330,17 @@ def self_test():
               "an all-plugins zip lists its files (no folders): %r" % mem)
         check(mem and mem[0]["size"] == 600 and mem[0]["sha256"] == hashlib.sha256(b"plasma" * 100).hexdigest(), "each with its size and SHA-256")
         check("members" not in byname["Gridline-0.8.0-source.tar.gz"], "other files have no member list")
+        for old in ("Gridline-0.8.0-windows-x64-setup.exe", "Gridline-1.2.0-windows-arm64-setup.exe"):
+            with open(os.path.join(tmp, old), "wb") as f:
+                f.write(b"x")
+            said = ""
+            try:
+                build_list(tmp, v)
+            except SystemExit as e:
+                said = str(e)
+            check(old in said and "0.7.9" in said, "a release with the old Windows setup name is refused: " + old)
+            os.remove(os.path.join(tmp, old))
+        check(refuse_old_setup_names(names) is None, "today's names pass")
     data = {"version": v, "files": [dict(got[n], size=1) for n in names]}
     body = render_body(data, "- Something new.")
     check(body.startswith("- Something new."), "the page opens on the release notes")
@@ -329,11 +354,11 @@ def self_test():
     check(body.count("**Installer**") == 2 and body.count("**All plugins**") == 2, "each suite: installer and all zip")
     check("portable Windows zips" in body, "portable zips listed under More")
     suite_part = body.split("### Gridline Suite\n")[1].split("### Gridline Suite Mini")[0]
-    check("- Linux: [x86_64 CLAP](" in suite_part and "[aarch64 VST3](" in suite_part and "- macOS: [VST3](" in suite_part
-          and "[Audio Unit](" in suite_part and "[freebsd-x86_64 VST3](" in suite_part and "[arm64 CLAP](" in suite_part,
+    check("- Linux: [x86_64 CLAP](" in suite_part and "[aarch64 VST3](" in suite_part and "- macOS: " in suite_part and "[VST3 instruments](" in suite_part
+          and "[Audio Unit effects](" in suite_part and "[freebsd-x86_64 VST3](" in suite_part and "[arm64 CLAP](" in suite_part,
           "the Suite's zips per format: " + suite_part)
     mini_part = body.split("### Gridline Suite Mini")[1].split("### Extras")[0]
-    check("- [Linux](" in mini_part, "the Mini zip per family: " + mini_part)
+    check("- [macOS CLAP](" in mini_part and ", [Linux](" in mini_part, "the Mini zip per family: " + mini_part)
     for line in body.splitlines():
         if line.startswith("### "):
             nxt = body.splitlines()[body.splitlines().index(line) + 2]

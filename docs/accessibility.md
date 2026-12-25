@@ -129,7 +129,9 @@ the Gridline app only, never into a plugin: the build checks every target, and a
 code (`tests/k475_a7_plugins.py`).
 
 - `-DGRIDLINE_A11Y=AUTO` (the default) builds it on Linux and the BSDs when cargo 1.87 or newer is found; without
-  cargo the configure output says so in one line and everything else on this page is still built. On Windows and macOS
+  cargo the configure output says so in one line and everything else on this page is still built. The Linux
+  downloads (`.deb`, `.rpm`, AppImage, `.tar.gz`) have it; a package built from source has it only when its recipe
+  brings cargo. On Windows and macOS
   AUTO leaves it off for now: `ON` builds it there (and requires it anywhere), `OFF` leaves Rust out.
 - The Rust target follows the C++ toolchain: MSVC (with the static runtime, as Gridline) or MinGW on Windows, ARM64
   when cross-compiling for it, and every architecture of a macOS universal build (joined with `lipo`).

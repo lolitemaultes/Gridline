@@ -28,6 +28,8 @@ cp "$BUILD/gridline" "$app/Contents/MacOS/gridline"
 rm -rf "$app/Contents/Resources/assets"
 ditto "$SRC/assets" "$app/Contents/Resources/assets"
 rm -rf "$app/Contents/Resources/assets/sounds/src"
+rm -rf "$app/Contents/Resources/licences"
+bash "$SRC/tools/release/licences.sh" "$app/Contents/Resources/licences"  # K-763
 cp "$SRC/assets/icons/Gridline.icns" "$app/Contents/Resources/Gridline.icns"
 
 # K-484: the app carries no plugins for other music programs. Gridline downloads the ones a

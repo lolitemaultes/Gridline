@@ -234,6 +234,37 @@ if(nrep EQUAL 1)
   list(LENGTH pointers nptr)
   check("no spill file or pointer is left (${nleft} ${nptr})" nleft EQUAL 0 AND nptr EQUAL 0)
 
+  # ---------------------------------------------------------------- 2c. one take cannot be written (a full disk): the project
+  # saved with the other one does not give up the safety copy
+  file(GLOB_RECURSE second "${cfg}/gridline/Recorded/Clap*.wav")  # (named after the track of the song that is open)
+  list(LENGTH second nsecond)
+  check("the second take's file from the recoveries before (${nsecond})" nsecond GREATER 0)
+  if(spilldir AND EXISTS "${OUT}/backup" AND nsecond GREATER 0)
+    get_filename_component(sname "${spilldir}" NAME)
+    get_filename_component(sparent "${spilldir}" DIRECTORY)
+    file(COPY "${OUT}/backup/${sname}" DESTINATION "${sparent}")
+    file(GLOB bptr "${OUT}/backup/*.recording")
+    file(COPY ${bptr} DESTINATION "${cfg}/gridline/recovery")
+    foreach(f IN LISTS second)  # (a folder of its name: the file cannot be written)
+      file(RENAME "${f}" "${f}.away")
+      file(MAKE_DIRECTORY "${f}/in-the-way")
+    endforeach()
+    run(partial 300 "20 recspill pending
+21 recspill recover 0
+22 waitfor recspill-recovered 60
+24 save \"${OUT}/d.gridline\"
+26 waitfor never-r 1
+28 recspill pending
+30 quit discard
+")
+    check("only one take could be recovered" partial_out MATCHES "recspill recovered 2 takes into 1 clips: cannot write ")
+    check("the safety copy stays after the project is saved" partial_out MATCHES "recspill pending: 1\n.*recspill pending: 1\n" AND NOT partial_out MATCHES "recspill removed ")
+    foreach(f IN LISTS second)
+      file(REMOVE_RECURSE "${f}")
+      file(RENAME "${f}.away" "${f}")
+    endforeach()
+  endif()
+
   # ---------------------------------------------------------------- 2d. recovered takes saved in the project: the spill goes
   if(spilldir AND EXISTS "${OUT}/backup")
     get_filename_component(sname "${spilldir}" NAME)

@@ -23,6 +23,8 @@ where it comes from and whether it was changed.
 | (not vendored) `rust/a11y_bridge/Cargo.lock` | AccessKit 0.25.2, accesskit_unix 0.24.2 and the crates they use | MIT OR Apache-2.0 (each crate: `accesskit-licences.tsv`) | screen readers (K-475 A7); the app only, built with cargo when present |
 | `ara/` | Celemony ARA SDK 2.3.0 (ARA_API, ARA_Library, ARA_Examples' test plug-in) | Apache-2.0 | ARA 2 hosting of audio clips (K-91); the test plug-in is built for the tests only |
 
+Every download of the app carries these texts in its `licences` folder (`share/gridline/licences`; in Gridline.app, `Contents/Resources/licences`).
+
 The fonts are in `assets/fonts/`, listed in its `NOTICE.md` with their licences.
 
 ## Bravura (the Score's music signs)
@@ -44,9 +46,9 @@ unmodified and keep their licence headers; `ara/` holds the SDK's LICENSE.txt fi
 NOTICE.txt, as the Apache License asks.
 
 MPL-2.0 (libjuice, libplum) is compatible with the GPL-3.0 through MPL-2.0 section 3.3; neither
-library carries an "Incompatible With Secondary Licenses" notice. Their source files are unmodified
-(libplum's internal helper names are renamed at compile time so both link into one program, see
-CMakeLists.txt); the MPL requires that the source of these files stays available, which this
+library carries an "Incompatible With Secondary Licenses" notice. libjuice's source
+files are unmodified; libplum has two small changes, listed in `libplum/VERSION.txt` and marked in the files (its internal
+helper names are renamed at compile time so both link into one program, see CMakeLists.txt); the MPL requires that the source of these files stays available, which this
 repository does.
 
 `imgui/` carries small Gridline patches, each marked `GRIDLINE PATCH` in the source (search for it). Those for
@@ -66,7 +68,9 @@ AccessKit and the crates it uses are not in this repository: cargo fetches them 
 `rust/a11y_bridge/Cargo.lock` (or reads them from a `tools/a11y_vendor.sh` tarball). `accesskit-licences.tsv` lists
 each crate, its version, licence and source; every one is under a permissive licence (MIT, Apache-2.0, BSD, ISC, Zlib,
 Unicode-3.0 or Unlicense, mostly MIT OR Apache-2.0), and the build refuses any other (`tools/a11y_licences.py`).
-The bridge is linked into the Gridline app only, never into a plugin.
+The bridge is linked into the Gridline app only, never into a plugin. The Linux packages carry the crates' licence texts
+(`share/gridline/licences/accesskit-licences.txt`, written by the build from the crates themselves; AccessKit's own crates
+carry none, so theirs are in `accesskit/`), Rust's notices for its standard library, and the texts in this folder.
 
 Not vendored, but credited: the layout of Serum 1 `.fxp` / VST2 chunks that Plasma reads
 (`src/packs/plasma/plasma_serum_dsp.cpp`: parameter order, modulation source ids, menu orders)
@@ -104,7 +108,7 @@ Not vendored, but included as data: the period table that tracker modules use fo
 (`src/core/TrackerTables.cpp`, 96 values) is taken from ft2-clone
 (https://github.com/8bitbubsy/ft2-clone, BSD-3-Clause, Copyright (c) 2016-2026, Olav Sørensen),
 because those values cannot be rebuilt from a formula and modules only play in tune with them.
-The full licence text is in that file. ft2-clone and libxmp were also used, outside Gridline, as
+The full licence text is in that file and in `ft2-clone/LICENSE.txt`. ft2-clone and libxmp were also used, outside Gridline, as
 reference players to check that imported modules sound the same; none of their code is included.
 
 Not vendored, but included as data: the accent composition table of the Track Receipt

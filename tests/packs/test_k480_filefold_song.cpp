@@ -445,10 +445,12 @@ void testRelink() {
          "relink: the list itself is not a file reference (not collected, not reported missing)");
 }
 
-// A peer's song text with its own folder masked (each computer keeps the shared files in its own folder).
+// A peer's song text with its own folder masked (each computer keeps the shared files in its own folder), spelled as the
+// song's JSON spells it: on Windows with backslashes, each written twice.
 std::string sharedText(const sim::Peer& p) {
   std::string t = sim::songText(p);
-  const std::string dir = fs::path(p.folder).lexically_normal().generic_string();
+  const std::string quoted = jsonCompact(Json::makeString(fs::path(p.folder).lexically_normal().string()));
+  const std::string dir = quoted.substr(1, quoted.size() - 2);
   for (size_t at = t.find(dir); at != std::string::npos; at = t.find(dir, at)) t.replace(at, dir.size(), "@");
   return t;
 }

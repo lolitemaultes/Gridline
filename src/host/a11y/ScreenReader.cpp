@@ -175,6 +175,7 @@ const char* platform() { return gl_a11y_bridge_platform(); }
 
 void start(SDL_Window* mainWindow, bool hiddenRun) {
   if (!gWins.empty() || !mainWindow) return;
+  a11y::platform::bridgeBuiltIn = true;
   gHiddenRun = hiddenRun;
   if (const char* no = std::getenv("GRIDLINE_NO_SCREEN_READER"); no && *no && *no != '0') return;
   if (gl_a11y_bridge_abi() != GL_A11Y_BRIDGE_ABI) return;  // a bridge from another build: not used

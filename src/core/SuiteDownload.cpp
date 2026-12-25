@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 #include "Json.h"
 #include "Sha256.h"
@@ -174,15 +175,19 @@ std::vector<std::string> formatsFor(const Machine& m) {
   return {"vst3", "clap"};
 }
 
-const Archive* archiveFor(const std::vector<Archive>& list, const std::string& product, const Machine& m, const std::string& fmt) {
+const Archive* archiveFor(const std::vector<Archive>& list, const std::string& product, const Machine& m, const std::string& fmt,
+                          const std::string& root) {
   const std::string system = m.family == "macos" ? "macos" : m.family == "bsd" ? m.label : m.family + "-" + m.label;
-  const Archive* family = nullptr;
+  const Archive *family = nullptr, *first = nullptr;
   for (const Archive& a : list) {
     if (a.product != product) continue;
-    if (a.format == formatWord(fmt) && a.system == system) return &a;
+    if (a.format == formatWord(fmt) && a.system == system) {
+      if (!pluginMembers(a, root, m).empty()) return &a;
+      if (!first) first = &a;
+    }
     if (a.format.empty() && (a.system == m.family || a.system == system)) family = &a;
   }
-  return family;
+  return first ? first : family;
 }
 
 std::string pluginRoot(const std::string& suiteName, const Machine& m, const std::string& fmt, const std::string& file) {
@@ -222,6 +227,12 @@ void RangeSource::hint(uint64_t offset, uint64_t length) {
 }
 
 bool RangeSource::fill(uint64_t offset, uint64_t length, std::string* err) {
+  failure_.clear();
+  if (request(offset, length, &failure_)) return true;
+  return fail(err, failure_);
+}
+
+bool RangeSource::request(uint64_t offset, uint64_t length, std::string* err) {
   if (cancel_ && cancel_->load()) return fail(err, remotefs::kCancelled);
   if (fetched_ + length > budget_)
     return fail(err, "the download would need more than the picked plugins (the zip does not match the release's list)");
@@ -244,8 +255,11 @@ bool RangeSource::fill(uint64_t offset, uint64_t length, std::string* err) {
 int64_t RangeSource::readAt(uint64_t offset, void* out, size_t n, std::string* err) {
   if (offset >= size_ || n == 0) return 0;
   n = static_cast<size_t>(std::min<uint64_t>(n, size_ - offset));
+  // What is left of the last answer goes out first, also when it is less than asked for (the caller reads
+  // on): fetching those bytes again would count them twice, and a plugin larger than one request then ran
+  // over the limit.
   const bool cached = offset >= cacheAt_ && offset - cacheAt_ < cache_.size();
-  if (!cached || cache_.size() - (offset - cacheAt_) < n) {
+  if (!cached) {
     uint64_t len = n;
     if (offset >= hintAt_ && offset < hintAt_ + hintLen_)  // inside the region read next: large requests
       len = std::max<uint64_t>(n, std::min<uint64_t>(hintAt_ + hintLen_ - offset, kRangeChunk));
@@ -339,13 +353,13 @@ Result install(const std::vector<Archive>& list, const std::vector<Pick>& picks,
   for (const Pick& p : picks) {
     Job j;
     j.pick = &p;
-    j.archive = archiveFor(list, p.product, m, p.format);
+    j.root = pluginRoot(p.suiteName, m, p.format, p.file);
+    j.archive = archiveFor(list, p.product, m, p.format, j.root);
     if (!j.archive) {
       res.error = "this release has no " + formatTitle(p.format) + " download of " + p.name + " for this computer";
       res.failed = label(p);
       return res;
     }
-    j.root = pluginRoot(p.suiteName, m, p.format, p.file);
     j.members = pluginMembers(*j.archive, j.root, m);
     if (j.members.empty()) {
       res.error = j.archive->name + " has no " + label(p);
@@ -373,30 +387,42 @@ Result install(const std::vector<Archive>& list, const std::vector<Pick>& picks,
     }
   } cleanup{work};
 
-  // Each zip: its directory, then the picked plugins' entries only.
+  // Every zip's directory first (the progress knows the whole size before the first plugin), then the
+  // picked plugins' entries only.
   std::map<const Archive*, std::vector<Job*>> byArchive;
   for (Job& j : jobs) byArchive[j.archive].push_back(&j);
   Progress prog;
+  uint64_t needAll = 0;
+  std::map<const Archive*, std::unique_ptr<RangeSource>> sources;
   for (auto& [archive, js] : byArchive) {
-    RangeSource src(archive->url, archive->size, fetch, opt.cancel);
+    sources[archive] = std::make_unique<RangeSource>(archive->url, archive->size, fetch, opt.cancel);
+    RangeSource& src = *sources[archive];
     src.onBytes = [&](uint64_t n) {
       prog.done += n;
       if (opt.progress) opt.progress(prog);
     };
-    // The directory: at most the end record (64 KB) and an entry per listed file and folder.
+    // The directory: at most the end record (64 KB) and an entry per listed file and per folder on its
+    // way (a VST3 bundle has more folders than files).
     size_t longest = 0;
-    for (const Member& mm : archive->members) longest = std::max(longest, mm.path.size());
-    const uint64_t dirCap = 4096 + static_cast<uint64_t>(archive->members.size() * 2 + 64) * (46 + 64 + longest);
+    std::set<std::string> folders;
+    for (const Member& mm : archive->members) {
+      longest = std::max(longest, mm.path.size());
+      for (size_t s = mm.path.rfind('/'); s != std::string::npos && s > 0; s = mm.path.rfind('/', s - 1))
+        if (!folders.insert(mm.path.substr(0, s)).second) break;  // (its own parents are in already)
+    }
+    const size_t maxEntries = archive->members.size() + folders.size() + 64;
+    const uint64_t dirCap = 4096 + static_cast<uint64_t>(maxEntries) * (46 + 64 + longest);
     src.allow(22 + 65535 + 76 + dirCap);
     prog.current = archive->name;
     std::vector<ZipEntry> entries;
     std::string err;
     if (!readZipDirectory(src, entries, &err, true)) {
+      if (!src.failure().empty()) err = src.failure();
       res.error = err == remotefs::kCancelled ? "cancelled" : archive->name + ": " + err;
-      res.downloaded += src.fetched();
+      res.downloaded = prog.done;
       return res;
     }
-    if (entries.size() > archive->members.size() * 2 + 64) {
+    if (entries.size() > maxEntries) {
       res.error = archive->name + ": its directory does not match the release's list";
       return res;
     }
@@ -423,8 +449,13 @@ Result install(const std::vector<Archive>& list, const std::vector<Pick>& picks,
         need += 30 + e->name.size() + 1024 + e->packed;
       }
     }
-    prog.total = prog.done + need;
+    needAll += need;
     src.allow(need);
+  }
+  prog.total = prog.done + needAll;
+  for (auto& [archive, js] : byArchive) {
+    RangeSource& src = *sources[archive];
+    std::string err;
     for (Job* j : js) {
       prog.current = label(*j->pick);
       // Entries in file order, each read in a few large requests.
@@ -441,16 +472,17 @@ Result install(const std::vector<Archive>& list, const std::vector<Pick>& picks,
         ZipExtractOptions xo;
         xo.watch.cancel = opt.cancel;
         if (!extractZipEntries(src, {e}, into.u8string(), &files, xo, &err) || files.size() != 1) {
+          if (!src.failure().empty()) err = src.failure();
           res.error = err == remotefs::kCancelled ? "cancelled" : label(*j->pick) + ": " + err;
           res.failed = err == remotefs::kCancelled ? "" : label(*j->pick);
-          res.downloaded += src.fetched();
+          res.downloaded = prog.done;
           return res;
         }
         // Checked against the release's list before it goes anywhere near a plug-in folder.
         if (sha256File(files[0]) != j->members[k]->sha256) {
           res.error = label(*j->pick) + ": a downloaded file does not match the release's list (" + j->members[k]->path + ")";
           res.failed = label(*j->pick);
-          res.downloaded += src.fetched();
+          res.downloaded = prog.done;
           return res;
         }
         fs::permissions(fs::u8path(files[0]),
@@ -460,7 +492,7 @@ Result install(const std::vector<Archive>& list, const std::vector<Pick>& picks,
                         ec);
       }
     }
-    res.downloaded += src.fetched();
+    res.downloaded = prog.done;
     res.requests += src.requests();
   }
   // Every file checked: each plugin moves into place.

@@ -26,6 +26,7 @@
 #include "core/PluginInfo.h"
 #include "core/PluginSuite.h"
 #include "core/Project.h"
+#include "core/Settings.h"
 #include "core/SuiteInstall.h"
 #include "core/SuiteState.h"
 #include "core/WavWriter.h"
@@ -588,6 +589,9 @@ void testStartupAction() {
   };
   // J-131: "first start asks" -> unchanged
   expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled), "") == A::Ask, "suite startup: first start asks");
+  // K-812: what a new installation really has: the setting's own starting value (nothing is loaded).
+  expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled), Settings().getString("suite.install")) == A::Ask,
+         "suite startup: the setting's starting value asks");
   // J-131: "declined stays declined" -> unchanged
   expect(suite::startupAction(st(S::NotInstalled, S::NotInstalled), "no") == A::None, "suite startup: declined stays declined");
   // J-131: "automatic install installs" (answer yes, nothing installed: Copy, the whole suite) ->

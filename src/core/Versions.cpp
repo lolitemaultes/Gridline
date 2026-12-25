@@ -386,7 +386,7 @@ std::vector<FileStamp> stampFiles(const std::vector<std::string>& paths) {
       const auto sz = fs::file_size(fp, ec);
       if (!ec) f.size = static_cast<int64_t>(sz);
       const auto t = fs::last_write_time(fp, ec);
-      // (microseconds: a JSON number holds them exactly; nanoseconds would not fit its 53 bits)
+      // (microseconds: nanoseconds would not fit the 53 bits of a JSON number by far; see sameStoredTime)
       if (!ec) f.mtime = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count());
     }
     out.push_back(std::move(f));
@@ -395,14 +395,20 @@ std::vector<FileStamp> stampFiles(const std::vector<std::string>& paths) {
 }
 
 FileChanges compareFiles(const std::vector<FileStamp>& then) {
-  FileChanges c;
   std::vector<std::string> paths;
   paths.reserve(then.size());
   for (const FileStamp& f : then) paths.push_back(f.path);
-  const std::vector<FileStamp> now = stampFiles(paths);
-  for (size_t i = 0; i < then.size(); ++i) {
+  return compareStamps(then, stampFiles(paths));
+}
+
+FileChanges compareStamps(const std::vector<FileStamp>& then, const std::vector<FileStamp>& now) {
+  // K-772: the list's times went through a JSON number. Windows counts file time from 1601: its microseconds are above
+  // 2^53, where a JSON number holds only every second one. Both sides are compared as that number.
+  const auto sameStoredTime = [](int64_t a, int64_t b) { return jsonInt<int64_t>(static_cast<double>(a)) == jsonInt<int64_t>(static_cast<double>(b)); };
+  FileChanges c;
+  for (size_t i = 0; i < then.size() && i < now.size(); ++i) {
     if (now[i].size < 0) c.missing.push_back(then[i].path);  // (missing then and now: still missing)
-    else if (then[i].size < 0 || now[i].size != then[i].size || now[i].mtime != then[i].mtime) c.changed.push_back(then[i].path);
+    else if (then[i].size < 0 || now[i].size != then[i].size || !sameStoredTime(now[i].mtime, then[i].mtime)) c.changed.push_back(then[i].path);
   }
   return c;
 }

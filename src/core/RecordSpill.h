@@ -71,6 +71,7 @@ class TakeFile {
   // The info again (the take closed: its punch pads), synced.
   bool rewriteInfo(const TakeInfo& info, int* errnum, std::string* err);
   int64_t frames() const { return frames_; }
+  void assumeFrames(int64_t n) { frames_ = n; }  // (tests) as if n frames were in the file: the next ones go behind them
   const std::string& path() const { return path_; }
   void close();
 

@@ -16,6 +16,7 @@
 #include <vector>
 #include <cstdio>
 #include "../Check.h"
+#include "../Hermetic.h"
 #include "core/PluginInfo.h"
 #include "core/Song.h"
 #include "packs/samplers/patchplayer.h"
@@ -147,6 +148,7 @@ constexpr uint64_t kOldHash = 0;
 }  // namespace
 
 int main(int argc, char** argv) {
+  gl::test::hermeticTestEnv("k499fx");  // the SoundFont below goes into a folder of the test's own, on every system
   const bool printHash = argc > 1 && std::string(argv[1]) == "--hash";
   const int revOn = idx("Reverb on"), revRoute = idx("Reverb route"), revAmt = idx("Reverb amount"), revRoom = idx("Reverb room"),
             revTone = idx("Reverb tone");

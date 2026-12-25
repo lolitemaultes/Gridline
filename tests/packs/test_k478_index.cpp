@@ -26,6 +26,7 @@ namespace {
 
 fs::path dir() { return fs::temp_directory_path() / "k478_index"; }
 
+// The path as the index keeps and writes it: with '/' on Windows too, in version 4 as well.
 std::string wav(const std::string& rel, const k478::Item& it) {
   AudioBuffer b(it.R.empty() ? 1 : 2, it.L.size());
   for (size_t i = 0; i < it.L.size(); ++i) {
@@ -35,8 +36,11 @@ std::string wav(const std::string& rel, const k478::Item& it) {
   const fs::path p = dir() / "lib" / rel;
   fs::create_directories(p.parent_path());
   writeWav(p.string(), b, static_cast<int>(k478::kSr), 16);
-  return p.string();
+  return p.generic_string();
 }
+
+// The path the way the system spells it (Windows: with a backslash).
+std::string native(const std::string& p) { return fs::path(p).make_preferred().string(); }
 
 std::string readAll(const std::string& f) {
   std::ifstream in(f, std::ios::binary);
@@ -124,6 +128,7 @@ void testV4Upgrade() {
   FileMeta m;
   expect(ix.lookup(kick, m) && m.analysed && m.factsVersion == 0 && m.type.empty(), "v4 entry kept, facts not yet known");
   expect(m.tags.size() == 2 && m.tags[1] == "starred", "v4: user tag and star kept");
+  expect(ix.lookup(native(kick), m) && m.tags.size() == 2 && ix.tagsOf(native(kick)).size() == 2, "v4: found under the system's own spelling too, tag and star with it");
   expect(ix.lookup(loop, m) && m.bpm == 128 && m.key == 9 && m.minor, "v4: the loop's tempo and key kept");
 
   // 3. A pass: nothing changed on disk, so stage A has nothing to do; stage B fills the facts.

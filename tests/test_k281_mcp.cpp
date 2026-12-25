@@ -818,7 +818,7 @@ void songToolTests() {
   expect(s.channels.size() == nch + 1 && s.channels.back().plugin.type == "gl.sampler" && s.channels.back().name == "Big Kick" &&
              fs::path(s.channels.back().plugin.data).filename() == "Big Kick.wav",
          "add_channel: the Sampler plays the file and is named after it");
-  f.refused("add_channel", "{\"sample\": \"" + (out / "far.wav").string() + "\"}", "add_channel: a file outside the allowed folders");
+  f.refused("add_channel", "{\"sample\": \"" + (out / "far.wav").generic_string() + "\"}", "add_channel: a file outside the allowed folders");
   f.refused("add_channel", "{\"sample\": \"../elsewhere/far.wav\"}", "add_channel: no way out with ..");
   f.refused("add_channel", "{\"sample\": \"notes.txt\"}", "add_channel: not audio");
   f.refused("add_channel", "{\"sample\": \"Samples/Big Kick.wav\", \"plugin\": \"gl.kick\"}", "add_channel: Kick plays no sample");

@@ -421,8 +421,8 @@ void testRun() {
   Document d(s);
   const int number = d.song().channelIndex(id) + 1;
   tk::Context ctx;
-  Json a;
-  jsonParse("{\"channel\": " + std::to_string(number) + ", \"path\": \"" + wav2 + "\"}", a);
+  Json a = Json::makeObject();  // (built, not written as text: a Windows path is full of backslashes)
+  a.object["channel"] = Json::makeNumber(number), a.object["path"] = Json::makeString(wav2);
   expect(!tk::run(d, "load_audio", a, ctx).ok, "run: no path check given, no file read");
   ctx.readPath = [](const std::string& r, std::string& out, std::string&) {
     out = r;
@@ -431,8 +431,8 @@ void testRun() {
   const tk::Result r = tk::run(d, "load_audio", a, ctx);
   expect(r.ok && chan(d.song(), id)->plugin.data == wav2 && par(d.song(), id, ps::POffset) == 0.f && par(d.song(), id, ps::PEnd) == 0.f,
          "run: load_audio replaces the audio and plays the new file whole");
-  Json n;
-  jsonParse("{\"channel\": " + std::to_string(number) + ", \"path\": \"" + wav + "\", \"mode\": \"new\"}", n);
+  Json n = Json::makeObject();
+  n.object["channel"] = Json::makeNumber(number), n.object["path"] = Json::makeString(wav), n.object["mode"] = Json::makeString("new");
   const size_t chans = d.song().channels.size();
   const tk::Result rn = tk::run(d, "load_audio", n, ctx);
   expect(rn.ok && d.song().channels.size() == chans + 1 && d.song().channels[static_cast<size_t>(number)].plugin.type == ps::kType &&

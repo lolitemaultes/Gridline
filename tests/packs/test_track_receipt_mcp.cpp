@@ -154,7 +154,9 @@ void testMeasure(const std::string& dir) {
   expect(!Fixture::isError(csv), ("track_receipt_export: csv with the detail (" + Fixture::text(csv) + ")").c_str());
   const std::string csvPath = Fixture::data(csv).text("path");
   const std::string csvText = readAll(csvPath);
-  expect(csvPath.find(out) == 0 && csvText.find("Plays in song (s)") != std::string::npos,
+  // (Gridline answers with the folder's real place: the test's own spelling can be a short Windows name or go over a link)
+  const std::string real = prj::fs::weakly_canonical(prj::fs::path(out)).string();
+  expect(csvPath.find(real) == 0 && csvText.find("Plays in song (s)") != std::string::npos,
          "track_receipt_export: written into the export folder, with how each sample is used");
   const Json plain = f.call("track_receipt_export", jobj({{"format", jstr("csv")}, {"path", jstr("r/plain.csv")}}));
   expect(!Fixture::isError(plain) && readAll(Fixture::data(plain).text("path")).find("Plays in song (s)") == std::string::npos,

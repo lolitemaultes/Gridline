@@ -328,6 +328,25 @@ void checkSfz(const fs::path& mapFile, const std::string& what) {
   expect(zones.size() == 4, what + ": the map's four present samples load (" + std::to_string(zones.size()) + ")");
 }
 
+// A package opens on every system: the project names its files relative to itself with "/", on Windows too (Linux and
+// macOS take "\\" for a letter of the name). Files that are gone keep the name they had.
+void checkPortableNames(const std::string& projectText, const std::string& mapText, const Project& pr, const std::string& what) {
+  Json j;
+  Song written;
+  std::string err;
+  expect(jsonParse(projectText, j) && songFromJson(j, written, &err), what + ": the project as it was written reads (" + err + ")");
+  size_t named = 0, wrong = 0;
+  forEachRef(written, [&](std::string& p, bool) {
+    if (contains(pr.gone, p)) return;
+    ++named;
+    if (p.rfind("Samples/", 0) == 0 && p.find('\\') == std::string::npos && p.find(':') == std::string::npos) return;
+    ++wrong;
+    std::printf("  not portable: %s\n", p.c_str());
+  });
+  expect(named > 30 && wrong == 0, what + ": every file is named Samples/..., with forward slashes (" + std::to_string(named) + ")");
+  expect(mapText.find("sample=s1.wav") != std::string::npos && mapText.find('\\') == std::string::npos, what + ": the map names its samples without backslashes");
+}
+
 void testRoundTrip(bool withRender) {
   const fs::path base = fs::u8path(root) / "round";
   const fs::path src = base / "Original folder";
@@ -378,6 +397,7 @@ void testRoundTrip(bool withRender) {
     }
   }
   expect(!projectText.empty() && absolutePathsInProject(projectText).empty(), "no absolute path to a real file in the project");
+  expect(std::none_of(names.begin(), names.end(), [](const std::string& n) { return n.find('\\') != std::string::npos; }), "the archive's own names have forward slashes");
   for (const auto& [p, b] : pr.bytes) {
     (void)b;
     expect(projectText.find(p) == std::string::npos, "not named in the project: " + fs::u8path(p).filename().u8string());
@@ -405,6 +425,8 @@ void testRoundTrip(bool withRender) {
   const auto miss = missingFiles(opened);
   expect(miss.size() == 2 && contains(miss, pr.gone[1]) && contains(miss, pr.gone[2]), "after unpacking only the plainly missing files are missing (" + std::to_string(miss.size()) + ")");
   checkSfz(real / "Samples" / "kit" / "kit.sfz", "zip");
+  const std::vector<char> zippedMap = bytesOf((real / "Samples" / "kit" / "kit.sfz").u8string());
+  checkPortableNames(projectText, std::string(zippedMap.begin(), zippedMap.end()), pr, "zip");
 
   // Formats kept: the newer patch is still that patch; a pad layer is a pad layer.
   for (const auto& c : opened.channels) {
@@ -510,6 +532,8 @@ void testDataFilesAndBones() {
   expect(loadProject((out / "Song.gridline").u8string(), back, &err), "data files: the project loads (as Song.gridline)");
   checkResolved(original, back, pr, out, "data files");
   checkSfz(out / "Samples" / "kit" / "kit.sfz", "data files");
+  const std::vector<char> text = bytesOf((out / "Song.gridline").u8string()), map = bytesOf((out / "Samples" / "kit" / "kit.sfz").u8string());
+  checkPortableNames(std::string(text.begin(), text.end()), std::string(map.begin(), map.end()), pr, "data files");
   // Again into the same folder: reused, no second copies.
   const int first = rep.copied;
   CollectReport twice = exportProjectDataFiles(original, out.u8string(), "Song");

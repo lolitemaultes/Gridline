@@ -99,7 +99,7 @@ int main() {
   expect(!sh::shouldShow(n, "0.8.0", 150), "nothing found: nothing shows");
 
   // ---- the plugin installers in a release
-  const Release r = releaseWith({"Gridline-0.8.0-macos-universal.dmg", "Gridline-0.8.0-windows-x64-setup.exe", "Gridline-0.8.0-linux-x86_64.AppImage",
+  const Release r = releaseWith({"Gridline-0.8.0-macos-universal.dmg", "Gridline-0.8.0-windows-x64-installer.exe", "Gridline-0.8.0-linux-x86_64.AppImage",
                                  "Gridline-Suite-0.8.0-macos-universal.pkg", "Gridline-Suite-Mini-0.8.0-macos-universal.pkg",
                                  "Gridline-Suite-0.8.0-windows-setup.exe", "Gridline-Suite-Mini-0.8.0-windows-setup.exe",
                                  "Gridline-Suite-0.8.0-linux-x86_64-setup.run", "Gridline-Suite-0.8.0-linux-aarch64-setup.run",
@@ -115,7 +115,7 @@ int main() {
   expect(name(pickSuiteAsset(r, Target{"freebsd", "x86_64"}, true)) == "Gridline-Suite-Mini-0.8.0-freebsd-x86_64-setup.run", "FreeBSD Mini");
   expect(pickSuiteAsset(r, Target{"freebsd", "x86_64"}, false) == nullptr, "the Suite never takes the Mini file");
   expect(name(pickAsset(r, Target{"macos", "aarch64"})) == "Gridline-0.8.0-macos-universal.dmg", "the app's own pick is unchanged");
-  expect(name(pickAsset(r, Target{"windows", "x86_64"})) == "Gridline-0.8.0-windows-x64-setup.exe", "the app never takes a suite setup");
+  expect(name(pickAsset(r, Target{"windows", "x86_64"})) == "Gridline-0.8.0-windows-x64-installer.exe", "the app never takes a suite setup");
 
   // ---- one check, as a plugin makes it (fake fetcher: no network)
   {

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -15,6 +17,7 @@
 #include "Hermetic.h"
 #include "core/AudioBuffer.h"
 #include "core/BrowserIndex.h"
+#include "core/DawProject.h"
 #include "fixtures/TestSong.h"
 #include "core/PluginInfo.h"
 #include "core/Project.h"
@@ -324,6 +327,76 @@ void testTrackSound() {
   expect(loadProjectText(plain, scratch + "/ts0.gridline", old, &err) && projectToText(old) == plain, "track sound: an older project saves as before");
 }
 
+// A damaged (or made-up) archive whose directory claims sizes no file has: opening it fails with a message. The reader
+// asked for that much memory at once, nobody caught it, and Gridline closed.
+static void testClaimedSizes() {
+  const std::string path = scratch + "/claims.dawproject";
+  const std::string xml = "<Project version=\"1.0\"/>";
+  {
+    ZipWriter z;
+    expect(z.open(path) && z.add("project.xml", std::vector<uint8_t>(xml.begin(), xml.end())) && z.close(), "claimed sizes: the archive is written");
+  }
+  std::vector<ZipEntry> entries;
+  std::vector<uint8_t> bytes;
+  expect(readZipDirectory(path, entries) && entries.size() == 1 && readZipEntry(path, entries[0], bytes) && std::string(bytes.begin(), bytes.end()) == xml,
+         "claimed sizes: the archive as written opens");
+  if (entries.size() != 1) return;
+  const uint64_t claims[] = {uint64_t{1} << 40, uint64_t{1} << 62, ~uint64_t{0}};
+  for (const uint64_t size : claims)
+    for (const uint64_t packed : {size, size / 1032, entries[0].packed}) {
+      ZipEntry e = entries[0];
+      e.size = size, e.packed = packed;
+      std::string err, thrown;
+      bool ok = true;
+      try {
+        ok = readZipEntry(path, e, bytes, &err);
+      } catch (const std::exception& x) {
+        thrown = x.what();
+      }
+      expect(!ok && !err.empty() && thrown.empty(), "claimed sizes: " + std::to_string(size) + " bytes from " + std::to_string(packed) + ": refused" + (thrown.empty() ? "" : " (threw " + thrown + ")"));
+      expect(bytes.capacity() < (size_t{1} << 28), "claimed sizes: no more memory than the file can fill");
+    }
+  // A good entry larger than what is reserved ahead (64 MB) still reads whole.
+  {
+    const std::string big = scratch + "/big.zip";
+    std::vector<uint8_t> want((size_t{70} << 20) + 12345);
+    for (size_t i = 0; i < want.size(); i += 4099) want[i] = static_cast<uint8_t>(i >> 12);
+    std::vector<ZipEntry> list;
+    std::vector<uint8_t> got;
+    ZipWriter z;
+    expect(z.open(big) && z.add("big.bin", want) && z.close() && readZipDirectory(big, list) && list.size() == 1, "claimed sizes: a large entry is written");
+    std::string err;
+    expect(list.size() == 1 && readZipEntry(big, list[0], got, &err) && got == want, "claimed sizes: a good large entry reads whole " + err);
+    fs::remove(big);
+  }
+  // The same in the file's own directory (ZIP64 sizes), opened as a DAWproject.
+  std::ifstream in(fs::u8path(path), std::ios::binary);
+  std::string z((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  in.close();
+  const size_t dir = z.find("PK\x01\x02"), end = z.find("PK\x05\x06");
+  expect(dir != std::string::npos && end != std::string::npos, "claimed sizes: the directory is found");
+  if (dir == std::string::npos || end == std::string::npos) return;
+  std::string rec = z.substr(dir, end - dir), tail = z.substr(end);
+  const auto put = [](std::string& s, size_t at, uint64_t v, int n) {
+    for (int i = 0; i < n; ++i) s[at + static_cast<size_t>(i)] = static_cast<char>((v >> (8 * i)) & 0xFF);
+  };
+  std::string extra(20, '\0');
+  put(extra, 0, 1, 2), put(extra, 2, 16, 2), put(extra, 4, uint64_t{1} << 62, 8), put(extra, 12, (uint64_t{1} << 62) / 1032, 8);
+  put(rec, 20, 0xFFFFFFFFu, 4), put(rec, 24, 0xFFFFFFFFu, 4), put(rec, 30, extra.size(), 2);
+  rec.insert(46 + std::string("project.xml").size(), extra);
+  put(tail, 12, rec.size(), 4);
+  std::ofstream(fs::u8path(path), std::ios::binary) << z.substr(0, dir) << rec << tail;
+  Song out;
+  std::string err, thrown;
+  bool ok = true;
+  try {
+    ok = dawproject::importFile(path, scratch + "/claims-audio", out, nullptr, &err);
+  } catch (const std::exception& x) {
+    thrown = x.what();
+  }
+  expect(!ok && !err.empty() && thrown.empty(), "claimed sizes: the DAWproject is refused with a message (" + err + thrown + ")");
+}
+
 int main() {
   scratch = test::hermeticTestEnv("projfiles") + "/work";
   fs::create_directories(scratch);
@@ -332,5 +405,6 @@ int main() {
   testFlDemos();
   testProjectEnd();
   testTrackSound();
+  testClaimedSizes();
   return finish();
 }

@@ -233,7 +233,17 @@ void AudioEngine::claimTasks(int worker) {
     }
     if (!head_.compare_exchange_weak(h, h + 1, std::memory_order_acq_rel)) continue;
     spins = 0, idleFrom = 0;
-    if (park && h + 1 >= total) taskPark_.wakeAll();  // the last one claimed: the parked leave
+    if (park) {
+      bool wake = h + 1 >= total;  // the last one claimed: the parked leave
+      // A track that only the audio thread may run held the head: the threads parked behind it are told when what
+      // follows is ready for them, or it waited for their time-out. (Not ready yet: whoever readies it tells them.)
+      if (!wake && worker == 0 && !g.mainOnly.empty() && g.mainOnly[static_cast<size_t>(t)]) {
+        std::atomic_thread_fence(std::memory_order_seq_cst);  // (the head moved before this look: Parking's other half)
+        const int next = g.ready[static_cast<size_t>(h + 1)].load(std::memory_order_acquire);
+        wake = next >= 0 && !g.mainOnly[static_cast<size_t>(next)];
+      }
+      if (wake) taskPark_.wakeAll();
+    }
     runTask(t, worker);
     bool readied = false;
     for (int d : g.dependents[static_cast<size_t>(t)])

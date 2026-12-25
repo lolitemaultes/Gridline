@@ -226,7 +226,7 @@ void testExports() {
     expect(!contains(text, "Sam Private") && z.video.sources.size() == 2, "... never tells the video's folder");
     const std::string at = z.video.sources.size() == 2 ? z.video.sources[1].path : "?";
     if (!with) expect(at.empty() && fs::file_size(zip) < 200000, "... leaves the video out unless asked");
-    else expect(!at.empty() && contains(at, to) && fs::exists(at) && fs::file_size(at) == 300000, "... and takes it along when asked (" + at + ")");
+    else expect(!at.empty() && samePath(fs::path(at).parent_path().string(), to + "/Video") && fs::exists(at) && fs::file_size(at) == 300000, "... and takes it along when asked (" + at + ")");
   }
 }
 

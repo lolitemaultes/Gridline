@@ -29,6 +29,7 @@
 #include <thread>
 #include "Platform.h"
 #include "Json.h"
+#include "JsonMend.h"
 #if defined(_WIN32)
 #include <io.h>
 #else
@@ -3233,12 +3234,13 @@ bool loadProject(const std::string& path, Song& out, std::string* err) {
 bool loadProjectText(const std::string& text, const std::string& path, Song& out, std::string* err) {
   Json j;
   size_t pos = 0;
-  if (!jsonParse(text, j, &pos)) return fail(err, "JSON syntax error at byte " + std::to_string(pos));
+  std::string mended;  // K-781: a project whose field names an earlier Gridline wrote unreadable (else empty)
+  if (!jsonParseOrMend(text, j, "project", &pos, &mended)) return fail(err, "JSON syntax error at byte " + std::to_string(pos));
   // K-472 V8: a version file whose large strings are kept once in its store's blobs folder: joined from there
   // (each blob checked against its hash; a missing or damaged one fails the load, never loads wrong data).
   if (j.is(Json::Type::Object) && j.text("format") == versions::blobs::kTag) {
     std::string full, why;
-    if (path.empty() || !versions::blobs::join(text, versions::blobs::folderForVersionFile(path), full, &why))
+    if (path.empty() || !versions::blobs::join(mended.empty() ? text : mended, versions::blobs::folderForVersionFile(path), full, &why))
       return fail(err, "this version of the project cannot be read: " + (why.empty() ? std::string("its shared parts are not next to it") : why));
     j = Json();
     if (!jsonParse(full, j, &pos)) return fail(err, "JSON syntax error at byte " + std::to_string(pos));

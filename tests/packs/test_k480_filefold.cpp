@@ -339,6 +339,7 @@ void testLayouts() {
     c.list = o123;
     std::ifstream is(layoutFile(caf, o123, c), std::ios::binary);
     const std::string whole((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
+    is.close();  // Windows removes no file that is still open
     size_t known = 0;
     for (size_t n = 0; n < 400; ++n) {
       const std::vector<uint8_t> cut(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n));

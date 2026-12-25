@@ -67,6 +67,9 @@ Json filesOf(const Json& res) {
   return d.find("files") ? *d.find("files") : Json::makeArray();
 }
 
+// A path as JSON text, quotes included (Windows: its backslashes escaped).
+std::string quoted(const std::string& path) { return dump(jstr(path)); }
+
 std::vector<std::string> names(const Json& files) {
   std::vector<std::string> v;
   for (const Json& f : files.array) {
@@ -197,7 +200,7 @@ int main() {
     expect(list("{\"query\": \"keys\", \"length\": \">4\"}") == "keys_Am_124.wav keys_C_90.wav keys_Eb_120.wav", "browse: words + length");
     expect(list("{\"bpm\": \"120 130\"}").rfind("ERROR", 0) == 0, "browse: a filter value with a space is refused");
     expect(list("{\"like\": \"a\\\"b.wav\"}").rfind("ERROR", 0) == 0, "browse: a like path with a quote is refused");
-    const std::vector<std::string> like = names(filesOf(f.call("browse", "{\"like\": \"" + root + "/Pack A/Kicks/kick_punch.wav\"}")));
+    const std::vector<std::string> like = names(filesOf(f.call("browse", "{\"like\": " + quoted(root + "/Pack A/Kicks/kick_punch.wav") + "}")));
     expect(like.size() >= 2 && like[0] == "kick_round.wav" && like[1] == "kick_far.wav", ("browse: like ranks nearest first: " + joined(like)).c_str());
 
     Json eb = f.call("browse", "{\"query\": \"keys_Eb\"}");
@@ -243,17 +246,17 @@ int main() {
   // 2c. similar_samples.
   {
     const std::string kick = root + "/Pack A/Kicks/kick_punch.wav";
-    Json r = f.call("similar_samples", "{\"path\": \"" + kick + "\", \"count\": 2}");
+    Json r = f.call("similar_samples", "{\"path\": " + quoted(kick) + ", \"count\": 2}");
     std::vector<std::string> n = names(filesOf(r));
     expect(!Fixture::isError(r) && n.size() == 2 && n[0] == "kick_round.wav" && n[1] == "kick_far.wav",
            ("similar_samples: nearest first, itself left out: " + joined(n)).c_str());
-    n = names(filesOf(f.call("similar_samples", "{\"path\": \"" + kick + "\", \"same_pack\": true}")));
+    n = names(filesOf(f.call("similar_samples", "{\"path\": " + quoted(kick) + ", \"same_pack\": true}")));
     expect(has(n, "kick_round.wav") && !has(n, "kick_far.wav"), "similar_samples: same_pack stays in Pack A");
-    n = names(filesOf(f.call("similar_samples", "{\"path\": \"" + kick + "\", \"count\": 4}")));
-    const std::vector<std::string> any = names(filesOf(f.call("similar_samples", "{\"path\": \"" + kick + "\", \"count\": 4, \"any_type\": true}")));
+    n = names(filesOf(f.call("similar_samples", "{\"path\": " + quoted(kick) + ", \"count\": 4}")));
+    const std::vector<std::string> any = names(filesOf(f.call("similar_samples", "{\"path\": " + quoted(kick) + ", \"count\": 4, \"any_type\": true}")));
     expect(n.size() == 4 && any.size() == 4 && n[2] == "sub_808_C2.wav" && any[0] == "kick_round.wav", "similar_samples: other types rank after (any_type mixes them)");
     expect(Fixture::isError(f.call("similar_samples", "{\"path\": \"/etc/hosts\"}")), "similar_samples: a file outside the library is refused");
-    expect(Fixture::isError(f.call("similar_samples", "{\"path\": \"" + kick + "\", \"count\": 101}")), "similar_samples: count stays within 1..100");
+    expect(Fixture::isError(f.call("similar_samples", "{\"path\": " + quoted(kick) + ", \"count\": 101}")), "similar_samples: count stays within 1..100");
     expect(Fixture::isError(f.call("similar_samples", "{}")), "similar_samples: needs a path");
   }
 

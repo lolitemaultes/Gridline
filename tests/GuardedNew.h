@@ -19,7 +19,8 @@ thread_local long tDamaged = 0;  // found by this thread
 
 void* guardedNew(size_t n, size_t align) {
   align = align < 16 ? 16 : align;
-  void* raw = std::malloc(n + 2 * kGuard + align + sizeof(Head));
+  const size_t more = 2 * kGuard + align + sizeof(Head);
+  void* raw = n > SIZE_MAX - more ? nullptr : std::malloc(n + more);
   if (!raw) throw std::bad_alloc();
   const uintptr_t at = (reinterpret_cast<uintptr_t>(raw) + sizeof(Head) + kGuard + align - 1) / align * align;
   auto* p = reinterpret_cast<unsigned char*>(at);
@@ -28,6 +29,13 @@ void* guardedNew(size_t n, size_t align) {
   std::memset(p - kGuard, kFill, kGuard);
   std::memset(p + n, kFill, kGuard);
   return p;
+}
+void* guardedNewOrNull(size_t n, size_t align) noexcept {
+  try {
+    return guardedNew(n, align);
+  } catch (const std::bad_alloc&) {
+    return nullptr;
+  }
 }
 void guardedDelete(void* v) {
   if (!v) return;
@@ -52,3 +60,13 @@ void operator delete(void* p, std::align_val_t) noexcept { guardedDelete(p); }
 void operator delete[](void* p, std::align_val_t) noexcept { guardedDelete(p); }
 void operator delete(void* p, size_t, std::align_val_t) noexcept { guardedDelete(p); }
 void operator delete[](void* p, size_t, std::align_val_t) noexcept { guardedDelete(p); }
+// The no-throw forms (std::stable_sort asks for its buffer with one): a C++ library may give them memory of its own
+// instead of calling the ones above, and the delete above would then look for guards that are not there.
+void* operator new(size_t n, const std::nothrow_t&) noexcept { return guardedNewOrNull(n, 16); }
+void* operator new[](size_t n, const std::nothrow_t&) noexcept { return guardedNewOrNull(n, 16); }
+void* operator new(size_t n, std::align_val_t a, const std::nothrow_t&) noexcept { return guardedNewOrNull(n, static_cast<size_t>(a)); }
+void* operator new[](size_t n, std::align_val_t a, const std::nothrow_t&) noexcept { return guardedNewOrNull(n, static_cast<size_t>(a)); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { guardedDelete(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { guardedDelete(p); }
+void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept { guardedDelete(p); }
+void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept { guardedDelete(p); }

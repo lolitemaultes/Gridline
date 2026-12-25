@@ -455,6 +455,7 @@ void startBatch(App& a, const std::vector<sr::Source>& each) {
       for (const auto& p : placed)
         if (p.clip != kNoId) clips.insert(p.clip);
       ++gDevFinished;
+      devsig::reach("render-to-audio");
       gDevLast = "each " + std::to_string(placed.size()) + " clips " + std::to_string(clips.size());
       if (!clips.empty()) app.playlist.selected = clips;
       // (the plugins that played them stay loaded: Freeze frees them)

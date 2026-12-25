@@ -5845,6 +5845,7 @@ int main(int argc, char** argv) {
   bool hasPluginArg = false;  // K-105: --plugin suppresses first-run setup wizard
   bool devShowWizard = false;
   bool devA11yOffer = false;  // K-475 A3: --dev-a11y-offer
+  bool devSuiteQuestion = false;  // K-812: --dev-suite-question
   bool devShowTour = false;
   std::string devStyleReport;             // K-112 --style-report <file>: the layout style report of the last frame
   int devSwitchFrame = -100;  // the frame a layout switch was applied on (for --switch-check)
@@ -6013,6 +6014,8 @@ int main(int argc, char** argv) {
       // Dev check for live resizing: switch to this size halfway through --frames.
       int w = 0, h = 0;
       if (std::sscanf(argv[++i], "%dx%d", &w, &h) == 2 && w > 0 && h > 0) resizeTo = {w, h};
+    } else if (arg == "--dev-suite-question") {  // K-812: a scripted run asks about plugins for other programs as a person's start does
+      devSuiteQuestion = true;
     } else if (arg == "--dev-a11y-offer") {  // K-475 A3: the high-contrast notice in a scripted run (GRIDLINE_HIGH_CONTRAST=1)
       devA11yOffer = true;
     } else if (arg == "--show" && i + 1 < argc) {  // open a window for layout checks
@@ -6421,7 +6424,7 @@ int main(int argc, char** argv) {
       updateOpts.openUrl = [](const std::string& url) { return std::printf("open url: %s\n", url.c_str()) > 0 && std::fflush(stdout) == 0; };
     collabui::setOpenUrl(updateOpts.openUrl);  // J-111e: Show in Finder / Files
     updui::start(app, updateOpts);
-    suiteui::start(app, updateOpts.automated);  // J-131: Gridline Suite into the plug-in folders
+    suiteui::start(app, updateOpts.automated && !devSuiteQuestion);  // J-131: Gridline Suite into the plug-in folders
     urlimportui::start(updateOpts.automated);    // J-192: scripted runs never download the tools
   }
   {  // K-105: First-run setup wizard on genuine new interactive launches (never blocks automated/quiet/upgraded runs).

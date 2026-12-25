@@ -69,6 +69,34 @@ int udp(uint16_t* port) {
   return fd;
 }
 
+// K-785: a UDP port that another program uses, on IPv4 and on IPv6 (a system may let one of the two pass).
+struct TakenPort {
+  int v4 = -1, v6 = -1;
+  uint16_t port = 0;
+  TakenPort() {
+    v4 = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in a = loopAddr(0);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    socklen_t len = sizeof a;
+    if (bind(v4, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && getsockname(v4, reinterpret_cast<sockaddr*>(&a), &len) == 0) port = ntohs(a.sin_port);
+    v6 = socket(AF_INET6, SOCK_DGRAM, 0);
+    if (v6 < 0) return;  // no IPv6 here
+    const int only = 1;
+    setsockopt(v6, IPPROTO_IPV6, IPV6_V6ONLY, &only, sizeof only);
+    sockaddr_in6 b;
+    std::memset(&b, 0, sizeof b);
+    b.sin6_family = AF_INET6;
+    b.sin6_port = htons(port);
+    (void)!bind(v6, reinterpret_cast<sockaddr*>(&b), sizeof b);
+  }
+  ~TakenPort() {
+    if (v4 >= 0) close(v4);
+    if (v6 >= 0) close(v6);
+  }
+  TakenPort(const TakenPort&) = delete;
+  TakenPort& operator=(const TakenPort&) = delete;
+};
+
 struct Router {
   enum class Kind { Open, PortRestricted, Symmetric } kind = Kind::PortRestricted;
   double filterSec = 20;   // an outgoing hole stays open this long after the last packet out
@@ -291,7 +319,7 @@ struct Computer {
 
 sim::Clock gClock;
 
-void make(Computer& c, Net& net, int index, const std::string& label, bool turn = false, bool deadFirstStun = false) {
+void make(Computer& c, Net& net, int index, const std::string& label, bool turn = false, bool deadFirstStun = false, uint16_t udpPort = 0) {
   c.label = label;
   c.peer.label = label;
   c.peer.id = crypto::Identity::generate();
@@ -312,6 +340,7 @@ void make(Computer& c, Net& net, int index, const std::string& label, bool turn 
   }
   s.loopback = true;  // the simulated internet lives on 127.0.0.1
   s.portMapping = false;
+  s.fixedPort = udpPort;
   Profile p;
   p.name = label;
   VersionInfo v;
@@ -354,6 +383,7 @@ struct Scenario {
   bool turnInviter = false;  // K-312: the inviter has a TURN relay set
   bool staleReply = false;   // K-312: a reply code with dead addresses is used first, the right one later
   bool deadStun = false;     // K-312: the inviter's first address server is down
+  uint16_t joinerPort = 0;  // K-785: "Use this UDP port" of the joiner
 };
 
 // K-312: `desc` with every candidate's port replaced by `port` (a reply code from an earlier try)
@@ -395,7 +425,7 @@ bool runScenario(const Scenario& sc, Hub::JoinView* jv = nullptr, std::string* p
   net.router(0).remap = net.router(1).remap = sc.remap;
   Computer a, b;
   make(a, net, 0, "Alex", sc.turnInviter, sc.deadStun);
-  make(b, net, 1, "Sam");
+  make(b, net, 1, "Sam", false, false, sc.joinerPort);
   a.hub->freshAttempts = b.hub->freshAttempts = sc.fresh;
   b.hub->joinWaitSec = sc.joinWait;
   a.peer.doc.reset(makeEmptySong());
@@ -611,6 +641,39 @@ void runDiagnosis() {
   expect(a.hub->acceptReply(makeReplyCode(r)) && a.hub->invite(id)->natBlocked, "the inviter sees at once that this joiner can't connect directly");
 }
 
+// K-785: a connection attempt whose port is in use takes another one. It asked for the same port
+// again and again, so a join that met a port in use never connected.
+void runPortTaken() {
+  TakenPort taken;
+  expect(taken.port != 0, "a UDP port that another program uses");
+  NetSettings s;
+  s.stunHost.clear();
+  s.stunBackups.clear();
+  s.loopback = true;
+  s.portMapping = false;
+  {
+    EndpointConfig c;
+    c.tag = "last port";
+    c.localPort = taken.port;
+    auto ep = makeJuiceFabric(s)->create(c);
+    expect(ep != nullptr, "a connection that asks for the port it used last time");
+    if (!ep) return;
+    ep->gather();
+    expect(ep->state() != Endpoint::State::Failed && ep->localPort() != taken.port, "that port is in use: it opens another one");
+    for (int i = 0; i < 200 && !ep->gathered(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const std::string port = " " + std::to_string(ep->localPort()) + " typ host";
+    expect(ep->gathered() && ep->localDescription().find(port) != std::string::npos, "and its addresses name the port it opened");
+    const uint16_t opened = ep->localPort();
+    expect(ep->restart() && ep->localPort() == opened && ep->state() != Endpoint::State::Failed, "a fresh attempt keeps that port, as the codes already sent name it");
+  }
+  Scenario sc;
+  sc.name = "port_taken";
+  sc.inviter = Router::Kind::Open;
+  sc.replyAfter = -1;
+  sc.joinerPort = taken.port;
+  expect(runScenario(sc), "the joiner's UDP port is in use by another program: the join connects on another port");
+}
+
 // K-312: the diagnosis rules without a network
 void unitChecks() {
   const std::string srflx = "a=candidate:1 1 UDP 1686052607 198.51.100.7 40000 typ srflx raddr 0.0.0.0 rport 0\r\n";
@@ -772,6 +835,7 @@ int main() {
     if (want(s.name)) expect(runScenario(s), "a second reply code with other addresses replaces the first one and connects");
   }
   if (want("symmetric_diagnosis")) runDiagnosis();
+  if (want("port_taken")) runPortTaken();
   {
     Scenario s;
     s.name = "stun_down";

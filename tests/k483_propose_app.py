@@ -46,6 +46,7 @@ def run(tag, propose, calls, zipped=False, keep=False, first=()):
         f.write("\n".join(lines) + "\n")
     env = dict(os.environ, SDL_AUDIODRIVER="dummy", GRIDLINE_NO_PLUGIN_SCAN="1", GRIDLINE_LANG="en", GRIDLINE_CRASH_TEST_SENTINEL=os.path.join(out, "sentinel"),
                HOME=os.path.join(out, "home"), GRIDLINE_CONFIG_HOME=os.path.join(out, "cfg"), GRIDLINE_CACHE_DIR=os.path.join(out, "cache"))
+    env.setdefault("GRIDLINE_DEV_DISK_FREE_GB", "500")  # the versions floor reads 500 GB free, whatever the disk has (set to 1: a full disk's output)
     r = subprocess.run([APP, song, "--hidden", "--no-ui-sounds", "--no-update-check", "--fixed-dt", "16", "--size", "1440x900", "--dev-input", os.path.join(out, "in.txt")],
                        env=env, capture_output=True, text=True, timeout=400)
     with open(os.path.join(out, "log.txt"), "w") as f:
@@ -104,7 +105,9 @@ if got:
 tempo = lambda g: json.loads(g[1][2]).get("tempo")
 out, song, got = run("zip", False, [("set_song", {"tempo": 133}), ("keep_version", {"note": "K"}), ("list_versions", {})], zipped=True)
 ids = re.findall(r'"id": ?"([^"]+)"', got[-1][0][2]) if got else []
-ok(len(ids) > 0, f"zip: a version is kept {ids}")
+# (with little free space Gridline keeps none and says so: its answer to keep_version, "Versions paused: the disk has less than ...")
+why = "" if ids or not got else f"; keep_version answered: {got[1][0][2][:200]}"
+ok(len(ids) > 0, f"zip: a version is kept {ids}{why}")
 if ids:
     for level in (True, False):
         out, song, got = run("zip", level, [("set_song" if not level else "list_patterns", {"tempo": 90} if not level else {}), ("restore_version", {"id": ids[0]}), ("list_patterns", {})], zipped=True, keep=True)

@@ -239,12 +239,7 @@ class JuiceEndpoint : public Endpoint {
     if (agent_) juice_destroy(agent_);
     if (usedFixed_) gFixedPortUsed = false;
     if (map_) {
-      int id = -1;
-      {
-        std::lock_guard<std::mutex> lk(map_->mu);
-        id = map_->id;
-      }
-      if (id >= 0) plum_destroy_mapping(id);
+      dropMapping();
       plumRelease();
     }
   }
@@ -289,17 +284,52 @@ class JuiceEndpoint : public Endpoint {
     debugf("%s ice %s (attempt %d) on UDP port %u%s%s", cfg_.tag.c_str(), why, restarts_ + 1, static_cast<unsigned>(port_),
            port_ != before ? " (the old port was taken)" : "", stunIndex_ ? (", address server " + stuns_[stunIndex_].host).c_str() : "");
     if (!gather) return true;
-    // The agent opens its socket when it gathers. On Linux the old agent's socket keeps its port
-    // for a moment after it is closed (its network thread may still be waiting on it), so binding
-    // the same port can fail at once: try again shortly, as the codes already sent name this port.
-    for (int tries = 0; !gatherNow() && tries < 10; ++tries) {
-      juice_destroy(agent_);
-      agent_ = nullptr;
+    return openPort(before);
+  }
+
+  // Starts gathering. The agent opens its socket only then, so this is where a port in use shows.
+  // `keep` (0: none) is a port worth waiting for: on Linux the old agent's socket keeps its port for
+  // a moment after it is closed (its network thread may still be waiting on it), so binding the same
+  // port can fail at once and works shortly after.
+  // K-785: a port another program uses never becomes free, and every fresh attempt asked for it
+  // again: that connection could not come about. While no code names the port yet (it never
+  // opened), another one takes its place. After that it stays, as the codes already sent name it.
+  bool openPort(uint16_t keep) {
+    for (int tries = 0;; ++tries) {
+      if (gatherNow()) return opened_ = true;
+      if (!keep || tries >= 10) break;
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      state_ = JUICE_STATE_DISCONNECTED;
-      if (!createAgent(before)) return false;
+      if (!freshAgent(keep)) return false;
+    }
+    if (opened_) return true;  // counted as failed: the hub tries this port again
+    const uint16_t taken = port_;
+    for (int tries = 0; tries < 8; ++tries) {
+      if (!freshAgent(0)) return false;
+      if (!gatherNow()) continue;
+      opened_ = true;
+      debugf("%s UDP port %u is in use: port %u instead", cfg_.tag.c_str(), static_cast<unsigned>(taken), static_cast<unsigned>(port_));
+      if (usedFixed_) usedFixed_ = false, gFixedPortUsed = false;
+      if (map_) {  // the router's mapping leads to the port in use
+        dropMapping();
+        map_ = mapPort(port_);
+      }
+      return true;
     }
     return true;
+  }
+  bool freshAgent(uint16_t port) {
+    juice_destroy(agent_);
+    agent_ = nullptr;
+    state_ = JUICE_STATE_DISCONNECTED;
+    return createAgent(port);
+  }
+  void dropMapping() {
+    int id = -1;
+    {
+      std::lock_guard<std::mutex> lk(map_->mu);
+      id = map_->id;
+    }
+    if (id >= 0) plum_destroy_mapping(id);
   }
 
   // The agent on `wantPort` (a random one when 0 or taken), with our credentials and every
@@ -394,7 +424,7 @@ class JuiceEndpoint : public Endpoint {
     juice_set_remote_gathering_done(agent_);
   }
 
-  void gather() override { gatherNow(); }
+  void gather() override { openPort(cfg_.localPort || usedFixed_ ? port_ : uint16_t{0}); }
   // K-312: gathering ended without a public address: the address server gave no answer, so
   // ask the next one in the list (each once per attempt), unless already connected.
   bool tick() override {
@@ -489,7 +519,7 @@ class JuiceEndpoint : public Endpoint {
       const auto have = addressSet(remotes_.back()), add = addressSet(d);
       if (std::includes(have.begin(), have.end(), add.begin(), add.end())) return;  // nothing new
       remotes_.assign(1, d);
-      renew(gatherStarted_, "renewed for the newest remote description");
+      renew(gatherStarted_ || state_.load() == JUICE_STATE_FAILED, "renewed for the newest remote description");
       return;
     }
     remotes_.push_back(d);  // given again to a restarted agent
@@ -567,6 +597,7 @@ class JuiceEndpoint : public Endpoint {
   std::vector<NetSettings::Stun> stuns_;  // K-312: the address servers, in order
   size_t stunIndex_ = 0, stunTries_ = 0;
   bool usedFixed_ = false;
+  bool opened_ = false;  // K-785: a socket was open on port_, so a code may name it
   std::chrono::steady_clock::time_point gatherAt_{};  // this agent holds the "Use this UDP port" port
   int restarts_ = 0;
 };

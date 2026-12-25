@@ -306,7 +306,7 @@ const Asset* assetFor(const Install& in, const Release& r, const Target& t) {
     case InstallKind::TarballFolder:
     case InstallKind::TarballPrefix: return exactAsset(r, "-" + t.os + "-" + t.arch + ".tar.gz");
     case InstallKind::MacApp: return exactAsset(r, "-macos-universal.dmg");
-    case InstallKind::WindowsInstaller: return exactAsset(r, "-windows-" + winArch(t) + "-setup.exe");
+    case InstallKind::WindowsInstaller: return exactAsset(r, "-windows-" + winArch(t) + "-installer.exe");
     case InstallKind::WindowsPortable: return exactAsset(r, "-windows-" + winArch(t) + ".zip");
     default: return nullptr;
   }

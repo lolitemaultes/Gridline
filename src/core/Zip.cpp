@@ -836,8 +836,11 @@ bool readZipEntry(const std::string& path, const ZipEntry& e, std::vector<uint8_
   auto src = remotefs::openFile(path, &oe);
   if (!src) return fail(err, "cannot open " + path);
   out.clear();
-  // (the size comes from the archive: never reserved beyond what the entry can expand to)
-  out.reserve(static_cast<size_t>(std::min<uint64_t>(e.size, e.packed * 1032 + 1024)));
+  // K-808: both sizes are what the archive claims, so this is only a head start: what the bytes really in the file can
+  // expand to, and at most 64 MB (`out` grows by itself beyond that). streamEntry refuses an entry that is not all there.
+  constexpr uint64_t kHeadStart = 64u * 1024u * 1024u;
+  const uint64_t packed = std::min<uint64_t>(e.packed, static_cast<uint64_t>(std::max<int64_t>(src->size(), 0)));  // (so * 1032 cannot wrap)
+  out.reserve(static_cast<size_t>(std::min({e.size, packed * 1032 + 1024, kHeadStart})));
   std::vector<uint8_t> chunk(remotefs::kReadChunk);
   return streamEntry(*src, e, {}, chunk,
                      [&](const uint8_t* p, size_t n) {

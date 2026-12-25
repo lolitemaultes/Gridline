@@ -227,7 +227,7 @@ void testPluginData() {
     t.sync();
     const std::string own = t.state(t.a).data;
     t.data(wav, true);
-    expect(own.find("/Audio/") != std::string::npos && t.state(t.a).data == "memo.wav", "over a sample of one's own: the bare name");
+    expect(samePath(fs::path(own).parent_path().string(), t.a.folder + "/Audio") && t.state(t.a).data == "memo.wav", "over a sample of one's own: the bare name");
     t.edit();
     t.a.doc.undo();
     t.a.doc.undo();

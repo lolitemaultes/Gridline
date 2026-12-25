@@ -56,6 +56,7 @@ struct Env {
   int stallSeconds = 20;   // a download with no data this long: the splash lets Gridline start
   int watchSeconds = 60;   // the watcher's wait for the new version to finish starting
   bool startWatcher = true;  // tests start it themselves
+  bool elevate = true;       // Windows: the setup asks for permission (tests: no)
   std::function<void(double seconds)> sleep;  // between retries (tests: no wait)
 };
 Env systemEnv(const std::string& configDir, const std::string& currentVersion, bool beta, const std::vector<std::string>& args);

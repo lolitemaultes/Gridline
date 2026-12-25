@@ -293,6 +293,102 @@ int main() {
   expect(r.ok && tree(home / "clap") == std::vector<std::string>{S + "/HiHat.clap", S + "/Plasma.clap"} && r.installed.size() == 2,
          "a second install adds HiHat and replaces Plasma, nothing else left: " + r.error);
 
+  // ---- a plugin larger than one request (K-484: Plasma, Reverb, Sampler and JunctionFX are): it comes in
+  // several requests, each byte once, and the next plugin in the zip is never asked for
+  {
+    std::vector<Ent> big = {{S + "/CLAP/x86_64/" + S + "/Plasma.clap", blob("big-plasma", dl::kRangeChunk * 2 + 3500001), 0, 3, 0100755},
+                                  {S + "/CLAP/x86_64/" + S + "/Reverb.clap", blob("big-reverb", 400000), 0, 3, 0100755}};
+    Built bb = build(big);
+    std::vector<dl::Archive> bl;
+    expect(dl::parseList(listJson({{cname, "suite", "linux-x86_64", "clap", &bb, &big}}), rel, bl, &err), "the large plugin's list reads: " + err);
+    Server s2;
+    s2.files[rel.assets[0].url] = bb.bytes;
+    dl::Folders tb = to;
+    tb.clap = (home / "clap-big").u8string();
+    r = dl::install(bl, {pick("suite", "Plasma", "clap")}, linux64, tb, s2.fetcher());
+    expect(r.ok, "a plugin larger than one request installs: " + r.error);
+    expect(read(home / "clap-big" / S / "Plasma.clap") == big[0].data, "it is the plugin's own file, byte for byte");
+    expect(r.downloaded < big[0].data.size() + 80000 && r.downloaded == s2.sent, "each of its bytes is fetched once (" + std::to_string(r.downloaded) + " of " +
+                                                                                      std::to_string(big[0].data.size()) + ")");
+    const auto& next = bb.spans[big[1].name];
+    expect(!s2.touched(next.first, next.second), "the plugin after it is never asked for");
+  }
+
+  // ---- macOS (K-798): a format's instruments and effects come in two zips; each plugin is taken from the
+  // zip that holds it, whichever the list names first
+  {
+    const auto bundle = [](const std::string& f) { return S + "/VST3/" + S + "/" + f + ".vst3/Contents/MacOS/" + f; };
+    std::vector<Ent> ins = {{bundle("Plasma"), blob("mac-plasma", 30000), 0, 3, 0100755}}, fx = {{bundle("Reverb"), blob("mac-reverb", 20000), 0, 3, 0100755}};
+    Built bi = build(ins), bf = build(fx);
+    const std::string in = "Gridline-Suite-0.8.0-macos-vst3-instruments.zip", fn = "Gridline-Suite-0.8.0-macos-vst3-effects.zip";
+    update::Release rm = releaseWith({in, fn});
+    std::vector<dl::Archive> ml;
+    expect(dl::parseList(listJson({{fn, "suite", "macos", "vst3", &bf, &fx}, {in, "suite", "macos", "vst3", &bi, &ins}}), rm, ml, &err) && ml.size() == 2,
+           "the two zips' list reads: " + err);
+    Server s4;
+    s4.files[rm.assets[0].url] = bi.bytes;
+    s4.files[rm.assets[1].url] = bf.bytes;
+    dl::Folders tm = to;
+    tm.vst3 = (home / "vst3-mac").u8string();
+    r = dl::install(ml, {pick("suite", "Plasma", "vst3"), pick("suite", "Reverb", "vst3")}, dl::machineFor(update::Target("macos", "aarch64")), tm, s4.fetcher());
+    expect(r.ok && read(home / "vst3-mac" / S / "Plasma.vst3/Contents/MacOS/Plasma") == ins[0].data &&
+               read(home / "vst3-mac" / S / "Reverb.vst3/Contents/MacOS/Reverb") == fx[0].data,
+           "macOS: an instrument and an effect, each from its own zip: " + r.error);
+  }
+
+  // ---- a whole suite's VST3 zip as the release tool writes it: an entry for every folder too, three
+  // folders to each plugin's one file (K-484)
+  {
+    std::vector<Ent> all;
+    for (int i = 0; i < 126; ++i) {
+      const std::string f = i == 60 ? "Plasma" : "Plugin " + std::to_string(i), b = S + "/VST3/" + S + "/" + f + ".vst3";
+      all.push_back({b + "/", ""});
+      all.push_back({b + "/Contents/", ""});
+      all.push_back({b + "/Contents/x86_64-linux/", ""});
+      all.push_back({b + "/Contents/x86_64-linux/" + f + ".so", blob(f, 3000), 0, 3, 0100755});
+    }
+    Built ba = build(all);
+    const std::string vname = "Gridline-Suite-0.8.0-linux-x86_64-vst3.zip";
+    update::Release rv3 = releaseWith({vname});
+    std::vector<dl::Archive> vl;
+    expect(dl::parseList(listJson({{vname, "suite", "linux-x86_64", "vst3", &ba, &all}}), rv3, vl, &err), "the VST3 zip's list reads: " + err);
+    Server s3;
+    s3.files[rv3.assets[0].url] = ba.bytes;
+    dl::Folders tv = to;
+    tv.vst3 = (home / "vst3-all").u8string();
+    r = dl::install(vl, {pick("suite", "Plasma", "vst3")}, linux64, tv, s3.fetcher());
+    expect(r.ok && tree(home / "vst3-all") == std::vector<std::string>{S + "/Plasma.vst3/Contents/x86_64-linux/Plasma.so"},
+           "one VST3 out of a whole suite's zip with its folder entries: " + r.error);
+    // Still a limit: far more entries than the list has files and folders is refused.
+    for (int i = 0; i < 600; ++i) all.push_back({S + "/more " + std::to_string(i) + "/", ""});
+    Built bx = build(all);
+    std::vector<dl::Archive> xl;
+    expect(dl::parseList(listJson({{vname, "suite", "linux-x86_64", "vst3", &bx, &all}}), rv3, xl, &err), "the overfull zip's list reads: " + err);
+    s3.files[rv3.assets[0].url] = bx.bytes;
+    tv.vst3 = (home / "vst3-more").u8string();
+    r = dl::install(xl, {pick("suite", "Plasma", "vst3")}, linux64, tv, s3.fetcher());
+    expect(!r.ok && tree(home / "vst3-more").empty(), "a zip with hundreds of entries the list does not explain is refused: " + r.error);
+  }
+
+  // ---- the progress bar over two zips: never over its total, never back
+  {
+    dl::Folders tp = to;
+    tp.clap = (home / "clap-bar").u8string();
+    tp.vst3 = (home / "vst3-bar").u8string();
+    dl::Options bar;
+    double last = 0, back = 0;
+    bool over = false;
+    bar.progress = [&](const dl::Progress& p) {
+      const double at = p.total > 0 ? static_cast<double>(p.done) / static_cast<double>(p.total) : 0;
+      back = std::max(back, last - at);
+      over = over || at > 1;
+      last = at;
+    };
+    r = dl::install(list, {pick("suite", "Plasma", "clap"), pick("mini", "Trim", "vst3")}, linux64, tp, srv.fetcher(), bar);
+    expect(r.ok && r.installed.size() == 2 && last > 0.95, "two zips in one go, the bar ends full: " + r.error);
+    expect(!over && back <= 0, "the bar never goes back or over (back by " + std::to_string(back) + (over ? ", over its total)" : ")"));
+  }
+
   // ---- a server that ignores byte ranges
   Server whole = srv;
   whole.honourRange = false;
@@ -329,6 +425,29 @@ int main() {
   opt.cancel = &stop;
   r = dl::install(list, {pick("suite", "Reverb", "clap")}, linux64, to2, srv.fetcher(), opt);
   expect(!r.ok && r.error == "cancelled" && tree(home / "clap2").empty(), "cancel stops it, nothing left");
+
+  // ---- the connection lost, or Cancel pressed, just as a plugin's bytes are asked for: said as what it is
+  {
+    const uint64_t at = bc.spans[clap[4].name].first;
+    const dl::RangeFetcher good = srv.fetcher();
+    dl::Options live;
+    std::atomic<bool> halt{false};
+    live.cancel = &halt;
+    const auto lost = [&](const std::string& url, uint64_t off, uint64_t len) {
+      if (off != at) return good(url, off, len);
+      dl::RangeAnswer a;
+      a.offline = true;
+      return a;
+    };
+    r = dl::install(list, {pick("suite", "Reverb", "clap")}, linux64, to2, lost);
+    expect(!r.ok && r.failed == "Reverb (CLAP)" && r.error == "Reverb (CLAP): could not reach the server", "a lost connection is named: " + r.error);
+    live.progress = [&](const dl::Progress& p) {
+      if (p.total > 0 || p.done > 22) halt = true;  // while the directory comes in, before Reverb is asked for
+    };
+    r = dl::install(list, {pick("suite", "Reverb", "clap")}, linux64, to2, srv.fetcher(), live);
+    expect(!r.ok && r.error == "cancelled" && r.failed.empty(), "Cancel before a plugin's bytes is a cancel, not a damaged file: " + r.error);
+    expect(tree(home / "clap2").empty() && tree(home / "tmp").empty(), "and nothing is left");
+  }
 
   // ---- zips that lie
   auto hostile = [&](const std::string& what, std::vector<Ent> ents, bool truncate = false, uint32_t lieDir = 0) {

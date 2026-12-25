@@ -43,6 +43,7 @@
 #include <cstring>
 #include <memory>
 
+#include "../common/TestEnv.h"
 #include "HeavyProbe.h"
 #if defined(__SSE2__) || defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
@@ -59,7 +60,7 @@ uint64_t gTicksAtShow = 0;
 // ("heavyprobe ..." line; app runs read it).
 struct ReportAtExit {
   ~ReportAtExit() {
-    const char* e = std::getenv("GRIDLINE_HEAVY_REPORT");
+    const char* e = testEnv("GRIDLINE_HEAVY_REPORT");
     if (!e || !*e || *e == '0') return;
     std::fprintf(stderr, "heavyprobe instances %llu process %llu sleeps %llu paramEvents %llu paramValue %llu paramText %llu paramInfo %llu flush %llu "
                  "timerTicks %llu redraws %llu timerHz %.1f guiShows %llu guiHides %llu afterShowHz %.1f\n",
@@ -77,7 +78,7 @@ struct ReportAtExit {
 } gReportAtExit;
 
 int envInt(const char* name, int def, int lo, int hi) {
-  const char* e = std::getenv(name);
+  const char* e = testEnv(name);
   if (!e || !*e) return def;
   return std::clamp(std::atoi(e), lo, hi);
 }
@@ -480,12 +481,12 @@ const clap_plugin_t* make(const clap_host_t* host, bool synth) {
   h->ftzOut = envInt("GRIDLINE_HEAVY_FTZ_OUT", 0, 0, 1) != 0;
   h->sidechain = !synth && envInt("GRIDLINE_HEAVY_SIDECHAIN", 0, 0, 1) != 0;
   h->monoOut = envInt("GRIDLINE_HEAVY_MONO_OUT", 0, 0, 1) != 0;
-  if (const char* pb = std::getenv("GRIDLINE_HEAVY_PULSE_BEATS"); pb && *pb) {
+  if (const char* pb = testEnv("GRIDLINE_HEAVY_PULSE_BEATS"); pb && *pb) {
     double per = 0, at = 0, len = 0.1;
     if (std::sscanf(pb, "%lf:%lf:%lf", &per, &at, &len) >= 2 && per > 0) h->pulsePeriod = per, h->pulseAt = at, h->pulseLen = len;
   }
   h->echoMs = synth ? 0 : envInt("GRIDLINE_HEAVY_ECHO_MS", 0, 0, 4000);
-  if (const char* t = std::getenv("GRIDLINE_HEAVY_TAIL"); t && *t) h->tail = std::strcmp(t, "inf") == 0 ? -1 : std::max(0, std::atoi(t));
+  if (const char* t = testEnv("GRIDLINE_HEAVY_TAIL"); t && *t) h->tail = std::strcmp(t, "inf") == 0 ? -1 : std::max(0, std::atoi(t));
   h->values.reset(new std::atomic<double>[static_cast<size_t>(h->nParams)]);
   for (int i = 0; i < h->nParams; ++i) h->values[i].store(i == 0 ? 1.0 : 0.5);
   clap_plugin_t& p = h->plugin;

@@ -345,7 +345,7 @@ void frame(App& a) {
   if (!r.error.empty()) a.notify("Recording: " + r.error, true);
   if (!r.clips.empty()) {
     const std::string sid = sessionOfDir(g.jobDir);
-    g.placed.push_back({sid, (fs::u8path(crash::recoveryDir(a.configDir())) / (sid + ".recording")).u8string(), r.clips});
+    if (r.error.empty()) g.placed.push_back({sid, (fs::u8path(crash::recoveryDir(a.configDir())) / (sid + ".recording")).u8string(), r.clips});
     a.notify(i18n::plural(static_cast<long>(r.clips.size()), "Recovered %d recorded take into the playlist. Save the project to keep it.",
                           "Recovered %d recorded takes into the playlist. Save the project to keep them."));
     cliplockui::placedElsewhere(a, r.clips, r.lockedFrom);

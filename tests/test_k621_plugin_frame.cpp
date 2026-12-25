@@ -1355,7 +1355,9 @@ void sheetMusic() {
 
 int main(int argc, char** argv) {
   const bool menu = argc > 1 && std::string(argv[1]) == "menu";
-  gl::test::hermeticTestEnv(menu ? "single-menu" : "k621");
+  // two tests of half the scenes each: all of them in one take five minutes on a slow machine without a graphics card
+  const bool second = argc > 1 && std::string(argv[1]) == "2";
+  gl::test::hermeticTestEnv(menu ? "single-menu" : second ? "k621-2" : "k621");
   gsf::live::setAlwaysOn(true);
   if (menu) {
     singleMenu();
@@ -1368,15 +1370,18 @@ int main(int argc, char** argv) {
     std::printf("k621_plugin_frame: skipped, no X display to open the plugin's windows on\n");
     return 77;
   }
-  fullWindow();
-  viewWindows();
-  sheetMusic();
-  pickWindows();
-  frameWork();
-  raiseWindow();
-  canvasGestures();
+  if (!second) {
+    fullWindow();
+    viewWindows();
+    sheetMusic();
+    pickWindows();
+    frameWork();
+    raiseWindow();
+    canvasGestures();
+    floatingWindows();  // (its mixer has the size viewWindows left: a fresh one is taller and would be kept inside the window)
+    return finish();
+  }
   elasticEdges();
-  floatingWindows();
   presetList();
   singleWindow();
   savePopupInNarrowWindow();

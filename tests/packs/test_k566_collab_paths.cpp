@@ -231,7 +231,7 @@ void testAll(const std::string& root) {
     std::string e2;
     expect(history::restoreCheckpoint(alone, a.doc.song().historyCheckpoints.back().id, &e2, alex + "/copy") && alone.song().channel(chSnare) &&
                sim::fs::exists(alone.song().channel(chSnare)->plugin.data) &&
-               alone.song().channel(chSnare)->plugin.data.rfind(alex + "/copy/Audio/", 0) == 0,
+               sim::samePath(sim::fs::path(alone.song().channel(chSnare)->plugin.data).parent_path().string(), alex + "/copy/Audio"),
            "a saved copy: a checkpoint made in the session finds its files beside the copy");
   }
   a.doc.editChannel(chKick, "route", [](Channel& c) { c.mixerTrack = 5; });

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include "Json.h"
 #include "Platform.h"
 #if defined(_WIN32)
@@ -99,6 +100,102 @@ bool present(const fs::path& p) {
   std::error_code ec;
   return fs::exists(fs::symlink_status(p, ec));
 }
+
+// ---- what a person keeps in the unpacked folder (K-805)
+// The .tar.gz folder and the portable .zip folder are ordinary folders: projects and samples may lie in them.
+// What the new version does not have is theirs, unless it is a file of the old version's own.
+
+int64_t seconds(fs::file_time_type t) { return std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count(); }
+int64_t changedAt(const fs::path& p) {
+  std::error_code ec;
+  const fs::file_time_type t = fs::last_write_time(p, ec);
+  return ec ? std::numeric_limits<int64_t>::max() : seconds(t);  // unknown: counts as changed, so it is kept
+}
+
+// When the old version was packed (unpacking keeps the times): the newest of the files every package has.
+int64_t packedAt(const fs::path& top) {
+  int64_t t = std::numeric_limits<int64_t>::min();
+  for (const char* f : {"bin/gridline-app", "gridline-app.exe", "gridline.exe", "README.txt", "install.sh"})
+    if (present(top / f)) t = std::max(t, changedAt(top / f));
+  return t;
+}
+
+// `rel` is where Gridline's packages put files of their own.
+bool packagePlace(const fs::path& rel) {
+  std::vector<std::string> part;
+  for (const fs::path& c : rel) part.push_back(c.u8string());
+  if (part.empty()) return false;
+  const std::string& name = part.back();
+  const bool named = name.find("gridline") != std::string::npos || name.find("Gridline") != std::string::npos;
+  if (part.size() == 1) return named || name == "README.txt" || name == "install.sh";
+  if (part[0] == "assets" || part[0] == "tools" || part[0] == "licences") return true;
+  if (part[0] == "share") return part[1] == "gridline" || named;
+  if (part[0] == "bin") return named;
+  if (part[0] == "lib" || part[0] == "plugins") return part.size() > 2 && part[2].find("ridline") != std::string::npos;
+  return false;
+}
+
+// Brings what is a person's own in `old` over to the same place in `now`. `link`: a second name for each file, so
+// `old` stays whole (it may still have to come back); otherwise it is moved. True when nothing of theirs is only in `old`.
+bool bringOwn(const fs::path& old, const fs::path& now, const fs::path& rel, int64_t packed, bool link) {
+  bool all = true;
+  std::error_code ec;
+  const fs::path here = old / rel;
+  const int64_t slack = 3600;
+  const bool folderTouched = changedAt(here) > packed + slack;  // something was put in here since
+  fs::directory_iterator it(here, ec), end;
+  if (ec) return false;
+  std::vector<fs::path> names;
+  for (; it != end; it.increment(ec)) {
+    names.push_back(it->path().filename());
+    if (ec) break;
+  }
+  if (ec) return false;
+  for (const fs::path& name : names) {
+    const fs::path r = rel / name, from = old / r, to = now / r;
+    const fs::file_status st = fs::symlink_status(from, ec);
+    if (ec) {
+      all = false;
+      continue;
+    }
+    if (fs::is_directory(st)) {
+      const fs::file_status there = fs::symlink_status(to, ec);
+      if (fs::exists(there) && !fs::is_directory(there)) {  // the new version has a file of that name
+        all = false;
+        continue;
+      }
+      // An empty folder comes over too, but not one the package had.
+      if (!fs::exists(there) && !(packagePlace(r) && changedAt(from) <= packed + slack) && fs::is_empty(from, ec)) {
+        fs::create_directories(to, ec);
+        all = all && !ec;
+        continue;
+      }
+      all = bringOwn(old, now, r, packed, link) && all;
+      continue;
+    }
+    const fs::file_status there = fs::symlink_status(to, ec);
+    if (fs::is_directory(there)) {  // the new version has a folder of that name
+      all = false;
+      continue;
+    }
+    if (fs::exists(there)) continue;  // the new version's own, or here already
+    if (packagePlace(r) && !folderTouched && changedAt(from) <= packed + slack && !fs::is_symlink(st)) continue;
+    fs::create_directories(to.parent_path(), ec);
+    if (!link) fs::rename(from, to, ec);
+    else if (fs::is_symlink(st)) fs::copy_symlink(from, to, ec);
+    else fs::create_hard_link(from, to, ec);  // not every disk can: then the file is moved when the update is done
+    if (ec) all = false;
+  }
+  return all;
+}
+
+// The folder of the old version goes; first, everything of a person's own in it comes over. False: it stays, for another try.
+bool dropOldFolder(const fs::path& old, const fs::path& now, bool holdsOwn) {
+  std::error_code ec;
+  if (holdsOwn && fs::is_directory(fs::symlink_status(old, ec)) && (!present(now) || !bringOwn(old, now, {}, packedAt(old), false))) return false;
+  return removeAll(old);
+}
+bool ownFolder(const std::string& kind) { return kind == "tarball" || kind == "windows-portable"; }
 
 bool renamePath(const std::string& a, const std::string& b, std::string* err) {
   std::error_code ec;
@@ -526,7 +623,10 @@ bool swapIn(const std::string& dir, Journal& j, const FileOps& ops, std::string*
     if (err) *err = j.target + " is missing";
     return false;
   }
-  removeAll(P(j.backup));  // an older leftover
+  if (present(P(j.backup)) && !dropOldFolder(P(j.backup), P(j.target), ownFolder(j.kind))) {  // an older leftover
+    if (err) *err = "files of yours are still in " + j.backup;
+    return false;
+  }
   j.stagedId = fileId(j.staged);
   j.phase = Phase::Swapping;
   if (!ops.before("journal:swapping") || !writeJournal(dir, j)) {
@@ -652,6 +752,10 @@ Recovery recover(const std::string& dir, const std::string& currentVersion, cons
                  int64_t now) {
   Recovery r;
   Journal j;
+  // A failed attempt at this version, or one before it, is history once this version runs.
+  if (Failure f; readFailure(dir, f) && f.kind != failKindId(FailKind::Started) && !f.version.empty() &&
+                 compare(parseVersion(f.version), parseVersion(currentVersion)) <= 0 && parseVersion(f.version).valid)
+    clearFailure(dir);
   if (!readJournal(dir, j)) return r;
   r.journal = j;
   // The watcher rolled back (it leaves a marker; it cannot write JSON).
@@ -711,6 +815,23 @@ Recovery recover(const std::string& dir, const std::string& currentVersion, cons
     case Phase::Trial: break;
   }
   // Swapped / Trial: the new version is in place.
+  if (j.to != currentVersion && j.mode == "none" && j.phase == Phase::Swapped) {
+    // The setup or the system's package manager was to install it, and the old version still runs:
+    // a failed attempt, or the same update would start again at every start (K-789).
+    const fs::path exitFile = P(dir) / ("setup-exit-" + j.to);
+    const std::string code = readText(exitFile).substr(0, 12);
+    const int exit = std::atoi(code.c_str());
+    if (exit == 1223)  // ERROR_CANCELLED: Windows' permission question
+      recordFailure(dir, j.to, FailKind::Cancelled, "Windows' permission question was closed; the setup did not run", now);
+    else
+      recordFailure(dir, j.to, FailKind::Install,
+                    code.empty() ? "the setup did not finish" : exit != 0 ? "the setup ended with exit code " + std::to_string(exit)
+                                                                        : "the setup ended, but the previous version is still installed", now);
+    std::error_code ec;
+    fs::remove(exitFile, ec);
+    clearJournal(dir);
+    return r;
+  }
   if (j.to != currentVersion) {
     // The old version runs although the new one is in place: the user started a copy from elsewhere,
     // or the watcher put the old one back by hand. Nothing to do here; the new one confirms itself.
@@ -739,6 +860,8 @@ Recovery recover(const std::string& dir, const std::string& currentVersion, cons
     }
     return r;
   }
+  // A project beside the program is opened as always, before the update is final.
+  if (ownFolder(j.kind) && j.mode == "folder" && present(P(j.backup)) && present(P(j.target))) bringOwn(P(j.backup), P(j.target), {}, packedAt(P(j.backup)), true);
   j.phase = Phase::Trial;
   writeJournal(dir, j);
   r.journal = j;
@@ -752,7 +875,8 @@ void confirm(const std::string& dir, const std::string& currentVersion, int64_t 
   writeAtomic(P(dir) / ("confirm-" + j.to), std::to_string(now));
   j.phase = Phase::Confirmed;
   writeJournal(dir, j);
-  if (!j.backup.empty() && j.backup != j.target) removeAll(P(j.backup));
+  if (!j.backup.empty() && j.backup != j.target && !dropOldFolder(P(j.backup), P(j.target), ownFolder(j.kind)))
+    log(dir, "some files could not be brought over from " + j.backup + "; it is tried again at the next start", now);
   if (!j.target.empty()) {
     std::error_code ec;
     fs::remove(P(stagingDirFor(j.target)), ec);  // only when empty
@@ -784,8 +908,8 @@ void cleanup(const std::string& dir, const std::string& target, int64_t now) {
   // Markers of earlier updates.
   for (fs::directory_iterator it(P(dir), ec), end; !ec && it != end; it.increment(ec)) {
     const std::string n = it->path().filename().u8string();
-    const bool marker = n.rfind("confirm-", 0) == 0 || n.rfind("exit-", 0) == 0;
-    if (marker && !(busy && (n == "confirm-" + j.to || n == "exit-" + j.to))) fs::remove(it->path(), ec), ec.clear();
+    const bool marker = n.rfind("confirm-", 0) == 0 || n.rfind("exit-", 0) == 0 || n.rfind("setup-exit-", 0) == 0 || n.rfind("watching-", 0) == 0;
+    if (marker && !(busy && (n == "confirm-" + j.to || n == "exit-" + j.to || n == "setup-exit-" + j.to || n == "watching-" + j.to))) fs::remove(it->path(), ec), ec.clear();
     if (n.rfind("settings-before-", 0) == 0 && old(it->path(), 30 * 24 * 3600)) fs::remove(it->path(), ec), ec.clear();
     if (n.find(".tmp-") != std::string::npos && old(it->path(), 3600)) fs::remove(it->path(), ec), ec.clear();
   }
@@ -802,7 +926,11 @@ void cleanup(const std::string& dir, const std::string& target, int64_t now) {
       const bool partMeta = n.size() > 10 && n.compare(n.size() - 10, 10, ".part.json") == 0;
       if ((part || partMeta) && !old(it->path(), 14 * 24 * 3600)) continue;  // a download to resume
       if (!keep.empty() && it->path() == P(keep)) continue;
-      removeAll(it->path());
+      // An old version whose folder was not cleared away to the end: nothing of its owner's goes with it.
+      const bool own = P(target).extension() != ".app";
+      if (n.rfind("previous-", 0) == 0) dropOldFolder(it->path(), P(target), own);
+      else if (haveJournal && j.mode == "folder" && P(j.backup).parent_path() == it->path() && !dropOldFolder(P(j.backup), P(target), own)) continue;
+      else removeAll(it->path());
     }
     ec.clear();
     fs::remove(stage, ec);
@@ -833,6 +961,7 @@ running() {
   fi
   return 0
 }
+echo started > "$dir/watching-$ver"
 n=0
 while running "$pid"; do
   n=$((n + 1))
@@ -871,29 +1000,44 @@ exit 0
 )SH";
 }
 
-std::string watcherCmdScript() {
-  // %1 pid  %2 updates dir  %3 version  %4 setup.exe  %5 the Gridline program
-  return "@echo off\r\n"
-         "rem Gridline update watcher (written by Gridline, see docs/updates.md)\r\n"
-         "setlocal\r\n"
-         "set n=0\r\n"
-         ":wait\r\n"
-         "tasklist /FI \"PID eq %1\" 2>nul | find \"%1\" >nul\r\n"
-         "if errorlevel 1 goto run\r\n"
-         "set /a n+=1\r\n"
-         "if %n% gtr 240 goto gaveup\r\n"
-         "ping -n 2 127.0.0.1 >nul\r\n"
-         "goto wait\r\n"
-         ":run\r\n"
-         "powershell -NoProfile -NonInteractive -Command \"try { $p = Start-Process -FilePath '%~4' -ArgumentList "
-         "'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CLOSEAPPLICATIONS','/LOG=\"%~2\\setup.log\"' -Verb RunAs -Wait "
-         "-PassThru; exit $p.ExitCode } catch { exit 1223 }\"\r\n"
-         "echo %errorlevel%> \"%~2\\setup-exit-%3\"\r\n"
-         "start \"\" \"%~5\"\r\n"
-         "exit /b 0\r\n"
-         ":gaveup\r\n"
-         "echo Gridline did not quit; the update to %3 was not installed>> \"%~2\\update.log\"\r\n"
-         "exit /b 1\r\n";
+std::string watcherCmdScript(bool elevate) {
+  // Everything that differs comes in environment variables (GRIDLINE_UPDATE_*), read inside quotes:
+  // names with spaces, &, (, ^, %, ! or an apostrophe need no other care. System programs by their
+  // full path (GRIDLINE_UPDATE_SYSTEM): PATH may hold another find.exe.
+  std::string s =
+      "@echo off\r\n"
+      "rem Gridline update watcher (written by Gridline, see docs/updates.md)\r\n"
+      "setlocal EnableExtensions DisableDelayedExpansion\r\n"
+      ">\"%GRIDLINE_UPDATE_DIR%\\watching-%GRIDLINE_UPDATE_VERSION%\" echo started\r\n"
+      "set n=0\r\n"
+      ":wait\r\n"
+      "\"%GRIDLINE_UPDATE_SYSTEM%\\tasklist.exe\" /NH /FI \"PID eq %GRIDLINE_UPDATE_PID%\" 2>nul "
+      "| \"%GRIDLINE_UPDATE_SYSTEM%\\find.exe\" \" %GRIDLINE_UPDATE_PID% \" >nul\r\n"
+      "if errorlevel 1 goto run\r\n"
+      "set /a n+=1\r\n"
+      "if %n% gtr 240 goto gaveup\r\n"
+      "\"%GRIDLINE_UPDATE_SYSTEM%\\ping.exe\" -n 2 127.0.0.1 >nul\r\n"
+      "goto wait\r\n"
+      ":run\r\n"
+      "if not defined GRIDLINE_UPDATE_SETUP goto start\r\n"
+      // A refused permission question ends with 1223 (compared in the system's own language), any
+      // other trouble with 1.
+      "\"%GRIDLINE_UPDATE_SYSTEM%\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -Command \"$q = [string][char]34; "
+      "try { $p = Start-Process -FilePath $env:GRIDLINE_UPDATE_SETUP -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"
+      "'/SP-','/CLOSEAPPLICATIONS',('/LOG=' + $q + $env:GRIDLINE_UPDATE_DIR + '\\setup.log' + $q)) @VERB@-Wait -PassThru -ErrorAction Stop; "
+      "exit $p.ExitCode } catch { $no = (New-Object System.ComponentModel.Win32Exception 1223).Message; "
+      "if ($_.Exception.Message.Contains($no)) { exit 1223 }; exit 1 }\"\r\n"
+      "set code=%errorlevel%\r\n"
+      ">\"%GRIDLINE_UPDATE_DIR%\\setup-exit-%GRIDLINE_UPDATE_VERSION%\" echo %code%\r\n"
+      ":start\r\n"
+      "start \"\" \"%GRIDLINE_UPDATE_PROGRAM%\" %GRIDLINE_UPDATE_ARGS%\r\n"
+      "exit /b 0\r\n"
+      ":gaveup\r\n"
+      ">>\"%GRIDLINE_UPDATE_DIR%\\update.log\" echo Gridline did not quit; the update to %GRIDLINE_UPDATE_VERSION% was not installed\r\n"
+      "exit /b 1\r\n";
+  const std::string verb = "@VERB@";
+  s.replace(s.find(verb), verb.size(), elevate ? "-Verb RunAs " : "");
+  return s;
 }
 
 std::vector<std::string> watcherArgs(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command) {
@@ -903,21 +1047,68 @@ std::vector<std::string> watcherArgs(const std::string& dir, int pid, const Jour
   return a;
 }
 
-bool startWatcher(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command, std::string* err) {
+namespace {
+// The watcher says that it runs before Gridline quits: a script the system refused to run, or a
+// shell that ended at once, must never leave the user with nothing.
+bool watcherRuns(const fs::path& sign, platform::Process& p, std::string* err) {
+  const auto t0 = std::chrono::steady_clock::now();
+  std::error_code ec;
+  for (;;) {
+    if (fs::exists(sign, ec)) return true;
+    const bool ended = p.wait(0.05);
+    if (fs::exists(sign, ec)) return true;
+    if (ended || std::chrono::steady_clock::now() - t0 > std::chrono::seconds(20)) break;
+  }
+  p.kill();
+  if (err) *err = "the watcher did not start running";
+  return false;
+}
+
+#if defined(_WIN32)
+// One argument of the program's command line, always in quotes.
+std::string quotedArg(const std::string& a) {
+  std::string q = "\"" + a;
+  for (size_t i = a.size(); i > 0 && a[i - 1] == '\\'; --i) q += '\\';
+  return q + "\"";
+}
+#endif
+}  // namespace
+
+bool startWatcher(const std::string& dir, int pid, const Journal& j, int seconds, const std::vector<std::string>& command, std::string* err,
+                  bool elevate) {
+  std::error_code ec;
+  const fs::path sign = P(dir) / ("watching-" + j.to);
+  fs::remove(sign, ec);
 #if defined(_WIN32)
   (void)seconds;
   const fs::path script = P(dir) / "watcher.cmd";
-  if (!writeAtomic(script, watcherCmdScript())) {
+  if (command.empty() || !writeAtomic(script, watcherCmdScript(elevate))) {
     if (err) *err = "could not write the watcher";
     return false;
   }
-  const std::string setup = j.staged, program = command.empty() ? std::string() : command[0];
-  std::string cmd = "cmd.exe";
+  fs::remove(P(dir) / ("setup-exit-" + j.to), ec);
+  const std::string system = platform::systemFolder();
+  auto native = [](const std::string& p) { return fs::path(P(p)).make_preferred().u8string(); };
+  std::string args;
+  for (size_t i = 1; i < command.size(); ++i)
+    if (command[i].find('"') == std::string::npos) args += (args.empty() ? "" : " ") + quotedArg(command[i]);
+  const std::pair<const char*, std::string> vars[] = {
+      {"GRIDLINE_UPDATE_SYSTEM", system},
+      {"GRIDLINE_UPDATE_DIR", native(dir)},
+      {"GRIDLINE_UPDATE_VERSION", j.to},
+      {"GRIDLINE_UPDATE_PID", std::to_string(pid)},
+      {"GRIDLINE_UPDATE_SETUP", j.mode == "none" ? native(j.staged) : std::string()},  // swapped already: only start it
+      {"GRIDLINE_UPDATE_PROGRAM", native(command[0])},
+      {"GRIDLINE_UPDATE_ARGS", args},
+      {"GRIDLINE_UPDATE_WATCHER", "\"" + native(script.u8string()) + "\""},
+  };
+  for (const auto& v : vars) v.second.empty() ? platform::unsetEnv(v.first) : platform::setEnv(v.first, v.second.c_str());
   platform::Process p;
-  const bool ok = p.start(cmd, {"cmd.exe", "/c", script.u8string(), std::to_string(pid), dir, j.to, setup, program});
-  if (!ok && err) *err = "could not start the watcher";
-  return ok;
+  // By its full path: CreateProcess does not look for a program named without one.
+  const bool ok = p.start(system + "\\cmd.exe", {"cmd.exe", "/d", "/v:off", "/c", "%GRIDLINE_UPDATE_WATCHER%"});
+  for (const auto& v : vars) platform::unsetEnv(v.first);
 #else
+  (void)elevate;
   const fs::path script = P(dir) / "watcher.sh";
   if (!writeAtomic(script, watcherScript())) {
     if (err) *err = "could not write the watcher";
@@ -926,9 +1117,12 @@ bool startWatcher(const std::string& dir, int pid, const Journal& j, int seconds
   platform::Process p;
   // Its own process group: it outlives Gridline and is not ended with it.
   const bool ok = p.start("/bin/sh", watcherArgs(dir, pid, j, seconds, command), platform::Process::kTree);
-  if (!ok && err) *err = "could not start the watcher";
-  return ok;
 #endif
+  if (!ok) {
+    if (err) *err = "could not start the watcher";
+    return false;
+  }
+  return watcherRuns(sign, p, err);
 }
 
 }  // namespace gl::update::apply

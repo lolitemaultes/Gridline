@@ -55,6 +55,7 @@
 #include "engine/Render.h"
 #include "engine/Sample.h"
 #include "engine/SourceRender.h"
+#include "host/Dylib.h"
 #include "host/HostedPlugins.h"
 #include "host/PluginReport.h"
 #include "host/PluginPrefs.h"
@@ -85,15 +86,17 @@ bool registerHeavy() {
 }
 
 GridlineHeavyProbe* heavyProbe() {
-#if defined(_WIN32)
-  return nullptr;
-#else
   static GridlineHeavyProbe* pr = [] {
+#if defined(_WIN32)
+    void* h = host::dl::open(GRIDLINE_CLAP_HEAVYPLUG, nullptr, true);
+    void* f = h ? host::dl::sym(h, "gridline_heavy_probe") : nullptr;
+    return f ? host::toFunction<GridlineHeavyProbe* (*)()>(f)() : nullptr;
+#else
     void* h = dlopen(GRIDLINE_CLAP_HEAVYPLUG, RTLD_NOW);
     return h ? reinterpret_cast<GridlineHeavyProbe* (*)()>(dlsym(h, "gridline_heavy_probe"))() : nullptr;
+#endif
   }();
   return pr;
-#endif
 }
 
 // Resident memory of this process (MB); -1 where it is not read.

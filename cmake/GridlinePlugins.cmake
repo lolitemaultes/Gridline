@@ -392,6 +392,8 @@ if(NOT APPLE AND NOT WIN32 AND X11_FOUND AND GRIDLINE_GUI_TESTS)
 endif()
 
 # K-620, K-621: the plugin window's own frame in its real view, driven with pointer events.
+# (plugin_window, K-810: the tests that open a plugin's window on the shared screen run one at a time: side by side the
+# windows lie over each other, and a picture read from the screen shows the other one)
 if(NOT APPLE AND NOT WIN32 AND X11_FOUND)
   add_executable(gridline_tests_plugin_frame tests/test_k621_plugin_frame.cpp ${GRIDLINE_PLUGIN_VIEW_SRC} $<TARGET_OBJECTS:gridline_plugin_common>
                  $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS})
@@ -402,9 +404,10 @@ if(NOT APPLE AND NOT WIN32 AND X11_FOUND)
   target_compile_options(gridline_tests_plugin_frame PRIVATE ${GL_WARN})
   target_compile_definitions(gridline_tests_plugin_frame PRIVATE GRIDLINE_I18N_DIR="${CMAKE_SOURCE_DIR}/assets/i18n")
   add_test(NAME k621_plugin_frame COMMAND gridline_tests_plugin_frame WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-  set_tests_properties(k621_plugin_frame PROPERTIES LABELS "gui" TIMEOUT 300 SKIP_RETURN_CODE 77 PROCESSORS 3 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+  add_test(NAME k621_plugin_frame_2 COMMAND gridline_tests_plugin_frame 2 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k621_plugin_frame k621_plugin_frame_2 PROPERTIES LABELS "gui" TIMEOUT 300 SKIP_RETURN_CODE 77 PROCESSORS 3 RESOURCE_LOCK plugin_window ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
   add_test(NAME single_plugin_menu COMMAND gridline_tests_plugin_frame menu WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-  set_tests_properties(single_plugin_menu PROPERTIES LABELS "gui" TIMEOUT 300 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+  set_tests_properties(single_plugin_menu PROPERTIES LABELS "gui" TIMEOUT 300 RESOURCE_LOCK plugin_window ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
   # K-621: the first size a host hears for a single plugin is its editor's (src/plugin/SingleSizes.inc).
   add_executable(gridline_tests_single_sizes tests/test_k621_single_sizes.cpp ${GRIDLINE_PLUGIN_VIEW_SRC} $<TARGET_OBJECTS:gridline_plugin_common>
                  $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS})
@@ -414,7 +417,7 @@ if(NOT APPLE AND NOT WIN32 AND X11_FOUND)
   target_compile_options(gridline_tests_single_sizes PRIVATE ${GL_WARN})
   target_compile_definitions(gridline_tests_single_sizes PRIVATE GRIDLINE_SINGLE_SIZES="${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/SingleSizes.inc")
   add_test(NAME k621_single_sizes COMMAND gridline_tests_single_sizes WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-  set_tests_properties(k621_single_sizes PROPERTIES LABELS "gui" TIMEOUT 600 SKIP_RETURN_CODE 77 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
+  set_tests_properties(k621_single_sizes PROPERTIES LABELS "gui" TIMEOUT 600 SKIP_RETURN_CODE 77 RESOURCE_LOCK plugin_window ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
   # K-689: sounds that load slowly play with the window closed (the VST3 and CLAP entries inside the test: it holds the decoder back).
   add_executable(gridline_tests_k689_closed_window tests/test_k689_closed_window.cpp tests/k689/SuiteVst3Entry.cpp src/plugin/Vst3Entry.cpp
                  src/plugin/ClapEntry.cpp ${GRIDLINE_PLUGIN_VIEW_SRC} $<TARGET_OBJECTS:gridline_plugin_common> $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS})
@@ -442,7 +445,7 @@ if(UNIX AND NOT APPLE AND GRIDLINE_GUI_TESTS AND X11_FOUND AND Python3_Interpret
   add_dependencies(gridline_tests_k560_plugin gridline_clap gridline_vst3 gridline_suite_gridline gridline_suite_mini)
   add_test(NAME k560_plugin_app COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/k560_plugin_app.py $<TARGET_FILE:gridline_tests_k560_plugin>
            ${GRIDLINE_PLUGIN_DIR} ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k560_plugin_app)
-  set_tests_properties(k560_plugin_app PROPERTIES TIMEOUT 300 LABELS gui)
+  set_tests_properties(k560_plugin_app PROPERTIES TIMEOUT 300 LABELS gui RESOURCE_LOCK plugin_window)
 endif()
 
 # Every plugin bundle links the interface without SDL (SDL code lives in the program-only
