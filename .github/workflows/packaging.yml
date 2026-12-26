@@ -387,7 +387,7 @@ jobs:
     needs: lint
     if: needs.lint.outputs.builds == 'true'
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 300  # (as in release.yml)
     steps:
       - uses: actions/checkout@v4
       - name: Room on the disk (as in release.yml)
@@ -421,7 +421,7 @@ jobs:
     needs: lint
     if: needs.lint.outputs.builds == 'true'
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180  # (as in release.yml)
     strategy:
       fail-fast: false
       matrix:

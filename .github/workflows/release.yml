@@ -165,7 +165,7 @@ jobs:
     name: macOS universal
     needs: version
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 300  # (both processors: 70 min to build, then every plugin packed on its own and all of them in one .pkg)
     env:
       VER: ${{ needs.version.outputs.version }}
       VERNUM: ${{ needs.version.outputs.numeric }}
@@ -262,7 +262,7 @@ jobs:
     name: Windows ${{ matrix.arch }}
     needs: version
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180  # (arm64: 104 min measured)
     strategy:
       fail-fast: false
       matrix:
@@ -793,7 +793,7 @@ jobs:
     name: ${{ matrix.name }}
     needs: version
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 210  # (NetBSD in a virtual machine: 109 min measured)
     strategy:
       fail-fast: false
       matrix:

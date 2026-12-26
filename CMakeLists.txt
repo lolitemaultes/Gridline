@@ -5074,6 +5074,11 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/k560_page_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k560_page_app)
       set_tests_properties(k560_page_app PROPERTIES TIMEOUT 600 LABELS gui)
+      # K-560: a song with a chord in its chord lane: the scrollbar and the ruler still take the pointer.
+      add_test(NAME k560_chords_app
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/k560_chords_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k560_chords_app)
+      set_tests_properties(k560_chords_app PROPERTIES TIMEOUT 600 LABELS gui)
       # K-560: the words under the notes.
       add_test(NAME k560_words_app
                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/k560_words_app.py $<TARGET_FILE:gridline-app>

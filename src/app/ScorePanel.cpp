@@ -1869,9 +1869,9 @@ void drawScoreImpl(App& a) {
         if (x1 < viewX || x0 > p1.x || x1 - x0 < 8) continue;
         const std::string sym = chordName(sheet, span.chord->spell);
         if (devHeads) std::printf("score chord %s x %.1f wide %.1f of %.1f\n", sym.c_str(), x0, cf->CalcTextSizeA(cfs, 1e9f, 0, sym.c_str()).x, x1 - x0);
-        ImGui::PushClipRect(ImVec2(std::max(x0, viewX), cy - 2), ImVec2(x1, cy + cfs + 6), true);
+        dl->PushClipRect(ImVec2(std::max(x0, viewX), cy - 2), ImVec2(x1, cy + cfs + 6), true);
         dl->AddText(cf, cfs, ImVec2(x0, cy), P.text, sym.c_str());
-        ImGui::PopClipRect();
+        dl->PopClipRect();
       }
     }
     // The words, each under its note, with what goes on after it: hyphens to the next syllable, or a line under the notes it is held over.
