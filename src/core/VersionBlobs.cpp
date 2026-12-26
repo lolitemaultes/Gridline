@@ -1,5 +1,6 @@
 // Gridline: K-472 V8, shared blobs in the versions store (see VersionBlobs.h).
 #include "VersionBlobs.h"
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -26,6 +27,27 @@ struct Lit {
   bool key = false;
 };
 
+// Where the string literal whose content starts at `j` ends: its closing quote, or n when the text ends inside it. Short
+// ones byte by byte, long ones (a plugin's state) with memchr, which is quick whatever the compiler makes of the loop.
+size_t literalEnd(const std::string& t, size_t j) {
+  const size_t n = t.size();
+  for (const size_t near = std::min(n, j + 32); j < near; j += t[j] == '\\' ? 2 : 1)
+    if (t[j] == '"') return j;
+  const char* const s = t.data();
+  size_t quote = 0;  // the next quote at or after j, once looked for
+  while (j < n) {
+    if (quote < j) {
+      const void* const q = std::memchr(s + j, '"', n - j);
+      if (!q) return n;
+      quote = static_cast<size_t>(static_cast<const char*>(q) - s);
+    }
+    const void* const slash = std::memchr(s + j, '\\', quote - j);
+    if (!slash) return quote;
+    j = static_cast<size_t>(static_cast<const char*>(slash) - s) + 2;
+  }
+  return n;
+}
+
 // Every string literal of `t`, in order. false when the text ends inside a string.
 template <class F>
 bool forEachLiteral(const std::string& t, F&& f) {
@@ -37,8 +59,7 @@ bool forEachLiteral(const std::string& t, F&& f) {
     const char c = t[i];
     if (c == '"') {
       const size_t b = i + 1;
-      size_t j = b;
-      while (j < n && t[j] != '"') j += t[j] == '\\' ? 2 : 1;
+      const size_t j = literalEnd(t, b);
       if (j >= n) return false;
       Lit l;
       l.begin = b;

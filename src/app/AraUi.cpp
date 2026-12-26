@@ -314,7 +314,7 @@ bool clipMenuItems(App& a, ObjectId clip) {
     return false;
   }
   const cliplockui::Rows lock(a, clip);  // K-581
-  if (ImGui::BeginMenu(i18n::tr("Edit in ARA plug-in"))) {
+  if (ImGui::BeginMenu(i18n::tr("Edit in ARA plug-in"), !lock.locked())) {
     const auto classes = ara::araClasses();
     const std::string clipWhy = ara::clipBlocker(s, clip);
     if (classes.empty()) ImGui::MenuItem(i18n::tr("No ARA plug-ins installed"), nullptr, false, false);

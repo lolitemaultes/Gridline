@@ -125,6 +125,10 @@ class Bind {
   bool on_ = false;
 };
 
+// Touches the per-thread values below and the wait clock (WaitClock.h) once. Where the compiler keeps such values itself (OpenBSD), the first touch of each
+// in a program takes a lock; the engine does it when it is made, so the audio thread never does.
+void touchThread();
+
 // The owner (Channel::id or Clip::id) and song tick of the code running on
 // this thread. The engine sets it around each channel's processing and each
 // audio clip; nested scopes restore the outer owner. K-321: the engine's scopes also set the

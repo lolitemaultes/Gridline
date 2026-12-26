@@ -8,18 +8,26 @@ namespace {
 using namespace gl::knobface;
 constexpr ImU32 kRing = IM_COL32(1, 0, 0, 255), kLit = IM_COL32(2, 0, 0, 255), kCap = IM_COL32(3, 0, 0, 255), kTip = IM_COL32(4, 0, 0, 255);
 
-// The colour of the last solid shape over a point (0: none).
+// The colour of the last solid shape over a point (0: none). A shape is triangles that share their edges, and a point can
+// lie right on one (the pointer's middle does): which side of an edge it is on is worked out without rounding (screen
+// positions are floats, so doubles hold their differences and products whole), and an edge belongs to both its triangles.
+// With floats the last digit decided, and on processors that round a product and a sum once (Apple Silicon) the point
+// fell between the two.
 ImU32 topAt(const ImDrawList& dl, ImVec2 p) {
   ImU32 top = 0;
-  auto cross = [](ImVec2 a, ImVec2 b, ImVec2 q) { return (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x); };
+  auto cross = [](ImVec2 a, ImVec2 b, ImVec2 q) {
+    const double ax = static_cast<double>(a.x), ay = static_cast<double>(a.y);
+    const double l = (static_cast<double>(b.x) - ax) * (static_cast<double>(q.y) - ay), r = (static_cast<double>(b.y) - ay) * (static_cast<double>(q.x) - ax);
+    return l - r;
+  };
   for (int i = 0; i + 2 < dl.IdxBuffer.Size; i += 3) {
-    const ImDrawVert &a = dl.VtxBuffer[dl.IdxBuffer[i]], &b = dl.VtxBuffer[dl.IdxBuffer[i + 1]], &d = dl.VtxBuffer[dl.IdxBuffer[i + 2]];
-    const float area = cross(a.pos, b.pos, d.pos);
-    if (std::fabs(area) < 1e-6f) continue;
-    const float wa = cross(b.pos, d.pos, p) / area, wb = cross(d.pos, a.pos, p) / area, wd = 1.0f - wa - wb;
-    if (wa < 0 || wb < 0 || wd < 0) continue;
-    const float al = wa * static_cast<float>(a.col >> 24) + wb * static_cast<float>(b.col >> 24) + wd * static_cast<float>(d.col >> 24);
-    if (al > 128.0f) top = a.col | IM_COL32_A_MASK;
+    const ImDrawVert &a = dl.VtxBuffer[static_cast<int>(dl.IdxBuffer[i])], &b = dl.VtxBuffer[static_cast<int>(dl.IdxBuffer[i + 1])], &d = dl.VtxBuffer[static_cast<int>(dl.IdxBuffer[i + 2])];
+    const double area = cross(a.pos, b.pos, d.pos), turn = area < 0 ? -1.0 : 1.0;
+    if (std::fabs(area) < 1e-6) continue;
+    const double ea = cross(b.pos, d.pos, p) * turn, eb = cross(d.pos, a.pos, p) * turn, ed = cross(a.pos, b.pos, p) * turn;
+    if (ea < 0 || eb < 0 || ed < 0) continue;
+    const double al = (ea * (a.col >> 24) + eb * (b.col >> 24) + ed * (d.col >> 24)) / std::fabs(area);
+    if (al > 128.0) top = a.col | IM_COL32_A_MASK;
   }
   return top;
 }
@@ -65,6 +73,12 @@ int main() {
           expect(in, (std::string("nothing outside its circle") + at).c_str());
           expect(ring, (std::string("the ring is lit from its start to the value, no further") + at).c_str());
           expect(topAt(dl, pt(v, (g.tipIn + g.tipOut) * 0.5f)) == kTip && topAt(dl, pt(v, -(g.tipIn + g.tipOut) * 0.5f)) == kCap, (std::string("the pointer shows the value") + at).c_str());
+          // The way it points: the middle between its two sides, a quarter of a degree at a time.
+          float first = 0, last = 0;
+          bool any = false;
+          for (float deg = -45.0f; deg <= 45.0f; deg += 0.25f)
+            if (topAt(dl, pt(v + deg / 270.0f, (g.tipIn + g.tipOut) * 0.5f)) == kTip) first = any ? first : deg, last = deg, any = true;
+          expect(any && std::fabs(first + last) * 0.5f <= 1.0f, (std::string("the pointer is no more than a degree off") + at).c_str());
           ImGui::EndFrame();
         }
   }

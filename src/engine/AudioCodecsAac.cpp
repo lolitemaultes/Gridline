@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -19,6 +20,7 @@
 #include <vector>
 #include "../core/MediaTools.h"
 #include "../core/Platform.h"
+#include "ChannelLayout.h"
 #include "WavPack.h"
 #include "../../third_party/dr_libs/dr_wav.h"  // (implemented in Sample.cpp)
 
@@ -68,6 +70,64 @@ bool appleSourceFormat(ExtAudioFileRef f, AudioStreamBasicDescription& out) {
   return true;
 }
 
+// The speakers of a layout that names every channel; empty: it does not.
+std::vector<uint32_t> appleLabels(const std::vector<uint8_t>& layout, UInt32 channels) {
+  constexpr size_t kHead = offsetof(AudioChannelLayout, mChannelDescriptions);
+  AudioChannelLayout head{};
+  if (layout.size() < kHead) return {};
+  std::memcpy(&head, layout.data(), kHead);
+  if (head.mNumberChannelDescriptions != channels || (layout.size() - kHead) / sizeof(AudioChannelDescription) < channels) return {};
+  std::vector<uint32_t> out(channels);
+  for (UInt32 c = 0; c < channels; ++c) {
+    AudioChannelDescription d;
+    std::memcpy(&d, layout.data() + kHead + c * sizeof d, sizeof d);
+    out[c] = d.mChannelLabel;
+  }
+  return out;
+}
+
+// The speaker of every channel as ExtAudioFile hands them over: the file's own order (nothing is sorted while no
+// client layout is set). AAC and Apple Lossless streams have the centre first.
+std::vector<uint32_t> appleSpeakers(ExtAudioFileRef f, const AudioStreamBasicDescription& src, UInt32 channels) {
+  std::vector<uint32_t> labels;
+  UInt32 sz = 0;
+  if (ExtAudioFileGetPropertyInfo(f, kExtAudioFileProperty_FileChannelLayout, &sz, nullptr) == noErr && sz >= offsetof(AudioChannelLayout, mChannelDescriptions)) {
+    std::vector<uint8_t> layout(sz);
+    if (ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileChannelLayout, &sz, layout.data()) == noErr) {
+      layout.resize(std::min<size_t>(sz, layout.size()));
+      AudioChannelLayoutTag tag = 0;
+      UInt32 bitmap = 0;
+      if (layout.size() >= offsetof(AudioChannelLayout, mChannelDescriptions)) {
+        std::memcpy(&tag, layout.data() + offsetof(AudioChannelLayout, mChannelLayoutTag), sizeof tag);
+        std::memcpy(&bitmap, layout.data() + offsetof(AudioChannelLayout, mChannelBitmap), sizeof bitmap);
+      }
+      if (tag != kAudioChannelLayoutTag_UseChannelDescriptions) {  // a tag or a bitmap: the system spells it out
+        const bool bits = tag == kAudioChannelLayoutTag_UseChannelBitmap;
+        const AudioFormatPropertyID ask = bits ? kAudioFormatProperty_ChannelLayoutForBitmap : kAudioFormatProperty_ChannelLayoutForTag;
+        const void* spec = bits ? static_cast<const void*>(&bitmap) : static_cast<const void*>(&tag);
+        UInt32 full = 0;
+        layout.clear();
+        if (AudioFormatGetPropertyInfo(ask, sizeof(UInt32), spec, &full) == noErr) {
+          layout.resize(full);
+          if (AudioFormatGetProperty(ask, sizeof(UInt32), spec, &full, layout.data()) != noErr) layout.clear();
+          layout.resize(std::min<size_t>(full, layout.size()));
+        }
+      }
+      labels = appleLabels(layout, channels);
+    }
+  }
+  if (chanlayout::namesFrontPair(labels)) return labels;
+  switch (src.mFormatID) {
+    case kAudioFormatAppleLossless:
+    case kAudioFormatMPEG4AAC:
+    case kAudioFormatMPEG4AAC_HE:
+    case kAudioFormatMPEG4AAC_HE_V2:
+    case kAudioFormatMPEG4AAC_LD:
+    case kAudioFormatMPEG4AAC_ELD: return chanlayout::streamOrder(channels);
+    default: return {};
+  }
+}
+
 bool decodeSystem(const std::string& path, DecodedAudio& out, std::string* err) {
   CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path.data()), static_cast<CFIndex>(path.size()), false);
   if (!url) return fail(err, "bad path");
@@ -114,6 +174,7 @@ bool decodeSystem(const std::string& path, DecodedAudio& out, std::string* err) 
   out.sampleRate = static_cast<int>(src.mSampleRate + 0.5);
   out.bitsPerSample = 32;
   if (out.interleaved.empty()) return fail(err, "no audio in the file");
+  if (ch > 2 && ch == src.mChannelsPerFrame) chanlayout::sortDecoded(out.interleaved.data(), out.frames(), appleSpeakers(f, src, ch));
   return true;
 }
 #elif defined(_WIN32)

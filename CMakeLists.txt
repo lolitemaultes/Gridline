@@ -47,11 +47,13 @@ if(MSVC)
   string(APPEND CMAKE_EXE_LINKER_FLAGS " /STACK:8388608")
 else()
   set(GL_WARN -Wall -Wextra -Wpedantic)
-  # Identical audio on every CPU: GCC fuses a*b+c into one rounding (FMA) wherever the CPU has it
-  # (aarch64, and x86 with -march), unlike Clang and MSVC; the reference captures expect
-  # separate roundings.
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # Identical audio and exports on every CPU: GCC, and Clang since 14 (Xcode 14), fuse a*b+c into one
+  # rounding (FMA) wherever the CPU has it (Apple Silicon and other aarch64, and x86 with -march), unlike
+  # MSVC; the reference captures expect separate roundings. tests/test_float_rounding.cpp shows it.
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-ffp-contract=off)
+  endif()
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # GCC 11.0 to 11.4, 12.0 to 12.3 and 13.0 to 13.1 generate wrong code at -O3: when two filters run one
     # behind the other on left and right, the pair is computed together and the rounding to float between
     # them is left out, so the sound differs in its last bit (found in Plasma's Utility effect with 11.4;
@@ -732,6 +734,7 @@ target_link_libraries(gridline_tests_dbus_menu PRIVATE gridline_core)
 target_include_directories(gridline_tests_dbus_menu PRIVATE src tests)
 target_compile_options(gridline_tests_dbus_menu PRIVATE ${GL_WARN})
 add_test(NAME k112_dbus_menu COMMAND gridline_tests_dbus_menu WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(k112_dbus_menu PROPERTIES RUN_SERIAL TRUE)  # (it times single calls, 5 ms at most: tests beside it take the processor away)
 add_executable(gridline_tests_key_sets tests/test_key_sets.cpp)
 target_link_libraries(gridline_tests_key_sets PRIVATE gridline_core)
 target_include_directories(gridline_tests_key_sets PRIVATE src tests)
@@ -4136,6 +4139,8 @@ foreach(t ${GRIDLINE_PACK_TESTS})
 endforeach()
 # K-478: they time the ranking of 80 000 sounds: tests beside them make that longer.
 set_tests_properties(test_k478_like test_k478_query PROPERTIES RUN_SERIAL TRUE)
+# It times single calls, 8 ms at most: beside other tests the system can take the processor away for longer (Windows, 12-25).
+set_tests_properties(test_c080_plasma_user_scan PROPERTIES RUN_SERIAL TRUE)
 # K-541: what Furrow costs with everything on, in the thread's own time.
 set_tests_properties(test_furrow_cpu PROPERTIES LABELS "perf" RUN_SERIAL TRUE)
 # K-321o: timed acceptance checks of the Track Receipt (out of the non-GUI gate; skip on a loaded machine).

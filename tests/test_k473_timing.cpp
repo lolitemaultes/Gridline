@@ -31,6 +31,16 @@
 #include "host/PluginPrefs.h"
 #include "host/PluginReport.h"
 #include "host/PluginScan.h"
+#if !defined(_WIN32)
+#include <poll.h>
+#include <pthread.h>
+#include <sched.h>
+#endif
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#include <sys/event.h>
+#include <unistd.h>
+#endif
 #ifdef _WIN32
 namespace {
 int setenv(const char* n, const char* v, int) { return _putenv_s(n, v); }
@@ -153,6 +163,71 @@ void latencyFollows() {
   unsetenv("GRIDLINE_TEST_GAIN_LATENCY");
 }
 
+#if !defined(_WIN32)
+// How late waits of 4 ms end on this thread, in ms: the middle and the worst of 25.
+template <class Wait>
+std::string lateness(Wait wait) {
+  std::vector<double> late;
+  for (int k = 0; k < 25; ++k) {
+    const auto t0 = std::chrono::steady_clock::now();
+    wait();
+    late.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() - 4.0);
+  }
+  std::sort(late.begin(), late.end());
+  char b[64];
+  std::snprintf(b, sizeof b, "%.2f / %.2f", late[late.size() / 2], late.back());
+  return b;
+}
+#endif
+// Printed when calls were late, so that a red run on a computer nobody here has names its cause: is it this system's
+// waits that end late, or is this thread not let run?
+void sayWhy(std::vector<double> over) {  // (seconds past the budget, of the late calls)
+  std::sort(over.begin(), over.end());
+  std::printf("# T-L2: the late calls end past the budget by %.2f to %.2f ms, %.2f in the middle; %u processors\n", over.front() * 1e3,
+              over.back() * 1e3, over[over.size() / 2] * 1e3, std::thread::hardware_concurrency());
+#if !defined(_WIN32)
+  int policy = 0;
+  sched_param sp{};
+  pthread_getschedparam(pthread_self(), &policy, &sp);
+  std::printf("# T-L2: thread policy %d, priority %d; a wait of 4 ms ends late by (middle / worst): poll %s", policy, sp.sched_priority,
+              lateness([] { ::poll(nullptr, 0, 4); }).c_str());
+#if defined(__APPLE__)
+  if (const int q = ::kqueue(); q >= 0) {
+    std::printf(", critical timer %s", lateness([q] {
+                  struct kevent set, got;
+                  EV_SET(&set, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_CRITICAL, 4, nullptr);
+                  ::kevent(q, &set, 1, &got, 1, nullptr);
+                }).c_str());
+    ::close(q);
+  }
+  std::printf(", quality of service %#x", static_cast<unsigned>(qos_class_self()));
+#endif
+  double load[1] = {0};
+  if (::getloadavg(load, 1) == 1) std::printf("; load %.1f", load[0]);
+  std::printf("\n");
+#endif
+}
+
+// macOS: while it lives, this thread has the scheduling of the one Gridline's sound comes from there (SDL's: round
+// robin, priority 45), so that the calls are timed as the program makes them and not at an ordinary thread's priority.
+struct AsAudioThread {
+#if defined(__APPLE__)
+  int policy = 0;
+  sched_param before{};
+  bool had = pthread_getschedparam(pthread_self(), &policy, &before) == 0;
+  AsAudioThread() {
+    sched_param sp = before;
+    sp.sched_priority = 45;
+    if (had && pthread_setschedparam(pthread_self(), SCHED_RR, &sp) != 0) std::printf("# the audio thread's priority was refused\n");
+  }
+  ~AsAudioThread() {
+    if (had) pthread_setschedparam(pthread_self(), policy, &before);
+  }
+#else
+  AsAudioThread() {}
+#endif
+};
+
 // T-L2 and T-L4: real time, a plugin far slower than the block.
 void slowPluginKeepsTime() {
   setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:20000", 1);  // 20 ms a block, longer than any of these blocks
@@ -174,6 +249,8 @@ void slowPluginKeepsTime() {
     double worst = 0;
     int over = 0;
     const int calls = 200;
+    const AsAudioThread asAudio;
+    std::vector<double> late;  // the calls counted in `over`: how far past the budget
     for (int k = 0; k < calls; ++k) {
       std::fill(L.begin(), L.end(), 0.1f), std::fill(R.begin(), R.end(), 0.1f);
       const auto t0 = std::chrono::steady_clock::now();
@@ -181,7 +258,7 @@ void slowPluginKeepsTime() {
       const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       worst = std::max(worst, took);
       // (a loaded test machine can hold any thread back now and then; the budget itself is what counts)
-      if (took > budget + 0.002) ++over;
+      if (took > budget + 0.002) ++over, late.push_back(took - budget);
       std::this_thread::sleep_until(t0 + std::chrono::duration<double>(blockSec));  // the sound card's pace
     }
     host::Backend::SandboxStats st1;
@@ -189,6 +266,7 @@ void slowPluginKeepsTime() {
     char why[200];
     std::snprintf(why, sizeof why, "T-L2: %d frames: no call outlasts the budget %.2f ms (worst %.2f ms, %d of %d over)", block, budget * 1e3, worst * 1e3, over,
                   calls);
+    if (over > calls / 50) sayWhy(late);
     if (over > calls / 50 && attempt == 0) {
       std::printf("# %s: tried again\n", why);
       continue;

@@ -3719,7 +3719,7 @@ void editAudioItems(App& a, State& S, const Clip* c, const Channel& ch) {
   };
   for (const Group& g : groups) {
     const cliplockui::Rows lock(a, clipId);  // K-581
-    if (!ImGui::BeginMenu(i18n::tr(g.name))) continue;
+    if (!ImGui::BeginMenu(i18n::tr(g.name), !lock.locked())) continue;
     for (Op op : g.ops) {
       // (Normalize and Reverse here rewrite the file: said so, beside the clip's and the sample's own)
       std::string label = op == Op::Reverse ? i18n::tr("Reverse the file") : op == Op::Normalize ? i18n::tr("Normalize the file") : i18n::tr(clipedit::opName(op));

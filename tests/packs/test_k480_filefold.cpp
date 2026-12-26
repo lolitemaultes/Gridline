@@ -21,6 +21,7 @@
 #include "engine/Export.h"
 #include "engine/Sample.h"
 #include "engine/Spatial.h"
+#include "engine/WavPack.h"
 
 using namespace gl;
 namespace fs = std::filesystem;
@@ -348,18 +349,90 @@ void testLayouts() {
     expect(known > 0 && known < 400, (t + "a file cut short anywhere is read safely").c_str());
     fs::remove(tmp(caf ? "layout.caf" : "layout.aiff"));
   }
-  // A compressed CAF (Apple Lossless, made with ffmpeg; its tag set to 124, the order inside the stream): its decoder sorts the channels, so the tag must not
-  // sort them again.
-  std::string err;
-  const std::string alac = "tests/fixtures/k572_alac.caf";
-  const SamplePtr plain = loadSample(alac, &err), f = loadSample(alac, folded(), &err);
-  if (!plain || !f) {
-    std::printf("# no Apple Lossless decoder on this computer: %s\n", err.c_str());
-  } else {
-    const size_t mid = plain->frames() / 2;
-    expect(std::fabs(plain->left[mid] - 0.1f) < 1e-3f && std::fabs(plain->right.vec()[mid] - 0.2f) < 1e-3f, "alac caf, tag 124: plain: the front pair, sorted once");
-    expect(std::fabs(f->left[mid] - (0.1 + h * 0.8)) < 1e-3 && std::fabs(f->right.vec()[mid] - (0.2 + h * 0.9)) < 1e-3, "alac caf, tag 124: folded: sorted once");
+  // The computer's own decoder (macOS, Windows) and FFmpeg, whichever are here: both must hand the channels over in the
+  // WAV order. What they gave is printed: the levels are left 0.1, right 0.2, centre 0.3 ..., the tones left 400 Hz,
+  // right 600, centre 900, low 60, surrounds 1300 and 1700.
+  for (AacRoute route : {AacRoute::System, AacRoute::Program}) {
+    const char* who = route == AacRoute::System ? "the system's decoder" : "FFmpeg";
+    setAacRouteForTests(route);
+    // A compressed CAF (Apple Lossless, made with ffmpeg; its tag set to 124, the order inside the stream): its decoder
+    // sorts the channels, so the tag must not sort them again.
+    std::string err;
+    const std::string alac = "tests/fixtures/k572_alac.caf";
+    const SamplePtr plain = loadSample(alac, &err), f = loadSample(alac, folded(), &err);
+    if (!plain || !f) {
+      std::printf("# Apple Lossless with %s: not on this computer (%s)\n", who, err.c_str());
+    } else {
+      const size_t mid = plain->frames() / 2;
+      const double pl = static_cast<double>(plain->left[mid]), pr = static_cast<double>(plain->right.vec()[mid]);
+      const double dl = static_cast<double>(f->left[mid]), dr = static_cast<double>(f->right.vec()[mid]);
+      std::printf("# Apple Lossless with %s: plain %.4f %.4f, folded %.4f %.4f\n", who, pl, pr, dl, dr);
+      expect(std::fabs(pl - 0.1) < 1e-3 && std::fabs(pr - 0.2) < 1e-3, "alac caf, tag 124: plain: the front pair, sorted once");
+      expect(std::fabs(dl - (0.1 + h * 0.8)) < 1e-3 && std::fabs(dr - (0.2 + h * 0.9)) < 1e-3, "alac caf, tag 124: folded: sorted once");
+    }
+    // AAC 5.1 in an .m4a (one tone per speaker): the same.
+    const std::string aac = "tests/fixtures/k480_aac51.m4a";
+    const SamplePtr a = loadSample(aac, &err), b = loadSample(aac, folded(), &err);
+    if (!a || !b || a->fileChannels != 6) {
+      std::printf("# AAC 5.1 with %s: not on this computer (%s, %d channels)\n", who, err.c_str(), a ? a->fileChannels : 0);
+      continue;
+    }
+    const double tone[] = {400, 600, 900, 60, 1300, 1700};
+    auto level = [&](const std::vector<float>& x, double hz) {
+      double re = 0, im = 0;
+      const size_t from = x.size() / 4, n = 9600;  // (0.2 s: whole periods of every tone)
+      for (size_t i = 0; i < n && from + i < x.size(); ++i) {
+        const double ph = 6.283185307179586 * hz * static_cast<double>(i) / kRate;
+        re += static_cast<double>(x[from + i]) * std::cos(ph), im += static_cast<double>(x[from + i]) * std::sin(ph);
+      }
+      return 2 * std::hypot(re, im) / static_cast<double>(n);
+    };
+    double got[4][6];
+    const std::vector<float>* side[4] = {&a->left, &a->right.vec(), &b->left, &b->right.vec()};
+    for (int s = 0; s < 4; ++s) {
+      std::printf("# AAC 5.1 with %s: %s", who, s == 0 ? "plain left " : s == 1 ? "plain right" : s == 2 ? "folded left " : "folded right");
+      for (int c = 0; c < 6; ++c) got[s][c] = level(*side[s], tone[c]), std::printf(" %.4f", got[s][c]);
+      std::printf("\n");
+    }
+    const double one = got[0][0];  // a speaker alone
+    auto holds = [&](int s, std::initializer_list<double> want) {
+      int c = 0;
+      for (double w : want)
+        if (std::fabs(got[s][c++] - w * one) > 0.05 * one) return false;
+      return one > 0.05;
+    };
+    expect(holds(0, {1, 0, 0, 0, 0, 0}) && holds(1, {0, 1, 0, 0, 0, 0}), (std::string("aac 5.1, ") + who + ": plain: the front left and right").c_str());
+    expect(holds(2, {1, 0, h, 0, h, 0}) && holds(3, {0, 1, h, 0, 0, h}), (std::string("aac 5.1, ") + who + ": folded: every speaker in its place").c_str());
   }
+  setAacRouteForTests(AacRoute::Auto);
+}
+
+// The order a system decoder keeps from the stream, put in the WAV order (each channel holds its own number).
+void testStreamOrder() {
+  auto sorted = [](const std::vector<uint32_t>& speakers) {
+    std::vector<float> x(speakers.size() * 2);
+    for (size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(speakers[i % speakers.size()]);
+    chanlayout::sortDecoded(x.data(), 2, speakers);
+    expect(std::equal(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(speakers.size()), x.begin() + static_cast<std::ptrdiff_t>(speakers.size())),
+           "stream order: every frame alike");
+    return std::vector<int>(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(speakers.size()));
+  };
+  using V = std::vector<int>;
+  expect(sorted(chanlayout::streamOrder(3)) == V{kL, kR, kC}, "stream order: 3 channels");
+  expect(sorted(chanlayout::streamOrder(4)) == V{kL, kR, kC, kCs}, "stream order: 4 channels");
+  expect(sorted(chanlayout::streamOrder(5)) == V{kL, kR, kC, kLs, kRs}, "stream order: 5 channels");
+  expect(sorted(chanlayout::streamOrder(6)) == V{kL, kR, kC, kLfe, kLs, kRs}, "stream order: 5.1");
+  expect(sorted(chanlayout::streamOrder(7)) == V{kL, kR, kC, kLfe, kCs, kLs, kRs}, "stream order: 6.1");
+  expect(sorted(chanlayout::streamOrder(8)) == V{kL, kR, kC, kLfe, kLc, kRc, kLs, kRs}, "stream order: 7.1");
+  expect(sorted({3, 1, 2, 5, 6, 33, 34, 4}) == V{kL, kR, kC, kLfe, 33, 34, kLs, kRs}, "stream order: 7.1 with the pair behind");
+  expect(sorted({1, 2, 3, 4, 5, 6}) == V{1, 2, 3, 4, 5, 6}, "stream order: the WAV order stays");
+  expect(sorted({0, 0, 0}) == V{0, 0, 0} && sorted({7, 1, 9}) == V{7, 1, 9}, "stream order: without a left and a right nothing moves");
+  // A layout that names a speaker twice, or with numbers Gridline does not know: no channel is lost or doubled.
+  expect(!chanlayout::namesFrontPair({1, 1, 2, 5, 6, 4}) && !chanlayout::namesFrontPair({3, 1, 1}) && !chanlayout::namesFrontPair({}) &&
+             chanlayout::namesFrontPair({3, 1, 2}), "stream order: two lefts, or no right, say nothing");
+  expect(sorted({1, 1, 2, 5, 6, 4}) == V{1, 1, 2, 5, 6, 4}, "stream order: two lefts: nothing moves");
+  expect(sorted({3, 3, 1, 2}) == V{1, 2, 3, 3} && sorted({0, 2, 99, 1, 0}) == V{1, 2, 0, 99, 0}, "stream order: every channel stays, once");
+  expect(chanlayout::streamOrder(2).empty() && chanlayout::streamOrder(9).empty(), "stream order: only 3 to 8 channels");
 }
 
 void testMissing() {
@@ -388,6 +461,7 @@ int main(int argc, char** argv) {
   testSymmetricFoldIsMono();
   testCopyMove();
   testLayouts();
+  testStreamOrder();
   testVorbisPlain("30", 3);
   testVorbisPlain("50", 5);
   testVorbisPlain("61", 7);

@@ -9,6 +9,7 @@
 //  * the kernel log (a test file in place of /dev/kmsg): a kill for want of memory of that process
 //    is found, another process's is not; an unreadable log says so and never fails;
 //  * likelyOutOfMemory: the kernel's word, a peak near the computer's memory, or almost none left.
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -19,6 +20,7 @@
 #include "Hermetic.h"
 #include "core/Crash.h"
 #include "core/CrashInternal.h"
+#include "core/Platform.h"
 #include "core/PluginInfo.h"
 #include "core/Song.h"
 #include "engine/ExportJob.h"
@@ -72,6 +74,12 @@ void testStageBlock(const std::string& cfg) {
   if (!s) return;
   expect(crash::stageNow() == crash::Stage::None, "stage: none at the start");
   expect(s->totalRamKb.load() > 0, "memory: the computer's memory is known");
+  // FreeBSD counts a process's peak memory on its statistics clock, some milliseconds apart: this test can be here before the first
+  // tick, which no session with a window is. Work until it has been counted (as test_portability does); what is expected stays.
+  const auto t0 = std::chrono::steady_clock::now();
+  volatile double sink = 1;
+  while (platform::peakRssMb() <= 0 && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5))
+    for (int k = 0; k < 100000; ++k) sink = sink * 1.0000001;
   {
     crash::StageScope a(crash::Stage::ExportRender, "/home/someone/Secret Songs/Night Drive.wav", 15.0);
     expect(crash::stageNow() == crash::Stage::ExportRender, "stage: rendering");

@@ -14,6 +14,9 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#if defined(GRIDLINE_PLUGIN_SHELL)
+#undef GRIDLINE_MIDI_SNDIO  // (a single plugin opens no MIDI device and must not need the library: cmake/GridlineSingles.cmake)
+#endif
 #if defined(__linux__) && defined(__LINUX_ALSA__)
 #include <dirent.h>
 #include <poll.h>

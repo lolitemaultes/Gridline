@@ -3,6 +3,13 @@
 // GCC 11.4, 12.3 and 13.1 leave it out at -O3 (they compute left and right as a pair and hand the unrounded
 // double on), so the same song rendered to other last bits there. CMakeLists.txt switches that pairing off for
 // them; this test is red when a compiler of a build does it again.
+//
+// And a * b + c is rounded twice, after the product and after the sum. GCC, and Clang since 14 (Xcode 14), compute
+// it in one step with one rounding wherever the processor has the instruction for it, as every Apple Silicon has:
+// one line in the Track Receipt's PDF stood 0.01 points higher there. CMakeLists.txt switches that off
+// (-ffp-contract=off). On a processor without the instruction the second check can't fail; where the compiler
+// computes with more digits than the type has (32-bit x86 without SSE), it is only printed.
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -64,6 +71,17 @@ KEEP_APART void oneByOne(Chain& u, float* L, float* R, int n, float g) {
   }
 }
 
+// a * b + c as formulas have it, and with the product written to memory first.
+template <class T>
+KEEP_APART T inOne(T a, T b, T c) {
+  return a * b + c;
+}
+template <class T>
+KEEP_APART T inTwo(T a, T b, T c) {
+  const volatile T product = a * b;
+  return product + c;
+}
+
 }  // namespace
 
 int main() {
@@ -83,5 +101,16 @@ int main() {
   for (size_t i = 0; i < L.size(); ++i) differ += std::memcmp(&L[i], &L2[i], 4) != 0 || std::memcmp(&R[i], &R2[i], 4) != 0;
   std::printf("# %d of %d samples differ\n", differ, kN);
   expect(differ == 0, "the rounding to float between two filters is kept");
+
+  int single = 0, twice = 0;
+  for (int i = 0; i < kN; ++i) {
+    const auto k = static_cast<size_t>(i);
+    const float x = L2[k], y = R2[(k + 7) % kN], z = L2[(k + 31) % kN];
+    single += inOne(x, y, z) != inTwo(x, y, z);
+    const double dx = x / 3.0, dy = y / 7.0, dz = z / 11.0;
+    twice += inOne(dx, dy, dz) != inTwo(dx, dy, dz);
+  }
+  std::printf("# a * b + c: %d of %d differ in float, %d in double\n", single, kN, twice);
+  expect(FLT_EVAL_METHOD != 0 || (single == 0 && twice == 0), "a product is rounded before something is added to it");
   return finish();
 }

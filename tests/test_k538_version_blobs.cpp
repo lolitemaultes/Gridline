@@ -163,6 +163,30 @@ int main() {
     Song odd = bigSong(100 * 1024, 2, false);
     odd.info.title = "gl-blob:0000";
     expect(!versions::blobs::split(projectToText(odd), versions::blobs::kMinBytes, compact, parts), "a project holding text like a reference is kept whole");
+    // where a string ends, against a plain byte by byte reading: escaped quotes and runs of backslashes anywhere, also
+    // where the quick search takes over from the byte by byte one (32 bytes), and texts cut inside a string
+    std::mt19937 rng(42);
+    int wrong = 0, cut = 0;
+    const char* const kPieces[] = {"\\\"", "\\\\", "\\n", "a", "bcd", "{", "[", ",", ":"};
+    for (int round = 0; round < 4000; ++round) {
+      std::string t = "{\"format\":\"gridline-project\",\"d\":[";
+      std::vector<std::string> want;
+      for (int i = 0; i < 6; ++i) {
+        const size_t len = 28 + rng() % (i % 2 ? 10 : 300);
+        std::string lit;
+        const bool plain = rng() % 2 == 0;  // long stretches without an escape, or escapes everywhere
+        while (lit.size() < len) lit += plain && rng() % 40 != 0 ? "xyz" : kPieces[rng() % 9];
+        t += (i ? ",\"" : "\"") + lit + "\"";
+        if (std::find(want.begin(), want.end(), lit) == want.end()) want.push_back(lit);
+      }
+      const std::string whole = t + "]}";
+      bool same = versions::blobs::split(whole, 24, compact, parts) && parts.size() == want.size();
+      for (size_t i = 0; same && i < want.size(); ++i) same = parts[i].bytes == want[i];
+      wrong += !same;
+      cut += versions::blobs::split(t.substr(0, t.size() - 1 - rng() % 20), 24, compact, parts);  // inside the last string
+    }
+    expect(wrong == 0, "every string of 4,000 random texts ends where a plain reading ends it");
+    expect(cut == 0, "a text that ends inside a string is kept whole");
   }
 
   // ---- 2. 100 versions of a project with a 5 MB plugin state ------------------------------------------

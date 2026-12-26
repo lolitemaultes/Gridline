@@ -36,7 +36,7 @@
 #include <vector>
 
 #include "Hermetic.h"
-#include "clap/HeavyProbe.h"
+#include "common/HeavyProbeOf.h"
 #include "core/Document.h"
 #include "core/PluginParams.h"
 #include "core/Song.h"
@@ -109,11 +109,8 @@ uint64_t threadCpu() {
 }
 
 GridlineHeavyProbe* heavyProbe() {
-  static GridlineHeavyProbe* p = [] {
-    void* h = dlopen(GRIDLINE_CLAP_HEAVYPLUG, RTLD_NOW);  // (also keeps it loaded)
-    return h ? reinterpret_cast<GridlineHeavyProbe* (*)()>(dlsym(h, "gridline_heavy_probe"))() : nullptr;
-  }();
-  return p;
+  static GridlineHeavyProbe* pr = test::heavyProbeOf(GRIDLINE_CLAP_HEAVYPLUG);
+  return pr;
 }
 
 bool registerBundle(const char* format, const std::string& bundle) {

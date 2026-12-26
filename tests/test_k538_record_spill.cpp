@@ -19,6 +19,8 @@
 #include <windows.h>
 #include <winioctl.h>
 #else
+#include <csignal>
+#include <sys/resource.h>
 #include <time.h>
 #endif
 #include "Check.h"
@@ -35,6 +37,37 @@ namespace fs = std::filesystem;
 namespace {
 
 void expect(bool ok, const std::string& name) { ::expect(ok, name.c_str()); }
+
+// A file whose holes take no room (Windows: marked so; elsewhere the file system does it by itself, or not at all).
+void allowHoles([[maybe_unused]] const fs::path& file) {
+#if defined(_WIN32)
+  if (HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); h != INVALID_HANDLE_VALUE) {
+    DWORD got = 0;
+    DeviceIoControl(h, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got, nullptr);
+    CloseHandle(h);
+  }
+#endif
+}
+
+// Can `dir` hold a file of `bytes` bytes that is nearly all holes? Tried with a plain file, not through Gridline's code
+// (NetBSD's /tmp in memory cannot: no space for the holes, and a largest file size under 4 GB).
+bool holdsLongFile(const fs::path& dir, int64_t bytes, std::string& why) {
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  const fs::path file = dir / "holes";
+  { std::ofstream make(file, std::ios::binary); }
+  allowHoles(file);
+  bool ok = false;
+  {
+    std::fstream f(file, std::ios::binary | std::ios::in | std::ios::out);
+    errno = 0;
+    ok = static_cast<bool>(f.seekp(static_cast<std::streamoff>(bytes - 4))) && static_cast<bool>(f.write("end.", 4)) && static_cast<bool>(f.flush());
+    if (!ok) why = dir.u8string() + ": " + std::strerror(errno);
+  }
+  ok = ok && static_cast<int64_t>(fs::file_size(file, ec)) == bytes;
+  fs::remove(file, ec);
+  return ok;
+}
 
 std::vector<float> wave(int64_t n, int64_t from, double f, float amp) {
   std::vector<float> v(static_cast<size_t>(n));
@@ -346,20 +379,24 @@ int main(int argc, char** argv) {
 
     // ---- K-779: a long take. Past 2 GB (stereo, 32-bit, 48 kHz: 93 minutes) and up to the 4 GB a WAV file can count, the
     // frames go where they belong. The file has a hole instead of the first hours, so it takes no room.
-    {
-      const fs::path lf = base / "long" / "1-0.wav";
+    // (the temp folder, else the build folder, where ctest runs this; the checks are left out where neither can, and the output says so)
+    constexpr int64_t kFullFile = 44 + 0xFFFFFFF0ll;
+    const fs::path beside = fs::current_path(ec) / base.filename();
+    fs::path longDir = base / "long";
+    std::string cannot, cannot2;
+    if (!holdsLongFile(longDir, kFullFile, cannot)) {
+      longDir = holdsLongFile(beside, kFullFile, cannot2) ? beside : fs::path();
+      std::printf("note: no file of 4 GB with holes in %s; %s\n", cannot.c_str(),
+                  longDir.empty() ? ("nor in " + cannot2 + ": SKIPPED the 6 checks of a take's file past 2 GB").c_str() : "the build folder is used");
+    }
+    if (!longDir.empty()) {
+      const fs::path lf = longDir / "1-0.wav";
       fs::create_directories(lf.parent_path(), ec);
       recspill::TakeFile t;
       std::string why;
       int e = 0;
       expect(t.create(lf.u8string(), info(2, 32), &e, &why), "a long take's file");
-#if defined(_WIN32)
-      if (HANDLE h = CreateFileW(lf.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); h != INVALID_HANDLE_VALUE) {
-        DWORD got = 0;
-        DeviceIoControl(h, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got, nullptr);
-        CloseHandle(h);
-      }
-#endif
+      allowHoles(lf);
       auto u32At = [&](int64_t at) {
         std::ifstream in(lf, std::ios::binary);
         uint8_t b[4] = {};
@@ -390,8 +427,45 @@ int main(int argc, char** argv) {
       expect(!t.append(&one, &one, 1, &e, &why) && e == EFBIG && u32At(40) == 0xFFFFFFF0u && fileBytes(lf) == 44 + 0xFFFFFFF0ll,
              "one frame more than a WAV file holds is refused, the file stays whole");
       t.close();
-      fs::remove_all(lf.parent_path(), ec);
+      fs::remove_all(longDir, ec);
     }
+    fs::remove_all(beside, ec);
+#if !defined(_WIN32)
+    // ---- the system itself refuses a write in the middle of a spill (EFBIG: the largest file size a process may write, set
+    // low for a moment): the spill stops and says so, the frames of the spills before it read back exactly
+    {
+      const fs::path d = base / "refused";
+      recspill::Spiller sp;
+      std::string why;
+      expect(sp.start(d.u8string(), (base / "refused.recording").u8string(), "", 8, 1, &why), "a spill starts before the system refuses a write");
+      const std::vector<float> l = wave(30'000, 0, 1, 0.5f), r = wave(30'000, 7, 2, 0.25f);
+      auto feed = [&](size_t from, size_t to) {
+        const auto at = [](const std::vector<float>& v, size_t i) { return v.begin() + static_cast<std::ptrdiff_t>(i); };
+        sp.feed(0, info(2, 32), std::vector<float>(at(l, from), at(l, to)), std::vector<float>(at(r, from), at(r, to)));
+        sp.endBatch();
+        sp.wait();
+      };
+      feed(0, 10'000);
+      const auto old = std::signal(SIGXFSZ, SIG_IGN);  // (else the system ends the process instead of refusing)
+      rlimit was{};
+      const bool limited = getrlimit(RLIMIT_FSIZE, &was) == 0;
+      rlimit low = was;
+      low.rlim_cur = 44 + 15'000 * 8;  // in the middle of the second spill
+      const bool set = limited && setrlimit(RLIMIT_FSIZE, &low) == 0;
+      feed(10'000, 20'000);
+      feed(20'000, 30'000);
+      if (set) setrlimit(RLIMIT_FSIZE, &was);
+      std::signal(SIGXFSZ, old);
+      expect(set && sp.stopped() && sp.stopErrno() == EFBIG && !sp.stopReason().empty() && sp.spills() == 1,
+             "a write the system refuses in the middle of a spill stops it (" + sp.stopReason() + ")");
+      sp.finish(false);
+      const std::vector<recspill::Take> got = recspill::readFolder(d.u8string(), &why);
+      expect(got.size() == 1 && same(got[0].L, std::vector<float>(l.begin(), l.begin() + 10'000)) &&
+                 same(got[0].R, std::vector<float>(r.begin(), r.begin() + 10'000)),
+             "the spill before it reads back exactly, nothing of the cut one");
+      fs::remove_all(d, ec);
+    }
+#endif
     // (K-779: a take is read back in pieces of 262 144 frames)
     for (const int ch : {1, 2}) {
       const fs::path d = base / "pieces", pf = d / "1-0.wav";

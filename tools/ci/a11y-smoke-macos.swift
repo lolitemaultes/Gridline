@@ -1,15 +1,19 @@
 // Gridline - K-475 A7c: the screen-reader bridge on macOS, read and driven through the Accessibility API (AXUIElement,
 // what VoiceOver uses), in CI. Starts gridline-app (shown) with an isolated config folder, then:
 //  * finds its window and, under it, the transport's "Play / pause" button (AXButton), and presses it (AXPress);
-//  * finds the master volume ("Volume", an AXSlider), reads 0.8, sets 1.0 and reads 1.0 back, then AXIncrement and
-//    AXDecrement step it (the bridge's Increment / Decrement actions, end to end);
-//  * moves keyboard focus to the Metronome (AXFocused) and reads it back as the app's focused element;
+//  * finds the master volume ("Volume", an AXSlider), reads 80 %, sets 1.0 and reads 100 % back, then AXIncrement and
+//    AXDecrement step it (the bridge's Increment / Decrement actions, end to end). Its AXValue is the text as shown
+//    ("80%"), what VoiceOver says: AccessKit gives a node's text where it has one, and the number only where not;
+//  * brings the app to the front, moves keyboard focus to the Metronome (AXFocused), and reads it back twice: from the
+//    Metronome itself and as the app's focused element (what VoiceOver follows);
 //  * quits the app through its live dev input (quit discard).
 // The process that runs this needs the Accessibility permission (System Settings > Privacy & Security >
 // Accessibility); without it every AX call fails and the script says so.
 //   swift tools/ci/a11y-smoke-macos.swift <gridline-app> <song> <work dir>
-// When there is no window it says why: whether the app still runs, its exit code, its output and its log.
+// When there is no window it says why: whether the app still runs, its exit code, its output and its log. A failed check
+// says what the API gave: the raw value, its type and the error code.
 // Exit code 0 when every check passed. Unverified until it has run on a GitHub runner (continue-on-error there).
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -74,6 +78,46 @@ func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
   var v: AnyObject?
   return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
 }
+// What the API gives for one attribute, for a failed check: the error code, the raw value and its type.
+func raw(_ e: AXUIElement, _ name: String) -> String {
+  var v: AnyObject?
+  let err = AXUIElementCopyAttributeValue(e, name as CFString, &v)
+  guard let x = v else { return "\(name): nothing, AXError \(err.rawValue)" }
+  return "\(name): \"\(x)\", type \(type(of: x)), AXError \(err.rawValue)"
+}
+func detail(_ e: AXUIElement, _ names: [String]) {
+  for n in names { print("  " + raw(e, n)) }
+}
+func settable(_ e: AXUIElement, _ name: String) -> String {
+  var can = DarwinBoolean(false)
+  let err = AXUIElementIsAttributeSettable(e, name as CFString, &can)
+  return "\(name) can be set: \(can.boolValue), AXError \(err.rawValue)"
+}
+// A slider's value as a part of 1: its text as shown ("80%"), or the number where the API gives one. nil: neither.
+func level(_ e: AXUIElement) -> Double? {
+  let v = attr(e, kAXValueAttribute as String)
+  if let s = v as? String {
+    guard s.hasSuffix("%") else { return nil }
+    guard let n = Double(s.dropLast().trimmingCharacters(in: .whitespaces)) else { return nil }
+    return n / 100
+  }
+  if let n = v as? NSNumber { return n.doubleValue }
+  return nil
+}
+func shown(_ v: Double?) -> String {
+  guard let x = v else { return "no value" }
+  return "\(x)"
+}
+func waitLevel(_ e: AXUIElement, _ seconds: Double, _ good: (Double) -> Bool) -> Double? {
+  let end = Date().addingTimeInterval(seconds)
+  var v = level(e)
+  while Date() < end {
+    if let x = v, good(x) { return v }
+    Thread.sleep(forTimeInterval: 0.3)
+    v = level(e)
+  }
+  return v
+}
 func label(_ e: AXUIElement) -> String {
   for a in [kAXTitleAttribute, kAXDescriptionAttribute] {
     if let s = attr(e, a as String) as? String, !s.isEmpty { return s }
@@ -120,51 +164,80 @@ if let win = window {
     explain()
   }
   if let vol = waitFind(win, "Volume", kAXSliderRole as String, 30) {
-    let v0 = (attr(vol, kAXValueAttribute as String) as? NSNumber)?.doubleValue ?? -1
-    check(abs(v0 - 0.8) < 1e-6, "the master volume reads 0.8 (\(v0))")
+    let about = [kAXValueAttribute as String, kAXMinValueAttribute as String, kAXMaxValueAttribute as String, kAXRoleAttribute as String,
+                 kAXTitleAttribute as String]
+    print("  " + raw(vol, kAXValueAttribute as String))
+    let v0 = level(vol)
+    let ok0 = abs((v0 ?? -1) - 0.8) < 1e-6
+    check(ok0, "the master volume reads 80 % (\(shown(v0)))")
+    if !ok0 { detail(vol, about) }
     let set = AXUIElementSetAttributeValue(vol, kAXValueAttribute as CFString, NSNumber(value: 1.0))
-    var v1 = -1.0
-    let until = Date().addingTimeInterval(10)
-    while Date() < until {
-      v1 = (attr(vol, kAXValueAttribute as String) as? NSNumber)?.doubleValue ?? -1
-      if abs(v1 - 1.0) < 1e-6 { break }
-      Thread.sleep(forTimeInterval: 0.3)
+    let v1 = waitLevel(vol, 10) { abs($0 - 1.0) < 1e-6 }
+    let ok1 = set == .success && abs((v1 ?? -1) - 1.0) < 1e-6
+    check(ok1, "set to 1.0 and read back as 100 % (\(shown(v1)))")
+    if !ok1 {
+      print("  setting it: AXError \(set.rawValue); " + settable(vol, kAXValueAttribute as String))
+      detail(vol, about)
     }
-    check(set == .success && abs(v1 - 1.0) < 1e-6, "set to 1.0 and read back (\(v1))")
     // Increment and Decrement end to end (AXIncrement / AXDecrement: the bridge's Increment / Decrement actions)
     let inc = AXUIElementPerformAction(vol, kAXIncrementAction as CFString)
-    var v2 = v1
-    let until2 = Date().addingTimeInterval(10)
-    while Date() < until2 {
-      v2 = (attr(vol, kAXValueAttribute as String) as? NSNumber)?.doubleValue ?? -1
-      if v2 > v1 + 1e-9 { break }
-      Thread.sleep(forTimeInterval: 0.3)
+    let v2 = waitLevel(vol, 10) { $0 > (v1 ?? 9) + 1e-9 }
+    let ok2 = inc == .success && v1 != nil && (v2 ?? -1) > (v1 ?? 9)
+    check(ok2, "AXIncrement steps it up (\(shown(v1)) to \(shown(v2)))")
+    if !ok2 {
+      print("  AXIncrement: AXError \(inc.rawValue)")
+      detail(vol, about)
     }
-    check(inc == .success && v2 > v1, "AXIncrement steps it up (\(v1) to \(v2))")
     let dec = AXUIElementPerformAction(vol, kAXDecrementAction as CFString)
-    var v3 = v2
-    let until3 = Date().addingTimeInterval(10)
-    while Date() < until3 {
-      v3 = (attr(vol, kAXValueAttribute as String) as? NSNumber)?.doubleValue ?? -1
-      if v3 < v2 - 1e-9 { break }
-      Thread.sleep(forTimeInterval: 0.3)
+    let v3 = waitLevel(vol, 10) { $0 < (v2 ?? -9) - 1e-9 }
+    let ok3 = dec == .success && v2 != nil && (v3 ?? 9) < (v2 ?? -9)
+    check(ok3, "AXDecrement steps it down (\(shown(v2)) to \(shown(v3)))")
+    if !ok3 {
+      print("  AXDecrement: AXError \(dec.rawValue)")
+      detail(vol, about)
     }
-    check(dec == .success && v3 < v2, "AXDecrement steps it down (\(v2) to \(v3))")
   } else {
     check(false, "the master volume (AXSlider named Volume)")
   }
-  if let met = waitFind(win, "Metronome", nil, 30) {
-    AXUIElementSetAttributeValue(met, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+  // (the toolbar's button, not the Options menu's row of the same name; AccessKit gives a button with an on state as AXCheckBox)
+  if let met = waitFind(win, "Metronome", kAXCheckBoxRole as String, 30) {
+    // as a Mac user has it: the app in front
+    if let running = NSRunningApplication(processIdentifier: proc.processIdentifier) {
+      _ = running.activate(options: [.activateAllWindows])
+    }
+    let front = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    let raised = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+    let frontBy = Date().addingTimeInterval(10)
+    while Date() < frontBy {
+      if let f = attr(axApp, kAXFrontmostAttribute as String) as? NSNumber, f.boolValue { break }
+      Thread.sleep(forTimeInterval: 0.3)
+    }
+    print("  in front: AXError \(front.rawValue), raised: AXError \(raised.rawValue); " + raw(axApp, kAXFrontmostAttribute as String))
+    let asked = AXUIElementSetAttributeValue(met, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    var own = false
     var name = ""
     let until = Date().addingTimeInterval(10)
     while Date() < until {
+      if let f = attr(met, kAXFocusedAttribute as String) as? NSNumber { own = f.boolValue }
       if let f = attr(axApp, kAXFocusedUIElementAttribute as String) { name = label(f as! AXUIElement) }
-      if name == "Metronome" { break }
+      if own && name == "Metronome" { break }
       Thread.sleep(forTimeInterval: 0.3)
     }
+    check(own, "the Metronome says it has the keyboard focus")
     check(name == "Metronome", "keyboard focus moved to the Metronome (\(name))")
+    if !own || name != "Metronome" {
+      print("  asking for it: AXError \(asked.rawValue); " + settable(met, kAXFocusedAttribute as String))
+      detail(met, [kAXFocusedAttribute as String, kAXRoleAttribute as String, kAXEnabledAttribute as String])
+      detail(axApp, [kAXFrontmostAttribute as String, kAXFocusedUIElementAttribute as String, kAXFocusedWindowAttribute as String])
+      if let f = attr(axApp, kAXFocusedUIElementAttribute as String) {
+        print("  the app's focused element:")
+        detail(f as! AXUIElement, [kAXRoleAttribute as String, kAXTitleAttribute as String, kAXDescriptionAttribute as String])
+      }
+      detail(win, [kAXMainAttribute as String, kAXFocusedAttribute as String, "AXFocusedUIElement"])
+    }
   } else {
-    check(false, "the Metronome")
+    check(false, "the toolbar's Metronome (AXCheckBox)")
+    if let other = find(win, "Metronome", nil) { detail(other, [kAXRoleAttribute as String, kAXTitleAttribute as String]) }
   }
 }
 try? "0 quit discard\n".write(toFile: live, atomically: true, encoding: .utf8)

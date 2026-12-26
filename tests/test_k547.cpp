@@ -40,7 +40,7 @@
 #include <dlfcn.h>
 #endif
 #include "Check.h"
-#include "clap/HeavyProbe.h"
+#include "common/HeavyProbeOf.h"
 #include "Hermetic.h"
 #include "core/AudioBuffer.h"
 #include "core/Document.h"
@@ -86,16 +86,7 @@ bool registerHeavy() {
 }
 
 GridlineHeavyProbe* heavyProbe() {
-  static GridlineHeavyProbe* pr = [] {
-#if defined(_WIN32)
-    void* h = host::dl::open(GRIDLINE_CLAP_HEAVYPLUG, nullptr, true);
-    void* f = h ? host::dl::sym(h, "gridline_heavy_probe") : nullptr;
-    return f ? host::toFunction<GridlineHeavyProbe* (*)()>(f)() : nullptr;
-#else
-    void* h = dlopen(GRIDLINE_CLAP_HEAVYPLUG, RTLD_NOW);
-    return h ? reinterpret_cast<GridlineHeavyProbe* (*)()>(dlsym(h, "gridline_heavy_probe"))() : nullptr;
-#endif
-  }();
+  static GridlineHeavyProbe* pr = test::heavyProbeOf(GRIDLINE_CLAP_HEAVYPLUG);
   return pr;
 }
 

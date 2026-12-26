@@ -110,7 +110,7 @@
   </supports>
 
   <releases>
-    <release version="0.8.0" date="2026-12-25">
+    <release version="0.8.0" date="2026-12-26">
       <url type="details">https://github.com/lolitemaultes/Gridline/releases/tag/v0.8.0</url>
       <description>
         <p>The Score, your notes as written music, with sheet music as PDF and MusicXML; Scribe, which edits the notes inside a recording; surround mixing in 5.1 and 7.1 with 3D headphones; Furrow, a new effect of moving notches; a clearer Mixer, Device chain and Braid; Versions, crash recovery and a safe mode that keep your work; Capture, record setups, comp versions and controller lanes; a Browser that finds similar sounds; new, clearer voices in the Speech window; every Gridline Suite plugin as a download of its own; every dialog by keyboard and names for screen readers; less processor use with installed plugins and large songs; and many fixes.</p>

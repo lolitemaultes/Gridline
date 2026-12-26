@@ -96,6 +96,7 @@ struct FileOps {
   // the system had refused, throwing ends the swap as a crash would (nothing after it runs).
   std::function<bool(const std::string& step)> before = [](const std::string&) { return true; };
   bool atomicExchange = true;  // use the system's exchange call where there is one
+  bool hardLinks = true;       // false: as on a FAT or exFAT stick, which has none
 };
 uint64_t fileId(const std::string& path);  // inode, or the NTFS file index on Windows (0: none)
 bool exchangePaths(const std::string& a, const std::string& b);  // atomic, false when not supported

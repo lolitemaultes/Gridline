@@ -845,7 +845,7 @@ void audioClipMenu(App& a, ObjectId id, bool withEdit) {
   compMenu(a, clip);
   {
   const cliplockui::Rows lock(a, id);  // K-581
-  if (ImGui::BeginMenu(i18n::tr("Time stretch"))) {
+  if (ImGui::BeginMenu(i18n::tr("Time stretch"), !lock.locked())) {
     const Channel* ch = s.channel(clip.source);
     const bool keep = ch && ch->plugin.params.size() > static_cast<size_t>(pp::SmpStretchMode) && ch->plugin.params[pp::SmpStretchMode] >= 0.5f;
     const stretch::Mode cur = ch && ch->plugin.params.size() > static_cast<size_t>(pp::SmpStretchMode)

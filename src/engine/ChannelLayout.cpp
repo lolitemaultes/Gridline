@@ -110,4 +110,34 @@ void toWavOrder(float* data, uint64_t frames, unsigned channels, const Layout& l
   if (n == channels) reorder(data, frames, channels, from);
 }
 
+bool namesFrontPair(const std::vector<uint32_t>& speakers) {
+  return std::count(speakers.begin(), speakers.end(), L) == 1 && std::count(speakers.begin(), speakers.end(), R) == 1;
+}
+
+void sortDecoded(float* data, uint64_t frames, const std::vector<uint32_t>& speakers) {
+  const size_t channels = speakers.size();
+  if (channels < 3 || channels > 8 || !namesFrontPair(speakers)) return;
+  int from[8];
+  bool used[8] = {};
+  unsigned n = 0;
+  for (uint32_t s : {L, R, C, LFE, Rls, Rrs, Lc, Rc, Cs, Ls, Rs, Lsd, Rsd})
+    for (size_t c = 0; c < channels; ++c)
+      if (speakers[c] == s && !used[c]) from[n++] = static_cast<int>(c), used[c] = true;
+  for (size_t c = 0; c < channels; ++c)
+    if (!used[c]) from[n++] = static_cast<int>(c);
+  reorder(data, frames, static_cast<unsigned>(channels), from);
+}
+
+std::vector<uint32_t> streamOrder(unsigned channels) {
+  switch (channels) {
+    case 3: return {C, L, R};
+    case 4: return {C, L, R, Cs};
+    case 5: return {C, L, R, Ls, Rs};
+    case 6: return {C, L, R, Ls, Rs, LFE};
+    case 7: return {C, L, R, Ls, Rs, Cs, LFE};
+    case 8: return {C, Lc, Rc, L, R, Ls, Rs, LFE};
+    default: return {};
+  }
+}
+
 }  // namespace gl::chanlayout

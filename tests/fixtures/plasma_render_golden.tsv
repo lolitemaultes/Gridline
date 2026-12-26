@@ -1,66 +1,66 @@
-mac-x64	preset Init	95f33f17df116b7b
-mac-x64	preset Supersaw Lead	27937e633b6cc339
-mac-x64	preset Reese Growl	450f94cc8d3a0c3c
-mac-x64	preset Glass Pluck	ea9e8a34bdc42802
-mac-x64	preset Warm Pad	85edf821b3172908
-mac-x64	preset Sub Bass	0b564cea33808dd7
-mac-x64	preset Acid Line	a6f09cdfc2d409d6
-mac-x64	preset Bell Keys	e4acea2047e0ad84
-mac-x64	preset Wobble Bass	1bb7266ae7d2cb83
-mac-x64	preset Noise Riser	6cdae8b1c96f631f
-mac-x64	preset Hollow Organ	6bfd5b355c524f4b
-mac-x64	preset FM Bass	62f28d4276fd9747
-mac-x64	preset Granular Cloud	cb6dc9cd150b9e13
-mac-x64	preset Arp Sequence	d326d561aa7bd84f
-mac-x64	preset Spectral Choir	b59f57efa20373fe
-mac-x64	preset Kick Drum	69e5e91edfea0c93
-mac-x64	preset Snare Noise	94f401bbe1c7813e
-mac-x64	preset Hyper Stab	5531f2ba776154cc
-mac-x64	preset Formant Talker	937b962a0f9c5387
-mac-x64	preset Sync Lead	b8a088b0ef42238b
-mac-x64	preset Chaos Texture	33299677088e6a80
-mac-x64	preset Clean Keys	dd839fbe42ac974a
-mac-x64	preset Tape Lo-Fi Chords	d5db7924165fba5b
-mac-x64	preset Frequency Shift FX	9b2d1a2ba4ea9793
+mac-x64	preset Init	564852a046403c17
+mac-x64	preset Supersaw Lead	52c4932e7530eafc
+mac-x64	preset Reese Growl	3e6b337eae995148
+mac-x64	preset Glass Pluck	0155dfa5e7ca2c5c
+mac-x64	preset Warm Pad	0766046771c427a6
+mac-x64	preset Sub Bass	a9f6f505f1c2c76b
+mac-x64	preset Acid Line	c987a14fc1447851
+mac-x64	preset Bell Keys	135899f7f342dc6a
+mac-x64	preset Wobble Bass	f1cb72952dd8d669
+mac-x64	preset Noise Riser	d3d8d58fd3a9885d
+mac-x64	preset Hollow Organ	21f8e0177affeaaf
+mac-x64	preset FM Bass	4dd1225834bb3dff
+mac-x64	preset Granular Cloud	5523f55c210b1a4d
+mac-x64	preset Arp Sequence	3e72e24a69463c71
+mac-x64	preset Spectral Choir	22d24291962ed5ce
+mac-x64	preset Kick Drum	59a39783bc00c8a3
+mac-x64	preset Snare Noise	87fe5d58484dad0f
+mac-x64	preset Hyper Stab	c9c726410e893bc1
+mac-x64	preset Formant Talker	bc949d4feb212cd9
+mac-x64	preset Sync Lead	a545161c2efb1e1e
+mac-x64	preset Chaos Texture	f9103d075dba5169
+mac-x64	preset Clean Keys	3b54d358feefb251
+mac-x64	preset Tape Lo-Fi Chords	e9f9eca10ce4ea14
+mac-x64	preset Frequency Shift FX	62f75e08418f98ef
 mac-x64	data Clip Groove	260a5d47e76e0feb
 mac-x64	data Drawn Wobble	6a8c52a04321823f
 mac-x64	data Drawn Glass	c6d88561462a0dcd
 mac-x64	data Pattern Arp	be7ad29a738dc0bd
 mac-x64	data Soft Touch Keys	94601d995e10903f
-mac-x64	preset Init (ultra)	92c2a90c9b2fadef
-mac-x64	preset Glass Pluck (ultra)	9136eb405767b077
-mac-x64	preset Acid Line (ultra)	03a46cb7422e9300
-mac-x64	preset Noise Riser (ultra)	78a1d897a7908633
-mac-x64	preset Granular Cloud (ultra)	57bb7c5ae496e181
-mac-x64	preset Kick Drum (ultra)	f0196d6562dd5103
-mac-x64	preset Formant Talker (ultra)	00b9d1befa8b7867
-mac-x64	preset Clean Keys (ultra)	117e2d568dc01d4f
+mac-x64	preset Init (ultra)	cf77ea016e68a963
+mac-x64	preset Glass Pluck (ultra)	6d3f7b7d179578a1
+mac-x64	preset Acid Line (ultra)	298da02c8e55eca5
+mac-x64	preset Noise Riser (ultra)	447b19736981376c
+mac-x64	preset Granular Cloud (ultra)	56e7b92372093c39
+mac-x64	preset Kick Drum (ultra)	d2fe11de89bbeb37
+mac-x64	preset Formant Talker (ultra)	15b70951fb905442
+mac-x64	preset Clean Keys (ultra)	846d085dc19e1142
 mac-x64	data Clip Groove (ultra)	f83609cafe63f89f
 mac-x64	data Pattern Arp (ultra)	113f986dbd682190
-mac-x64	preset Init (links)	ddd8444bd7ebed83
-mac-x64	preset Supersaw Lead (links)	1d7446617eb44096
-mac-x64	preset Reese Growl (links)	2ee45fe8268a9653
-mac-x64	preset Glass Pluck (links)	8b95e50c94850031
-mac-x64	preset Warm Pad (links)	eadb586314bc77e3
-mac-x64	preset Sub Bass (links)	1bffb18423e4fb6b
-mac-x64	preset Acid Line (links)	d10e79bae440e503
-mac-x64	preset Bell Keys (links)	bf885b4c562eb8f8
-mac-x64	preset Wobble Bass (links)	6e233ba72c0e8f0f
-mac-x64	preset Noise Riser (links)	31aad93dd6ad21d3
-mac-x64	preset Hollow Organ (links)	9d527c6107de8e78
-mac-x64	preset FM Bass (links)	ed01ef2367291117
-mac-x64	preset Granular Cloud (links)	6444185ef074820d
-mac-x64	preset Arp Sequence (links)	5330eee6bfa6713e
-mac-x64	preset Spectral Choir (links)	b52e0358eb9e1f03
-mac-x64	preset Kick Drum (links)	0d0ee1b9774a78ef
-mac-x64	preset Snare Noise (links)	699ca0c9d9bb682c
-mac-x64	preset Hyper Stab (links)	09f8e8c3d6f51dd6
-mac-x64	preset Formant Talker (links)	fa7f7c0e393dcc62
-mac-x64	preset Sync Lead (links)	02e5ef72782cd3d0
-mac-x64	preset Chaos Texture (links)	4f166197c259b7d4
-mac-x64	preset Clean Keys (links)	293d240c8d27571d
-mac-x64	preset Tape Lo-Fi Chords (links)	7c8605349c5fe7a1
-mac-x64	preset Frequency Shift FX (links)	ada5c51510b06dec
+mac-x64	preset Init (links)	2c949fbe98fe4ee3
+mac-x64	preset Supersaw Lead (links)	d002fe99f775ba87
+mac-x64	preset Reese Growl (links)	4c5e11e743bba620
+mac-x64	preset Glass Pluck (links)	78e6218d4e5fd95c
+mac-x64	preset Warm Pad (links)	f3e0cd9e3255170e
+mac-x64	preset Sub Bass (links)	cb3073b3ffcc7e8b
+mac-x64	preset Acid Line (links)	3e06a5132b927161
+mac-x64	preset Bell Keys (links)	b5e4b36c14ed81ff
+mac-x64	preset Wobble Bass (links)	9e0b37cacb51e800
+mac-x64	preset Noise Riser (links)	08d0fd01e099926d
+mac-x64	preset Hollow Organ (links)	17810acd9ab4b23c
+mac-x64	preset FM Bass (links)	b30714e1434a47af
+mac-x64	preset Granular Cloud (links)	9784322409d03db5
+mac-x64	preset Arp Sequence (links)	c207f5da4828da66
+mac-x64	preset Spectral Choir (links)	727a9a2732f1ce1e
+mac-x64	preset Kick Drum (links)	0e70b353fed8320b
+mac-x64	preset Snare Noise (links)	90b9589ec89de04a
+mac-x64	preset Hyper Stab (links)	605b4af5e131b52e
+mac-x64	preset Formant Talker (links)	e76a8551cdc8a904
+mac-x64	preset Sync Lead (links)	7b61a8dcf9e59c2d
+mac-x64	preset Chaos Texture (links)	affa139c4a98c22b
+mac-x64	preset Clean Keys (links)	2477c72ec98cea63
+mac-x64	preset Tape Lo-Fi Chords (links)	fa5684a50adcbabe
+mac-x64	preset Frequency Shift FX (links)	71c83195fdd138df
 mac-x64	data Clip Groove (links)	673beecc50f0bd43
 mac-x64	data Drawn Wobble (links)	7a9188e1b439c345
 mac-x64	data Drawn Glass (links)	24580d480b0a36ce

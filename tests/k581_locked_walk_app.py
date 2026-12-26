@@ -11,6 +11,8 @@
 #   rows      a row that changes the clips while the track is free is off while it is locked
 #   said      a command that would have changed the clips says that the track is locked
 #   window    the Audio clip window's buttons do nothing to a locked clip
+#   closed    a greyed submenu of a locked clip does not open, by pointing, clicking or the keyboard
+#   clean     no run makes ImGui report an error (its red box shows in the user's window too)
 # A new command or row is walked without being named here.
 #   python3 k581_locked_walk_app.py <gridline-app> <out dir> [filter]
 import concurrent.futures as cf, json, math, os, re, shutil, struct, subprocess, sys, wave
@@ -27,6 +29,7 @@ def part(name):
 PPQ, BAR = 96, 384
 AUDIO, AUDIO2, PATTERN, PATTERN2, AUTO, AUTO2 = 901, 902, 903, 904, 905, 906
 fails = checks = 0
+IMGUI = {}  # ImGui's own errors: the first run that made each
 
 
 def check(ok, what, more=""):
@@ -114,6 +117,8 @@ def run(tag, kind, locked, script, end):
     r = subprocess.run([APP, path, "--hidden", "--no-ui-sounds", "--no-update-check", "--fixed-dt", "16", "--size", "1440x900", "--hide", "rack",
                         "--frames", str(end + 6), "--dev-input", os.path.join(out, "in.txt")], env=env, capture_output=True, text=True, timeout=180)
     open(os.path.join(out, "run.log"), "w").write(r.stdout + "\n---- stderr ----\n" + r.stderr)
+    for line in re.findall(r"\[imgui-error\] (In window.*)", r.stdout + r.stderr):
+        IMGUI.setdefault(line, tag + (", locked" if locked else ", free"))
     return r.returncode, r.stdout
 
 
@@ -272,6 +277,18 @@ def main():
         free, held = discover(kind, False), discover(kind, True)
         want = 30 if kind == "audio" else 15 if kind == "pattern" else 6
         check(len(free) >= want, "the %s clip's menu has its rows (%d)" % (kind, len(free)), list(free))
+        subs = sorted({p[:k] for p in free for k in range(1, len(p))} & {p for p, on in held.items() if not on})
+        with cf.ThreadPoolExecutor(JOBS) as ex:
+            jobs = []
+            for p in subs if not ONLY else []:
+                s, f = menu(kind, p)
+                s += "%d popuprows\n%d down 0\n%d up 0\n%d popuprows\n%d key right\n%d key enter\n%d popuprows\n" % tuple(f + k for k in (0, 1, 2, 8, 9, 13, 19))
+                jobs.append((p, f, ex.submit(run, "sub " + kind + " " + " ".join(p), kind, True, s, f + 21)))
+            for p, f, j in jobs:
+                rc, log = j.result()
+                above = {r[0] for r in seen_rows[(kind, True, p[:-1])]}
+                got = [[r[0] for r in rows(log, f + k) if r[0] not in above] for k in (0, 8, 19)]
+                check(rc == 0 and rows(log, f) and not any(got), "%s menu, %s: a greyed submenu stays shut (pointed at, clicked, keys)" % (kind, " > ".join(p)), got)
         paths = [p for p, on in free.items() if on and ONLY in " > ".join(p)]
         with cf.ThreadPoolExecutor(JOBS) as ex:
             jobs = [(p, ex.submit(act, kind, False, p), ex.submit(act, kind, True, p) if held.get(p) else None) for p in paths]
@@ -300,6 +317,14 @@ def main():
         check("not shown" not in got[0][1] + got[1][1], "window, %s: is there" % label)
         r = judge("window, " + label, label, *got)
         acted += 1 if isinstance(r, tuple) and r[1] else 0
+    # ---- its Edit audio menu: greyed groups stay shut
+    if part("window") and not ONLY:
+        s = "11 dump\n12 clipeditor open %d\n18 clipeditor tab 0\n24 clipeditor editmenu\n32 popuprows\n" % AUDIO
+        groups = [r[0] for r in rows(run("edit audio", "audio", True, s, 36)[1], 32)]
+        for g in ("Cut and silence", "Level and fades", "Repair", "Time and pitch", "Effects", "Stereo"):
+            rc, log = run("edit audio " + g, "audio", True, s + '34 atitem "%s"\n42 popuprows\n44 down 0\n45 up 0\n52 popuprows\n' % g, 56)
+            got = [r[0] for k in (42, 52) for r in rows(log, k) if r[0] not in groups]
+            check(rc == 0 and g in groups and rows(log, 42) and rows(log, 52) and not got, "Edit audio, %s: a greyed submenu stays shut" % g, (groups, got))
     # ---- the tools on its large waveform: (tool, from, to)
     for label, tool, frm, to in (("gain line", 0, (500, 307), (500, 350)), ("clip end", 0, (1109, 420), (1000, 420)), ("warp tool", 1, (500, 420), (540, 420)), ("slip tool", 2, (500, 420), (420, 420)),
                                  ("fade tool", 3, (300, 420), (100, 420)), ("slice tool", 4, (500, 420), (500, 420)), ("pencil tool", 5, (500, 420), (500, 380))):
@@ -313,6 +338,7 @@ def main():
         check(isinstance(r, tuple) and r[0], "waveform, %s: changes a free track's clip" % label)
         acted += 1 if isinstance(r, tuple) and r[1] else 0
     check(ONLY or acted >= WANT[PART], "the walk has something to do: %d of its steps change the clips of a free track" % acted)
+    check(not IMGUI, "no ImGui error in any run", "\n   ".join("%s (%s)" % e for e in IMGUI.items()))
     print("%d checks, %d failed" % (checks, fails))
     sys.exit(1 if fails else 0)
 

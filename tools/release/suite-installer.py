@@ -39,6 +39,7 @@ Public text only: no task numbers, no other products.
 """
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -861,6 +862,20 @@ def _own_files_test(check, what, install, uninstall, folder, share, tmp):
     check(rc == 0 and real(plasma) and plasma in text, what + ": with a cut-off list uninstall deletes nothing: " + text)
 
 
+def _tar_reads_xz(tmp):
+    """Whether this system's tar unpacks a .tar.xz as the macOS finish script asks it to (tar -xJf)."""
+    d = os.path.join(tmp, "tar-xz")
+    os.makedirs(d)
+    path = os.path.join(d, "probe.tar.xz")
+    with tarfile.open(os.path.join(d, "probe.tar"), "w") as t:
+        ti = tarfile.TarInfo("probe")
+        ti.size = 1
+        t.addfile(ti, io.BytesIO(b"x"))
+    _xz(os.path.join(d, "probe.tar"), path)
+    r = subprocess.run(["tar", "-xJf", path, "-C", d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return r.returncode == 0 and os.path.isfile(os.path.join(d, "probe"))
+
+
 def self_test():
     fails = []
 
@@ -1061,8 +1076,11 @@ def self_test():
               "the Distribution offers this-user installs, plugins and formats")
         check(dist.index('line choice="begin"') < dist.index('line choice="payload"') < dist.index('line choice="formats"')
               < dist.index('line choice="finish"'), "begin first, then the payload, finish last")
-        # (a shell script for macOS; as the .run above it cannot run on Windows)
-        if os.name != "nt":
+        # (a shell script for macOS; as the .run above it cannot run on Windows, nor with a tar that reads no
+        # .tar.xz: OpenBSD's; a Mac's does)
+        if os.name != "nt" and not _tar_reads_xz(tmp):
+            print("suite-installer self-test: skipped: the macOS finish script (this system's tar has no -J)")
+        elif os.name != "nt":
             mac_src = os.path.join(tmp, "in", "macos")
             for m in cat:
                 for fmt in ("vst3", "clap", "component"):
@@ -1240,6 +1258,34 @@ def release_installer_names(version):
     return out
 
 
+def _mac_built(bundle, file):
+    """Whether the build made this macOS bundle: its program and its Info.plist are there. (Configuring already
+    writes every plugin's folder; the default build fills only those of gridline_singles_sample.)"""
+    exe, plist = os.path.join(bundle, "Contents", "MacOS", file), os.path.join(bundle, "Contents", "Info.plist")
+    return all(os.path.isfile(p) and os.path.getsize(p) > 0 for p in (exe, plist))
+
+
+def _show_bundle(bundle):
+    """What is in a bundle that failed: every file with its size, its Info.plist, codesign's own words."""
+    print("# %s" % bundle)
+    for d, _, ns in sorted(os.walk(bundle)):
+        for n in sorted(ns):
+            p = os.path.join(d, n)
+            print("#   %o %10d %s" % (os.lstat(p).st_mode & 0o777, os.lstat(p).st_size, os.path.relpath(p, bundle)))
+    plist = os.path.join(bundle, "Contents", "Info.plist")
+    if os.path.isfile(plist):
+        with open(plist, encoding="utf-8", errors="replace") as f:
+            print("#   Info.plist: " + f.read().replace("\n", " ")[:3000])
+    else:
+        print("#   no Info.plist")
+    with tempfile.TemporaryDirectory() as tmp:  # (signed in a copy: the installer's print is of what it placed)
+        copy = os.path.join(tmp, os.path.basename(bundle))
+        shutil.copytree(bundle, copy, symlinks=True)
+        for args in (["-dvvv"], ["--force", "--sign", "-"]):
+            r = subprocess.run(["codesign"] + args + [copy], capture_output=True, text=True)
+            print("#   codesign %s: exit %d: %s" % (" ".join(args), r.returncode, (r.stdout + r.stderr).strip().replace("\n", " | ")))
+
+
 def real_test(suite, singles_dir, cli):
     """macOS: the real .pkg made from this build's own plugin files (the plugins the build made in every
     format). The .pkg is built and taken apart; its finish step runs on a scratch Plug-Ins folder with
@@ -1254,7 +1300,7 @@ def real_test(suite, singles_dir, cli):
     sname = SUITES[suite]["name"]
     catalogue = json.loads(subprocess.run([cli, "suite-info", suite, "--json"], check=True, capture_output=True, text=True).stdout)
     fmts = ("vst3", "clap", "component")
-    built = [m for m in catalogue if all(os.path.exists(single_path(singles_dir, sname, f, m)) for f in fmts)]
+    built = [m for m in catalogue if all(_mac_built(single_path(singles_dir, sname, f, m), file_of(m)) for f in fmts)]
     check(len(built) > 0, "%s: %d of %d plugins built in every format" % (sname, len(built), len(catalogue)))
     if not built:
         return 1
@@ -1264,7 +1310,7 @@ def real_test(suite, singles_dir, cli):
         out = os.path.join(tmp, "out")
         name = build_pkg(suite, "0.0.0", built, singles_dir, out)
         size = os.path.getsize(os.path.join(out, name))
-        check(size > 100000, "%s built (%.1f MB)" % (name, size / 1e6))
+        check(size > 100000, "%s built from %s (%d bytes)" % (name, ", ".join(file_of(m) for m in built), size))
         ex = os.path.join(tmp, "expanded")
         subprocess.run(["pkgutil", "--expand", os.path.join(out, name), ex], check=True)
         parts = os.listdir(ex)
@@ -1299,6 +1345,9 @@ def real_test(suite, singles_dir, cli):
                 check(os.path.isdir(b), "%s is installed" % os.path.relpath(b, plug))
                 v = subprocess.run(["codesign", "--verify", "--deep", "--strict", b], capture_output=True, text=True)
                 check(v.returncode == 0, "%s: its ad-hoc signature verifies %s" % (os.path.relpath(b, plug), v.stderr.strip()))
+                check(_mac_built(b, file_of(m)), "%s: its program and Info.plist are in it" % os.path.relpath(b, plug))
+                if v.returncode != 0:
+                    _show_bundle(b)
         unin = os.path.join(sup, "Uninstall %s.command" % sname)
         subprocess.run(["sh", unin], capture_output=True, text=True)
         left = [os.path.join(d, n) for d, _, ns in os.walk(plug) for n in ns]

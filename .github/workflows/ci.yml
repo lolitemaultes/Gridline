@@ -250,7 +250,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 210  # (macOS Intel: about 90 min to build, 60 to test)
+    timeout-minutes: 350  # (macOS Intel: 90 to 125 min to build, 90 to test)
     strategy:
       fail-fast: false
       matrix:
@@ -262,7 +262,12 @@ jobs:
       - run: sh tools/ci/install-deps.sh brew
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_WERROR=ON -DGRIDLINE_GUI_TESTS=OFF
       - run: cmake --build build -j4 -- -k 0
-      - run: ctest --test-dir build -j3 --timeout 1500 --output-on-failure
+        id: build
+      - name: Audio Units in a subfolder of Components (does macOS find them?)
+        timeout-minutes: 20
+        run: bash tools/ci/check-au-folder.sh "build/plugins/singles/Components/Gridline Suite/Mute.component"
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}  # (also when the step above is red)
+        run: ctest --test-dir build -j3 --timeout 1500 --output-on-failure
       - run: bash tools/ci/smoke.sh build/gridline
       - name: Engine benchmark (report only)
         continue-on-error: true
@@ -271,12 +276,24 @@ jobs:
   macos-universal:
     name: macOS universal2 (bundled SDL2)
     runs-on: macos-15
-    timeout-minutes: 210
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+      - name: Room on the disk
+        # About 1,000 test programs, each for two processors, need more than the runner has free: the Xcode versions
+        # this job does not use go (as in release.yml).
+        run: |
+          df -h /System/Volumes/Data
+          keep="$(cd "$(xcode-select -p)/../.." && pwd -P)"
+          for x in /Applications/Xcode*.app; do
+            if [ ! -L "$x" ] && [ "$x" != "$keep" ]; then sudo rm -rf "$x"; fi
+          done
+          df -h /System/Volumes/Data
       - run: brew install --quiet ninja || true
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_BUNDLED_SDL2=ON "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DGRIDLINE_GUI_TESTS=OFF
       - run: cmake --build build -j4 -- -k 0
+      - run: df -h /System/Volumes/Data
+        if: always()
       - name: Both architectures present
         run: |
           lipo -archs build/gridline | grep -q 'x86_64 arm64\|arm64 x86_64'
@@ -339,7 +356,7 @@ jobs:
   bsd:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 210
+    timeout-minutes: 350  # (OpenBSD and NetBSD in a virtual machine: 90 to 110 min to build, about 2.5 h to test)
     strategy:
       fail-fast: false
       matrix:

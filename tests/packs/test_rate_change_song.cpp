@@ -107,7 +107,8 @@ Found run(const PluginInfo& info) {
       int block;
     };
     ProgramBuilder pb;
-    AudioEngine eng(192000);
+    const auto engine = std::make_unique<AudioEngine>(192000);  // (not on the stack: a Mac's threads have 512 KB)
+    AudioEngine& eng = *engine;
     std::vector<float> L(1024), R(1024);
     bool first = true;
     for (const Device d : {Device{192000, 480}, {44100, 256}, {96000, 1024}, {16000, 160}, {48000, 512}, {22050, 333}, {44100, 480}}) {

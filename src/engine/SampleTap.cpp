@@ -1,5 +1,6 @@
 // Gridline - J-219: sample coverage tap (see SampleTap.h).
 #include "SampleTap.h"
+#include "WaitClock.h"
 #include <algorithm>
 #include <cmath>
 #include "Sample.h"
@@ -268,6 +269,16 @@ void markRange(Slot* slot, double a, double b, bool cue) {
 }  // namespace
 
 bool active() { return t_pass != nullptr; }
+
+void touchThread() {
+  // (written back through volatile: the compiler may not leave it out)
+  const auto touch = [](auto& v) {
+    volatile auto& x = v;
+    const auto was = x;
+    x = was;
+  };
+  touch(t_pass), touch(t_owner), touch(t_tick), touch(t_outFrame), touch(t_rate), touch(t_sub), touch(waits::counter());
+}
 
 Slot* slotFor(const Sample* s) {
   PassData* d = t_pass;

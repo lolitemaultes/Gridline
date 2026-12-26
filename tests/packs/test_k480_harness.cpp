@@ -92,6 +92,17 @@ const Golden kRender[] = {
     {"tests/fixtures/k538_v7_store/v/20261211T150000Z-000003-4890.gridline", 0xf3cb773e5c2fc383ull},
 };
 
+// The demo render of that digest again, as four sums (checked wherever the digest fits). NetBSD's C library rounds the last
+// digit of cos, exp and pow differently: a last digit changed in any one of them changes the demo's digest and no other,
+// by 1e-7 at most and about -170 dB in all. There the sums must fit within -140 dB; every other song, and the
+// demo on every other system, stays bit for bit.
+const Sketch kDemoSums = {-89.937158576695595, -50.990042692592425, 61.657826777297942, 45.783536026373554};
+#if defined(__NetBSD__) || defined(GRIDLINE_TEST_OTHER_MATHS)
+constexpr bool kOtherMaths = true;
+#else
+constexpr bool kOtherMaths = false;
+#endif
+
 bool songFor(const std::string& n, Song& s) {
   if (n == "<empty>") return s = makeEmptySong(), true;
   if (n == "<demo>") return s = makeDemoTrack(), true;
@@ -106,8 +117,18 @@ void testRenderGoldens() {
       expect(false, (std::string("render golden: loads ") + g.name).c_str());
       continue;
     }
-    const uint64_t d = renderDigest(s);
-    if (d != g.digest) std::printf("# %s renders as 0x%016llx\n", g.name, static_cast<unsigned long long>(d));
+    Sketch k{};
+    const uint64_t d = renderDigest(s, 4.0, 44100, &k);
+    if (d != g.digest) std::printf("# %s renders as 0x%016llx, sums %.17g %.17g %.17g %.17g\n", g.name, static_cast<unsigned long long>(d), k[0], k[1], k[2], k[3]);
+    if (std::string(g.name) == "<demo>") {
+      const double apart = apartDb(k, kDemoSums, 4.0 * 44100 * 2);
+      if (d == g.digest) expect(apart < -300, "surround off: the demo's sums belong to the render its digest stands for");
+      if (d != g.digest && kOtherMaths) {
+        std::printf("# <demo> differs from the recorded render by %.0f dB\n", apart);
+        expect(apart < -140, "surround off: the demo as before, but for the last digit of this system's cos, exp and pow");
+        continue;
+      }
+    }
     expect(d == g.digest, (std::string("surround off: renders bit for bit as before: ") + g.name).c_str());
   }
   Song demo = makeDemoTrack();

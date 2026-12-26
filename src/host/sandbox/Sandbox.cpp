@@ -33,6 +33,9 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/event.h>
+#endif
 #endif
 #include "../Dylib.h"
 #include "../PluginPrefs.h"
@@ -542,6 +545,8 @@ class SandboxBackend final : public Backend {
 #if defined(_WIN32)
     if (waitTimer_ != -1) CloseHandle(handleOf(waitTimer_));
     if (fineClock_) fineClock(false);
+#elif defined(__APPLE__)
+    if (waitQueue_ != -1) ::close(waitQueue_);
 #endif
     // The child exits on EOF; give it a moment, then make sure.
     for (int i = 0; i < 100 && !exited_.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1251,8 +1256,7 @@ class SandboxBackend final : public Backend {
 #if defined(_WIN32)
           waitDone(leftMs);
 #else
-          pollfd pf{static_cast<int>(done_.r), POLLIN, 0};
-          ::poll(&pf, 1, leftMs);
+          waitDone(leftMs);
           drainDone();
 #endif
           continue;
@@ -1298,6 +1302,29 @@ class SandboxBackend final : public Backend {
       }
     }
     WaitForSingleObject(handleOf(done_.r), static_cast<DWORD>(ms));
+  }
+#else
+  // (audio thread) Asleep until the child's "done" byte, at most `ms`.
+  void waitDone(int ms) {
+#if defined(__APPLE__)
+    // macOS may end a time-out late to join it with others (timer coalescing), poll()'s too; how late depends on the
+    // thread, and the audio thread here is not always a real-time one. A timer marked critical is kept on time, so the
+    // queue waits for that one and the byte. (Taken away when the byte came first, or it would end the next wait early.)
+    if (waitQueue_ != -1) {
+      struct kevent set, got[2];
+      EV_SET(&set, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_CRITICAL, ms, nullptr);
+      const int n = ::kevent(waitQueue_, &set, 1, got, 2, nullptr);
+      if (n > 0 && (got[0].flags & EV_ERROR) == 0) {
+        if (n == 1 && got[0].filter == EVFILT_READ) {
+          EV_SET(&set, 1, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+          ::kevent(waitQueue_, &set, 1, nullptr, 0, nullptr);
+        }
+        return;
+      }
+    }
+#endif
+    pollfd pf{static_cast<int>(done_.r), POLLIN, 0};
+    ::poll(&pf, 1, ms);
   }
 #endif
   // K-277 (audio thread): the "done" bytes waiting (non-blocking reads); Windows: the event reset.
@@ -1388,6 +1415,14 @@ class SandboxBackend final : public Backend {
     rpc_ = Chan{sv[0], sv[0]};
     wake_ = Chan{-1, pp[1]};
     done_ = Chan{dp[0], -1};
+#if defined(__APPLE__)
+    if (const int q = ::kqueue(); q >= 0) {  // see waitDone; without it poll() waits, as elsewhere
+      struct kevent byte;
+      EV_SET(&byte, static_cast<uintptr_t>(dp[0]), EVFILT_READ, EV_ADD, 0, 0, nullptr);
+      if (::kevent(q, &byte, 1, nullptr, 0, nullptr) == 0) waitQueue_ = q;
+      else ::close(q);
+    }
+#endif
     childRpc = Chan{sv[1], sv[1]};
     childWake = Chan{pp[0], -1};
     childDone = Chan{-1, dp[1]};
@@ -1594,6 +1629,8 @@ class SandboxBackend final : public Backend {
 #if defined(_WIN32)
   std::intptr_t waitTimer_ = -1;  // K-770: ends waitDone on time (-1: this Windows has none ...
   bool fineClock_ = false;        // ... and was asked for clock steps of 1 ms instead)
+#elif defined(__APPLE__)
+  int waitQueue_ = -1;  // ends waitDone on time: a kqueue with the "done" pipe and a timer (-1: poll() waits)
 #endif
   platform::Process proc_;
   std::thread watcher_;

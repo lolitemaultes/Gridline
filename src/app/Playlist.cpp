@@ -960,7 +960,7 @@ static void clipPlaybackMenu(App& a, ObjectId id) {
   const Clip* c = s.clip(id);
   if (!c) return;
   const cliplockui::Rows lock(a, id);  // K-581
-  if (c->kind == ClipKind::Pattern && ImGui::BeginMenu(i18n::tr("Playback"))) {  // K-112b3: how this clip plays its pattern
+  if (c->kind == ClipKind::Pattern && ImGui::BeginMenu(i18n::tr("Playback"), !lock.locked())) {  // K-112b3: how this clip plays its pattern
     auto drag = [&](const char* wid, const char* label, int v, int lo, int hi, const char* fmt, uint64_t key, auto set) {
       ImGui::SetNextItemWidth(170);
       if (ImGui::DragInt(wid, &v, 0.25f, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp)) a.doc.editClip(id, label, [v, set](Clip& k) { set(k, v); }, key);
@@ -1075,7 +1075,7 @@ static bool audioClipLevelMenu(App& a, ObjectId id) {
   const Clip* c = a.doc.song().clip(id);
   if (!c || c->kind != ClipKind::Audio) return false;
   const cliplockui::Rows lock(a, id);  // K-581
-  const bool open = ImGui::BeginMenu(i18n::tr("Gain, pan, pitch and fades"));
+  const bool open = ImGui::BeginMenu(i18n::tr("Gain, pan, pitch and fades"), !lock.locked());
   devRackItem("clipmenu levels");  // scripted screenshots open it
   ui::Hint("The clip's gain, pan, pitch and fade lengths (the Audio clip window has them too)");
   if (!open) return false;
@@ -1132,7 +1132,7 @@ static void audioArrangementMenu(App& a, ObjectId id) {
   {  // K-158: the clip's audio tools in one submenu (J-193 tempo follow, J-28 operations)
     const uint64_t rev = a.doc.revision();
     const cliplockui::Rows lock(a, id);  // K-581
-    const bool openAudio = ImGui::BeginMenu(i18n::tr("Audio"));
+    const bool openAudio = ImGui::BeginMenu(i18n::tr("Audio"), !lock.locked());
     devRackItem("clipmenu audio");  // K-158: scripted screenshots open it
     if (openAudio) {
       // J-193: on, the clip keeps its bars when the tempo changes (a stretch turns it on); off, it keeps its audio and seconds.
@@ -1194,7 +1194,7 @@ static void automationArrangementMenu(App& a, ObjectId id) {
     ImGui::Separator();
     {
     const cliplockui::Rows lock(a, id);  // K-581
-    if (ImGui::BeginMenu(i18n::tr("Curve of every segment"))) {
+    if (ImGui::BeginMenu(i18n::tr("Curve of every segment"), !lock.locked())) {
       for (int k = 0; k < static_cast<int>(AutoShape::Count); ++k)
         if (ImGui::MenuItem(i18n::tr(autoShapeName(static_cast<AutoShape>(k))))) {
           a.doc.editSong("automation curve", [aid, k](Song& x) {

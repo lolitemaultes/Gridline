@@ -5,15 +5,22 @@
 #  * presses it with the Invoke pattern;
 #  * finds the master volume ("Volume"), reads its range value (0.8 in 0..1.25), sets it to 1.0 and reads 1.0 back,
 #    then steps it up and down by its SmallChange (UI Automation has no increment call: readers step with SetValue);
-#  * moves keyboard focus to the Metronome and reads it back as UI Automation's focused element;
+#  * brings the window to the front, moves keyboard focus to the toolbar's Metronome button (the Options menu has a row of
+#    the same name) and reads it back twice: from the button itself and as UI Automation's focused element;
 #  * quits the app through its live dev input (quit discard).
 #   powershell -File tools/ci/a11y-smoke-windows.ps1 <gridline-app.exe> <song> <work dir>
 # When there is no window or no button it says why: whether the app still runs, its exit code, its output, its log and
-# the windows on the desktop. Exit code 0 when every check passed. Unverified until it has run on a GitHub runner (continue-on-error there).
+# the windows on the desktop. When the focus does not move it says what UI Automation gives for every element of that name,
+# for the focused element and for the window in front. Exit code 0 when every check passed. Unverified until it has run on a GitHub runner (continue-on-error there).
 param([string]$App, [string]$Song, [string]$Work)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -Namespace GridlineSmoke -Name Native -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+'@
 $failures = 0
 function Check($cond, $msg) {
   if ($cond) { Write-Host "ok - $msg" } else { Write-Host "FAIL: $msg"; $script:failures++ }
@@ -44,6 +51,29 @@ function Wait-Find($root, $name, $scope, $seconds) {
     Start-Sleep -Milliseconds 500
   }
   return $null
+}
+function Find-All($root, $name) {
+  $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+  return @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond))
+}
+# The button of that name: a menu row may have the same one, and comes first.
+function Wait-Button($root, $name, $seconds) {
+  $end = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $end) {
+    foreach ($e in (Find-All $root $name)) {
+      try { if ($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { return $e } } catch { }  # (gone meanwhile)
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  return $null
+}
+# One element in a line. Never fails itself.
+function Describe($e) {
+  if (-not $e) { return "nothing" }
+  try {
+    $c = $e.Current
+    return "'$($c.Name)' $($c.ControlType.ProgrammaticName), IsKeyboardFocusable $($c.IsKeyboardFocusable), HasKeyboardFocus $($c.HasKeyboardFocus), IsEnabled $($c.IsEnabled), process $($c.ProcessId)"
+  } catch { return "(cannot be read: $($_.Exception.GetType().Name): $($_.Exception.Message))" }
 }
 # The app's windows on the desktop, whatever they are called: the loading window, then the main one with the song's name.
 function App-Windows($desktop) {
@@ -120,21 +150,45 @@ try {
         Check ([math]::Abs($rv.Current.Value - $from) -lt 1e-6) "and one step down ($($rv.Current.Value))"
       }
     }
-    $met = Wait-Find $win "Metronome" ([System.Windows.Automation.TreeScope]::Descendants) 30
+    $met = Wait-Button $win "Metronome" 30
+    Check ($met -ne $null) "the toolbar's Metronome button"
+    # as a user has it: the window in front
+    $hwnd = [IntPtr]$win.Current.NativeWindowHandle
+    $null = [GridlineSmoke.Native]::ShowWindow($hwnd, 5)
+    $raised = [GridlineSmoke.Native]::SetForegroundWindow($hwnd)
+    $asked = "accepted"
+    $own = $false
+    $f = $null
+    $name = ""
     if ($met) {
-      $met.SetFocus()
+      try { $met.SetFocus() } catch { $asked = "$($_.Exception.GetType().Name): $($_.Exception.Message)" }
       $end = (Get-Date).AddSeconds(10)
-      $f = $null
       while ((Get-Date) -lt $end) {
-        $f = [System.Windows.Automation.AutomationElement]::FocusedElement
-        if ($f -and $f.Current.Name -eq "Metronome") { break }
+        try {
+          $own = $met.Current.HasKeyboardFocus
+          $f = [System.Windows.Automation.AutomationElement]::FocusedElement
+          $name = if ($f) { $f.Current.Name } else { "" }
+        } catch { $name = "" }  # (the focused element went away meanwhile)
+        if ($own -and $name -eq "Metronome") { break }
         Start-Sleep -Milliseconds 300
       }
-      Check ($f -and $f.Current.Name -eq "Metronome") "keyboard focus moved to the Metronome ($($f.Current.Name))"
-    } else {
-      Check $false "the Metronome"
+    }
+    Check $own "the Metronome button says it has the keyboard focus"
+    Check ($name -eq "Metronome") "keyboard focus moved to the Metronome ($name)"
+    if (-not $met -or -not $own -or $name -ne "Metronome") {
+      Write-Host "  asking for the focus: $asked"
+      Write-Host "  the window: $hwnd, brought to the front: $raised, in front now: $([GridlineSmoke.Native]::GetForegroundWindow())"
+      Write-Host "  the focused element: $(Describe $f)"
+      try {
+        $all = Find-All $win "Metronome"
+        Write-Host "  elements named Metronome: $($all.Count)"
+        foreach ($e in $all) { Write-Host "    $(Describe $e)" }
+      } catch { Write-Host "  (they cannot be listed: $($_.Exception.Message))" }
     }
   }
+} catch {
+  Check $false "an error stopped the checks: $($_.Exception.GetType().Name): $($_.Exception.Message)"
+  Write-Host $_.InvocationInfo.PositionMessage
 } finally {
   "0 quit discard" | Set-Content -Encoding ascii $live
   if (-not $proc.WaitForExit(30000)) { $proc.Kill(); Check $false "the app quit (it had to be stopped)" }

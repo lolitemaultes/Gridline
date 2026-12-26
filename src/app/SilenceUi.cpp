@@ -96,7 +96,7 @@ bool clipItems(App& a, ObjectId clip) {
     return true;
   }
   ui::Hint("The clip is cut at its silences and the silent parts go (Silence settings: Close the gaps)");
-  if (ImGui::BeginMenu(i18n::tr("Silence settings"))) {
+  if (ImGui::BeginMenu(i18n::tr("Silence settings"), !lock.locked())) {
     settingsRows(a, true);
     ImGui::EndMenu();
   }

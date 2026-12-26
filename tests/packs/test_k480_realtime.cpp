@@ -15,6 +15,7 @@ int main() {
 #else
 #include <dlfcn.h>
 #include <pthread.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -37,6 +38,21 @@ int main() {
 namespace {
 std::atomic<bool> gCount{false};
 std::atomic<long> gAllocs{0}, gLocks{0};
+std::atomic<void*> gWhere[8];  // where the first locks were taken (printed when a check fails)
+std::atomic<long> gSeen{0};
+void countLock(void* from) {
+  gLocks.fetch_add(1, std::memory_order_relaxed);
+  if (const long k = gSeen.fetch_add(1, std::memory_order_relaxed); k < 8) gWhere[k].store(from, std::memory_order_relaxed);
+}
+void printLocks() {
+  for (long k = 0; k < std::min(gSeen.load(), 8L); ++k) {
+    Dl_info d{};
+    void* p = gWhere[k].load();
+    if (dladdr(p, &d) && d.dli_fname)
+      std::printf("#   lock from %s + 0x%lx (%s)\n", d.dli_fname, static_cast<unsigned long>(static_cast<char*>(p) - static_cast<char*>(d.dli_fbase)), d.dli_sname ? d.dli_sname : "?");
+  }
+  gSeen = 0;
+}
 template <class F>
 F realFn(const char* name) {
   void* p = dlsym(RTLD_NEXT, name);
@@ -58,22 +74,22 @@ void bindReal() {
 
 extern "C" {
 int pthread_mutex_lock(pthread_mutex_t* m) {
-  if (gCount.load(std::memory_order_relaxed)) gLocks.fetch_add(1, std::memory_order_relaxed);
+  if (gCount.load(std::memory_order_relaxed)) countLock(__builtin_return_address(0));
   if (!gLock) bindReal();
   return gLock(m);
 }
 int pthread_mutex_trylock(pthread_mutex_t* m) {
-  if (gCount.load(std::memory_order_relaxed)) gLocks.fetch_add(1, std::memory_order_relaxed);
+  if (gCount.load(std::memory_order_relaxed)) countLock(__builtin_return_address(0));
   if (!gTry) bindReal();
   return gTry(m);
 }
 int pthread_rwlock_rdlock(pthread_rwlock_t* l) {
-  if (gCount.load(std::memory_order_relaxed)) gLocks.fetch_add(1, std::memory_order_relaxed);
+  if (gCount.load(std::memory_order_relaxed)) countLock(__builtin_return_address(0));
   if (!gRd) bindReal();
   return gRd(l);
 }
 int pthread_rwlock_wrlock(pthread_rwlock_t* l) {
-  if (gCount.load(std::memory_order_relaxed)) gLocks.fetch_add(1, std::memory_order_relaxed);
+  if (gCount.load(std::memory_order_relaxed)) countLock(__builtin_return_address(0));
   if (!gWr) bindReal();
   return gWr(l);
 }
@@ -221,7 +237,7 @@ void testBedEffects() {
   for (int threads : {1, 2}) {
     const Counted c = run(s, threads, kRate);
     expect(c.allocs == 0 && c.locks == 0, (std::to_string(threads) + " thread(s): bed effects (linked, per pair, mixed in part, a bypassed plugin's delay): no allocation, no lock").c_str());
-    if (c.allocs || c.locks) std::printf("# bed effects, %d thread(s): %ld allocations, %ld locks\n", threads, c.allocs, c.locks);
+    if (c.allocs || c.locks) std::printf("# bed effects, %d thread(s): %ld allocations, %ld locks\n", threads, c.allocs, c.locks), printLocks();
   }
 }
 
@@ -235,7 +251,14 @@ void testCounters() {
   int* volatile p = new int(1);  // (volatile: clang leaves out an allocation nobody looks at)
   gCount = false;
   delete p;
-  expect(gLocks.load() >= 1 && gAllocs.load() == 1, "the counters count a lock and an allocation");
+  gSeen = 0;
+  expect(gAllocs.load() == 1, "the counter counts an allocation");
+#ifdef __APPLE__
+  // Every library on a Mac is bound to the system's own pthread_mutex_lock, so a stand-in in this program is not asked.
+  std::printf("# locks are not counted on macOS (the same code is counted on Linux and the BSDs); allocations are\n");
+#else
+  expect(gLocks.load() >= 1, "the counter counts a lock");
+#endif
 }
 
 void testAudioThread() {
@@ -245,7 +268,7 @@ void testAudioThread() {
     const Counted c = run(s, threads, frames);
     expect(c.allocs == 0, (std::to_string(threads) + " thread(s): no allocation in process (7.1, placement and spread moving)").c_str());
     expect(c.locks == 0, (std::to_string(threads) + " thread(s): no lock in process").c_str());
-    if (c.allocs || c.locks) std::printf("# %d thread(s): %ld allocations, %ld locks\n", threads, c.allocs, c.locks);
+    if (c.allocs || c.locks) std::printf("# %d thread(s): %ld allocations, %ld locks\n", threads, c.allocs, c.locks), printLocks();
     if (threads == 1) {
       const size_t q = static_cast<size_t>(frames) / 4;
       const double cEarly = energy(c.bed[spatial::kC], 0, q), cLate = energy(c.bed[spatial::kC], 3 * q, 4 * q);

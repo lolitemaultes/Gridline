@@ -10,6 +10,7 @@
 #include <limits>
 #include "Dsp.h"
 #include "Resample.h"
+#include "SampleTap.h"
 #include "../core/Lfo.h"
 #include "../core/Perform.h"
 #include "../core/SurroundOps.h"
@@ -69,6 +70,7 @@ inline float liveNoteVelocity(const Program* p, const ProgChannel& ch, const Not
 }  // namespace
 
 AudioEngine::AudioEngine(double sampleRate) : sr_(sampleRate), queue_(kQueue) {
+  tap::touchThread();  // OpenBSD: no lock on the audio thread for a first touch
   modTempoMap_.setConstant(140.0, kDefaultPpq);  // pre-allocate 1-seg storage for audio-thread updates
   for (auto& row : inSnap_) std::fill(std::begin(row), std::end(row), static_cast<int8_t>(-1));  // K-477 H2
   // Pre-allocate every bus the mixer can have, so the audio thread never allocates.

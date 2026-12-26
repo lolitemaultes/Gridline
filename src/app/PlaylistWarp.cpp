@@ -171,9 +171,11 @@ void clipMenu(App& a, ObjectId clip, const TempoMap& tm, Tick grid) {
   bool snap = a.settings.getBool("playlist.warpSnapTransients");
   if (ImGui::MenuItem(i18n::tr("New markers snap to transients"), nullptr, &snap)) a.settings.set("playlist.warpSnapTransients", snap);
   ImGui::Separator();
-  const cliplockui::Rows lock(a, clip);  // K-581
-  if (ImGui::MenuItem(i18n::tr("Clear warp markers"), nullptr, false, !c->warp.empty()))
-    a.doc.editClip(clip, "clear warp markers", [](Clip& k) { k.warp.clear(); });
+  {  // (the lock ends before the menu does)
+    const cliplockui::Rows lock(a, clip);  // K-581
+    if (ImGui::MenuItem(i18n::tr("Clear warp markers"), nullptr, false, !c->warp.empty()))
+      a.doc.editClip(clip, "clear warp markers", [](Clip& k) { k.warp.clear(); });
+  }
   ImGui::EndMenu();
 }
 

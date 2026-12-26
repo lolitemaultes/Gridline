@@ -32,6 +32,16 @@
 namespace fs = std::filesystem;
 using namespace gl;
 
+#if defined(GRIDLINE_TEST_AS_MACOS)
+// A Mac's plugins on Linux (k484_suite_install_bundles): the linker sends every call of update::currentTarget() here.
+extern "C" update::Target __wrap__ZN2gl6update13currentTargetEv();
+extern "C" update::Target __wrap__ZN2gl6update13currentTargetEv() {
+  update::Target t;
+  t.os = "macos", t.arch = "aarch64";
+  return t;
+}
+#endif
+
 namespace {
 
 void expect(bool ok, const std::string& name) { expect(ok, name.c_str()); }
@@ -54,6 +64,25 @@ std::vector<std::string> tree(const fs::path& root) {
   std::sort(out.begin(), out.end());
   return out;
 }
+// On a Mac a plugin is a folder (<Name>.clap/Contents/MacOS/<Name>), elsewhere a CLAP is one file. What "the file" of Plasma's
+// CLAP is, at its own name or set aside under another; and taking either form away whole.
+bool gBundles = false;
+fs::path code(const fs::path& plugin) { return gBundles ? plugin / "Contents" / "MacOS" / "Plasma.so" : plugin; }
+void drop(const fs::path& p) {
+  std::error_code ec;
+  fs::remove_all(p, ec);
+}
+// What is at a place, for a failure's message.
+std::string found(const fs::path& p) {
+  std::error_code ec;
+  const fs::file_status st = fs::symlink_status(p, ec);
+  if (!fs::exists(st)) return "nothing there";
+  if (fs::is_symlink(st)) return "a link to " + fs::read_symlink(p, ec).u8string();
+  if (!fs::is_directory(st)) return "a file: \"" + read(p).substr(0, 40) + "\"";
+  std::string s = "a folder:";
+  for (const std::string& f : tree(p)) s += " " + f + " \"" + read(p / f).substr(0, 40) + "\"";
+  return s;
+}
 std::string hex(const std::string& s) { return sha256Hex(s.data(), s.size()); }
 
 }  // namespace
@@ -75,6 +104,10 @@ int main() {
 
   // The release: one zip per suite holding every format of this computer, and its lists.
   const suite::download::Machine m = suite::download::machineFor(update::currentTarget());
+  gBundles = m.family == "macos";
+#if defined(GRIDLINE_TEST_AS_MACOS)
+  expect(gBundles, "this run stands in for a Mac");
+#endif
   const suite::Member* plasma = suite::findMember("gl.plasma");
   const suite::Member* reverb = suite::findMember("gl.reverb");
   const suite::Member* trim = suite::findMember("gl.minitrim");
@@ -191,12 +224,17 @@ int main() {
   }
 
   // ---- another version's files: Outdated; update brings them to this version
-  write(pclap, "the older version's file");
+  write(code(pclap), "the older version's file");
+  // Folders: files only the older version had. The update takes that version away whole, also inside a plugin's folder.
+  const fs::path rvst = fs::u8path(at.vst3) / "Gridline Suite" / "Reverb.vst3";
+  const fs::path oldIn[] = {rvst / "Contents" / "Resources" / "only in 0.7.9.txt", pclap / "Contents" / "Resources" / "only in 0.7.9.txt"};
+  write(oldIn[0], "old");
+  if (gBundles) write(oldIn[1], "old");
   {
     auto r2 = rec;
     for (auto& x : r2) {
       x.version = "0.7.9";
-      if (x.path == pclap.u8string()) x.fingerprint = suite::download::fingerprintOf(x.path);  // (as that version wrote it)
+      x.fingerprint = suite::download::fingerprintOf(x.path);  // (as that version wrote it)
     }
     suite::writeReceipt(at.receipt, r2);
   }
@@ -204,14 +242,17 @@ int main() {
   expect(st[0].state == suite::InstallState::Outdated && suite::startupAction(st, "no") == suite::StartupAction::Update,
          "files from another version: Outdated, updated whatever the answer");
   o = suite::update(net, at, {}, v);
-  expect(o.ok && o.setAside.empty() && read(pclap).rfind("plugin gl.plasma clap", 0) == 0 && suite::installStatus("gridline", at, v).state == suite::InstallState::Installed,
-         "update brings them back at this version: " + o.error);
+  expect(o.ok && o.setAside.empty() && read(code(pclap)).rfind("plugin gl.plasma clap", 0) == 0 && suite::installStatus("gridline", at, v).state == suite::InstallState::Installed,
+         "update brings them back at this version: " + o.error + (o.setAside.empty() ? "" : "; set aside " + o.setAside[0]) + "; Plasma.clap is " + found(pclap));
+  expect(!fs::exists(oldIn[0]) && !fs::exists(oldIn[1]) && !fs::exists(fs::u8path(rvst.u8string() + ".gridline-replaced")) &&
+             !fs::exists(fs::u8path(pclap.u8string() + ".gridline-replaced")),
+         "and leaves nothing of the older ones, also inside a plugin's folder: Reverb.vst3 is " + found(rvst));
   rec = suite::readReceipt(at.receipt);
   expect(rec.size() == 2 && std::all_of(rec.begin(), rec.end(), [&](const suite::Placed& x) { return x.version == v; }), "the receipt is at this version");
 
   // ---- a file deleted by hand: removed, not brought back by itself
   {
-    fs::remove(pclap);
+    drop(pclap);
     const suite::InstallStatus one = suite::installStatus("gridline", at, v);
     expect(one.state == suite::InstallState::Installed && one.placed.size() == 1 && one.placed[0].type == "gl.reverb" && one.missing == 1,
            "a plugin deleted by hand is no longer installed; the other one is");
@@ -332,13 +373,13 @@ int main() {
   expect(o.ok && rec.size() == 2 && !rec[0].fingerprint.empty() && rec[0].fingerprint == suite::download::fingerprintOf(rec[0].path) &&
              rec[1].fingerprint == suite::download::fingerprintOf(rec[1].path) && rec[0].fingerprint != rec[1].fingerprint,
          "the receipt's fingerprints, from the release's list, are the placed files' own");
-  write(pclap, "another maker's plugin");
+  write(code(pclap), "another maker's plugin");
   write(rvst3 / "Contents" / "Resources" / "my.preset", "the person's");
   o = suite::remove({}, at);
-  expect(read(pclap) == "another maker's plugin", "another maker's file under Gridline's name is left alone");
+  expect(read(code(pclap)) == "another maker's plugin", "another maker's file under Gridline's name is left alone");
   expect(read(rvst3 / "Contents" / "Resources" / "my.preset") == "the person's", "a bundle holding a file of the person's is left alone, whole");
   expect(o.kept.size() == 2 && o.removed.empty(), "and Remove says so");
-  fs::remove(pclap);
+  drop(pclap);
   fs::remove_all(rvst3);
 
   // Installing where something else already is: only a file the receipt proves is replaced, any other is
@@ -346,26 +387,26 @@ int main() {
   {
     const auto old = [&](const char* n) { return fs::u8path(pclap.u8string() + ".gridline-old" + n); };
     suite::writeReceipt(at.receipt, {});
-    write(pclap, "another maker's plugin");
+    write(code(pclap), "another maker's plugin");
     write(rvst3 / "Contents" / "their.so", "another maker's bundle");
     o = place();
     const auto named = [&](const fs::path& f) { return std::find(o.setAside.begin(), o.setAside.end(), f.u8string()) != o.setAside.end(); };
-    expect(o.ok && read(old("")) == "another maker's plugin" && read(pclap).rfind("plugin gl.plasma clap", 0) == 0, "a file no receipt lists is set aside, then Plasma installed: " + o.error);
+    expect(o.ok && read(code(old(""))) == "another maker's plugin" && read(code(pclap)).rfind("plugin gl.plasma clap", 0) == 0, "a file no receipt lists is set aside, then Plasma installed: " + o.error);
     expect(read(fs::u8path(rvst3.u8string() + ".gridline-old") / "Contents" / "their.so") == "another maker's bundle" && !fs::exists(rvst3 / "Contents" / "their.so"),
            "a bundle too, whole");
     expect(o.setAside.size() == 2 && named(old("")) && read(fs::u8path(at.backups)).find(old("").u8string()) != std::string::npos, "the result and the backups list name them");
-    write(pclap, "changed since");
+    write(code(pclap), "changed since");
     o = place();
-    expect(o.ok && read(old("-2")) == "changed since" && read(old("")) == "another maker's plugin" && o.setAside.size() == 1 && named(old("-2")),
+    expect(o.ok && read(code(old("-2"))) == "changed since" && read(code(old(""))) == "another maker's plugin" && o.setAside.size() == 1 && named(old("-2")),
            "one changed since it was placed: set aside under the next number, the earlier copy untouched");
-    write(pclap, "changed again");
+    write(code(pclap), "changed again");
     o = place();
-    expect(o.ok && read(old("-3")) == "changed again" && read(old("-2")) == "changed since", "and the next");
+    expect(o.ok && read(code(old("-3"))) == "changed again" && read(code(old("-2"))) == "changed since", "and the next");
     o = place();
     expect(o.ok && o.setAside.empty() && !fs::exists(old("-4")), "Gridline's own file is replaced as before, nothing set aside");
     // The move into place fails (here: the unpacked file is gone): what was there is back under its own
     // name, and neither the result nor the backups list says it was set aside.
-    write(pclap, "still theirs");
+    write(code(pclap), "still theirs");
     const std::string listed = read(fs::u8path(at.backups));
     suite::download::Options broken;
     broken.placing = [&](size_t, const std::string&, std::string*) {
@@ -374,23 +415,23 @@ int main() {
       return true;
     };
     o = suite::install(net, {{"gridline", "gl.plasma", "clap"}}, at, broken, v);
-    expect(!o.ok && !o.error.empty() && read(pclap) == "still theirs", "a move that fails puts the other plugin back: " + o.error);
+    expect(!o.ok && !o.error.empty() && read(code(pclap)) == "still theirs", "a move that fails puts the other plugin back: " + o.error);
     expect(o.setAside.empty() && !fs::exists(old("-4")) && read(fs::u8path(at.backups)) == listed, "and nothing says it was set aside");
-    fs::remove(pclap);
+    drop(pclap);
     o = place();
-    const std::string good = read(pclap);
+    const std::string good = read(code(pclap));
     o = suite::install(net, {{"gridline", "gl.plasma", "clap"}}, at, broken, v);
-    expect(!o.ok && read(pclap) == good, "nor does it lose Gridline's own: " + o.error);
+    expect(!o.ok && read(code(pclap)) == good, "nor does it lose Gridline's own: " + o.error);
     // A link in the plugin's place: the link moves aside, what it leads to stays.
     std::error_code ec;
-    fs::remove(pclap);
+    drop(pclap);
     write(home / "elsewhere" / "linked.clap", "theirs");
     fs::create_symlink(home / "elsewhere" / "linked.clap", pclap, ec);
     o = place();
     expect(!ec && o.ok && fs::is_symlink(old("-4")) && read(home / "elsewhere" / "linked.clap") == "theirs" && !fs::is_symlink(pclap), "a link there is set aside as a link");
     o = suite::remove({}, at);
     expect(o.ok && o.removed.size() == 2 && fs::exists(old("-3")), "Remove leaves the set-aside copies");
-    for (const char* n : {"", "-2", "-3", "-4"}) fs::remove(old(n));
+    for (const char* n : {"", "-2", "-3", "-4"}) drop(old(n));
     fs::remove_all(fs::u8path(rvst3.u8string() + ".gridline-old"));
   }
 
@@ -425,8 +466,8 @@ int main() {
     suite::writeReceipt(at.receipt, {l});
     o = suite::remove({}, at);
     expect(!ec && read(theirs) == "keep" && fs::is_symlink(pclap) && o.kept.size() == 1, "a link in the plugin's place is left alone, and what it leads to");
-    fs::remove(pclap, ec);
-    write(pclap, "ours");
+    drop(pclap);
+    write(code(pclap), "ours");
     fs::create_directory_symlink(home / "user", home / "linked", ec);
     suite::writeReceipt(at.receipt, {lineOf("gl.plasma", "clap", home / "linked" / "clap" / "Gridline Suite" / "Plasma.clap")});
     o = suite::remove({}, at);
@@ -485,7 +526,7 @@ int main() {
     o = suite::remove({}, at);
     expect(o.ok && o.removed.size() == 1 && fs::exists(rvst3) && !note().empty(), "Remove leaves it");
     write(fs::u8path(at.receipt), whole);
-    write(pclap, "gone");  // (its line is there again; only Reverb's file is Gridline's own)
+    write(code(pclap), "gone");  // (its line is there again; only Reverb's file is Gridline's own)
     o = place();
     o = suite::remove({}, at);
     expect(o.ok && o.removed.size() == 2 && !fs::exists(pclap) && !fs::exists(rvst3), "and Remove works again");

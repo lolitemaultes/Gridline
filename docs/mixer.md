@@ -72,8 +72,10 @@ the tracks in two or more rows (the **1 2 3 4** buttons in the toolbar), the str
 zone run the full height of every row, so their faders are longer and nothing is left empty under
 them.
 
-The strips keep to their own width. When there are only a few tracks, the inspector on the right
-takes the rest of the window instead of leaving a gap between the last strip and the inspector.
+The strips share the room evenly: each size (**Compact**, **Normal**, **Wide**) has its own width
+and stretches a little, so that whole strips fill the space. When there are only a few tracks, the
+inspector on the right takes the rest of the window instead of leaving a gap between the last
+strip and the inspector.
 Drag the line between the strips and the inspector to give the inspector a width of your own: the
 strips then scroll sideways when they do not fit. Double-click the line to go back to the
 automatic width. The width is kept for the next start, separately for each strip size: with
@@ -91,8 +93,8 @@ and a collaborator's mixer does not change with it.
 ### Folding the inspector's sections
 
 **Effects**, **Sends**, **Strip** and **Equalizer** each have a header with an arrow: click it to
-fold or open the section. The equalizer starts folded while the track's EQ is flat and open when
-it is not; once you fold or open it yourself, it stays the way you left it. Folded, its header
+fold or open the section. The equalizer starts open when the track's EQ is not flat
+or the inspector is tall enough for it, and folded otherwise; once you fold or open it yourself, it stays the way you left it. Folded, its header
 shows a summary: **Flat**, or the band with the biggest change (**+3.0 dB at 2.4k**, followed by
 how many other bands are on).
 

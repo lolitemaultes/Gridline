@@ -521,7 +521,7 @@ void sliceSelectedAtGrid(App& a, Tick grid) {
 
 void clipMenu(App& a, ObjectId clip) {
   const cliplockui::Rows lock(a, clip);  // K-581
-  if (!a.doc.song().clip(clip) || !ImGui::BeginMenu(i18n::tr("Chop"))) return;
+  if (!a.doc.song().clip(clip) || !ImGui::BeginMenu(i18n::tr("Chop"), !lock.locked())) return;
   clipMenuItems(a, clip);
   ImGui::EndMenu();
 }

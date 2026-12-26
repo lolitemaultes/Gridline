@@ -1878,7 +1878,7 @@ void clipContextMenu(App& a, ObjectId clip, const std::function<bool()>& clipRow
   {
     const cliplockui::Rows lock(a, clip);  // K-581
     bool done = false;
-    if (ImGui::BeginMenu(i18n::tr("Split and merge"))) {
+    if (ImGui::BeginMenu(i18n::tr("Split and merge"), !lock.locked())) {
       done = splitRepeats() || sliceHere() || splitChannels() || mergeSel();
       ImGui::EndMenu();
     }

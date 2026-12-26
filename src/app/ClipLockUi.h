@@ -15,7 +15,8 @@ void install(App& a);
 bool placedElsewhere(App& a, const std::vector<ObjectId>& clips, const std::vector<int>& from, bool launched = false);  // the document's refusals reach the person
 
 // Rows or controls that change the clip, for as long as this lives (one window, no early End in between):
-// disabled when its track is locked, with the reason in the status line.
+// disabled when its track is locked, with the reason in the status line. A submenu takes `!locked()` as well: BeginMenu opens a
+// row that is only inside BeginDisabled, half transparent.
 class Rows {
  public:
   Rows(App& a, ObjectId clip);

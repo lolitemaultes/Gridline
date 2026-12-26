@@ -455,6 +455,149 @@ int main(int argc, char** argv) {
 #endif
   }
 
+  // ---- portable mode: the settings lie in the folder that is swapped (docs/data-folder.md)
+  // "Beside the program" is the folder itself in the Windows .zip, and bin/ in the Linux .tar.gz.
+  for (const int way : {0, 1, 2, 3, 4, 5, 6, 7}) {
+    const bool links = (way & 1) == 0, back = (way & 2) != 0, inBin = (way & 4) != 0;
+    // Without hard links as on a FAT or exFAT stick; `back`: the new version does not start, the old one returns.
+    const std::string tag = std::string("portable, ") + (inBin ? "bin/, " : "") + (links ? "hard links" : "no hard links") + (back ? ", put back: " : ": ");
+    const auto check = [&](bool ok, const char* what) { expect(ok, (tag + what).c_str()); };
+    Sandbox s("portable-" + std::to_string(way));
+    const fs::path top = s.apps / "Gridline", prog = inBin ? "bin" : "", home = top / prog / "GridlineData";
+    const fs::path cfg = home / "config/gridline", data = home / "data/gridline";
+    const std::vector<fs::path> program = inBin ? std::vector<fs::path>{"bin/gridline", "bin/gridline-app", "README.txt", "install.sh"}
+                                                : std::vector<fs::path>{"gridline.exe", "gridline-app.exe", "README.txt"};
+    const fs::path& start = program.front();
+    const std::string updates = updatesDir(cfg.u8string()), sp = (cfg / "settings.json").u8string();
+    for (const fs::path& f : program) writeFile(top / f, "old 0.7.9");
+    writeFile(cfg / "settings.json", "my settings");
+    writeFile(cfg / "layout.ini", "my layout");
+    writeFile(data / "presets/mine.gridpreset", "my preset");
+    const std::string big(5 * 1024 * 1024, 'b');
+    writeFile(data / "sounds/big.wav", big);
+    writeFile(home / "cache/gridline/peaks", "cache");
+    // Copied here with its dates, and named like one of Gridline's own files.
+    const fs::path named = data / "presets/old/for gridline.gridpreset";
+    writeFile(named, "my old preset");
+    const auto then = fs::file_time_type::clock::now() - std::chrono::hours(48);
+    fs::last_write_time(data / "presets/mine.gridpreset", then);
+    fs::last_write_time(named, then - std::chrono::hours(24 * 900));
+    fs::last_write_time(named.parent_path(), then - std::chrono::hours(24 * 900));
+    const fs::path fresh = fs::u8path(stagingDirFor(top.u8string())) / "new-0.8.0" / "Gridline";
+    for (const fs::path& f : program) writeFile(fresh / f, "new 0.8.0");
+    Journal j;
+    j.from = "0.7.9";
+    j.to = "0.8.0";
+    j.kind = inBin ? "tarball" : "windows-portable";
+    j.mode = "folder";
+    j.target = top.u8string();
+    j.staged = fresh.u8string();
+    FileOps ops;
+    ops.hardLinks = links;
+    std::string err;
+    check(swapIn(updates, j, ops, &err), "swapped");
+    recover(updates, "0.8.0", sp, ops, T0);
+    check(readFile(cfg / "settings.json") == "my settings" && readFile(cfg / "layout.ini") == "my layout" &&
+              readFile(data / "presets/mine.gridpreset") == "my preset",
+          "the new version starts with my settings and presets");
+    std::error_code none;
+    const auto age = std::chrono::duration_cast<std::chrono::seconds>(fs::last_write_time(data / "presets/mine.gridpreset", none) - then).count();
+    check(!none && age >= -2 && age <= 2, "a file keeps its date");
+    if (back) {
+      recover(updates, "0.8.0", sp, ops, T0 + 1);
+      check(recover(updates, "0.8.0", sp, ops, T0 + 2).what == Recovery::What::RollBackSelf && readFile(top / start) == "old 0.7.9", "the old version is back");
+    } else {
+      // What the new version saves: over mine when it found mine, its defaults when it found nothing.
+      for (const char* f : {"settings.json", "layout.ini"}) {
+        const std::string had = readFile(cfg / f);
+        fs::remove(cfg / f);
+        writeFile(cfg / f, had.empty() ? "defaults" : had + ", saved again");
+      }
+      confirm(updates, "0.8.0", T0 + 5);
+      check(!fs::exists(j.backup), "the old version is gone");
+    }
+    const std::string end = back ? "" : ", saved again";
+    check(readFile(cfg / "settings.json") == "my settings" + end && readFile(cfg / "layout.ini") == "my layout" + end, "my settings are there afterwards");
+    check(readFile(data / "presets/mine.gridpreset") == "my preset" && readFile(data / "sounds/big.wav") == big && readFile(named) == "my old preset",
+          "my presets and sounds too");
+    bool half = false;
+    for (const auto& e : fs::recursive_directory_iterator(top)) half = half || e.path().filename().u8string().find(".tmp-update") != std::string::npos;
+    check(!half, "no half files are left");
+  }
+
+  // ---- a folder of their own, moved in among Gridline's: it and its files keep dates from before the package
+  for (const bool links : {true, false}) {
+    const std::string tag = std::string("a folder moved in, ") + (links ? "hard links: " : "no hard links: ");
+    const auto check = [&](bool ok, const char* what) { expect(ok, (tag + what).c_str()); };
+    Sandbox s(links ? "moved-in" : "moved-in-stick");
+    const fs::path top = s.apps / "Gridline", sounds = top / "share/gridline/assets/sounds", mine = s.root / "My vinyl";
+    const auto shipped = fs::file_time_type::clock::now() - std::chrono::hours(24 * 30);
+    for (const char* f : {"bin/gridline", "bin/gridline-app", "share/gridline/assets/sounds/kick.wav", "share/gridline/assets/loops/gone.wav", "README.txt", "install.sh"})
+      writeFile(top / f, "old 0.7.9");
+    writeFile(mine / "a.wav", "mine a");
+    writeFile(mine / "deep/b.wav", "mine b");
+    const auto dateAll = [](const fs::path& dir, fs::file_time_type t) {
+      std::vector<fs::path> all{dir};
+      for (const auto& e : fs::recursive_directory_iterator(dir)) all.push_back(e.path());
+      for (const fs::path& f : all) fs::last_write_time(f, t);
+    };
+    dateAll(top, shipped);
+    dateAll(mine, shipped - std::chrono::hours(24 * 900));
+    fs::rename(mine, sounds / "My vinyl");
+    const fs::path fresh = fs::u8path(stagingDirFor(top.u8string())) / "new-0.8.0" / "Gridline";
+    for (const char* f : {"bin/gridline", "bin/gridline-app", "share/gridline/assets/sounds/kick.wav", "README.txt", "install.sh"}) writeFile(fresh / f, "new 0.8.0");
+    Journal j;
+    j.from = "0.7.9";
+    j.to = "0.8.0";
+    j.kind = "tarball";
+    j.mode = "folder";
+    j.target = top.u8string();
+    j.staged = fresh.u8string();
+    FileOps ops;
+    ops.hardLinks = links;
+    std::string err;
+    const std::string updates = s.updates.u8string();
+    check(swapIn(updates, j, ops, &err), "swapped");
+    recover(updates, "0.8.0", (s.config / "settings.json").u8string(), ops, T0);
+    confirm(updates, "0.8.0", T0 + 5);
+    cleanup(updates, top.u8string(), T0 + 9);
+    check(readFile(sounds / "My vinyl/a.wav") == "mine a" && readFile(sounds / "My vinyl/deep/b.wav") == "mine b", "it is there after the update");
+    check(readFile(sounds / "kick.wav") == "new 0.8.0" && !fs::exists(top / "share/gridline/assets/loops"), "Gridline's own files are the new version's");
+    check(!fs::exists(stagingDirFor(top.u8string())), "the old version is gone");
+  }
+
+  // ---- portable mode, ended right after the exchange: the journal went away with the old version's data folder
+  for (const bool inBin : {false, true}) {
+    const std::string tag = std::string("portable, ended after the exchange") + (inBin ? ", bin/: " : ": ");
+    const auto check = [&](bool ok, const char* what) { expect(ok, (tag + what).c_str()); };
+    Sandbox s(inBin ? "exchanged-bin" : "exchanged");
+    const fs::path top = s.apps / "Gridline", home = inBin ? top / "bin/GridlineData" : top / "GridlineData", app = inBin ? "bin/gridline-app" : "gridline-app.exe";
+    const fs::path stage = fs::u8path(stagingDirFor(top.u8string())), fresh = stage / "new-0.8.0" / "Gridline";
+    writeFile(top / app, "old 0.7.9");
+    writeFile(home / "config/gridline/settings.json", "my settings");
+    writeFile(top / "song.glp", "my song");
+    writeFile(fresh / app, "new 0.8.0");
+    // Beside it a new version that was unpacked and never put in place: that one may go.
+    writeFile(stage / "new-0.7.95" / "Gridline" / app, "unpacked only");
+    Journal j;
+    j.from = "0.7.9";
+    j.to = "0.8.0";
+    j.kind = inBin ? "tarball" : "windows-portable";
+    j.mode = "folder";
+    j.target = top.u8string();
+    j.staged = fresh.u8string();
+    // As the exchange leaves it, on systems that have none too.
+    fs::rename(top, s.root / "between");
+    fs::rename(fresh, top);
+    fs::rename(s.root / "between", fresh);
+    const std::string elsewhere = s.updates.u8string();  // the new version finds no data folder, and no journal
+    recover(elsewhere, "0.8.0", (s.config / "settings.json").u8string(), FileOps{}, T0);
+    cleanup(elsewhere, top.u8string(), T0 + 5);
+    check(readFile(home / "config/gridline/settings.json") == "my settings" && readFile(top / "song.glp") == "my song", "my settings and songs come back");
+    check(readFile(top / app) == "new 0.8.0", "the program is the new one");
+    check(!fs::exists(stage), "nothing is left over");
+  }
+
   {
     // A file of theirs that has no place in the new version (it has a folder of that name): nothing is deleted.
     Sandbox s("own-files-no-place");

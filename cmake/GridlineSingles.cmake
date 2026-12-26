@@ -90,6 +90,11 @@ endforeach()
 # GRIDLINE_PLUGIN_SHELL (their workstation calls left out). Linked ahead of the interface archive,
 # they stand in for the archive's own copies (same functions, so the archive's are never pulled).
 set(GRIDLINE_SINGLE_SHELL_SRC src/app/App.cpp src/app/Dialogs.cpp src/app/PluginUI.cpp src/app/ContextMenus.cpp)
+if(CMAKE_SYSTEM_NAME MATCHES "BSD|DragonFly")
+  # The MIDI devices without sndio, which a plugin never opens (GridlinePlugins.cmake has the same for Linux). --as-needed
+  # alone is not enough: GNU ld (NetBSD) counts a library as needed before --gc-sections drops the code that names it.
+  list(APPEND GRIDLINE_SINGLE_SHELL_SRC src/app/MidiBackend.cpp)
+endif()
 add_library(gridline_single_shell OBJECT EXCLUDE_FROM_ALL ${GRIDLINE_SINGLE_SHELL_SRC})
 target_link_libraries(gridline_single_shell PRIVATE gridline_core imgui_core rtmidi gridline_sdl_headers)
 gridline_wait_for_sdl_headers(gridline_single_shell)
@@ -579,3 +584,15 @@ target_include_directories(gridline_tests_k484_suite_install PRIVATE tests src)
 target_compile_options(gridline_tests_k484_suite_install PRIVATE ${GL_WARN})
 add_test(NAME k484_suite_install COMMAND gridline_tests_k484_suite_install WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(k484_suite_install PROPERTIES ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1" TIMEOUT 300)
+# The same as on a Mac, where every plugin is a folder: only what system this is comes from the test (the linker sends
+# the calls of update::currentTarget() to it). Linux: its linkers have --wrap.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(gridline_tests_k484_suite_install_bundles tests/test_k484_suite_install.cpp)
+  target_link_libraries(gridline_tests_k484_suite_install_bundles PRIVATE gridline_core)
+  target_include_directories(gridline_tests_k484_suite_install_bundles PRIVATE tests src)
+  target_compile_options(gridline_tests_k484_suite_install_bundles PRIVATE ${GL_WARN})
+  target_compile_definitions(gridline_tests_k484_suite_install_bundles PRIVATE GRIDLINE_TEST_AS_MACOS)
+  target_link_options(gridline_tests_k484_suite_install_bundles PRIVATE "LINKER:--wrap=_ZN2gl6update13currentTargetEv")
+  add_test(NAME k484_suite_install_bundles COMMAND gridline_tests_k484_suite_install_bundles WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k484_suite_install_bundles PROPERTIES ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1" TIMEOUT 300)
+endif()

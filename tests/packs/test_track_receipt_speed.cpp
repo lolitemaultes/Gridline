@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -430,7 +431,8 @@ void liveDuringPass(const Song& s) {
   auto live = [&](const Song& song) {
     ProgramBuilder b;
     b.setSampleRate(kRate);
-    AudioEngine eng(kRate);
+    const auto engine = std::make_unique<AudioEngine>(kRate);  // (not on the stack: a Mac's threads have 512 KB)
+    AudioEngine& eng = *engine;
     eng.setTapPass(&livePass);
     eng.setProgram(b.build(song));
     eng.setThreads(2);

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <vector>
@@ -91,6 +92,12 @@ std::string list(const std::vector<std::string>& v) {
   return s.empty() ? "none" : s;
 }
 
+// The file a CLAP's code is in: on a Mac the .clap is a folder.
+std::string codeOf(const std::string& clap) {
+  namespace fs = std::filesystem;
+  return fs::is_directory(clap) ? (fs::path(clap) / "Contents" / "MacOS" / fs::path(clap).stem()).string() : clap;
+}
+
 // One instrument in detail: which notes a choke reaches, on the sample it is given at.
 void testWhich(const clap_plugin_factory_t* f, const char* id) {
   auto name = [&](const char* s) { return std::string(id + std::strlen("org.gridline.suite.")) + ": " + s; };
@@ -141,7 +148,7 @@ void testWhich(const clap_plugin_factory_t* f, const char* id) {
 
 int main() {
   gl::test::hermeticTestEnv("k567b");
-  void* lib = dlopen(GRIDLINE_SUITE_CLAP, RTLD_NOW | RTLD_LOCAL);
+  void* lib = dlopen(codeOf(GRIDLINE_SUITE_CLAP).c_str(), RTLD_NOW | RTLD_LOCAL);
   const auto* entry = lib ? static_cast<const clap_plugin_entry_t*>(dlsym(lib, "clap_entry")) : nullptr;
   if (!lib) std::printf("# %s\n", dlerror());
   expect(entry && entry->init(GRIDLINE_SUITE_CLAP), "the suite loads");

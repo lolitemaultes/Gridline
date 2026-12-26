@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include "DataFolder.h"
 #include "Json.h"
 #include "Platform.h"
 #if defined(_WIN32)
@@ -120,8 +121,17 @@ int64_t packedAt(const fs::path& top) {
   return t;
 }
 
+// Portable mode (DataFolder.h): GridlineData beside the program, which the Linux folder has in bin/. All in it is the
+// person's, whatever its name and date.
+bool inDataFolder(const fs::path& rel) {
+  auto part = rel.begin();
+  if (part != rel.end() && *part == fs::path("bin")) ++part;
+  return part != rel.end() && *part == fs::path(datafolder::kPortableName);
+}
+
 // `rel` is where Gridline's packages put files of their own.
 bool packagePlace(const fs::path& rel) {
+  if (inDataFolder(rel)) return false;
   std::vector<std::string> part;
   for (const fs::path& c : rel) part.push_back(c.u8string());
   if (part.empty()) return false;
@@ -135,14 +145,44 @@ bool packagePlace(const fs::path& rel) {
   return false;
 }
 
-// Brings what is a person's own in `old` over to the same place in `now`. `link`: a second name for each file, so
-// `old` stays whole (it may still have to come back); otherwise it is moved. True when nothing of theirs is only in `old`.
-bool bringOwn(const fs::path& old, const fs::path& now, const fs::path& rel, int64_t packed, bool link) {
+// In portable mode the settings lie in the folder that is swapped, and the new version reads them, and writes its own,
+// before the update is done. On a disk without hard links they are copied. Big files are content, not settings:
+// like the cache they are moved when the update is done.
+bool copySettings(const fs::path& from, const fs::path& to, const fs::path& rel) {
+  if (!inDataFolder(rel)) return false;
+  for (auto part = rel.begin(); part != rel.end(); ++part)
+    if (*part == fs::path(datafolder::kPortableName)) {
+      if (++part != rel.end() && *part == fs::path("cache")) return false;
+      break;
+    }
+  std::error_code ec;
+  if (fs::file_size(from, ec) > 4 * 1024 * 1024 || ec) return false;
+  const fs::path half = to.u8string() + ".tmp-update";  // never half a file under the real name
+  fs::copy_file(from, half, fs::copy_options::overwrite_existing, ec);
+  if (!ec) {
+    std::error_code timeEc;
+    const fs::file_time_type t = fs::last_write_time(from, timeEc);
+    if (!timeEc) fs::last_write_time(half, t, timeEc);
+    fs::rename(half, to, ec);
+  }
+  if (!ec) return true;
+  std::error_code gone;
+  fs::remove(half, gone);
+  return false;
+}
+
+enum class Bring { Move, Link, LinkWithoutHardLinks };
+
+// Brings what is a person's own in `old` over to the same place in `now`. `Link`: a second name for each file, so
+// `old` stays whole (it may still have to come back); `Move`: it is moved. True when nothing of theirs is only in `old`.
+// `put`: `rel` is a folder the new version does not have, in one something was put into. It may be theirs, moved in with
+// all its old dates, so everything in it comes over.
+bool bringOwn(const fs::path& old, const fs::path& now, const fs::path& rel, int64_t packed, Bring how, bool put = false) {
   bool all = true;
   std::error_code ec;
   const fs::path here = old / rel;
   const int64_t slack = 3600;
-  const bool folderTouched = changedAt(here) > packed + slack;  // something was put in here since
+  const bool folderTouched = put || changedAt(here) > packed + slack;  // something was put in here since
   fs::directory_iterator it(here, ec), end;
   if (ec) return false;
   std::vector<fs::path> names;
@@ -165,12 +205,12 @@ bool bringOwn(const fs::path& old, const fs::path& now, const fs::path& rel, int
         continue;
       }
       // An empty folder comes over too, but not one the package had.
-      if (!fs::exists(there) && !(packagePlace(r) && changedAt(from) <= packed + slack) && fs::is_empty(from, ec)) {
+      if (!fs::exists(there) && !(packagePlace(r) && !folderTouched && changedAt(from) <= packed + slack) && fs::is_empty(from, ec)) {
         fs::create_directories(to, ec);
         all = all && !ec;
         continue;
       }
-      all = bringOwn(old, now, r, packed, link) && all;
+      all = bringOwn(old, now, r, packed, how, folderTouched && !fs::exists(there)) && all;
       continue;
     }
     const fs::file_status there = fs::symlink_status(to, ec);
@@ -180,11 +220,18 @@ bool bringOwn(const fs::path& old, const fs::path& now, const fs::path& rel, int
     }
     if (fs::exists(there)) continue;  // the new version's own, or here already
     if (packagePlace(r) && !folderTouched && changedAt(from) <= packed + slack && !fs::is_symlink(st)) continue;
-    fs::create_directories(to.parent_path(), ec);
-    if (!link) fs::rename(from, to, ec);
+    const bool made = fs::create_directories(to.parent_path(), ec);
+    if (how == Bring::Move) fs::rename(from, to, ec);
     else if (fs::is_symlink(st)) fs::copy_symlink(from, to, ec);
-    else fs::create_hard_link(from, to, ec);  // not every disk can: then the file is moved when the update is done
-    if (ec) all = false;
+    else if (how == Bring::Link) fs::create_hard_link(from, to, ec);
+    else ec = std::make_error_code(std::errc::operation_not_permitted);
+    // Not every disk has hard links: then a file is moved when the update is done, but settings are needed now.
+    if (ec && (how == Bring::Move || !copySettings(from, to, r))) {
+      all = false;
+      // No empty folder stays: it would look like the new version's own when the rest is moved.
+      if (made)
+        for (fs::path p = to.parent_path(); p != now && fs::remove(p, ec); p = p.parent_path()) {}
+    }
   }
   return all;
 }
@@ -192,8 +239,21 @@ bool bringOwn(const fs::path& old, const fs::path& now, const fs::path& rel, int
 // The folder of the old version goes; first, everything of a person's own in it comes over. False: it stays, for another try.
 bool dropOldFolder(const fs::path& old, const fs::path& now, bool holdsOwn) {
   std::error_code ec;
-  if (holdsOwn && fs::is_directory(fs::symlink_status(old, ec)) && (!present(now) || !bringOwn(old, now, {}, packedAt(old), false))) return false;
+  if (holdsOwn && fs::is_directory(fs::symlink_status(old, ec)) && (!present(now) || !bringOwn(old, now, {}, packedAt(old), Bring::Move))) return false;
   return removeAll(old);
+}
+// `dir` is an unpacked version in the staging folder that no journal speaks of. It can be the old one: exchanged, and ended
+// before it got its own name. In portable mode the journal that tells went with it. A package never has a data folder.
+// True: `dir` can go.
+bool rescueOld(const fs::path& dir, const fs::path& now) {
+  std::error_code ec;
+  std::vector<fs::path> old;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+    for (const fs::path& data : {it->path() / datafolder::kPortableName, it->path() / "bin" / datafolder::kPortableName})
+      if (present(data)) old.push_back(it->path());
+  bool all = true;
+  for (const fs::path& p : old) all = dropOldFolder(p, now, true) && all;
+  return all;
 }
 bool ownFolder(const std::string& kind) { return kind == "tarball" || kind == "windows-portable"; }
 
@@ -861,7 +921,8 @@ Recovery recover(const std::string& dir, const std::string& currentVersion, cons
     return r;
   }
   // A project beside the program is opened as always, before the update is final.
-  if (ownFolder(j.kind) && j.mode == "folder" && present(P(j.backup)) && present(P(j.target))) bringOwn(P(j.backup), P(j.target), {}, packedAt(P(j.backup)), true);
+  if (ownFolder(j.kind) && j.mode == "folder" && present(P(j.backup)) && present(P(j.target)))
+    bringOwn(P(j.backup), P(j.target), {}, packedAt(P(j.backup)), ops.hardLinks ? Bring::Link : Bring::LinkWithoutHardLinks);
   j.phase = Phase::Trial;
   writeJournal(dir, j);
   r.journal = j;
@@ -930,7 +991,7 @@ void cleanup(const std::string& dir, const std::string& target, int64_t now) {
       const bool own = P(target).extension() != ".app";
       if (n.rfind("previous-", 0) == 0) dropOldFolder(it->path(), P(target), own);
       else if (haveJournal && j.mode == "folder" && P(j.backup).parent_path() == it->path() && !dropOldFolder(P(j.backup), P(target), own)) continue;
-      else removeAll(it->path());
+      else if (!own || rescueOld(it->path(), P(target))) removeAll(it->path());
     }
     ec.clear();
     fs::remove(stage, ec);
