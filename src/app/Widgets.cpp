@@ -59,6 +59,7 @@ void arc(ImDrawList* dl, ImVec2 c, float r, float a0, float a1, ImU32 col, float
 namespace {
 wheelroute::Router gWheel;
 bool gPaneScrolls = false;    // innermost WheelPolicyScope
+bool gShiftSideways = false;  // the same scope's Shift+wheel
 ImGuiID gDragBlocked = 0;     // pressed while the pane was scrolling: no drag until released
 bool gWheelTaken = false;     // a control took this frame's wheel
 double gPaneScrolledAt = -1e9;  // when a pane routing the wheel itself last scrolled
@@ -66,8 +67,14 @@ ParamId gNextKnobParam;       // SetNextKnobParam: owner kNoId = none
 bool gKnobWasReset = false;   // the last Knob's change was a reset
 }  // namespace
 
-WheelPolicyScope::WheelPolicyScope(bool paneScrolls) : prev_(gPaneScrolls) { gPaneScrolls = paneScrolls; }
-WheelPolicyScope::~WheelPolicyScope() { gPaneScrolls = prev_; }
+WheelPolicyScope::WheelPolicyScope(bool paneScrolls, bool shiftSideways) : prev_(gPaneScrolls), prevSideways_(gShiftSideways) {
+  gPaneScrolls = paneScrolls;
+  gShiftSideways = shiftSideways;
+}
+WheelPolicyScope::~WheelPolicyScope() {
+  gPaneScrolls = prev_;
+  gShiftSideways = prevSideways_;
+}
 bool wheelPaneScrolls() { return gPaneScrolls; }
 bool wheelScrolling() { return gWheel.scrolling(); }
 bool wheelFocusActive() { return gWheel.focused() != 0; }
@@ -90,6 +97,7 @@ WheelGate wheelGate(bool takesWheel) {
   WheelGate g;
   const bool hov = ImGui::IsItemHovered();
   const ImGuiIO& io = ImGui::GetIO();
+  if (gShiftSideways && io.KeyShift && !wheelModifierHeld()) takesWheel = false;
   if (!gPaneScrolls) {  // adjusting pane (the normal mixer, every other view): as before
     // (a sideways scroll under way carries on over the strips sliding under the pointer)
     const bool scrolling = ImGui::GetTime() - gPaneScrolledAt < wheelroute::kGestureGap;

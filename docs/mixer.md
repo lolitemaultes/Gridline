@@ -111,6 +111,8 @@ In the normal, wide mixer:
 - over the track names and the empty parts of a strip, the wheel moves the mixer sideways, as a
   horizontal wheel, a sideways trackpad swipe or Shift+wheel does, at the same speed as the
   playlist;
+- Shift+wheel moves it sideways over a fader or knob too, and never changes the control
+  (Ctrl+Shift+wheel does);
 - over a fader or knob, the wheel changes that control. A scroll already under way carries on
   when a fader slides under the pointer, so scrolling never changes a level by accident;
 - when several rows of tracks do not fit the pane's height, the vertical wheel scrolls up and down

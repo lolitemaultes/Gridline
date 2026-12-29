@@ -6,7 +6,8 @@
 #   2. a double-click reset on a selected track's fader resets all selected tracks in one undo
 #      step, undo restores them all; on a track outside the selection it resets only that track;
 #   3. the wheel over the names or a strip's empty part scrolls sideways at the playlist's speed
-#      (Shift and a horizontal wheel too); over a fader it changes the fader and does not scroll;
+#      (Shift and a horizontal wheel too, also over a fader); over a fader it changes the fader and
+#      does not scroll;
 #      a scroll under way never changes a fader sliding under the pointer;
 #   4. all of it in a detached mixer.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P k176_mixer_select_app.cmake
@@ -126,6 +127,23 @@ run(shift 1280x800 34 "8 move 140 145\n9 mod shift 1\n10 wheel -1\n14 waitfor k1
 dump(shift 0)
 check("Shift+wheel scrolls sideways (${d_x})" d_x GREATER 70)
 
+run(shiftfader 1280x800 40 "8 move 155 400\n9 mod shift 1\n10 wheel -1\n14 waitfor k176-none 0.8\n20 mixer\n21 wheel 1\n25 waitfor k176-none 0.8\n30 mixer\n31 mod shift 0\n" --show mixer)
+dump(shiftfader 0)
+check("Shift+wheel over a fader scrolls sideways (${d_x})" d_x GREATER 70 AND d_x LESS 90)
+check("... and leaves the fader alone (${d_v1}, undo ${d_undo})" d_v1 STREQUAL unity AND d_undo EQUAL 0)
+dump(shiftfader 1)
+check("... and back (${d_x}), changing nothing (undo ${d_undo})" d_x EQUAL 0 AND d_undo EQUAL 0)
+
+run(shiftwide 2400x800 40 "8 move 155 400\n9 mod shift 1\n10 wheel -1\n14 waitfor k176-none 0.8\n20 mixer\n21 mod shift 0\n24 wheel -1\n30 mixer\n" --show mixer)
+dump(shiftwide 0)
+check("Shift+wheel over a fader changes nothing when every strip fits (${d_x}, ${d_v1})" d_x EQUAL 0 AND d_v1 STREQUAL unity AND d_undo EQUAL 0)
+dump(shiftwide 1)
+check("... where the plain wheel changes it (${d_v1})" d_x EQUAL 0 AND NOT d_v1 STREQUAL unity)
+
+run(ctrlshift 1280x800 34 "8 move 155 400\n9 mod ctrl 1\n10 mod shift 1\n11 wheel -1\n15 waitfor k176-none 0.8\n20 mixer\n21 mod shift 0\n22 mod ctrl 0\n" --show mixer)
+dump(ctrlshift 0)
+check("Ctrl+Shift+wheel still adjusts the fader (${d_v1}) and does not scroll (${d_x})" d_x EQUAL 0 AND NOT d_v1 STREQUAL unity)
+
 run(hwheel 1280x800 34 "8 move 155 400\n10 scroll -1 0\n14 waitfor k176-none 0.8\n20 mixer\n" --show mixer)
 dump(hwheel 0)
 check("a horizontal wheel scrolls sideways, also over a fader (${d_x})" d_x GREATER 70 AND d_v1 STREQUAL unity)
@@ -133,6 +151,17 @@ check("a horizontal wheel scrolls sideways, also over a fader (${d_x})" d_x GREA
 run(thin 400x900 34 "8 move 133 330\n10 wheel -1\n14 waitfor k176-none 0.8\n20 mixer\n" --show mixer)
 dump(thin 0)
 check("the thin mixer does not scroll sideways (${d_x}) or change the fader (${d_v1})" d_x EQUAL 0 AND d_v1 STREQUAL unity)
+
+# Settings > Interface "Scroll the pane": a clicked fader takes the plain wheel, never Shift+wheel.
+file(WRITE "${OUT}/cfg-scroll/gridline/settings.json" "{\"format\": \"gridline-settings\", \"values\": {\"ui.mixerWheel\": 1}}\n")
+set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg-scroll")
+run(focused 1280x800 50 "8 move 155 400\n10 down 0\n11 up 0\n13 wheel -1\n17 waitfor k176-none 0.8\n20 mixer\n21 mod shift 1\n22 wheel -1\n26 waitfor k176-none 0.8\n30 mixer\n31 mod shift 0\n" --show mixer)
+set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg")
+dump(focused 0)
+set(clicked_v1 "${d_v1}")
+check("a clicked fader takes the plain wheel (${d_v1})" d_x EQUAL 0 AND NOT d_v1 STREQUAL unity)
+dump(focused 1)
+check("... and Shift+wheel over it scrolls sideways (${d_x}, ${d_v1})" d_x GREATER 70 AND d_v1 STREQUAL clicked_v1)
 
 # ---- 4. detached ----
 run(geo 1280x800 12 "8 viewports\n")

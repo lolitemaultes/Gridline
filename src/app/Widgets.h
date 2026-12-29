@@ -206,13 +206,14 @@ bool LiveParamValue(ImGuiID item, ParamId pid, double& v);
 // starts no drag. Outside a scope, or in a pane that adjusts, nothing changes.
 class WheelPolicyScope {
  public:
-  explicit WheelPolicyScope(bool paneScrolls);
+  // `shiftSideways`: Shift+wheel scrolls the pane sideways, also over its controls (GitHub #115).
+  explicit WheelPolicyScope(bool paneScrolls, bool shiftSideways = false);
   ~WheelPolicyScope();
   WheelPolicyScope(const WheelPolicyScope&) = delete;
   WheelPolicyScope& operator=(const WheelPolicyScope&) = delete;
 
  private:
-  bool prev_;
+  bool prev_, prevSideways_;
 };
 // The innermost scope scrolls its pane with the plain wheel.
 bool wheelPaneScrolls();

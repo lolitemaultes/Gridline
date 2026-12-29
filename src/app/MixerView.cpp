@@ -1960,6 +1960,7 @@ void drawMixer(App& a) {
   gMixerStripsScrollX = ImGui::GetScrollX();
   gStripRects.clear();
   {
+    ui::WheelPolicyScope stripsWheel(wheelScrolls, !column);
     StripCtx ctx;
     ctx.focus = sel;
     ctx.dims = stripDims(column ? static_cast<int>(ml.stripW >= 66.0f ? MixerViewState::Wide : MixerViewState::Compact) : v.layout);
