@@ -8840,6 +8840,11 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_question_start
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k475_question_start_app PROPERTIES TIMEOUT 600)
+    # K-869: Space or Enter in the picture in which the focus moves, or a question opens, never presses another button
+    add_test(NAME k869_press_app
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k869_press_app.py $<TARGET_FILE:gridline-app>
+                     ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k869_press)
+    set_tests_properties(k869_press_app PROPERTIES TIMEOUT 600 PROCESSORS 4)
     # K-808: a damaged DAWproject file is refused with a message; Gridline stays open.
     add_test(NAME k808_damaged_dawproject_app
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k808_damaged_dawproject_app.py $<TARGET_FILE:gridline-app> ${CMAKE_BINARY_DIR}/k808_damaged_dawproject

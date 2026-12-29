@@ -338,17 +338,33 @@ void earlyHandedOver() {
 
 // T-E1t (timing, perf label: needs two free cores): handed over early, the two processes compute at the
 // same time, so a block takes about one plugin's time, not two.
+// (K-860: the time saved is what the overlap is, so at least 1 of the 1.5 ms is asked for everywhere. A block here reads the
+// clock about 47 times; in a virtual machine whose clock takes 17 us to read, as NetBSD's, that alone is 0.8 ms. The price of
+// a reading is measured, and both limits (2.4 and 2.8 ms) move up by 40 of them: by a few us on a real computer. Nothing else
+// that makes a block slower is let through.)
+double clockReadMs() {
+  std::vector<double> ms;
+  for (int k = 0; k < 101; ++k) {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 9; ++i) (void)std::chrono::steady_clock::now();
+    ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 10);
+  }
+  std::sort(ms.begin(), ms.end());
+  return ms[ms.size() / 2];
+}
 void earlyOverlaps() {
   setenv("GRIDLINE_TEST_PLUGIN_FAULT", "synth-slow:1500", 1);
   const Song s = twoSynths();
   for (int attempt = 0; attempt < 2; ++attempt) {
     const Rendered on = renderSynths(s, true, true, false, 256, 120);
     const Rendered off = renderSynths(s, true, false, false, 256, 120);
-    char why[240];
+    const double clock = clockReadMs(), over = 40 * clock, saved = off.medianBlockMs - on.medianBlockMs;
+    char why[320];
     std::snprintf(why, sizeof why,
-                  "T-E1t: two sandboxed synths of 1.5 ms on one thread overlap when handed over early (median block %.2f ms early, %.2f ms not; %llu early blocks)",
-                  on.medianBlockMs, off.medianBlockMs, static_cast<unsigned long long>(on.early));
-    const bool ok = on.sandboxed && on.early >= 200 && on.medianBlockMs < 2.4 && off.medianBlockMs > 2.8 && off.early == 0;
+                  "T-E1t: two sandboxed synths of 1.5 ms on one thread overlap when handed over early (median block %.2f ms early, %.2f ms not: %.2f saved; "
+                  "%.2f us to read the clock; %llu early blocks)",
+                  on.medianBlockMs, off.medianBlockMs, saved, 1000 * clock, static_cast<unsigned long long>(on.early));
+    const bool ok = on.sandboxed && on.early >= 200 && on.medianBlockMs < 2.4 + over && off.medianBlockMs > 2.8 + over && saved >= 1.0 && off.early == 0;
     if (!ok && attempt == 0) {
       std::printf("# %s: tried again\n", why);
       continue;

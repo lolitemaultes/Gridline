@@ -899,7 +899,70 @@ bool hintIsKeys(const ImGuiWindow** modal) {
   return gHintFrame == ImGui::GetFrameCount();
 }
 
+// K-869: ImGui decides at the start of a frame which control a press (Space, Enter) goes to, before the focus moves here. On a slow
+// computer Tab and Space, or two Enters, come in one frame: the press went to the control before (Don't save for Cancel).
+namespace {
+enum class Press { None, First, After };  // this frame's press: none, before any other key, after a key that may have moved the focus
+
+Press pressOfFrame() {
+  bool other = false;
+  for (const ImGuiInputEvent& e : GImGui->InputEventsTrail) {
+    if (e.Type != ImGuiInputEventType_Key || !e.Key.Down || (e.Key.Key >= ImGuiKey_LeftCtrl && e.Key.Key <= ImGuiKey_RightSuper) || (e.Key.Key & ImGuiMod_Mask_)) continue;
+    if (e.Key.Key == ImGuiKey_Space || e.Key.Key == ImGuiKey_Enter || e.Key.Key == ImGuiKey_KeypadEnter) return other ? Press::After : Press::First;
+    other = true;
+  }
+  return Press::None;
+}
+
+void dropPress() {
+  ImGuiContext& g = *GImGui;
+  g.NavActivateId = g.NavActivateDownId = g.NavActivatePressedId = g.NavNextActivateId = 0;
+}
+
+struct { ImGuiID pane = 0; int until = 0; ImGuiActivateFlags flags = 0; } gLater;  // a press that waits for the focus to arrive
+
+void pressNow() {
+  ImGuiContext& g = *GImGui;
+  if (!gLater.pane) return;
+  if (!gOn || gPane != gLater.pane || g.FrameCount > gLater.until) gLater.pane = 0;
+  else if (!gPickFirst && !g.ActiveId && !g.NavActivateId && g.NavId && g.NavWindow && placeOf(g.NavWindow)->ID == gPane)
+    g.NavActivateId = g.NavActivateDownId = g.NavActivatePressedId = g.NavId, g.NavActivateFlags = gLater.flags, gLater.pane = 0;
+}
+
+void placePress(ImGuiID was, bool opening) {
+  ImGuiContext& g = *GImGui;
+  const Press press = gOn ? pressOfFrame() : Press::None;
+  if (press == Press::None) return;
+  const ImGuiWindow* modal = g.OpenPopupStack.Size ? g.OpenPopupStack.back().Window : nullptr;
+  if (modal && !(modal->Flags & ImGuiWindowFlags_Modal)) modal = nullptr;
+  const bool dialog = openDialog(ImGui::FindWindowByID(gPane));
+  if ((modal && gPane != modal->ID) || (dialog && (opening || (gPickFirst && gOpened)))) {  // a question that does not show its focus yet takes none
+    dropPress();
+    if (!g.IO.WantTextInput) ownKeys(kOwner, kPressKeys);
+    return;
+  }
+  const bool moved = g.NavId != was || g.NavMoveSubmitted, starts = dialog && gPickFirst;
+  if (press == Press::After && (starts || (moved && (g.NavActivateId || g.NavNextActivateId)))) {
+    gLater = {gPane, g.FrameCount + 4, g.NavActivateFlags};
+    dropPress();
+    if (starts && !g.IO.WantTextInput) ownKeys(kOwner, kPressKeys);
+  } else if (press == Press::First && g.NavId != was && g.NavNextActivateId) {
+    g.NavNextActivateId = g.NavActivateId ? 0 : was;
+  }
+}
+}  // namespace
+
+static void moveFocus(App& a);
+
 void beginFrame(App& a) {
+  pressNow();
+  const ImGuiID was = GImGui->NavId;
+  const bool opening = gPickFirst && gOpened;
+  moveFocus(a);
+  placePress(was, opening);
+}
+
+static void moveFocus(App& a) {
   part(0);
   gFocusW = std::clamp(static_cast<float>(a.settings.getNumber("a11y.focusWidth")), 2.0f, 4.0f);  // K-475 A9
   if (!gOn) gMouseMoved = false;

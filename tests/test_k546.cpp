@@ -142,6 +142,20 @@ Song fourTracks() {
   return out;
 }
 
+// The same with waits that do not depend on the machine: track 1 has the effect twice, and six tracks after it (twice
+// too) can only start when it is through. So three threads wait for track 1, and two while the last of the six run: at least
+// one effect's time each, well over what a thread spins before it parks and well under the parking's time-out.
+Song unevenTracks() {
+  Song s = fourTracks();
+  const auto two = [&](int t) {
+    for (int k = 0; k < 2; ++k) s.mixer[static_cast<size_t>(t)].slots[static_cast<size_t>(k)].plugin = defaultPluginState(kHeavyFx);
+  };
+  two(1);
+  s.mixer[1].sends.clear();
+  for (int t : {5, 6, 7, 8, 9, 10}) two(t), s.mixer[1].sends.push_back({s.mixer[static_cast<size_t>(t)].id, 0.2f, false});
+  return s;
+}
+
 #if defined(__linux__)
 uint64_t schedstat(const std::string& path) {
   std::ifstream f(path);
@@ -164,6 +178,7 @@ uint64_t processCpu(int pid) {
 struct Run {
   std::vector<float> out;
   uint64_t parks = 0, wakes = 0, timeouts = 0;
+  uint64_t shared = 0, alone = 0, wakeups = 0;  // blocks shared out over the threads / on one thread; pool threads woken for a block
   double cpuPct = 0;  // Gridline's process, % of one core (Linux)
   double blockMs = 0;  // a block's time, mean
 };
@@ -189,6 +204,7 @@ Run play(const Song& s, int threads, int frames, int blocks, bool parking, bool 
 #if defined(__linux__)
   const uint64_t c0 = processCpu(getpid());
 #endif
+  const uint64_t shared0 = e.parallelBlocks(), alone0 = e.serialBlocks(), wakeups0 = e.workerWakeups();
   const auto t0 = std::chrono::steady_clock::now();
   for (int k = 0; k < blocks; ++k) {
     const auto b0 = std::chrono::steady_clock::now();
@@ -202,6 +218,7 @@ Run play(const Song& s, int threads, int frames, int blocks, bool parking, bool 
 #else
   (void)wall;
 #endif
+  r.shared = e.parallelBlocks() - shared0, r.alone = e.serialBlocks() - alone0, r.wakeups = e.workerWakeups() - wakeups0;
   r.parks = e.taskParking().parks() + e.doneParking().parks();
   r.wakes = e.taskParking().wakes() + e.doneParking().wakes();
   r.timeouts = e.taskParking().timeouts() + e.doneParking().timeouts();
@@ -212,7 +229,7 @@ Run play(const Song& s, int threads, int frames, int blocks, bool parking, bool 
 void parkSame() {
   setenv("GRIDLINE_HEAVY_IIR", "4", 1);  // (its filters make the effect's output depend on every sample)
   registerHeavy();
-  const Song s = fourTracks();
+  const Song s = fourTracks(), uneven = unevenTracks();
   for (int frames : {64, 256}) {
     // A tenth of the block each (the gate then shares the block out).
     setenv("GRIDLINE_HEAVY_DSP_US", std::to_string(static_cast<int>(1e5 * frames / kSr)).c_str(), 1);
@@ -224,9 +241,15 @@ void parkSame() {
     char why[220];
     std::snprintf(why, sizeof why, "P-1: %d frames, 4 threads: bit-identical with the threads parking and spinning (peak %.2f)", frames, static_cast<double>(pk));
     expect(on.out.size() == off.out.size() && std::memcmp(on.out.data(), off.out.data(), on.out.size() * 4) == 0 && pk > 0.05f, why);
+    // P-2: four equal tracks may end within the threads' short spin (then nobody has to park), so the waits are made.
+    setenv("GRIDLINE_HEAVY_DSP_US", std::to_string(std::min(250, static_cast<int>(1e5 * frames / kSr))).c_str(), 1);
+    const Run wait = play(uneven, 4, frames, blocks, true, false);
     std::snprintf(why, sizeof why, "P-2: %d frames: threads with nothing to do park and are woken (%llu parks, %llu woken, %llu timed out); spinning: none", frames,
-                  static_cast<unsigned long long>(on.parks), static_cast<unsigned long long>(on.wakes), static_cast<unsigned long long>(on.timeouts));
-    expect(on.parks > 0 && on.wakes > 0 && on.timeouts * 20 <= on.parks && off.parks == 0, why);
+                  static_cast<unsigned long long>(wait.parks), static_cast<unsigned long long>(wait.wakes), static_cast<unsigned long long>(wait.timeouts));
+    expect(wait.parks > 0 && wait.wakes > 0 && wait.timeouts * 20 <= wait.parks && off.parks == 0, why);
+    std::snprintf(why, sizeof why, "P-2: %d frames: the blocks were shared out (%llu shared, %llu on one thread, %llu threads woken for them)", frames,
+                  static_cast<unsigned long long>(wait.shared), static_cast<unsigned long long>(wait.alone), static_cast<unsigned long long>(wait.wakeups));
+    expect(wait.shared > 0 && wait.alone * 20 <= wait.shared && wait.wakeups > 0, why);
   }
   unsetenv("GRIDLINE_HEAVY_DSP_US");
   unsetenv("GRIDLINE_HEAVY_IIR");
