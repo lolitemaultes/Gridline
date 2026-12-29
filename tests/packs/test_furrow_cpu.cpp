@@ -65,26 +65,25 @@ Cost cost(const PluginState& st, double seconds, double level = 0.2) {
   packs::prepareAux(st, aux);
   ProcessContext ctx;
   ctx.sampleRate = kFs, ctx.tempo = 120;
-  std::vector<float> l(kBlock), r(kBlock);
   std::vector<double> parts;
   Cost out;
   uint32_t seed = 7;
   const int blocks = static_cast<int>(0.5 * kFs) / kBlock;
   const int halves = std::max(3, static_cast<int>(std::lround(2 * seconds)));
+  std::vector<float> l(static_cast<size_t>(blocks) * kBlock), r(l.size());
   for (int half = 0; half < halves; ++half) {
-    double used = 0;
-    for (int b = 0; b < blocks; ++b) {
-      for (int i = 0; i < kBlock; ++i)
-        for (auto* v : {&l, &r}) {
-          seed = seed * 1664525u + 1013904223u;
-          (*v)[static_cast<size_t>(i)] = static_cast<float>(level * (static_cast<double>(seed >> 8) / 8388608.0 - 1.0));
-        }
-      const double t0 = threadSeconds();
-      fx->processAux(st, aux, ctx, l.data(), r.data(), kBlock);
-      used += threadSeconds() - t0;
-      for (int i = 0; i < kBlock; ++i)
-        if (!std::isfinite(l[static_cast<size_t>(i)]) || !std::isfinite(r[static_cast<size_t>(i)])) out.finite = false;
-    }
+    for (size_t i = 0; i < l.size(); ++i)
+      for (auto* v : {&l, &r}) {
+        seed = seed * 1664525u + 1013904223u;
+        (*v)[i] = static_cast<float>(level * (static_cast<double>(seed >> 8) / 8388608.0 - 1.0));
+      }
+    // (K-830: the half second's blocks are timed together, not each. Reading this clock can take 20 us, on NetBSD in a
+    // virtual machine; twice around every block that was more than a sleeping block costs.)
+    const double t0 = threadSeconds();
+    for (int b = 0; b < blocks; ++b) fx->processAux(st, aux, ctx, l.data() + b * kBlock, r.data() + b * kBlock, kBlock);
+    const double used = threadSeconds() - t0;
+    for (size_t i = 0; i < l.size(); ++i)
+      if (!std::isfinite(l[i]) || !std::isfinite(r[i])) out.finite = false;
     if (half > 0) parts.push_back(100 * used * kFs / (static_cast<double>(blocks) * kBlock));  // (the first one warms up)
   }
   std::sort(parts.begin(), parts.end());

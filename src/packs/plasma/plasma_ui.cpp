@@ -1577,13 +1577,14 @@ bool knob(Ctx& c, int k, float cx, float cy, float r, const char* label, int fla
   linkOutline(c, k, ImVec2(C.x - R - c.s(2), C.y - R - c.s(2)), ImVec2(C.x + R + c.s(2), C.y + R + c.s(2)), r + 2);
   // label (sentence case) under the dial; the value while it moves
   if (!(flags & KnobNoLabel) && label) {
-    const float lp = (flags & KnobSmall) ? T(10) : T(11);
+    const float big = WholeNames::on() ? 1.3f : 1.0f;  // K-823: read as well in the Patch view's reduced lists
+    const float lp = ((flags & KnobSmall) ? T(10) : T(11)) * big;
     if (flags & KnobValue) {  // the name, and the value under it
-      fitLabel(c, cx, cy + r + M(2), std::max(r * 2 + 30, M(62)), label, hov ? c.P.text : c.P.label, lp, false);
+      fitLabel(c, cx, cy + r + M(2), std::max(r * 2 + 30, M(62) * big), label, hov ? c.P.text : c.P.label, lp, false);
       MonoText mono;
       std::string vs = paramText(k, v, &c.st.params);
       if (const size_t br = vs.find(" ["); br != std::string::npos && br > 0) vs.resize(br);  // one value under a dial (the rest on hover)
-      fitLabel(c, cx, cy + r + M(2) + M(13), std::max(r * 2 + 30, M(62)), vs.c_str(), act ? c.P.accentText : c.P.text, T(10.5f), false);
+      fitLabel(c, cx, cy + r + M(2) + M(13) * big, std::max(r * 2 + 30, M(62) * big), vs.c_str(), act ? c.P.accentText : c.P.text, T(10.5f) * big, false);
     } else {
       const std::string vs = act ? paramText(k, v, &c.st.params) : std::string(label);
       fitLabel(c, cx, cy + r + M(3), std::max(r * 2 + 30, M(62)), vs.c_str(), act ? c.P.accentText : (hov ? c.P.text : c.P.label), lp, false);
@@ -1641,6 +1642,9 @@ bool drawerReport() {
   return on;
 }
 
+namespace {
+bool gWhole = false;  // K-823: a WholeNames scope is open
+}
 bool bar(Ctx& c, int k, float x, float y, float w, float h, const char* label, int flags) {
   layoutBox(c, x, y, w, h, label && *label ? label : "bar");
   const ParamDesc* d = desc(k);
@@ -1682,13 +1686,16 @@ bool bar(Ctx& c, int k, float x, float y, float w, float h, const char* label, i
   const float vx = x0 + static_cast<float>(n) * (x1 - x0), fx = cen ? (x0 + x1) * 0.5f : x0;
   const bool dim = (flags & BarDim) != 0;
   const bool plain = (flags & BarField) != 0;
-  if (!plain && std::fabs(vx - fx) > 0.5f)
+  if (!plain && !gWhole && std::fabs(vx - fx) > 0.5f)
     c.dl->AddRectFilled(ImVec2(std::min(fx, vx), a.y + c.s(1)), ImVec2(std::max(fx, vx), b.y - c.s(1)),
                         theme::withAlpha(act ? c.P.accent : c.P.knob, dim ? 0.10f : (c.P.dark ? 0.20f : 0.12f)), c.s(2));  // Light: a tint, not a grey slab (mockup 11)
   // The room above and below the text (K-583): the marks (the value's strokes, the live arrow, the link bands) stay in
   // it, 1 px clear of the text's height, so wherever the value puts them none runs through a letter.
   const std::pair<float, float> ink = besideInk(c, y, h, label, tp);
   const float topRoom = ink.first - c.s(1) - a.y, botRoom = b.y - ink.second - c.s(1);
+  if (!plain && gWhole && std::fabs(vx - fx) > 0.5f)
+    c.dl->AddRectFilled(ImVec2(std::min(fx, vx), b.y - clampSafe(botRoom, 1.f, c.s(3))), ImVec2(std::max(fx, vx), b.y - 1.f),
+                        theme::withAlpha(act ? c.P.accent : c.P.knob, dim ? 0.25f : 0.5f));
   c.dl->AddRect(a, b, hov || act ? c.P.lineHi : c.P.line, c.s(3));
   if (!plain) {  // the value mark: two equal strokes, at most 3 px high, from the field's top and bottom edge inwards
     const ImU32 mc = act ? c.P.accent : (dim ? c.P.textFaint : c.P.knob);
@@ -2152,7 +2159,9 @@ bool sgKnob(Ctx& c, int k, float cx, float topY, float size, float cellW, const 
 // The rectangle is unchanged, so the grid around it does not move; a name too long for the box is cut with "...".
 namespace {
 constexpr float kChipIn = 4.0f;
-float chipPairW(float h) { return 56.0f * std::clamp((h - 2.0f * kChipIn) / 16.0f, 0.75f, 1.0f); }
+// (K-823: in the Patch view's panel, drawn at three quarters, the pair keeps the size it has in the cards above)
+float chipPairU(float h) { return gWhole ? 1.18f : std::clamp((h - 2.0f * kChipIn) / 16.0f, 0.75f, 1.0f); }
+float chipPairW(float h) { return 56.0f * chipPairU(h); }
 }  // namespace
 constexpr float kChipWordsIn = 2.0f;  // a pair with its words at a type size of their own fills the chip's height
 float chipW(const Ctx& c, const char* label, float h, float wordPx) {
@@ -2162,7 +2171,7 @@ bool chip(Ctx& c, int k, float x, float y, float w, float h, const char* label, 
   layoutBox(c, x, y, w, h, label && *label ? label : "toggle");
   reach(k);
   const bool on = val(c, k) >= 0.5;
-  const float in = wordPx > 0 ? kChipWordsIn : kChipIn, u = std::clamp((h - 2.0f * in) / 16.0f, 0.75f, 1.0f);
+  const float in = wordPx > 0 ? kChipWordsIn : kChipIn, u = chipPairU(h);
   const float pw = wordPx > 0 ? onOffWordsW(c, wordPx) : chipPairW(h);
   ImGui::PushID(k);
   ImGui::PushID("chip");
@@ -2216,24 +2225,27 @@ bool switchCell(Ctx& c, int k, float x, float y, float w, float h, const char* l
   return click || (val(c, k) >= 0.5) != on;
 }
 
-bool segments(Ctx& c, int k, float x, float y, float w, float h, const std::vector<const char*>& labels) {
+bool segments(Ctx& c, int k, float x, float y, float w, float h, const std::vector<const char*>& labels, int first) {
   layoutBox(c, x, y, w, h, "segments");
   reach(k);
   ImGui::PushID(k);
   ImGui::PushID("seg");
-  const int n = static_cast<int>(labels.size()), cur = vali(c, k);
+  const int n = static_cast<int>(labels.size()), cur = vali(c, k) - first;
   const float sw = w / std::max(1, n), pad = std::min(2.f, h * 0.08f);
   segTrack(c, x, y, w, h, M(4));
   bool changed = false;
+  float widest = 0;
+  if (gWhole)
+    for (const char* l : labels) widest = std::max(widest, textW(c, l, ctlPx(h), false));
   for (int i = 0; i < n; ++i) {
-    ImGui::PushID(i);
+    ImGui::PushID(first + i);
     const float sx = x + sw * i;
     ImGui::SetCursorScreenPos(c.p(sx, y));
-    if (ImGui::InvisibleButton("##s", c.F.sz(sw, h)) && i != cur) setv(c, k, i), changed = true;
+    if (ImGui::InvisibleButton("##s", c.F.sz(sw, h)) && i != cur) setv(c, k, first + i), changed = true;
     const bool hov = ImGui::IsItemHovered(), on = i == cur;
     segFace(c, sx + pad, y + pad, sw - pad * 2, h - pad * 2, on, hov, c.P.hot, M(3));
     float px = ctlPx(h);  // a long label in a narrow segment steps down a size rather than clip
-    if (const float tw = textW(c, labels[static_cast<size_t>(i)], px, false); tw > sw - 6) px = std::max(9.0f, px * (sw - 6) / tw);
+    if (const float tw = gWhole ? widest : textW(c, labels[static_cast<size_t>(i)], px, false); tw > sw - 6) px = std::max(9.0f, px * (sw - 6) / tw);
     textMid(c, sx + 1, sx + sw - 1, y + h * 0.5f, labels[static_cast<size_t>(i)], on ? onFaceInk(c, c.P.hot, c.P.field) : hov ? c.P.text : c.P.label, px, false);
     if (hov) c.a.setHint(paramLongName(k) + ": " + labels[static_cast<size_t>(i)]), helpTip(c, k);
     ImGui::PopID();
@@ -2315,8 +2327,35 @@ bool field(Ctx& c, int k, float x, float y, float w, float h, const char* label)
   return bar(c, k, x, y, w, h, label);
 }
 
+namespace {
+// The width a field needs for its name and any value it can take (its values are tried, so the row does not change
+// while one is dragged).
+float fieldNeed(const Ctx& c, const FieldItem& it, float h) {
+  const ParamDesc* d = desc(it.k);
+  if (!d) return 0;
+  if (d->kind == ParamKind::Toggle) return chipW(c, it.label, h, 0);
+  const float tp = ctlPx(h), name = textW(c, it.label, tp, false);
+  float value = 0;
+  if (d->kind == ParamKind::Choice) {
+    for (const auto& s : d->choices) value = std::max(value, textW(c, s.c_str(), tp, false));
+    return name + value + 10 + 26 + 2;
+  }
+  MonoText mono;
+  for (const double n : {0.0, 0.13, 0.37, 0.5, 0.77, 1.0})
+    value = std::max(value, textW(c, paramText(it.k, d->fromNormalized(n), &c.st.params).c_str(), tp, false));
+  return name + value + 21;
+}
+}  // namespace
 float fieldGrid(Ctx& c, float x, float y, float w, int cols, float rowH, const std::vector<FieldItem>& items, float h) {
   const float gap = 8, cw = (w - gap * (cols - 1)) / cols;
+  if (gWhole && cols > 1) {
+    const auto fits = [&](const FieldItem& it) { return it.k < 0 || fieldNeed(c, it, h) <= cw; };
+    if (!std::all_of(items.begin(), items.end(), fits)) {
+      for (const auto& it : items)
+        if (it.k >= 0) field(c, it.k, x, y, w, h, it.label), y += rowH;
+      return y;
+    }
+  }
   int i = 0;
   for (const auto& it : items) {
     if (it.k >= 0) field(c, it.k, x + (cw + gap) * (i % cols), y + rowH * (i / cols), cw, h, it.label);
@@ -3047,6 +3086,9 @@ bool isPicture(unsigned id) { return std::find(gPictures.begin(), gPictures.end(
 void clearPictures() { gPictures.clear(); }
 DetailsOn::DetailsOn() : prev(gBlockMore) { gBlockMore = true; }
 DetailsOn::~DetailsOn() { gBlockMore = prev; }
+WholeNames::WholeNames() : prev(gWhole) { gWhole = true; }
+WholeNames::~WholeNames() { gWhole = prev; }
+bool WholeNames::on() { return gWhole; }
 // A group inside a block: its name and a short summary. Its details show when the block's More is
 // on, or in Full. Moves y below the row.
 bool section(Ctx& c, const char* id, float x, float& y, float w, const char* title, const std::string& summary, bool hasDetails) {
@@ -3057,7 +3099,7 @@ bool section(Ctx& c, const char* id, float x, float& y, float w, const char* tit
     const float tw = textW(c, title, 11.5f, true);
     if (textW(c, summary.c_str(), 11.0f, false) <= w - tw - 12) textR(c, x + w, y + 5, summary.c_str(), c.P.textDim, 11.0f, false);
   }
-  y += 24;
+  y += gWhole ? 28 : 24;
   return details;
 }
 

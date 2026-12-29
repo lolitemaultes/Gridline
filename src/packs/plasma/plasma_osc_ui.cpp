@@ -1172,11 +1172,14 @@ void sourceChips(Ctx& c, float x, float y, float w) {
 // The output of source route r: level and pan dials, where it goes; the sends in the details.
 float outputSection(Ctx& c, int kLevel, int kPan, int r, float x, float y, float w) {
   const bool det = section(c, "out", x, y, w, "Output", "", true);
-  knob(c, kLevel, x + 30, y + 22, 20, "Level", KnobValue);
-  knob(c, kPan, x + 96, y + 22, 20, "Pan", KnobValue | KnobBipolar);
-  text(c, x + 140, y, "Goes to", c.P.label, 11.0f, true);
-  routeCompact(c, r, x + 140, y + 18, w - 140);
-  y += 78;
+  const bool rows = WholeNames::on();  // K-823: the dials, then where it goes over the whole width (whole names)
+  knob(c, kLevel, rows ? x + w * 0.25f : x + 30, y + 22, 20, "Level", KnobValue);
+  knob(c, kPan, rows ? x + w * 0.75f : x + 96, y + 22, 20, "Pan", KnobValue | KnobBipolar);
+  if (rows) y += 82;
+  const float rx = rows ? x : x + 140;
+  text(c, rx, y, "Goes to", c.P.label, 11.0f, true);
+  if (rows) y = routeCompact(c, r, rx, y + 22, w) + 8;
+  else routeCompact(c, r, rx, y + 18, w - 140), y += 78;
   if (det)
     y = fieldGrid(c, x, y, w, 2, 32, {{routeP(r, R_Bus1), "Send A"}, {routeP(r, R_Bus2), "Send B"}, {tailP(T_RawA + r), "Skip Envelope 1"}}, 26);
   return y;
@@ -1234,7 +1237,13 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
   const bool table = showsTable(c, oa, o);
   const bool detail = showDetails(c);
   if (detail) {
-    segments(c, oscP(o, O_Type), x, y, w, 26, {"Wavetable", "Multisample", "Sample", "Grains", "Spectral"});
+    if (WholeNames::on()) {  // K-823: five names side by side have no room there
+      segments(c, oscP(o, O_Type), x, y, w, 26, {"Wavetable", "Multisample"});
+      segments(c, oscP(o, O_Type), x, y + 30, w, 26, {"Sample", "Grains", "Spectral"}, 2);
+      y += 30;
+    } else {
+      segments(c, oscP(o, O_Type), x, y, w, 26, {"Wavetable", "Multisample", "Sample", "Grains", "Spectral"});
+    }
     y += 34;
   }
   {  // what it plays: table / sample / multisample, Edit, Load
@@ -1251,8 +1260,9 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
     reach(oscP(o, O_Table));
     int step = 0;
     const bool slim = w < 260;  // a narrow block: smaller Edit and Load buttons, more room for the name
-    const float ew = slim ? 40 : 56, lw = slim ? 46 : 62;
-    dropField(c, "tbl", x, y, table ? w - ew - lw - 10 : w, 28, nm.c_str(), [&] { tableMenu(c, o); }, true, &step);
+    const bool below = WholeNames::on();  // K-823: the two buttons in a row of their own, so the name and their words are whole
+    const float ew = below ? (w - 8) * 0.5f : slim ? 40 : 56, lw = below ? ew : slim ? 46 : 62;
+    dropField(c, "tbl", x, y, table && !below ? w - ew - lw - 10 : w, 28, nm.c_str(), [&] { tableMenu(c, o); }, true, &step);
     if (step && type == OscWavetable) {
       const int n = static_cast<int>(factoryTableNames().size());
       const int t = vali(c, oscP(o, O_Table));
@@ -1260,7 +1270,8 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
       commitParams(c, "Choose table", {{oscP(o, O_Table), ((std::max(1, t) - 1 + step + n) % n) + 1}});
     }
     if (table) {
-      if (button(c, "edit", x + w - lw - 4 - ew, y, ew, 28, "Edit", false, 11.5f)) c.u.wtOsc = o, openView(c.u, VTable);
+      if (below) y += 34;
+      if (button(c, "edit", below ? x : x + w - lw - 4 - ew, y, ew, 28, "Edit", false, 11.5f)) c.u.wtOsc = o, openView(c.u, VTable);
       if (ImGui::IsItemHovered()) c.a.setHint("Table editor: draw, compute and arrange the frames of this table");
       if (button(c, "load", x + w - lw, y, lw, 28, slim ? "Load" : "Load...", false, 11.5f))
         openFile(c, i18n::tr("Load wavetable"), {".wav"}, [o](App& a, const PluginTarget& t, const std::string& p) {
@@ -1313,8 +1324,9 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
         const float a1 = liveMorph(c, o, 0), a2 = liveMorph(c, o, 1);
         const bool morphed = (vali(c, oscP(o, O_Warp1Mode)) > 0 && std::max(a1, valf(c, oscP(o, O_Warp1))) > 0.001f) ||
                              (vali(c, oscP(o, O_Warp2Mode)) > 0 && std::max(a2, valf(c, oscP(o, O_Warp2))) > 0.001f);
-        if (morphed) drawCycle(c, cycleOf(c, *aux, o, at, false), x + 8, y + 18, ww - 16, dh - 40, theme::withAlpha(c.P.textDim, 0.4f));
-        drawCycle(c, cycleOf(c, *aux, o, at, true, a1, a2), x + 8, y + 18, ww - 16, dh - 40, on ? c.P.knob : c.P.textFaint);
+        const float top = WholeNames::on() ? 26.f : 18.f;  // K-823: under "Frame 1 of 32"
+        if (morphed) drawCycle(c, cycleOf(c, *aux, o, at, false), x + 8, y + top, ww - 16, dh - 22 - top, theme::withAlpha(c.P.textDim, 0.4f));
+        drawCycle(c, cycleOf(c, *aux, o, at, true, a1, a2), x + 8, y + top, ww - 16, dh - 22 - top, on ? c.P.knob : c.P.textFaint);
       }
       tableMap(c, o, mip, x + ww + 6, y, mw, dh);
       if (mip && mip->frames > 1) {
@@ -1376,7 +1388,7 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
     const bool det = section(c, "shape", x, y, w, "Shape", sum, true);
     if (det) {
       text(c, x, y, "Morph", c.P.label, 11.0f, false);
-      y += 18;
+      y += WholeNames::on() ? 24 : 18;
       for (int i = 0; i < 2; ++i) {
         ImGui::PushID(i + 40);
         const int km = oscP(o, i == 0 ? O_Warp1Mode : O_Warp2Mode), ka = oscP(o, i == 0 ? O_Warp1 : O_Warp2);
@@ -1407,7 +1419,7 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
                      {oscP(o, O_Warp2Var), "Variation 2"}, {oscP(o, O_UniWarp2), "Stack spread 2"}}, 26);
       if (wt) {
         text(c, x, y + 2, engTitle, c.P.label, 11.0f, false);
-        y += 20;
+        y += WholeNames::on() ? 26 : 20;
         y = fieldGrid(c, x, y, w, 2, 32, {items[0], items[1]}, 26);
         y = fieldGrid(c, x, y, w, 1, 32, {items[2], items[3]}, 26);
       }
@@ -1423,8 +1435,8 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
   // Pitch
   {
     const bool det = section(c, "pitch", x, y, w, "Pitch", "", true);
-    y = fieldGrid(c, x, y, w, 2, 32, {{oscP(o, O_Octave), "Octave"}, {oscP(o, O_Semi), "Semitone"}, {oscP(o, O_Fine), "Fine"}}, 26);
-    chip(c, oscP(o, O_PitchTrack), x + (w + 8) * 0.5f, y - 32, (w - 8) * 0.5f, 26, "Follows keys");
+    y = fieldGrid(c, x, y, w, 2, 32, {{oscP(o, O_Octave), "Octave"}, {oscP(o, O_Semi), "Semitone"}}, 26);
+    y = fieldGrid(c, x, y, w, 2, 32, {{oscP(o, O_Fine), "Fine"}, {oscP(o, O_PitchTrack), "Follows keys"}}, 26);
     if (det)
       y = fieldGrid(c, x, y, w, 2, 32,
                     {{oscP(o, O_Coarse), "Offset"}, {oscP(o, O_HzOffset), "Shift in Hz"}, {oscP(o, O_Ratio), "Ratio"}, {oscP(o, O_PitchMode), "Pitch steps"}},
@@ -1439,7 +1451,8 @@ float layerColumn(Ctx& c, int o, float x, float y, float w) {
     const float fw = std::min(150.f, w * 0.45f);
     stackFan(c, o, x, y, fw, 80);
     const float rx = x + fw + 8, rw = w - fw - 8;
-    text(c, rx, y + 5, "Voices", c.P.label, 11.0f, false);
+    if (WholeNames::on()) labelBeside(c, rx, y, 24, "Voices", c.P.label, 11.0f, false);
+    else text(c, rx, y + 5, "Voices", c.P.label, 11.0f, false);
     stepper(c, oscP(o, O_Unison), rx + rw - 64, y, 64, 24);
     bar(c, oscP(o, O_UniDetune), rx, y + 28, rw, 24, "Detune");
     bar(c, oscP(o, O_UniWidth), rx, y + 56, rw, 24, "Width", BarCentre);
@@ -1492,7 +1505,8 @@ float rootColumn(Ctx& c, float x, float y, float w) {
     const int cur = vali(c, subP(S_Shape));
     reach(subP(S_Shape));
     static const char* const names[SubShapeCount] = {"Sine", "Round", "Triangle", "Saw", "Square", "Pulse"};
-    const float gap = 6, tw = (w - gap * 2) / 3, th = 58;
+    const bool air = WholeNames::on();  // K-823: room under the names for a "q" or "g"
+    const float gap = 6, tw = (w - gap * 2) / 3, th = air ? 66 : 58;
     for (int i = 0; i < SubShapeCount; ++i) {
       const float bx = x + (i % 3) * (tw + gap), by = y + (i / 3) * (th + gap);
       ImGui::PushID(i);
@@ -1501,17 +1515,17 @@ float rootColumn(Ctx& c, float x, float y, float w) {
       const bool hv = ImGui::IsItemHovered(), on = i == cur;
       if (hv) c.a.setHint(keycaps::fill(i18n::N_("Root shape: %s"), {trs(names[i])}));
       tile(c, c.p(bx, by), c.p(bx + tw, by + th), on, hv, 5);
-      waveLine(c, i, bx + 10, by + 4, tw - 20, th - 22, on ? c.P.hot : c.P.knob, 1.6f);
-      textC(c, bx + tw * 0.5f, by + th - 17, names[i], on ? onFaceInk(c, c.P.hot, underFace(c)) : c.P.label, 11.0f, false);
+      waveLine(c, i, bx + 10, by + (air ? 6 : 4), tw - 20, th - (air ? 34 : 22), on ? c.P.hot : c.P.knob, 1.6f);
+      textC(c, bx + tw * 0.5f, by + th - (air ? 24 : 17), names[i], on ? onFaceInk(c, c.P.hot, underFace(c)) : c.P.label, 11.0f, false);
       ImGui::PopID();
     }
-    y += 2 * th + gap;
+    y += 2 * th + gap + (air ? 8 : 0);
   }
   sectionEnd(c, x, y, w);
   {
     const bool det = section(c, "rp", x, y, w, "Pitch", "", true);
     y = fieldGrid(c, x, y, w, 2, 32, {{subP(S_Octave), "Octave"}, {subP(S_Coarse), "Offset"}}, 26);
-    chip(c, subP(S_PitchTrack), x, y, 150, 26, "Follows keys");
+    chip(c, subP(S_PitchTrack), x, y, WholeNames::on() ? w : 150, 26, "Follows keys");
     y += 32;
     if (det) y = fieldGrid(c, x, y, w, 2, 32, {{subP(S_Phase), "Start phase"}, {subP(S_ContPhase), "Free running"}}, 26);
     sectionEnd(c, x, y, w);
@@ -1630,7 +1644,7 @@ float filterColumn(Ctx& c, int f, float x, float y, float w) {
   knob(c, filtP(f, F_Freq), x + dx * 0.5f, y + 20, 16, "Cutoff", KnobValue);
   knob(c, filtP(f, F_Res), x + dx * 1.5f, y + 20, 16, "Resonance", KnobValue);
   knob(c, filtP(f, F_Drive), x + dx * 2.5f, y + 20, 16, "Drive", KnobValue);
-  y += kDialRowH;  // the value under each dial, with room at small sizes (the text keeps a minimum size)
+  y += kDialRowH + (WholeNames::on() ? 6 : 0);  // the value under each dial, with room at small sizes (the text keeps a minimum size)
   if (det) {
     y = fieldGrid(c, x, y, w, 1, 32,
                   {{filtP(f, F_Var), "Character"}, {filtP(f, F_Stereo), "Stereo"}, {filtP(f, F_Wet), "Wet"}, {filtP(f, F_Level), "Level"},

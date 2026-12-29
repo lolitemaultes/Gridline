@@ -414,10 +414,10 @@ void removeLink(Ctx& c, int s) {
 
 
 // Text wrapped to w (form units) at word breaks; returns the y under it.
-float wrapped(Ctx& c, float x, float y, float w, const std::string& s, ImU32 col, float px) {
+float wrapped(Ctx& c, float x, float y, float w, const std::string& s, ImU32 col, float px, float line_ = 0) {
   std::string line, word;
   auto flush = [&] {
-    if (!line.empty()) text(c, x, y, line.c_str(), col, px, false), y += px + 6;
+    if (!line.empty()) text(c, x, y, line.c_str(), col, px, false), y += line_ > 0 ? line_ : px + 6;
     line.clear();
   };
   for (size_t i = 0; i <= s.size(); ++i) {
@@ -435,23 +435,20 @@ float wrapped(Ctx& c, float x, float y, float w, const std::string& s, ImU32 col
 }
 
 // Every setting of the selected box (the panels' columns), or the selected link's.
-float allSettings(Ctx& c, float x, float y, float w) {
+float allSettingsBody(Ctx& c, float x, float y, float w) {
   Ui& u = c.u;
   if (u.pLink >= 0) {
     const int s = u.pLink, src = vali(c, modP(s, M_Source)), dest = vali(c, modP(s, M_Dest));
     if (src > SrcNone && dest > 0) {  // what moves what, in words
       char buf[48];
       const std::string t = sourceLabel(src) + " moves " + trs(nodeTitle(ownerNode(dest - 1), buf, sizeof buf)) + " " + plainName(dest - 1);
-      c.dl->AddCircleFilled(c.p(x + 5, y + 10), c.s(4.5f), c.P.fam[familyOf(src)], 12);
-      c.dl->PushClipRect(c.p(x + 14, y), c.p(x + w, y + 24), true);
-      text(c, x + 14, y + 3, t.c_str(), c.P.text, 12.0f, true);
-      c.dl->PopClipRect();
-      y += 26;
-      y = wrapped(c, x, y, w, paramSentence(dest - 1), c.P.textDim, 10.5f) + 6;
+      c.dl->AddCircleFilled(c.p(x + 5, y + 13), c.s(4.5f), c.P.fam[familyOf(src)], 12);
+      y = textWrap(c, x + 18, y + 3, w - 18, t.c_str(), c.P.text, 12.0f, true) + 5;
+      y = wrapped(c, x, y, w, paramSentence(dest - 1), c.P.textDim, 10.5f, textH(c, 10.5f, false)) + 8;
     } else {
       y = wrapped(c, x, y, w, "An empty link: choose a source and a control.", c.P.textDim, 10.5f) + 6;
     }
-    return linkEditor(c, s, x - 14, y, w + 28);
+    return linkEditor(c, s, x, y, w);
   }
   const int id = u.pSel;
   if (id < 0) {
@@ -500,8 +497,21 @@ float allSettings(Ctx& c, float x, float y, float w) {
   if (id >= NMove) {
     const int src = id - NMove;
     if (src >= SrcEnv1 && src <= SrcEnv4) {
-      envEditor(c, src - SrcEnv1, x, y, w, 0, true);
-      return y + 420;
+      const int e = src - SrcEnv1;  // K-823: as the Amp's list (the editor's five large dials and its switch have no room here)
+      ImGui::PushID(e + 1200);
+      envelopeGraph(c, e, x, y, w, 140);
+      y += 148;
+      const int ks[4] = {E_Attack, E_Decay, E_Sustain, E_Release};
+      const char* ls[4] = {"Attack", "Decay", "Sustain", "Release"};
+      for (int i = 0; i < 4; ++i) knob(c, envP(e, ks[i]), x + w * 0.25f * (static_cast<float>(i) + 0.5f), y + 20, 16, ls[i], KnobValue);
+      y += kDialRowH + 6;
+      segments(c, envP(e, E_Bpm), x, y, w, 24, {C_("seconds or beats", "Time"), "Beats"});
+      y = fieldGrid(c, x, y + 32, w, 1, 32,
+                    {{envP(e, E_Hold), "Hold"}, {envP(e, E_CurveA), "Attack curve"}, {envP(e, E_CurveD), "Decay curve"}, {envP(e, E_CurveR), "Release curve"},
+                     {envP(e, E_Start), "Start level"}, {envP(e, E_End), "End level"}, {envP(e, E_Steal), "When stolen"}, {envP(e, E_LegatoInv), "Restarts in legato"}},
+                    26);
+      ImGui::PopID();
+      return y;
     }
     if (src >= SrcLfo1 && src <= SrcLfo10) {
       const int l = src - SrcLfo1;
@@ -530,14 +540,23 @@ float allSettings(Ctx& c, float x, float y, float w) {
       static const char* const mn[kMacros] = {"Macro 1", "Macro 2", "Macro 3", "Macro 4", "Macro 5", "Macro 6", "Macro 7", "Macro 8"};
       for (int m = 0; m < kMacros; ++m) items.push_back({macroP(m), mn[m]});
       y = fieldGrid(c, x, y, w, 2, 32, items, 26);
-      text(c, x, y, "Right-click the macro in the panels to name it.", c.P.textDim, 10.5f, false);
-      return y + 24;
+      return wrapped(c, x, y, w, "Right-click the macro in the panels to name it.", c.P.textDim, 10.5f, textH(c, 10.5f, false)) + 4;
     }
     text(c, x, y, "This source follows the playing:", c.P.textDim, 11.0f, false);
     text(c, x, y + 18, sourceLabel(src).c_str(), c.P.text, 12.0f, true);
     return y + 44;
   }
   return y;
+}
+// K-823: the forms are laid out for a panel column (344 wide, large type). Here they are drawn at three quarters of that
+// size: their type is the cards' above them, and the panel holds what a column holds.
+constexpr float kFormSize = 0.75f;
+float allSettings(Ctx& c, float x, float y, float w) {
+  skin::Form form = c.F;
+  form.s *= kFormSize;
+  Ctx f{c.a, c.t, form, c.dl, c.st, c.m, c.u, c.P, c.live, c.hasLive, c.graph};
+  WholeNames whole;
+  return allSettingsBody(f, x / kFormSize, y / kFormSize, w / kFormSize) * kFormSize;
 }
 
 // Where the add menu opens: beside the box the wire comes from (right of it, else left), at the
@@ -1355,7 +1374,7 @@ float inspector(Ctx& c, float x, float y, float w) {
     std::snprintf(b, sizeof b, "%d", n);
     textLR(c, x + w - M(14), y + h * 0.5f, b, c.P.textFaint, T(11), false);
     y += h;
-    if (u.pAll) y = allSettings(c, x, y + M(12), w);
+    if (u.pAll) y = cardAround(c, x, y + M(12), w, 0, [&](float ix, float iy, float iw) { return allSettings(c, ix, iy, iw) - M(6); });
   }
   return y;
 }

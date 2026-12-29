@@ -315,6 +315,37 @@ void ownKeys(ImGuiID item, const ImGuiKey (&keys)[N]) {
   for (ImGuiKey k : keys) ImGui::SetKeyOwner(k, item, alone ? static_cast<int>(ImGuiInputFlags_LockThisFrame) : 0);
 }
 
+// K-841: the arrow that moves the focus onto a knob, a grid or a graph has done its work: it turned the knob one step as well,
+// and went on turning it while held. A key that is down when `item` gets the focus is not the item's until that key is up;
+// every other key works at once. (Asked for the focused item only. The same item back after a frame or two, its editor drawn
+// anew, is no arrival.) The key itself is asked: to IsKeyDown() a key locked by ownKeys() is up.
+struct Arrival {
+  ImGuiID item = 0;
+  int frame = -100;
+  ImGuiKey keys[24] = {};
+  int n = 0;
+} gArrival;
+
+void arriveAt(ImGuiID item) {
+  Arrival& a = gArrival;
+  const int now = ImGui::GetFrameCount();
+  const bool came = item != a.item || now > a.frame + 5;
+  a.item = item, a.frame = now;
+  auto up = [](ImGuiKey k) { return !ImGui::GetKeyData(k)->Down; };
+  if (!came) {
+    a.n = static_cast<int>(std::remove_if(a.keys, a.keys + a.n, up) - a.keys);
+    return;
+  }
+  a.n = 0;
+  auto note = [&](ImGuiKey k) {
+    if (!up(k) && std::find(a.keys, a.keys + a.n, k) == a.keys + a.n) a.keys[a.n++] = k;
+  };
+  static_assert(std::size(kKnobKeys) + std::size(kGraphKeys) <= std::size(Arrival{}.keys));
+  for (ImGuiKey k : kKnobKeys) note(k);
+  for (ImGuiKey k : kGraphKeys) note(k);
+}
+bool arrivedWith(ImGuiKey k) { return std::find(gArrival.keys, gArrival.keys + gArrival.n, k) != gArrival.keys + gArrival.n; }
+
 float outlineWidth();
 
 // ImGui::ScrollToRect(); from a plugin editor drawn at another size it goes on in the window that holds the picture, by where
@@ -1172,7 +1203,8 @@ GridInput gridKeys(ImGuiID item, ImVec2 mn, ImVec2 mx, bool spacePlays) {
   if (!spacePlays) ImGui::SetKeyOwner(ImGuiKey_Space, item);
   const ImGuiIO& io = ImGui::GetIO();
   const bool ctrl = io.KeyCtrl || io.KeySuper, shift = io.KeyShift;
-  auto hit = [&](ImGuiKey k) { return ImGui::IsKeyPressed(k, ImGuiInputFlags_Repeat, item); };
+  arriveAt(item);
+  auto hit = [&](ImGuiKey k) { return !arrivedWith(k) && ImGui::IsKeyPressed(k, ImGuiInputFlags_Repeat, item); };
   using K = a11y::GridKey;
   auto set = [&](K k) { in.has = true, in.key = k; };
   if (takeRemote(item).kind == Remote::Press) set(K::Enter);  // K-475 sweep: a screen reader pressed the grid: Enter at the cursor
@@ -1180,7 +1212,7 @@ GridInput gridKeys(ImGuiID item, ImVec2 mn, ImVec2 mx, bool spacePlays) {
   else if (hit(ImGuiKey_RightArrow)) set(ctrl ? K::MoveRight : shift ? K::Longer : K::Right);
   else if (hit(ImGuiKey_UpArrow)) set(ctrl ? (shift ? K::OctaveUp : K::MoveUp) : K::Up);
   else if (hit(ImGuiKey_DownArrow)) set(ctrl ? (shift ? K::OctaveDown : K::MoveDown) : K::Down);
-  else if (hit(ImGuiKey_Enter) || hit(ImGuiKey_KeypadEnter) || (!spacePlays && ImGui::IsKeyPressed(ImGuiKey_Space, ImGuiInputFlags_None, item))) set(K::Enter);
+  else if (hit(ImGuiKey_Enter) || hit(ImGuiKey_KeypadEnter) || (!spacePlays && !arrivedWith(ImGuiKey_Space) && ImGui::IsKeyPressed(ImGuiKey_Space, ImGuiInputFlags_None, item))) set(K::Enter);
   else if (hit(ImGuiKey_Delete) || hit(ImGuiKey_Backspace)) set(K::Delete);
   return in;
 }
@@ -1202,11 +1234,12 @@ GraphInput graphKeys(ImGuiID item, ImVec2 mn, ImVec2 mx, bool moving) {
   gGridNow = true;
   ownKeys(item, kGraphKeys);
   if (moving) ImGui::SetKeyOwner(ImGuiKey_Escape, item, ImGuiInputFlags_LockThisFrame);
-  auto hit = [&](ImGuiKey k, bool repeat) { return ImGui::IsKeyPressed(k, repeat ? ImGuiInputFlags_Repeat : ImGuiInputFlags_None, item); };
+  arriveAt(item);
+  auto hit = [&](ImGuiKey k, bool repeat) { return !arrivedWith(k) && ImGui::IsKeyPressed(k, repeat ? ImGuiInputFlags_Repeat : ImGuiInputFlags_None, item); };
   using K = a11y::PointKey;
   auto set = [&](K k) { in.has = true, in.key = k; };
   in.fine = ImGui::GetIO().KeyShift;
-  for (int k = 0; k < 4; ++k) in.held = in.held || ImGui::IsKeyDown(kGraphKeys[k], item);
+  for (int k = 0; k < 4; ++k) in.held = in.held || (!arrivedWith(kGraphKeys[k]) && ImGui::IsKeyDown(kGraphKeys[k], item));
   if (takeRemote(item).kind == Remote::Press) set(K::Enter);  // a screen reader pressed the graph: pick up, or put down
   else if (hit(ImGuiKey_LeftArrow, true)) set(K::Left);
   else if (hit(ImGuiKey_RightArrow, true)) set(K::Right);
@@ -1244,8 +1277,9 @@ bool stepKeys(ImGuiID item, double norm, double fine, double defNorm, double* ou
     return false;
   }
   ownKeys(item, kKnobKeys);  // ImGui's arrow navigation leaves the focused knob's keys alone
+  arriveAt(item);
   const bool shift = ImGui::GetIO().KeyShift;
-  auto hit = [&](ImGuiKey k) { return ImGui::IsKeyPressed(k, ImGuiInputFlags_Repeat, item); };
+  auto hit = [&](ImGuiKey k) { return !arrivedWith(k) && ImGui::IsKeyPressed(k, ImGuiInputFlags_Repeat, item); };
   bool moved = true;
   double v = norm;
   if (hit(ImGuiKey_UpArrow) || hit(ImGuiKey_RightArrow)) v = a11y::stepValue(norm, a11y::StepKey::Up, fine, shift, defNorm);

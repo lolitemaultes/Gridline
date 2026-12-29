@@ -6,6 +6,10 @@
 //         the misses are counted for the plugin report.
 //   T-L3  offline (export) the same slow plugin is waited for: the render is bit-identical to the plugin
 //         inside Gridline.
+//   T-L5  ("ticks", Linux; K-830) T-L2 with poll()'s time-outs ending on 10 ms ticks, as NetBSD's and OpenBSD's kernels
+//         end them; a plugin that keeps time is still waited for asleep there; two late plugins at once; a late one
+//         with one processor for all. In the usual run nothing is ever watched for awake (0 blocks) on other systems.
+//   gridline_tests_k473_timing [ticks]
 //   T-L4  the real-time request travels over the pipe (no shared-memory change; test_k323_bridge32_abi
 //         pins the block layout).
 #include <algorithm>
@@ -13,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,6 +36,7 @@
 #include "host/PluginPrefs.h"
 #include "host/PluginReport.h"
 #include "host/PluginScan.h"
+#include "host/sandbox/Sandbox.h"
 #if !defined(_WIN32)
 #include <poll.h>
 #include <pthread.h>
@@ -49,6 +55,23 @@ int unsetenv(const char* n) { return _putenv_s(n, ""); }
 #endif
 
 using namespace gl;
+
+#if defined(__linux__)
+// T-L5: takes poll()'s place in this program. A time-out ends on a tick and a tick late, as NetBSD's: 4 ms take 10 to 20.
+static bool gTicks = false;
+extern "C" int poll(pollfd* fds, nfds_t n, int ms) {
+  timespec left{ms / 1000, (ms % 1000) * 1000000L};
+  if (gTicks && ms > 0) {
+    constexpr int64_t kTick = 10'000'000;
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t at = now.tv_sec * int64_t{1'000'000'000} + now.tv_nsec, ticks = (ms * int64_t{1'000'000} + kTick - 1) / kTick + 1;
+    const int64_t wait = (at / kTick + ticks) * kTick - at;
+    left.tv_sec = static_cast<time_t>(wait / 1'000'000'000), left.tv_nsec = static_cast<long>(wait % 1'000'000'000);
+  }
+  return ppoll(fds, n, ms < 0 ? nullptr : &left, nullptr);
+}
+#endif
 
 namespace {
 
@@ -281,6 +304,103 @@ void slowPluginKeepsTime() {
   unsetenv("GRIDLINE_TEST_PLUGIN_FAULT");
 }
 
+#if defined(__linux__)
+// T-L5: a plugin that takes 300 us of a 256-frame block keeps time: this thread sleeps until its answer, slow tick or not.
+void promptPluginIsSleptFor() {
+  setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:300", 1);
+  host::setRunInSandbox(kClapGain, true);
+  auto fx = createEffect(kClapGain);
+  host::HostedInstance* hi = fx ? host::hostedInstance(fx.get()) : nullptr;
+  expect(hi && hi->sandboxed(), "T-L5: a plugin that keeps time runs in its own process");
+  if (hi) {
+    PluginState st = defaultPluginState(kClapGain);
+    fx->prepareHost(st, kSr);
+    ProcessContext c;
+    c.sampleRate = kSr, c.tempo = 120, c.ppq = 96, c.playing = true, c.offline = false;
+    std::vector<float> L(256, 0.1f), R(256, 0.1f);
+    uint64_t looks = 0;
+    for (int k = 0; k < 220; ++k) {
+      if (k == 20) looks = host::sandboxTestLooks();
+      const auto t0 = std::chrono::steady_clock::now();
+      fx->processAux(st, ChannelAux{}, c, L.data(), R.data(), 256);
+      std::this_thread::sleep_until(t0 + std::chrono::microseconds(5805));
+    }
+    const double each = static_cast<double>(host::sandboxTestLooks() - looks) / 200;
+    host::Backend::SandboxStats s;
+    hi->backend()->sandboxStats(s);
+    char why[160];
+    std::snprintf(why, sizeof why, "T-L5: it is waited for asleep (%.1f looks a block, %u of %u missed)", each, s.missed, s.blocks);
+    expect(each < 10, why);
+    expect(s.missed > 0 || host::sandboxTestWatched() == 0, "T-L5: ... and never watched for awake");
+  }
+  host::setRunInSandbox(kClapGain, false);
+  unsetenv("GRIDLINE_TEST_PLUGIN_FAULT");
+}
+// T-L5: `plugins` late plugins at 128 frames, each called from a thread of its own as the engine's threads do; how many of
+// their 200 calls each ended more than 2 ms past the budget.
+std::vector<int> lateTogether(int plugins) {
+  setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:20000", 1);
+  host::setRunInSandbox(kClapGain, true);
+  std::vector<std::unique_ptr<Effect>> fx;
+  PluginState st = defaultPluginState(kClapGain);
+  for (int k = 0; k < plugins; ++k) {
+    fx.push_back(createEffect(kClapGain));
+    fx.back()->prepareHost(st, kSr);
+  }
+  std::vector<int> over(static_cast<size_t>(plugins), 0);
+  std::vector<std::thread> threads;
+  for (int k = 0; k < plugins; ++k)
+    threads.emplace_back([&, k] {
+      ProcessContext c;
+      c.sampleRate = kSr, c.tempo = 120, c.ppq = 96, c.playing = true, c.offline = false;
+      std::vector<float> L(128, 0.1f), R(128, 0.1f);
+      for (int n = 0; n < 200; ++n) {
+        const auto t0 = std::chrono::steady_clock::now();
+        fx[static_cast<size_t>(k)]->processAux(st, ChannelAux{}, c, L.data(), R.data(), 128);
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > 0.8 * 128 / kSr + 0.002) ++over[static_cast<size_t>(k)];
+        std::this_thread::sleep_until(t0 + std::chrono::duration<double>(128 / kSr));
+      }
+    });
+  for (std::thread& t : threads) t.join();
+  host::setRunInSandbox(kClapGain, false);
+  unsetenv("GRIDLINE_TEST_PLUGIN_FAULT");
+  return over;
+}
+void lateOnesTogether() {
+  if (std::thread::hardware_concurrency() < 4) {  // (two threads look, two processes compute; with fewer one of them sleeps as before)
+    std::printf("# T-L5: two late plugins at once: not measured with %u processors\n", std::thread::hardware_concurrency());
+    return;
+  }
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    const std::vector<int> over = lateTogether(2);
+    const std::string why = "T-L5: two late plugins at once: no call outlasts the budget (" + std::to_string(over[0]) + " and " + std::to_string(over[1]) + " of 200 over)";
+    const bool ok = over[0] <= 4 && over[1] <= 4;
+    if (!ok && attempt < 3) {  // (this thread has no priority: about one run in 30 loses its processor to a plugin, without ticks too)
+      std::printf("# %s: tried again\n", why.c_str());
+      continue;
+    }
+    expect(ok, why.c_str());
+    break;
+  }
+}
+// T-L5: with one processor nobody watches awake (the plugin's process would not get it): the wait sleeps as before.
+void lateOnOneProcessor() {
+  cpu_set_t all, one;
+  CPU_ZERO(&one);
+  if (sched_getaffinity(0, sizeof all, &all) != 0) return;
+  for (int k = 0; k < CPU_SETSIZE && CPU_COUNT(&one) == 0; ++k)
+    if (CPU_ISSET(k, &all)) CPU_SET(k, &one);
+  sched_setaffinity(0, sizeof one, &one);
+  host::sandboxTestProcessors(1);
+  const uint64_t before = host::sandboxTestWatched();
+  const int over = lateTogether(1)[0];
+  const std::string why = "T-L5: with one processor a late plugin is slept for, as before (" + std::to_string(over) + " of 200 calls over)";
+  expect(host::sandboxTestWatched() == before, why.c_str());
+  host::sandboxTestProcessors(0);
+  sched_setaffinity(0, sizeof all, &all);
+}
+#endif
+
 // T-L3
 void offlineExportIdentical() {
   setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:3000", 1);
@@ -318,13 +438,37 @@ void reportCountsLateBlocks() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   gl::test::hermeticTestEnv("k473_timing");
   host::setChildExecutable(GRIDLINE_CLI_EXE);
   expect(registerBundle("clap", kClapBundle), "the CLAP test bundle registers");
+#if defined(__linux__)
+  if (argc > 1 && std::string(argv[1]) == "ticks") {
+    gTicks = true;
+    host::sandboxTestMeasureWaits();
+    const auto t0 = std::chrono::steady_clock::now();
+    ::poll(nullptr, 0, 4);
+    const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    expect(took >= 9.9, ("T-L5: a time-out of 4 ms ends on a slow tick here (after " + std::to_string(took) + " ms)").c_str());
+    promptPluginIsSleptFor();
+    std::printf("# T-L5: measured: time-outs end up to %d ms late here\n", host::sandboxCoarseWaitMs());
+    expect(host::sandboxCoarseWaitMs() > 0, "T-L5: the slow tick is noticed");
+    slowPluginKeepsTime();
+    expect(host::sandboxTestWatched() > 0, "T-L5: the late plugin was watched for awake");
+    lateOnesTogether();
+    lateOnOneProcessor();
+    return finish();
+  }
+#endif
+  (void)argc, (void)argv;
   latencyFollows();
   slowPluginKeepsTime();
   offlineExportIdentical();
   reportCountsLateBlocks();
+  std::printf("# time-outs here end up to %d ms late (0: on time); late plugins were watched for awake in %llu blocks\n", host::sandboxCoarseWaitMs(),
+              static_cast<unsigned long long>(host::sandboxTestWatched()));
+#if !defined(__NetBSD__) && !defined(__OpenBSD__)
+  expect(host::sandboxCoarseWaitMs() == 0 && host::sandboxTestWatched() == 0, "K-830: time-outs end on time here, so nothing is ever watched for awake");
+#endif
   return finish();
 }

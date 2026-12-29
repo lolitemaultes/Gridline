@@ -391,6 +391,15 @@ struct DetailsOn {
   DetailsOn();
   ~DetailsOn();
 };
+// K-823: the Patch view's narrow panel. While one is open every field of a fieldGrid keeps its name (one whose
+// names do not all fit side by side gives each field a row of its own), the labels of a segment row share one size, and a
+// bar's fill is a strip under its text, clear of the letters.
+struct WholeNames {
+  bool prev;
+  WholeNames();
+  ~WholeNames();
+  static bool on();
+};
 // Block bodies (Simple: the main controls; details with More or in Full). Each returns the y under it.
 float layerColumn(Ctx& c, int o, float x, float y, float w);
 float rootColumn(Ctx& c, float x, float y, float w);
@@ -777,7 +786,8 @@ bool chip(Ctx& c, int k, float x, float y, float w, float h, const char* label, 
 // the width a chip of height h needs to show all of `label` beside its [Off | On] pair
 float chipW(const Ctx& c, const char* label, float h, float wordPx = 0.0f);
 // A choice parameter as a segmented switch (labels in order of the stored index).
-bool segments(Ctx& c, int k, float x, float y, float w, float h, const std::vector<const char*>& labels);
+// `first`: the value of the first label (a choice set over two rows).
+bool segments(Ctx& c, int k, float x, float y, float w, float h, const std::vector<const char*>& labels, int first = 0);
 // A card: a raised cell with its title (sentence case) and an optional on / off dot.
 // Returns the content top.
 constexpr float kCardHeadMid = 24.0f;  // the centre line of a card's head with controls in it, from the card's y
@@ -863,6 +873,7 @@ void wtEditor(Ctx& c);
 void presetBrowser(Ctx& c);
 void mappingPanel(Ctx& c);
 // The envelope editor (graph + values) of envelope e in the rectangle (Envelope and Amp views).
+void envelopeGraph(Ctx& c, int e, float x, float y, float w, float h);  // the graph alone
 void envEditor(Ctx& c, int e, float x, float y, float w, float h, bool compact);
 // The keyboard drawer's parts (plasma_drawer_ui.cpp): a performance wheel in its slot (pitch
 // springs back to the centre), a stepper field of an integer parameter, the playing keyboard.

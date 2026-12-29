@@ -120,7 +120,9 @@ print_of() {  # print_of <file or bundle>: one SHA-256 of all it holds; fails fo
 }
 proven() {  # proven <path>: this installer placed it, and it has not changed since
   case "$1" in */../*|*/..) return 1 ;; esac
-  [ -f "$PRINTS" ] && [ ! -L "$(dirname "$1")" ] || return 1
+  [ -f "$PRINTS" ] || return 1
+  # (macOS: Audio Units lie straight in Components, which may itself be a link to another disk)
+  [ ! -L "$(dirname "$1")" ] || [ "$(dirname "$1")" = "${DEST:-}/Components" ] || return 1
   h=$(print_of "$1") && [ -n "$h" ] && grep -qxF -- "$h	$1" "$PRINTS"
 }
 move_aside() {  # move_aside <path>: renamed (ASIDE) to end in .gridline-old, which music programs do not load

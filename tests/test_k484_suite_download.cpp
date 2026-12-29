@@ -21,6 +21,13 @@
 #include <string>
 #include <tuple>
 #include <vector>
+#if defined(__linux__)
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 #include "Check.h"
 #include "Hermetic.h"
 #include "core/Json.h"
@@ -31,6 +38,7 @@
 #include "core/Zip.h"
 #include "core/Platform.h"
 #include "host/net/Http.h"
+#include "host/vst3/Vst3Module.h"
 #if !defined(_WIN32)
 #include "update_fake_server.h"
 #endif
@@ -240,6 +248,12 @@ int main() {
   expect(linux64.family == "linux" && linux64.label == "x86_64" && linux64.binDir == "x86_64-linux", "this computer: Linux x86_64");
   expect(dl::machineFor(update::Target("windows", "aarch64")).binDir == "arm64-win" && dl::machineFor(update::Target("freebsd", "x86_64")).label == "freebsd-x86_64",
          "Windows ARM and FreeBSD");
+  for (const char* os : {"freebsd", "openbsd", "netbsd"})  // the Linux folder name, as the build writes it
+    expect(dl::machineFor(update::Target(os, "x86_64")).binDir == "x86_64-linux", std::string("a VST3 bundle's folder on ") + os);
+#if !defined(__APPLE__)
+  expect(dl::machineFor(update::currentTarget()).binDir == vst3::bundleArchFolder(),
+         "the downloader looks where this computer's host does: " + dl::machineFor(update::currentTarget()).binDir + ", " + vst3::bundleArchFolder());
+#endif
 
   // The Suite's CLAP zip for Linux x86_64, and Suite Mini's one zip for Linux (both processors).
   std::vector<Ent> clap = {{S + "/", ""},
@@ -334,6 +348,19 @@ int main() {
     expect(r.ok && read(home / "vst3-mac" / S / "Plasma.vst3/Contents/MacOS/Plasma") == ins[0].data &&
                read(home / "vst3-mac" / S / "Reverb.vst3/Contents/MacOS/Reverb") == fx[0].data,
            "macOS: an instrument and an effect, each from its own zip: " + r.error);
+    // An Audio Unit goes directly into Components: macOS does not look inside the folders there.
+    std::vector<Ent> au = {{S + "/Components/" + S + "/Plasma.component/Contents/MacOS/Plasma", blob("mac-au", 20000), 0, 3, 0100755}};
+    Built ba = build(au);
+    const std::string an = "Gridline-Suite-0.8.0-macos-au-instruments.zip";
+    update::Release ra = releaseWith({an});
+    std::vector<dl::Archive> al;
+    expect(dl::parseList(listJson({{an, "suite", "macos", "au", &ba, &au}}), ra, al, &err), "the Audio Units' list reads: " + err);
+    Server s5;
+    s5.files[ra.assets[0].url] = ba.bytes;
+    tm.au = (home / "au-mac").u8string();
+    r = dl::install(al, {pick("suite", "Plasma", "component")}, dl::machineFor(update::Target("macos", "aarch64")), tm, s5.fetcher());
+    expect(r.ok && read(home / "au-mac" / "Gridline Plasma.component/Contents/MacOS/Plasma") == au[0].data && !fs::exists(home / "au-mac" / S),
+           "macOS: an Audio Unit is Gridline Plasma.component in Components itself: " + r.error);
   }
 
   // ---- a whole suite's VST3 zip as the release tool writes it: an entry for every folder too, three
@@ -448,6 +475,96 @@ int main() {
     expect(!r.ok && r.error == "cancelled" && r.failed.empty(), "Cancel before a plugin's bytes is a cancel, not a damaged file: " + r.error);
     expect(tree(home / "clap2").empty() && tree(home / "tmp").empty(), "and nothing is left");
   }
+
+  // ---- K-838: the work folder on another disk than the plug-in folder (Gridline carried on a stick): a plugin is
+  // copied, and a program ended in the middle of that never leaves half a plugin under a plugin's name
+#if defined(__linux__)
+  {
+    struct stat here{}, there{};
+    const fs::path other = fs::u8path("/dev/shm/gridline-k838-" + std::to_string(::getpid()));
+    std::error_code oec;
+    fs::create_directories(other, oec);
+    if (oec || ::stat(other.c_str(), &there) != 0 || ::stat(home.c_str(), &here) != 0 || here.st_dev == there.st_dev) {
+      std::printf("# no second file system here: a copy cut half-way is not checked\n");
+    } else {
+      const std::string vst = S + "/VST3/" + S + "/Plasma.vst3/Contents/";
+      const auto entsOf = [&](const std::string& tag) {
+        return std::vector<Ent>{{S + "/CLAP/x86_64/" + S + "/Plasma.clap", blob(tag + "clap", 900000), 0, 3, 0100755},
+                                {vst + "Resources/moduleinfo.json", "{ \"" + tag + "\": 1 }"},
+                                {vst + "x86_64-linux/Plasma.so", blob(tag + "so", 900000), 0, 3, 0100755}};
+      };
+      std::vector<Ent> v1 = entsOf("one"), v2 = entsOf("two");
+      Built b1 = build(v1), b2 = build(v2);
+      const std::string zip = "Gridline-Suite-0.8.0-linux-x86_64.zip";
+      const update::Release relX = releaseWith({zip});
+      std::vector<dl::Archive> l1, l2;
+      expect(dl::parseList(listJson({{zip, "suite", "linux-x86_64", "", &b1, &v1}}), relX, l1, &err) &&
+                 dl::parseList(listJson({{zip, "suite", "linux-x86_64", "", &b2, &v2}}), relX, l2, &err),
+             "two versions' lists read: " + err);
+      Server s1, s2;
+      s1.files[relX.assets[0].url] = b1.bytes;
+      s2.files[relX.assets[0].url] = b2.bytes;
+      // The program ends while a plugin's file is written into its place: a limit on a file's size, set once everything
+      // is downloaded and checked, ends the child in the middle of the copy.
+      const auto cutCopy = [&](const std::vector<dl::Archive>& l, Server& from, const dl::Pick& what, const dl::Folders& in) {
+        std::fflush(nullptr);
+        const pid_t child = ::fork();
+        if (child == 0) {
+          dl::Options o;
+          o.placing = [](size_t, const std::string&, std::string*) {
+            const rlimit none{0, 0}, half{400000, 400000};
+            ::setrlimit(RLIMIT_CORE, &none);
+            ::signal(SIGXFSZ, SIG_DFL);
+            ::setrlimit(RLIMIT_FSIZE, &half);
+            return true;
+          };
+          (void)dl::install(l, {what}, linux64, in, from.fetcher(), o);
+          ::_exit(0);
+        }
+        int st = 0;
+        return child > 0 && ::waitpid(child, &st, 0) == child && WIFSIGNALED(st) && WTERMSIG(st) == SIGXFSZ;
+      };
+      // What a music program would load: every file or bundle with a plugin's ending, in any folder.
+      const auto scanned = [](const fs::path& dir) {
+        std::vector<std::string> out;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+          if (const std::string x = it->path().extension().string(); x == ".clap" || x == ".vst3" || x == ".component")
+            out.push_back(it->path().lexically_relative(dir).generic_string());
+        return out;
+      };
+      const auto anyOtherName = [](const fs::path& dir, const std::string& name) {
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+          if (it->path().filename() != name) return true;
+        return false;
+      };
+      for (const std::string fmt : {"clap", "vst3"}) {
+        dl::Folders in;
+        in.clap = in.vst3 = (home / ("other-disk-" + fmt)).u8string();
+        in.temp = (other / fmt).u8string();
+        const dl::Pick what = pick("suite", "Plasma", fmt);
+        const fs::path folder = fs::u8path(in.clap) / S, place = folder / ("Plasma." + fmt);
+        const auto holds = [&](const std::vector<Ent>& v) {
+          if (fmt == "clap") return read(place) == v[0].data;
+          return read(place / "Contents" / "Resources" / "moduleinfo.json") == v[1].data && read(place / "Contents" / "x86_64-linux" / "Plasma.so") == v[2].data;
+        };
+        expect(cutCopy(l1, s1, what, in), fmt + ": the program ended while the plugin was copied");
+        expect(scanned(fs::u8path(in.clap)).empty(), fmt + ": ... and no half plugin is there for a music program to load");
+        dl::Result x = dl::install(l1, {what}, linux64, in, s1.fetcher());
+        expect(x.ok && holds(v1), fmt + ": the next install puts it there whole: " + x.error);
+        expect(!anyOtherName(folder, "Plasma." + fmt), fmt + ": ... and what was half copied is gone");
+        const fs::path binary = fmt == "clap" ? place : place / "Contents" / "x86_64-linux" / "Plasma.so";
+        expect((fs::status(binary).permissions() & fs::perms::owner_exec) != fs::perms::none, fmt + ": ... with its execute bit");
+        expect(cutCopy(l2, s2, what, in), fmt + ": the program ended while a newer version was copied");
+        expect(holds(v1), fmt + ": ... and the installed one is still there, whole");
+        x = dl::install(l2, {what}, linux64, in, s2.fetcher());
+        expect(x.ok && holds(v2) && !anyOtherName(folder, "Plasma." + fmt), fmt + ": the next install replaces it, nothing else stays: " + x.error);
+      }
+    }
+    fs::remove_all(other, oec);
+  }
+#endif
 
   // ---- zips that lie
   auto hostile = [&](const std::string& what, std::vector<Ent> ents, bool truncate = false, uint32_t lieDir = 0) {

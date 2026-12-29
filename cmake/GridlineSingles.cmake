@@ -310,7 +310,7 @@ function(gridline_single type suiteId suiteName file)
       endif()
       target_link_libraries(${t} PRIVATE OpenGL::GL)
       if(X11_FOUND)
-        target_link_libraries(${t} PRIVATE X11::X11)
+        target_link_libraries(${t} PRIVATE gridline_x11)
       endif()
       # K-798: a release's own files come without line tables (they would be over ten times as large, and all of
       # them fit neither the runner's disk nor a release file). Their function names stay.

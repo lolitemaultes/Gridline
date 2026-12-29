@@ -794,7 +794,8 @@ float effectsColumn(Ctx& c, float x, float y, float w) {
         std::snprintf(b, sizeof b, "%d", n);
         const float nw = textW(c, names[i], 11.0f, false), bdw = std::max(16.f, textW(c, b, 9.5f, true) + 8);
         const float tx = bx + (bw - nw - bdw - 4) * 0.5f;
-        text(c, tx, y + 6, names[i], r == i ? c.P.text : c.P.label, 11.0f, false);
+        if (WholeNames::on()) textL(c, tx, y + 13, names[i], r == i ? c.P.text : c.P.label, 11.0f, false);
+        else text(c, tx, y + 6, names[i], r == i ? c.P.text : c.P.label, 11.0f, false);
         const float cx = tx + nw + 4;
         c.dl->AddRectFilled(c.p(cx, y + 6), c.p(cx + bdw, y + 20), r == i ? c.P.accent : c.P.headOn, c.s(7));
         textMid(c, cx, cx + bdw, y + 13, b, r == i ? IM_COL32(24, 24, 28, 255) : c.P.text, 9.5f, true);  // dark on the lit badge, both themes
@@ -856,7 +857,7 @@ float effectsColumn(Ctx& c, float x, float y, float w) {
       if (defs[static_cast<size_t>(q)].kind == 0 && dials.size() < 6) dials.push_back(q);
       else rest.push_back(q);
     }
-    const float pw = onOffPair(c, fxP(s, X_On), x, y + 11, 1.0f) + 6;  // K-542: an [Off | On] pair, no lamp
+    const float pw = onOffPair(c, fxP(s, X_On), x, y + (WholeNames::on() ? 14.5f : 11), WholeNames::on() ? 1.18f : 1.0f) + 6;  // K-542: an [Off | On] pair, no lamp
     const bool det = section(c, "sel", x + pw, y, w - pw, i18n::tr(fxDisplayName(type)), "", !rest.empty());
     const float dh = 84;
     if (type == FxDistortion) distDisplay(c, s, x, y, w, dh);

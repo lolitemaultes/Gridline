@@ -438,7 +438,10 @@ bool AudioRecorder::padOut(RecordedTake& t, bool last) {
   if (t.punchOutTick < 0) {
     double q = 0;
     double l = 0;
-    if (ring->tickAt(e0, q)) t.punchOutTick = q;
+    size_t from = 0, to = 0;
+    // K-829: a next frame of another stretch (a loop wrap, a start somewhere else) is not where this punch ended.
+    const bool jumped = tpf > 0 && ring->runOf(e0 - 1, from, to) && to == e0;
+    if (!jumped && ring->tickAt(e0, q)) t.punchOutTick = q;
     else if (ring->tickAt(e0 - 1, l) && tpf > 0) t.punchOutTick = l + tpf;
     else if (!last) return false;  // the frame after the take is not written yet
   }

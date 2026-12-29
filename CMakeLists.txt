@@ -277,7 +277,7 @@ gridline_embed_demo(${GRIDLINE_DEMO_JSON} ${CMAKE_BINARY_DIR}/generated/DemoSong
 list(APPEND GRIDLINE_CORE_SRC ${CMAKE_BINARY_DIR}/generated/DemoSongData.cpp)
 # ---- J-111: collaborative projects (src/collab) ----
 # The replicated document, op log, profiles and the protocol are plain C++ in the core library.
-# Networking: libjuice 1.7.4 (MPL-2.0, ICE / STUN / TURN, vendored unmodified), libplum 0.6.0
+# Networking: libjuice 1.7.4 (MPL-2.0, ICE / STUN / TURN, one change: its VERSION.txt), libplum 0.6.0
 # (MPL-2.0, router port mapping) and Monocypher 4.0.2
 # (BSD-2-Clause / CC0, X25519, EdDSA, BLAKE2b, XChaCha20-Poly1305, vendored unmodified).
 # GRIDLINE_COLLAB=OFF leaves libjuice out (collaboration then works only between peers in one
@@ -1759,6 +1759,13 @@ if(GRIDLINE_COLLAB AND NOT WIN32)
   target_compile_options(gridline_tests_collab_nat PRIVATE ${GL_WARN})
   add_test(NAME k174_collab_nat COMMAND gridline_tests_collab_nat WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   set_tests_properties(k174_collab_nat PROPERTIES TIMEOUT 1200)
+  # K-839: address servers whose names are never looked up (internet gone): the interface does not wait
+  add_executable(gridline_tests_k839_lookup tests/test_k839_lookup.cpp)
+  target_link_libraries(gridline_tests_k839_lookup PRIVATE gridline_core ${CMAKE_DL_LIBS})
+  target_include_directories(gridline_tests_k839_lookup PRIVATE tests)
+  target_compile_options(gridline_tests_k839_lookup PRIVATE ${GL_WARN})
+  add_test(NAME k839_lookup COMMAND gridline_tests_k839_lookup WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k839_lookup PROPERTIES TIMEOUT 120)
 endif()
 # J-111: sound and playback stay on each computer (two collaborators with real engines, offline).
 add_executable(gridline_tests_collab_local tests/test_collab_local.cpp)
@@ -3925,6 +3932,10 @@ target_compile_options(gridline_tests_k473_timing PRIVATE ${GL_WARN})
 target_compile_definitions(gridline_tests_k473_timing PRIVATE GRIDLINE_CLAP_TESTPLUG="${GRIDLINE_CLAP_TESTPLUG}" GRIDLINE_CLI_EXE="$<TARGET_FILE:gridline>")
 add_dependencies(gridline_tests_k473_timing gridline_clap_testplug gridline)
 add_test(NAME k473_sandbox_timing COMMAND gridline_tests_k473_timing WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")  # K-830: the same with time-outs that end on 10 ms ticks, as on NetBSD and OpenBSD
+  add_test(NAME k830_sandbox_ticks COMMAND gridline_tests_k473_timing ticks WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set_tests_properties(k830_sandbox_ticks PROPERTIES RUN_SERIAL TRUE)
+endif()
 # K-474 M9: sandboxed plugins and the engine's threads (waiting is not working; early dispatch).
 add_executable(gridline_tests_k474_m9 tests/test_k474_m9.cpp)
 target_link_libraries(gridline_tests_k474_m9 PRIVATE gridline_core)
@@ -4139,7 +4150,7 @@ foreach(t ${GRIDLINE_PACK_TESTS})
 endforeach()
 # K-478: they time the ranking of 80 000 sounds: tests beside them make that longer.
 set_tests_properties(test_k478_like test_k478_query PROPERTIES RUN_SERIAL TRUE)
-# It times single calls, 8 ms at most: beside other tests the system can take the processor away for longer (Windows, 12-25).
+# It times single calls, 8 ms at most, in the thread's own time; alone, because it writes 6000 files first.
 set_tests_properties(test_c080_plasma_user_scan PROPERTIES RUN_SERIAL TRUE)
 # K-541: what Furrow costs with everything on, in the thread's own time.
 set_tests_properties(test_furrow_cpu PROPERTIES LABELS "perf" RUN_SERIAL TRUE)
@@ -6277,6 +6288,14 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -P ${CMAKE_SOURCE_DIR}/tests/k164_plasma_patch_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k164_plasma_patch_app PROPERTIES TIMEOUT 300)
+    # K-823: the settings at the right of the Patch view (a link's, and every box's "All ... settings"): whole names on
+    # every field, nothing cut, nothing on something else, at two window sizes.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME k823_plasma_patch_panel_app
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k823_plasma_patch_panel_app.py $<TARGET_FILE:gridline-app> ${CMAKE_BINARY_DIR}/k823_plasma_patch_panel_app)
+      set_tests_properties(k823_plasma_patch_panel_app PROPERTIES TIMEOUT 900 PROCESSORS 3)
+    endif()
     # K-216: Plasma's keyboard drawer opens from its Keyboard button and from Alt+K, with the editor
     # reduced (its lower rows laid out past the screen) and at 100 %.
     # 0.8.0: Plasma's editor: the wheel never swaps a layer's engine; a filter-graph drag is one undo step; a
@@ -8692,6 +8711,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_editor_knobs_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_editor_knobs)
       set_tests_properties(k475_editor_knobs_app PROPERTIES TIMEOUT 600 LABELS gui)
+    endif()
+    # K-841: an arrow that moves the focus onto a knob moves the focus only; the next press turns the knob.
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME k841_arriving_app
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k841_arriving_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k841_arriving)
+      set_tests_properties(k841_arriving_app PROPERTIES TIMEOUT 900 LABELS gui)
     endif()
     # K-544: the Voices card's Poly | Mono bar and Porta in one row on every instrument's page, in all six languages.
     if(Python3_Interpreter_FOUND)

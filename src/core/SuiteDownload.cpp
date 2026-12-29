@@ -7,6 +7,7 @@
 #include <memory>
 #include <set>
 #include "Json.h"
+#include "Platform.h"
 #include "Sha256.h"
 #include "Zip.h"
 
@@ -165,7 +166,7 @@ Machine machineFor(const update::Target& t) {
   } else {
     m.family = "bsd";
     m.label = t.os + "-" + t.arch;
-    m.binDir = t.arch + "-" + t.os;
+    m.binDir = t.arch + "-linux";  // the BSDs' bundles use the Linux folder name (CMakeLists.txt, vst3::bundleArchFolder)
   }
   return m;
 }
@@ -196,6 +197,11 @@ std::string pluginRoot(const std::string& suiteName, const Machine& m, const std
   if (m.family == "bsd") return suiteName + "/" + m.label + "/" + dir + "/" + suiteName + "/" + name;
   if (fmt == "vst3") return suiteName + "/VST3/" + suiteName + "/" + name;
   return suiteName + "/CLAP/" + m.label + "/" + suiteName + "/" + name;
+}
+
+std::string placeIn(const std::string& suiteName, const std::string& fmt, const std::string& file) {
+  if (fmt == "component") return "Gridline " + file + ".component";
+  return suiteName + "/" + file + "." + fmt;
 }
 
 std::vector<const Member*> pluginMembers(const Archive& a, const std::string& root, const Machine& m) {
@@ -281,7 +287,7 @@ struct Job {
   std::string root;  // inside the zip
   std::vector<const Member*> members;
   std::vector<ZipEntry> entries;  // matched to members, same order
-  std::string dest;               // <folder>/<suite name>/<file>.<ext>
+  std::string dest;               // <folder>/<placeIn>
 };
 
 std::string fingerprintText(std::vector<std::pair<std::string, std::string>> files) {
@@ -295,33 +301,75 @@ std::string label(const Pick& p) { return p.name + " (" + formatTitle(p.format) 
 
 std::string folderFor(const Folders& to, const std::string& fmt) { return fmt == "vst3" ? to.vst3 : fmt == "clap" ? to.clap : to.au; }
 
-// Moves a file or folder, also across file systems (then by copying).
+// Beside its place, under a name no music program takes for a plugin (it starts with a dot and has no plugin's ending).
+fs::path besideOf(const fs::path& to) {
+  std::string name = to.filename().u8string();
+  std::replace(name.begin(), name.end(), '.', '-');
+  return to.parent_path() / fs::u8path(kNewPrefix + name);
+}
+
+// Every file of it written through to the disk; false when the system says some were lost.
+bool onDisk(const fs::path& p) {
+  std::error_code ec;
+  if (fs::is_regular_file(fs::symlink_status(p, ec))) return platform::syncFile(p.u8string());
+  for (fs::recursive_directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec))
+    if (fs::is_regular_file(it->symlink_status(ec)) && !platform::syncFile(it->path().u8string())) return false;
+  return !ec;
+}
+
+// Moves a plugin into its place. Only a rename puts it there, so a program ended at any moment leaves no part of a
+// plugin under its name: from another file system it is first copied beside its place. An older one is there until
+// the new one is whole.
 bool moveInto(const fs::path& from, const fs::path& to, std::string* err) {
   std::error_code ec;
   fs::create_directories(to.parent_path(), ec);
-  const fs::path old = fs::u8path(to.u8string() + ".gridline-replaced");
-  fs::remove_all(old, ec);
-  const bool had = fs::exists(to, ec);
-  if (had) {
-    fs::rename(to, old, ec);
-    if (ec) return fail(err, "cannot replace " + to.u8string() + " (" + ec.message() + ")");
-  }
-  fs::rename(from, to, ec);
+  const fs::path fresh = besideOf(to), old = fs::u8path(to.u8string() + kOldSuffix);
+  fs::remove_all(fresh, ec);
+  settleReplaced(old.u8string());
+  fs::rename(from, fresh, ec);
   if (ec) {  // another file system: copy, then remove the source
     ec.clear();
-    fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+    fs::copy(from, fresh, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
     if (ec) {
-      fs::remove_all(to, ec);
-      if (had) fs::rename(old, to, ec);
+      fs::remove_all(fresh, ec);
       return fail(err, "cannot write " + to.u8string());
     }
     fs::remove_all(from, ec);
+  }
+  if (!onDisk(fresh)) {  // (its bytes before its name: also a power cut leaves the older one or the whole new one)
+    fs::remove_all(fresh, ec);
+    return fail(err, "cannot write " + to.u8string());
+  }
+  const bool had = fs::exists(to, ec);
+  if (had) {
+    fs::rename(to, old, ec);
+    if (ec) {
+      const std::string why = ec.message();
+      fs::remove_all(fresh, ec);
+      return fail(err, "cannot replace " + to.u8string() + " (" + why + ")");
+    }
+  }
+  fs::rename(fresh, to, ec);
+  if (ec) {
+    if (had) fs::rename(old, to, ec);
+    fs::remove_all(fresh, ec);
+    return fail(err, "cannot write " + to.u8string());
   }
   fs::remove_all(old, ec);
   return true;
 }
 
 }  // namespace
+
+void settleReplaced(const std::string& replaced) {
+  const std::string suffix = kOldSuffix;
+  if (replaced.size() <= suffix.size() || replaced.compare(replaced.size() - suffix.size(), suffix.size(), suffix) != 0) return;
+  std::error_code ec;
+  const fs::path old = fs::u8path(replaced), place = fs::u8path(replaced.substr(0, replaced.size() - suffix.size()));
+  if (!fs::exists(old, ec)) return;
+  if (fs::exists(place, ec)) fs::remove_all(old, ec);
+  else fs::rename(old, place, ec);
+}
 
 std::string fingerprintOf(const std::string& path) {
   std::error_code ec;
@@ -372,7 +420,7 @@ Result install(const std::vector<Archive>& list, const std::vector<Pick>& picks,
       res.failed = label(p);
       return res;
     }
-    j.dest = (fs::u8path(folder) / fs::u8path(p.suiteName) / fs::u8path(p.file + "." + p.format)).u8string();
+    j.dest = (fs::u8path(folder) / fs::u8path(placeIn(p.suiteName, p.format, p.file))).u8string();
     jobs.push_back(std::move(j));
   }
   std::error_code ec;

@@ -3,7 +3,7 @@
 // Gridline carries no plugin files. The plugins a person ticks are downloaded from the release of
 // this version, one file per plugin and format straight out of the release's zips
 // (core/SuiteDownload.h), into this user's plug-in folders, in a folder named after the suite:
-//   macOS     ~/Library/Audio/Plug-Ins/{VST3,CLAP,Components}/<suite>/
+//   macOS     ~/Library/Audio/Plug-Ins/{VST3,CLAP}/<suite>/ and Components/Gridline <plugin>.component
 //   Windows   %LOCALAPPDATA%\Programs\Common\{VST3,CLAP}\<suite> (a folder)
 //   Linux/BSD ~/.vst3/<suite>/, ~/.clap/<suite>/
 // A receipt in Gridline's settings folder (suite-installed.txt) lists every file put there with the
@@ -110,10 +110,15 @@ bool findRelease(const update::Fetcher& fetch, const std::string& version, updat
 // (`setAside` names it).
 Outcome install(const Net& net, const std::vector<Choice>& picks, const Places& at = places(), const download::Options& opt = {},
                 const std::string& version = std::string());
+// What an install that was ended half-way left beside the plugins (download::kNewPrefix, kOldSuffix): an older plugin
+// goes back into its place when nothing is there, the rest is removed; a new one only after an hour (another Gridline
+// may be installing). At start-up and before every install. Only names Gridline gives, only in its own folders and,
+// for Audio Units, straight in Components.
+void tidy(const Places& at = places());
 // Brings every receipt entry from another version to `version`; not one whose file was deleted by hand.
 Outcome update(const Net& net, const Places& at = places(), const download::Options& opt = {}, const std::string& version = std::string());
 // Removes the receipt's files of `which` (empty: all of them) and their receipt lines. Only a file the
-// receipt proves to be Gridline's is deleted: <plug-in folder>/<suite>/<file>.<format>, still holding
+// receipt proves to be Gridline's is deleted: <plug-in folder>/<download::placeIn()>, still holding
 // exactly what Gridline put there. Any other is left and listed in `kept`. With a damaged or missing
 // receipt nothing is deleted: `error` is kReceiptDamaged or kReceiptMissing.
 inline constexpr const char* kReceiptDamaged =

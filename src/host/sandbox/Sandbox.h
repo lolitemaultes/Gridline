@@ -312,6 +312,13 @@ void sandboxTestWaitForAnswers(bool on);
 void sandboxTestSpinAlways(bool on);
 // ... and how often the audio threads looked whether an answer was there (all sandboxed plugins, ever).
 uint64_t sandboxTestLooks();
+// Tests (K-830): the blocks a late plugin was watched for awake, because this system's time-outs end on a slow tick (0 on
+// Linux, macOS, Windows and FreeBSD); and how late in ms they may end here (0: on time). Not for the audio thread.
+uint64_t sandboxTestWatched();
+int sandboxCoarseWaitMs();
+// ... the time-outs are measured on this system too; and the plugins made from now on count with n processors (0: the real number).
+void sandboxTestMeasureWaits();
+void sandboxTestProcessors(int n);
 // Child process entry point (`--plugin-sandbox <shm name>`); returns the exit code.
 int sandboxChildMain(const std::string& shmName);
 

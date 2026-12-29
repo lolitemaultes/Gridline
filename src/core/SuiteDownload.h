@@ -51,7 +51,7 @@ inline std::string productOf(const std::string& suiteId) { return suiteId == "gr
 struct Machine {
   std::string family;  // "macos", "windows", "linux", "bsd"
   std::string label;   // "" (macOS), "x64" / "arm64" (Windows), "x86_64" / "aarch64" (Linux), "freebsd-x86_64" (BSD)
-  std::string binDir;  // a VST3 bundle's binary folder here: "x86_64-linux", "arm64-win", "x86_64-freebsd", "MacOS"
+  std::string binDir;  // a VST3 bundle's binary folder here: "x86_64-linux" (the BSDs too), "arm64-win", "MacOS"
 };
 Machine machineFor(const update::Target& t);
 // The formats this computer's plug-in folders take: vst3, clap (and au on macOS).
@@ -64,6 +64,10 @@ const Archive* archiveFor(const std::vector<Archive>& list, const std::string& p
 // Inside that zip, the top of one plugin's file of `fmt`: "<suite>/VST3/<suite>/Plasma.vst3",
 // "<suite>/CLAP/x86_64/<suite>/Plasma.clap", "<suite>/freebsd-x86_64/CLAP/<suite>/Plasma.clap".
 std::string pluginRoot(const std::string& suiteName, const Machine& m, const std::string& fmt, const std::string& file);
+// Where that file goes in the format's plug-in folder: "<suite>/Plasma.vst3"; an Audio Unit directly in
+// Components, "Gridline Plasma.component", because macOS does not look inside its folders (tried on CI
+// Macs: tools/ci/check-au-folder.sh). As mac_target in tools/release/suite-installer.py.
+std::string placeIn(const std::string& suiteName, const std::string& fmt, const std::string& file);
 // The list's files of that plugin (a bundle: every file below it, without other processors' binaries).
 std::vector<const Member*> pluginMembers(const Archive& a, const std::string& root, const Machine& m);
 
@@ -121,7 +125,7 @@ struct Pick {
   std::string format;     // "vst3", "clap", "component"
 };
 struct Folders {
-  std::string vst3, clap, au;  // this user's plug-in folders; each plugin goes in <folder>/<suite name>/
+  std::string vst3, clap, au;  // this user's plug-in folders; each plugin goes to <folder>/<placeIn()>
   std::string temp;            // where files are unpacked and checked first (emptied; "" = the system's temporary folder)
 };
 struct Progress {
@@ -140,6 +144,13 @@ struct Options {
   // false with `err` stops the install there.
   std::function<bool(size_t pick, const std::string& path, const std::string& fingerprint, std::string* err)> placed;
 };
+// The names an install uses beside a plugin's place for a moment: the new one before it is renamed into place
+// (".gridline-new-Plasma-clap") and the one it replaces ("Plasma.clap.gridline-replaced"). Either can stay behind when
+// the program ends right then.
+inline constexpr const char* kNewPrefix = ".gridline-new-";
+inline constexpr const char* kOldSuffix = ".gridline-replaced";
+// A "...gridline-replaced" that stayed behind: back into its place when nothing is there, else removed.
+void settleReplaced(const std::string& replaced);
 // What a placed plugin file or bundle holds, as one SHA-256: of a line "<path inside it> <SHA-256>" per
 // file, in path order (a single file: one line with an empty path). An install knows it from the
 // release's list; fingerprintOf reads the files. "" when it cannot be read or holds a link or anything

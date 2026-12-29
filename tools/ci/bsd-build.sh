@@ -41,6 +41,33 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_GUI_TESTS=OFF
 cmake --build build -j"$JOBS" -- -k 0
 test -x build/gridline-app || { echo "gridline-app was not built (SDL2 / OpenGL missing)" >&2; exit 1; }
 if [ -z "${GRIDLINE_PACKAGE:-}" ]; then
+  # K-830: what one reading of the clock costs here (10 to 20 us are likely on NetBSD with ACPI-Fast, under 1 elsewhere):
+  # the tests that time short work read it often.
+  cat > build/clockcost.c <<'EOF'
+#include <stdio.h>
+#include <time.h>
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e6 + t.tv_nsec / 1e3; }
+int main(void) {
+  struct timespec t;
+  double a = now(), b;
+  int k;
+  for (k = 0; k < 20000; ++k) clock_gettime(CLOCK_MONOTONIC, &t);
+  b = now();
+  printf("one reading of the clock: %.2f us", (b - a) / 20000);
+#ifdef CLOCK_THREAD_CPUTIME_ID
+  for (k = 0; k < 20000; ++k) clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  printf(", of the thread's time: %.2f us", (now() - b) / 20000);
+#endif
+  printf("\n");
+  return 0;
+}
+EOF
+  echo "processors: $(sysctl -n hw.ncpu 2>/dev/null || true) (hw.ncpu)"  # (a late plugin is watched for awake only with two or more)
+  { cc -O1 -o build/clockcost build/clockcost.c && build/clockcost; } || true
+  # Room for the tests' files: the objects are in the libraries and programs by now (k321_fingerprint_offline reads one).
+  df -k . "${TMPDIR:-/tmp}" || true
+  find build -name '*.o' ! -name 'Fingerprint.cpp.o' -type f -exec rm -f {} +
+  df -k . "${TMPDIR:-/tmp}" || true
   date -u
   ctest --test-dir build -j"$JOBS" --output-on-failure --timeout 2400
   date -u

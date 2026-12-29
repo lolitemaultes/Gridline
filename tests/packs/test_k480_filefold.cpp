@@ -370,7 +370,8 @@ void testLayouts() {
       expect(std::fabs(pl - 0.1) < 1e-3 && std::fabs(pr - 0.2) < 1e-3, "alac caf, tag 124: plain: the front pair, sorted once");
       expect(std::fabs(dl - (0.1 + h * 0.8)) < 1e-3 && std::fabs(dr - (0.2 + h * 0.9)) < 1e-3, "alac caf, tag 124: folded: sorted once");
     }
-    // AAC 5.1 in an .m4a (one tone per speaker): the same.
+    // AAC 5.1 in an .m4a (one tone per speaker, all equally loud): the same. Made at 384 kbit/s: there the tones stay within
+    // 1 % of each other wherever a decoder starts; at 160 kbit/s the centre was up to 8 % quieter than the left.
     const std::string aac = "tests/fixtures/k480_aac51.m4a";
     const SamplePtr a = loadSample(aac, &err), b = loadSample(aac, folded(), &err);
     if (!a || !b || a->fileChannels != 6) {

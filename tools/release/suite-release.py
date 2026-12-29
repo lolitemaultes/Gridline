@@ -574,7 +574,7 @@ def self_test():
         for sid, sname in SUITES.items():
             for m in cats[sid]:
                 for fmt in ("vst3", "clap"):
-                    q = pp.fake_single(os.path.join(tmp, "inst-src"), sname, fmt, m, "bsd", "x86_64-freebsd")
+                    q = pp.fake_single(os.path.join(tmp, "inst-src"), sname, fmt, m, "bsd", "x86_64-linux")
                     dst = os.path.join(inst, "lib", fmt, sname, os.path.basename(q))
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     if os.path.isdir(q):

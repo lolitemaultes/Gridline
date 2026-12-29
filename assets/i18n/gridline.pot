@@ -10644,7 +10644,7 @@ msgstr ""
 msgid "Backwards (time)"
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/app/MeterUi.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/RenderSheetUi.cpp src/engine/SourceRender.cpp src/packs/plasma/plasma_mod_ui.cpp src/packs/plasma/plasma_seq_ui.cpp src/packs/samplers/samplers_ui.cpp src/packs/synths/gms_info.cpp
+#: src/app/ContextMenus.cpp src/app/MeterUi.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/RenderSheetUi.cpp src/engine/SourceRender.cpp src/packs/plasma/plasma_mod_ui.cpp src/packs/plasma/plasma_patch_ui.cpp src/packs/plasma/plasma_seq_ui.cpp src/packs/samplers/samplers_ui.cpp src/packs/synths/gms_info.cpp
 msgid "Beats"
 msgstr ""
 
@@ -60964,7 +60964,7 @@ msgctxt "keyboard key"
 msgid "Key"
 msgstr ""
 
-#: src/packs/plasma/plasma_mod_ui.cpp
+#: src/packs/plasma/plasma_mod_ui.cpp src/packs/plasma/plasma_patch_ui.cpp
 msgctxt "seconds or beats"
 msgid "Time"
 msgstr ""

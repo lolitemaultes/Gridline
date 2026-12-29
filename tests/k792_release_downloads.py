@@ -22,7 +22,8 @@ CLI, SRC = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 TOOLS = os.path.join(SRC, "tools", "release")
 VER = "0.8.0"
 ARCH = {"x64": "x86_64-win", "arm64": "arm64-win", "x86_64": "x86_64-linux", "aarch64": "aarch64-linux",
-        "freebsd-x86_64": "x86_64-freebsd", "openbsd-x86_64": "x86_64-openbsd", "netbsd-x86_64": "x86_64-netbsd", "": ""}
+        # The BSDs use the Linux folder name (CMakeLists.txt GRIDLINE_VST3_ARCH, vst3::bundleArchFolder).
+        "freebsd-x86_64": "x86_64-linux", "openbsd-x86_64": "x86_64-linux", "netbsd-x86_64": "x86_64-linux", "": ""}
 
 
 def load(name):

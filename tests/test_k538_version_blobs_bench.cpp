@@ -34,6 +34,7 @@ struct Result {
   int64_t bytes = 0;
   double msTypical = 0, msMax = 0;  // (the median: one slow write of a busy disk decides nothing)
   bool ok = true;
+  std::string error;  // what the store said about the first version it could not write
 };
 
 // `count` versions of `texts` (cycled) into two fresh stores, an hour apart, kept by hand (none thinned): whole versions
@@ -44,6 +45,7 @@ void bench(const fs::path& whole, const fs::path& shared, const std::vector<std:
   Result* const results[2] = {&before, &after};
   std::vector<double> ms[2];
   for (const fs::path& d : dirs) fs::remove_all(d, ec);
+  int64_t taken = 0;  // bytes of the whole versions written and taken away again
   const versions::Store stores[2] = {versions::Store(whole.u8string()), versions::Store(shared.u8string())};
   for (int i = 0; i < count; ++i)
     for (int turn = 0; turn < 2; ++turn) {
@@ -58,19 +60,31 @@ void bench(const fs::path& whole, const fs::path& shared, const std::vector<std:
       q.reason = versions::kManual;
       q.pin = true;
       const auto t0 = std::chrono::steady_clock::now();
-      results[k]->ok = stores[k].write(q, 1'800'000'000 + i * 3600, l).ok && results[k]->ok;
+      const versions::WriteResult w = stores[k].write(q, 1'800'000'000 + i * 3600, l);
       ms[k].push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+      if (!w.ok && results[k]->ok) results[k]->ok = false, results[k]->error = "version " + std::to_string(i + 1) + ": " + w.error;
+      if (k == 0) {  // (K-830: the whole versions are counted and all but the newest taken away: 1.5 GB of them fill a small disk)
+        const fs::path now = w.ok ? fs::u8path(w.path) : fs::path();
+        for (fs::directory_iterator it(whole / "v", ec), end; !ec && it != end; it.increment(ec))
+          if (w.ok && it->path().extension() == ".gridline" && it->path().filename() != now.filename()) {
+            taken += static_cast<int64_t>(it->file_size());
+            std::error_code gone;
+            fs::remove(it->path(), gone);
+          }
+      }
     }
   for (int k = 0; k < 2; ++k) {
     std::sort(ms[k].begin(), ms[k].end());
     results[k]->msTypical = ms[k][ms[k].size() / 2];
     results[k]->msMax = ms[k].back();
-    results[k]->bytes = folderBytes(dirs[k]);
+    results[k]->bytes = folderBytes(dirs[k]) + (k == 0 ? taken : 0);
     int blobs = 0;
     for (fs::directory_iterator it(dirs[k] / "blobs", ec), end; !ec && it != end; it.increment(ec)) ++blobs;
     std::printf("#   %s: version files %.1f MB, %d blobs %.1f MB\n", dirs[k].filename().u8string().c_str(),
-                static_cast<double>(folderBytes(dirs[k] / "v")) / 1e6, blobs, static_cast<double>(folderBytes(dirs[k] / "blobs")) / 1e6);
+                static_cast<double>(folderBytes(dirs[k] / "v") + (k == 0 ? taken : 0)) / 1e6, blobs, static_cast<double>(folderBytes(dirs[k] / "blobs")) / 1e6);
+    if (!results[k]->ok) std::printf("#   %s: %s\n", dirs[k].filename().u8string().c_str(), results[k]->error.c_str());
   }
+  for (const fs::path& d : dirs) fs::remove_all(d, ec);  // (measured: the next part gets the room)
 }
 
 void print(const char* what, const Result& before, const Result& after) {

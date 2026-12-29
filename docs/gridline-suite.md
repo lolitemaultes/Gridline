@@ -6,11 +6,11 @@ The Gridline Suite is Gridline's own instruments and effects as plugins for othe
 
 | System | Formats | A plugin's file, for this user |
 |---|---|---|
-| macOS | VST3, CLAP, Audio Unit (v2) | `~/Library/Audio/Plug-Ins/VST3/Gridline Suite/Plasma.vst3`, `.../CLAP/Gridline Suite/Plasma.clap`, `.../Components/Gridline Suite/Plasma.component` |
+| macOS | VST3, CLAP, Audio Unit (v2) | `~/Library/Audio/Plug-Ins/VST3/Gridline Suite/Plasma.vst3`, `.../CLAP/Gridline Suite/Plasma.clap`, `.../Components/Gridline Plasma.component` |
 | Windows | VST3, CLAP | `%LOCALAPPDATA%\Programs\Common\VST3\Gridline Suite\Plasma.vst3`, `...\CLAP\Gridline Suite\Plasma.clap` |
 | Linux, FreeBSD, OpenBSD, NetBSD | VST3, CLAP | `~/.vst3/Gridline Suite/Plasma.vst3`, `~/.clap/Gridline Suite/Plasma.clap` |
 
-Each suite has its own folder in each format's plug-in folder (`Gridline Suite`, `Gridline Suite Mini`); the file is named after the plugin without spaces or punctuation (`Hi-hat` is `HiHat`). Every file carries everything it needs (fonts and translations inside it): copying one file to another computer works. The test `k484_singles` builds plugins one file each and loads them in every format through Gridline's own plugin host.
+Each suite has its own folder in each format's plug-in folder (`Gridline Suite`, `Gridline Suite Mini`); the file is named after the plugin without spaces or punctuation (`Hi-hat` is `HiHat`). Audio Units go directly into `Components`, with "Gridline" before their name: macOS does not look for them inside a folder there. Every file carries everything it needs (fonts and translations inside it): copying one file to another computer works. The test `k484_singles` builds plugins one file each and loads them in every format through Gridline's own plugin host.
 
 ## Installing from Gridline
 
@@ -54,7 +54,7 @@ An installer installs exactly the plugins and formats you tick, even just one; r
 
 | Installer | Installs to | Remove with |
 |---|---|---|
-| macOS `.pkg` | `/Library/Audio/Plug-Ins/{VST3,CLAP,Components}/<suite name>` (for everyone) or `~/Library/Audio/Plug-Ins/...` (for you only) | `Uninstall <suite name>.command` in `Library/Application Support/Gridline/<suite name>` |
+| macOS `.pkg` | `/Library/Audio/Plug-Ins/{VST3,CLAP}/<suite name>` and `Components` (for everyone) or `~/Library/Audio/Plug-Ins/...` (for you only) | `Uninstall <suite name>.command` in `Library/Application Support/Gridline/<suite name>` |
 | Windows setup | `C:\Program Files\Common Files\{VST3,CLAP}\<suite name>` (all users) or `%LOCALAPPDATA%\Programs\Common\{VST3,CLAP}\<suite name>` (current user) | Installed apps, "Gridline Suite" or "Gridline Suite Mini" |
 | Linux, BSD `.run` | `~/.vst3/<suite name>`, `~/.clap/<suite name>` (default, no root) or `/usr/local/lib/{vst3,clap}/<suite name>` (`--system`) | `--uninstall`, or `uninstall` in `~/.local/share/gridline/suite/<suite id>` |
 

@@ -262,8 +262,9 @@ class JuiceEndpoint : public Endpoint {
   // K-174: a fresh agent on the same port, credentials and remote descriptions (the router
   // port mapping stays). When the last attempt found no public address with the default
   // address server, this one asks the fallback server.
+  // K-839: not while names are looked up: ending the agent waits for that. The hub asks again.
   bool restart() override {
-    if (!agent_) return false;
+    if (!agent_ || juice_is_resolving(agent_)) return false;
     const bool hadPublic = hasCandidateType("srflx");
     if (!hadPublic && stuns_.size() > 1) stunIndex_ = (stunIndex_ + 1) % stuns_.size();  // K-312: the next address server
     stunTries_ = 0;
@@ -427,7 +428,14 @@ class JuiceEndpoint : public Endpoint {
   void gather() override { openPort(cfg_.localPort || usedFixed_ ? port_ : uint16_t{0}); }
   // K-312: gathering ended without a public address: the address server gave no answer, so
   // ask the next one in the list (each once per attempt), unless already connected.
+  // K-839: never while its name is still being looked up: ending the agent waits for the lookup
+  // (10 to 20 s without internet), under the hub's lock, and the interface stood still as long. The
+  // server's time to answer counts from the end of the lookup.
   bool tick() override {
+    if (agent_ && juice_is_resolving(agent_)) {
+      gatherAt_ = std::chrono::steady_clock::now();
+      return false;
+    }
     // done gathering, or still waiting on an address server that answers within a second when it answers at all
     const bool slow = gatherStarted_ && std::chrono::steady_clock::now() - gatherAt_ > std::chrono::milliseconds(2500);
     if (!agent_ || !(gathered_ || slow) || stunTries_ + 1 >= stuns_.size() || hasCandidateType("srflx")) return false;

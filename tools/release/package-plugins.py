@@ -65,7 +65,8 @@ MAC_NOTE = ("These plugins are not signed by Apple. If a host says a plugin cann
 WHERE = {
     "macos": {"vst3": "  VST3/{s}        ->  ~/Library/Audio/Plug-Ins/VST3/\n",
               "clap": "  CLAP/{s}        ->  ~/Library/Audio/Plug-Ins/CLAP/\n",
-              "component": "  Components/{s}  ->  ~/Library/Audio/Plug-Ins/Components/   (Audio Unit)\n"},
+              "component": "  the files in Components/{s}, not the folder itself (macOS does not look inside it)\n"
+                           "                  ->  ~/Library/Audio/Plug-Ins/Components/   (Audio Unit)\n"},
     "windows": {"vst3": "  VST3/{s}           ->  C:\\Program Files\\Common Files\\VST3\\\n",
                 "clap": "  CLAP/<processor>/{s} ->  C:\\Program Files\\Common Files\\CLAP\\   (x64 for Intel and AMD, arm64 for ARM)\n"},
     "linux": {"vst3": "  VST3/{s}             ->  ~/.vst3/\n",
@@ -419,7 +420,7 @@ def self_test():
     with tempfile.TemporaryDirectory() as tmp:
         layouts = {"macos": [("", "")], "windows": [("x64", "x86_64-win"), ("arm64", "arm64-win")],
                    "linux": [("x86_64", "x86_64-linux"), ("aarch64", "aarch64-linux")],
-                   "bsd": [("freebsd-x86_64", "x86_64-freebsd"), ("netbsd-x86_64", "x86_64-netbsd")]}
+                   "bsd": [("freebsd-x86_64", "x86_64-linux"), ("netbsd-x86_64", "x86_64-linux")]}  # (the Linux folder name)
         lic = os.path.join(tmp, "LICENSE")
         _write(lic, "licence text\n")
         for family, procs in layouts.items():
@@ -477,7 +478,7 @@ def self_test():
                     check("Gridline Suite/VST3/Gridline Suite/Plasma.vst3/Contents/MacOS/Plasma" in listing, "macos: VST3/<suite>/Plasma.vst3")
                     check("Plasma.vst3" not in str([x for x in listing if "/CLAP/" in x]), "macos: the VST3 zip holds VST3 only")
                 elif family == "bsd":
-                    check("Gridline Suite/freebsd-x86_64/VST3/Gridline Suite/Plasma.vst3/Contents/x86_64-freebsd/Plasma.so" in listing
+                    check("Gridline Suite/freebsd-x86_64/VST3/Gridline Suite/Plasma.vst3/Contents/x86_64-linux/Plasma.so" in listing
                           and not any("netbsd" in x for x in listing), "bsd: one system per zip")
                 else:
                     a = procs[0][1]

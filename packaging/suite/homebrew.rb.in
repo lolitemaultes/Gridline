@@ -1,7 +1,8 @@
 # Homebrew cask for @SUITE_NAME@ (for a tap of Gridline's own): the plugins without the app.
 # Template: packaging/render.py fills in the version and checksum.
 # It runs the official plugin installer for all users: every plugin, in every format (VST3, CLAP,
-# Audio Unit), one file each in /Library/Audio/Plug-Ins/<format>/@SUITE_NAME@.
+# Audio Unit), one file each in /Library/Audio/Plug-Ins: VST3 and CLAP in <format>/@SUITE_NAME@, Audio
+# Units directly in Components, as "Gridline <plugin>.component".
 cask "@SUITE_PKG@" do
   version "@VERSION@"
   sha256 "@SHA256:@SUITE_KEY@-macos-universal.pkg@"

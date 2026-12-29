@@ -75,6 +75,49 @@ using Shm = shm::ShmBlock;
 std::atomic<bool> gTestWaitForAnswers{false};  // sandboxTestWaitForAnswers
 std::atomic<bool> gTestSpinAlways{false};      // sandboxTestSpinAlways
 std::atomic<uint64_t> gLooks{0};               // sandboxTestLooks
+
+// K-830: how late a poll() time-out may end here, in ms; 0 where it ends on time. NetBSD's and OpenBSD's kernels end every
+// time-out on a 10 ms tick (their kqueue timers too), so a wait of 4 ms takes up to 21. Measured there only, once, when the
+// first plugin process is made (never on the audio thread): the least late of up to five waits decides, so a busy computer
+// is not taken for a slow tick. Elsewhere nothing is measured (tests: sandboxTestMeasureWaits).
+std::atomic<bool> gTestMeasureWaits{false};
+std::atomic<int> gTestProcessors{0};  // sandboxTestProcessors
+int coarseWaitMs() {
+#if defined(_WIN32)
+  return 0;  // (waitDone has a precise timer)
+#else
+#if !defined(__NetBSD__) && !defined(__OpenBSD__)
+  if (!gTestMeasureWaits.load(std::memory_order_relaxed)) return 0;
+#endif
+  static const int late = [] {
+    double most = 0;
+    for (int k = 0; k < 5; ++k) {
+      const auto t0 = std::chrono::steady_clock::now();
+      ::poll(nullptr, 0, 1);
+      const double over = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() - 1.0;
+      if (over < 3.0) return 0;
+      most = std::max(most, over);
+    }
+    return static_cast<int>(most) + 3;
+  }();
+  return late;
+#endif
+}
+void relaxCpu() {
+#if defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#elif defined(__aarch64__)
+  __asm__ __volatile__("yield");
+#endif
+}
+int processorCount() {
+  const int n = gTestProcessors.load(std::memory_order_relaxed);
+  return n > 0 ? n : std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+}
+// Threads that look for a late plugin's answer now instead of sleeping (see collect): never one for every processor, the
+// plugins' processes need one.
+std::atomic<int> gWatching{0};
+std::atomic<uint64_t> gWatched{0};  // sandboxTestWatched: blocks watched for
 #if !defined(_WIN32)
 constexpr int kRpcFd = 3, kWakeFd = 4;  // descriptors in the child
 constexpr int kDoneFd = 5;  // K-277: the child's "block done" byte (the parent sleeps on it instead of spinning)
@@ -1208,6 +1251,23 @@ class SandboxBackend final : public Backend {
     // asleep from the start. Before, every block spun the whole 50 us first: about 60 us of the audio
     // thread's time per sandboxed plugin per block, whatever the plugin did.
     const bool spinFirst = answerAvgUs_ < kSpinFirstUs || gTestSpinAlways.load(std::memory_order_relaxed);
+    // K-830: where time-outs end on a slow tick (coarseMs_), a sleep towards the budget ends 10 to 20 ms late and holds the
+    // whole mix up, not only the late plugin. An answer ends the sleep at once, so a plugin that keeps time costs nothing
+    // more; one that missed a budget is not slept for past the last safe moment for the next kWatchFor: this thread looks
+    // until the budget ends. (Only while another processor is left for the plugin.)
+    struct Watch {
+      bool on = false;
+      ~Watch() {
+        if (on) gWatching.fetch_sub(1, std::memory_order_relaxed);
+      }
+    } watch;
+    if (coarseMs_ > 0 && start < watchUntil_ && !offline_.load(std::memory_order_relaxed)) {
+      watch.on = true;
+      if (gWatching.fetch_add(1, std::memory_order_relaxed) + 1 >= processors_)
+        watch.on = false, gWatching.fetch_sub(1, std::memory_order_relaxed);
+      else
+        gWatched.fetch_add(1, std::memory_order_relaxed);
+    }
     for (uint32_t spin = 0;; ++spin) {
       if (shm_->done.load(std::memory_order_acquire) == seq) {
         const auto waitUs = static_cast<uint32_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
@@ -1241,6 +1301,7 @@ class SandboxBackend final : public Backend {
         if (waited > budget) {
           answerAvgUs_ += 0.125 * (budget * 1e6 - answerAvgUs_);
           inflight_ = true;  // keep waiting next block; output silence now
+          if (coarseMs_ > 0) watchUntil_ = start + kWatchFor;
           stWaitUs_.store(static_cast<uint32_t>(budget * 1e6), std::memory_order_relaxed);
           stMissed_.fetch_add(1, std::memory_order_relaxed);
           if (static_cast<uint32_t>(budget * 1e6) > stWorstUs_.load(std::memory_order_relaxed)) stWorstUs_.store(static_cast<uint32_t>(budget * 1e6), std::memory_order_relaxed);
@@ -1251,7 +1312,7 @@ class SandboxBackend final : public Backend {
         // or the budget instead of spinning for the whole time the plugin computes: that doubled a
         // sandboxed plugin's cost. (Whole milliseconds only: with less than one left it goes on
         // spinning to the budget.)
-        const int leftMs = static_cast<int>((budget - waited) * 1000.0);
+        const int leftMs = static_cast<int>((budget - waited) * 1000.0) - (watch.on ? coarseMs_ : 0);
         if ((waited > kSpinSeconds || !spinFirst) && leftMs >= 1 && done_.r != -1) {
 #if defined(_WIN32)
           waitDone(leftMs);
@@ -1261,7 +1322,12 @@ class SandboxBackend final : public Backend {
 #endif
           continue;
         }
-        std::this_thread::yield();
+        // (K-830: watched for, without yielding: with the plugin's process on this very processor a yield hands it over for
+        // as long as the plugin computes, 20 ms were measured. The system moves the process to a free one.)
+        if (watch.on)
+          for (int k = 0; k < 16; ++k) relaxCpu();
+        else
+          std::this_thread::yield();
       }
     }
   }
@@ -1327,6 +1393,11 @@ class SandboxBackend final : public Backend {
     ::poll(&pf, 1, ms);
   }
 #endif
+  // K-830: see collect. The first miss in kWatchFor still ends on the tick.
+  static constexpr auto kWatchFor = std::chrono::seconds(30);
+  const int coarseMs_ = coarseWaitMs();
+  const int processors_ = processorCount();
+  std::chrono::steady_clock::time_point watchUntil_{};
   // K-277 (audio thread): the "done" bytes waiting (non-blocking reads); Windows: the event reset.
   void drainDone() {
 #if defined(_WIN32)
@@ -2234,6 +2305,10 @@ void pumpOffscreenEvents(double) {}
 
 void sandboxTestSpinAlways(bool on) { gTestSpinAlways.store(on, std::memory_order_relaxed); }
 uint64_t sandboxTestLooks() { return gLooks.load(std::memory_order_relaxed); }
+uint64_t sandboxTestWatched() { return gWatched.load(std::memory_order_relaxed); }
+int sandboxCoarseWaitMs() { return coarseWaitMs(); }
+void sandboxTestMeasureWaits() { gTestMeasureWaits.store(true, std::memory_order_relaxed); }
+void sandboxTestProcessors(int n) { gTestProcessors.store(n, std::memory_order_relaxed); }
 void sandboxTestWaitForAnswers(bool on) { gTestWaitForAnswers.store(on, std::memory_order_relaxed); }
 
 }  // namespace gl::host

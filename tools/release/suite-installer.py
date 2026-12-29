@@ -226,10 +226,11 @@ def _load_package_plugins():
 
 # ----------------------------------------------------------------- macos ----
 
-# Where the Audio Unit files go inside Components: in the suite's folder like VST3 and CLAP, or, if
-# macOS turns out not to find components in a subfolder there, straight in Components as
-# "Gridline <file>.component" (a Mac check decides; the build makes Components/<suite name>/).
-MAC_AU_IN_FOLDER = True
+# Where the Audio Unit files go inside Components: straight in it as "Gridline <file>.component", because
+# macOS does not find components in a subfolder there (tools/ci/check-au-folder.sh asks it), or, with True,
+# in the suite's folder like VST3 and CLAP. The build and the zips keep Components/<suite name>/. The app
+# does the same (placeIn in src/core/SuiteDownload.cpp).
+MAC_AU_IN_FOLDER = False
 
 
 def mac_target(sname, fmt, file):
@@ -308,7 +309,7 @@ def mac_distribution(suite, version, catalogue, fmts, pkgid, refs):
               '  <choice id="formats" title="Formats" description="Each plugin you pick is one file in each format you pick."/>']
     for f in fmts:
         lines.append('  <choice id="fmt.%s" title="%s" description="%s"><pkg-ref id="%s.%s"/></choice>' % (
-            f, fmt_titles[f], "Installed in Library/Audio/Plug-Ins/%s/%s." % (FORMAT_DIRS[f], sname), pkgid, f))
+            f, fmt_titles[f], "Installed in Library/Audio/Plug-Ins/%s." % (os.path.dirname(mac_target(sname, f, "x"))), pkgid, f))
     for cid, title, desc in groups:
         lines.append('  <choice id="%s" title="%s" description="%s"/>' % (_xml(cid), _xml(title), _xml(desc)))
     for m in catalogue:
@@ -423,7 +424,8 @@ def mac_welcome(suite, version):
     sname = SUITES[suite]["name"]
     return ("%s %s\n\nThis installs the %s plugins for other music programs. On the next pages, pick the\n"
             "formats (VST3, CLAP, Audio Unit) and the plugins you want: each plugin you pick is one file\n"
-            "in each format you pick, in a %s folder. Run the installer again to change your\n"
+            "in each format you pick: VST3 and CLAP in a %s folder, Audio Units as\n"
+            "\"Gridline <plugin>\" in Components. Run the installer again to change your\n"
             "picks; plugins you no longer pick are removed. An older %s with every plugin in\n"
             "one file is set aside: renamed to end in .gridline-old, so it does not show twice in your\n"
             "music program. Delete it when you no longer need it.\n\n"
@@ -1036,7 +1038,7 @@ def self_test():
         msrc = os.path.join(tmp, "in", "mini")
         mcat = [{"type": "gl.minitrim", "name": "Trim", "kind": "effect", "category": "Utility", "au": "aufx/mtrm/GrLn"}]
         for fmt in ("vst3", "clap"):
-            _fake_single(msrc, "Gridline Suite Mini", fmt, mcat[0], "x86_64-freebsd")
+            _fake_single(msrc, "Gridline Suite Mini", fmt, mcat[0], "x86_64-linux")
         mname = build_run("mini", "0.8.0", "freebsd-x86_64", mcat, msrc, out)
         check(mname == "Gridline-Suite-Mini-0.8.0-freebsd-x86_64-setup.run", "Mini BSD installer name")
         e = downloads.classify(mname, "0.8.0")
@@ -1051,7 +1053,7 @@ def self_test():
         # A plugin missing from one format is an error when building, not a broken installer.
         os.remove(single_path(msrc, "Gridline Suite Mini", "clap", mcat[0]))
         mcat2 = mcat + [{"type": "gl.miniecho", "name": "Echo", "kind": "effect", "category": "Delay"}]
-        _fake_single(msrc, "Gridline Suite Mini", "clap", mcat2[1], "x86_64-freebsd")
+        _fake_single(msrc, "Gridline Suite Mini", "clap", mcat2[1], "x86_64-linux")
         try:
             build_run("mini", "0.8.0", "freebsd-x86_64", mcat2, msrc, os.path.join(tmp, "bad"))
             refused = False
@@ -1121,8 +1123,8 @@ def self_test():
             backups = [aside("Components", "Gridline Suite.component.gridline-old"), aside("VST3", "Gridline Suite", "Gridline Suite.vst3.gridline-old")]
             bundles = [p for p in plugins(plug) if ".gridline-old" not in p]
             check(bundles == sorted([os.path.join("CLAP", "Gridline Suite", "Plasma.clap"), os.path.join("CLAP", "Gridline Suite", "Reverb.clap"),
-                                     os.path.join("Components", "Gridline Suite", "Plasma.component"),
-                                     os.path.join("Components", "Gridline Suite", "Reverb.component")]),
+                                     mac_target("Gridline Suite", "component", "Plasma"),
+                                     mac_target("Gridline Suite", "component", "Reverb")]),
                   "macos: two plugins in two formats are four bundles: %r" % bundles)
             check(not os.path.exists(aside("CLAP", "Gridline Suite.clap")), "macos: this installer's older bundle is removed")
             check(not os.path.exists(aside("Components", "Gridline Suite.component")) and
@@ -1130,7 +1132,7 @@ def self_test():
             check(not os.path.exists(aside("VST3", "Gridline Suite", "Gridline Suite.vst3")) and
                   lines(os.path.join(backups[1], "Contents", "MacOS", "Gridline Suite")) == ["hand"], "macos: a hand copy is set aside, whole")
             check(sorted(lines(os.path.join(sup, "backups.txt"))) == sorted(backups), "macos: the receipt folder lists the copies set aside")
-            check(os.path.isfile(os.path.join(plug, "Components", "Gridline Suite", "Plasma.component", "Contents", "MacOS", "Plasma")),
+            check(os.path.isfile(os.path.join(plug, mac_target("Gridline Suite", "component", "Plasma"), "Contents", "MacOS", "Plasma")),
                   "macos: a bundle is unpacked whole")
             check(not os.path.exists(os.path.join(sup, "payload")) and not os.path.exists(picks), "macos: the payload and the picks are cleared")
             r = finish_run(["gl.hihat"], ["vst3"])
@@ -1145,6 +1147,52 @@ def self_test():
             check(bundles == [os.path.join("VST3", "Other.vst3")] and not os.path.exists(sup),
                   "macos: uninstall removes exactly what it installed: %r" % bundles)
             check(all(os.path.isdir(b) for b in backups) and "stay where they are" in r.stdout, "macos: uninstall leaves the copies set aside, and says so")
+            # Audio Units an earlier installer put in the other place (MAC_AU_IN_FOLDER): the next one moves them.
+            global MAC_AU_IN_FOLDER
+            here = MAC_AU_IN_FOLDER
+            places = []
+            for MAC_AU_IN_FOLDER in (not here, here):
+                with open(os.path.join(sdir, "files.tsv"), "w") as f:
+                    f.write(mac_scripts("gridline", "0.8.0", cat)[2])
+                r = finish_run(["gl.plasma"], ["component"])
+                places.append(mac_target("Gridline Suite", "component", "Plasma"))
+                bundles = [p for p in plugins(plug) if ".gridline-old" not in p and "Other" not in p]
+                check(r.returncode == 0 and bundles == [places[-1]], "macos: an Audio Unit is in one place, %s: %r %s" % (places[-1], bundles, r.stdout))
+            check(places[0] != places[1], "macos: the two places differ")
+            subprocess.run(["sh", unin], env=dict(env, PATH=os.environ.get("PATH", "")), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            check(not any("Plasma.component" in p for p in plugins(plug)), "macos: uninstall takes it from there")
+            # Components itself a link (plug-ins kept on another disk): the Audio Units straight in it are still
+            # this installer's. A link in the place of the suite's own folder proves nothing.
+            def uninstall_text():
+                r = subprocess.run(["sh", os.path.join(sup, "Uninstall Gridline Suite.command")], env=dict(env, PATH=os.environ.get("PATH", "")),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                return r.stdout
+            usual = plug, sup
+            lib = os.path.join(tmp, "linked", "Library")
+            plug, sup = os.path.join(lib, "Audio", "Plug-Ins"), os.path.join(lib, "Application Support", "Gridline", "Gridline Suite")
+            disk = os.path.join(tmp, "other disk")
+            os.makedirs(plug)
+            os.makedirs(os.path.join(disk, "Components"))
+            os.symlink(os.path.join(disk, "Components"), os.path.join(plug, "Components"))
+            foreign = os.path.join(disk, "Components", "Gridline Reverb.component", "Contents", "x")
+            _write_file(foreign, "theirs")
+            units = lambda: sorted(os.listdir(os.path.join(disk, "Components")))
+            for turn in ("placed", "replaced"):
+                r = finish_run(["gl.plasma"], ["component"])
+                check(r.returncode == 0 and units() == ["Gridline Plasma.component", "Gridline Reverb.component"] and "aside" not in r.stdout,
+                      "macos: Components is a link: its own Audio Unit is %s, nothing set aside: %r %s" % (turn, units(), r.stdout))
+            text = uninstall_text()
+            check(units() == ["Gridline Reverb.component"] and lines(foreign) == ["theirs"] and "Left alone" not in text,
+                  "macos: Components is a link: uninstall takes its own, another maker's stays: %r %s" % (units(), text))
+            r = finish_run(["gl.plasma"], ["vst3"])
+            suite_dir = os.path.join(plug, "VST3", "Gridline Suite")
+            os.rename(suite_dir, os.path.join(disk, "Suite"))
+            os.symlink(os.path.join(disk, "Suite"), suite_dir)
+            text = uninstall_text()
+            check(r.returncode == 0 and os.path.isdir(os.path.join(disk, "Suite", "Plasma.vst3")) and "Left alone" in text,
+                  "macos: nothing is deleted through a link in the place of the suite's folder: " + text)
+            plug, sup = usual
+
             def mac_install(ps, extra=None):
                 r = finish_run(ps, ["clap"], extra)
                 return r.returncode, r.stdout

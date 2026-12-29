@@ -68,7 +68,7 @@ void sourceField(Ctx& c, int k, float x, float y, float w, float h, int slot) {
         int out = -1;
         if (sourceMenuItems(c, out)) setv(c, k, out < 0 ? 0 : out);
       },
-      false, nullptr, src <= SrcNone, T(12));
+      false, nullptr, src <= SrcNone, WholeNames::on() ? 0 : T(12));
   // accept a source dragged from a tab / macro
   if (ImGui::BeginDragDropTarget()) {
     if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("PLASMA_SRC")) {
@@ -91,7 +91,7 @@ void destField(Ctx& c, int s, float x, float y, float w, float h) {
         int out = -2;
         if (destMenuItems(c, out)) setv(c, modP(s, M_Dest), out < 0 ? 0 : out + 1);
       },
-      false, nullptr, d <= 0, T(12));
+      false, nullptr, d <= 0, WholeNames::on() ? 0 : T(12));
 }
 void clearSlot(Ctx& c, int s) {
   std::vector<std::pair<int, double>> ps;
@@ -199,64 +199,63 @@ void routingView(Ctx& c) {
 
 // ================================================================== Links
 // The editor of link slot s (source, target, response curve, depth and the rest, scale-by), from
-// (x, y) w wide; the Links view and the Patch view's inspector. Returns the y under it.
+// (x, y) w wide; the Patch view's inspector. Returns the y under it.
 float linkEditor(Ctx& c, int s, float x, float y, float w) {
   ImGui::PushID(s + 6000);
-  sourceField(c, modP(s, M_Source), x + 14, y, 140, 26, s);
-  iconArrow(c.dl, c.p(x + 163, y + 13), c.s(7), 1, c.P.textDim);
-  destField(c, s, x + 172, y, w - 186, 26);
-  y += 34;
-  // response curve, large
-  {
-    Curve& cv = c.m.modCurve[static_cast<size_t>(s)];
-    const float gx = x + 14, gw = w - 28, gh = 120;
-    text(c, gx, y, "Response curve", c.P.label, 11.0f, false);
-    display(c, gx, y + 16, gw, gh, 4, 4);
+  // K-823: every control 26 high in rows of 32, a heading or name on the line of the control beside it
+  constexpr float h = 26, row = 32;
+  const auto curve = [&](const char* id, Curve& cv, int bend, float gh, int ny, int& sel, ImU32 col, int undo) {
+    display(c, x, y, w, gh, 4, ny);
     Curve edit = cv;
     if (edit.empty()) {
-      const double bnd = val(c, modP(s, M_Curve));
+      const double bnd = val(c, bend);
       for (int i = 0; i <= 4; ++i) edit.push_back({i / 4.f, static_cast<float>(bendCurve(i / 4.0, bnd)), 0});
     }
-    static int sel = -1;
-    if (curveEditor(c, "modcv", edit, gx, y + 16, gw, gh, 4, 4, sel, true, c.P.fam[familyOf(vali(c, modP(s, M_Source)))])) {
+    if (curveEditor(c, id, edit, x, y, w, gh, 4, ny, sel, true, col)) {
       cv = edit;
-      commit(c, "Edit link curve", 2000 + s);
+      commit(c, "Edit link curve", undo);
     }
-    if (button(c, "straight", gx + gw - 80, y - 4, 80, 20, C_("curve shape", "Straight"), false, 10.5f)) {
-      cv.clear();
-      commitParams(c, "Reset link curve", {{modP(s, M_Curve), 0}});
-    }
-    y += gh + 22;
+    y += gh + (row - h);
+  };
+  {  // from > to: side by side when both names fit whole, else one above the other
+    const int src = vali(c, modP(s, M_Source)), dest = vali(c, modP(s, M_Dest));
+    const float arrow = 26, half = (w - arrow) * 0.5f;
+    const std::string a = src > SrcNone ? sourceLabel(src) : "None", b = dest > 0 ? paramLongName(dest - 1) : "Choose a target";
+    const bool beside = std::max(textW(c, a.c_str(), ctlPx(h), false), textW(c, b.c_str(), ctlPx(h), false)) + 30 <= half;
+    sourceField(c, modP(s, M_Source), x, y, beside ? half : w, h, s);
+    if (!beside) y += row;
+    iconArrow(c.dl, c.p(beside ? x + w * 0.5f : x + 9, y + h * 0.5f), c.s(7), 1, c.P.textDim);
+    destField(c, s, beside ? x + half + arrow : x + arrow, y, beside ? half : w - arrow, h);
   }
-  y = fieldGrid(c, x + 14, y, w - 28, 2, 32,
-                {{modP(s, M_Amount), "Depth"}, {modP(s, M_Bipolar), "Centred"}, {modP(s, M_Curve), "Curve bend"}, {modP(s, M_Out), "Trim"},
-                 {modP(s, M_Rise), "Rise"},     {modP(s, M_Fall), "Fall"},       {modP(s, M_Bypass), "Bypass"}}, 26);
-  y += 4;
-  text(c, x + 14, y + 6, "Scale by", c.P.label, 11.0f, false);
-  sourceField(c, modP(s, M_Aux), x + 76, y, 130, 26, s);
-  chip(c, modP(s, M_AuxInv), x + 212, y, w - 226, 26, "Inverted");
-  y += 32;
-  {
-    Curve& cv = c.m.auxCurve[static_cast<size_t>(s)];
-    const float gx = x + 14, gw = w - 28, gh = 56;
-    display(c, gx, y, gw, gh, 4, 2);
-    Curve edit = cv;
-    if (edit.empty()) {
-      const double bnd = val(c, modP(s, M_AuxCurve));
-      for (int i = 0; i <= 4; ++i) edit.push_back({i / 4.f, static_cast<float>(bendCurve(i / 4.0, bnd)), 0});
-    }
-    static int sel = -1;
-    if (curveEditor(c, "auxcv", edit, gx, y, gw, gh, 4, 2, sel, true, c.P.textDim)) {
-      cv = edit;
-      commit(c, "Edit link curve", 2100 + s);
-    }
-    y += gh + 6;
+  y += row + 4;
+  labelBeside(c, x, y, h, "Response curve", c.P.label, 11.0f, false);
+  const char* straight = C_("curve shape", "Straight");
+  const float bw = textW(c, straight, 11.0f, false) + 24;
+  if (button(c, "straight", x + w - bw, y, bw, h, straight, false, 11.0f)) {
+    c.m.modCurve[static_cast<size_t>(s)].clear();
+    commitParams(c, "Reset link curve", {{modP(s, M_Curve), 0}});
   }
-  bar(c, modP(s, M_AuxCurve), x + 14, y, w - 28, 26, "Scale-by bend", BarCentre);
-  y += 32;
-  if (button(c, "remove", x + 14, y, 120, 26, "Remove link", false, 11.0f)) clearSlot(c, s);
+  y += row;
+  static int sel = -1, auxSel = -1;
+  curve("modcv", c.m.modCurve[static_cast<size_t>(s)], modP(s, M_Curve), 120, 4, sel, c.P.fam[familyOf(vali(c, modP(s, M_Source)))], 2000 + s);
+  bar(c, modP(s, M_Curve), x, y, w, h, "Curve bend", BarCentre);
+  y += row;
+  y = fieldGrid(c, x, y, w, 2, row,
+                {{modP(s, M_Amount), "Depth"}, {modP(s, M_Bipolar), "Centred"}, {modP(s, M_Out), "Trim"}, {modP(s, M_Bypass), "Bypass"},
+                 {modP(s, M_Rise), "Rise"}, {modP(s, M_Fall), "Fall"}}, h);
+  y += 8;
+  labelBeside(c, x, y, h, "Scale by", c.P.label, 11.0f, false);
+  const float lw = textW(c, "Scale by", 11.0f, false) + 12;
+  sourceField(c, modP(s, M_Aux), x + lw, y, w - lw, h, s);
+  y += row;
+  chip(c, modP(s, M_AuxInv), x, y, w, h, "Inverted");
+  y += row;
+  curve("auxcv", c.m.auxCurve[static_cast<size_t>(s)], modP(s, M_AuxCurve), 56, 2, auxSel, c.P.textDim, 2100 + s);
+  bar(c, modP(s, M_AuxCurve), x, y, w, h, "Scale-by bend", BarCentre);
+  y += row + 4;
+  if (button(c, "remove", x, y, textW(c, "Remove link", 11.0f, false) + 24, h, "Remove link", false, 11.0f)) clearSlot(c, s);
   ImGui::PopID();
-  return y + 32;
+  return y + row;
 }
 
 namespace {

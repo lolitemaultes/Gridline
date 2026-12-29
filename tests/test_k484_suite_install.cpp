@@ -11,6 +11,7 @@
 //     nothing with a damaged or missing receipt;
 //   - an install that fails part-way records the plugins it had already placed.
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -99,6 +100,7 @@ int main() {
   at.vst3 = (home / "user" / "vst3").u8string();
   at.clap = (home / "user" / "clap").u8string();
   at.au = update::currentTarget().os == "macos" ? (home / "user" / "components").u8string() : std::string();
+  if (!at.au.empty()) at.systemAu = {(home / "system" / "components").u8string()};  // (places() of a Linux build has none)
   at.temp = (home / "tmp").u8string();
   const std::string v = "0.8.0";
 
@@ -249,6 +251,37 @@ int main() {
          "and leaves nothing of the older ones, also inside a plugin's folder: Reverb.vst3 is " + found(rvst));
   rec = suite::readReceipt(at.receipt);
   expect(rec.size() == 2 && std::all_of(rec.begin(), rec.end(), [&](const suite::Placed& x) { return x.version == v; }), "the receipt is at this version");
+
+  // ---- K-838: an install ended half-way: the older plugin was already moved away, a new one not yet in its place
+  {
+    const fs::path away = fs::u8path(pclap.u8string() + ".gridline-replaced"), dir = pclap.parent_path();
+    const fs::path half = dir / ".gridline-new-Plasma-clap", now = dir / ".gridline-new-Reverb-clap", theirs = dir / "Plasma.clap.bak";
+    const std::string whole = read(code(pclap));
+    std::error_code ec;
+    fs::rename(pclap, away, ec);
+    write(half, "half a plugin");
+    write(now, "being installed");
+    write(theirs, "someone's own");
+    fs::last_write_time(half, fs::file_time_type::clock::now() - std::chrono::hours(2), ec);
+    expect(!ec && suite::installStatus("gridline", at, v).missing == 1, "an install ended half-way: Plasma.clap is not in its place");
+    suite::tidy(at);
+    expect(read(code(pclap)) == whole && !fs::exists(away) && suite::installStatus("gridline", at, v).missing == 0, "the next start puts it back");
+    expect(!fs::exists(half) && fs::exists(now), "and removes an old half copy, not one made a moment ago");
+    expect(read(theirs) == "someone's own", "and no file of another name");
+    write(away, "the one before");
+    suite::tidy(at);
+    expect(read(code(pclap)) == whole && !fs::exists(away), "a replaced one that stayed goes when the new one is in its place");
+    fs::remove(now, ec);
+    fs::remove(theirs, ec);
+    if (!at.au.empty()) {  // among other makers' Audio Units
+      const fs::path comps = fs::u8path(at.au), ours = comps / "Gridline Reverb.component.gridline-replaced", other = comps / "Reverb.component.gridline-replaced";
+      write(ours, "unit");
+      write(other, "another maker's");
+      suite::tidy(at);
+      expect(read(comps / "Gridline Reverb.component") == "unit" && read(other) == "another maker's", "in Components only Gridline's own names are touched");
+      fs::remove_all(comps, ec);
+    }
+  }
 
   // ---- a file deleted by hand: removed, not brought back by itself
   {
@@ -435,6 +468,49 @@ int main() {
     fs::remove_all(fs::u8path(rvst3.u8string() + ".gridline-old"));
   }
 
+  // Audio Units lie directly in Components ("Gridline Plasma.component"): seen, and only Gridline's own removed.
+  {
+    suite::Places mac = at;
+    mac.au = (home / "user" / "au").u8string();
+    mac.systemAu = {(home / "system" / "au").u8string()};
+    mac.receipt = (home / "au-receipt.txt").u8string();
+    const fs::path dir = fs::u8path(mac.au);
+    const auto put = [&](const char* name) {
+      write(dir / name / "Contents" / "MacOS" / "x", name);
+      return dir / name;
+    };
+    const fs::path mine = put("Gridline Plasma.component"), older = put("Gridline Suite Mini.component"), app = put("Gridline.component"),
+                   other = put("Someone Else.component"), inside = put("Gridline Suite/Plasma.component");
+    write(home / "system" / "au" / "Gridline Trim.component" / "Contents" / "x", "package's");
+    write(home / "system" / "au" / "Gridline.component" / "Contents" / "x", "the app's");
+    expect(suite::installStatus("gridline", mac, v).unlisted == std::vector<std::string>{mine.u8string()}, "Audio Units: a plugin no list knows is seen by its place");
+    suite::writeReceipt(mac.receipt, {lineOf("gl.plasma", "component", mine), lineOf("gl.plasma", "component", older), lineOf("gl.plasma", "component", app),
+                                      lineOf("gl.plasma", "component", other), lineOf("gl.plasma", "component", inside), lineOf("gl.plasma", "component", dir)});
+    expect(suite::installStatus("gridline", mac, v).placed.size() == 2, "Audio Units: two lines name a place of Gridline's (today's, and the suite's folder as earlier builds had it)");
+    const suite::InstallStatus sm = suite::installStatus("mini", mac, v);
+    expect(std::count(sm.system.begin(), sm.system.end(), (home / "system" / "au" / "Gridline Trim.component").u8string()) == 1 &&
+               std::none_of(sm.system.begin(), sm.system.end(), [](const std::string& p) { return p.find("Gridline.component") != std::string::npos; }),
+           "Audio Units: a package's plugin for all users is seen, the app's own is none");
+    expect(sm.oldBundles.size() == 1 && sm.oldBundles[0] == older.u8string(), "Audio Units: the older one-file suite is still told apart");
+    o = suite::remove({}, mac);
+    expect(o.removed == std::vector<std::string>{mine.u8string(), inside.u8string()} && !fs::exists(mine) && !fs::exists(inside) && fs::exists(older) && fs::exists(app) && fs::exists(other),
+           "Audio Units: Remove takes those two and nothing else");
+    // A damaged list with only Audio Units there: Settings' button opens the folder they are in.
+    {
+      const fs::path alone = put("Gridline Plasma.component");
+      suite::Places only = mac;
+      only.vst3 = (home / "none" / "vst3").u8string();
+      only.clap = (home / "none" / "clap").u8string();
+      write(fs::u8path(mac.receipt), "damaged\n");
+      std::string shown;
+      const std::string says = suite::pick::leftText({suite::installStatus("gridline", only, v)}, only, &shown);
+      expect(says.find("damaged") != std::string::npos && shown == dir.u8string(), "Audio Units: a damaged list offers their folder: " + shown);
+      fs::remove_all(alone);
+    }
+    fs::remove_all(home / "system" / "au");
+    fs::remove_all(dir);
+  }
+
   // What Settings says about them: the names the files had, at most three, and their folder.
   {
     std::string folder;
@@ -555,6 +631,65 @@ int main() {
     no.receipt = (outside / "receipt.txt").u8string();  // (its folder is a file)
     o = suite::install(net, {{"gridline", "gl.plasma", "clap"}}, no, {}, v);
     expect(!o.ok && o.installed.empty() && !fs::exists(pclap), "a receipt that cannot be written stops the install before anything is placed: " + o.error);
+  }
+
+  // Both suites' Audio Units share one folder: every name once, in small letters too (a Mac's disk does not tell them apart).
+  {
+    std::vector<std::string> names;
+    for (const suite::Suite& su : suite::suites()) {
+      names.push_back(std::string(su.name) + ".component");
+      for (const suite::Member& mem : suite::members(su.id)) names.push_back(suite::download::placeIn(su.name, "component", singles::fileName(mem.name)));
+    }
+    for (std::string& n : names)
+      for (char& c : n) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+    std::sort(names.begin(), names.end());
+    const auto twice = std::adjacent_find(names.begin(), names.end());
+    expect(names.size() > 100 && twice == names.end(), "every Audio Unit has a file name of its own (" + std::to_string(names.size()) + "): " + (twice == names.end() ? "" : *twice));
+  }
+  // ---- Audio Units (a Mac): straight in Components under Gridline's name, beside other makers' files
+  if (!at.au.empty()) {
+    const fs::path comps = fs::u8path(at.au), unit = comps / "Gridline Plasma.component", inner = unit / "Contents" / "MacOS" / "Plasma.so";
+    const fs::path other = comps / "Gridline Helper.component", plain = comps / "Plasma.component";  // (not ours)
+    write(other / "Contents" / "x", "keep"), write(plain / "Contents" / "x", "keep");
+    suite::writeReceipt(at.receipt, {});
+    const std::vector<suite::Choice> pick = {{"gridline", "gl.plasma", "component"}, {"mini", "gl.minitrim", "component"}};
+    o = suite::install(net, pick, at, {}, v);
+    expect(o.ok && o.setAside.empty() && read(inner).rfind("plugin gl.plasma component", 0) == 0 && fs::exists(comps / "Gridline Trim.component") &&
+               !fs::exists(comps / "Gridline Suite") && !fs::exists(comps / "Gridline Suite Mini"),
+           "Audio Units go straight into Components as \"Gridline <name>.component\": " + o.error + "; " + found(unit));
+    expect(suite::installStatus("gridline", at, v).placed.size() == 1 && suite::installStatus("mini", at, v).placed.size() == 1, "and count as installed");
+    // An earlier Gridline had them in the suite's folder: the update moves them.
+    const fs::path before = comps / "Gridline Suite" / "Plasma.component";
+    fs::create_directories(before.parent_path());
+    fs::rename(unit, before);
+    auto lines = suite::readReceipt(at.receipt);
+    for (auto& x : lines) {
+      x.version = "0.7.9";
+      if (x.type == "gl.plasma") x.path = before.u8string();
+    }
+    suite::writeReceipt(at.receipt, lines);
+    expect(suite::installStatus("gridline", at, v).state == suite::InstallState::Outdated, "one in the suite's folder is still known as Gridline's");
+    o = suite::update(net, at, {}, v);
+    expect(o.ok && o.setAside.empty() && fs::exists(inner) && !fs::exists(before) && suite::readReceipt(at.receipt).size() == 2, "and an update leaves only the one straight in Components: " + o.error);
+    // Another file under a "Gridline ..." name, a suite's own name, another maker's: no receipt line makes them Gridline's.
+    const std::string good = read(fs::u8path(at.receipt));
+    write(comps / "Gridline Suite.component" / "Contents" / "x", "keep");
+    suite::writeReceipt(at.receipt, {lineOf("gl.plasma", "component", other), lineOf("gl.plasma", "component", plain), lineOf("gl.retired", "component", comps / "Gridline Suite.component"),
+                                     lineOf("gl.retired", "component", plain)});
+    o = suite::remove({}, at);
+    expect(o.removed.empty() && o.kept.size() == 4 && read(other / "Contents" / "x") == "keep" && read(plain / "Contents" / "x") == "keep", "a damaged line does not reach another file there");
+    drop(comps / "Gridline Suite.component");
+    fs::remove(fs::u8path(at.receipt));
+    const auto lost = suite::installStatus("gridline", at, v).unlisted;
+    expect(lost.size() == 1 && lost[0] == unit.u8string(), "with no list, Settings still finds them");
+    write(fs::u8path(at.receipt), good);
+    o = suite::remove({}, at);
+    expect(o.ok && o.removed.size() == 2 && !fs::exists(unit) && !fs::exists(comps / "Gridline Trim.component") && !fs::exists(comps / "Gridline Suite") &&
+               read(other / "Contents" / "x") == "keep" && read(plain / "Contents" / "x") == "keep",
+           "Remove takes exactly them");
+    write(home / "system" / "components" / "Gridline Plasma.component" / "Contents" / "x", "the installer's");
+    const auto sys = suite::installStatus("gridline", at, v);
+    expect(sys.state == suite::InstallState::SystemInstalled && sys.system.size() == 1, "the installer's Audio Units, under the same name, are seen as installed for all users");
   }
 
   // ---- a version with no release

@@ -263,7 +263,7 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGRIDLINE_WERROR=ON -DGRIDLINE_GUI_TESTS=OFF
       - run: cmake --build build -j4 -- -k 0
         id: build
-      - name: Audio Units in a subfolder of Components (does macOS find them?)
+      - name: Where does macOS find Audio Units?
         timeout-minutes: 20
         run: bash tools/ci/check-au-folder.sh "build/plugins/singles/Components/Gridline Suite/Mute.component"
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}  # (also when the step above is red)

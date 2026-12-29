@@ -1,6 +1,7 @@
 // Gridline - Gridline Suite and Suite Mini plugins for other music programs (SuiteInstall.h).
 #include "SuiteInstall.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -122,9 +123,9 @@ bool stillHere(const Placed& x) {
   return m && m->suite == x.suite;
 }
 
-// Whether a receipt line names a place install() puts a file: <this user's folder of its format>/<its
-// suite's name>/<file>.<format>, with no ".." and no link leading out of that folder. A damaged line can
-// name anything, another maker's plugin too.
+// Whether a receipt line names a place install() puts a file (download::placeIn): <this user's folder of its
+// format>/<its suite's name>/<file>.<format>, or <Components>/Gridline <file>.component, with no ".." and no
+// link leading out of that folder. A damaged line can name anything, another maker's plugin too.
 bool placeIsOurs(const Placed& x, const Places& at) {
   const Suite* s = findSuite(x.suite);
   if (!s) return false;
@@ -140,7 +141,14 @@ bool placeIsOurs(const Placed& x, const Places& at) {
     if (dir.empty() || fmt != x.format) continue;
     // The plug-in folder itself may be reached another way (a linked home); the suite's folder in it may not.
     const fs::path folder = fs::weakly_canonical(fs::u8path(dir), ec);
-    if (!ec && parent == folder / fs::u8path(s->name)) return true;
+    if (!ec && parent == folder / fs::u8path(s->name)) return true;  // (an Audio Unit there: an earlier Gridline's place)
+    // Straight in Components, among other makers' files: only under the name Gridline gives this plugin (one that
+    // this version no longer has: "Gridline ..."), never a suite's own name.
+    if (ec || fmt != "component" || parent != folder) continue;
+    const Member* m = findMember(x.type);
+    const std::string name = p.filename().u8string();
+    const bool suiteName = std::any_of(suites().begin(), suites().end(), [&](const Suite& o) { return p.stem() == fs::u8path(o.name); });
+    if (m ? name == download::placeIn(s->name, fmt, fileOf(*m)) : name.rfind("Gridline ", 0) == 0 && !suiteName) return true;
   }
   return false;
 }
@@ -304,7 +312,8 @@ InstallStatus installStatus(const std::string& suiteId, const Places& at, const 
     for (const Placed& x : st.placed) listed.insert(fs::u8path(x.path).filename().u8string());
     for (const auto& [fmt, dir] : formatsAt(at))
       for (const std::string& f : files)
-        if (const fs::path p = fs::u8path(dir) / fs::u8path(s->name) / fs::u8path(f + "." + fmt); !dir.empty() && !listed.count(f + "." + fmt) && present(p))
+        if (const fs::path p = fs::u8path(dir) / fs::u8path(download::placeIn(s->name, fmt, f));
+            !dir.empty() && !listed.count(p.filename().u8string()) && present(p))
           st.unlisted.push_back(p.u8string());
   }
   for (const auto& [fmt, dir] : formatsAt(at)) {
@@ -318,6 +327,9 @@ InstallStatus installStatus(const std::string& suiteId, const Places& at, const 
         for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
           if (it->path().extension().u8string() == "." + fmt && files.count(it->path().stem().u8string()))
             st.system.push_back(it->path().u8string());
+      if (fmt == "component")  // (straight in Components)
+        for (const std::string& f : files)
+          if (const fs::path p = fs::u8path(sys) / fs::u8path(download::placeIn(s->name, fmt, f)); present(p)) st.system.push_back(p.u8string());
     }
   }
   for (const fs::path& p : oldBundlesOf(*s, at)) st.oldBundles.push_back(p.u8string());
@@ -367,6 +379,26 @@ bool findRelease(const update::Fetcher& fetch, const std::string& version, updat
   }
   out = list.front();
   return true;
+}
+
+void tidy(const Places& at) {
+  std::error_code ec;
+  const auto look = [&](const fs::path& dir, const std::string& replacedStart) {
+    std::vector<fs::path> replaced, fresh;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+      const std::string name = it->path().filename().u8string();
+      if (name.rfind(download::kNewPrefix, 0) == 0) fresh.push_back(it->path());
+      else if (it->path().extension().u8string() == download::kOldSuffix && name.rfind(replacedStart, 0) == 0) replaced.push_back(it->path());
+    }
+    for (const fs::path& p : replaced) download::settleReplaced(p.u8string());
+    for (const fs::path& p : fresh)
+      if (const auto made = fs::last_write_time(p, ec); !ec && fs::file_time_type::clock::now() - made > std::chrono::hours(1)) fs::remove_all(p, ec);
+  };
+  for (const auto& [fmt, dir] : formatsAt(at)) {
+    if (dir.empty()) continue;
+    for (const Suite& s : suites()) look(fs::u8path(dir) / fs::u8path(s.name), std::string());
+    if (fmt == "component") look(fs::u8path(dir), "Gridline ");  // (among other makers' files)
+  }
 }
 
 Outcome install(const Net& net, const std::vector<Choice>& picks, const Places& at, const download::Options& opt, const std::string& version) {
@@ -420,6 +452,7 @@ Outcome install(const Net& net, const std::vector<Choice>& picks, const Places& 
     fs::copy_file(fs::u8path(at.receipt), fs::u8path(kept), ec);
   }
   if (!writeReceipt(at.receipt, rec, &o.error)) return o;
+  tidy(at);
   download::Options with = opt;
   // Only Gridline's own file is replaced; anything else in that place is set aside first.
   std::string movedFrom;  // the place the last file was set aside from
@@ -439,6 +472,10 @@ Outcome install(const Net& net, const std::vector<Choice>& picks, const Places& 
   };
   with.placed = [&](size_t i, const std::string& path, const std::string& fingerprint, std::string* err) {
     const std::string& sid = picks[i].suite;
+    // One that had another place (Audio Units): the new one is there, so the old one goes, if it is Gridline's own.
+    for (const Placed& x : rec)
+      if (std::error_code ec; x.suite == sid && x.type == want[i].type && x.format == want[i].format && fs::u8path(x.path) != fs::u8path(path) && provenOurs(x, at))
+        fs::remove_all(fs::u8path(x.path), ec);
     rec.erase(std::remove_if(rec.begin(), rec.end(), [&](const Placed& x) { return x.suite == sid && x.type == want[i].type && x.format == want[i].format; }),
               rec.end());
     rec.push_back({v, sid, want[i].type, want[i].format, path, fingerprint});
@@ -617,6 +654,9 @@ std::string leftText(const std::vector<InstallStatus>& suites, const Places& at,
       std::error_code ec;
       const fs::path d = fs::u8path(dir) / fs::u8path(s.name);
       if (first.empty() && !dir.empty() && fs::is_directory(d, ec)) first = d.u8string();
+      if (first.empty() && !dir.empty() && fmt == "component")  // (straight in Components)
+        for (const Member& m : members(s.id))
+          if (present(fs::u8path(dir) / fs::u8path(download::placeIn(s.name, fmt, fileOf(m))))) first = dir;
     }
   if (folder) *folder = first.empty() ? at.vst3 : first;
   if (damaged)

@@ -212,7 +212,7 @@ void waitIsNotWork() {
 // T-W2 and T-W3 at 128 frames (2.9 ms), the plugin on each of the two tracks. T-W2: 420 us each, about 0.35
 // of the block as measured (round trips included): over the usual line (0.3), under the small blocks'
 // lines (0.45 to open, 0.4 to close), so only a gate that tells waiting from working shares it out.
-// T-W3: 480 us each inside Gridline, about 0.36 of CPU work: over the usual line, under the small blocks'.
+// T-W3: about 480 us each inside Gridline, 0.36 of CPU work with the engine's own: over the usual line, under the small blocks'.
 void gateSharesWaits() {
   const Song s = twoGains();
   setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:420", 1);
@@ -228,7 +228,19 @@ void gateSharesWaits() {
     expect(own.sandboxed && share >= 0.5, why);
     break;
   }
-  setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:480", 1);
+  // (K-830: what the engine itself needs for a block, its readings of the clock included, is measured first and the
+  // plugins take the rest. In a virtual machine whose clock takes 10 to 20 us to read, as NetBSD's, two fixed 480 us
+  // came to over 0.45: the gate rightly shared that out, and the test had not set the load it speaks of.)
+  setenv("GRIDLINE_TEST_PLUGIN_FAULT", "slow:0", 1);
+  std::vector<double> bare;
+  for (int k = 0; k < 15; ++k) bare.push_back(static_cast<double>(play(s, false, 128, 20).work) / 1e3);
+  std::sort(bare.begin(), bare.end());
+  const double wantUs = 0.36 * 128 / kSr * 1e6, bareUs = bare[bare.size() / 2];
+  const int slowUs = std::clamp(static_cast<int>((wantUs - bareUs) / 2), 0, 480);
+  std::printf("# T-W3: the engine alone %.0f us, so %d us in each plugin: %.0f us in all\n", bareUs, slowUs, bareUs + 2 * slowUs);
+  const double part = (bareUs + 2 * slowUs) * 1e-6 * kSr / 128;
+  expect(slowUs > 0 && part > 0.33 && part < 0.39, "T-W3: that is over the usual line (0.3) and under the small blocks' (0.45, 0.4 to close)");
+  setenv("GRIDLINE_TEST_PLUGIN_FAULT", ("slow:" + std::to_string(slowUs)).c_str(), 1);
   for (int attempt = 0; attempt < 2; ++attempt) {
     const Played inside = play(s, false, 128, 400);
     const double share = static_cast<double>(inside.parallel) / static_cast<double>(std::max<uint64_t>(1, inside.parallel + inside.serial));

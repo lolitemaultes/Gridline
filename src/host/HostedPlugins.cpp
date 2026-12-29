@@ -345,10 +345,11 @@ std::atomic<int> gLiveCores{0};  // K-547 (liveHostedInstances)
 // are the engine's blocks (split at maxBlock); with them the plugin always
 // processes exactly fixedSize frames through a FIFO (fixedSize frames of
 // added latency, reported for delay compensation).
-// K-751: the same bits in both? musl's memcmp goes byte by byte: about 1 us a block for 1,000 parameters.
+// K-751: the same bits in both? musl's memcmp goes byte by byte: about 1 us a block for 1,000 parameters. K-831: on
+// OpenBSD the block measured as slow as that.
 bool sameBits(const float* a, const float* b, size_t n) {
   size_t k = 0;
-#if defined(__linux__) && !defined(__GLIBC__)
+#if (defined(__linux__) && !defined(__GLIBC__)) || defined(__OpenBSD__)
   for (; k + 64 <= n; k += 64) {
     uint32_t x[64], y[64], d = 0;
     std::memcpy(x, a + k, sizeof x);

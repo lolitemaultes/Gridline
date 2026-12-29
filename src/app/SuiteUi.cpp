@@ -505,6 +505,7 @@ void start(App& a, bool automated) {
   s.started = true;
   s.automated = automated || std::getenv("GRIDLINE_NO_SUITE_INSTALL") || std::getenv("GRIDLINE_NO_PLUGIN_SCAN");
   if (s.automated) return;
+  suite::tidy();
   refresh();
   switch (suite::startupAction(s.status, a.settings.getString("suite.install"))) {
     case suite::StartupAction::Update: startJob(Job::Kind::Update, {}, {}); break;  // what was installed follows this version

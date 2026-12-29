@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# macOS (CI only): does the system find an Audio Unit in a subfolder of Components, where Gridline's plugin
-# installers put them (Components/Gridline Suite/Plasma.component)? Apple names the folders it searches, not
+# macOS (CI only): does the system find an Audio Unit where Gridline's plugin installers put it, directly in
+# Components (Gridline Plasma.component) or in a subfolder (Gridline Suite/Plasma.component)? Which of the
+# two they use is MAC_AU_IN_FOLDER in tools/release/suite-installer.py. Apple names the folders it searches, not
 # whether it looks inside their folders. One built component is signed as the installer signs it and tried in both places:
 #   check-au-folder.sh <a built .component> [<suite name>]
-# Exit 1: found directly in Components but not in the subfolder (users would not see the plugins). Found in
+# Exit 1: found in the other place but not in the installers' (users would not see the plugins). Found in
 # neither place: this computer cannot tell; it says so and exits 0.
 #   GRIDLINE_AU_TRIES   looks per place, 5 s apart (12)
 set -u
@@ -59,9 +60,10 @@ fi
 echo "ANSWER Components/$SUITE/$NAME: found $sub, auval passes: $sv"
 echo "ANSWER Components/Gridline $NAME: found $plain, auval passes: $pv"
 [ "$sv" != NO ] && [ "$pv" != NO ] || echo "::warning::auval does not pass $NAME (its words are above)"
-if [ "$sub" = yes ]; then exit 0; fi
-if [ "$plain" = yes ]; then
-  echo "::error::macOS does not find Audio Units in Components/$SUITE: they belong directly in Components (MAC_AU_IN_FOLDER in tools/release/suite-installer.py)"
+if grep -q '^MAC_AU_IN_FOLDER = True' "$(dirname "$0")/../release/suite-installer.py"; then ours=$sub other=$plain; else ours=$plain other=$sub; fi
+if [ "$ours" = yes ]; then exit 0; fi
+if [ "$other" = yes ]; then
+  echo "::error::macOS does not find Audio Units where the installers put them, only in the other place above (MAC_AU_IN_FOLDER in tools/release/suite-installer.py, placeIn in src/core/SuiteDownload.cpp)"
   exit 1
 fi
 echo "::warning::macOS found the Audio Unit in NEITHER place: this computer cannot tell where they belong"

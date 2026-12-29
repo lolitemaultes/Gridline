@@ -371,6 +371,8 @@ void lfoGraph(Ctx& c, int l, float gx, float gy, float gw, float gh) {
 void displayWellPublic(const Ctx& c, float x, float y, float w, float h) { display(c, x, y, w, h, 0, 0); }
 
 // ================================================================== envelopes
+void envelopeGraph(Ctx& c, int e, float x, float y, float w, float h) { envGraph(c, e, x, y, w, h); }
+
 void envEditor(Ctx& c, int e, float x, float y, float w, float h, bool compact) {
   // the graph, the five times as dials with their values, Time / Beats, then the curves and levels
   ImGui::PushID(e + 1200);
@@ -1137,7 +1139,7 @@ float ampColumn(Ctx& c, float x, float y, float w) {
   const char* ls[4] = {"Attack", "Decay", "Sustain", "Release"};
   y = dialRow(y);
   for (int i = 0; i < 4; ++i) knob(c, envP(0, ks[i]), x + dx * (i + 0.5f), y + 20, 16, ls[i], KnobValue);
-  y += kDialRowH;
+  y += kDialRowH + (WholeNames::on() ? 6 : 0);
   if (det) {
     segments(c, envP(0, E_Bpm), x, y, w, 24, {C_("seconds or beats", "Time"), "Beats"});
     y += 32;

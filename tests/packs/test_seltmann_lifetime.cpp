@@ -365,6 +365,7 @@ void testDrag() {
   uint32_t key = 10;
   std::vector<std::pair<uint32_t, int>> held;
   const int blocks = static_cast<int>(30.0 * kRate / kBlock);
+  const sm::WarpStats wd = sm::warpStatsForTest();
   const auto t0 = std::chrono::steady_clock::now();
   for (int b = 0; b < blocks; ++b) {
     const double x = uni(rng);
@@ -398,6 +399,7 @@ void testDrag() {
   std::printf("# drag: %d renders (%d while the tempo moved, %d skipped for the cap, %d wakeups rate limited), the worker stretching %.1f s of %.1f s (%.0f%%)\n",
               w1.renders - w0.renders, w1.moving - w0.moving, w1.skipped - w0.skipped, w1.throttled - w0.throttled, w1.workSeconds - w0.workSeconds, secs,
               100 * (w1.workSeconds - w0.workSeconds) / std::max(1e-3, secs));
+  std::printf("# drag: %.1f s (%.0f%%) of that since the drag began\n", w1.workSeconds - wd.workSeconds, 100 * (w1.workSeconds - wd.workSeconds) / std::max(1e-3, secs));
   std::printf("# drag: renders held at most %.1f MB (cap %s, a span render %.1f MB), %.1f MB after the tempo held still\n",
               static_cast<double>(std::max(worstHeld, w1.peakBytes)) / mb, appCaps ? "the app's" : "48 MB", static_cast<double>(spanBytes) / mb,
               static_cast<double>(w2.bytes) / mb);
@@ -413,7 +415,9 @@ void testDrag() {
   const double work = w1.workSeconds - w0.workSeconds;
   expect(w1.throttled > w0.throttled || work <= kMovingDuty * secs + kMovingBudgetSecs,
          "drag: the renders made while the tempo moves are rate limited (or within the limit's share)");
-  expect(w1.workSeconds - w0.workSeconds <= 0.7 * secs, "drag: ... so the worker stretches well under all of the time");
+  // K-831: counted from where the clock starts: the renders at the first tempo, made in the two seconds before, are none of the
+  // drag's. (One still being made then counts from its next piece, or whole when it is made in one go.)
+  expect(w1.workSeconds - wd.workSeconds <= 0.7 * secs, "drag: ... so the worker stretches well under all of the time");
   if (!appCaps) {
     expect(std::max(worstHeld, w1.peakBytes) <= cap + 2 * spanBytes, "drag: the renders held stay within the cap (and a render's room)");
     expect(w2.bytes <= cap + spanBytes, "drag: ... and within it once the tempo holds still");

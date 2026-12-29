@@ -46,8 +46,8 @@ unmodified and keep their licence headers; `ara/` holds the SDK's LICENSE.txt fi
 NOTICE.txt, as the Apache License asks.
 
 MPL-2.0 (libjuice, libplum) is compatible with the GPL-3.0 through MPL-2.0 section 3.3; neither
-library carries an "Incompatible With Secondary Licenses" notice. libjuice's source
-files are unmodified; libplum has two small changes, listed in `libplum/VERSION.txt` and marked in the files (its internal
+library carries an "Incompatible With Secondary Licenses" notice. libjuice has one
+small change and libplum two, listed in `libjuice/VERSION.txt` and `libplum/VERSION.txt` and marked in the files (libplum's internal
 helper names are renamed at compile time so both link into one program, see CMakeLists.txt); the MPL requires that the source of these files stays available, which this
 repository does.
 

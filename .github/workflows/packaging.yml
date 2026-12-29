@@ -410,6 +410,10 @@ jobs:
           python3 tools/release/suite-release.py stage build suite-in --cli build/gridline
           python3 tools/release/suite-release.py build --family macos --version "$full" --input suite-in --out suite-dist --license LICENSE --sign
           python3 tools/release/suite-release.py check --family macos --version "$full" --dir suite-dist --catalogues suite-in
+      - name: The Mini package really installed (does macOS list its Audio Units?), then uninstalled
+        continue-on-error: true  # (it reports; it does not hold back the files)
+        timeout-minutes: 20
+        run: bash tools/ci/check-mac-install.sh suite-dist/Gridline-Suite-Mini-*-macos-universal.pkg suite-in/catalogue-mini.json
       - uses: actions/upload-artifact@v4
         with:
           name: suite-test-macos
