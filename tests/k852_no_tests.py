@@ -38,6 +38,8 @@ def settings(build):
                 continue
             if m.group(2) == "UNINITIALIZED" and not m.group(3):
                 continue
+            if m.group(1) == "FETCHCONTENT_BASE_DIR":  # (this build's own folder: the other one makes SDL2 in its own)
+                continue
             out.append("-D%s:%s=%s" % m.groups())
     sdl = os.path.join(build, "_deps", "sdl2-src")
     if os.path.isdir(sdl):  # (nothing is downloaded again)
@@ -61,10 +63,25 @@ def told(found):
         sorted(found)[:20]) + (" and %d more" % (len(found) - 20) if len(found) > 20 else "")
 
 
-def commands(ninja, build, target):
+def plain(text, build, sdl):
+    """The text with the build's folder as @BUILD@, in whichever slashes it is written (CMake's own files have / on Windows
+    too, the compiler's commands \\). SDL2's sources lie in the first build and serve both (settings())."""
+    return text.replace("\\", "/").replace(sdl.replace("\\", "/"), "@SDL2@").replace(build.replace("\\", "/"), "@BUILD@")
+
+
+def commands(ninja, build, sdl, target):
     r = run([ninja, "-C", build, "-t", "commands", target])
     lines = [l for l in r.stdout.splitlines() if not l.startswith("ninja: Entering")]
-    return r.returncode, sorted(l.replace(build, "@BUILD@") for l in lines)
+    return r.returncode, sorted(plain(l, build, sdl) for l in lines)
+
+
+def differs(a, b):
+    """Where two lists of lines first part, with a little of both."""
+    for x, y in zip(a + [""] * len(b), b + [""] * len(a)):
+        if x != y:
+            i = len(os.path.commonprefix([x, y]))
+            return ": ...%s | here: %s | without tests: %s" % (x[max(0, i - 80):i], x[i:i + 200], y[i:i + 200])
+    return ""
 
 
 def main(source, build, work, ninja):
@@ -73,6 +90,7 @@ def main(source, build, work, ninja):
         print("not a Ninja build: nothing to compare")
         return 77
     args = settings(build)
+    sdl = os.path.join(build, "_deps", "sdl2-src")
     for switch in ("GRIDLINE_BUILD_TESTS", "BUILD_TESTING"):
         off = os.path.join(work, switch)
         shutil.rmtree(off, ignore_errors=True)
@@ -101,13 +119,12 @@ def main(source, build, work, ninja):
         rules = []
         for b in (build, off):
             with open(os.path.join(b, "cmake_install.cmake"), encoding="utf-8") as f:
-                rules.append(f.read().replace(b, "@BUILD@"))
-        check(rules[0] == rules[1], "%s=OFF: the install rules are the same" % switch)
+                rules.append(plain(f.read(), b, sdl).splitlines())
+        check(rules[0] == rules[1], "%s=OFF: the install rules are the same%s" % (switch, differs(*rules)))
         for t in PRODUCT:
-            (rc1, on), (rc2, no) = commands(ninja, build, t), commands(ninja, off, t)
-            other = sorted(set(on) ^ set(no))
+            (rc1, on), (rc2, no) = commands(ninja, build, sdl, t), commands(ninja, off, sdl, t)
             check(rc1 == rc2 == 0 and len(no) > 100 and on == no, "%s=OFF: %s is made by the same %d commands%s" % (
-                switch, t, len(no), "" if on == no else ": " + other[0][:600] if other else ""))
+                switch, t, len(no), differs(on, no)))
         shutil.rmtree(off, ignore_errors=True)
     print("K-852: %s" % ("ok" if not fails else "%d failed" % len(fails)))
     return 1 if fails else 0

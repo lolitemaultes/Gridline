@@ -7,9 +7,10 @@ Install
   Drag Gridline.app onto the Applications folder.
 
 First start
-  This build is not notarized by Apple (it is signed ad hoc). The first time, open it with
-  right-click (or Control-click) on Gridline.app > Open, then Open in the dialog. If macOS
-  says the app is damaged or cannot be opened, run this once in Terminal:
+  This build is not notarized by Apple (it is signed ad hoc). The first time you open it,
+  macOS blocks it: open System Settings > Privacy & Security, scroll down and click Open Anyway.
+  On macOS 14 and older, right-click (or Control-click) Gridline.app and choose Open instead.
+  If macOS says the app is damaged, run this once in Terminal:
       xattr -dr com.apple.quarantine /Applications/Gridline.app
 
 Plugins (optional)

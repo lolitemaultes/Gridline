@@ -35,8 +35,9 @@ REPO = "https://github.com/lolitemaultes/Gridline/releases/download"
 FAMILIES = ("macos", "windows", "linux", "bsd")
 FAMILY_NAME = {"macos": "macOS", "windows": "Windows", "linux": "Linux", "bsd": "BSD"}
 
-MAC_NOTE = ("The macOS files are not signed by Apple. The first time, right-click (or Control-click) the "
-            "file and choose Open, or open System Settings > Privacy & Security and click Open Anyway.")
+MAC_NOTE = ("The macOS files are not signed by Apple. The first time you open one, macOS blocks it: "
+            "open System Settings > Privacy & Security, scroll down and click Open Anyway. On macOS 14 and "
+            "older, right-click (or Control-click) the file and choose Open instead.")
 
 
 def _family_of(system):

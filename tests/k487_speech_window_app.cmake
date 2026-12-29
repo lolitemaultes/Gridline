@@ -180,14 +180,15 @@ foreach(lang en de es fr ja pt_BR pseudo)
 endforeach()
 set(ENV{GRIDLINE_LANG} "en")
 
-# 6. The play button, in every theme and with both voices: at rest, playing, and at rest again.
+# 6. The play button, in every theme and with both voices: at rest, playing, and at rest again. (The sound plays in real time,
+#    whatever --fixed-dt says, and a fast computer is at frame 300 before it ends: so the app waits until it has.)
 foreach(theme dark light high-dark high-light)
   foreach(voice 1 2)
     home(play-${theme}-${voice} "")
     file(READ "${D}/cfg/gridline/settings.json" s)
     string(REPLACE "\"theme.mode\": \"dark\"" "\"theme.mode\": \"${theme}\"" s "${s}")
     file(WRITE "${D}/cfg/gridline/settings.json" "${s}")
-    run(play "5 toasts clear\n20 speech natural \"Hello.\"\n22 speech pick ${voice} 0\n30 speech fit\n32 speech natural \"Hello.\" preview\n36 speech fit\n300 speech fit\n310 quit discard\n"
+    run(play "5 toasts clear\n20 speech natural \"Hello.\"\n22 speech pick ${voice} 0\n30 speech fit\n32 speech natural \"Hello.\" preview\n36 speech fit\n200 stall 2500\n300 speech fit\n310 quit discard\n"
         --size 1440x900 --fixed-dt 16)
     set(face "at ([0-9.,]+) size ([0-9.x]+) face ([0-9a-f]+) beside it ([0-9a-f]+) ([0-9.]+) high")
     set(where "")
