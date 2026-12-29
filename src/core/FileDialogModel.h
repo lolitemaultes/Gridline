@@ -103,6 +103,8 @@ struct Entry {
 // Folders first, then by the key (ties by name, natural order: "Take 2" before "Take 10").
 void sortEntries(std::vector<Entry>& v, SortKey key, bool descending);
 bool naturalLess(const std::string& a, const std::string& b);
+// The row that typing `typed` (lower case) selects, -1 for none; one letter, also repeated, steps on from `selected`.
+int typedRow(const std::vector<Entry>& rows, const std::string& typed, int selected);
 // "1.2 MB", "640 KB", "12 bytes".
 std::string sizeText(int64_t bytes);
 

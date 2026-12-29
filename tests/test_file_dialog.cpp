@@ -238,6 +238,18 @@ int main() {
     fs::remove_all(dirT);
   }
 
+  // ---- typing jumps to a name; the same letter again to the next one (GitHub #118) ----
+  {
+    std::vector<Entry> v;
+    for (const char* n : {"Samples", "Alpha", "Set 1", "sketch", "Song"}) v.push_back({n});
+    expect(typedRow(v, "s", -1) == 0 && typedRow(v, "s", 1) == 0, "a letter: the first name");
+    expect(typedRow(v, "s", 0) == 2 && typedRow(v, "ss", 2) == 3 && typedRow(v, "sss", 3) == 4, "again: the next name, any case");
+    expect(typedRow(v, "ssss", 4) == 0, "after the last: the first");
+    expect(typedRow(v, "a", 1) == 1, "the only match stays");
+    expect(typedRow(v, "se", 0) == 2 && typedRow(v, "so", 2) == 4, "different letters: the first name that starts with them");
+    expect(typedRow(v, "x", 2) == -1 && typedRow(v, "sx", 2) == -1 && typedRow({}, "s", -1) == -1, "no match");
+  }
+
   // ---- the volume watcher reads on a worker and never waits ----
   {
     VolumeWatch::setReaderForTests(&fakeVolumes);

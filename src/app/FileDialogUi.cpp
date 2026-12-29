@@ -1084,11 +1084,11 @@ void draw(App& a) {
       if (ImGui::IsKeyPressed(ImGuiKey_End)) to = n - 1;
     }
     if (!io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Backspace)) goUp(a, st);
-    // Typing jumps to the first name that starts with what was typed (within a second).
+    // Typing jumps to the first name that starts with what was typed (within a second); one letter again: the next.
     if (!io.KeyCtrl && !io.KeySuper && !io.KeyAlt)
       for (int k = 0; k < io.InputQueueCharacters.Size; ++k) {
         const ImWchar ch = io.InputQueueCharacters[k];
-        if (ch < 32 || ch == 127) continue;
+        if (ch < 32 || ch >= 127) continue;
         if (ch == '/' || ch == '~' || ch == '\\') {  // a path: the bar takes it
           st.editingPath = true;
           st.focusPath = true;
@@ -1097,13 +1097,8 @@ void draw(App& a) {
         }
         if (a.now - st.typeaheadAt > 1.0) st.typeahead.clear();
         st.typeaheadAt = a.now;
-        if (ch < 128) st.typeahead += static_cast<char>(std::tolower(ch));
-        const std::string t = st.typeahead;
-        for (int r = 0; r < n; ++r)
-          if (lower(st.rows[static_cast<size_t>(r)].name).compare(0, t.size(), t) == 0) {
-            to = r;
-            break;
-          }
+        st.typeahead += static_cast<char>(std::tolower(ch));
+        if (const int r = filedlg::typedRow(st.rows, st.typeahead, to); r >= 0) to = r;
       }
     if (to != i && to >= 0 && to < n) {
       selectRow(a, st, st.rows[static_cast<size_t>(to)], true);

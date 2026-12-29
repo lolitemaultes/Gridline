@@ -5,7 +5,8 @@
 #      folder entered) selects nothing there;
 #   2. a single click after that still selects a file;
 #   3. Enter on a selected folder still opens it;
-#   4. a double-click on a folder held down for a while: nothing is selected when it is let go.
+#   4. a double-click on a folder held down for a while: nothing is selected when it is let go;
+#   5. the same letter typed again goes on to the next name that starts with it (GitHub #118).
 #   cmake -DAPP=<gridline-app> -DDEMO=<test_song.gridline.json> -DOUT=<dir> -P k289_dialog_nav_app.cmake
 cmake_minimum_required(VERSION 3.18)
 file(REMOVE_RECURSE "${OUT}")
@@ -114,4 +115,32 @@ run(hold "3 filedialog open \"${D}\"
 36 quit discard
 ")
 expect(hold 34 "${D}/a_dir" "" "a held double-click selects nothing when let go")
+
+# 5. "s" over and over, also after a pause, and a longer start of a name.
+foreach(n alpha set1 sketch song)
+  file(WRITE "${OUT}/names/${n}.gridline" "${demo}")
+endforeach()
+run(letters "3 filedialog open \"${OUT}/names\"
+4 waitfor \"filedialog:${OUT}/names\" 60
+8 text s
+10 filedialog state
+12 text s
+14 filedialog state
+16 text s
+18 filedialog state
+20 text s
+22 filedialog state
+100 text s
+102 filedialog state
+180 text s
+181 text o
+184 filedialog state
+186 quit discard
+")
+expect(letters 10 "${OUT}/names" "set1.gridline" "a letter selects the first name that starts with it")
+expect(letters 14 "${OUT}/names" "sketch.gridline" "the same letter again selects the next one")
+expect(letters 18 "${OUT}/names" "song.gridline" "... and the one after it")
+expect(letters 22 "${OUT}/names" "set1.gridline" "... and after the last one the first")
+expect(letters 102 "${OUT}/names" "sketch.gridline" "it goes on after a pause too")
+expect(letters 184 "${OUT}/names" "song.gridline" "two different letters select the name that starts with both")
 message(STATUS "k289: a change of folder in the file dialog takes the click that made it")
