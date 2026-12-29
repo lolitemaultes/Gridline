@@ -845,7 +845,8 @@ void settingsWindow(App& a) {
   if (!a.showSettings) return;
   // K-112c (round 29): Live's settings window is a little larger, so the value column can sit about
   // a third across the page (427, 073, 428) and the longest rows still fit.
-  centerNext(ImVec2(860, 560), ImVec2(660, 360));  // K-452: one size in every layout (Clips' was 980 x 600)
+  // K-452: one size in every layout (Clips' was 980 x 600). GitHub #116: only until it is resized or moved.
+  ui::PlaceNextDialog(ImVec2(860, 560), ImGuiCond_FirstUseEver, ImVec2(660, 360));
   if (gDevSettingsSize.x > 0) ImGui::SetNextWindowSize(gDevSettingsSize, ImGuiCond_Always);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
   bool vis = ImGui::Begin(ui::windowTitle("Settings").c_str(), &a.showSettings, layoutui::dockFlags("Settings", ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse));
