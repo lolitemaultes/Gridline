@@ -616,10 +616,14 @@ void sortEntries(std::vector<Entry>& v, SortKey key, bool descending) {
 
 int typedRow(const std::vector<Entry>& rows, const std::string& typed, int selected) {
   if (typed.empty()) return -1;
-  const bool oneLetter = typed.find_first_not_of(typed[0]) == std::string::npos;
-  const std::string start = oneLetter ? typed.substr(0, 1) : typed;
   const int n = static_cast<int>(rows.size());
+  std::string start = typed;
   const auto matches = [&](int r) { return lowerCopy(rows[static_cast<size_t>(r)].name).compare(0, start.size(), start) == 0; };
+  const bool oneLetter = typed.find_first_not_of(typed[0]) == std::string::npos;
+  if (oneLetter && typed.size() > 1 && typed[0] >= '0' && typed[0] <= '9')  // "22" is a number first
+    for (int r = 0; r < n; ++r)
+      if (matches(r)) return r;
+  if (oneLetter) start.resize(1);
   const int from = oneLetter && selected >= 0 && selected < n && matches(selected) ? selected + 1 : 0;
   for (int k = 0; k < n; ++k)
     if (const int r = (from + k) % n; matches(r)) return r;

@@ -64,10 +64,10 @@ and every other "choose a file" in Gridline) has three parts:
   a file that exists asks once: the button turns into **Replace**.
 
 Keys: the arrows, Page Up / Page Down, Home and End move through the list; typing the start of a
-name jumps to it, and the same letter again goes on to the next name that starts with it; Enter
-opens a folder or the selected file; Backspace or Alt+Up goes up a folder; Alt+Left and Alt+Right go
-back and forward; Esc closes the dialog. Clicking a sound plays it, and the play button at the start
-of its row starts or stops it.
+name jumps to it, and the same letter again goes on to the next name that starts with it (22 finds a
+name that starts with 22 first); Enter opens a folder or the selected file; Backspace or Alt+Up goes
+up a folder; Alt+Left and Alt+Right go back and forward; Esc closes the dialog. Clicking a sound plays
+it, and the play button at the start of its row starts or stops it.
 
 The dialog remembers its size, the sort, whether hidden files show, and for each kind of dialog
 the folder it was last used in. Drives are looked at in the background and network drives are
