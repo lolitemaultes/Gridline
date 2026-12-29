@@ -1217,42 +1217,50 @@ void confirmPrompt(App& a) {
   ImGui::TextUnformatted(c.title.c_str());
   ImGui::PopTextWrapPos();
   ImGui::PopFont();
-  if (!c.subtitle.empty()) {
+  auto dim = [](const std::string& text) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 372);
-    ImGui::TextColored(theme::vec(pal().textDim), "%s", c.subtitle.c_str());
+    ImGui::TextColored(theme::vec(pal().textDim), "%s", text.c_str());
     ImGui::PopTextWrapPos();
+  };
+  if (!c.about.empty()) {
+    dim(c.about);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + 6.0f);
   }
+  if (!c.subtitle.empty()) dim(c.subtitle);
   ImGui::Dummy(ImVec2(372, theme::kS1 + theme::kS2));
   const bool third = !c.noLabel.empty();
+  const bool fresh = ImGui::IsWindowAppearing();  // K-475: the key press that opened the question does not answer it
+  auto done = [&c] {
+    c.action = c.noAction = nullptr;
+    c.noLabel.clear();
+    c.about.clear();
+    c.okFirst = false;
+    ImGui::CloseCurrentPopup();
+  };
   // K-472 V4: a longer label ("Restore for everyone") widens its button instead of being cut.
   const float pad = ImGui::GetStyle().FramePadding.x * 2.0f + theme::kS4;
   float okW = third ? 120.0f : 100.0f;
   okW = std::max(okW, ImGui::CalcTextSize(i18n::tr(c.okLabel.empty() ? "OK" : c.okLabel.c_str())).x + pad);
   if (third) okW = std::max(okW, ImGui::CalcTextSize(i18n::tr(c.noLabel.c_str())).x + pad);
   alignRight(90 + okW + theme::kS2 + (third ? okW + theme::kS2 : 0.0f));
+  std::function<void()> run;  // (after the box is closed: the answer may ask the next question)
   if (dialogButton(a, "Cancel", 90, false) || ::gl::keys::escapePressed()) {
-    c.action = c.noAction = nullptr;
-    c.noLabel.clear();
-    ImGui::CloseCurrentPopup();
+    done();
   }
   if (third) {
     ImGui::SameLine(0, theme::kS2);
-    if (dialogButton(a, c.noLabel.c_str(), okW, false) || ImGui::IsKeyPressed(ImGuiKey_N, false)) {
-      auto run = std::move(c.noAction);
-      c.action = c.noAction = nullptr;
-      c.noLabel.clear();
-      ImGui::CloseCurrentPopup();
-      if (run) run();
+    if (dialogButton(a, c.noLabel.c_str(), okW, false) || (!fresh && !c.okFirst && ImGui::IsKeyPressed(ImGuiKey_N, false))) {
+      run = std::move(c.noAction);
+      done();
     }
   }
   ImGui::SameLine(0, theme::kS2);
-  if (dialogButton(a, c.okLabel.empty() ? "OK" : c.okLabel.c_str(), okW, true) || ::gl::keys::enterPressed()) {
-    auto run = std::move(c.action);
-    c.action = c.noAction = nullptr;
-    c.noLabel.clear();
-    ImGui::CloseCurrentPopup();
-    if (run) run();
+  if (c.okFirst) a11ykeys::startHere();
+  if (dialogButton(a, c.okLabel.empty() ? "OK" : c.okLabel.c_str(), okW, true) || (!fresh && ::gl::keys::enterPressed())) {
+    if (!run) run = std::move(c.action);
+    done();
   }
+  if (run) run();
   ImGui::EndPopup();
 }
 

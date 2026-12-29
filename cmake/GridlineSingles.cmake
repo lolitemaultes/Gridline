@@ -30,6 +30,7 @@ set(GRIDLINE_SINGLES_SAMPLE gl.plasma gl.mute gl.sampler gl.reverb gl.patcherfx 
 # Kilohearts effect, a plugin that is none, and one that hosts every built-in.
 set(GRIDLINE_SINGLES_PARTS gl.plasma gl.tideline gl.minitrim gl.mute gl.patcherfx)
 
+if(GL_TESTS)
 # The manifest matches the catalogue and the registry groups.
 add_executable(gridline_tests_k484_singles_manifest tests/test_k484_singles_manifest.cpp)
 target_link_libraries(gridline_tests_k484_singles_manifest PRIVATE gridline_core)
@@ -48,6 +49,8 @@ target_compile_options(gridline_tests_k484_singles_flp PRIVATE ${GL_WARN})
 target_compile_definitions(gridline_tests_k484_singles_flp PRIVATE GRIDLINE_SINGLES_MANIFEST="${GRIDLINE_SINGLES_MANIFEST}"
                            GRIDLINE_SINGLES_FLP="${GRIDLINE_SINGLES_FLP}")
 add_test(NAME k484_singles_flp COMMAND gridline_tests_k484_singles_flp WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+endif()  # GL_TESTS
 
 # ---- what every single shares (built once) ----
 set(GRIDLINE_ALL_GROUPS builtin hosted synths samplers spacefx spectral dynamics modulation models utility creative edison flexpack
@@ -325,7 +328,7 @@ function(gridline_single type suiteId suiteName file)
   endforeach()
   # The same registry, decoders and shell engine in a test program: what the file still opens
   # (tests/test_k484_single_parts.cpp).
-  if(type IN_LIST GRIDLINE_SINGLES_PARTS)
+  if(GL_TESTS AND type IN_LIST GRIDLINE_SINGLES_PARTS)
     set(pt gridline_tests_k484_single_parts_${file})
     add_executable(${pt} tests/test_k484_single_parts.cpp ${idSrc} $<TARGET_OBJECTS:${reg}_core> $<TARGET_OBJECTS:gridline_single_shell_core>)
     target_link_libraries(${pt} PRIVATE gridline_core)
@@ -468,6 +471,9 @@ foreach(line IN LISTS gl_manifest_lines)
 endforeach()
 
 add_custom_target(gridline_singles DEPENDS ${GRIDLINE_SINGLE_TARGETS})
+if(NOT GL_TESTS)  # (the default build makes some of them for the tests only)
+  return()
+endif()
 add_custom_target(gridline_singles_sample ALL DEPENDS ${GRIDLINE_SINGLE_SAMPLE_TARGETS})
 
 # The sample singles through Gridline's own plugin host, against the one-bundle suites.

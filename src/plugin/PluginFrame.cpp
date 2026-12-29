@@ -650,6 +650,7 @@ void Frame::draw(int winW, int winH, int fbW, int fbH) {
   pointerGestureFrame(app);  // one undo step per pointer gesture, in every editor
   ui::raiseOnPress();  // K-621: a press of any button on a window brings it forward
   scrollui::afterNewFrame();
+  if (ui::SyncDialogSizes(app.settings.getString("ui.dialogSizes"), dialogSizes_)) app.settings.set("ui.dialogSizes", dialogSizes_);  // K-849
   ui::ClampTrackedWindows();  // J-91: floating windows kept in the work area before they are laid out
   ui::wheelFrameBegin();  // K-620: wheel routing over controls in scrolling panes
   const float topH = drawTopBar(app);

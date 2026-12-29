@@ -1670,19 +1670,29 @@ JobWork pAnalyze(Environment& env, const Json& a, std::string& err) {
   };
 }
 
+// K-475: a file that is there already is somebody's: replaced only when the call says so.
+std::string keptFile(const std::string& path, bool replace) {
+  std::error_code ec;
+  if (replace || !fs::exists(fs::symlink_status(path, ec))) return {};
+  return fs::path(path).filename().string() + " already exists. Choose another path, or pass \"replace\": true to replace it";
+}
+
 JobWork pRender(Environment& env, const Json& a, std::string& err) {
   std::string path;
   auto roots = env.writeRoots();
   if (!env.exportDir.empty() && roots.size() > 1) std::rotate(roots.begin(), roots.begin() + 1, roots.end());  // export folder first
   if (!resolveWritePath(argStr(a, "path"), roots, {".wav"}, path, err)) return nullptr;
+  const bool replace = argBool(a, "replace", false);
+  if (err = keptFile(path, replace); !err.empty()) return nullptr;
   auto plan = std::make_shared<RenderPlan>();
   if (!planRender(env, a, *plan, err)) return nullptr;
   const int bits = static_cast<int>(argInt(a, "bits", 24));
-  return [plan, path, bits](Job& job) {
+  return [plan, path, bits, replace](Job& job) {
     AudioBuffer buf;
     std::string e;
     if (!renderPlan(*plan, job, 0.9, buf, e)) return fail(e);
     const int sr = plan->opt.sampleRate;
+    if (const std::string kept = keptFile(path, replace); !kept.empty()) return fail(kept);  // (it came while this rendered)
     job.setStatus("Writing " + fs::path(path).filename().string());
     if (!(buf.channels > 2 ? writeWavFile(path, buf, sr, bits) : writeWav(path, buf, sr, bits))) return fail("cannot write " + path);  // origin: prov
     prov::write(path, plan->origin);  // K-321 c
@@ -2135,8 +2145,10 @@ std::vector<Tool> buildTools() {
     auto p = renderArgs;
     p.insert(p.begin(), {"path", strP("Output .wav, relative to the export folder (or the project folder)", 1024)});
     p.push_back({"bits", intEnumP("Bit depth (default 24)", {16, 24})});
+    p.push_back({"replace", boolP("Replace a file that already exists at this path (default false: refused)")});
     Tool& t = add("render_audio", "render to WAV",
-                  "Renders the song or a pattern to a WAV file in the export or project folder and reports its loudness. Stereo; a surround "
+                  "Renders the song or a pattern to a WAV file in the export or project folder and reports its loudness. A file that is "
+                  "there already is kept unless replace is true. Stereo; a surround "
                   "project also as 5.1 / 7.1 or for headphones (surround).",
                   objSchema(withWait(p), {"path"}), false, nullptr);
     t.writesFiles = true;

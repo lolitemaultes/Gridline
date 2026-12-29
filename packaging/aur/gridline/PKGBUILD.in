@@ -26,7 +26,7 @@ build() {
     -DCMAKE_BUILD_TYPE=None \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DGRIDLINE_DEV_ASSETS=OFF \
-    -DGRIDLINE_GUI_TESTS=OFF \
+    -DGRIDLINE_BUILD_TESTS=OFF \
     -DGRIDLINE_INSTALL_PLUGINS=ON
   cmake --build build --target gridline gridline-app gridline_vst3 gridline_clap
 }

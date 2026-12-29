@@ -19,13 +19,21 @@
 
 namespace gl::threads {
 
+bool realtimeAllowed() noexcept {
+  static const bool allowed = [] {
+    const char* off = std::getenv("GRIDLINE_NO_REALTIME");
+    return !(off && *off && *off != '0');
+  }();
+  return allowed;
+}
+
 // Workers do part of every audio block, and the audio thread waits for the
 // tasks they claimed: a worker the OS preempts for a scheduler quantum (10 ms)
 // stalls the whole block. Run them with real-time scheduling like the audio
 // thread itself (best effort: falls back to the default policy when refused).
 // GRIDLINE_NO_REALTIME=1 keeps every worker at normal priority.
 bool makeRealtime(int index, double periodSec) noexcept {
-  if (const char* off = std::getenv("GRIDLINE_NO_REALTIME"); off && *off && *off != '0') return false;
+  if (!realtimeAllowed()) return false;
 #if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(_WIN32)
   // No real-time throttling on the BSDs and Windows (Linux keeps 5% of the CPU for everything else):
   // one CPU stays free of real-time workers, or an overloaded project could starve the rest of the system.

@@ -568,6 +568,7 @@ ctest --test-dir build
 build\gridline-app.exe
 ```
 
+- **Packages.** Configure with `-DGRIDLINE_BUILD_TESTS=OFF -DGRIDLINE_DEV_ASSETS=OFF` to leave out the tests, most of the build. `cmake --build build --target gridline gridline-app` builds just the app and the command line tool; for Gridline as a VST3 and CLAP plugin, add `-DGRIDLINE_INSTALL_PLUGINS=ON` and the targets `gridline_vst3 gridline_clap`. Then run `cmake --install build`.
 - **Plugins.** `cmake --build build --target gridline_suite_gridline` builds the Gridline Suite into `build/plugins/`.
 - **Core only.** `./build.sh` builds the command line tool, runs the core tests and renders the demo song.
 - **Tests and your screen.** The tests open real windows but keep them off your screen and never take the keyboard, so they can run while you work ([docs/quiet-windows.md](docs/quiet-windows.md)).

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <new>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -17,6 +18,7 @@
 #include "I18n.h"
 #include "Project.h"
 #include "ProjectInterop.h"
+#include "RemoteFs.h"
 #include "StepNotes.h"
 #include "Zip.h"
 #include "ClampSafe.h"
@@ -64,13 +66,19 @@ std::string safeName(std::string s) {
   return s.empty() ? std::string("file") : s;
 }
 
-bool holds(const fs::path& file, const std::vector<uint8_t>& bytes) {
-  std::error_code ec;
-  if (fs::file_size(file, ec) != bytes.size() || ec) return false;
-  std::ifstream in(file, std::ios::binary);
-  const std::vector<char> have((std::istreambuf_iterator<char>(in)), {});
-  return have.size() == bytes.size() && std::equal(have.begin(), have.end(), bytes.begin(), [](char x, uint8_t y) { return static_cast<uint8_t>(x) == y; });
+bool same(const fs::path& a, const fs::path& b) {
+  std::error_code ec, ec2;
+  if (fs::file_size(a, ec) != fs::file_size(b, ec2) || ec || ec2) return false;
+  std::ifstream x(a, std::ios::binary), y(b, std::ios::binary);
+  std::vector<char> p(1 << 16), q(p.size());
+  while (x && y) {
+    x.read(p.data(), static_cast<std::streamsize>(p.size())), y.read(q.data(), static_cast<std::streamsize>(q.size()));
+    if (x.gcount() != y.gcount() || !std::equal(p.begin(), p.begin() + x.gcount(), q.begin())) return false;
+  }
+  return x.eof() && y.eof();
 }
+
+constexpr uint64_t kMostXml = 256u * 1024u * 1024u;  // of project.xml and metadata.xml
 
 // ------------------------------------------------------------------ export
 
@@ -1142,27 +1150,27 @@ bool exportFile(const Song& song, const std::string& path, Report* report, std::
   return z.close(err);
 }
 
-bool importFile(const std::string& path, const std::string& audioDir, Song& out, Report* report, std::string* err) {
+bool importFile(const std::string& path, const std::string& audioDir, Song& out, Report* report, std::string* err) try {
   std::vector<ZipEntry> entries;
   if (!readZipDirectory(path, entries, err)) return false;
-  auto read = [&](const std::string& name, std::string& text) {
+  auto read = [&](const std::string& name, std::string& text, uint64_t most = kMostZipEntryInMemory) {
     for (const auto& e : entries)
       if (e.name == name) {
         std::vector<uint8_t> b;
-        if (!readZipEntry(path, e, b, err)) return false;
+        if (!readZipEntry(path, e, b, err, most)) return false;
         text.assign(b.begin(), b.end());
         return true;
       }
     return false;
   };
   std::string projText, metaText;
-  if (!read("project.xml", projText)) {
+  if (!read("project.xml", projText, kMostXml)) {
     if (err && err->empty()) *err = "no project.xml in the archive";
     return false;
   }
   xml::Node project, metadata;
   if (!xml::parse(projText, project, err)) return false;
-  const bool hasMeta = read("metadata.xml", metaText) && xml::parse(metaText, metadata, nullptr);
+  const bool hasMeta = read("metadata.xml", metaText, kMostXml) && xml::parse(metaText, metadata, nullptr);
   std::map<std::string, std::string> extracted;
   Source src;
   src.readBlob = [&](const std::string& name, std::string& bytes) { return read(name, bytes); };
@@ -1170,24 +1178,40 @@ bool importFile(const std::string& path, const std::string& audioDir, Song& out,
     if (auto it = extracted.find(name); it != extracted.end()) return it->second;
     for (const auto& e : entries) {
       if (e.name != name) continue;
-      std::vector<uint8_t> b;
-      if (!readZipEntry(path, e, b, nullptr)) return "";
+      // Straight to disk, beside its place, and into it once the name is settled.
       std::error_code ec;
-      fs::create_directories(audioDir, ec);
+      std::string why;
+      auto zip = remotefs::openFile(path, &why);
       const fs::path named = safeName(fs::path(name).filename().string());
+      ZipEntry part = e;
+      part.name = named.string() + ".gridline-part";
+      std::vector<std::string> files;
+      if (!zip || !extractZipEntries(*zip, {part}, audioDir, &files, {}, &why) || files.size() != 1) {
+        if (report) report->lines.push_back("1 audio file could not be unpacked: " + name + " (" + why + ")");
+        return "";
+      }
+      const fs::path got = fs::u8path(files[0]);
       fs::path dst = fs::path(audioDir) / named;
-      for (int k = 2; fs::exists(dst, ec) && !holds(dst, b); ++k)
+      for (int k = 2; fs::exists(dst, ec) && !same(dst, got); ++k)
         dst = fs::path(audioDir) / (named.stem().string() + "_" + std::to_string(k) + named.extension().string());
-      if (fs::exists(dst, ec)) return extracted[name] = dst.string();
-      std::ofstream o(dst, std::ios::binary);
-      o.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
-      if (!o) return "";
+      if (fs::exists(dst, ec)) {
+        fs::remove(got, ec);
+        return extracted[name] = dst.string();
+      }
+      fs::rename(got, dst, ec);
+      if (ec) {
+        fs::remove(got, ec);
+        return "";
+      }
       return extracted[name] = dst.string();
     }
     if (report) report->lines.push_back("1 audio file the archive does not hold left out: " + name);
     return "";
   };
   return fromParts(project, hasMeta ? &metadata : nullptr, src, out, report, err);
+} catch (const std::bad_alloc&) {
+  if (err) *err = "not enough memory";
+  return false;
 }
 
 }  // namespace gl::dawproject

@@ -61,5 +61,8 @@ ExportOutcome runMarkerAreaExport(const Song& song, const ExportSettings& s, con
                                   const std::vector<std::string>& names,
                                   const std::function<void(double, const std::string&)>& progress = {},
                                   const std::atomic<bool>* cancel = nullptr, std::vector<MarkerAreaResult>* perArea = nullptr);
+// K-475: the files it writes, in its order, if the disk stays as it is.
+std::vector<std::string> plannedMarkerAreaFiles(const Song& song, const ExportSettings& s, const std::vector<MarkerArea>& areas,
+                                                const std::vector<std::string>& names);
 
 }  // namespace gl

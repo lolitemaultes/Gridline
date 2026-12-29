@@ -234,15 +234,18 @@ bool LiveParamValue(ImGuiID item, ParamId pid, double& v);
 // control takes it with the wheel-adjust modifier (Ctrl / Cmd, fine steps) or
 // after a click on it (wheel focus); a press while the pane is being scrolled
 // starts no drag. Outside a scope, or in a pane that adjusts, nothing changes.
+// K-848: `shiftSideways`: Shift + wheel scrolls this pane sideways (the wide
+// mixer's strips, the channel rack's steps), over its controls too: they leave
+// it alone, with or without room to scroll. Knobs keep it as their fine step.
 class WheelPolicyScope {
  public:
-  explicit WheelPolicyScope(bool paneScrolls);
+  explicit WheelPolicyScope(bool paneScrolls, bool shiftSideways = false);
   ~WheelPolicyScope();
   WheelPolicyScope(const WheelPolicyScope&) = delete;
   WheelPolicyScope& operator=(const WheelPolicyScope&) = delete;
 
  private:
-  bool prev_;
+  bool prev_, prevShift_;
 };
 // The innermost scope scrolls its pane with the plain wheel.
 bool wheelPaneScrolls();
@@ -268,7 +271,11 @@ struct WheelGate {
   bool dragOk = true;
   bool hint = false;
 };
-WheelGate wheelGate(bool takesWheel = true);
+// `shiftFine`: Shift is the control's fine step on the wheel (the knobs), so it
+// keeps Shift + wheel in a pane that scrolls sideways with it.
+WheelGate wheelGate(bool takesWheel = true, bool shiftFine = false);
+// K-848: Shift is held and Shift + wheel belongs to the pane being drawn.
+bool wheelShiftSideways();
 // Translated "Drag to change, Ctrl+wheel to fine-tune".
 const char* wheelHintText();
 // Around every frame (after ImGui::NewFrame / before ImGui::Render).

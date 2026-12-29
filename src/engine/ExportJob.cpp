@@ -1,5 +1,6 @@
 // Gridline — complete export. See ExportJob.h.
 #include "ExportJob.h"
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -64,40 +65,91 @@ std::vector<WavMarker> scopeMarkers(const Song& song, const RenderJob& job, Tick
 
 namespace {
 
-struct Writer {
-  const Song& song;
-  const ExportSettings& s;
-  ExportOutcome& out;
-  const std::atomic<bool>* cancel;
+// The names of one export's files. The plan (plannedExportFiles) and the export both ask here, in the same order.
+class Names {
+ public:
+  explicit Names(const ExportSettings& s) : s_(s), base_(safeFileName(s.baseName)) {
+    for (ExportFormat f : s.formats) audio_.push_back(exportFormatExt(f));
+    tok_ = {{'P', s.projectTitle.empty() ? base_ : s.projectTitle},
+            {'S', s.render.scope == RenderScope::Pattern ? "Pattern" : s.render.scope == RenderScope::Range ? "Range" : "Song"},
+            {'R', std::to_string(s.render.sampleRate)}};
+  }
+  const std::string& base() const { return base_; }
+  std::string path(const std::string& sub, const std::string& stem, const std::string& ext) const {
+    return ((sub.empty() ? fs::path(s_.folder) : fs::path(s_.folder) / sub) / (stem + ext)).string();
+  }
+  std::string mix() {
+    std::vector<std::string> exts = audio_;
+    if (s_.midi) exts.push_back(".mid");  // (one number for the mix and its MIDI file)
+    return mix_ = claim({}, base_, exts, true);
+  }
+  std::string part(const SplitPart& p, const std::string& sub) {
+    char num[8];
+    std::snprintf(num, sizeof num, "%02d", p.index);
+    auto t = tok_;
+    t['N'] = num;
+    t['T'] = p.name;
+    t['F'] = s_.formats.empty() ? "" : exportFormatName(s_.formats[0]);
+    return claim(sub, expandNamePattern(s_.partPattern, t), audio_, true);
+  }
+  std::string midi() { return claim({}, mix_.empty() ? base_ : mix_, {".mid"}, false); }
 
-  bool first = true;
-  std::set<std::string> taken;  // folder-relative stems written so far (lower case: case-blind file systems)
-
-  // A stem unique in its folder: the name itself, else "name 2", "name 3"...
-  std::string unique(const std::string& sub, const std::string& stem) {
+ private:
+  // A stem unique in its folder: the name itself, else "name 2", "name 3"... (lower case: case-blind file systems).
+  // K-475: with keepExisting also free on the disk, for every one of its files.
+  std::string claim(const std::string& sub, const std::string& stem, const std::vector<std::string>& exts, bool ours) {
     auto key = [&](const std::string& n) {
       std::string k = sub + "/" + n;
       for (char& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
       return k;
     };
+    auto used = [&](const std::string& n) {
+      if (ours && taken_.count(key(n))) return true;
+      if (!s_.keepExisting) return false;
+      return std::any_of(exts.begin(), exts.end(), [&](const std::string& e) {
+        const std::string p = path(sub, n, e);
+        return std::find(s_.mayReplace.begin(), s_.mayReplace.end(), p) == s_.mayReplace.end() && exportFileExists(s_, p);
+      });
+    };
     std::string n = stem;
-    for (int k = 2; taken.count(key(n)); ++k) n = stem + " " + std::to_string(k);
-    taken.insert(key(n));
+    for (int k = 2; used(n); ++k) {
+      const std::string num = " " + std::to_string(k);
+      size_t keep = stem.size();
+      if (constexpr size_t kMost = 255 - 5; keep + num.size() > kMost && keep <= 255) {  // a file name's most bytes, less the longest extension
+        keep = kMost - num.size();
+        while (keep > 0 && (static_cast<unsigned char>(stem[keep]) & 0xC0) == 0x80) --keep;  // (whole letters)
+      }
+      n = stem.substr(0, keep) + num;
+    }
+    if (ours) taken_.insert(key(n));
     return n;
   }
 
+  const ExportSettings& s_;
+  std::string base_, mix_;
+  std::vector<std::string> audio_;  // the extensions of the audio formats
+  std::map<char, std::string> tok_;
+  std::set<std::string> taken_;  // stems given so far
+};
+
+struct Writer {
+  const Song& song;
+  const ExportSettings& s;
+  ExportOutcome& out;
+  const std::atomic<bool>* cancel;
+  const Names& names;
+
+  bool first = true;
+
   // K-321 c: `origin` is the render's trail (prov::Recorder), written beside every file.
-  void write(const std::string& stem0, RenderResult&& r, const receipt::OriginV2& origin, const std::string& sub = {}) {
-    const std::string stem = unique(sub, stem0);
+  void write(const std::string& stem, RenderResult&& r, const receipt::OriginV2& origin, const std::string& sub = {}) {
     // K-495: a session that ends here (killed for want of memory, or from outside) says so next time.
     const std::string shown = stem + (s.formats.empty() ? "" : exportFormatExt(s.formats[0]));
     crash::StageScope stage(crash::Stage::ExportWrite, shown,
                             s.render.sampleRate > 0 ? static_cast<double>(r.audio.frames) / s.render.sampleRate : 0.0);
-    fs::path dir = fs::path(s.folder);
     if (!sub.empty()) {
-      dir /= sub;
       std::error_code ec;
-      fs::create_directories(dir, ec);
+      fs::create_directories(fs::path(s.folder) / sub, ec);
     }
     AudioBuffer buf = applyChannelMode(r.audio, s.channels);
     if (s.normalize && s.normalizeLoudness) {  // RN-09: loudness target, peak ceiling
@@ -134,7 +186,7 @@ struct Writer {
       o.bitrate = f == ExportFormat::Mp3 ? s.mp3Bitrate : f == ExportFormat::Ogg ? s.oggBitrate : f == ExportFormat::Opus ? s.opusBitrate : s.m4aBitrate;
       o.cancel = cancel;
       if (f == ExportFormat::Wav) o.meta = meta;
-      const std::string path = (dir / (stem + exportFormatExt(f))).string();
+      const std::string path = names.path(sub, stem, exportFormatExt(f));
       std::string err;
       if (writeAudioFile(path, buf, s.render.sampleRate, o, &err)) {  // origin: prov
         out.files.push_back(path);
@@ -149,7 +201,112 @@ struct Writer {
   }
 };
 
+// What an export is made of.
+struct Units {
+  bool mix = false;
+  std::vector<ObjectId> stems;
+  std::vector<int> tracks;
+  std::vector<TrackSet> groups;  // J-31: track groups
+  // K-344: several kinds of split in one export each get their own subfolder (one kind alone: as before).
+  std::string mixerSub, playlistSub, groupsSub;
+};
+Units unitsOf(const Song& song, const ExportSettings& s) {
+  Units u;
+  if (s.formats.empty()) return u;
+  if (s.splitMixer) u.stems = s.stemTracks.empty() ? usedInserts(song) : s.stemTracks;
+  if (s.splitPlaylist) u.tracks = usedPlaylistTracks(song);
+  if (s.splitPlaylistGroups) u.groups = playlistTrackGroups(song);
+  u.mix = !(s.splitMixer || s.splitPlaylist || s.splitPlaylistGroups) || s.stemsIncludeMaster;
+  if ((u.stems.empty() ? 0 : 1) + (u.tracks.empty() ? 0 : 1) + (u.groups.empty() ? 0 : 1) > 1)
+    u.mixerSub = safeFileName(s.mixerFolder), u.playlistSub = safeFileName(s.playlistFolder), u.groupsSub = safeFileName(s.groupsFolder);
+  return u;
+}
+
+std::string lower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+// K-406: every arrangement (non-empty ones), each with its own settings and a name of its own.
+struct ArrangementExport {
+  int index = 0;
+  std::string name;
+  ExportSettings s;
+};
+bool everyArrangement(const Song& song, const ExportSettings& s) {
+  return s.render.scope != RenderScope::Pattern && s.arrangement == -2 && arrangementCount(song) > 1;
+}
+std::vector<ArrangementExport> arrangementExports(const Song& song, const ExportSettings& s) {
+  std::vector<ArrangementExport> v;
+  const bool multiFolder = s.splitMixer || s.splitPlaylist || s.splitPlaylistGroups;
+  std::set<std::string> taken;  // K-475: two of one name wrote over each other
+  for (int i = 0; i < arrangementCount(song); ++i) {
+    if (arrangementLengthTicks(song, i) <= 0) continue;
+    ArrangementExport a{i, safeFileName(arrangementName(song, i)), s};
+    const std::string name = a.name;
+    for (int k = 2; !taken.insert(lower(a.name)).second; ++k) a.name = name + " " + std::to_string(k);
+    a.s.arrangement = -1;
+    if (multiFolder) a.s.folder = (fs::path(s.folder) / a.name).string();
+    else a.s.baseName = s.baseName + " - " + a.name;
+    a.s.projectTitle = (s.projectTitle.empty() ? s.baseName : s.projectTitle) + " - " + a.name;
+    v.push_back(std::move(a));
+  }
+  return v;
+}
+// One arrangement other than the song's current one.
+bool otherArrangement(const Song& song, const ExportSettings& s) {
+  const int cur = song.arrangements.empty() ? 0 : song.currentArrangement;
+  return s.render.scope != RenderScope::Pattern && s.arrangement >= 0 && s.arrangement < arrangementCount(song) && s.arrangement != cur;
+}
+
+// The files of runExportOne, in its order.
+void planOne(std::vector<std::string>& files, const Song& song, const ExportSettings& s) {
+  Names names(s);
+  const Units u = unitsOf(song, s);
+  auto add = [&](const std::string& stem, const std::string& sub) {
+    for (ExportFormat f : s.formats) files.push_back(names.path(sub, stem, exportFormatExt(f)));
+  };
+  if (u.mix) add(names.mix(), {});
+  for (ObjectId id : u.stems) {
+    const int idx = song.mixerIndex(id);
+    if (idx >= 0) add(names.part({id, -1, idx, mixerTrackName(song, static_cast<size_t>(idx))}, u.mixerSub), u.mixerSub);
+  }
+  for (int t : u.tracks) add(names.part({kNoId, t, t + 1, playlistTrackName(song, static_cast<size_t>(std::max(0, t)))}, u.playlistSub), u.playlistSub);
+  for (const TrackSet& g : u.groups)
+    if (!g.tracks.empty()) add(names.part({kNoId, g.tracks.front(), g.tracks.front() + 1, g.name}, u.groupsSub), u.groupsSub);
+  if (s.midi) files.push_back(names.path({}, names.midi(), ".mid"));
+}
+
 }  // namespace
+
+bool exportFileExists(const ExportSettings& s, const std::string& path) {
+  if (s.onDisk) return s.onDisk(path);
+  std::error_code ec;
+  const fs::file_status st = fs::symlink_status(path, ec);  // (a link that leads nowhere is something too)
+  return fs::exists(st);
+}
+
+void afterThese(ExportSettings& s, const std::vector<std::string>& files) {
+  if (!s.keepExisting || files.empty()) return;
+  auto is = [files](const std::string& p) { return std::any_of(files.begin(), files.end(), [&](const std::string& f) { return lower(f) == lower(p); }); };
+  s.mayReplace.erase(std::remove_if(s.mayReplace.begin(), s.mayReplace.end(), is), s.mayReplace.end());
+  s.onDisk = [is, before = s](const std::string& p) { return is(p) || exportFileExists(before, p); };
+}
+
+std::vector<std::string> plannedExportFiles(const Song& song, const ExportSettings& s) {
+  std::vector<std::string> files;
+  if (everyArrangement(song, s)) {
+    for (ArrangementExport& a : arrangementExports(song, s)) {
+      afterThese(a.s, files);
+      planOne(files, songWithArrangement(song, a.index), a.s);
+    }
+  } else if (otherArrangement(song, s)) {
+    planOne(files, songWithArrangement(song, s.arrangement), s);
+  } else {
+    planOne(files, song, s);
+  }
+  return files;
+}
 
 namespace {
 
@@ -164,17 +321,15 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
     out.errors.push_back("cannot create folder " + s.folder);
     return;
   }
-  Writer w{song, s, out, cancel, true, {}};
-  const std::string base = safeFileName(s.baseName);
-  const bool audio = !s.formats.empty();
+  Names names(s);
+  Writer w{song, s, out, cancel, names, true};
+  const std::string& base = names.base();
   // Work units for the progress bar: the mix + each part.
-  std::vector<ObjectId> stems;
-  std::vector<int> tracks;
-  if (audio && s.splitMixer) stems = s.stemTracks.empty() ? usedInserts(song) : s.stemTracks;
-  if (audio && s.splitPlaylist) tracks = usedPlaylistTracks(song);
-  std::vector<TrackSet> groups;  // J-31: track groups
-  if (audio && s.splitPlaylistGroups) groups = playlistTrackGroups(song);
-  const bool mix = audio && (!(s.splitMixer || s.splitPlaylist || s.splitPlaylistGroups) || s.stemsIncludeMaster);
+  const Units u = unitsOf(song, s);
+  const auto& stems = u.stems;
+  const auto& tracks = u.tracks;
+  const auto& groups = u.groups;
+  const bool mix = u.mix;
   const double units = (mix ? 1.0 : 0.0) + static_cast<double>(stems.size()) + static_cast<double>(tracks.size()) +
                        static_cast<double>(groups.size());
   double done = 0;
@@ -228,16 +383,10 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
     out.frames = static_cast<int64_t>(r.audio.frames);
     out.peak = r.audio.peak();
     const receipt::OriginV2 og = prov::originOf(rec, r, job);
-    w.write(base, std::move(r), og);
+    w.write(names.mix(), std::move(r), og);
     done += 1;
   }
-  std::map<char, std::string> tok = {{'P', s.projectTitle.empty() ? base : s.projectTitle},
-                                     {'S', s.render.scope == RenderScope::Pattern ? "Pattern" : s.render.scope == RenderScope::Range ? "Range" : "Song"},
-                                     {'R', std::to_string(s.render.sampleRate)}};
-  // K-344: several kinds of split in one export each get their own subfolder (one kind alone: as before).
-  const int kinds = (stems.empty() ? 0 : 1) + (tracks.empty() ? 0 : 1) + (groups.empty() ? 0 : 1);
   std::string sub;
-  auto subFolder = [&](const std::string& name) { return kinds > 1 ? safeFileName(name) : std::string(); };
   // K-321 c: one recorder per part (RenderJob::partTap), read by the sink that writes the part.
   std::unique_ptr<prov::Recorder> partRec;
   job.partTap = [&partRec](const Song& part) {
@@ -249,14 +398,8 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
       out.frames = static_cast<int64_t>(r.audio.frames);
       out.peak = r.audio.peak();
     }
-    char num[8];
-    std::snprintf(num, sizeof num, "%02d", p.index);
-    auto t = tok;
-    t['N'] = num;
-    t['T'] = p.name;
-    t['F'] = s.formats.empty() ? "" : exportFormatName(s.formats[0]);
     const receipt::OriginV2 og = partRec ? prov::originOf(*partRec, r, job) : receipt::OriginV2{};
-    w.write(expandNamePattern(s.partPattern, t), std::move(r), og, sub);
+    w.write(names.part(p, sub), std::move(r), og, sub);
     done += 1;
     return !(cancel && cancel->load());
   };
@@ -264,21 +407,21 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
     RenderJob sj = job;
     const double base0 = done;
     sj.progress = [&](double f) { report(f * static_cast<double>(stems.size()) - (done - base0), "Rendering mixer tracks"); };
-    sub = subFolder(s.mixerFolder);
+    sub = u.mixerSub;
     renderStems(song, sj, stems, s.stemsMasterFx, partSink);
   }
   if (!tracks.empty() && !(cancel && cancel->load())) {
     RenderJob tj = job;
     const double base0 = done;
     tj.progress = [&](double f) { report(f * static_cast<double>(tracks.size()) - (done - base0), "Rendering playlist tracks"); };
-    sub = subFolder(s.playlistFolder);
+    sub = u.playlistSub;
     renderPlaylistTracks(song, tj, tracks, partSink);
   }
   if (!groups.empty() && !(cancel && cancel->load())) {
     RenderJob gj = job;
     const double base0 = done;
     gj.progress = [&](double f) { report(f * static_cast<double>(groups.size()) - (done - base0), "Rendering playlist track groups"); };
-    sub = subFolder(s.groupsFolder);
+    sub = u.groupsSub;
     renderPlaylistTrackSets(song, gj, groups, partSink);
   }
   if (cancel && cancel->load()) {
@@ -287,7 +430,7 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
   }
   if (s.midi) {
     MidiFileData m = exportScopeMidi(song, s.render);
-    const std::string path = (fs::path(s.folder) / (base + ".mid")).string();
+    const std::string path = names.path({}, names.midi(), ".mid");
     std::string err;
     if (m.tracks.empty())
       out.errors.push_back("MIDI: no notes in the scope");
@@ -301,37 +444,25 @@ void runExportOne(ExportOutcome& out, const Song& song, const ExportSettings& s,
 
 void runExportInto(ExportOutcome& out, const Song& song, const ExportSettings& s, const std::function<void(double, const std::string&)>& progress,
                    const std::atomic<bool>* cancel) {
-  const int nArr = arrangementCount(song);
-  if (s.render.scope != RenderScope::Pattern && s.arrangement == -2 && nArr > 1) {
+  if (everyArrangement(song, s)) {
     // K-406: export every arrangement (non-empty ones; if all are empty, report an error).
-    std::vector<int> indices;
-    for (int i = 0; i < nArr; ++i) {
-      if (arrangementLengthTicks(song, i) > 0) indices.push_back(i);
-    }
-    if (indices.empty()) {
+    const std::vector<ArrangementExport> all = arrangementExports(song, s);
+    if (all.empty()) {
       out.errors.push_back("Nothing to render: every arrangement is empty");
       return;
     }
-    const bool multiFolder = s.splitMixer || s.splitPlaylist || s.splitPlaylistGroups;
-    for (size_t k = 0; k < indices.size(); ++k) {
+    for (size_t k = 0; k < all.size(); ++k) {
       if (cancel && cancel->load()) {
         out.cancelled = true;
         return;
       }
-      const int ai = indices[k];
-      Song arrSong = songWithArrangement(song, ai);
-      const std::string arrName = safeFileName(arrangementName(song, ai));
-      ExportSettings sub = s;
-      sub.arrangement = -1;
-      if (multiFolder) {
-        sub.folder = (fs::path(s.folder) / arrName).string();
-      } else {
-        sub.baseName = s.baseName + " - " + arrName;
-      }
-      sub.projectTitle = (s.projectTitle.empty() ? s.baseName : s.projectTitle) + " - " + arrName;
+      const Song arrSong = songWithArrangement(song, all[k].index);
+      const std::string& arrName = all[k].name;
+      ExportSettings sub = all[k].s;
+      afterThese(sub, out.files);
       auto subProgress = [&](double f, const std::string& what) {
         if (progress) {
-          const double overall = (static_cast<double>(k) + f) / static_cast<double>(indices.size());
+          const double overall = (static_cast<double>(k) + f) / static_cast<double>(all.size());
           progress(overall, arrName + ": " + what);
         }
       };
@@ -353,8 +484,7 @@ void runExportInto(ExportOutcome& out, const Song& song, const ExportSettings& s
     if (progress) progress(1.0, "Done");
     return;
   }
-  const int cur = song.arrangements.empty() ? 0 : song.currentArrangement;
-  if (s.render.scope != RenderScope::Pattern && s.arrangement >= 0 && s.arrangement < nArr && s.arrangement != cur) {
+  if (otherArrangement(song, s)) {
     Song arrSong = songWithArrangement(song, s.arrangement);
     ExportSettings single = s;
     single.arrangement = -1;

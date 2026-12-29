@@ -163,7 +163,7 @@ if(GL_A11Y_BRIDGE)
   target_compile_definitions(gridline-app PRIVATE GRIDLINE_A11Y_BRIDGE=1)
 
   # The bridge's own tests (the role, state and update tables) run with the rest.
-  if(BUILD_TESTING OR NOT DEFINED BUILD_TESTING)
+  if(GL_TESTS)
     set(vendorTestArgs "")
     if(GRIDLINE_A11Y_VENDOR)
       set(vendorTestArgs ${vendorConfig} --offline)
@@ -226,7 +226,7 @@ if(GL_A11Y_BRIDGE)
 endif()
 
 # Licences of every crate the bridge uses (tools/a11y_licences.py --write regenerates the list in third_party/).
-if(Python3_EXECUTABLE)
+if(GL_TESTS AND Python3_EXECUTABLE)
   add_test(NAME k475_a7_licences_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/a11y_licences.py --self-test)
 endif()
 

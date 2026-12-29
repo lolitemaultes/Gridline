@@ -40,7 +40,20 @@ ImVec2 FitDialogSize(ImVec2 want);
 // Before Begin(): centre the next dialog in the work area with size `want`
 // clamped to the screen (`cond` for both), and cap its size at DialogArea()
 // (pass the dialog's own minimum; it is clamped to the area too).
+// K-849: a window the user can resize (`want` has both sizes, `cond` is Appearing) opens at the size the
+// user last gave it instead of `want`, cut to the screen it opens on. A SetNextWindowSize(Always) after this wins.
 void PlaceNextDialog(ImVec2 want, ImGuiCond cond = ImGuiCond_Appearing, ImVec2 minSize = ImVec2(0, 0));
+// K-849: the sizes the user gave those windows, one "name=WxH" per line (kept in the settings, for every
+// layout). Only a resize by the user is noted, never a size cut to a small screen.
+const std::string& DialogSizes();
+// The part of PlaceNextDialog that keeps the size, for a window that places itself: pass it to
+// SetNextWindowSizeConstraints (with the room on screen as the largest size).
+void KeepUserSize(ImGuiSizeCallbackData* data);
+void SetDialogSizes(const std::string& text);
+// Once a frame, between those sizes and the ones a window stores in its settings. `seen` belongs to that window: what
+// it last read or stored (a host can hold several Gridlines, all with these sizes). A setting changed since then
+// is taken over; true: the user gave a window a new size (and let go of it): store `seen`.
+bool SyncDialogSizes(const std::string& stored, std::string& seen);
 // Body of an auto-sizing dialog (ImGuiWindowFlags_AlwaysAutoResize): as large
 // as its content, but never taller than leaves room for the footer
 // (DialogFooterHeight(footerRows)) inside DialogMaxHeight(); beyond that the

@@ -161,6 +161,7 @@ class Frame final : public Surface {
   float lastDock_[2] = {0, 0};
   float uiScale_ = 1.0f;
   double last_ = 0;
+  std::string dialogSizes_;  // K-849: the windows' own sizes as last read or stored
   int frameNo_ = 0;
   std::string iniPath_;
 };

@@ -380,6 +380,8 @@ class App {
     // K-106: a third answer (a "No" that still does something), shown when noLabel is set.
     std::string noLabel;
     std::function<void()> noAction;
+    bool okFirst = false;  // K-475: the action is the careful answer (Keep both): the keys start on it, N answers nothing
+    std::string about;     // K-475: what it is about (file names), over the subtitle with a little space between
   } confirm;
   std::function<void()> afterDiscard;
   // Song edits picked in a menu drawn inside a window that keeps pointers into the song while it

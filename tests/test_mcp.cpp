@@ -488,6 +488,30 @@ void fileTests() {
   Json rr = f.call("render_audio", jobj({{"path", jstr("renders/mix.wav")}, {"maxSeconds", jnum(2)}, {"bits", jnum(16)}}));
   const fs::path wav = f.dir / "renders" / "mix.wav";
   expect(!Fixture::isError(rr) && fs::exists(wav) && fs::file_size(wav) > 44 * 1000, "render_audio: WAV in the project folder");
+  {  // K-475: a file that is there already is replaced only when told to
+    const fs::path own = f.dir / "renders" / "own.wav";
+    auto put = [&](const fs::path& p) { std::ofstream(p) << "mine"; };
+    auto text = [](const fs::path& p) {
+      std::ifstream in(p);
+      return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    put(own);
+    Json r = f.call("render_audio", jobj({{"path", jstr("renders/own.wav")}, {"maxSeconds", jnum(1)}}));
+    expect(Fixture::isError(r) && contains(Fixture::text(r), "own.wav already exists") && contains(Fixture::text(r), "\"replace\": true") && text(own) == "mine",
+           "render_audio: a file that is there is kept, and the reply says how to replace it");
+    r = f.call("render_audio", jobj({{"path", jstr("renders/own.wav")}, {"maxSeconds", jnum(1)}, {"replace", jbool(false)}, {"wait", jbool(false)}}));
+    expect(Fixture::isError(r) && text(own) == "mine", "render_audio: refused at once in the background too");
+    r = f.call("render_audio", jobj({{"path", jstr("renders/own.wav")}, {"maxSeconds", jnum(1)}, {"replace", jbool(true)}}));
+    expect(!Fixture::isError(r) && text(own).compare(0, 4, "RIFF") == 0, "render_audio: replaced when told to");
+    // one that appears while it renders is kept as well
+    const fs::path late = f.dir / "renders" / "late.wav";
+    std::string err;
+    const JobWork work = findTool("render_audio")->prepare(f.env, jobj({{"path", jstr("renders/late.wav")}, {"maxSeconds", jnum(1)}}), err);
+    put(late);  // after the call was taken, before it writes
+    Job job;
+    const ToolResult late1 = work ? work(job) : ToolResult{};
+    expect(err.empty() && contains(late1.error, "late.wav already exists") && text(late) == "mine", "render_audio: a file that appears during the render is kept");
+  }
   {
     std::ifstream is(wav, std::ios::binary);
     char hdr[4] = {};

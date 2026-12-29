@@ -1219,6 +1219,53 @@ std::vector<std::string> missingAmong(const std::vector<std::string>& refs) {
   return out;
 }
 
+namespace {
+
+// A full path saved on the other kind of system: "C:\..." or "\\server\..." here on Linux and macOS, "/home/me" on
+// Windows. It names no place on this computer.
+bool otherSystemPath(const std::string& p) {
+#ifdef _WIN32
+  return p.size() > 1 && p[0] == '/' && p[1] != '/';
+#else
+  return (p.size() > 2 && std::isalpha(static_cast<unsigned char>(p[0])) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')) || p.compare(0, 2, "\\\\") == 0;
+#endif
+}
+
+// Those paths of the song, each with the file (or folder) beside the project that goes by the same name: with as many
+// of its last folders as fit, so "...\x Samples\s.wav" is first looked for in "x Samples". One place that two
+// different paths would lead to is given to neither: which of them it is cannot be told.
+std::map<std::string, std::string> foundBeside(Song& song, const fs::path& base) {
+  std::map<std::string, std::string> found;
+  visitSong(song, [&](std::string& p, RefKind kind) {
+    if (!otherSystemPath(p) || found.count(p)) return;
+    std::string& at = found[p];
+    std::error_code ec;
+    if (fs::exists(base / pathOf(p), ec)) return;  // such a place after all
+    std::vector<std::string> parts;
+    for (size_t i = 0; i < p.size();) {
+      const size_t end = std::min(p.find_first_of("/\\", i), p.size());
+      if (end > i) parts.push_back(p.substr(i, end - i));
+      i = end + 1;
+    }
+    for (const std::string& part : parts)
+      if (part == "." || part == "..") return;
+    for (size_t from = 0; from < parts.size() && at.empty(); ++from) {
+      if (parts[from].find(':') != std::string::npos) continue;  // the drive
+      fs::path f = base;
+      for (size_t i = from; i < parts.size(); ++i) f /= pathOf(parts[i]);
+      const bool file = fs::is_regular_file(f, ec);
+      if (kind == RefKind::File ? file : (fs::is_directory(f, ec) || (file && isFolderManifest(p)))) at = f.lexically_normal().u8string();
+    }
+  });
+  std::map<std::string, int> wanted;
+  for (const auto& [p, at] : found) ++wanted[at];
+  for (auto& [p, at] : found)
+    if (wanted[at] > 1) at.clear();
+  return found;
+}
+
+}  // namespace
+
 int resolveRelativePaths(Song& song, const std::string& baseDir) {
   if (baseDir.empty()) return 0;
   for (VideoSource& v : song.video.sources) {
@@ -1232,7 +1279,12 @@ int resolveRelativePaths(Song& song, const std::string& baseDir) {
     if (v.path.empty() && fs::file_size(abs, ec) != static_cast<uintmax_t>(v.size)) continue;
     v.path = abs.u8string();
   }
+  const std::map<std::string, std::string> beside = foundBeside(song, pathOf(baseDir));
   return visitSong(song, [&](std::string& p, RefKind kind) {
+    if (const auto it = beside.find(p); it != beside.end() && !it->second.empty()) {
+      p = it->second;
+      return;
+    }
     const fs::path rel = pathOf(p);
     if (rel.empty()) return;
     std::error_code ec;

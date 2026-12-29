@@ -18,6 +18,7 @@
 #include "I18n.h"
 #include "Platform.h"
 #include "RemoteFs.h"
+#include "TrackReceipt.h"
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -592,6 +593,78 @@ bool naturalLess(const std::string& a, const std::string& b) {
   }
   if ((a.size() - i) != (b.size() - j)) return a.size() - i < b.size() - j;
   return a < b;  // equal but for case: a stable order all the same
+}
+
+namespace {
+
+// The small letter of a capital in the Latin, Greek and Cyrillic blocks (towlower knows only ASCII in the "C" locale).
+uint32_t smallLetter(uint32_t c) {
+  const auto in = [&](uint32_t lo, uint32_t hi) { return c >= lo && c <= hi; };
+  if (in('A', 'Z') || (in(0xC0, 0xDE) && c != 0xD7) || (in(0x391, 0x3AB) && c != 0x3A2) || in(0x410, 0x42F)) return c + 32;
+  if (in(0x400, 0x40F)) return c + 80;
+  if (c == 0x130 || c == 0x131) return 'i';
+  if (c == 0x178) return 0xFF;
+  if (c == 0x386) return 0x3AC;
+  if (in(0x388, 0x38A)) return c + 37;
+  if (c == 0x38C) return 0x3CC;
+  if (in(0x38E, 0x38F)) return c + 63;
+  if (in(0x139, 0x148) || in(0x179, 0x17E) || in(0x4C1, 0x4CE)) return c + (c & 1u);  // (pairs that begin with an odd number)
+  if (in(0x100, 0x137) || in(0x14A, 0x177) || in(0x460, 0x481) || in(0x48A, 0x4BF) || in(0x4D0, 0x52F) || in(0x1E00, 0x1E95) || in(0x1EA0, 0x1EFF)) return c | 1u;
+  return c;
+}
+
+// A name to compare by its first letters: accents composed (a Mac gives them back apart), small letters.
+std::string smallLetters(const std::string& name) {
+  const std::string s = receipt::composeAccents(name);
+  std::string out;
+  out.reserve(s.size());
+  for (size_t i = 0; i < s.size(); ++i) {
+    const auto b = static_cast<unsigned char>(s[i]);
+    const auto next = [&](size_t k) { return i + k < s.size() ? static_cast<unsigned char>(s[i + k]) : 0u; };
+    if (b < 0x80) {
+      out += static_cast<char>(smallLetter(b));
+    } else if (b >= 0xC2 && b <= 0xDF && (next(1) & 0xC0u) == 0x80) {
+      const uint32_t c = smallLetter(((b & 0x1Fu) << 6) | (next(1) & 0x3Fu));
+      if (c < 0x80) out += static_cast<char>(c);
+      else out += static_cast<char>(0xC0 | (c >> 6)), out += static_cast<char>(0x80 | (c & 0x3F));
+      i += 1;
+    } else if (b == 0xE1 && (next(1) & 0xC0u) == 0x80 && (next(2) & 0xC0u) == 0x80) {
+      const uint32_t c = smallLetter(0x1000u | ((next(1) & 0x3Fu) << 6) | (next(2) & 0x3Fu));
+      out += s[i], out += static_cast<char>(0x80 | ((c >> 6) & 0x3F)), out += static_cast<char>(0x80 | (c & 0x3F));
+      i += 2;
+    } else {
+      out += s[i];
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+int typedRow(const std::vector<Entry>& rows, int current, const std::string& typed) {
+  const std::string t = smallLetters(typed);
+  if (t.empty()) return -1;
+  const int n = static_cast<int>(rows.size());
+  const auto starts = [&](int r, const std::string& with) { return smallLetters(rows[static_cast<size_t>(r)].name).compare(0, with.size(), with) == 0; };
+  const auto first = [&](const std::string& with) {
+    for (int r = 0; r < n; ++r)
+      if (starts(r, with)) return r;
+    return -1;
+  };
+  size_t len = 1;  // of the first character
+  while (len < t.size() && (static_cast<unsigned char>(t[len]) & 0xC0) == 0x80) ++len;
+  const std::string one = t.substr(0, len);
+  bool same = t.size() % len == 0;
+  for (size_t i = len; same && i < t.size(); i += len) same = t.compare(i, len, one) == 0;
+  if (!same) return first(t);
+  // "11" is a number where a name starts with it; "ss" is s pressed twice, as in the lists of Windows ("ssl" still finds its name).
+  const bool letter = len > 1 || std::isalpha(static_cast<unsigned char>(one[0]));
+  if (!letter && t.size() > len)
+    if (const int r = first(t); r >= 0) return r;
+  if (current < 0 || current >= n || !starts(current, one)) return first(one);
+  for (int k = 1; k < n; ++k)
+    if (const int r = (current + k) % n; starts(r, one)) return r;
+  return current;
 }
 
 void sortEntries(std::vector<Entry>& v, SortKey key, bool descending) {

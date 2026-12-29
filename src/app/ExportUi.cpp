@@ -424,7 +424,85 @@ bool videoSoundFits(const ExportSettings& s) {
 
 // ---------------------------------------------------------------- worker
 
-void startJob(App& a) {
+// K-475: files of these names are there already. One question for the whole export, before it starts.
+enum class Existing {
+  Ask,       // the Export window's Render
+  Keep,      // the answer Keep both: the new files get a number
+  Replace,   // the answer Replace: the files asked about, and no other
+  Overwrite  // dev commands and tests: as the command line does it
+};
+
+void startJob(App& a, Existing how = Existing::Ask, std::vector<std::string> asked = {});
+
+// A file name for the question: a very long one keeps its start and its end (the number and the extension).
+std::string shownName(const std::string& name, size_t most) {
+  std::vector<size_t> at;  // where the letters start
+  for (size_t i = 0; i < name.size(); ++i)
+    if ((static_cast<unsigned char>(name[i]) & 0xC0) != 0x80) at.push_back(i);
+  if (at.size() <= most) return name;
+  size_t head = at[most * 2 / 3], tail = at[at.size() - (most - most * 2 / 3)];
+  // Whole words where the name has any near there.
+  if (const size_t sp = name.rfind(' ', head); sp != std::string::npos && sp > head / 2) head = sp;
+  if (const size_t sp = name.find(' ', tail - 1); sp != std::string::npos && sp - tail + 1 < (name.size() - tail) / 2) tail = sp + 1;
+  return name.substr(0, head) + "\xE2\x80\xA6" + name.substr(tail);
+}
+
+// `text` with a new line before each of `names` that would be broken by the end of the line (the box's own wrapping breaks
+// "Demo 2.wav" after its point).
+std::string wholeNames(std::string text, const std::vector<std::string>& names) {
+  constexpr float kLine = 372.0f;  // confirmPrompt()'s text width
+  size_t line = 0, from = 0;
+  for (const std::string& n : names) {
+    const size_t at = text.find(n, from);
+    if (n.empty() || at == std::string::npos) continue;
+    from = at + n.size();
+    size_t end = from;  // with what follows it directly: a comma, a full stop
+    while (end < text.size() && text[end] != ' ' && text[end] != '\n') ++end;
+    auto width = [&](size_t a) { return ImGui::CalcTextSize(text.data() + a, text.data() + end).x; };
+    if (at == line || width(line) <= kLine || width(at) > kLine) continue;
+    if (text[at - 1] == ' ') text[at - 1] = '\n', line = at;
+    else text.insert(at, "\n"), line = at + 1, ++from;
+  }
+  return text;
+}
+
+// True: the question is open, and its answer starts the export (Cancel: the Export window stays as it was).
+bool askExisting(App& a, const ExportSettings& s, const std::vector<std::string>& plan, const std::string& keptName) {
+  std::vector<std::string> there;
+  for (const std::string& p : plan)
+    if (exportFileExists(s, p)) there.push_back(p);
+  if (there.empty()) return false;
+  auto name = [&](const std::string& p, size_t most) { return shownName(fs::path(p).lexically_relative(s.folder).generic_string(), most); };
+  a.confirm = {};
+  auto& q = a.confirm;
+  const long n = static_cast<long>(there.size());
+  if (plan.size() == 1) {
+    q.title = keycaps::fill(i18n::N_("%s already exists"), {name(there[0], 90)});
+    const std::string kept = name(keptName, 90);
+    q.subtitle = wholeNames(keycaps::fill(i18n::N_("Keep both: the new file becomes %s."), {kept}), {kept}) + "\n" + i18n::tr("Replace: the old file is gone for good.");
+  } else {
+    q.title = i18n::plural(n, "%d of %s files already exists", "%d of %s files already exist", std::to_string(plan.size()));
+    std::string list;
+    std::vector<std::string> shown;
+    for (size_t i = 0; i < std::min<size_t>(3, there.size()); ++i) {
+      shown.push_back(name(there[i], 45));
+      list += (i ? ", " : "") + shown.back();
+    }
+    if (n > 3) list = keycaps::fill(i18n::N_("%s and %s more"), {list, std::to_string(n - 3)});
+    q.about = wholeNames(list, shown);
+    q.subtitle = (n == 1 ? std::string(i18n::tr("Keep both: the new file gets a number.")) + "\n" + i18n::tr("Replace: the old file is gone for good.")
+                                      : std::string(i18n::tr("Keep both: the new files get a number.")) + "\n" + i18n::tr("Replace: the old files are gone for good."));
+  }
+  q.okLabel = i18n::N_("Keep both");
+  q.noLabel = i18n::N_("Replace");
+  q.okFirst = true;
+  q.action = [&a] { startJob(a, Existing::Keep); };
+  q.noAction = [&a, there] { startJob(a, Existing::Replace, there); };
+  q.open = true;
+  return true;
+}
+
+void startJob(App& a, Existing how, std::vector<std::string> asked) {
   if (job.running) return;
   if (job.worker.joinable()) job.worker.join();
   captureHostedStates(a);  // offline instances load the plugins' current state
@@ -502,6 +580,23 @@ void startJob(App& a) {
                       : -1;
   std::vector<std::string> names;
   if (!areas.empty()) names = markerAreaFileNames(areas, dlg.areaPattern, projectName(a), s.render.sampleRate);
+  Song song = a.doc.song();
+  if (gSessionExport) {
+    prepareSessionExport(song, gSessionClips);  // N55-08: the chosen clips together, for the longest one's length
+  }
+  if (how != Existing::Overwrite) {
+    auto planned = [&] { return areas.empty() ? plannedExportFiles(song, s) : plannedMarkerAreaFiles(song, s, areas, names); };
+    if (how == Existing::Ask && dest == Dest::Files) try {
+      const std::vector<std::string> plan = planned();
+      s.keepExisting = true;
+      const std::vector<std::string> kept = plan.size() == 1 ? planned() : plan;
+      if (askExisting(a, s, plan, kept.empty() ? std::string() : kept[0])) return;
+    } catch (const std::exception&) {  // a folder whose name this process cannot read (Windows, in a host): the export says so
+      a.confirm = {};
+    }
+    s.keepExisting = true;  // (also what appears from here on)
+    s.mayReplace = std::move(asked);
+  }
   job.areas = areas.size();
   job.settings = s;
   job.dest = dest;
@@ -517,10 +612,6 @@ void startJob(App& a) {
   {
     std::lock_guard<std::mutex> lk(job.mu);
     job.status = "Preparing";
-  }
-  Song song = a.doc.song();
-  if (gSessionExport) {
-    prepareSessionExport(song, gSessionClips);  // N55-08: the chosen clips together, for the longest one's length
   }
   renderHolds = archive::holdCopiesOf(song);  // closing the project during the render takes nothing from it
   dlg.open = false;
@@ -2380,7 +2471,7 @@ void openRenderAgain(App& a) {  // J-27: the dialog exactly as last used (format
 void startRenderTo(App& a, const std::string& folder) {
   initDialog(a);
   std::snprintf(dlg.folder, sizeof dlg.folder, "%s", folder.c_str());
-  startJob(a);
+  startJob(a, Existing::Overwrite);
 }
 
 void devReplacePattern(App& a, const std::string& folder) {
@@ -2399,7 +2490,7 @@ void devStart(App& a, const DevRender& r) {
   dlg.s.splitPlaylist = r.split == 2;
   dlg.s.splitPlaylistGroups = r.split == 3;
   std::snprintf(dlg.folder, sizeof dlg.folder, "%s", r.folder.c_str());
-  startJob(a);
+  startJob(a, Existing::Overwrite);
 }
 
 void devCancel() { job.cancel = true; }
@@ -2412,7 +2503,7 @@ void devMarkerAreas(App& a, const std::vector<std::string>& args, int frame) {
     initDialog(a);
     dlg.areaMode = true;
     std::snprintf(dlg.folder, sizeof dlg.folder, "%s", args[1].c_str());
-    startJob(a);
+    startJob(a, Existing::Overwrite);
   } else if (what == "tick" && args.size() > 2) {
     const std::vector<MarkerArea> areas = markerAreas(a.doc.song());
     const size_t i = static_cast<size_t>(std::max(0, std::atoi(args[1].c_str())));

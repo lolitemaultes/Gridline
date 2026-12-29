@@ -931,7 +931,7 @@ void drawChannelRack(App& a) {
   // on them or with Ctrl / Cmd (Settings > Interface, "Mouse wheel over controls").
   const bool rowsScroll = ImGui::GetScrollMaxY() > 0;
   const bool rackScrolls = wheelroute::rackScrolls(wheelroute::modeFromSetting(a.settings.getNumber("ui.mixerWheel")), rowsScroll, L.scrolls());
-  ui::WheelPolicyScope wheelScope(rackScrolls);
+  ui::WheelPolicyScope wheelScope(rackScrolls, true);  // K-848: Shift + wheel is the sideways step scroll
   bool wheelUsed = false;  // a step / lane took this frame's wheel (adjusting rack)
 
   // Playing-step lamps above the steps.
@@ -1699,7 +1699,7 @@ void drawChannelRack(App& a) {
   if (L.scrolls() && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && !ImGui::IsAnyItemActive()) {
     const ImGuiIO& io = ImGui::GetIO();
     float h = io.MouseWheelH;
-    if (io.MouseWheelRequestAxisSwap) h = io.MouseWheel;
+    if (io.MouseWheelRequestAxisSwap && !ui::wheelTaken()) h = io.MouseWheel;  // (a knob took it: Shift is its fine step)
     const ImVec2 m = io.MousePos;
     if (h == 0 && !rowsScroll && !wheelUsed && m.x >= viewX0 && m.x < viewX1 && ImGui::TestKeyOwner(ImGuiKey_MouseWheelY, ImGuiKeyOwner_NoOwner))
       h = io.MouseWheel;

@@ -20,7 +20,7 @@ USE_GL=		gl
 USE_SDL=	sdl2
 USE_XORG=	x11
 
-CMAKE_ARGS=	-DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_GUI_TESTS=OFF \
+CMAKE_ARGS=	-DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_BUILD_TESTS=OFF \
 		-DGRIDLINE_INSTALL_PLUGINS=ON
 # The programs and the plugins; the test programs are not built.
 ALL_TARGET=	gridline gridline-app gridline_vst3 gridline_clap

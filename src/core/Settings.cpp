@@ -401,6 +401,7 @@ Settings::Settings() {
       {"ui.menuStyle", Json::makeString("studio")},
       {"keys.profile", Json::makeString("studio")},
       {"keys.bindings.tracker", Json::makeString("")},  // the Tracker shortcut set's overrides
+      {"ui.dialogSizes", Json::makeString("")},  // K-849: the sizes the user gave resizable windows (one "name=WxH" per line)
       {"ui.paletteRecent", Json::makeString("")},  // K-93: the command palette's recent rows (one id per line, newest first)
       // J-24: general, file, project defaults, backup / autosave, hints, debug, scripting.
       {"general.startup", Json::makeString("template")},   // "template" | "empty" | "last"

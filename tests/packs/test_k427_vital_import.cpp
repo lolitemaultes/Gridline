@@ -999,6 +999,18 @@ int main() {
       }
     }
 
+    // A preset in a bank has the limit of a preset file (128 MB).
+    {
+      const std::string large = (tmpRoot / "Large.vitalbank").u8string();
+      gl::ZipWriter zw;
+      expect(zw.open(large) && zw.add("Bank/Pad.vital", std::vector<uint8_t>((size_t{128} << 20) + 1, ' ')) && zw.close(), "too large: the bank is written");
+      gl::PluginState st;
+      pl::ImportReport rep;
+      const bool opened = pl::openPresetFile(large, st, rep, {});
+      expect(!opened && rep.error.find("too large") != std::string::npos, ("too large: a preset over 128 MB in a bank is refused (" + rep.error + ")").c_str());
+      fs::remove(fs::u8path(large));
+    }
+
     // Verify libraryFolderTree + libraryPresetsIn + browserFilter
     pl::LibrarySnapshot snap;
     snap.roots = {vitalDir.u8string()};

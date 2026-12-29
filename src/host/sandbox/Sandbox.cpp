@@ -7,6 +7,7 @@
 #include "../EditorSize.h"
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <deque>
 #include <functional>
 #include <chrono>
@@ -32,6 +33,7 @@
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <sys/event.h>
@@ -346,11 +348,14 @@ struct ShmMap {
 #if defined(_WIN32)
   HANDLE mapping = nullptr;
 #endif
-  bool create(const std::string& name, size_t size, std::string* err) {
+  // `taken`: there is a block of this name already.
+  bool create(const std::string& name, size_t size, bool& taken, std::string* err) {
+    taken = false;
 #if defined(_WIN32)
     std::wstring w(name.begin(), name.end());  // ASCII
     mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, static_cast<DWORD>(size), w.c_str());
     if (!mapping || GetLastError() == ERROR_ALREADY_EXISTS) {
+      taken = mapping != nullptr;
       if (mapping) CloseHandle(mapping);
       mapping = nullptr;
       if (err) *err = "cannot create shared memory";
@@ -365,6 +370,7 @@ struct ShmMap {
 #else
     int fd = ::shm_open(name.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600);
     if (fd < 0) {
+      taken = errno == EEXIST;
       if (err) *err = "cannot create shared memory";
       return false;
     }
@@ -596,6 +602,7 @@ class SandboxBackend final : public Backend {
     if (!exited_.load()) proc_.kill();
     gl::threads::safeJoin(watcher_);
     runAnswered();
+    if (!unlinked_ && !shmName_.empty()) ShmMap::unlinkName(shmName_);  // K-703: its process never answered
     if (shm_) {
       shm_->~Shm();
       map_.close(sizeof(Shm));
@@ -1413,7 +1420,7 @@ class SandboxBackend final : public Backend {
   bool spawn(const std::string& exe, std::string* err, bool blockNetwork) {
     static std::atomic<int> serial{0};
 #if defined(_WIN32)
-    shmName_ = "Local\\glsb." + std::to_string(platform::processId()) + "." + std::to_string(serial++);
+    const std::string name = "Local\\glsb." + std::to_string(platform::processId()) + ".";
 #else
     // Writing to a dead child's pipe / socket must fail with EPIPE, not kill us.
     static const bool sigpipeIgnored = [] {
@@ -1421,9 +1428,22 @@ class SandboxBackend final : public Backend {
       return true;
     }();
     (void)sigpipeIgnored;
-    shmName_ = "/glsb." + std::to_string(platform::processId()) + "." + std::to_string(serial++);
+    const std::string name = "/glsb." + std::to_string(platform::processId()) + ".";
+#if defined(__linux__)
+    static const size_t swept = sandboxSweepBlocks("/dev/shm");  // K-703: once a run, before the first block
+    (void)swept;
 #endif
-    if (!map_.create(shmName_, sizeof(Shm), err)) return false;
+#endif
+    // K-703: a name can be taken: by what a killed Gridline with this process number left (an own block never has it).
+    bool taken = true;
+    for (int tries = 0; taken && tries < 1000; ++tries) {
+      const std::string next = name + std::to_string(serial++);
+      if (map_.create(next, sizeof(Shm), taken, err)) {
+        shmName_ = next;  // (only what this instance made is ever removed)
+        break;
+      }
+    }
+    if (!map_.mem) return false;
     shm_ = new (map_.mem) Shm;
     shm_->magic = kShmMagic;
     // (tests: GRIDLINE_SANDBOX_TEST_PROTOCOL=<n> writes another protocol version, as a Gridline of another
@@ -2138,6 +2158,35 @@ std::string bridge32UnavailableError(const std::string& bridgePath, bool isMacOs
          "\"). Install or build Gridline with 32-bit bridge support.";
 }
 
+size_t sandboxSweepBlocks(const std::string& dir) {
+#if defined(__linux__)
+  size_t removed = 0;
+  std::error_code ec;
+  const std::string own = std::to_string(platform::processId());
+  for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (name.compare(0, 5, "glsb.") != 0) continue;
+    const size_t dot = name.find('.', 5);
+    if (dot == std::string::npos) continue;
+    const std::string pid = name.substr(5, dot - 5), serial = name.substr(dot + 1);
+    const auto number = [](const std::string& t) { return !t.empty() && t.size() < 10 && t.find_first_not_of("0123456789") == std::string::npos; };
+    if (!number(pid) || !number(serial) || pid[0] == '0') continue;
+    struct stat st {};
+    if (::lstat(it->path().c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid()) continue;
+    // A minute old: a block is open in both processes by then and its name is no longer needed. (A process of another
+    // container that shares this folder counts as gone here.)
+    if (std::time(nullptr) - st.st_mtime < 60) continue;
+    // Its process is gone, or it had the number this one has now (this one has made no block yet). Not allowed to ask: it runs.
+    if (pid != own && !(::kill(static_cast<pid_t>(std::atoi(pid.c_str())), 0) != 0 && errno == ESRCH)) continue;
+    if (::unlink(it->path().c_str()) == 0) ++removed;
+  }
+  return removed;
+#else
+  (void)dir;
+  return 0;
+#endif
+}
+
 std::unique_ptr<Backend> createSandboxBackend(const std::string& exe, const std::string& format, const std::string& entry,
                                               const std::string& uid, std::string* err, const std::string& name, bool blockNetwork) {
   if (exe.empty()) {
@@ -2185,6 +2234,7 @@ int sandboxChildMain(const std::string& arg) {
 #else
   const std::intptr_t doneFd = doneEv;  // Windows: the "done" event
 #endif
+  (void)gl::threads::realtimeAllowed();  // reads the environment here, not on the audio thread
   std::thread audio([child, wake, doneFd]() { gl::threads::setName("gl-sandbox-aud");
     // K-546: the same float mode as Gridline's own DSP threads (FTZ + DAZ). Without it a plugin's decaying
     // tails (reverbs, filters) ran into denormal numbers here and cost 2-3x what the same plugin costs

@@ -78,6 +78,7 @@ WorkerPool::~WorkerPool() {
 
 void WorkerPool::ensureThreads(int count) {
   count = count < 0 ? 0 : count > kMaxThreads - 1 ? kMaxThreads - 1 : count;
+  (void)gl::threads::realtimeAllowed();  // reads the environment here, not in a worker the audio thread may wait for
   while (static_cast<int>(threads_.size()) < count) {
     int index = static_cast<int>(threads_.size()) + 1;
     threads_.emplace_back([this, index] { gl::threads::setName("gl-audio-pool"); loop(index); });

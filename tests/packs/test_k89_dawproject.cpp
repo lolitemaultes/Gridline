@@ -289,6 +289,32 @@ void testRoundTrip() {
   Song c;
   expect(dawproject::importFile(file2, (dir() / "audio2").string(), c, nullptr, &err), "second import");
   expect(c.channels.size() == b.channels.size() && c.playlist.size() == b.playlist.size() && c.patterns.size() == b.patterns.size(), "second round: stable");
+  // The same file opened again keeps one copy of its audio; other audio of the same name gets a name of its own.
+  const auto names = [&] {
+    std::vector<std::string> v;
+    for (const auto& e : fs::directory_iterator(dir() / "audio2")) v.push_back(e.path().filename().u8string());
+    std::sort(v.begin(), v.end());
+    return v;
+  };
+  const auto bytesOf = [](const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), {});
+  };
+  const auto one = names();
+  Song again;
+  expect(one.size() == 1 && dawproject::importFile(file2, (dir() / "audio2").string(), again, nullptr, &err) && names() == one, "opened again: one copy of the audio");
+  if (one.size() == 1) {
+    const std::string kept = bytesOf(dir() / "audio2" / one[0]);
+    std::string other = kept;
+    if (!other.empty()) other.back() = static_cast<char>(other.back() ^ 1);
+    std::ofstream(dir() / "audio2" / one[0], std::ios::binary) << other;
+    expect(dawproject::importFile(file2, (dir() / "audio2").string(), again, nullptr, &err), "opened beside other audio of that name");
+    const auto two = names();
+    const std::string stem = fs::path(one[0]).stem().string();
+    expect(two.size() == 2 && bytesOf(dir() / "audio2" / one[0]) == other && fs::exists(dir() / "audio2" / (stem + "_2.wav")) &&
+               bytesOf(dir() / "audio2" / (stem + "_2.wav")) == kept,
+           "the other audio stays as it is, the archive's gets a name of its own");
+  }
 }
 
 void testForeign() {

@@ -70,8 +70,11 @@ bool readZipDirectory(remotefs::ByteSource& src, std::vector<ZipEntry>& out, std
 // K-484 reads release zips over the network with it), else the last 64 KB as above.
 bool readZipDirectory(remotefs::ByteSource& src, std::vector<ZipEntry>& out, std::string* err, bool tailFirst);
 bool readZipDirectory(const std::string& path, std::vector<ZipEntry>& out, std::string* err = nullptr);
-// Extracts one entry (CRC checked).
-bool readZipEntry(const std::string& path, const ZipEntry& e, std::vector<uint8_t>& out, std::string* err = nullptr);
+// Reads one entry into memory (CRC checked). One that states more than `most` bytes, or for which the memory does not
+// suffice, is refused with a message; media goes to disk with extractZipEntries.
+constexpr uint64_t kMostZipEntryInMemory = uint64_t{1} << 30;
+bool readZipEntry(const std::string& path, const ZipEntry& e, std::vector<uint8_t>& out, std::string* err = nullptr,
+                  uint64_t most = kMostZipEntryInMemory);
 // Extracts everything below `dir` (entries that would escape it are refused).
 bool extractZip(const std::string& path, const std::string& dir, std::vector<std::string>* files = nullptr,
                 std::string* err = nullptr);

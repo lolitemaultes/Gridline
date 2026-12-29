@@ -36,7 +36,7 @@ itself and supports live collaboration over the network.
 %autosetup -n Gridline-@VERSION@
 
 %build
-%cmake -G Ninja -DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_GUI_TESTS=OFF -DGRIDLINE_INSTALL_PLUGINS=ON
+%cmake -G Ninja -DGRIDLINE_DEV_ASSETS=OFF -DGRIDLINE_BUILD_TESTS=OFF -DGRIDLINE_INSTALL_PLUGINS=ON
 %cmake_build --target gridline gridline-app gridline_vst3 gridline_clap
 
 %install

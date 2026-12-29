@@ -6831,6 +6831,8 @@ int main(int argc, char** argv) {
     if (!noRaiseOnPress) ui::raiseOnPress();  // a press anywhere on a window brings it forward (WindowRaise.h)
     scrollui::afterNewFrame();
     collabui::beginFrame(app);  // J-111d: pointer anchors collected while the windows draw
+    // K-849: the windows' own sizes, kept with the settings (once the drag is over); a changed setting is taken over.
+    if (static std::string seen; ui::SyncDialogSizes(app.settings.getString("ui.dialogSizes"), seen)) app.settings.set("ui.dialogSizes", seen);
     ui::ClampTrackedWindows();  // J-91 / J-117: floating windows kept in the work area (elastic) before they are laid out
     ui::wheelFrameBegin();     // J-83: wheel routing over controls in scrolling panes
     xdragui::beginFrame(app);  // J-75: an external drag is an ImGui drag from outside
@@ -6912,6 +6914,7 @@ int main(int argc, char** argv) {
       devLayout = false;
       layoutRebuild = false;
       const ImVec2 inner(dsize.x - 2 * dockPad, dsize.y - 2 * dockPad);  // dock host padding
+      if (app.resetLayout) app.settings.set("ui.dialogSizes", "");  // K-849: the windows' own sizes too
       if (app.resetLayout) viewports::gatherAll();  // J-113: detached windows come back too
       const bool shellLayout = layoutui::shellBuilt(app, preset);  // K-112: built from the layout's region tree
       workspace::Rect r;

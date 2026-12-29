@@ -75,6 +75,7 @@ void arc(ImDrawList* dl, ImVec2 c, float r, float a0, float a1, ImU32 col, float
 namespace {
 wheelroute::Router gWheel;
 bool gPaneScrolls = false;    // innermost WheelPolicyScope
+bool gShiftSideways = false;  // ... and whether Shift + wheel scrolls it sideways (K-848)
 ImGuiID gDragBlocked = 0;     // pressed while the pane was scrolling: no drag until released
 bool gWheelTaken = false;     // a control took this frame's wheel
 double gPaneScrolledAt = -1e9;  // when a pane routing the wheel itself last scrolled
@@ -82,8 +83,14 @@ ParamId gNextKnobParam;       // SetNextKnobParam: owner kNoId = none
 bool gKnobWasReset = false;   // the last Knob's change was a reset
 }  // namespace
 
-WheelPolicyScope::WheelPolicyScope(bool paneScrolls) : prev_(gPaneScrolls) { gPaneScrolls = paneScrolls; }
-WheelPolicyScope::~WheelPolicyScope() { gPaneScrolls = prev_; }
+WheelPolicyScope::WheelPolicyScope(bool paneScrolls, bool shiftSideways) : prev_(gPaneScrolls), prevShift_(gShiftSideways) {
+  gPaneScrolls = paneScrolls, gShiftSideways = shiftSideways;
+}
+WheelPolicyScope::~WheelPolicyScope() { gPaneScrolls = prev_, gShiftSideways = prevShift_; }
+bool wheelShiftSideways() {
+  const ImGuiIO& io = ImGui::GetIO();
+  return gShiftSideways && io.KeyShift && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt;
+}
 bool wheelPaneScrolls() { return gPaneScrolls; }
 bool wheelScrolling() { return gWheel.scrolling(); }
 bool wheelFocusActive() { return gWheel.focused() != 0; }
@@ -102,15 +109,16 @@ void wheelFrameBegin() {
 void wheelFrameEnd() { gWheel.endFrame(); }
 const char* wheelHintText() { return tr("Drag to change, Ctrl+wheel to fine-tune"); }
 
-WheelGate wheelGate(bool takesWheel) {
+WheelGate wheelGate(bool takesWheel, bool shiftFine) {
   WheelGate g;
+  const bool toPane = !shiftFine && wheelShiftSideways();  // K-848
   const bool hov = ImGui::IsItemHovered();
   const ImGuiIO& io = ImGui::GetIO();
   if (!gPaneScrolls) {  // adjusting pane (the normal mixer, every other view): as before
     // (a sideways scroll under way carries on over the strips sliding under the pointer)
     const double since = ImGui::GetTime() - gPaneScrolledAt;  // (below 0: another plugin window's clock, K-620)
     const bool scrolling = since >= 0 && since < wheelroute::kGestureGap;
-    g.scale = hov && takesWheel && !scrolling ? 1.0f : 0.0f;
+    g.scale = hov && takesWheel && !toPane && !scrolling ? 1.0f : 0.0f;
     gWheelTaken = gWheelTaken || (g.scale > 0 && io.MouseWheel != 0);
     return g;
   }
@@ -125,7 +133,7 @@ WheelGate wheelGate(bool takesWheel) {
   if (ImGui::IsItemDeactivated() && !blocked && io.MouseDragMaxDistanceSqr[0] < 16.0f) gWheel.focus(id);
   if (!hov || !takesWheel) return g;
   const wheelroute::Query q{true, wheelModifierHeld(), gWheel.hasFocus(id)};
-  if (gWheel.route(q) == wheelroute::Route::Adjust) {
+  if (!toPane && gWheel.route(q) == wheelroute::Route::Adjust) {
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);  // the pane stays put under the control
     if (io.MouseWheel != 0) gWheel.claim(), gWheelTaken = true;
     g.scale = wheelroute::Router::scale(q);
@@ -1353,7 +1361,7 @@ bool Knob(const char* id, double* value, const ParamDesc& d, float radius, const
   gsf::live::typeLast(step > 0 || d.kind == ParamKind::Choice ? gsf::types::kKnobStepped : bipolar ? gsf::types::kKnobBipolar : gsf::types::kKnobUnipolar);  // H7
   bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
   const double pressed = ValueAtPress(*value);
-  const WheelGate wg = wheelGate();  // J-83
+  const WheelGate wg = wheelGate(true, true);  // J-83 (Shift: the fine step)
   bool changed = false;
   const ImGuiID item = ImGui::GetItemID();
   const double n = d.toNormalized(*value);
@@ -1818,6 +1826,7 @@ bool ParamFader(const char* id, ParamId pid, ImVec2 size) {
     auto valueText = [&](double v) { return d->format(v); };
     std::string txt = d->name + ": " + valueText(*getParam(a.doc.song(), pid)) + "   (" + ParamControlHint() + ")";
     if (wg.hint) txt += std::string("   ") + wheelHintText();
+    if (gShiftSideways && !gPaneScrolls) txt += std::string("   ") + i18n::tr("Shift+wheel: scroll sideways (over a knob: the fine step)");  // K-848
     app().setHint(txt);
     if (act) ImGui::SetTooltip("%s", valueText(*getParam(a.doc.song(), pid)).c_str());  // R06-11: none on a refused drag
   }
@@ -2590,7 +2599,7 @@ ImU32 LampRim() {
 }
 
 void Led(ImDrawList* dl, ImVec2 c, float r, bool on, float level) {
-  if (look::styled()) return look::led(dl, c, r, on, level);  // J-129 control style
+  if (look::styled()) return look::led(dl, c, r, on, on ? level : 0.0f);  // J-129 control style (an unlit lamp has no brightness)
   const auto& P = pal();
   // Studio LED (both themes): green lamp, brighter with activity; off = dark
   // (light theme: pale) lens with a thin rim.

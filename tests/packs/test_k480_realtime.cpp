@@ -25,6 +25,7 @@ int main() {
 #include <mutex>
 #include <new>
 #include <string>
+#include <thread>
 #include <vector>
 #include "../Check.h"
 #include "core/PluginInfo.h"
@@ -33,6 +34,7 @@ int main() {
 #include "engine/Effects.h"
 #include "engine/Program.h"
 #include "engine/Spatial.h"
+#include "engine/WorkerPool.h"
 
 // ---- counting: every allocation and every mutex / rwlock taken while `gCount` is on (any thread)
 namespace {
@@ -94,6 +96,22 @@ int pthread_rwlock_wrlock(pthread_rwlock_t* l) {
   return gWr(l);
 }
 }
+
+#ifdef __GLIBC__
+// A look at the environment takes a lock on NetBSD (__readlockenv), not here: so it is counted by itself
+// (with glibc; musl declares getenv another way).
+namespace {
+std::atomic<long> gEnvElsewhere{0};
+std::atomic<bool> gWatchEnv{false};
+thread_local bool tMain = false;
+}  // namespace
+extern "C" char* getenv(const char* name) noexcept {
+  using EnvFn = char* (*)(const char*);
+  static EnvFn real = realFn<EnvFn>("getenv");
+  if (gWatchEnv.load(std::memory_order_relaxed) && !tMain) gEnvElsewhere.fetch_add(1, std::memory_order_relaxed);
+  return real(name);
+}
+#endif
 
 void* operator new(std::size_t n) {
   if (gCount.load(std::memory_order_relaxed)) gAllocs.fetch_add(1, std::memory_order_relaxed);
@@ -261,6 +279,25 @@ void testCounters() {
 #endif
 }
 
+// A worker thread may start late, while the audio thread already works on a block: it asks the environment
+// nothing then (GRIDLINE_NO_REALTIME is read before it starts).
+void testWorkerStart() {
+#ifdef __GLIBC__
+  tMain = true;
+  gEnvElsewhere = 0, gWatchEnv = true;
+  WorkerPool pool;
+  pool.ensureThreads(1);
+  std::atomic<bool> ran{false};
+  while (!ran.load())
+    pool.run([](void* c, int w) {
+      if (w > 0) static_cast<std::atomic<bool>*>(c)->store(true);
+      else std::this_thread::yield();
+    }, &ran, 1);
+  gWatchEnv = false;
+  expect(gEnvElsewhere.load() == 0, "a starting worker thread does not read the environment");
+#endif
+}
+
 void testAudioThread() {
   const Song s = movingSong();
   const int frames = kRate * 4;  // two bars at 120 BPM
@@ -342,6 +379,7 @@ int main() {
   bindReal();
   setTestEffectFactory(&testFactory);
   testCounters();
+  testWorkerStart();
   testAudioThread();
   testBedEffects();
   testFrontPairFold();

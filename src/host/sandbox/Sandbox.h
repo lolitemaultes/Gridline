@@ -302,6 +302,9 @@ enum SandboxInUse : uint32_t {
 std::unique_ptr<Backend> createSandboxBackend(const std::string& exe, const std::string& format, const std::string& entry,
                                               const std::string& uid, std::string* err, const std::string& name = {},
                                               bool blockNetwork = false);
+// K-703 (Linux): removes the shared blocks (glsb.<process>.<number>) a killed Gridline left in `dir`; returns how many.
+// Done once by itself before the first block of a run. Not for the audio thread.
+size_t sandboxSweepBlocks(const std::string& dir);
 // TEST-ONLY (never called by Gridline itself): a real-time block past its budget is waited for (up to
 // 30 s, as offline) instead of being dropped as silent, so a test about what the engine does with the
 // answers is not made late by the machine's other load (the late-block behaviour itself has its own

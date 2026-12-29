@@ -11796,7 +11796,7 @@ msgstr ""
 msgid "Renders the instrument note by note into a multisampled Folio instrument"
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/app/DeviceChainUi.cpp src/app/LayoutParts.cpp src/app/TrackerFrame.cpp src/packs/samplers/patchplayer_info.cpp src/packs/samplers/patchplayer_ui.cpp src/packs/tracker/tracker_rail.inc
+#: src/app/ContextMenus.cpp src/app/DeviceChainUi.cpp src/app/ExportUi.cpp src/app/LayoutParts.cpp src/app/TrackerFrame.cpp src/packs/samplers/patchplayer_info.cpp src/packs/samplers/patchplayer_ui.cpp src/packs/tracker/tracker_rail.inc
 msgid "Replace"
 msgstr ""
 
@@ -14554,6 +14554,14 @@ msgid "%d of %d, %s"
 msgstr ""
 
 #: src/app/ExportUi.cpp
+msgid "%d of %s files already exist"
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "%d of %s files already exists"
+msgstr ""
+
+#: src/app/ExportUi.cpp
 msgid "%d preset"
 msgstr ""
 
@@ -14567,6 +14575,14 @@ msgstr ""
 
 #: src/app/ExportUi.cpp
 msgid "%d tempo changes"
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "%s already exists"
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "%s and %s more"
 msgstr ""
 
 #: src/app/ExportUi.cpp
@@ -14922,6 +14938,22 @@ msgid "Integrated loudness the file is scaled to (streaming services play around
 msgstr ""
 
 #: src/app/ExportUi.cpp
+msgid "Keep both"
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "Keep both: the new file becomes %s."
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "Keep both: the new file gets a number."
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "Keep both: the new files get a number."
+msgstr ""
+
+#: src/app/ExportUi.cpp
 msgid "Let sounds ring out, up to"
 msgstr ""
 
@@ -15191,6 +15223,14 @@ msgstr ""
 
 #: src/app/ExportUi.cpp
 msgid "Replace the pattern's clips"
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "Replace: the old file is gone for good."
+msgstr ""
+
+#: src/app/ExportUi.cpp
+msgid "Replace: the old files are gone for good."
 msgstr ""
 
 #: src/app/ExportUi.cpp
@@ -42315,6 +42355,10 @@ msgstr ""
 
 #: src/app/Widgets.cpp
 msgid "Reset selected tracks to default"
+msgstr ""
+
+#: src/app/Widgets.cpp
+msgid "Shift+wheel: scroll sideways (over a knob: the fine step)"
 msgstr ""
 
 #: src/app/Widgets.cpp

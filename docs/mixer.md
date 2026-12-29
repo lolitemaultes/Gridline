@@ -132,6 +132,9 @@ In the normal, wide mixer:
   playlist;
 - over a fader or knob, the wheel changes that control. A scroll already under way carries on
   when a fader slides under the pointer, so scrolling never changes a level by accident;
+- Shift+wheel goes sideways over a fader and an effect list too, and never moves the fader, also
+  when every track fits and there is nothing to scroll. Over a pan, width or send knob it stays
+  the knob's fine step;
 - when several rows of tracks do not fit the pane's height, the vertical wheel scrolls up and down
   and Shift+wheel goes sideways.
 

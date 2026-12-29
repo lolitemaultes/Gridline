@@ -333,9 +333,14 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cc }} \
             -DGRIDLINE_BUNDLED_SDL2=ON -DGRIDLINE_WERROR=${{ matrix.werror }} -DGRIDLINE_GUI_TESTS=OFF $extra \
             "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -Ob2 -DNDEBUG -Zi" "-DCMAKE_C_FLAGS_RELEASE=-O2 -Ob2 -DNDEBUG -Zi" \
-            "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-DEBUG -OPT:REF -OPT:ICF" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-DEBUG -OPT:REF -OPT:ICF"
+            "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-OPT:REF -OPT:ICF" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=-OPT:REF -OPT:ICF"
+      # No debug file (.pdb) per program: about 1,000 of them filled the runner's 220 GB (K-846). The objects keep
+      # their debug data, and win-crash-stacks.ps1 links the programs of failed tests again with it.
       - name: Build
-        run: cmake --build build -j4 -- -k 0
+        run: |
+          df -h /d || true
+          trap 'df -h /d || true' EXIT
+          cmake --build build -j4 -- -k 0
       - name: Tests
         if: matrix.test
         run: ctest --test-dir build -j4 --timeout 1500 --output-on-failure

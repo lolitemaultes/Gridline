@@ -103,6 +103,10 @@ struct Entry {
 // Folders first, then by the key (ties by name, natural order: "Take 2" before "Take 10").
 void sortEntries(std::vector<Entry>& v, SortKey key, bool descending);
 bool naturalLess(const std::string& a, const std::string& b);
+// K-851: letters typed in the list. `typed`: what was typed within the last second; `current`: the chosen row or -1. The row to
+// choose, or -1 when nothing starts so. One letter, also pressed again and again, goes from the chosen row on to the next name with
+// it, and round; more than that goes to the first name that starts with it. Capitals and small letters are the same.
+int typedRow(const std::vector<Entry>& rows, int current, const std::string& typed);
 // "1.2 MB", "640 KB", "12 bytes".
 std::string sizeText(int64_t bytes);
 

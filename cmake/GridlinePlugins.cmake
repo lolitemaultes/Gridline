@@ -355,6 +355,7 @@ else()
 endif()
 
 # ---- tests: the bundles loaded by Gridline's own plugin host ----
+if(GL_TESTS)
 add_executable(gridline_tests_plugin_build tests/test_plugin_build.cpp)
 target_link_libraries(gridline_tests_plugin_build PRIVATE gridline_core)
 target_include_directories(gridline_tests_plugin_build PRIVATE tests)
@@ -492,12 +493,14 @@ if(UNIX)
   set_tests_properties(k567b_choke PROPERTIES TIMEOUT 600 ENVIRONMENT "GRIDLINE_NO_UPDATE_CHECK=1")
 endif()
 
+endif()  # GL_TESTS
+
 # K-484: every Suite and Suite Mini plugin as its own file per format.
 include(${CMAKE_CURRENT_LIST_DIR}/GridlineSingles.cmake)
 
 # K-309: the real .pkg of both suites from the plugin files this build made (built and taken apart,
 # its finish step run on a scratch Plug-Ins folder, every bundle it placed signed and verified).
-if(APPLE AND Python3_Interpreter_FOUND)
+if(GL_TESTS AND APPLE AND Python3_Interpreter_FOUND)
   foreach(sid gridline mini)
     add_test(NAME k309_real_installers_${sid} COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/release/suite-installer.py
              --real-test ${sid} ${GRIDLINE_SINGLES_DIR} $<TARGET_FILE:gridline> WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

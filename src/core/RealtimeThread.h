@@ -5,6 +5,10 @@
 
 namespace gl::threads {
 
+// False with GRIDLINE_NO_REALTIME=1. The environment is read by the first call only (NetBSD takes a lock for
+// that), so whoever starts a real-time thread asks here first, on its own thread.
+bool realtimeAllowed() noexcept;
+
 // Gives the calling thread real-time scheduling, best effort: false when the system refuses (Linux
 // without rtprio, for example) or GRIDLINE_NO_REALTIME=1 asks for normal priority. `index` is the
 // thread's place among its siblings (0 = the first): on the BSDs and Windows, which keep no CPU back

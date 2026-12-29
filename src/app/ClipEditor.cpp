@@ -5796,7 +5796,10 @@ void drawWindow(App& a) {
   ImGui::SetNextWindowSize(ImVec2(std::min(1340.0f, room.x - 60), std::min(760.0f, room.y - 16)), ImGuiCond_Appearing);
   ImGui::SetNextWindowPos(ImVec2(r0.x + room.x * 0.5f, r0.y + room.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
   if (gDevWinSize.x > 0) ImGui::SetNextWindowSize(std::exchange(gDevWinSize, ImVec2(0, 0)), ImGuiCond_Always);
-  ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(720.0f, room.x - 20), std::min(420.0f, room.y - 16)), ImVec2(1e6f, 1e6f));
+  // K-849: it opens at the size the user gave it, cut to this room; from then on it may be larger (on a second screen).
+  const ImGuiWindow* was = ImGui::FindWindowByName("###Audio clip");
+  const ImVec2 most = was && was->WasActive ? ImVec2(1e6f, 1e6f) : room;
+  ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(720.0f, room.x - 20), std::min(420.0f, room.y - 16)), most, ui::KeepUserSize);
   const std::string title = std::string(i18n::tr("Audio clip")) + "###Audio clip";
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   const bool vis = ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);

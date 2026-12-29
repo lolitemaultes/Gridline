@@ -97,7 +97,9 @@ std::vector<std::string> missingFiles(const Song& song);
 std::vector<std::string> missingAmong(const std::vector<std::string>& refs);  // the same over a list (from any thread)
 
 // Relative references (e.g. "Samples/kick.wav" in a zipped project) become
-// absolute against `baseDir` when the file exists there. Returns how many.
+// absolute against `baseDir` when the file exists there. So do full paths saved on
+// the other kind of system ("C:\..." on Linux and macOS, "/home/me" on Windows)
+// when the file lies beside the project. Returns how many.
 int resolveRelativePaths(Song& song, const std::string& baseDir);
 
 // A multisample map (.sfz) refers to more files, by paths of any shape: relative through folders,

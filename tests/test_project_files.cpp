@@ -397,6 +397,39 @@ static void testClaimedSizes() {
   expect(!ok && !err.empty() && thrown.empty(), "claimed sizes: the DAWproject is refused with a message (" + err + thrown + ")");
 }
 
+// K-808b: an archive that honestly expands to more than any project, preset or state holds. It filled the memory, with the window
+// standing still, and closed Gridline when the memory ran out. The limits are on the size it states, which the reader keeps to.
+static void testTooLarge() {
+  const std::string path = scratch + "/large.dawproject";
+  const std::string xml = "<Project version=\"1.0\"/>";
+  const auto write = [&](const std::string& name, const std::string& text, uint64_t claim) {
+    ZipWriter w;
+    expect(w.open(path) && w.add(name, std::vector<uint8_t>(text.begin(), text.end())) && w.close(), "too large: the archive is written");
+    std::ifstream in(fs::u8path(path), std::ios::binary);
+    std::string z((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const size_t dir = z.find("PK\x01\x02");
+    for (size_t k = 0; k < 4 && dir != std::string::npos; ++k) z[dir + 24 + k] = static_cast<char>((claim >> (8 * k)) & 0xFF);
+    std::ofstream(fs::u8path(path), std::ios::binary) << z;
+  };
+  std::vector<ZipEntry> entries;
+  std::vector<uint8_t> bytes;
+  std::string err;
+  write("a.bin", xml, 3000000000u);
+  bool read = readZipDirectory(path, entries) && entries.size() == 1 && readZipEntry(path, entries[0], bytes, &err);
+  expect(!read && err.find("too large") != std::string::npos,
+         "too large: 3 GB in memory is refused by its size (" + err + ")");
+  Song out;
+  err.clear();
+  write("project.xml", xml, 300000000u);
+  read = dawproject::importFile(path, scratch + "/large-audio", out, nullptr, &err);
+  expect(!read && err.find("too large") != std::string::npos, "too large: a 300 MB project.xml is refused by its size (" + err + ")");
+  write("project.xml", xml, xml.size());
+  err.clear();
+  dawproject::importFile(path, scratch + "/large-audio", out, nullptr, &err);
+  expect(err.find("too large") == std::string::npos, "too large: a small one is not (" + err + ")");
+}
+
 int main() {
   scratch = test::hermeticTestEnv("projfiles") + "/work";
   fs::create_directories(scratch);
@@ -406,5 +439,6 @@ int main() {
   testProjectEnd();
   testTrackSound();
   testClaimedSizes();
+  testTooLarge();
   return finish();
 }

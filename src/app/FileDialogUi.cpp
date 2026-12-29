@@ -1186,7 +1186,7 @@ void draw(App& a) {
       if (ImGui::IsKeyPressed(ImGuiKey_End)) to = n - 1;
     }
     if (!io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Backspace)) goUp(a, st);
-    // Typing jumps to the first name that starts with what was typed (within a second).
+    // Typing jumps to the name that starts with what was typed within a second; the same letter again goes on to the next one (K-851).
     if (!io.KeyCtrl && !io.KeySuper && !io.KeyAlt)
       for (int k = 0; k < io.InputQueueCharacters.Size; ++k) {
         const ImWchar ch = io.InputQueueCharacters[k];
@@ -1199,18 +1199,16 @@ void draw(App& a) {
         }
         if (a.now - st.typeaheadAt > 1.0) st.typeahead.clear();
         st.typeaheadAt = a.now;
-        if (ch < 128) st.typeahead += static_cast<char>(std::tolower(ch));
-        const std::string t = st.typeahead;
-        for (int r = 0; r < n; ++r)
-          if (lower(st.rows[static_cast<size_t>(r)].name).compare(0, t.size(), t) == 0) {
-            to = r;
-            break;
-          }
+        char typed[5];
+        ImTextCharToUtf8(typed, ch);
+        st.typeahead += typed;
+        if (const int r = filedlg::typedRow(st.rows, to, st.typeahead); r >= 0) to = r;
       }
     if (to != i && to >= 0 && to < n) {
       selectRow(a, st, st.rows[static_cast<size_t>(to)], true);
       st.scrollToSel = true;
       focusRow = to;
+      if (a11ytree::collecting() && !st.rowFocused) a11y::announcer().push(st.selected, a.now);  // (a focused row is read by itself)
     }
     if (::gl::keys::enterPressed()) {
       const int s = selectedIndex(st);

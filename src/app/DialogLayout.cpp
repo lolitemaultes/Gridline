@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <map>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include "../../third_party/imgui/imgui_internal.h"
@@ -478,12 +480,107 @@ ImVec2 FitDialogSize(ImVec2 want) {
   return ImVec2(want.x > 0 ? std::min(want.x, area.x) : want.x, want.y > 0 ? std::min(want.y, area.y) : want.y);
 }
 
+// K-849: the sizes the user gave the dialogs, by window name (what follows "###"), and their stored text.
+namespace {
+std::map<std::string, ImVec2> gDialogSizes;
+std::string gDialogSizesText;
+
+void writeDialogSizes() {
+  gDialogSizesText.clear();
+  for (const auto& [name, s] : gDialogSizes)
+    gDialogSizesText += name + "=" + std::to_string(static_cast<int>(s.x)) + "x" + std::to_string(static_cast<int>(s.y)) + "\n";
+}
+
+std::string dialogKey(const ImGuiWindow* w) {
+  const char* id = std::strstr(w->Name, "###");
+  return id ? id + 3 : w->Name;
+}
+
+void noteDialogSize(const ImGuiWindow* w, ImVec2 from, ImVec2 to) {
+  const bool x = std::fabs(to.x - from.x) >= 1.0f, y = std::fabs(to.y - from.y) >= 1.0f;
+  if (!x && !y) return;
+  const auto [it, fresh] = gDialogSizes.try_emplace(dialogKey(w), to);
+  // Only the side that was dragged: the other may be cut to a small screen just now.
+  if (!fresh && x) it->second.x = to.x;
+  if (!fresh && y) it->second.y = to.y;
+  writeDialogSizes();
+}
+
+// Is the user resizing `w`: its grip or edge held, double-clicked (fitted), or with the keyboard?
+bool userResizes(const ImGuiContext& g, ImGuiWindow* w) {
+  if (g.NavWindowingTarget && g.NavWindowingTarget->RootWindowDockTree == w) return true;
+  if (g.IO.MouseClickedCount[0] >= 2 || (g.IO.MouseDown[0] && g.IO.MouseClickedLastCount[0] >= 2)) return true;
+  if (!g.ActiveId || g.ActiveIdWindow != w) return false;
+  for (int i = 0; i < 4; ++i)
+    if (g.ActiveId == ImGui::GetWindowResizeCornerID(w, i) || g.ActiveId == ImGui::GetWindowResizeBorderID(w, static_cast<ImGuiDir>(i))) return true;
+  return false;
+}
+
+}  // namespace
+
+// Dear ImGui asks for the size of a window with constraints several times a frame, in its Begin (also only
+// to measure). The first time in a frame CurrentSize is what the last frame left: another size than that
+// frame began with, while the user resizes, is the user's.
+void KeepUserSize(ImGuiSizeCallbackData* data) {
+  const ImGuiContext& g = *GImGui;
+  ImGuiWindow* w = g.CurrentWindow;
+  if (!w || w->DockIsActive) return;
+  if (w->Flags & (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_Popup | ImGuiWindowFlags_ChildWindow)) return;
+  const bool forced = g.NextWindowData.SizeCond == ImGuiCond_Always;
+  const ImRect& fit = g.NextWindowData.SizeConstraintRect;
+  if (w->Appearing) {
+    const auto it = gDialogSizes.find(dialogKey(w));
+    if (!forced && it != gDialogSizes.end()) data->DesiredSize = ImClamp(it->second, fit.Min, fit.Max);
+    return;
+  }
+  struct Last {
+    int frame = -1;
+    ImVec2 size;            // as the frame began
+    bool desktop = false;  // a window of its own (detached) that the desktop resized in that frame
+  };
+  static std::map<const ImGuiWindow*, Last> last;  // (by window: a host can hold several Gridlines)
+  Last& l = last[w];
+  if (l.frame == g.FrameCount) return;
+  if (l.frame == g.FrameCount - 1 && !forced && (l.desktop || userResizes(g, w))) noteDialogSize(w, l.size, data->CurrentSize);
+  l.frame = g.FrameCount;
+  l.size = ImClamp(data->CurrentSize, fit.Min, fit.Max);
+  l.desktop = w->ViewportOwned && w->Viewport && w->Viewport->PlatformRequestResize;
+}
+
+const std::string& DialogSizes() { return gDialogSizesText; }
+
+void SetDialogSizes(const std::string& text) {
+  gDialogSizes.clear();
+  for (size_t at = 0; at < text.size();) {
+    const size_t end = std::min(text.find('\n', at), text.size());
+    const std::string line = text.substr(at, end - at);
+    at = end + 1;
+    const size_t eq = line.rfind('=');
+    int w = 0, h = 0;
+    if (eq == std::string::npos || eq == 0 || std::sscanf(line.c_str() + eq + 1, "%dx%d", &w, &h) != 2) continue;
+    if (w < 1 || h < 1 || w > 20000 || h > 20000) continue;
+    gDialogSizes[line.substr(0, eq)] = ImVec2(static_cast<float>(w), static_cast<float>(h));
+  }
+  gDialogSizesText = text;  // (as stored: compared with the setting each frame)
+}
+
+bool SyncDialogSizes(const std::string& stored, std::string& seen) {
+  if (stored != seen) {
+    SetDialogSizes(seen = stored);
+    return false;
+  }
+  if (gDialogSizesText == seen || ImGui::IsMouseDown(ImGuiMouseButton_Left)) return false;
+  seen = gDialogSizesText;
+  return true;
+}
+
 void PlaceNextDialog(ImVec2 want, ImGuiCond cond, ImVec2 minSize) {
   const ImVec2 area = DialogArea();
   ImGui::SetNextWindowPos(dialogAnchor().centre, cond, ImVec2(0.5f, 0.5f));
   const ImVec2 size = FitDialogSize(want);
   if (size.x > 0 || size.y > 0) ImGui::SetNextWindowSize(size, cond);
-  ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(minSize.x, area.x), std::min(minSize.y, area.y)), area);
+  const bool keeps = want.x > 0 && want.y > 0 && cond == ImGuiCond_Appearing;
+  ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(minSize.x, area.x), std::min(minSize.y, area.y)), area, keeps ? KeepUserSize : nullptr);
 }
 
 namespace {

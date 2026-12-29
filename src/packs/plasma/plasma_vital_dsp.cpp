@@ -1922,6 +1922,8 @@ bool importVitalBytes(const std::vector<uint8_t>& bytes, const std::string& file
   return vital::importVitalJson(root, fs::u8path(fileName).stem().u8string(), out, rep);
 }
 
+static constexpr size_t kMostPresetBytes = size_t{128} << 20;  // of a preset file, and of a preset in a bank
+
 bool importVitalPreset(const std::string& path, PluginState& out, ImportReport& rep) {
   rep = ImportReport{};
   std::ifstream f(fs::u8path(path), std::ios::binary);
@@ -1934,7 +1936,7 @@ bool importVitalPreset(const std::string& path, PluginState& out, ImportReport& 
     rep.error = "the file is empty";
     return false;
   }
-  if (bytes.size() > (size_t(128) << 20)) {
+  if (bytes.size() > kMostPresetBytes) {
     rep.error = "the file is too large";
     return false;
   }
@@ -1969,7 +1971,7 @@ bool importVitalBankEntry(const std::string& bankPath, const std::string& entryN
   for (const auto& e : entries) {
     if (e.name == entryName && !e.dir() && !e.encrypted) {
       std::vector<uint8_t> bytes;
-      if (!readZipEntry(bankPath, e, bytes, &zerr)) {
+      if (!readZipEntry(bankPath, e, bytes, &zerr, kMostPresetBytes)) {
         rep.error = zerr.empty() ? "could not read entry from Vital bank" : zerr;
         return false;
       }

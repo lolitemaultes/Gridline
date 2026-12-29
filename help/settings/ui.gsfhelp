@@ -159,6 +159,16 @@ status: draft
 ---
 
 --- topic
+id: settings/ui/dialogSizes
+kind: setting
+title: Window size
+summary: The sizes you gave Settings and other resizable windows; Reset window layout clears them.
+keywords: [window, size, resize, reset]
+tags: [settings]
+status: draft
+---
+
+--- topic
 id: settings/ui/editorZoom
 kind: setting
 title: Editor size per plugin

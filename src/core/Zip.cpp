@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <new>
 
 namespace fs = std::filesystem;
 
@@ -831,23 +832,29 @@ bool streamEntry(remotefs::ByteSource& src, const ZipEntry& e, const remotefs::R
 
 }  // namespace
 
-bool readZipEntry(const std::string& path, const ZipEntry& e, std::vector<uint8_t>& out, std::string* err) {
+bool readZipEntry(const std::string& path, const ZipEntry& e, std::vector<uint8_t>& out, std::string* err, uint64_t most) {
   std::string oe;
   auto src = remotefs::openFile(path, &oe);
   if (!src) return fail(err, "cannot open " + path);
   out.clear();
+  if (e.size > most) return fail(err, "too large (" + std::to_string(e.size >> 20) + " MB, at most " + std::to_string(most >> 20) + " MB): " + e.name);
   // K-808: both sizes are what the archive claims, so this is only a head start: what the bytes really in the file can
   // expand to, and at most 64 MB (`out` grows by itself beyond that). streamEntry refuses an entry that is not all there.
-  constexpr uint64_t kHeadStart = 64u * 1024u * 1024u;
-  const uint64_t packed = std::min<uint64_t>(e.packed, static_cast<uint64_t>(std::max<int64_t>(src->size(), 0)));  // (so * 1032 cannot wrap)
-  out.reserve(static_cast<size_t>(std::min({e.size, packed * 1032 + 1024, kHeadStart})));
-  std::vector<uint8_t> chunk(remotefs::kReadChunk);
-  return streamEntry(*src, e, {}, chunk,
-                     [&](const uint8_t* p, size_t n) {
-                       out.insert(out.end(), p, p + n);
-                       return true;
-                     },
-                     err);
+  try {
+    constexpr uint64_t kHeadStart = 64u * 1024u * 1024u;
+    const uint64_t packed = std::min<uint64_t>(e.packed, static_cast<uint64_t>(std::max<int64_t>(src->size(), 0)));  // (so * 1032 cannot wrap)
+    out.reserve(static_cast<size_t>(std::min({e.size, packed * 1032 + 1024, kHeadStart})));
+    std::vector<uint8_t> chunk(remotefs::kReadChunk);
+    return streamEntry(*src, e, {}, chunk,
+                       [&](const uint8_t* p, size_t n) {
+                         out.insert(out.end(), p, p + n);
+                         return true;
+                       },
+                       err);
+  } catch (const std::bad_alloc&) {
+    std::vector<uint8_t>().swap(out);
+    return fail(err, "not enough memory for " + e.name);
+  }
 }
 
 bool extractZipEntries(remotefs::ByteSource& src, const std::vector<ZipEntry>& entries, const std::string& dir, std::vector<std::string>* files,

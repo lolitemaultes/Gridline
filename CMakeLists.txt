@@ -177,6 +177,13 @@ if(GRIDLINE_DEV_LAYOUTS)  # read by this file only
 endif()
 # GUI tests (the off-screen app runs) need a display; headless CI runners turn them off.
 option(GRIDLINE_GUI_TESTS "Register the tests that open (hidden) application windows" ON)
+# Every test program, probe and test-only library, about 1,000 build steps. OFF for packages, which run none of them: what is
+# installed stays the same (tests/k852_no_tests.py). CMake's own -DBUILD_TESTING=OFF does it too.
+option(GRIDLINE_BUILD_TESTS "Build and register the tests" ON)
+set(GL_TESTS ${GRIDLINE_BUILD_TESTS})
+if(DEFINED BUILD_TESTING AND NOT BUILD_TESTING)
+  set(GL_TESTS OFF)
+endif()
 
 # ---- core + engine (no UI dependencies) ----
 # Plugin packs (src/packs/<pack>/): *_info/*_dsp go into the core library, *_ui into the app.
@@ -425,6 +432,9 @@ if(GRIDLINE_BUILD_BRIDGE32)
   target_compile_options(gridline-bridge32 PRIVATE ${GL_WARN})
 endif()
 
+find_package(Python3 COMPONENTS Interpreter QUIET)  # (the screen-reader bridge's licence check needs it too)
+
+if(GL_TESTS)
 add_executable(gridline_tests tests/test_engine.cpp)
 target_link_libraries(gridline_tests PRIVATE gridline_core)
 add_executable(gridline_tests_m1 tests/test_m1.cpp)
@@ -3179,6 +3189,8 @@ set_tests_properties(urlimport_network PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 7
 # J-109: Stop releases every sound outside the song; Stop twice (panic) silences tails too.
 add_executable(gridline_tests_j109 tests/test_j109.cpp)
 target_link_libraries(gridline_tests_j109 PRIVATE gridline_core)
+endif()  # GL_TESTS
+
 # backtrace() for the allocation-stack aid lives in libexecinfo on the BSDs (and musl with it installed).
 include(CheckSymbolExists)
 find_library(GL_EXECINFO_LIB execinfo)
@@ -3192,6 +3204,7 @@ unset(CMAKE_REQUIRED_LIBRARIES)
 if(GL_EXECINFO_LIB AND GL_HAVE_BACKTRACE)
   target_link_libraries(gridline_core INTERFACE ${GL_EXECINFO_LIB})
 endif()
+if(GL_TESTS)
 if(GL_HAVE_BACKTRACE)
   target_compile_definitions(gridline_tests_j109 PRIVATE GL_HAVE_BACKTRACE=1)
   if(GL_EXECINFO_LIB)
@@ -3950,6 +3963,16 @@ add_test(NAME k474_m9_dispatch COMMAND gridline_tests_k474_m9 dispatch WORKING_D
 add_test(NAME k474_m9_dispatchtime COMMAND gridline_tests_k474_m9 dispatchtime WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-476 report: a sandboxed plugin's parameters read back as the plugin has them.
 add_test(NAME k474_m9_readback COMMAND gridline_tests_k474_m9 readback WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-703: shared memory a killed Gridline left stops no plugin, and is taken away.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(gridline_tests_k703 tests/test_k703_leftovers.cpp)
+  target_link_libraries(gridline_tests_k703 PRIVATE gridline_core ${CMAKE_DL_LIBS})
+  target_include_directories(gridline_tests_k703 PRIVATE tests src)
+  target_compile_options(gridline_tests_k703 PRIVATE ${GL_WARN})
+  target_compile_definitions(gridline_tests_k703 PRIVATE GRIDLINE_CLAP_HEAVYPLUG="${GRIDLINE_CLAP_HEAVYPLUG}" GRIDLINE_CLI_EXE="$<TARGET_FILE:gridline>")
+  add_dependencies(gridline_tests_k703 gridline_clap_heavyplug gridline)
+  add_test(NAME k703_leftovers COMMAND gridline_tests_k703 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()
 # K-546 Phase 2: the fixes' tests (heavy CLAP test plugin). parkcpu measures real CPU: perf label, alone.
 add_executable(gridline_tests_k546 tests/test_k546.cpp)
 target_link_libraries(gridline_tests_k546 PRIVATE gridline_core ${CMAKE_DL_LIBS})
@@ -4169,6 +4192,8 @@ target_compile_options(gridline_track_receipt_fixture PRIVATE ${GL_WARN})
 # on a shared machine.
 set_tests_properties(test_seltmann_restretch test_seltmann_lifetime PROPERTIES RUN_SERIAL TRUE)
 
+endif()  # GL_TESTS
+
 # ---- desktop application (SDL2 + OpenGL 3 + Dear ImGui) ----
 # GRIDLINE_BUNDLED_SDL2=ON builds SDL2 from source as a static library (Windows, the macOS
 # universal2 release, any system without SDL2 development files). Otherwise the system SDL2.
@@ -4274,7 +4299,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_link_libraries(imgui PUBLIC OpenGL::GL ${CMAKE_DL_LIBS})
 
   # GitHub #105: sdl2-compat is asked for the display scale on native Wayland while SDL starts.
-  if(NOT APPLE AND NOT WIN32)
+  if(GL_TESTS AND NOT APPLE AND NOT WIN32)
     add_executable(gridline_tests_wayland_scale tests/test_wayland_scale.cpp src/app/VideoDriver.cpp)
     target_link_libraries(gridline_tests_wayland_scale PRIVATE gridline_core imgui)
     target_include_directories(gridline_tests_wayland_scale PRIVATE src tests)
@@ -4363,6 +4388,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   set_target_properties(gridline_wordmarks PROPERTIES POSITION_INDEPENDENT_CODE ON)
   set(GRIDLINE_ICON_OBJS_NO_WORDMARKS $<TARGET_OBJECTS:gridline_icons> $<TARGET_OBJECTS:gridline_nanosvg>)
   set(GRIDLINE_ICON_OBJS ${GRIDLINE_ICON_OBJS_NO_WORDMARKS} $<TARGET_OBJECTS:gridline_wordmarks>)
+  if(GL_TESTS)
   # Q-13 tests: the atlas builds, every icon has its SVG, re-rasterisation on a scale change only.
   add_executable(gridline_tests_icons tests/test_icons.cpp ${GRIDLINE_ICON_OBJS})
   target_link_libraries(gridline_tests_icons PRIVATE imgui_core Threads::Threads)
@@ -4702,6 +4728,8 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_compile_options(gridline_tests_k112_grid_gaps PRIVATE ${GL_WARN})
   add_test(NAME k112_grid_gaps COMMAND gridline_tests_k112_grid_gaps WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
+  endif()  # GL_TESTS
+
   # The interface (every window and editor) is compiled once and used by the
   # application and by the plugin build (PH-09). main.cpp and PluginWindow.cpp
   # (SDL windows), Viewports.cpp (J-113: detached windows) and LiveResize.cpp (J-116) belong to the application only.
@@ -4737,11 +4765,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   add_library(gridline_appicon OBJECT src/app/AppIconImage.cpp ${GRIDLINE_APP_ICON_DATA})
   target_include_directories(gridline_appicon PRIVATE src/app)
   target_compile_options(gridline_appicon PRIVATE ${GL_WARN})
+  if(GL_TESTS)
   add_executable(gridline_tests_app_icon tests/test_app_icon.cpp $<TARGET_OBJECTS:gridline_appicon>)
   target_link_libraries(gridline_tests_app_icon PRIVATE gridline_stbimage)
   target_include_directories(gridline_tests_app_icon PRIVATE src tests)
   target_compile_options(gridline_tests_app_icon PRIVATE ${GL_WARN})
   add_test(NAME k14_app_icon COMMAND gridline_tests_app_icon WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  endif()  # GL_TESTS
   add_executable(gridline-app src/app/main.cpp src/app/PluginWindow.cpp src/app/Viewports.cpp src/app/LiveResize.cpp src/app/GlRecovery.cpp src/app/VideoDriver.cpp src/app/OpenDocuments.cpp src/app/WindowActivate.cpp src/app/GamepadSdl.cpp src/app/AraWindowSdl.cpp src/app/CpuReport.cpp src/app/EndlessDragSdl.cpp src/app/DragOut.cpp src/app/DragOutX11.cpp $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS}
                               src/app/AppIcon.cpp src/app/LinuxGestures.cpp $<TARGET_OBJECTS:gridline_appicon>)
   target_link_libraries(gridline-app PRIVATE gridline_core imgui rtmidi)
@@ -4778,6 +4808,7 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
       COMMENT "Assembling Gridline.app")
   endif()
 
+  if(GL_TESTS)
   if(GRIDLINE_GUI_TESTS)
     # K-157 (GitHub issue #33): the main window is an ordinary top-level window. On X11 the test
     # runs its own Xvfb and a minimal window manager that decides floating as tiling managers do.
@@ -4977,6 +5008,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/j83_mixer_wheel -P ${CMAKE_SOURCE_DIR}/tests/j83_mixer_wheel.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(j83_mixer_wheel PROPERTIES TIMEOUT 300)
+    # K-848 (GitHub #115): Shift + wheel over a fader or effect list scrolls the strips; over a knob it stays the fine step.
+    if(Python3_FOUND)
+      add_test(NAME k848_shift_wheel
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k848_shift_wheel_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k848_shift_wheel)
+      set_tests_properties(k848_shift_wheel PROPERTIES TIMEOUT 300)
+    endif()
 
     # Mixer selection: Ctrl+A only with the mixer focused, a reset covers the selected tracks, the wheel scrolls the strips (docked and detached).
     add_test(NAME k176_mixer_select_app
@@ -7703,6 +7741,11 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k539_send_panlaw_app.py $<TARGET_FILE:gridline-app>
                      ${CMAKE_BINARY_DIR}/k539_send_panlaw)
     set_tests_properties(k539_send_panlaw_app PROPERTIES TIMEOUT 600 LABELS gui)
+    # K-849: a window opens at the size the user gave it (every resizable dialog; also after a restart, on a small screen)
+    add_test(NAME k849_settings_size_app
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k849_settings_size_app.py $<TARGET_FILE:gridline-app>
+                     ${CMAKE_BINARY_DIR}/k849_settings_size)
+    set_tests_properties(k849_settings_size_app PROPERTIES TIMEOUT 600 LABELS gui)
     add_test(NAME k544_settings_sections_app
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k544_settings_sections_app.py $<TARGET_FILE:gridline-app>
                      ${CMAKE_BINARY_DIR}/k544_settings_sections)
@@ -8814,6 +8857,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_rename_boxes
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k475_rename_boxes_app PROPERTIES TIMEOUT 300)
+    # K-475: Export asks before it writes over a file; both files stay unless the answer is Replace.
+    add_test(NAME k475_export_existing_app
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_export_existing_app.py $<TARGET_FILE:gridline-app>
+                     ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_export_existing $<TARGET_FILE:gridline>
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k475_export_existing_app PROPERTIES TIMEOUT 600)
     # K-475: every page of Settings has names for a screen reader.
     add_test(NAME k475_settings_names_app
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_settings_names_app.py $<TARGET_FILE:gridline-app>
@@ -8842,6 +8891,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k475_file_dialog
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k475_file_dialog_app PROPERTIES TIMEOUT 300)
+    # K-851 (issue 118): letters in the list: the same one again goes on to the next name.
+    add_test(NAME k851_dialog_letters_app
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k851_dialog_letters_app.py $<TARGET_FILE:gridline-app>
+                     ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k851_dialog_letters
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(k851_dialog_letters_app PROPERTIES TIMEOUT 300)
     # K-475: a control keeps its id in the accessibility tree while its tooltip, or a popup it opened, is up.
     add_test(NAME k475_tooltip_id_app
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k475_tooltip_id_app.py $<TARGET_FILE:gridline-app>
@@ -9211,6 +9266,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      ${CMAKE_BINARY_DIR}/k538_clip_lamp_app
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k538_clip_lamp_app PROPERTIES TIMEOUT 600 LABELS gui)
+    # K-813: an unlit lamp is unlit in every control style (Settings > MIDI; three looks, 100/200%).
+    add_test(NAME unlit_led_app
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/unlit_led_app.py $<TARGET_FILE:gridline-app>
+                     ${CMAKE_BINARY_DIR}/unlit_led_app
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(unlit_led_app PROPERTIES TIMEOUT 900 LABELS gui)
     # K-677: cut texts, wrong left edges and long lines in seven windows (see the test), Dark/Light, 100/200%, six languages.
     add_test(NAME k677_window_texts_app
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k677_window_texts_app.py $<TARGET_FILE:gridline-app>
@@ -9964,6 +10025,8 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
     message(STATUS "MIDI real-device test registered (GRIDLINE_MIDI_REAL=1)")
   endif()
 
+  endif()  # GL_TESTS
+
   include(cmake/GridlinePlugins.cmake)  # PH-09: Gridline.clap / Gridline.vst3
 
   if(WIN32)
@@ -10107,6 +10170,13 @@ if(UNIX AND NOT APPLE)
 endif()
 
 
+if(GL_TESTS)
+# K-852: a build without tests (GRIDLINE_BUILD_TESTS=OFF) has none left in it and makes the installed files the same way.
+if(CMAKE_GENERATOR STREQUAL "Ninja" AND Python3_Interpreter_FOUND)
+  add_test(NAME k852_no_tests COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k852_no_tests.py ${CMAKE_SOURCE_DIR}
+           ${CMAKE_BINARY_DIR} ${CMAKE_BINARY_DIR}/k852_no_tests ${CMAKE_MAKE_PROGRAM})
+  set_tests_properties(k852_no_tests PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+endif()
 # K-172: no button keeps the toggle-on look switched on for good (a main action is a primary button).
 add_test(NAME k172_primary_audit COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/src -P ${CMAKE_SOURCE_DIR}/tests/k172_primary_audit.cmake)
 
@@ -10156,4 +10226,4 @@ if(GL_ALL_TESTS AND NOT GRIDLINE_TEST_TIMEOUT_SCALE EQUAL 1)
     endif()
   endforeach()
 endif()
-
+endif()  # GL_TESTS

@@ -687,7 +687,7 @@ void stripSlots(App& a, const MixerTrack& t, ImVec2 p, float w, bool wide) {
   const int maxOff = std::max(0, total - shown);
   float& off = gSlotScroll[t.id];
   if (const char* e = std::getenv("GL_K525_STRIPSCROLL")) off = static_cast<float>(std::atoi(e));  // (dev: mockups)
-  if (boxHov && maxOff > 0 && ImGui::GetIO().MouseWheel != 0 && !keys::modifierExact("mixer.slotListWheelMove")) {
+  if (boxHov && maxOff > 0 && ImGui::GetIO().MouseWheel != 0 && !keys::modifierExact("mixer.slotListWheelMove") && !ui::wheelShiftSideways()) {
     off -= ImGui::GetIO().MouseWheel;
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     ui::wheelClaim();  // the list scrolls, not the mixer under it
@@ -2790,6 +2790,7 @@ void drawMixer(App& a) {
   gMixerStripsScrollX = ImGui::GetScrollX();
   gStripRects.clear();
   {
+    ui::WheelPolicyScope stripsWheel(wheelScrolls, !column);  // K-848: over the wide mixer's strips, Shift + wheel is wheelScrollStrips'
     StripCtx ctx;
     ctx.focus = sel;
     ctx.dims = stripDims(column ? ml.stripW : wd.stripW);  // (the inserts' width; the master draws with it too)

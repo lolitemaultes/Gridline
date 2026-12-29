@@ -7,8 +7,8 @@
 // kHang seconds and then fail, everything else goes to the system. No packet leaves this computer.
 #include <chrono>
 #include <cstdio>
-#include "Check.h"
 #if defined(GRIDLINE_COLLAB_NET) && defined(__linux__)
+#include "Check.h"  // only here: elsewhere its helpers would be unused, a warning (an error in CI)
 #include <dlfcn.h>
 #include <arpa/inet.h>
 #include <netdb.h>

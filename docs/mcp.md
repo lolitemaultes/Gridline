@@ -268,7 +268,7 @@ Files (need the same switch; only inside the project and export folders):
 
 | Tool | What it does |
 |---|---|
-| `render_audio` | song or pattern to a 16 or 24-bit WAV, with its loudness; a 5.1 or 7.1 project folded to stereo, with every speaker's channel, or for headphones (`surround`) |
+| `render_audio` | song or pattern to a 16 or 24-bit WAV, with its loudness; a 5.1 or 7.1 project folded to stereo, with every speaker's channel, or for headphones (`surround`). A file that is there already is kept: the call is refused unless `replace` is true |
 | `export_project` | MIDI (song or one pattern), FL Studio `.flp`, FL Studio zipped loop package; `gridline_plugins` (`fallback`, `suite`, `render`) says how Gridline plugins without an FL Studio counterpart are written |
 | `save_project` | save, or save as a new `.gridline` |
 | `render_in_place` | clips, playlist tracks or mixer tracks as audio clips, one undo step; the files go into the project's `Rendered` folder |

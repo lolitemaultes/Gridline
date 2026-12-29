@@ -145,6 +145,30 @@ std::vector<std::string> markerAreaFileNames(const std::vector<MarkerArea>& area
   return out;
 }
 
+namespace {
+// The export of area `i`: with a split on, in its own folder.
+ExportSettings areaSettings(const ExportSettings& s, const MarkerArea& area, const std::string& name) {
+  ExportSettings a = s;
+  a.render.scope = RenderScope::Range;
+  a.render.start = area.start;
+  a.render.end = area.end;
+  a.baseName = name;
+  if (s.splitMixer || s.splitPlaylist || s.splitPlaylistGroups) a.folder = (fs::path(s.folder) / name).string();
+  return a;
+}
+}  // namespace
+
+std::vector<std::string> plannedMarkerAreaFiles(const Song& song, const ExportSettings& s, const std::vector<MarkerArea>& areas,
+                                                const std::vector<std::string>& names) {
+  std::vector<std::string> files;
+  for (size_t i = 0; i < std::min(areas.size(), names.size()); ++i) {
+    ExportSettings a = areaSettings(s, areas[i], names[i]);
+    afterThese(a, files);
+    for (std::string& f : plannedExportFiles(areaSong(song, areas[i]), a)) files.push_back(std::move(f));
+  }
+  return files;
+}
+
 ExportOutcome runMarkerAreaExport(const Song& song, const ExportSettings& s, const std::vector<MarkerArea>& areas, const std::vector<std::string>& names,
                                   const std::function<void(double, const std::string&)>& progress, const std::atomic<bool>* cancel,
                                   std::vector<MarkerAreaResult>* perArea) {
@@ -163,12 +187,8 @@ ExportOutcome runMarkerAreaExport(const Song& song, const ExportSettings& s, con
       break;
     }
     const MarkerArea& area = areas[i];
-    ExportSettings a = s;
-    a.render.scope = RenderScope::Range;
-    a.render.start = area.start;
-    a.render.end = area.end;
-    a.baseName = names[i];
-    if (split) a.folder = (fs::path(s.folder) / names[i]).string();  // one folder per area
+    ExportSettings a = areaSettings(s, area, names[i]);
+    afterThese(a, out.files);
     const std::string what = "Area " + std::to_string(i + 1) + " of " + std::to_string(n) + " (" + area.name + ")";
     const Song played = areaSong(song, area);
     ExportOutcome o = runExport(played, a, [&](double p, const std::string& st) {

@@ -9,6 +9,10 @@ undo step and reaches collaborators. When the rack scrolls (many channels, or a 
 wheel scrolls the rack: click the number first, or hold Ctrl (Cmd on macOS) while scrolling, as for the
 pan and volume knobs.
 
+Shift+wheel scrolls a long pattern's steps sideways, over the steps and the mixer track number too.
+When Settings > Interface > **Wheel over controls** lets the wheel adjust the controls, Shift+wheel
+over a pan or volume knob is the knob's fine step.
+
 ## Rack size and name width
 
 **Rack size** in the rack's menu makes the rows **Normal** (26 px, as before), **Large** (32 px) or
