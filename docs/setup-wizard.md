@@ -21,9 +21,10 @@ and **Skip** closes it.
    wizard. On a dark look, **High-contrast white text and icons** makes text brighter. Accent colour,
    contrast and hue can be changed later in the theme settings (see [Themes](themes.md)).
 3. **Audio: Audio output and plugins.** Pick the **Output device**, **Sample rate** and **Buffer
-   size**, and press **Test tone** under **Sound check** to hear that sound comes out. **Scan installed
-   plugins now** looks for your installed plugins; it runs in the background, and you can scan again
-   later from the plugin manager.
+   size**, and press **Test tone** under **Sound check** to hear that sound comes out (**Settings >
+   Audio > Test speakers** plays a longer tone on each side). **Scan installed plugins now** looks
+   for your installed plugins; it runs in the background, and you can scan again later from the
+   plugin manager.
 4. **Start: Ready to make music.** **Open the demo and start the guided tour** loads the built-in demo
    song and starts the tour; **Start empty project** opens a blank project; **Finish** closes the
    wizard and keeps your workspace as it is.

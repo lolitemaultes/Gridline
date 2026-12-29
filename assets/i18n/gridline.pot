@@ -9281,7 +9281,7 @@ msgstr ""
 msgid "Layers can only hold instrument channels"
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/core/Toolbar.cpp src/core/TrackIconSet.cpp src/packs/modulation/modulation_cvin_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/terrace/terrace_ui.cpp
+#: src/app/ContextMenus.cpp src/app/SpeakerTestUi.cpp src/core/Toolbar.cpp src/core/TrackIconSet.cpp src/packs/modulation/modulation_cvin_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/terrace/terrace_ui.cpp
 msgid "Left"
 msgstr ""
 
@@ -9893,7 +9893,7 @@ msgstr ""
 msgid "Riff generator..."
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/core/Toolbar.cpp src/core/TrackIconSet.cpp src/packs/modulation/modulation_cvin_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/terrace/terrace_ui.cpp
+#: src/app/ContextMenus.cpp src/app/SpeakerTestUi.cpp src/core/Toolbar.cpp src/core/TrackIconSet.cpp src/packs/modulation/modulation_cvin_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/terrace/terrace_ui.cpp
 msgid "Right"
 msgstr ""
 
@@ -21033,7 +21033,7 @@ msgstr ""
 msgid "Bend range"
 msgstr ""
 
-#: src/app/MidiUi.cpp src/app/MixerView.cpp src/packs/chater/chater_pages_ui.cpp src/packs/terrace/terrace_columns.inc
+#: src/app/MidiUi.cpp src/app/MixerView.cpp src/app/SpeakerTestUi.cpp src/packs/chater/chater_pages_ui.cpp src/packs/terrace/terrace_columns.inc
 msgid "Both"
 msgstr ""
 
@@ -31139,6 +31139,26 @@ msgstr ""
 
 #: src/app/SoundThemeUi.cpp
 msgid "Sound theme"
+msgstr ""
+
+#: src/app/SpeakerTestUi.cpp
+msgid "Plays a test tone on both speakers for a few seconds"
+msgstr ""
+
+#: src/app/SpeakerTestUi.cpp
+msgid "Plays a test tone on the left speaker for a few seconds"
+msgstr ""
+
+#: src/app/SpeakerTestUi.cpp
+msgid "Plays a test tone on the right speaker for a few seconds"
+msgstr ""
+
+#: src/app/SpeakerTestUi.cpp
+msgid "Stops the test tone"
+msgstr ""
+
+#: src/app/SpeakerTestUi.cpp
+msgid "Test speakers"
 msgstr ""
 
 #: src/app/SpeechUi.cpp

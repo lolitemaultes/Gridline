@@ -68,6 +68,7 @@
 #include "Theme.h"
 #include "MidiUi.h"
 #include "SettingsPages.h"
+#include "SpeakerTestUi.h"
 #include "PluginFoldersUi.h"
 #include "SmoothScrollUi.h"
 #include "McpUi.h"
@@ -184,6 +185,7 @@ void settingsPageBody(App& a, int& page, float fieldW) {
     const bool jackMode = !asioMode && jackui::backendRow(a, fieldW);  // K-357
     if (asioMode) asioui::deviceRows(a, fieldW);
     if (jackMode) jackui::deviceRows(a, fieldW);
+    if (asioMode || jackMode) speakertestui::row(a);
     if (!asioMode && !jackMode) {
       formLabel("Output device");
       if (ui::BeginCombo("##dev", a.audioDevice.empty() ? "System default" : a.audioDevice.c_str(), fieldW)) {
@@ -193,6 +195,7 @@ void settingsPageBody(App& a, int& page, float fieldW) {
           if (ImGui::Selectable(d.c_str(), d == a.audioDevice)) ui::confirmAudioDevice(a, d);
         ImGui::EndCombo();
       }
+      speakertestui::row(a);
       // K-112b checkpoint 35: one option row each (a pop-up menu in the Smooth layout).
       const int rates[] = {44100, 48000, 88200, 96000};
       formLabel("Sample rate");
@@ -1625,6 +1628,7 @@ void drawDialogs(App& a) {
   harmonyui::drawWindows(a);  // K-102: the chord popover, typing field and key editor
   melodyui::drawWindow(a);    // K-102: the melody generator's phrase card
   settingsWindow(a);
+  speakertestui::tick(a);
   infoWindow(a);
   exportui::draw(a);
   renderui::draw(a);  // K-254: render to audio

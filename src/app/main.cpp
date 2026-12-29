@@ -143,6 +143,7 @@
 #include "../core/SetupTour.h"
 #include "../core/SingleInstance.h"
 #include "SetupWizardUi.h"
+#include "SpeakerTestUi.h"
 #include "GuidedTourUi.h"
 #include "WindowActivate.h"
 #include "WindowRaise.h"
@@ -237,6 +238,12 @@ namespace {
 SDL_AudioDeviceID gDevice = 0;
 SDL_AudioDeviceID gInDevice = 0;  // capture (J-8)
 uisound::Player* gUiSounds = nullptr;  // J-48: interface sounds, mixed after the master
+SpeakerTest* gSpeakerTest = nullptr;   // GitHub #114: Test speakers, mixed at the same place
+
+void mixOnTop(float* interleaved, int frames, double rate) {
+  if (gUiSounds) gUiSounds->mix(interleaved, frames);
+  if (gSpeakerTest) gSpeakerTest->mix(interleaved, frames, rate);
+}
 
 // MIDI-1118: hidden and scripted runs (--hidden, --dev-input, --screenshot: tests and tools) open
 // no system MIDI ports, so the user's keyboard or stray device traffic never reaches a test; tests
@@ -434,14 +441,14 @@ void audioCallback(void* user, Uint8* stream, int len) {
     if (loopbackSim) keepLoopbackOutput(out, frames, 2);  // K-123: what the simulated cable carries back (the song only)
     // Interface sounds go on top of the finished output: outside the song mixer,
     // so they are never recorded, rendered or metered.
-    if (gUiSounds) gUiSounds->mix(out, frames);
+    mixOnTop(out, frames, eng->sampleRate());
   } else {
     eng->processInterleaved(out, frames, chans);
-    if (gUiSounds && 2 * static_cast<size_t>(frames) <= gMainPairMix.size()) {  // the main pair only
+    if (2 * static_cast<size_t>(frames) <= gMainPairMix.size()) {  // the main pair only
       float* m = gMainPairMix.data();
       const auto c = static_cast<size_t>(chans);
       for (size_t i = 0; i < static_cast<size_t>(frames); ++i) m[2 * i] = out[i * c], m[2 * i + 1] = out[i * c + 1];
-      gUiSounds->mix(m, frames);
+      mixOnTop(m, frames, eng->sampleRate());
       for (size_t i = 0; i < static_cast<size_t>(frames); ++i) out[i * c] = m[2 * i], out[i * c + 1] = m[2 * i + 1];
     }
   }
@@ -695,10 +702,10 @@ void deviceRender(void* user, const float* const* in, int nIn, float* const* out
       taps.L = tl;
       taps.R = tr;
       eng.process(L, R, n, validExtras > 0 ? &taps : nullptr);
-      if (gUiSounds && !freewheel) {  // interface sounds on top of the main pair only (never recorded or metered)
+      if (!freewheel) {  // interface sounds on top of the main pair only (never recorded or metered)
         float* m = r->mix;
         for (int i = 0; i < n; ++i) m[2 * i] = L[i], m[2 * i + 1] = R[i];
-        gUiSounds->mix(m, n);
+        mixOnTop(m, n, eng.sampleRate());
         for (int i = 0; i < n; ++i) L[i] = m[2 * i], R[i] = m[2 * i + 1];
       }
       if (r->mono)
@@ -799,6 +806,7 @@ bool openAsio(App& a, int depth = 0) {
   }
   const int rate = gAsio.sampleRate();
   a.engine.setSampleRate(rate);  // the driver is not streaming yet
+  gSpeakerTest = &a.speakerTest;
   gUiSounds = nullptr;
   if (!a.uiSoundsDisabled && !a.assetsDir.empty()) {
     a.loadSoundTheme(rate, true);
@@ -905,10 +913,10 @@ void wasapiRender(void* user, float* outL, float* outR, int frames) {
     eng.process(outL + done, outR + done, n);
     done += n;
   }
-  if (gUiSounds && static_cast<size_t>(frames) * 2 <= r->mix.size()) {
+  if (static_cast<size_t>(frames) * 2 <= r->mix.size()) {
     float* m = r->mix.data();
     for (int i = 0; i < frames; ++i) m[2 * i] = outL[i], m[2 * i + 1] = outR[i];
-    gUiSounds->mix(m, frames);
+    mixOnTop(m, frames, eng.sampleRate());
     for (int i = 0; i < frames; ++i) outL[i] = m[2 * i], outR[i] = m[2 * i + 1];
   }
   if (stats && eng.sampleRate() > 0)
@@ -1108,6 +1116,7 @@ bool openJack(App& a) {
   const int rate = gJack.sampleRate();
   const int frames = gJack.bufferFrames();
   a.engine.setSampleRate(rate);  // client is not active yet
+  gSpeakerTest = &a.speakerTest;
   gUiSounds = nullptr;
   if (!a.uiSoundsDisabled && !a.assetsDir.empty()) {
     a.loadSoundTheme(rate, true);
@@ -1347,6 +1356,7 @@ void openAudio(App& a) {
       const auto& wst = gWasapi.status();
       gWasapiRender.mix.assign(2 * static_cast<size_t>(std::max(64, wst.bufferFrames)), 0.0f);
       a.engine.setSampleRate(wst.sampleRate);
+      gSpeakerTest = &a.speakerTest;
       gUiSounds = nullptr;
       if (!a.uiSoundsDisabled && !a.assetsDir.empty()) {
         a.loadSoundTheme(wst.sampleRate, true);
@@ -1419,6 +1429,7 @@ void openAudio(App& a) {
   if (const char* drv = SDL_GetCurrentAudioDriver(); drv && (std::strcmp(drv, "dummy") == 0 || std::strcmp(drv, "disk") == 0))
     a.audioClockRealtime = false;  // c080-hype-bugs: no deadline, so no load reading (hidden runs, tests)
   // J-48: the device is still paused, so the callback cannot be reading the clips.
+  gSpeakerTest = &a.speakerTest;
   gUiSounds = nullptr;
   if (!a.uiSoundsDisabled && !a.assetsDir.empty()) {
     a.loadSoundTheme(have.freq, true);  // J-133: the chosen sound theme (assets/sounds/<theme>/)
@@ -3738,6 +3749,8 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       else if (l.a0 == "back") app.home.back(app.now);
       else if (l.a0 == "close") app.closeProject();
       else launcherui::devReport(app);
+    } else if (l.cmd == "speakertest") {  // GitHub #114: speakertest state: what plays and where the buttons are
+      speakertestui::devCommand(app, frame);
     } else if (l.cmd == "wizard") {  // K-105: wizard open|step <1..4>|next|back|close|look <id>|tone|state
       setupwizard::devCommand(app, l.args, frame);
     } else if (l.cmd == "tour") {  // K-105: tour start [demo]|menu|next|back|step <1..N>|stop|state

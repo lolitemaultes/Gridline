@@ -7,6 +7,13 @@ record safe, and loop recording into take lanes that you comp, flatten and share
 The record button's menu (right-click it, or **Options > Recording options**) holds the options
 below; Settings > Audio holds the input device, the recording offset and the file format.
 
+## Testing the speakers
+
+**Settings > Audio > Test speakers** checks the output device you picked. **Left**, **Right** and
+**Both** play a steady tone on that side for about 6 seconds; click the button again to stop it, or
+another one to go over to that side. The tone goes straight to the main outputs, after the mixer, so
+it plays whatever the project does and is never recorded or rendered.
+
 ## Arming a track
 
 A mixer track records when it has an input and is armed. Pick the input in the mixer's input panel

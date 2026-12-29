@@ -35,6 +35,7 @@
 #include "../engine/MidiOutTake.h"
 #include "../engine/ProjectLoad.h"
 #include "../engine/Sample.h"
+#include "../engine/SpeakerTest.h"
 #include "../engine/UiSounds.h"
 #include "Midi.h"
 #include "MixerState.h"
@@ -665,6 +666,9 @@ class App {
   // ---- J-48 interface sounds (engine/UiSounds.h) ----
   uisound::Player uiSounds;          // mixed after the master in the audio callback (main.cpp)
   uisound::Gate uiSoundGate;         // per-event cool-down
+  SpeakerTest speakerTest;           // Settings > Audio > Test speakers (SpeakerTestUi.h), mixed at the same place
+  int speakerTestShown = -1;         // the frame its buttons were last drawn on
+  double speakerTestUntil = 0;       // lets go of the button when no audio device runs to end the tone
   bool uiSoundsDisabled = false;     // --no-ui-sounds, GRIDLINE_NO_UI_SOUNDS, screenshot / profile runs
   std::string windowSystem;          // K-153: the window system in use, for people ("Wayland", "X11"); set by the program
   bool uiSoundsReady = false;        // set with the startup sound, once the window is up (no sounds while launching)

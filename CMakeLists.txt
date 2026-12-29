@@ -938,6 +938,12 @@ target_link_libraries(gridline_tests_ui_sounds PRIVATE gridline_core)
 target_include_directories(gridline_tests_ui_sounds PRIVATE tests)
 target_compile_options(gridline_tests_ui_sounds PRIVATE ${GL_WARN})
 add_test(NAME ui_sounds COMMAND gridline_tests_ui_sounds WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# GitHub #114: the speaker test's tone (channels, length, no clicks, no allocation).
+add_executable(gridline_tests_speaker_test tests/test_speaker_test.cpp)
+target_link_libraries(gridline_tests_speaker_test PRIVATE gridline_core)
+target_include_directories(gridline_tests_speaker_test PRIVATE tests)
+target_compile_options(gridline_tests_speaker_test PRIVATE ${GL_WARN})
+add_test(NAME speaker_test COMMAND gridline_tests_speaker_test WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # J-67: smooth scrolling and elastic edges (scroll model).
 add_executable(gridline_tests_smooth_scroll tests/test_smooth_scroll.cpp)
 target_link_libraries(gridline_tests_smooth_scroll PRIVATE gridline_core)
@@ -3983,6 +3989,11 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/k112_audioclip -P ${CMAKE_SOURCE_DIR}/tests/k112_audioclip_app.cmake)
     set_tests_properties(k112_audioclip PROPERTIES TIMEOUT 300)
+    # GitHub #114: Test speakers in Settings > Audio: Left, Right and Both, stop, and what ends it.
+    add_test(NAME speaker_test_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/speaker_test_app -P ${CMAKE_SOURCE_DIR}/tests/speaker_test_app.cmake)
+    set_tests_properties(speaker_test_app PROPERTIES TIMEOUT 300)
     # K-249: the audio clip editor opens on a double-click in every layout; the setting keeps the old way; Edit audio is one undo step.
     add_test(NAME k249_editor
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
