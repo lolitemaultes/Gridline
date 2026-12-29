@@ -3923,6 +3923,12 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
                      -DOUT=${CMAKE_BINARY_DIR}/k327_frames_palette_app -P ${CMAKE_SOURCE_DIR}/tests/k327_frames_palette_app.cmake)
     set_tests_properties(k327_frames_palette_app PROPERTIES TIMEOUT 600)
+    # GitHub #117: Search settings in the Settings window.
+    add_test(NAME settings_search_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/settings_search -P ${CMAKE_SOURCE_DIR}/tests/settings_search_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(settings_search_app PROPERTIES TIMEOUT 300)
     # Export marker areas: the menu item in every layout, the dialog's list of areas, a Studio export.
     add_test(NAME marker_areas_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json

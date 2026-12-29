@@ -160,6 +160,7 @@
 #include "AutomationEditor.h"
 #include "BrowserUi.h"
 #include "CommandPaletteUi.h"
+#include "SettingsSearchUi.h"
 #include "ContextMenus.h"
 #include "../core/NoteTools.h"
 #include "EditTools.h"
@@ -3242,6 +3243,8 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       mcpui::devCommand(app, l.args);
     } else if (l.cmd == "palette") {  // K-93: the command palette (CommandPaletteUi.h): open, close, dump, state, run <id>
       cmdpalette::devCommand(app, l.args, frame);
+    } else if (l.cmd == "settingssearch") {  // GitHub #117: the Settings window's search field: focus, state
+      settingssearch::devCommand(l.args, frame);
     } else if (l.cmd == "freeze") {  // K-87: freeze / hibernate (FreezeUi.h): state, freeze, unfreeze, hibernate, wait
       freezeui::devCommand(app, l.args);
     } else if (l.cmd == "drumkit") {  // K-162: drumkit load <path> / report / close (DrumKitUi.h)

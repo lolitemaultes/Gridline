@@ -68,6 +68,7 @@
 #include "Theme.h"
 #include "MidiUi.h"
 #include "SettingsPages.h"
+#include "SettingsSearchUi.h"
 #include "PluginFoldersUi.h"
 #include "SmoothScrollUi.h"
 #include "McpUi.h"
@@ -842,7 +843,11 @@ float sectionJumpBar(const std::vector<ui::SectionMark>& marks, float scrollY) {
 }
 
 void settingsWindow(App& a) {
-  if (!a.showSettings) return;
+  if (!a.showSettings) {
+    settingssearch::reset();
+    return;
+  }
+  settingssearch::prepare(a);
   // K-112c (round 29): Live's settings window is a little larger, so the value column can sit about
   // a third across the page (427, 073, 428) and the longest rows still fit.
   centerNext(ImVec2(860, 560), ImVec2(660, 360));  // K-452: one size in every layout (Clips' was 980 x 600)
@@ -862,6 +867,7 @@ void settingsWindow(App& a) {
   if (a.settingsTab >= 0) {
     page = a.settingsTab;
     a.settingsTab = -1;
+    settingssearch::reset();
   }
   // J-24 appended General, Files and Debug (tab indices 0..4 stay as they were).
   // J-55 appended Shortcuts and Theme.
@@ -878,11 +884,20 @@ void settingsWindow(App& a) {
   // K-112b: the Logic layout's settings: icon tabs in a toolbar band, labels right-aligned to the controls.
   // K-325: the navigation is shared with the Record window (settingsPageNav, below).
   const bool iconTabs = settingsNav(a) == SettingsNav::Icons;
+  bool searching = settingssearch::drawField(a, page);
   {
     using I = ui::Icon;
     static const I kIcons[kPages] = {I::Wave, I::CatMidi, I::ProjectFile, I::Clock,     I::Monitor, I::Settings, I::Folder,
                                      I::Info, I::Keyboard, I::Paint,      I::LinkSlots, I::People,  I::Plug, I::Playlist};
-    settingsPageNav(a, "##settingstabs", kSettingsPagesEn, kIcons, kPages, &page, blurbs);
+    int tab = searching ? -1 : page;
+    settingsPageNav(a, "##settingstabs", kSettingsPagesEn, kIcons, kPages, &tab, blurbs);
+    if (searching && tab >= 0) settingssearch::reset(), searching = false;
+    if (!searching) page = tab;
+  }
+  if (searching) {
+    settingssearch::drawResults(a);
+    ImGui::End();
+    return;
   }
   static std::vector<ui::SectionMark> marks;  // the page's sections, as last drawn
   static int marksPage = -1;

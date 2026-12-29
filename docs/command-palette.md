@@ -34,6 +34,9 @@ The same shortcut, or Esc, closes it. Clicking outside it closes it too.
   channel's and mixer effect's plugin window. Choosing one opens it and brings it to the front.
 - **Settings.** Every row of every settings page. Choosing one opens Settings on that page and
   lights the row for a moment.
+  The Settings window has the same search for settings alone: **Search settings**, over its tabs.
+  Up, Down, Page Up and Page Down move through the results, Enter or a click opens one, Esc
+  empties the field.
 - **Plugins.** Every instrument and effect the plugin picker lists. Choosing one adds it the way
   the plugin picker does.
 

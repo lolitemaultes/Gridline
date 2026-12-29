@@ -209,6 +209,22 @@ void walkSettings(App& a, std::vector<SetRec>& out) {
   imhook::setInfoHook(nullptr);
 }
 
+Entry settingEntry(const SetRec& r) {
+  const char* pageEn = settingsPageNameEn(r.page);
+  Entry e;
+  e.id = std::string("set:") + pageEn + "/" + r.labelEn;
+  e.kind = Kind::Setting;
+  e.label = r.label;
+  e.labelEn = r.labelEn;
+  e.path = i18n::tr(pageEn);
+  e.pathEn = pageEn;
+  if (!r.sectionEn.empty()) {
+    e.alias = i18n::tr(r.sectionEn.c_str());
+    e.aliasEn = r.sectionEn;
+  }
+  return e;
+}
+
 // ------------------------------------------------------------- actions ----
 enum class Act { Menu, Key, Window, Picker, Channel, Effect, Setting, Plugin };
 struct Action {
@@ -588,18 +604,9 @@ void build(App& a) {
   std::vector<SetRec> sets;
   walkSettings(a, sets);
   for (const SetRec& r : sets) {
-    const char* pageEn = settingsPageNameEn(r.page);
-    Entry e;
-    e.id = std::string("set:") + pageEn + "/" + r.labelEn;
-    e.kind = Kind::Setting;
-    e.label = r.label;
-    e.labelEn = r.labelEn;
-    e.path = std::string(i18n::tr("Settings")) + kSep + i18n::tr(pageEn);
-    e.pathEn = std::string("Settings") + kSep + pageEn;
-    if (!r.sectionEn.empty()) {
-      e.alias = i18n::tr(r.sectionEn.c_str());
-      e.aliasEn = r.sectionEn;
-    }
+    Entry e = settingEntry(r);
+    e.path = std::string(i18n::tr("Settings")) + kSep + e.path;
+    e.pathEn = std::string("Settings") + kSep + e.pathEn;
     Action act;
     act.act = Act::Setting;
     act.page = r.page;
@@ -690,10 +697,7 @@ void perform(App& a, const Action& act) {
       }
       break;
     case Act::Setting:
-      a.showSettings = true;
-      a.settingsTab = act.page;
-      a.focusWindow = "Settings";
-      gHi = Highlight{act.label, act.page, ImGui::GetTime() + 3.2, false};
+      openSetting(a, act.page, act.label);
       break;
     case Act::Plugin: browserui::pickerAdd(a, act.type); break;
   }
@@ -812,33 +816,6 @@ float drawKeycaps(ImDrawList* dl, App& a, const std::string& shortcut, float rig
     x = p0.x - gap;
   }
   return x + gap;
-}
-
-// The label with its matched letters lit.
-void drawLabel(ImDrawList* dl, ImVec2 pos, float maxW, const std::string& text, const std::vector<int>& hits, ImU32 col, ImU32 hitCol) {
-  ImFont* font = ImGui::GetFont();
-  const float fs = ImGui::GetFontSize();
-  const char* shown = theme::fitText(text.c_str(), maxW);
-  const std::string t = shown;
-  const bool cut = t != text;
-  std::vector<bool> lit(t.size(), false);
-  if (!cut)
-    for (int h : hits)
-      if (h >= 0 && h < static_cast<int>(t.size())) lit[static_cast<size_t>(h)] = true;
-  // A UTF-8 character is lit or not as a whole (its lead byte decides).
-  for (size_t i = 1; i < t.size(); ++i)
-    if ((static_cast<unsigned char>(t[i]) & 0xC0) == 0x80) lit[i] = lit[i - 1];
-  float x = pos.x;
-  size_t i = 0;
-  while (i < t.size()) {
-    size_t j = i;
-    while (j < t.size() && lit[j] == lit[i]) ++j;
-    const char* b = t.c_str() + i;
-    const char* e = t.c_str() + j;
-    dl->AddText(font, fs, ImVec2(x, pos.y), lit[i] ? hitCol : col, b, e);
-    x += font->CalcTextSizeA(fs, 1e9f, 0.0f, b, e).x;
-    i = j;
-  }
 }
 
 constexpr float kRowH = 32.0f, kHeadH = 26.0f, kPadX = 8.0f;
@@ -1086,7 +1063,7 @@ void drawPanel(App& a) {
       const float room = std::max(40.0f, right - lx - theme::kS2);
       const float fs = ImGui::GetFontSize();
       const float labelW = std::min(ImGui::CalcTextSize(e.label.c_str()).x, room * (e.path.empty() ? 1.0f : 0.62f));
-      drawLabel(rl, ImVec2(lx, std::round(cy - fs * 0.5f) - 1), labelW + 1, e.label, rk.hits, main, e.enabled ? P.accent : P.textDim);
+      drawMatched(rl, ImVec2(lx, std::round(cy - fs * 0.5f) - 1), labelW + 1, e.label, rk.hits, main, e.enabled ? P.accent : P.textDim);
       const std::string sub = !e.enabled && !e.hint.empty() ? e.hint : e.path;
       if (!sub.empty()) {
         const float sx = lx + labelW + theme::kS3;
@@ -1232,6 +1209,60 @@ const struct NoteTakers {
 } gNoteTakers;
 
 }  // namespace
+
+void settingRows(App& a, std::vector<Entry>& rows, std::vector<int>& pages) {
+  std::vector<SetRec> sets;
+  const bool lit = detail::noting;
+  walkSettings(a, sets);
+  detail::noting = lit;
+  imhook::setInfoHook(lit ? infoHook : nullptr);
+  // The Shortcuts page's own rows are commands: one row opens the page.
+  for (int p = 0; p < settingsPageCount(); ++p) {
+    if (std::strcmp(settingsPageNameEn(p), "Shortcuts") != 0) continue;
+    const char* what = i18n::N_("Every keyboard shortcut: search, change, reset");
+    sets.push_back({p, i18n::tr(what), what, ""});
+  }
+  rows.clear();
+  pages.clear();
+  for (const SetRec& r : sets) {
+    rows.push_back(settingEntry(r));
+    rows.back().order = static_cast<int>(pages.size());
+    pages.push_back(r.page);
+  }
+}
+
+void openSetting(App& a, int page, const std::string& label) {
+  a.showSettings = true;
+  a.settingsTab = page;
+  a.focusWindow = "Settings";
+  gHi = Highlight{label, page, ImGui::GetTime() + 3.2, false};
+}
+
+void drawMatched(ImDrawList* dl, ImVec2 pos, float maxW, const std::string& text, const std::vector<int>& hits, unsigned int col, unsigned int hitCol) {
+  ImFont* font = ImGui::GetFont();
+  const float fs = ImGui::GetFontSize();
+  const char* shown = theme::fitText(text.c_str(), maxW);
+  const std::string t = shown;
+  const bool cut = t != text;
+  std::vector<bool> lit(t.size(), false);
+  if (!cut)
+    for (int h : hits)
+      if (h >= 0 && h < static_cast<int>(t.size())) lit[static_cast<size_t>(h)] = true;
+  // A UTF-8 character is lit or not as a whole (its lead byte decides).
+  for (size_t i = 1; i < t.size(); ++i)
+    if ((static_cast<unsigned char>(t[i]) & 0xC0) == 0x80) lit[i] = lit[i - 1];
+  float x = pos.x;
+  size_t i = 0;
+  while (i < t.size()) {
+    size_t j = i;
+    while (j < t.size() && lit[j] == lit[i]) ++j;
+    const char* b = t.c_str() + i;
+    const char* e = t.c_str() + j;
+    dl->AddText(font, fs, ImVec2(x, pos.y), lit[i] ? hitCol : col, b, e);
+    x += font->CalcTextSizeA(fs, 1e9f, 0.0f, b, e).x;
+    i = j;
+  }
+}
 
 void open(App& a) {
   if (S.open) return;
