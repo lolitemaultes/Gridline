@@ -15,8 +15,8 @@ void prepare(App& a);
 bool drawField(App& a, int page);
 void drawResults(App& a);
 // Back to the pages, with an empty field.
-void reset();
+void reset(App& a);
 // Dev checks (--dev-input "settingssearch ..."): focus, state.
-void devCommand(const std::vector<std::string>& args, int frame);
+void devCommand(App& a, const std::vector<std::string>& args, int frame);
 
 }  // namespace gl::settingssearch

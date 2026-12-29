@@ -151,8 +151,12 @@ struct Highlight {
   int page = -1;
   double until = 0;
   bool scrolled = false;
+  const App* owner = nullptr;  // plugin instances in one host each have their own Settings window
 };
 Highlight gHi;
+bool gDrawn = false;
+
+bool isLit() { return gHi.owner == &app() && !gHi.label.empty() && ImGui::GetTime() < gHi.until; }
 
 bool inSettingsWindow() {
   const ImGuiWindow* w = ImGui::GetCurrentWindow();
@@ -179,7 +183,7 @@ void infoHook(ImGuiID, const char* label, int flags) {
     addSetting(label);
     return;
   }
-  if (!gHi.label.empty() && ImGui::GetTime() < gHi.until && cmdpal::stripId(label) == gHi.label && inSettingsWindow()) {
+  if (isLit() && cmdpal::stripId(label) == gHi.label && inSettingsWindow()) {
     const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     lightRow(ImVec2(mn.x - 6, mn.y - 3), ImVec2(mx.x + 6, mx.y + 3));
   }
@@ -1192,7 +1196,7 @@ void takeFormLabel(const char* shown) {
     addSetting(shown);
     return;
   }
-  if (shown && !gHi.label.empty() && ImGui::GetTime() < gHi.until && cmdpal::stripId(shown) == gHi.label && inSettingsWindow()) {
+  if (shown && isLit() && cmdpal::stripId(shown) == gHi.label && inSettingsWindow()) {
     const ImVec2 c = ImGui::GetCursorScreenPos();
     const ImGuiWindow* w = ImGui::GetCurrentWindow();
     lightRow(ImVec2(c.x - 8, c.y - 3), ImVec2(w->WorkRect.Max.x + 4, c.y + ImGui::GetFrameHeight() + 3));
@@ -1212,10 +1216,8 @@ const struct NoteTakers {
 
 void settingRows(App& a, std::vector<Entry>& rows, std::vector<int>& pages) {
   std::vector<SetRec> sets;
-  const bool lit = detail::noting;
   walkSettings(a, sets);
-  detail::noting = lit;
-  imhook::setInfoHook(lit ? infoHook : nullptr);
+  noteLitSetting();
   // The Shortcuts page's own rows are commands: one row opens the page.
   for (int p = 0; p < settingsPageCount(); ++p) {
     if (std::strcmp(settingsPageNameEn(p), "Shortcuts") != 0) continue;
@@ -1235,8 +1237,17 @@ void openSetting(App& a, int page, const std::string& label) {
   a.showSettings = true;
   a.settingsTab = page;
   a.focusWindow = "Settings";
-  gHi = Highlight{label, page, ImGui::GetTime() + 3.2, false};
+  gHi = Highlight{label, page, ImGui::GetTime() + 3.2, false, &a};
 }
+
+void noteLitSetting() {
+  const bool lit = isLit();
+  if (!lit && gHi.owner == &app()) gHi.label.clear();
+  detail::noting = lit;
+  imhook::setInfoHook(lit ? infoHook : nullptr);
+}
+
+bool available() { return gDrawn; }
 
 void drawMatched(ImDrawList* dl, ImVec2 pos, float maxW, const std::string& text, const std::vector<int>& hits, unsigned int col, unsigned int hitCol) {
   ImFont* font = ImGui::GetFont();
@@ -1360,10 +1371,8 @@ bool run(App& a, const std::string& id) {
 
 void draw(App& a) {
   // Lit settings rows and walks need the widget notes; nothing else does.
-  const bool lit = !gHi.label.empty() && ImGui::GetTime() < gHi.until;
-  if (!lit && !gHi.label.empty()) gHi.label.clear();
-  detail::noting = lit;
-  imhook::setInfoHook(lit ? infoHook : nullptr);
+  gDrawn = true;
+  noteLitSetting();
 
   if (S.pending) {
     S.pending = false;
@@ -1399,8 +1408,7 @@ void draw(App& a) {
     else std::printf("palette pin %s missing\n", S.devPin.c_str()), std::fflush(stdout);
     S.devPin.clear();
   }
-  detail::noting = lit;
-  imhook::setInfoHook(lit ? infoHook : nullptr);
+  noteLitSetting();
   if (S.open) drawPanel(a);
   if (S.devState) {
     rerank();

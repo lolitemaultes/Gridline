@@ -67,6 +67,7 @@
 #include "../core/ProjectInterop.h"
 #include "Theme.h"
 #include "MidiUi.h"
+#include "CommandPaletteUi.h"
 #include "SettingsPages.h"
 #include "SettingsSearchUi.h"
 #include "PluginFoldersUi.h"
@@ -843,8 +844,9 @@ float sectionJumpBar(const std::vector<ui::SectionMark>& marks, float scrollY) {
 }
 
 void settingsWindow(App& a) {
+  cmdpalette::noteLitSetting();
   if (!a.showSettings) {
-    settingssearch::reset();
+    settingssearch::reset(a);
     return;
   }
   settingssearch::prepare(a);
@@ -867,7 +869,7 @@ void settingsWindow(App& a) {
   if (a.settingsTab >= 0) {
     page = a.settingsTab;
     a.settingsTab = -1;
-    settingssearch::reset();
+    settingssearch::reset(a);
   }
   // J-24 appended General, Files and Debug (tab indices 0..4 stay as they were).
   // J-55 appended Shortcuts and Theme.
@@ -891,7 +893,7 @@ void settingsWindow(App& a) {
                                      I::Info, I::Keyboard, I::Paint,      I::LinkSlots, I::People,  I::Plug, I::Playlist};
     int tab = searching ? -1 : page;
     settingsPageNav(a, "##settingstabs", kSettingsPagesEn, kIcons, kPages, &tab, blurbs);
-    if (searching && tab >= 0) settingssearch::reset(), searching = false;
+    if (searching && tab >= 0) settingssearch::reset(a), searching = false;
     if (!searching) page = tab;
   }
   if (searching) {

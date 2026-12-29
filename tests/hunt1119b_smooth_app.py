@@ -48,7 +48,7 @@ LIB_ACID_LINE = (60, 256)
 TOOL_MENU, TOOL_POINTER, TOOL_PENCIL = (840, 93), (868, 120), (868, 138)  # (c080-pads-polish: no main-area switch at the bar's right end)
 PIANO_TOOL_MENU, PIANO_DRAW = (493, 553), (523, 580)
 NEW_TRACKS, NEW_TRACKS_EDITOR, NEW_TRACKS_COUNT, NEW_TRACKS_OK = (458, 129), (426, 585), (770, 651), (1081, 651)
-APP_MENU, APP_SETTINGS, SETTINGS_INTERFACE = (19, 12), (80, 98), (539, 244)  # (the mark opens the app menu; Studio's tab row in Settings)
+APP_MENU, APP_SETTINGS, SETTINGS_INTERFACE = (19, 12), (80, 98), (539, 280)  # (the mark opens the app menu; Studio's tab row in Settings)
 X0, PPT, BAR = 772.0, 0.17, 384
 TRACK1_Y, TRACK2_Y = 188, 232
 

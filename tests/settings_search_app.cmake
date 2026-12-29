@@ -4,8 +4,9 @@
 #   2. Enter opens the selected one's page, lights its row and empties the field; so does a click;
 #   3. Down and Up move the selection;
 #   4. Esc empties the field and the window stays, also when the field has lost the keyboard;
-#   5. nothing found: an empty list, and Enter does nothing;
-#   6. a click on a tab, a page opened from elsewhere and closing the window end the search;
+#   5. nothing found: an empty list, Enter does nothing and the command palette's shortcut opens it;
+#   6. a click on a tab, a page opened from elsewhere and closing the window end the search, and the next
+#      one reads the pages again;
 #   7. the Shortcuts page is found though its rows are not listed;
 #   8. what is typed reaches no global shortcut;
 #   9. every layout has it, and the English names are found in another language.
@@ -87,6 +88,16 @@ state(clear 36 "the cross empties the field, which keeps the keyboard" "query \\
 run(tab "8 layout open Settings\n12 settingssearch focus\n16 text wheel\n24 move 420 ${tabY}\n28 down 0\n30 up 0\n36 settingssearch state\n38 settingssearch focus\n42 text wheel\n48 layout close Settings\n54 layout open Settings\n60 settingssearch state\n")
 state(tab 36 "a click on a tab ends the search on that page" "query \\[\\] active 0 page (MIDI|Project) count 0 ")
 state(tab 60 "the window opens with an empty field" "query \\[\\] active 0 ")
+
+run(elsewhere "8 layout open Settings\n12 settingssearch focus\n16 text wheel\n24 show settings:9\n30 settingssearch state\n")
+state(elsewhere 30 "a page opened from elsewhere ends the search" "query \\[\\] active 0 page Theme count 0 ")
+
+run(again "8 layout open Settings\n12 settingssearch focus\n16 text wheel\n24 settingssearch state\n26 key escape\n30 text wheel\n38 settingssearch state\n")
+state(again 24 "the pages are read when something is typed" " read 1$")
+state(again 38 "and again for the next search" "query \\[wheel\\] active 1 page Audio count [1-9].* read 2$")
+
+run(palette "8 layout open Settings\n12 settingssearch focus\n16 text qqxxzz\n24 mod ctrl 1\n25 key k\n26 mod ctrl 0\n34 palette state\n")
+palette(palette 34 "the command palette's shortcut works in the field" "open 1 ")
 
 run(keys "8 layout open Settings\n12 settingssearch focus\n16 text shortcut\n20 key space\n24 key m\n28 settingssearch state\n29 palette state\n30 key enter\n38 settingssearch state\n")
 state(keys 28 "the Shortcuts page is found" "count [1-9][0-9]* row 0 sel set:Shortcuts/")

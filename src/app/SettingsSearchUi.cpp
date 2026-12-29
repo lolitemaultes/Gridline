@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/I18n.h"
@@ -15,12 +16,6 @@
 
 namespace gl::settingssearch {
 
-namespace {
-
-using theme::pal;
-
-constexpr float kFieldH = 28.0f, kRowH = 30.0f, kRowPad = 12.0f;
-
 struct State {
   char query[128] = "";
   bool ready = false, focus = false, scrollToSel = false;
@@ -31,24 +26,33 @@ struct State {
   ImGuiID field = 0;
   // Dev checks: what the last frame drew.
   bool active = false;
-  int page = 0;
+  int page = 0, reads = 0;
   ImVec2 fieldAt, clearAt, row2At;
 };
-State S;
+namespace {
 
-void rank() {
+using theme::pal;
+
+constexpr float kFieldH = 28.0f, kRowH = 30.0f, kRowPad = 12.0f;
+
+State& stateOf(App& a) {
+  if (!a.settingsSearch) a.settingsSearch = std::make_shared<State>();
+  return *a.settingsSearch;
+}
+
+void rank(State& S) {
   S.hits = S.ready && S.query[0] ? cmdpal::rank(S.rows, S.query, {}) : std::vector<cmdpal::Ranked>{};
   S.sel = 0;
   S.scrollToSel = true;
 }
 
-void openHit(App& a, int hit) {
+void openHit(App& a, State& S, int hit) {
   const size_t row = static_cast<size_t>(S.hits[static_cast<size_t>(hit)].index);
   cmdpalette::openSetting(a, S.pages[row], S.rows[row].label);
-  reset();
+  reset(a);
 }
 
-void moveKeys() {
+void moveKeys(State& S) {
   const int last = static_cast<int>(S.hits.size()) - 1;
   if (last < 0) return;
   const int pageRows = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().y / kRowH) - 2);
@@ -61,14 +65,14 @@ void moveKeys() {
   if (to != S.sel) S.sel = to, S.scrollToSel = true;
 }
 
-void drawNothing(App& a) {
+void drawNothing(App& a, const State& S) {
   const auto& P = pal();
   ImGui::PushFont(a.fontBold, 0.0f);
   ImGui::PushTextWrapPos(0.0f);
   ImGui::Text(i18n::tr("No setting matches \"%s\""), S.query);
   ImGui::PopFont();
   ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.textDim));
-  if (const char* key = keys::label("view.commandPalette"); key && *key)
+  if (const char* key = cmdpalette::available() ? keys::label("view.commandPalette") : nullptr; key && *key)
     ImGui::Text(i18n::tr("Try another word, or press %s to search commands and plugins too."), key);
   else
     ImGui::TextUnformatted(i18n::tr("Try another word."));
@@ -78,24 +82,32 @@ void drawNothing(App& a) {
 
 }  // namespace
 
-void reset() {
+void reset(App& a) {
+  if (!a.settingsSearch) return;
+  State& S = stateOf(a);
   S.query[0] = 0;
   S.ready = false;
   S.rows.clear();
   S.pages.clear();
-  rank();
-  if (S.field && ImGui::GetActiveID() == S.field) ImGui::ClearActiveID();
+  rank(S);
+  if (S.field && ImGui::GetActiveID() == S.field) {
+    if (ImGuiInputTextState* text = ImGui::GetInputTextState(S.field)) text->EditedBefore = false;  // else ImGui puts the typed text back
+    ImGui::ClearActiveID();
+  }
   S.active = false;
 }
 
 void prepare(App& a) {
+  State& S = stateOf(a);
   if (S.ready || !S.query[0]) return;
   cmdpalette::settingRows(a, S.rows, S.pages);
   S.ready = true;
-  rank();
+  ++S.reads;
+  rank(S);
 }
 
 bool drawField(App& a, int page) {
+  State& S = stateOf(a);
   const auto& P = pal();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -113,32 +125,37 @@ bool drawField(App& a, int page) {
   S.page = page;
   const bool ended = ImGui::IsItemDeactivated();
   ui::FocusRing();
-  if (edited) rank();
+  if (edited) {
+    if (!S.query[0]) S.ready = false;
+    rank(S);
+  }
   ui::drawIcon(dl, ui::Icon::Search, ImVec2(p.x + 16, p.y + kFieldH * 0.5f), 12, P.textDim);
   S.fieldAt = ImVec2(p.x + w * 0.5f, p.y + kFieldH * 0.5f);
   S.clearAt = ImVec2(p.x + w - kFieldH * 0.5f, p.y + kFieldH * 0.5f);
   if (S.query[0]) {
     ImGui::SetCursorScreenPos(ImVec2(p.x + w - kFieldH + 2, p.y + 2));
     if (ui::IconButton("##clearsearch", ui::Icon::Close, false, kFieldH - 4, "Clear the search (Esc)")) {
-      reset();
+      reset(a);
       S.focus = true;
     }
   }
-  if (S.active) moveKeys();
+  if (S.active) moveKeys(S);
+  if (S.active && cmdpalette::available() && keys::pressedOverText("view.commandPalette")) cmdpalette::open(a);
   if (S.query[0] && (S.active || ended) && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
     if (S.hits.empty()) S.focus = true;
-    else openHit(a, S.sel);
+    else openHit(a, S, S.sel);
   }
-  if (S.query[0] && !S.active && !keys::escapeBusy() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && keys::escapePressed(false)) reset();
+  if (S.query[0] && !S.active && !keys::escapeBusy() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && keys::escapePressed(false)) reset(a);
   ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + kFieldH + theme::kS2));
   return S.query[0] != 0;
 }
 
 void drawResults(App& a) {
+  State& S = stateOf(a);
   if (!S.ready) return;
   const auto& P = pal();
   if (S.hits.empty()) {
-    drawNothing(a);
+    drawNothing(a, S);
     return;
   }
   const int n = static_cast<int>(S.hits.size());
@@ -180,17 +197,18 @@ void drawResults(App& a) {
   }
   ImGui::EndChild();
   ImGui::PopStyleVar();
-  if (chosen >= 0) openHit(a, chosen);
+  if (chosen >= 0) openHit(a, S, chosen);
 }
 
-void devCommand(const std::vector<std::string>& args, int frame) {
+void devCommand(App& a, const std::vector<std::string>& args, int frame) {
+  State& S = stateOf(a);
   if (args.empty()) return;
   if (args[0] == "focus") S.focus = true;
   if (args[0] != "state") return;
-  auto id = [](size_t i) { return i < S.hits.size() ? S.rows[static_cast<size_t>(S.hits[i].index)].id : std::string("-"); };
-  std::printf("settings search frame %d: query [%s] active %d page %s count %zu row %d sel %s field %.0f,%.0f clear %.0f,%.0f row2 %.0f,%.0f\n", frame, S.query,
+  auto id = [&S](size_t i) { return i < S.hits.size() ? S.rows[static_cast<size_t>(S.hits[i].index)].id : std::string("-"); };
+  std::printf("settings search frame %d: query [%s] active %d page %s count %zu row %d sel %s field %.0f,%.0f clear %.0f,%.0f row2 %.0f,%.0f read %d\n", frame, S.query,
               S.active ? 1 : 0, settingsPageNameEn(S.page), S.hits.size(), S.sel, id(static_cast<size_t>(S.sel)).c_str(), S.fieldAt.x, S.fieldAt.y,
-              S.clearAt.x, S.clearAt.y, S.row2At.x, S.row2At.y);
+              S.clearAt.x, S.clearAt.y, S.row2At.x, S.row2At.y, S.reads);
   std::fflush(stdout);
 }
 

@@ -42,6 +42,9 @@
 struct ImFont;
 
 namespace gl {
+namespace settingssearch {
+struct State;
+}
 namespace collab {
 class Controller;
 }
@@ -689,6 +692,7 @@ class App {
   enum class EditFocus { None, Rack, Piano, Playlist, Mixer };
   EditFocus editFocus = EditFocus::None;
   int settingsTab = -1;  // settings tab to bring to front on next open (-1 = keep)
+  std::shared_ptr<settingssearch::State> settingsSearch;  // GitHub #117 (SettingsSearchUi.cpp)
   // Saves next to the current file as "<name> 2", "<name> 3", … (or Save As if never saved).
   void saveNewVersion();
   // Replaces the song with the newest automatic backup of this project (undoable).
