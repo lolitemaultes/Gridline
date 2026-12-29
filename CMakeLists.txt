@@ -126,6 +126,8 @@ if(GRIDLINE_DEV_LAYOUTS)  # read by this file only
 endif()
 # GUI tests (the off-screen app runs) need a display; headless CI runners turn them off.
 option(GRIDLINE_GUI_TESTS "Register the tests that open (hidden) application windows" ON)
+# GitHub #120: OFF leaves the test programs and test plugins out of the build (see the end of this file).
+option(GRIDLINE_BUILD_TESTS "Build and register the tests (OFF: a shorter build, for packages)" ON)
 
 # ---- core + engine (no UI dependencies) ----
 # Plugin packs (src/packs/<pack>/): *_info/*_dsp go into the core library, *_ui into the app.
@@ -371,7 +373,9 @@ add_executable(gridline_tests_menus tests/test_menus.cpp)
 target_link_libraries(gridline_tests_menus PRIVATE gridline_core)
 target_compile_options(gridline_tests_menus PRIVATE ${GL_WARN})
 
-enable_testing()
+if(GRIDLINE_BUILD_TESTS)
+  enable_testing()
+endif()
 add_test(NAME engine COMMAND gridline_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME m1_foundations COMMAND gridline_tests_m1 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME plugin_parity COMMAND gridline_tests_parity WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -6424,6 +6428,16 @@ add_test(NAME k172_primary_audit COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_D
 # drive editors by their design coordinates run them at 100 %; the plugin window size tests
 # (k136_plugin_size_app, k19_editor_zoom_app) clear this to test the real setting.
 get_property(GL_ALL_TESTS DIRECTORY PROPERTY TESTS)
+# Targets made from tests/ (or the ARA SDK's test plugin) stay out of the default build; asked for by name they still build.
+if(NOT GRIDLINE_BUILD_TESTS)
+  get_property(_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(t IN LISTS _targets)
+    get_target_property(_sources ${t} SOURCES)
+    if(_sources MATCHES "(^|;|/)(tests|ara/examples|tools/ci)/")
+      set_target_properties(${t} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    endif()
+  endforeach()
+endif()
 if(GL_ALL_TESTS)
   set_property(TEST ${GL_ALL_TESTS} APPEND PROPERTY ENVIRONMENT "GRIDLINE_PLUGIN_WINDOW_SIZE=1")
   # Tests never play through the speakers: every test uses SDL's silent audio driver (the engine

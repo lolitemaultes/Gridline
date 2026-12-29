@@ -588,6 +588,7 @@ build\gridline-app.exe
 ```
 
 - **Plugins.** `cmake --build build --target gridline_suite_gridline` builds the Gridline Suite into `build/plugins/`.
+- **Without the tests.** `-DGRIDLINE_BUILD_TESTS=OFF` builds only the programs and plugins, about half the build: for packages.
 - **Core only.** `./build.sh` builds the command line tool, runs the core tests and renders the demo song.
 - **Tests and your screen.** The tests open real windows but keep them off your screen and never take the keyboard, so they can run while you work ([docs/quiet-windows.md](docs/quiet-windows.md)).
 - **CI.** Every change is built and tested on each system above; `tools/ci/install-deps.sh` installs the dependencies.
