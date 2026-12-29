@@ -842,16 +842,34 @@ float sectionJumpBar(const std::vector<ui::SectionMark>& marks, float scrollY) {
 }
 
 void settingsWindow(App& a) {
+  // The Tracker docks this window as a page: the page's size and place are never the floating window's.
+  static bool paged = false, floated = false;
+  static ImVec2 floatPos, floatSize(860, 560);
+  if (static bool read = false; !read) {
+    read = true;
+    if (const ImGuiWindowSettings* s = ImGui::FindWindowSettingsByID(ImHashStr(ui::windowTitle("Settings").c_str()))) {
+      paged = s->DockId != 0;
+      if (!paged && s->Size.x > 0) floatSize = ImVec2(s->Size.x, s->Size.y);
+    }
+  }
   if (!a.showSettings) return;
   // K-112c (round 29): Live's settings window is a little larger, so the value column can sit about
   // a third across the page (427, 073, 428) and the longest rows still fit.
   // K-452: one size in every layout (Clips' was 980 x 600). GitHub #116: only until it is resized or moved.
   ui::PlaceNextDialog(ImVec2(860, 560), ImGuiCond_FirstUseEver, ImVec2(660, 360));
+  const int flags = layoutui::dockFlags("Settings", ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse);
+  const bool floats = (flags & ImGuiWindowFlags_NoDocking) != 0;
+  if (floats && paged) {
+    ui::PlaceNextDialog(floatSize, ImGuiCond_Always, ImVec2(660, 360));
+    if (floated) ImGui::SetNextWindowPos(floatPos, ImGuiCond_Always);
+  }
   if (gDevSettingsSize.x > 0) ImGui::SetNextWindowSize(gDevSettingsSize, ImGuiCond_Always);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS4, theme::kS3));
-  bool vis = ImGui::Begin(ui::windowTitle("Settings").c_str(), &a.showSettings, layoutui::dockFlags("Settings", ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse));
+  bool vis = ImGui::Begin(ui::windowTitle("Settings").c_str(), &a.showSettings, flags);
   ui::KeepWindowInViewport();
   ImGui::PopStyleVar();
+  paged = !floats;
+  if (floats) floated = true, floatPos = ImGui::GetWindowPos(), floatSize = ImGui::GetWindowSize();
   if (!vis) {
     ImGui::End();
     return;

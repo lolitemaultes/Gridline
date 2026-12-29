@@ -3,7 +3,8 @@
 #   1. the first time it has its default size, centred;
 #   2. moved and resized, closed and opened again: as it was left;
 #   3. the same after a restart;
-#   4. on a smaller main window it still fits inside.
+#   4. the Tracker, which docks it as a page, leaves it as it was, also after a restart there;
+#   5. on a smaller main window it still fits inside.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P settings_size_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -19,7 +20,7 @@ file(WRITE "${OUT}/fixture.gridline.json" "${demo}")
 function(run tag size frames script)
   file(WRITE "${OUT}/${tag}.txt" "${script}")
   execute_process(COMMAND "${APP}" "${OUT}/fixture.gridline.json" --hidden --no-ui-sounds --size ${size} --frames ${frames}
-                          --screenshot "${OUT}/${tag}.ppm" --dev-input "${OUT}/${tag}.txt"
+                          --screenshot "${OUT}/${tag}.ppm" --dev-input "${OUT}/${tag}.txt" ${ARGN}
                   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "${tag}: gridline-app failed (${rc}): ${err}\n${out}")
@@ -86,6 +87,27 @@ run(restart 1440x900 24 "8 layout open Settings\n16 windows\n")
 settings(restart 16)
 set(now "${x} ${y} ${w} ${h}")
 check("... and after a restart (${now})" now STREQUAL left)
+
+run(tracker 1440x900 110 "8 layout open Settings
+16 windows
+50 windows
+54 layout close Settings
+80 layout open Settings
+100 windows
+" --layout-dev --switch-layout tracker@24 --switch-layout studio@64)
+if(NOT tracker_out MATCHES "windows frame 51:" OR tracker_out MATCHES "windows frame 51:[^\n]*\n(  window [^\n]*\n)*  window \"Settings\"")
+  message(FATAL_ERROR "FAIL: Settings is not a docked page in the Tracker\n${tracker_out}")
+endif()
+settings(tracker 100)
+set(now "${x} ${y} ${w} ${h}")
+check("... and after it was a page of the Tracker (${now})" now STREQUAL left)
+
+set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg-tracker")
+run(page 1440x900 30 "8 layout open Settings\n" --layout-dev --layout tracker)
+run(unpaged 1440x900 60 "36 layout open Settings\n50 windows\n" --layout-dev --layout tracker --switch-layout studio@15)
+set(ENV{GRIDLINE_CONFIG_HOME} "${OUT}/cfg")
+settings(unpaged 50)
+check("a page of the Tracker at the last exit opens at the default size (${w}x${h})" w EQUAL 860 AND h EQUAL 560)
 
 run(small 900x560 24 "8 layout open Settings\n16 windows\n")
 settings(small 16)
