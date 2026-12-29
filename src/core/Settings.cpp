@@ -280,6 +280,10 @@ Settings::Settings() {
       {"theme.controls", Json::makeString("slate")}, // control style: slate | graphite | hairline | lumen | classic (J-129)
       {"ui.mixerWheel", Json::makeNumber(2)},  // J-83: wheel over mixer controls: 0 adjust, 1 scroll the mixer, 2 auto (scroll when narrow)
       {"ui.mixerLayout", Json::makeNumber(1)},  // mixer strip width: 0 compact, 1 normal, 2 wide
+      {"ui.settingsX", Json::makeNumber(0)},  // GitHub #116: where the Settings window was dragged to, and its size (0: the default, centred)
+      {"ui.settingsY", Json::makeNumber(0)},
+      {"ui.settingsW", Json::makeNumber(0)},
+      {"ui.settingsH", Json::makeNumber(0)},
       {"ui.mixerInspectorW", Json::makeNumber(0)},  // K-338: the side-by-side mixer's inspector width (dragged), 0 automatic
       // Stage (app/StageView.cpp, docs/stage-view.md): view options per user, never in a project.
       {"ui.mixerView", Json::makeNumber(0)},       // the mixer window shows 0 the strips (Mix), 1 the Stage

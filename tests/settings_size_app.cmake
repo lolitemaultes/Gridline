@@ -4,7 +4,8 @@
 #   2. moved and resized, closed and opened again: as it was left;
 #   3. the same after a restart;
 #   4. the Tracker, which docks it as a page, leaves it as it was, also after a restart there;
-#   5. on a smaller main window it still fits inside.
+#   5. on a smaller main window it still fits inside, and on a larger one it is as it was left again;
+#   6. never moved or resized, it opens at its default size, centred, whatever main window it was on.
 #   cmake -DAPP=<gridline-app> -DDEMO=<demo.gridline.json> -DOUT=<dir> -P settings_size_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -51,6 +52,14 @@ settings(first 16)
 check("the first time: the default size (${w}x${h})" w EQUAL 860 AND h EQUAL 560)
 math(EXPR cx "${x} + ${w} / 2")
 check("... centred (${cx})" cx EQUAL 720)
+set(first_place "${x} ${y} ${w} ${h}")
+run(cut 900x560 24 "8 layout open Settings\n16 windows\n")
+settings(cut 16)
+check("cut to a small main window (${w}x${h})" h LESS 560)
+run(uncut 1440x900 24 "8 layout open Settings\n16 windows\n")
+settings(uncut 16)
+set(now "${x} ${y} ${w} ${h}")
+check("... and back at its default on a larger one (${now})" now STREQUAL first_place)
 
 file(REMOVE_RECURSE "${OUT}/cfg/gridline")
 math(EXPR gx "${x} + ${w} - 4")
@@ -114,3 +123,8 @@ settings(small 16)
 math(EXPR right "${x} + ${w}")
 math(EXPR bottom "${y} + ${h}")
 check("on a smaller main window it fits inside (${x} ${y} ${w} ${h})" x GREATER_EQUAL 0 AND y GREATER_EQUAL 0 AND right LESS_EQUAL 900 AND bottom LESS_EQUAL 560)
+
+run(large 1440x900 24 "8 layout open Settings\n16 windows\n")
+settings(large 16)
+set(now "${x} ${y} ${w} ${h}")
+check("... and on a larger one again it is as it was left (${now})" now STREQUAL left)
