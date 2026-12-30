@@ -1004,7 +1004,7 @@ class Engine {
       const float ev = static_cast<float>(lv);
       B.scopeEnv = std::max(B.scopeEnv, ev);
       const double u = B.pre * ev * 8192.25;
-      int i = u > 0 ? static_cast<int>(u) : 0;
+      int i = u > 0 ? static_cast<int>(std::min(u, 1e9)) : 0;  // a level past the table stays past it: no overflow
       const double f = u - i;
       double Gc;
       if (i <= B.lastIdx) {

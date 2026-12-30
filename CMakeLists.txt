@@ -479,6 +479,13 @@ target_include_directories(gridline_tests_k482_help PRIVATE src tests)
 target_compile_options(gridline_tests_k482_help PRIVATE ${GL_WARN})
 target_compile_definitions(gridline_tests_k482_help PRIVATE GL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")  # reads help/
 add_test(NAME k482_help COMMAND gridline_tests_k482_help WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# K-861: the help search finds what it found, in the same order, without copying every text.
+add_executable(gridline_tests_k861_help_search tests/test_k861_help_search.cpp)
+target_link_libraries(gridline_tests_k861_help_search PRIVATE gridline_core)
+target_include_directories(gridline_tests_k861_help_search PRIVATE src tests)
+target_compile_options(gridline_tests_k861_help_search PRIVATE ${GL_WARN})
+target_compile_definitions(gridline_tests_k861_help_search PRIVATE GL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")  # reads help/
+add_test(NAME k861_help_search COMMAND gridline_tests_k861_help_search WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-262: note vibrato: its math and file round trip, playback, exports.
 foreach(t k254_source k254_place k254_collab k262_vib_math k262_vib_render k262_export)
   add_executable(gridline_tests_${t} tests/test_${t}.cpp)
@@ -4179,6 +4186,8 @@ set_tests_properties(test_c080_plasma_user_scan PROPERTIES RUN_SERIAL TRUE)
 set_tests_properties(test_furrow_cpu PROPERTIES LABELS "perf" RUN_SERIAL TRUE)
 # K-321o: timed acceptance checks of the Track Receipt (out of the non-GUI gate; skip on a loaded machine).
 set_tests_properties(test_track_receipt_big PROPERTIES LABELS "perf" RUN_SERIAL TRUE SKIP_RETURN_CODE 77 TIMEOUT 1800)
+# K-321o: five renders of the whole demo song on every core: alone, so that a slow computer is done in time.
+set_tests_properties(test_track_receipt_heard_windows PROPERTIES RUN_SERIAL TRUE)
 # K-321i: the fingerprint code refers to nothing that reaches the network (its object's symbols; .obj on Windows).
 if(CMAKE_NM)
   add_test(NAME k321_fingerprint_offline COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM}

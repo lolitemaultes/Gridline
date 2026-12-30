@@ -1,8 +1,9 @@
 // Gridline - K-321o: shared by the Track Receipt's "Heard in windows" tests (test_track_receipt_heard_windows,
-// test_track_receipt_heard_tails): small projects, and both ways of measuring compared as text.
+// test_track_receipt_heard_auto, test_track_receipt_heard_tails): small projects, and both ways of measuring compared as text.
 #pragma once
 #include <cstdio>
 #include <cstdlib>
+#include "../../src/core/Demo.h"
 #include "../../src/core/PluginParams.h"
 #include "../../src/core/ReceiptHeard.h"
 #include "../../src/engine/TrackReceiptHeard.h"
@@ -49,7 +50,7 @@ struct Result {
   bool ran = false;
 };
 
-Result heardOf(const Song& s, HeardWindows w) {
+Result heardOf(const Song& s, HeardWindows w, int threads = 0) {  // (0: as in the app, half the cores)
   PassOptions po;
   po.sampleRate = kRate;
   Result r;
@@ -59,6 +60,7 @@ Result heardOf(const Song& s, HeardWindows w) {
   ho.sampleRate = kRate;
   ho.windows = w;
   ho.stats = &r.stats;
+  ho.threads = threads;
   r.ran = measureHeard(s, r.m, rep, ho);
   return r;
 }
@@ -104,6 +106,29 @@ double heardSeconds(const Measurement& m, const std::string& stem, double srcA) 
           return total(in);
         }
   return -1;
+}
+
+// The demo song with 3 licensed songs in sections: parts 4 s apart, many short parts, and a reverb whose tail reaches the
+// next read (test_track_receipt_heard_windows, test_track_receipt_heard_auto).
+[[maybe_unused]] Song demoWithParts(const fs::path& dir) {
+  Song s = makeDemoTrack();
+  const int track = static_cast<int>(s.tracks.size());
+  auto stem = [&](int song, int k) {
+    return writeFile(dir.string(), "Window Test-Song " + std::to_string(song) + "-Stem" + std::to_string(k) + "--120.00bpm-Am-[Clearance Required].wav", 12.0);
+  };
+  const ObjectId a0 = audioChannel(s, stem(0, 0), "a0"), a1 = audioChannel(s, stem(0, 1), "a1");
+  const ObjectId b0 = audioChannel(s, stem(1, 0), "b0");
+  const ObjectId r0 = audioChannel(s, loudThenSilent(dir.string(), "Window Test-Song 2-Stem0--120.00bpm-Am-[Clearance Required].wav", 1.0, 6.0), "r0");
+  const size_t ma = newInsert(s), mb = newInsert(s), mr = newInsert(s);
+  route(s, a0, ma), route(s, a1, ma), route(s, b0, mb), route(s, r0, mr);
+  s.mixer[ma].slots[0].plugin = defaultPluginState("gl.eq");
+  delayOn(s, mb, 0.6f);
+  delayOn(s, mr, 0.95f);
+  s.mixer[mr].slots[1].plugin = defaultPluginState("gl.hall");
+  for (double t = 30.0; t < 50.0; t += 4.0) addClip(s, a0, 1, 3, t, track), addClip(s, a1, 4, 5, t + 1.0, track + 1);
+  for (double t = 150.0; t < 170.0; t += 2.5) addClip(s, b0, t - 150.0, t - 150.0 + 0.2, t, track + 2);
+  addClip(s, r0, 0, 1, 250.0, track + 3), addClip(s, r0, 2, 3, 258.0, track + 3);
+  return s;
 }
 
 }  // namespace

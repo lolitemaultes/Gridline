@@ -572,12 +572,58 @@ std::vector<std::string> words(const std::string& text) {
   return out;
 }
 
-// 2: a word equals `q`; 1: a word starts with it; 0: none
-int wordMatch(const std::vector<std::string>& ws, const std::string& q) {
+// The search reads the topics' texts where they lie (K-861): words() and lower() for each of them were some twenty small
+// copies a topic. The rules are theirs (tests/test_k861_help_search.cpp compares the two).
+struct Chars {
+  bool part[256], upper[256], small[256];
+  unsigned char low[256];
+  Chars() {
+    for (int c = 0; c < 256; ++c) {
+      part[c] = std::isalnum(c) || c >= 0x80;
+      upper[c] = std::isupper(c) != 0, small[c] = std::islower(c) != 0;
+      low[c] = static_cast<unsigned char>(c < 0x80 ? std::tolower(c) : c);
+    }
+  }
+};
+
+// How many bytes of text[a, b), in lower case, `q` begins with (all of `q`, or all of the text, or up to where they differ).
+size_t sameLower(const Chars& ch, const std::string& text, size_t a, size_t b, const std::string& q) {
+  size_t n = 0;
+  bool second = false;  // the byte after a C3
+  for (size_t i = a; i < b && n < q.size(); ++i, ++n) {
+    unsigned char c = static_cast<unsigned char>(text[i]);
+    if (second) {
+      if (c >= 0x80 && c <= 0x9E && c != 0x97) c = static_cast<unsigned char>(c + 0x20);
+      second = false;
+    } else {
+      second = c == 0xC3;
+      c = ch.low[c];
+    }
+    if (c != static_cast<unsigned char>(q[n])) break;
+  }
+  return n;
+}
+bool equalsLower(const Chars& ch, const std::string& text, const std::string& q) {
+  return text.size() == q.size() && sameLower(ch, text, 0, text.size(), q) == q.size();
+}
+
+// 2: a word of the text equals `q`; 1: a word starts with it; 0: none
+int wordMatch(const Chars& ch, const std::string& text, const std::string& q) {
   int best = 0;
-  for (const std::string& w : ws) {
-    if (w == q) return 2;
-    if (w.compare(0, q.size(), q) == 0) best = 1;
+  const size_t end = text.size();
+  for (size_t i = 0; i < end;) {
+    if (!ch.part[static_cast<unsigned char>(text[i])]) {
+      ++i;
+      continue;
+    }
+    const size_t a = i++;
+    for (; i < end; ++i) {
+      const unsigned char c = static_cast<unsigned char>(text[i]);
+      if (!ch.part[c] || (ch.upper[c] && ch.small[static_cast<unsigned char>(text[i - 1])])) break;
+    }
+    if (i - a < q.size() || sameLower(ch, text, a, i, q) < q.size()) continue;
+    if (i - a == q.size()) return 2;
+    best = 1;
   }
   return best;
 }
@@ -597,7 +643,12 @@ std::vector<Hit> search(const TopicSet& set, const std::string& query, size_t ma
   }
   std::vector<Hit> out;
   if (plain.empty() && tags.empty() && cmds.empty() && paths.empty()) return out;
-  std::unordered_map<const Topic*, std::string> sortTitle;  // the title shown: translated when `tr` gives one
+  static const Chars ch;
+  struct Found {
+    Hit hit;
+    std::string title;  // as shown (translated when `tr` gives one), lower case
+  };
+  std::vector<Found> found;
   for (const std::string& id : set.ids()) {
     const Topic& t = *set.find(id);
     bool ok = true;
@@ -607,36 +658,56 @@ std::vector<Hit> search(const TopicSet& set, const std::string& query, size_t ma
     for (const std::string& c : cmds) {
       const bool isCmd = t.id.compare(0, 4, "cmd:") == 0;
       const std::string cid = isCmd ? lower(t.id.substr(4)) : std::string();
-      const bool hit = isCmd && (cid.compare(0, c.size(), c) == 0 || cid.find("." + c) != std::string::npos || wordMatch(words(t.title), c));
+      const bool hit = isCmd && (cid.compare(0, c.size(), c) == 0 || cid.find("." + c) != std::string::npos || wordMatch(ch, t.title, c));
       ok = ok && hit;
       score += 50;
     }
     if (!ok) continue;
-    std::vector<std::string> title = words(t.title), summary = words(t.summary), body = words(t.body);
-    std::vector<std::string> keys;
-    for (const std::string& k : t.keywords)
-      for (const std::string& w : words(k)) keys.push_back(w);
-    std::string trTitle;
-    if (tr) {  // the interface language's texts, keyed as help.pot keys them (the keyword line joined by ", ")
-      auto add = [](std::vector<std::string>& into, const std::string& text) {
-        for (const std::string& w : words(text)) into.push_back(w);
-      };
-      if (!t.title.empty()) trTitle = tr(t.id, t.title), add(title, trTitle);
-      if (!t.summary.empty()) add(summary, tr(t.id, t.summary));
-      if (!t.keywords.empty()) {
-        std::string line;
+    // The interface language's texts, keyed as help.pot keys them, asked for once a word gets that far.
+    const std::string trTitle = tr && !t.title.empty() ? tr(t.id, t.title) : std::string();
+    std::string trKeys, trSummary;
+    std::vector<std::string> trBody;
+    bool haveKeys = !tr, haveSummary = !tr, haveBody = !tr;
+    const auto inTitle = [&](const std::string& q) {
+      const int m = wordMatch(ch, t.title, q);
+      return m == 2 ? m : std::max(m, wordMatch(ch, trTitle, q));
+    };
+    const auto inKeys = [&](const std::string& q) {
+      int m = 0;
+      for (size_t k = 0; k < t.keywords.size() && m < 2; ++k) m = std::max(m, wordMatch(ch, t.keywords[k], q));
+      if (m == 2) return m;
+      if (!haveKeys) {
+        haveKeys = true;
+        std::string line;  // (the keyword line joined by ", ")
         for (const std::string& k : t.keywords) line += (line.empty() ? "" : ", ") + k;
-        add(keys, tr(t.id, line));
+        if (!t.keywords.empty()) trKeys = tr(t.id, line);
       }
-      for (const std::string& p : t.paragraphs()) add(body, tr(t.id, p));
-    }
+      return std::max(m, wordMatch(ch, trKeys, q));
+    };
+    const auto inSummary = [&](const std::string& q) {
+      const int m = wordMatch(ch, t.summary, q);
+      if (m == 2) return m;
+      if (!haveSummary) {
+        haveSummary = true;
+        if (!t.summary.empty()) trSummary = tr(t.id, t.summary);
+      }
+      return std::max(m, wordMatch(ch, trSummary, q));
+    };
+    const auto inBody = [&](const std::string& q) {
+      if (wordMatch(ch, t.body, q)) return true;
+      if (!haveBody) {
+        haveBody = true;
+        for (const std::string& p : t.paragraphs()) trBody.push_back(tr(t.id, p));
+      }
+      return std::any_of(trBody.begin(), trBody.end(), [&](const std::string& p) { return wordMatch(ch, p, q) != 0; });
+    };
     for (const std::string& q : plain) {
       int s = 0;
-      if (lower(t.title) == q || (!trTitle.empty() && lower(trTitle) == q)) s = 100;
-      else if (const int m = wordMatch(title, q)) s = m == 2 ? 60 : 40;
-      else if (const int m2 = wordMatch(keys, q)) s = m2 == 2 ? 35 : 25;
-      else if (const int m3 = wordMatch(summary, q)) s = m3 == 2 ? 15 : 10;
-      else if (wordMatch(body, q)) s = 4;
+      if (equalsLower(ch, t.title, q) || equalsLower(ch, trTitle, q)) s = 100;
+      else if (const int m = inTitle(q)) s = m == 2 ? 60 : 40;
+      else if (const int m2 = inKeys(q)) s = m2 == 2 ? 35 : 25;
+      else if (const int m3 = inSummary(q)) s = m3 == 2 ? 15 : 10;
+      else if (inBody(q)) s = 4;
       if (s == 0) {
         ok = false;
         break;
@@ -646,14 +717,14 @@ std::vector<Hit> search(const TopicSet& set, const std::string& query, size_t ma
     if (!ok) continue;
     if (t.kind == "window") score += 8;  // a window before the controls in it, other things equal
     if (plain.empty()) score += 1;
-    out.push_back({&t, score});
-    sortTitle.emplace(&t, lower(trTitle.empty() ? t.title : trTitle));
+    found.push_back({{&t, score}, lower(trTitle.empty() ? t.title : trTitle)});
   }
-  std::stable_sort(out.begin(), out.end(), [&sortTitle](const Hit& a, const Hit& b) {
-    if (a.score != b.score) return a.score > b.score;
-    return sortTitle.at(a.topic) < sortTitle.at(b.topic);
+  std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
+    if (a.hit.score != b.hit.score) return a.hit.score > b.hit.score;
+    return a.title < b.title;
   });
-  if (out.size() > max) out.resize(max);
+  out.reserve(std::min(max, found.size()));
+  for (size_t i = 0; i < found.size() && i < max; ++i) out.push_back(found[i].hit);
   return out;
 }
 

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -68,14 +70,62 @@ struct Reporter {
   }
 };
 
-// Runs f on a separate thread (the plugin's audio thread) and waits.
-void onAudio(const std::function<void()>& f) {
-  std::thread t([&f] {
+// The plugin's audio thread. One for the whole check, as in a host: a new one for every block meant about 8,400
+// threads in the parameter sweep of a plugin with MIDI controller parameters, which took minutes on
+// Windows (K-878). Both sides look for the other for a moment before they sleep, so a short block is not rounded up to
+// the system's timer tick.
+class AudioThread {
+ public:
+  AudioThread() : t_([this] { loop(); }) { ++started; }
+  ~AudioThread() {
+    {
+      std::lock_guard<std::mutex> lk(m_);
+      quit_ = true;
+    }
+    wake_.notify_one();
+    t_.join();
+  }
+  AudioThread(const AudioThread&) = delete;
+  AudioThread& operator=(const AudioThread&) = delete;
+  // Runs f there and waits for its end.
+  void run(const std::function<void()>& f) {
+    {
+      std::lock_guard<std::mutex> lk(m_);
+      job_ = &f;
+    }
+    wake_.notify_one();
+    await(done_, [this] { return job_ == nullptr; });
+  }
+  static inline int started = 0;  // in this process (the report names it)
+
+ private:
+  template <class Ready>
+  void await(std::condition_variable& cv, Ready ready) {
+    for (const double until = nowMs() + 2; nowMs() < until; std::this_thread::yield())
+      if (ready()) return;
+    std::unique_lock<std::mutex> lk(m_);
+    cv.wait(lk, ready);
+  }
+  void loop() {
     gl::threads::setName("gl-check-audio");
-    f();
-  });
-  t.join();
-}
+    for (;;) {
+      await(wake_, [this] { return job_ != nullptr || quit_; });
+      const std::function<void()>* f = job_;
+      if (!f) return;
+      (*f)();
+      {
+        std::lock_guard<std::mutex> lk(m_);
+        job_ = nullptr;
+      }
+      done_.notify_one();
+    }
+  }
+  std::mutex m_;
+  std::condition_variable wake_, done_;
+  std::atomic<const std::function<void()>*> job_{nullptr};
+  std::atomic<bool> quit_{false};
+  std::thread t_;  // (last: it starts once the rest is there)
+};
 
 struct Stats {
   bool finite = true;
@@ -188,6 +238,8 @@ int childMain(const std::string& format, const std::string& entry, const std::st
   FILE* f = std::fopen(out.c_str(), "w");
   if (!f) return 3;
   Reporter r{f};
+  AudioThread audio;
+  auto onAudio = [&audio](const std::function<void()>& work) { audio.run(work); };
   double t0 = nowMs();
   r.begin("instantiate");
   std::string err;
@@ -312,14 +364,21 @@ int childMain(const std::string& format, const std::string& entry, const std::st
       if (!(p.flags & kParamReadOnly)) defaults.push_back({p.id, b->paramNormalized(p.id)});
     const size_t cap = std::min<size_t>(defaults.size(), 3000);
     int mismatch = 0;
+    double audioMs = 0, blockMs = 0, controlMs = 0;  // where the sweep's time goes: a slow one names its cause
     for (size_t k = 0; k < cap; ++k) {
       for (double v : {0.0, 0.5, 1.0}) {
+        const double at = nowMs();
         onAudio([&] {
+          const double in = nowMs();
           b->addParamChange(defaults[k].first, v, 0);
           runBlock(*b, 128, sr, fd, st, nullptr);
+          blockMs += nowMs() - in;
         });
+        const double played = nowMs();
+        audioMs += played - at;
         b->setParamNormalized(defaults[k].first, v);  // the controller side, as the app's UI pump does
         b->idle();
+        controlMs += nowMs() - played;
       }
       const ParamInfo& pi = b->params()[static_cast<size_t>(std::max(0, b->paramIndex(defaults[k].first)))];
       if (pi.stepCount == 0 && std::fabs(b->paramNormalized(defaults[k].first) - 1.0) > 0.02) ++mismatch;
@@ -329,6 +388,7 @@ int childMain(const std::string& format, const std::string& entry, const std::st
     }
     onAudio([&] { runBlock(*b, 128, sr, fd, st, nullptr); });
     std::string d = std::to_string(cap) + " parameters x {0, 0.5, 1}: " + describe(st);
+    d += ", blocks " + fmt("%.0f ms", blockMs) + ", handing over " + fmt("%.0f ms", audioMs - blockMs) + ", controller side " + fmt("%.0f ms", controlMs);
     if (mismatch) d += "; " + std::to_string(mismatch) + " continuous parameters read back a different value";
     // Jumps to extreme values may cost a recalculation: CPU peaks are reported, not judged.
     r.check("parameter sweep", st.finite ? (st.denormals ? "warn" : "pass") : "fail", d, nowMs() - t0);
@@ -438,6 +498,7 @@ int childMain(const std::string& format, const std::string& entry, const std::st
     r.check("editor", status, d, nowMs() - t0);
   }
 
+  r.info("audioThreads", std::to_string(AudioThread::started));
   r.begin("close");
   t0 = nowMs();
   b.reset();

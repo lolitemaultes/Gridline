@@ -5,7 +5,8 @@
 // the delay of an earlier read still rings (a short and a long tail: the window must reach the next
 // read), a file in many short parts, and the demo song with 3 licensed songs.
 // (Tails that go quiet and come back: test_track_receipt_heard_tails.cpp.)
-#include "../../src/core/Demo.h"
+#include <algorithm>
+#include <thread>
 #include "heard_windows_common.h"
 
 int main() {
@@ -36,26 +37,13 @@ int main() {
     expect(win.stats.merges >= 2 && win.stats.windows >= 8, "the tails that reach the next read join their windows; the short parts stay apart");
   }
   {
-    // The demo song with 3 licensed songs in sections: parts 4 s apart, many short parts, and a reverb
-    // whose tail reaches the next read.
-    Song s = makeDemoTrack();
-    const int track = static_cast<int>(s.tracks.size());
-    auto stem = [&](int song, int k) {
-      return writeFile(dir.string(), "Window Test-Song " + std::to_string(song) + "-Stem" + std::to_string(k) + "--120.00bpm-Am-[Clearance Required].wav", 12.0);
-    };
-    const ObjectId a0 = audioChannel(s, stem(0, 0), "a0"), a1 = audioChannel(s, stem(0, 1), "a1");
-    const ObjectId b0 = audioChannel(s, stem(1, 0), "b0");
-    const ObjectId r0 = audioChannel(s, loudThenSilent(dir.string(), "Window Test-Song 2-Stem0--120.00bpm-Am-[Clearance Required].wav", 1.0, 6.0), "r0");
-    const size_t ma = newInsert(s), mb = newInsert(s), mr = newInsert(s);
-    route(s, a0, ma), route(s, a1, ma), route(s, b0, mb), route(s, r0, mr);
-    s.mixer[ma].slots[0].plugin = defaultPluginState("gl.eq");
-    delayOn(s, mb, 0.6f);
-    delayOn(s, mr, 0.95f);
-    s.mixer[mr].slots[1].plugin = defaultPluginState("gl.hall");
-    for (double t = 30.0; t < 50.0; t += 4.0) addClip(s, a0, 1, 3, t, track), addClip(s, a1, 4, 5, t + 1.0, track + 1);
-    for (double t = 150.0; t < 170.0; t += 2.5) addClip(s, b0, t - 150.0, t - 150.0 + 0.2, t, track + 2);
-    addClip(s, r0, 0, 1, 250.0, track + 3), addClip(s, r0, 2, 3, 258.0, track + 3);
-    const Result full = heardOf(s, HeardWindows::Full), win = heardOf(s, HeardWindows::Windows);
+    // The demo song with 3 licensed songs in sections. (That Auto picks the windows, with this same result:
+    // test_track_receipt_heard_auto.cpp.)
+    const Song s = demoWithParts(dir);
+    // Five renders of the whole song on every core (this test runs alone, see CMakeLists.txt): with half of them, and other tests
+    // beside it, they took nearly all of the time limit on a slow computer.
+    const int threads = static_cast<int>(std::min(4u, std::max(1u, std::thread::hardware_concurrency())));
+    const Result full = heardOf(s, HeardWindows::Full, threads), win = heardOf(s, HeardWindows::Windows, threads);
     expect(full.ran && win.ran && full.m.heard.songs.size() == 3 && win.stats.windowSongs == 3, "the demo song with 3 licensed songs: measured both ways");
     const double songSec = static_cast<double>(s.lengthTicks()) / static_cast<double>(ticksPerSecond(s));
     const double silentRead = heardSeconds(full.m, "Song 2-Stem0", 2.0);
@@ -63,8 +51,6 @@ int main() {
     expect(silentRead > 0.5, "the demo song: the reverb and delay carry a file to its next (silent) read");
     expect(same("the demo song", full, win), "the demo song with 3 licensed songs: the windows give what the full renders give");
     expect(win.stats.merges >= 1 && win.stats.windowSeconds < 0.25 * songSec * 120.0 / s.tempo, "the demo song: the windows join over the tail, and render a small part of the song");
-    const Result autoMode = heardOf(s, HeardWindows::Auto);
-    expect(autoMode.stats.windowSongs == 3 && heardText(autoMode.m) == heardText(full.m), "Auto picks windows for songs in parts (the same result)");
   }
   fs::remove_all(dir);
   return finish();

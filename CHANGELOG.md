@@ -167,6 +167,7 @@ All notable changes to Gridline. Versions follow `project(VERSION)` and `GRIDLIN
 
 ### Fixed
 
+- **Crest no longer closes Gridline at extreme settings.** With the High band's gain turned fully up and a very loud signal, the program could crash.
 - **Arrangements with the same name lost a file on export.** Exporting every arrangement wrote two of the same name (also "Mix" and "mix") into one file, so only the last was left. The second one now gets a number.
 - **The same sound on a Mac with Apple Silicon.** Gridline now calculates sounds and exported files there with the same roundings as on Linux and Windows. Before, the last bits of a render could differ, and one line in the Track Receipt's PDF stood a hundredth of a point higher.
 - **A file's name no longer makes a project or the Browser's list unreadable.** Ticking or typing something in Track Receipt for a file such as `12" kick.wav` (Linux, macOS), or for one whose name or folder begins with a small u on Windows, left a project that did not open again. Such projects open now, also those saved by earlier versions, with everything in them. On Windows, Track Receipt also forgot, when the project was opened again, what you had ticked or typed for files taken from the file window or the Browser's folders (not from its search results); from now on it keeps it. In the Browser, a file with a quote mark in its name cost every star and tag at the next start; a list left like that is read again.
