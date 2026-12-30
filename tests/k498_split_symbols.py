@@ -6,7 +6,7 @@
 #   - each <file>.debug holds the line tables, and addr2line on it resolves a function to its file:line
 #     (what tools/crash_symbolize.py does for a crash code's frame);
 #   - a test plugin elsewhere in the build folder is left alone;
-#   - a second run on the same build changes nothing;
+#   - a second run on the same build changes nothing, also where readelf writes the end of its list late (K-883);
 #   - a missing program fails the step.
 # And the release workflow uses it: its Linux build runs split-symbols.sh on the build folder before any
 # package is made, and zips every <file>.debug into the symbols zip.
@@ -106,13 +106,27 @@ for p in progs + plugins:
     line = subprocess.run(["addr2line", "-f", "-e", dbg, mm.group(1)], capture_output=True, text=True, errors="replace").stdout if mm else ""
     ok("gl_probe_function" in line and re.search(r"probe(_lib)?\.c:[0-9]+", line) is not None, "%s: a frame resolves to its function and line (%s)" % (m, line.strip().replace("\n", " ")))
 sizes = {m: os.path.getsize(os.path.join(sym, m)) for m in os.listdir(sym)}
-r1 = subprocess.run(["bash", script, b, sym], capture_output=True, text=True, errors="replace")
+# K-883: a readelf that writes the lines after the one looked for a moment later, as on a busy computer. Every later run
+# of the script goes through it: it read `readelf | grep -q` under pipefail, and took a found section for a missing one.
+late = os.path.join(OUT, "late")
+os.makedirs(late)
+with open(os.path.join(late, "readelf"), "w") as f:
+    f.write("""#!/bin/bash
+o="$('%s' "$@")" || exit
+n="$(grep -n -m1 'gnu_debuglink\\| \\.debug_' <<< "$o" | cut -d: -f1)"
+head -n "${n:-1}" <<< "$o"; sleep 0.05
+tail -n "+$((${n:-1} + 1))" <<< "$o" || exit 141
+""" % shutil.which("readelf"))
+os.chmod(os.path.join(late, "readelf"), 0o755)
+env = dict(os.environ, PATH=late + os.pathsep + os.environ["PATH"])
+r1 = subprocess.run(["bash", script, b, sym], capture_output=True, text=True, errors="replace", env=env)
+print(r1.stdout + r1.stderr)
 ok(r1.returncode == 0 and "already split" in r1.stdout and sizes == {m: os.path.getsize(os.path.join(sym, m)) for m in os.listdir(sym)},
    "a second run leaves the split binaries and their .debug files as they are")
 ok(".debug_line" in sections(other_so) and not os.path.exists(os.path.join(sym, "GridlineTest.so.debug")), "a test plugin elsewhere is left alone")
 # A plugin's own file that still carries its line tables (230 MB instead of 20) stops the step.
 subprocess.run([cc, "-O1", "-g1", "-shared", "-fPIC", "-o", own[0], lib], check=True)
-r3 = subprocess.run(["bash", script, b, sym], capture_output=True, text=True, errors="replace")
+r3 = subprocess.run(["bash", script, b, sym], capture_output=True, text=True, errors="replace", env=env)
 ok(r3.returncode != 0 and "Plasma.clap" in r3.stderr, "a plugin's own file with line tables is refused by name: " + r3.stderr.strip())
 singles = open(os.path.join(SRC, "cmake", "GridlineSingles.cmake"), encoding="utf-8").read()
 ok(re.search(r"if\(GRIDLINE_RELEASE_SYMBOLS\).*?target_link_options\(\$\{t\} PRIVATE \"LINKER:-S\"\)", singles[singles.index("-Bsymbolic"):], re.S) is not None and
@@ -133,6 +147,12 @@ ok("--target gridline_singles" in build and build.index("--target gridline_singl
 # a release check written that way passes whatever it finds.
 silent = [l.strip() for l in wf.splitlines() if re.match(r"\s*! ", l) or re.match(r"\s*test .* && test ", l)]
 ok(not silent, "release.yml: every check can fail its step" + "".join("\n    cannot fail: " + l[:110] for l in silent))
+# (K-889) actions/download-artifact stopped inside the 10 GB of BSD plugin files and still ended green: the files
+# that go out are fetched with gh, which checks every file of an artifact and fails when one is not whole.
+release = wf[wf.index("\n  release:\n"):]
+collect = release[:release.index("- name: Collect and checksum")]
+ok("uses: actions/download-artifact" not in collect and "gh run download" in collect, "release.yml: a download that stops early fails the release job")
+ok("actions: read" in collect and "contents: write" in collect, "release.yml: the release job may read the run's files and write the release")
 ok("--only-keep-debug build/gridline-app" not in build, "release.yml: not only gridline-app any more")
 ok(re.search(r"zipfile -c \"Gridline-\$VER-symbols-linux-\$\{\{ matrix.arch \}\}.zip\" \*\.debug", build) is not None, "release.yml: the symbols zip holds every .debug")
 

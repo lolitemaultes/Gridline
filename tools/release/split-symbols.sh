@@ -19,6 +19,9 @@
 # Prints one line per binary; fails when a binary is missing or two share a name. A second run on the
 # same build leaves the binaries split by the first and their .debug files as they are.
 set -euo pipefail
+# K-883: whether <file> has a section of that name. The list is read to its end: `readelf | grep -q` under pipefail
+# answers "no" by chance, when grep has found the name and gone before readelf has written the rest.
+has_section() { local s; s="$(readelf -S -W "$1")"; grep -q -- "$2" <<< "$s"; }
 split() {  # <binary> <symbols dir>
   local f="$1" out="$2" m before
   m="$(basename "$f")"
@@ -40,7 +43,7 @@ for f in "$b"/plugins/*.clap "$b"/plugins/*.vst3/Contents/*-linux/*.so; do
   test -f "$f" && files+=("$f")
 done
 for f in "$b"/plugins/singles/CLAP/*/*.clap "$b"/plugins/singles/VST3/*/*.vst3/Contents/*-linux/*.so; do
-  if readelf -S -W "$f" | grep -q " \.debug_"; then echo "split-symbols: $f carries line tables" >&2; exit 1; fi
+  if has_section "$f" " \.debug_"; then echo "split-symbols: $f carries line tables" >&2; exit 1; fi
 done
 test "${#files[@]}" -gt 2 || { echo "split-symbols: no plugins in $b/plugins" >&2; exit 1; }
 declare -A seen
@@ -49,7 +52,7 @@ for f in "${files[@]}"; do
   if [ -n "${seen[$m]:-}" ]; then echo "split-symbols: two binaries named $m" >&2; exit 1; fi
   seen[$m]=1
   # Already split (a second run on the same build): its .debug stays as it is.
-  if readelf -S -W "$f" | grep -q "\.gnu_debuglink" && ! readelf -S -W "$f" | grep -q " \.debug_"; then
+  if has_section "$f" "\.gnu_debuglink" && ! has_section "$f" " \.debug_"; then
     test -s "$out/$m.debug" || { echo "split-symbols: $m was split before, but $out/$m.debug is missing" >&2; exit 1; }
     echo "split-symbols: $m already split"
     continue

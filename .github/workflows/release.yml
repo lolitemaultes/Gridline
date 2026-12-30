@@ -1057,6 +1057,9 @@ jobs:
     needs: [version, media-tools, macos, windows, windows-plugins, linux, linux-plugins, linux-plugins-check, bsd, bsd-runcheck, bsd-plugins, bsd-plugins-check, debian, chromeos]
     runs-on: ubuntu-latest
     timeout-minutes: 240  # about 35 GB down, checked, and up again
+    permissions:
+      contents: write
+      actions: read   # (the run's own files, fetched with gh below)
     env:
       VER: ${{ needs.version.outputs.version }}
       PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -1070,15 +1073,27 @@ jobs:
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
           df -h /
-      # The release files (gridline-*) and the notes; not the build-only artifacts (suite bundles, media tool folders).
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: gridline-*
-          path: dl
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-notes
-          path: dl/release-notes
+      - name: Fetch the release files
+        # The release files (gridline-*) and the notes; not the build-only artifacts (suite bundles, media tool folders).
+        # (K-889) With gh and not with actions/download-artifact, which once stopped inside the 10 GB of BSD plugin
+        # files and still ended green. gh keeps the archive on the disk, checks every file in it and fails otherwise.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A repeated job can leave two artifacts of one name; gh takes the first one listed, which must be the newest.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | test("^gridline-|^release-notes$")) | [.name, .id] | @tsv' > artifacts.tsv
+          test -s artifacts.tsv
+          awk -F'\t' '($1 in first) && $2 > first[$1] { print "::error::an older " $1 " is listed before the newest"; bad = 1 } !($1 in first) { first[$1] = $2 } END { exit bad }' artifacts.tsv
+          fetched=no
+          for try in 1 2 3; do
+            rm -rf dl /tmp/gh-artifact.*
+            if timeout 60m gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'gridline-*' --pattern release-notes --dir dl; then fetched=yes; break; fi
+            echo "::warning::fetching the release files failed (try $try)"
+            sleep 60
+          done
+          test "$fetched" = yes
+          du -sh dl/*
       - name: Collect and checksum
         run: |
           mkdir -p files
