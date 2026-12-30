@@ -412,6 +412,8 @@ All notable changes to Gridline. Versions follow `project(VERSION)` and `GRIDLIN
 - **Samples of a project from another system are found beside it.** A project saved on Windows keeps paths like C:\Users\me\..., which name nothing on Linux and macOS, and the other way round. Gridline now looks for the files beside the project, in the folders of the same name.
 - **A small archive that unpacks to gigabytes is refused.** Such a DAWproject file or preset bank filled the memory until Gridline closed. Now a message says that it is too large.
 - **No lock while audio starts on NetBSD.** A processing thread that started late looked up a setting in the environment while a block was already being worked out. The setting is now read before the threads start.
+- **Ticking samples in Track Receipt no longer closes Gridline.** In a project with very many samples the first tick in the list could close Gridline, and in any project the names after the changed row could be wrong for a moment. The same goes for what you type on the results page.
+- **Cancel invite in the Tracker is safe.** On the Tracker's Collaboration page the button still read the invite after it was gone, which could close Gridline in rare cases.
 
 ## 0.7.9
 

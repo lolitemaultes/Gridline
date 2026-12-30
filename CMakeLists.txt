@@ -2470,6 +2470,10 @@ set_tests_properties(k321_receipt_listen_app PROPERTIES TIMEOUT 600 LABELS gui)
 add_test(NAME k321_receipt_names_app COMMAND ${CMAKE_COMMAND} -E env GRIDLINE_NO_NETWORK=1 ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/k321_receipt_names_app.py
                                             $<TARGET_FILE:gridline-app> $<TARGET_FILE:gridline_track_receipt_fixture> ${CMAKE_BINARY_DIR}/k321_receipt_names_app)
 set_tests_properties(k321_receipt_names_app PROPERTIES TIMEOUT 600 LABELS gui)
+# K-900: a click in the Files page's list, a typed part and a point's Delete, each with rows below it: nothing old is read
+add_test(NAME k900_receipt_clicks_app COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/k900_receipt_clicks_app.py
+                                             $<TARGET_FILE:gridline-app> $<TARGET_FILE:gridline_track_receipt_fixture> ${CMAKE_BINARY_DIR}/k900_receipt_clicks_app)
+set_tests_properties(k900_receipt_clicks_app PROPERTIES TIMEOUT 600 LABELS gui)
 # K-321o: every Track Receipt page fits its text (Studio / Tracker at 100 / 200 %, each in Dark / Light, English / German).
 foreach(layout studio tracker)
   foreach(scale 1 2)
@@ -9887,6 +9891,13 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                        -DOUT=${CMAKE_BINARY_DIR}/k106_collab_page_app -P ${CMAKE_SOURCE_DIR}/tests/k106_collab_page_app.cmake
                WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
       set_tests_properties(k106_collab_page_app PROPERTIES TIMEOUT 900)
+      # K-899: "Cancel invite" on the Tracker's page: nothing of the invite is read once it is gone
+      if(Python3_Interpreter_FOUND)
+        add_test(NAME k899_cancel_invite_app
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k899_cancel_invite_app.py $<TARGET_FILE:gridline-app> ${CMAKE_BINARY_DIR}/k899_cancel_invite_app
+                 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+        set_tests_properties(k899_cancel_invite_app PROPERTIES TIMEOUT 300 LABELS gui)
+      endif()
       # J-111e: an admin removes someone whose project is open; private copy; leave > keep / delete.
       add_test(NAME j111e_collab_remove_app
                COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DOUT=${CMAKE_BINARY_DIR}/j111e_collab_remove_app

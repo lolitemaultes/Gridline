@@ -1076,6 +1076,7 @@ void tPageInvite(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad) 
     }
   } else {
     // a code is ready (or they are connecting with it)
+    bool cancel = false;  // K-899: done after the last use of iv, which the hub then drops
     const bool connecting = iv->status == Hub::InviteStatus::Connecting;
     const int64_t left = iv->expires - static_cast<int64_t>(std::time(nullptr));
     if (col.room(gT.rowH, "invite state")) {
@@ -1125,11 +1126,7 @@ void tPageInvite(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad) 
       if (tButton(a, "##tinvitesave", "Save as file...", ImVec2(x, col.y), ImVec2(x + w2, col.y + gT.rowH), false, "The code in a text file, to send")) {
         saveCodeFile(a, iv->code, "Gridline invite.txt");
       }
-      if (tButtonRight(a, col, "##tinvitecancel", "Cancel invite", "The code stops working")) {
-        hub->cancelInvite(u.inviteId);
-        u.inviteId.clear();
-        u.reinviteFor.clear();
-      }
+      cancel = tButtonRight(a, col, "##tinvitecancel", "Cancel invite", "The code stops working");
       col.next(gT.rowH);
     }
     // why it may not reach them (K-174, K-312), whom it is for
@@ -1187,6 +1184,11 @@ void tPageInvite(App& a, Session& s, Hub* hub, ImVec2 t0, ImVec2 t1, float pad) 
       } else {
         a.notify(err, true);
       }
+    }
+    if (cancel) {
+      hub->cancelInvite(u.inviteId);
+      u.inviteId.clear();
+      u.reinviteFor.clear();
     }
   }
   // -- reconnect

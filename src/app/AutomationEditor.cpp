@@ -354,7 +354,7 @@ void pointMenu(App& a, const AutomationClip& ac) {
   const Song& s = a.doc.song();
   int k = E.menuPoint;
   if (k < 0 || k >= static_cast<int>(ac.points.size())) return;
-  const AutoPoint& p = ac.points[static_cast<size_t>(k)];
+  const AutoPoint p = ac.points[static_cast<size_t>(k)];  // (K-900: a copy: Delete, below, may take the point away)
   ParamId pid{ac.owner, ac.index};
   ImGui::TextDisabled("%s", fmtParam(s, pid, clipToParam(ac, p.value)).c_str());
   ae::Selection target = E.sel.count(k) ? E.sel : ae::Selection{k};

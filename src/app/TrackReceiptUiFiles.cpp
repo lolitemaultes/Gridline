@@ -98,10 +98,11 @@ void useOrReject(App& a, const std::string& fileHash, bool use) {
 
 namespace {
 
-// The match line under a file (proposed: Use this / Not this; used: Not this takes it back).
-void matchRow(App& a, const FileRow& f, float x0, float btnX) {
+// The match line under a file (proposed: Use this / Not this; used: Not this takes it back). True when one was pressed:
+// the caller commits.
+bool matchRow(const FileRow& f, float x0, float btnX) {
   MatchRec m;
-  if (f.hash.empty() || !matchOf(S().saved, f.hash, m) || m.state == "rejected") return;
+  if (f.hash.empty() || !matchOf(S().saved, f.hash, m) || m.state == "rejected") return false;
   const auto& P = pal();
   const std::string line = matchLine(m);
   const bool used = m.state == "used";
@@ -118,13 +119,15 @@ void matchRow(App& a, const FileRow& f, float x0, float btnX) {
   }
   ImGui::PopFont();
   ImGui::SameLine(btnX + 80 - buttons);
+  bool changed = false;
   if (!used) {
     if (ui::TextButton(i18n::tr("Use this"), false, bw, i18n::tr("Count this file as that part of the licensed sample")))
-      useOrReject(a, f.hash, true);
+      useMatch(S().saved, f.hash), changed = true;
     ImGui::SameLine(0, theme::kS2);
   }
   if (ui::TextButton(i18n::tr("Not this"), false, bw, i18n::tr("It is not that sample: the match is not offered again")))
-    useOrReject(a, f.hash, false);
+    rejectMatch(S().saved, f.hash), changed = true;
+  return changed;
 }
 
 }  // namespace
@@ -184,6 +187,8 @@ void filesPage(App& a) {
     ui::SetNextSegmentedWidth(kW);  // (it ends with the list below)
     ui::Segmented("##rfilter", labels, 5, &s.filter, 0.0f, 0.0f, hints);
   }
+  // K-900: a commit makes s.pick anew, so what is pressed in the list is only noted and committed once, after it.
+  bool changed = false;
   // Groups by song.
   std::map<std::string, std::vector<const FileRow*>> groups;
   for (const FileRow& f : s.pick.files)
@@ -257,7 +262,7 @@ void filesPage(App& a) {
           if (song == k) continue;
           if (ImGui::MenuItem(songDisplay(song, s.pick).c_str())) {
             mergeSong(s.saved, k, song);
-            commit(a);
+            changed = true;
           }
         }
         ImGui::EndMenu();
@@ -266,13 +271,13 @@ void filesPage(App& a) {
       for (const auto& [from, into] : s.saved.merges) mergedIn = mergedIn || into == k;
       if (ImGui::MenuItem(i18n::tr("Undo merges into this song"), nullptr, false, mergedIn)) {
         unmergeInto(s.saved, k);
-        commit(a);
+        changed = true;
       }
       if (ImGui::MenuItem(i18n::tr("Keep these files apart"), nullptr, false, members.size() >= 2)) {
         std::vector<std::string> paths;
         for (const FileRow* f : members) paths.push_back(f->path);
         keepApart(s.saved, k, paths);
-        commit(a);
+        changed = true;
       }
       ImGui::EndPopup();
     }
@@ -290,7 +295,7 @@ void filesPage(App& a) {
       bool on = f->ticked;
       if (ImGui::Checkbox("##tick", &on)) {
         fileFieldsFor(s.saved, f->path, f->hash).ticked = on ? 1 : 0;
-        commit(a);
+        changed = true;
       }
       if (a11ytree::collecting()) a11ytree::nodeFor(ImGui::GetID("##tick"), a11y::Role::Checkbox, f->name);
       ImGui::SameLine();
@@ -318,21 +323,21 @@ void filesPage(App& a) {
       if (ImGui::BeginPopup("##link")) {
         if (ImGui::MenuItem(i18n::tr("Automatic (from the file name)"))) {
           fileFieldsFor(s.saved, f->path, f->hash).song.clear();
-          commit(a);
+          changed = true;
         }
         if (ImGui::MenuItem(i18n::tr("On its own"), nullptr, f->ownSong)) {
           fileFieldsFor(s.saved, f->path, f->hash).song = ownSongKey(f->path);
-          commit(a);
+          changed = true;
         }
         ImGui::Separator();
         for (const std::string& song : allSongs)
           if (ImGui::MenuItem(songDisplay(song, s.pick).c_str(), nullptr, f->song == song)) {
             fileFieldsFor(s.saved, f->path, f->hash).song = song;
-            commit(a);
+            changed = true;
           }
         ImGui::EndPopup();
       }
-      matchRow(a, *f, x0, btnX);  // K-321i
+      changed = matchRow(*f, x0, btnX) || changed;  // K-321i
       if (!crumb.empty()) {  // K-321m: what it was made from, back to the original
         ImGui::PushFont(nullptr, theme::kFontLabel);
         ImGui::SetCursorPosX(x0 + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
@@ -346,6 +351,7 @@ void filesPage(App& a) {
     ImGui::PopID();
   }
   ImGui::EndChild();
+  if (changed) commit(a);
 }
 
 }  // namespace gl::receiptui

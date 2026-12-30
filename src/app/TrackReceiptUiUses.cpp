@@ -311,6 +311,7 @@ void drawUnmeasured(App& a, const SongRow& sr, float x0) {
   State& s = S();
   const auto& P = pal();
   bool any = false;
+  bool changed = false;  // K-900: a commit makes s.report anew: once, after its rows
   for (const std::string& path : sr.files) {
     const FileRow* row = nullptr;
     for (const FileRow& fr : s.report.files)
@@ -346,7 +347,7 @@ void drawUnmeasured(App& a, const SongRow& sr, float x0) {
       if (!ok) ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.danger));
       if (field("##use", v, kW - 16 - 122, i18n::tr("parts (0:01-0:03, 0:10-0:12) or seconds (4.5); empty: the whole file"))) {
         if (v.empty()) ff.uses.erase(key);
-        commit(a);
+        changed = true;
       } else if (v.empty() && !ImGui::IsItemActive()) {
         ff.uses.erase(key);  // (an empty entry is no entry: nothing saved)
       }
@@ -359,11 +360,12 @@ void drawUnmeasured(App& a, const SongRow& sr, float x0) {
       Ranges tmp;
       const bool ok = ff.ranges.empty() || parseRanges(ff.ranges, tmp);
       if (!ok) ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(P.danger));
-      if (field("##ranges", ff.ranges, kW - 16 - 200, i18n::tr("0:01.0-0:03.0, 0:10-0:12 (empty: the whole file)"))) commit(a);
+      if (field("##ranges", ff.ranges, kW - 16 - 200, i18n::tr("0:01.0-0:03.0, 0:10-0:12 (empty: the whole file)"))) changed = true;
       if (!ok) ImGui::PopStyleColor();
     }
     ImGui::PopID();
   }
+  if (changed) commit(a);
 }
 
 namespace {
