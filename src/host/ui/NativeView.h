@@ -38,6 +38,9 @@ void* createDockedContainer(const Window& w, const layout::Rect& full);
 void setDockedFrame(const Window& w, void* container, const layout::Rect& full, const layout::Rect& visible,
                     const std::vector<layout::Rect>& holes);
 void destroyDockedContainer(const Window& w, void* container);
+// Arms a native macOS file drag while Gridline's browser drag is active.
+// Pass an empty path to disarm it.
+void armFileDrag(const std::string& path);
 // In-process offscreen compositing for --screenshot: renders visible docked child views into a
 // top-down RGB framebuffer using pure AppKit view caching (zero screen-recording APIs). No-op elsewhere.
 void compositeDockedViews(const Window& w, unsigned char* topDownRgb, int fbW, int fbH, int winW, int winH);

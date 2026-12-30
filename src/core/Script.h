@@ -63,6 +63,8 @@ class Vm {
 
   // Runs a text chunk (binary chunks are refused). false + message on error.
   bool exec(const std::string& code, const std::string& chunkName, std::string* err = nullptr);
+  // Compiles a text chunk without running it. false + message on a syntax error.
+  bool checkSyntax(const std::string& code, const std::string& chunkName, std::string* err = nullptr);
   // Calls global function `fn` with the `nargs` values on top of the stack;
   // leaves `nres` results on success. Missing function = error.
   bool call(const char* fn, int nargs, int nres, std::string* err = nullptr);

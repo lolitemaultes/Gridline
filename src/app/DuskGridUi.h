@@ -20,6 +20,7 @@
 #include "LayoutAudit.h"
 #include "PluginSkin.h"
 #include "PluginUI.h"
+#include "LfoUi.h"
 #include "Theme.h"
 #include "Widgets.h"
 
@@ -893,9 +894,13 @@ inline bool tintKnob(App& a, const PluginTarget& t, const Canvas& cv, int param,
   ImGui::SetCursorScreenPos(ImVec2(center.x - r, center.y - r));
   ImGui::InvisibleButton("##tk", ImVec2(r * 2.0f, r * 2.0f));
   const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+  pui::paramMenuItem(a, pid, *desc);  // automation, MIDI link and macro menu on the knob
+  lfoui::knobOverlay(a, pid, center, r, act);
   audit::nextKind(align::kKnob);
   const pui::KnobTravel tv = pui::knobTravel(a, pid, *desc);
   const bool changed = pui::dragParamItem(a, pid, *desc, v, 150.0f, false);
+  lfoui::knobOverlay(a, pid, center, r, act);  // LFO swing/drop/Alt-drag on Kerf knobs
+  pui::paramMenuItem(a, pid, *desc);
   const double disp = changed ? v : shown;
   const float norm = static_cast<float>(std::clamp(tv.pos(*desc, disp), 0.0, 1.0));
   const bool bipolar = desc->min < 0.0 && desc->max > 0.0;

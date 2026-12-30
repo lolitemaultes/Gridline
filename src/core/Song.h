@@ -345,6 +345,19 @@ struct PatternLane {
   bool operator!=(const PatternLane& o) const { return !(*this == o); }
 };
 
+// Per-channel layer metadata inside a pattern (custom name, colour override, independent layer mute).
+struct PatternLayerMeta {
+  std::string name;     // empty = inherit Channel::name
+  Rgb color = 0;
+  bool hasColor = false;  // false = inherit Channel::color (allows black 0x000000)
+  bool muted = false;     // independent of global Channel::muted
+  bool isDefault() const { return name.empty() && !hasColor && !muted; }
+  bool operator==(const PatternLayerMeta& o) const {
+    return name == o.name && hasColor == o.hasColor && color == o.color && muted == o.muted;
+  }
+  bool operator!=(const PatternLayerMeta& o) const { return !(*this == o); }
+};
+
 // A pattern: per-channel step rows + per-channel piano-roll notes (keyed by Channel::id).
 struct Pattern {
   ObjectId id = kNoId;
@@ -364,6 +377,23 @@ struct Pattern {
   // K-255: per-channel lane grid and mode (missing = the pattern's grid, restarting); only
   // channels whose lane differs from the default have an entry.
   std::map<ObjectId, PatternLane> lanes;
+  // Hierarchical pattern layers: per-channel custom name, colour, and independent mute state.
+  std::map<ObjectId, PatternLayerMeta> layerMeta;
+  // Persisted picker state for hierarchical pattern layers.
+  bool expanded = false;
+  bool showEmptyLayers = false;
+  bool isLayerMuted(ObjectId ch) const {
+    auto it = layerMeta.find(ch);
+    return it != layerMeta.end() && it->second.muted;
+  }
+  std::string layerName(ObjectId ch, const std::string& fallback) const {
+    auto it = layerMeta.find(ch);
+    return (it != layerMeta.end() && !it->second.name.empty()) ? it->second.name : fallback;
+  }
+  Rgb layerColor(ObjectId ch, Rgb fallback) const {
+    auto it = layerMeta.find(ch);
+    return (it != layerMeta.end() && it->second.hasColor) ? it->second.color : fallback;
+  }
   // Q-1: loop mode (FL's pattern loop mode, FLP event 26): a playlist clip
   // longer than the pattern repeats it (core/ClipLoop.h). Patterns made in
   // Gridline loop; FL imports keep FL's setting (off unless set there).
@@ -384,7 +414,8 @@ struct Pattern {
   bool operator==(const Pattern& o) const {
     return id == o.id && name == o.name && color == o.color && stepsPerBar == o.stepsPerBar && bars == o.bars &&
            steps == o.steps && notes == o.notes && automation == o.automation && stepProps == o.stepProps &&
-           stepLoop == o.stepLoop && lanes == o.lanes && loop == o.loop && meterNum == o.meterNum && meterDen == o.meterDen &&
+           stepLoop == o.stepLoop && lanes == o.lanes && layerMeta == o.layerMeta && expanded == o.expanded &&
+           showEmptyLayers == o.showEmptyLayers && loop == o.loop && meterNum == o.meterNum && meterDen == o.meterDen &&
            linkChannel == o.linkChannel && linkHash == o.linkHash && linkCycles == o.linkCycles;
   }
 };
@@ -435,6 +466,37 @@ enum class FollowMode : uint8_t {
   Random,     // any clip of the track
   Shuffle,    // any other clip of the track
   Count
+};
+
+// Live Layer Matrix (per-channel live sequencer in Clip Sources window when PlayMode::Live is active).
+enum class LiveLayerStyle : uint8_t {
+  Loop = 0,   // Loop continuously; switch at loop/quantization boundary
+  Fill = 1,   // Play once, then restore the previously playing loop (preserving phase)
+  Count
+};
+
+struct LiveLayerFx {
+  int transpose = 0;    // semitones (-48..+48)
+  bool reverse = false; // reverse MIDI note order inside the clip's loop
+  int subdiv = 1;       // 1 = original, 2 = half (2x repeat), 4 = quarter (4x), 8 = eighth (8x)
+  bool isDefault() const { return transpose == 0 && !reverse && subdiv == 1; }
+  bool operator==(const LiveLayerFx& o) const {
+    return transpose == o.transpose && reverse == o.reverse && subdiv == o.subdiv;
+  }
+  bool operator!=(const LiveLayerFx& o) const { return !(*this == o); }
+};
+
+struct LiveChannelSettings {
+  LiveLayerStyle style = LiveLayerStyle::Loop;
+  LaunchGrid quant = LaunchGrid::ClipLength;  // default: finish current loop before switching
+  LiveLayerFx fx;
+  bool isDefault() const {
+    return style == LiveLayerStyle::Loop && quant == LaunchGrid::ClipLength && fx.isDefault();
+  }
+  bool operator==(const LiveChannelSettings& o) const {
+    return style == o.style && quant == o.quant && fx == o.fx;
+  }
+  bool operator!=(const LiveChannelSettings& o) const { return !(*this == o); }
 };
 
 // PL-08: what a playlist track is for. Audio tracks are linked to a mixer
@@ -529,6 +591,9 @@ struct SceneInfo {
 
 struct LiveSettings {
   Tick areaEnd = 0;  // clips starting before this tick are launched by hand (0 = no live area)
+  // The Live layer grid's launch quantisation (Clip Sources in Live mode): where a queued
+  // parent / layer starts, unless the channel sets its own.
+  LaunchGrid launch = LaunchGrid::Bar;
   // N48-07: the Clips view a 0.7.7 development build saved into the project ("grid", "arrangement";
   // "" = none). Checkpoint 59: the view is the person's own (kept in their settings with the Set, as the
   // row heights are), so it is only read, once, to carry it over there; it is never written again,
@@ -540,7 +605,9 @@ struct LiveSettings {
   // grid2-1118: a scene's length in the live area (0: four bars of the meter at the start, as before). Set
   // when a scene's time signature changes the song's meter, so the grid's rows stay where they are.
   Tick sceneLen = 0;
-  bool operator==(const LiveSettings& o) const { return areaEnd == o.areaEnd && scenes == o.scenes && sceneLen == o.sceneLen; }
+  bool operator==(const LiveSettings& o) const {
+    return areaEnd == o.areaEnd && launch == o.launch && scenes == o.scenes && sceneLen == o.sceneLen;
+  }
 };
 
 // K-112D: the Smooth layout's window state, saved with the project as its reference saves its windows.
@@ -605,6 +672,32 @@ struct PatternGroup {
   std::string name;
   std::vector<ObjectId> patterns;
   bool operator==(const PatternGroup& o) const { return name == o.name && patterns == o.patterns; }
+};
+
+// Channel rack group (folder/bus container). Instruments stay independent; the group is an
+// organisational entity that can also carry mixer-bus routing (mixerBus).
+// routeMode controls how members use that bus:
+//   Bus  - members send through the bus instead of directly to master (submix).
+//   Send - members keep their master send and also send to the bus (layered sends).
+// The name-only constructor/comparisons keep older projects and callers compatible.
+enum class GroupRouteMode : uint8_t { Bus = 0, Send = 1 };
+struct ChannelGroup {
+  std::string name;
+  uint32_t color = 0;         // 0 = theme/default
+  ObjectId mixerBus = kNoId;  // mixer track used as the group's bus
+  GroupRouteMode routeMode = GroupRouteMode::Bus;
+  int parent = -1;            // parent group index, or -1 for a top-level group
+  bool drumRack = false;      // show members as drum-rack pads (channels remain normal/sequencable)
+  ChannelGroup() = default;
+  ChannelGroup(std::string n, uint32_t c = 0, ObjectId bus = kNoId, GroupRouteMode mode = GroupRouteMode::Bus, int p = -1, bool dr = false)
+      : name(std::move(n)), color(c), mixerBus(bus), routeMode(mode), parent(p), drumRack(dr) {}
+  ChannelGroup(const char* n) : name(n) {}
+  const char* c_str() const { return name.c_str(); }
+  bool operator==(const ChannelGroup& o) const {
+    return name == o.name && color == o.color && mixerBus == o.mixerBus && routeMode == o.routeMode && parent == o.parent && drumRack == o.drumRack;
+  }
+  bool operator==(const std::string& n) const { return name == n; }
+  bool operator==(const char* n) const { return name == n; }
 };
 
 // One playlist arrangement: its clips, tracks, markers and live area. A song
@@ -1164,7 +1257,7 @@ struct Song {
   std::vector<AutomationClip> automations;  // automation clip contents (arrangement)
   std::vector<SongAutoLane> rackAutoLanes;  // K-413: non-channel rack automation lanes persisted across patterns
   std::vector<Marker> markers;              // song markers, sorted by position (arrangement)
-  std::vector<std::string> channelGroups;  // channel rack display groups (Channel::group indexes these)
+  std::vector<ChannelGroup> channelGroups;  // channel rack groups (Channel::group indexes these)
   std::vector<PatternGroup> patternGroups;  // J-31: pattern groups (pattern list filter)
   // --- arrangements and live mode ---
   // The current arrangement's content is `playlist`, `tracks`, `markers` and
@@ -1172,6 +1265,12 @@ struct Song {
   // current one, named "Arrangement"); its entry at `currentArrangement` only
   // carries the name, the others keep their content (core/Arrangements.h).
   LiveSettings live;
+  // Live Layer Matrix: per-channel playback style, launch quantize, and non-destructive MIDI FX.
+  std::map<ObjectId, LiveChannelSettings> liveLayers;
+  LiveChannelSettings liveLayerSettings(ObjectId ch) const {
+    auto it = liveLayers.find(ch);
+    return it != liveLayers.end() ? it->second : LiveChannelSettings{};
+  }
   PerformSettings perform;  // K-100: song-wide (not per arrangement)
   std::vector<KeptSend> keptSends;  // K-112c checkpoint 57 (N56-01): Clips' sends kept aside (song-wide, not per arrangement)
   SmoothView smooth;  // K-112D (not compared)
@@ -1317,6 +1416,7 @@ struct Song {
            mixer == o.mixer && links == o.links && modLinks == o.modLinks && lfos == o.lfos && automations == o.automations &&
            rackAutoLanes == o.rackAutoLanes &&
            markers == o.markers && channelGroups == o.channelGroups && patternGroups == o.patternGroups && live == o.live && perform == o.perform && keptSends == o.keptSends &&
+           liveLayers == o.liveLayers &&
            arrangements == o.arrangements && cycleStart == o.cycleStart && cycleEnd == o.cycleEnd && cycleOn == o.cycleOn && projectEnd == o.projectEnd &&
            currentArrangement == o.currentArrangement && autoCrossfades == o.autoCrossfades && panLaw == o.panLaw && stage == o.stage && stageRooms == o.stageRooms && trackReceipt == o.trackReceipt && flExportGridline == o.flExportGridline && flOrigin == o.flOrigin &&
            strictXm == o.strictXm && xmChannels == o.xmChannels &&

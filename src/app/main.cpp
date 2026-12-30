@@ -113,6 +113,7 @@
 #include <climits>
 #include <stdexcept>
 #include "../core/ClipSources.h"
+#include "../core/GroupBus.h"
 #include "../core/NoteBend.h"
 #include "../core/TrackModes.h"
 #include "../core/Project.h"
@@ -137,6 +138,7 @@
 #include "KeysSdl.h"
 #include "KeyGlide.h"
 #include "App.h"
+#include "../webbrowser/WebAudio.h"
 #include "FlkeyUi.h"
 #include "../core/RackSelect.h"
 #include "../core/RemoteFs.h"
@@ -237,6 +239,7 @@ namespace {
 SDL_AudioDeviceID gDevice = 0;
 SDL_AudioDeviceID gInDevice = 0;  // capture (J-8)
 uisound::Player* gUiSounds = nullptr;  // J-48: interface sounds, mixed after the master
+gl::web::WebAudio* gWebAudio = nullptr;  // the Web Browser panel's audio, mixed after the master too
 
 // MIDI-1118: hidden and scripted runs (--hidden, --dev-input, --screenshot: tests and tools) open
 // no system MIDI ports, so the user's keyboard or stray device traffic never reaches a test; tests
@@ -432,11 +435,15 @@ void audioCallback(void* user, Uint8* stream, int len) {
   if (chans <= 2) {
     eng->processInterleaved(out, frames);
     if (loopbackSim) keepLoopbackOutput(out, frames, 2);  // K-123: what the simulated cable carries back (the song only)
+    // The Web Browser panel's sound goes on top of the finished output, like the
+    // interface sounds: outside the song mixer, so it is never recorded, rendered or metered.
+    if (gWebAudio) gWebAudio->processInterleaved(out, frames, 2);
     // Interface sounds go on top of the finished output: outside the song mixer,
     // so they are never recorded, rendered or metered.
     if (gUiSounds) gUiSounds->mix(out, frames);
   } else {
     eng->processInterleaved(out, frames, chans);
+    if (gWebAudio) gWebAudio->processInterleaved(out, frames, chans);
     if (gUiSounds && 2 * static_cast<size_t>(frames) <= gMainPairMix.size()) {  // the main pair only
       float* m = gMainPairMix.data();
       const auto c = static_cast<size_t>(chans);
@@ -695,6 +702,7 @@ void deviceRender(void* user, const float* const* in, int nIn, float* const* out
       taps.L = tl;
       taps.R = tr;
       eng.process(L, R, n, validExtras > 0 ? &taps : nullptr);
+      if (gWebAudio) gWebAudio->process(L, R, n);  // the Web Browser panel's monitor mix
       if (gUiSounds && !freewheel) {  // interface sounds on top of the main pair only (never recorded or metered)
         float* m = r->mix;
         for (int i = 0; i < n; ++i) m[2 * i] = L[i], m[2 * i + 1] = R[i];
@@ -1416,6 +1424,7 @@ void openAudio(App& a) {
     return;
   }
   a.engine.setSampleRate(have.freq);
+  if (a.webAudio) a.webAudio->setTargetSampleRate(have.freq);  // the browser helper resamples to it
   if (const char* drv = SDL_GetCurrentAudioDriver(); drv && (std::strcmp(drv, "dummy") == 0 || std::strcmp(drv, "disk") == 0))
     a.audioClockRealtime = false;  // c080-hype-bugs: no deadline, so no load reading (hidden runs, tests)
   // J-48: the device is still paused, so the callback cannot be reading the clips.
@@ -3103,6 +3112,13 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       }
       for (const auto& c : s.channels)
         std::printf("  mchannel [%s] mixer %llu\n", c.name.c_str(), static_cast<unsigned long long>(c.mixerTrack));
+      // The channel rack's mixer track number while it is dragged: the track the mixer outlines (-1: none).
+      std::printf("  routepreview %d\n", app.mixerView.routePreview == kNoId ? -1 : s.mixerIndex(app.mixerView.routePreview));
+      std::printf("  expandedbuses");
+      for (ObjectId id : app.mixerView.expandedBuses) std::printf(" %d", s.mixerIndex(id));
+      std::printf("\n  nested");
+      for (size_t j : app.mixerView.nestedTracks) std::printf(" %zu", j);
+      std::printf("\n");
       devMenuRects();
       std::printf("  %s\n", mixerDragDev().c_str());
       std::fflush(stdout);
@@ -3312,6 +3328,7 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         const float dy = l.args.size() > 2 ? std::strtof(l.args[2].c_str(), nullptr) : 0.0f;
         pointer = ImVec2((it->min.x + it->max.x) * 0.5f + dx, (it->min.y + it->max.y) * 0.5f + dy);
         io.AddMousePosEvent(pointer.x, pointer.y);
+        std::printf("atitem frame %d: \"%s\"\n", frame, it->label.c_str());
       } else {
         std::printf("atitem frame %d: \"%s\" not shown\n", frame, want.c_str());
         std::fflush(stdout);
@@ -3500,6 +3517,85 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       projloadui::setWarningsOnly(l.a0 != "off");
     } else if (l.cmd == "urlimport") {  // J-192: Import from URL (UrlImportUi.h)
       urlimportui::devCommand(app, l.args);
+    } else if (l.cmd == "layergrid") {  // the Live layer grid (Clip Sources in Live mode)
+      const Song& sg = app.doc.song();
+      auto patternAt = [&](const std::string& x) -> ObjectId {
+        const int i = std::atoi(x.c_str());
+        return i >= 0 && i < static_cast<int>(sg.patterns.size()) ? sg.patterns[static_cast<size_t>(i)].id : kNoId;
+      };
+      auto channelAt = [&](const std::string& x) -> ObjectId {
+        const int i = std::atoi(x.c_str());
+        return i >= 0 && i < static_cast<int>(sg.channels.size()) ? sg.channels[static_cast<size_t>(i)].id : kNoId;
+      };
+      if (l.a0 == "mode") {
+        app.engine.setMode(l.a1 == "live" ? PlayMode::Live : l.a1 == "song" ? PlayMode::Song : PlayMode::Pattern);
+      } else if (l.a0 == "launch") {
+        const ObjectId pat = patternAt(l.a1);
+        if (pat != kNoId && (l.a2 == "p" || l.a2.empty())) app.engine.launchLiveParent(pat);
+        else if (pat != kNoId) app.engine.launchLiveLayer(pat, channelAt(l.a2));
+      } else if (l.a0 == "stop") {
+        app.engine.stopLiveLayer(channelAt(l.a1));
+      } else if (l.a0 == "cancel") {
+        app.engine.cancelLiveLayer(channelAt(l.a1));
+      } else if (l.a0 == "stopall") {
+        app.engine.stopAllLiveLayers();
+      } else if (l.a0 == "compact") {
+        app.playlist.liveCompactAll = l.a1 != "0";
+      } else if (l.a0 == "style") {
+        const ObjectId ch = channelAt(l.a1);
+        if (ch != kNoId) app.doc.setLiveLayerStyle(ch, l.a2 == "fill" ? LiveLayerStyle::Fill : LiveLayerStyle::Loop);
+      } else if (l.a0 == "transpose") {
+        const ObjectId ch = channelAt(l.a1);
+        if (ch != kNoId) {
+          LiveChannelSettings st = sg.liveLayerSettings(ch);
+          st.fx.transpose = std::atoi(l.a2.c_str());
+          app.doc.setLiveChannelSettings(ch, st);
+        }
+      } else if (l.a0 == "reverse") {
+        const ObjectId ch = channelAt(l.a1);
+        if (ch != kNoId) {
+          LiveChannelSettings st = sg.liveLayerSettings(ch);
+          st.fx.reverse = l.a2 != "0";
+          app.doc.setLiveChannelSettings(ch, st);
+        }
+      } else if (l.a0 == "subdiv") {
+        const ObjectId ch = channelAt(l.a1);
+        if (ch != kNoId) {
+          LiveChannelSettings st = sg.liveLayerSettings(ch);
+          st.fx.subdiv = std::atoi(l.a2.c_str());
+          app.doc.setLiveChannelSettings(ch, st);
+        }
+      } else if (l.a0 == "quant") {
+        const ObjectId ch = channelAt(l.a1);
+        if (ch != kNoId) {
+          LiveChannelSettings st = sg.liveLayerSettings(ch);
+          st.quant = static_cast<LaunchGrid>(std::clamp(std::atoi(l.a2.c_str()), 0, static_cast<int>(LaunchGrid::Count) - 1));
+          app.doc.setLiveChannelSettings(ch, st);
+        }
+      } else if (l.a0 == "state") {
+        std::vector<AudioEngine::LiveLayerView> rows(1024);
+        rows.resize(static_cast<size_t>(std::max(0, app.engine.liveLayers(rows.data(), 1024))));
+        std::vector<AudioEngine::LiveParentView> parents(64);
+        parents.resize(static_cast<size_t>(std::max(0, app.engine.liveParents(parents.data(), 64))));
+        std::printf("layergrid frame %d mode %d launch %d rows %zu parents %zu\n", frame, static_cast<int>(app.engine.mode()),
+                    static_cast<int>(sg.live.launch), rows.size(), parents.size());
+        for (const auto& r : rows) {
+          int ci = -1;
+          for (size_t i = 0; i < sg.channels.size(); ++i)
+            if (sg.channels[i].id == r.channel) ci = static_cast<int>(i);
+          const LiveChannelSettings ls = sg.liveLayerSettings(r.channel);
+          std::printf("  row channel %u index %d active %u queued %u qparent %u origin %lld length %lld qat %lld flags %d prev %u"
+                      " style %d tr %d rev %d sub %d quant %d\n",
+                      static_cast<unsigned>(r.channel), ci, static_cast<unsigned>(r.active), static_cast<unsigned>(r.queued),
+                      static_cast<unsigned>(r.queuedParent), static_cast<long long>(r.origin), static_cast<long long>(r.length),
+                      static_cast<long long>(r.queuedAt), (r.stopping ? 1 : 0) | (r.fill ? 2 : 0), static_cast<unsigned>(r.previous),
+                      static_cast<int>(ls.style), ls.fx.transpose, ls.fx.reverse ? 1 : 0, ls.fx.subdiv, static_cast<int>(ls.quant));
+        }
+        for (const auto& p : parents)
+          std::printf("  parent pattern %u origin %lld length %lld\n", static_cast<unsigned>(p.pattern), static_cast<long long>(p.origin),
+                      static_cast<long long>(p.length));
+        std::fflush(stdout);
+      }
     } else if (l.cmd == "waitfor") {  // J-108
       // (J-111f: a quoted name may hold spaces, "collab-name:Night Drive")
       const std::string& name = l.args.empty() ? l.a0 : l.args[0];
@@ -3832,10 +3928,31 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       }
     } else if (l.cmd == "autolane") {  // K-112b: autolane <track>: the Tracks layout's automation lane under it
       devShowAutomationLane(std::atoi(l.a0.c_str()));
+    } else if (l.cmd == "groupmode") {  // dev: groupmode <groupIndex> bus|send
+      const int g = std::atoi(l.a0.c_str());
+      groupBus::setMode(app.doc, g, l.a1 == "send" ? GroupRouteMode::Send : GroupRouteMode::Bus);
     } else if (l.cmd == "menu" && l.a0 == "open") {  // K-112b: menu open <id>: that menu opens (Windows.h devMenuOpen)
       devMenuOpen(l.a1);
     } else if (l.cmd == "menu" && l.a0 == "click") {  // K-456: menu click <row>: a click on a row devRackItem names
-      std::printf("menu click frame %d: %s %s\n", frame, l.a1.c_str(), devRackClick(l.a1) ? "clicked" : "not shown");
+      bool clicked = devRackClick(l.a1);
+      std::string name = l.a1;
+      if (!l.a2.empty() && (name == "busfold" || name.rfind("busfold", 0) == 0)) name = name + " " + l.a2;
+      if (!clicked && std::strncmp(name.c_str(), "busfold ", 8) == 0) {
+        const Song& s = app.doc.song();
+        ObjectId id = kNoId;
+        if (std::strncmp(name.c_str() + 8, "group ", 6) == 0) {
+          id = groupBus::bus(s, std::atoi(name.c_str() + 14));
+        } else {
+          const int mi = std::atoi(name.c_str() + 8);
+          if (mi >= 0 && static_cast<size_t>(mi) < s.mixer.size()) id = s.mixer[static_cast<size_t>(mi)].id;
+        }
+        if (id != kNoId) {
+          if (app.mixerView.expandedBuses.count(id)) app.mixerView.expandedBuses.erase(id);
+          else app.mixerView.expandedBuses.insert(id);
+          clicked = true;
+        }
+      }
+      std::printf("menu click frame %d: %s %s\n", frame, name.c_str(), clicked ? "clicked" : "not shown");
       std::fflush(stdout);
     } else if (l.cmd == "fxopen") {  // K-112b: fxopen <mixer track> <slot>: the effect window shows that slot (as --fx)
       const size_t mi = static_cast<size_t>(std::atoi(l.a0.c_str()));
@@ -3871,6 +3988,7 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
       }
       std::printf("  patmenu clone %.1f %.1f\n", static_cast<double>(g.cloneX), static_cast<double>(g.cloneY));  // a pattern menu's Clone
       std::printf("  loopbadge %d x %.1f y %.1f\n", g.loopBadge ? 1 : 0, static_cast<double>(g.loopBadgeX), static_cast<double>(g.loopBadgeY));  // K-140
+      std::printf("  livegrid %d rows %d cols %d\n", g.liveGrid ? 1 : 0, g.liveRows, g.liveCols);
       for (size_t i = 0; i < g.trackTop.size(); ++i) {
         const Song& s = app.doc.song();
         const PlaylistTrack* t = i < s.tracks.size() ? &s.tracks[i] : nullptr;  // J-208: the mode, the linked channel, the name
@@ -3895,7 +4013,11 @@ void runDevInput(App& app, const std::vector<DevInputLine>& script, int frame) {
         for (const auto& r : tp.rows) std::printf("  tprow %s x %.1f y %.1f\n", r.key.c_str(), static_cast<double>(r.x), static_cast<double>(r.y));
       }
       for (const auto& r : g.rows)
-        std::printf("  row %u x %.1f y %.1f\n", r.id, static_cast<double>(r.x), static_cast<double>(r.y));
+        std::printf("  row %u x %.1f y %.1f chevron %.1f %.1f play %.3f\n", r.id, static_cast<double>(r.x), static_cast<double>(r.y),
+                    static_cast<double>(r.chevX), static_cast<double>(r.chevY), static_cast<double>(r.play));
+      for (const auto& r : g.layerRows)
+        std::printf("  layer %u %u x %.1f y %.1f play %.3f\n", r.pattern, r.channel, static_cast<double>(r.x), static_cast<double>(r.y),
+                    static_cast<double>(r.play));
       for (const auto& c : g.clips)  // J-142: clip, title strip, menu arrow and name box spans (0 0 when not drawn)
         std::printf("  clip %u x %.1f %.1f y %.1f %.1f head %.1f menu %.1f %.1f name %.1f %.1f\n", c.id, static_cast<double>(c.g.x0),
                     static_cast<double>(c.g.x1), static_cast<double>(c.g.y0), static_cast<double>(c.g.y1), static_cast<double>(c.g.headH),
@@ -4608,6 +4730,7 @@ int main(int argc, char** argv) {
   }
   keycaps::setSystem([](int position) -> int { return SDL_GetKeyFromScancode(static_cast<SDL_Scancode>(position)); });  // GitHub #79
   App app;
+  gWebAudio = app.webAudio.get();  // the audio callbacks mix it (before the device opens)
   app.fontRegular = fRegular;
   app.fontBold = fBold;
   app.fontLarge = fLarge;
@@ -5873,6 +5996,7 @@ int main(int argc, char** argv) {
     {
       prof::Scope ps("playlist");
       drawPlaylist(app);
+      drawClipSourcesWindow(app);
     }
     // The Audio clip window (Studio's place for it; in every layout a channel's window opens there,
     // drawn whether or not the playlist is shown).
@@ -6850,15 +6974,28 @@ int main(int argc, char** argv) {
               if (std::find(also.begin(), also.end(), lives[k]) == also.end()) also.push_back(lives[k]);
             }
           }
+          auto routeDr = [&](ObjectId ch, int pitch) -> ObjectId {
+            const Channel* rc = app.doc.song().channel(ch);
+            if (!rc || rc->plugin.type != "gl.drumrack" || rc->group < 0) return ch;
+            std::vector<ObjectId> mem; for (const auto& mc : app.doc.song().channels) if (mc.group == rc->group && mc.id != ch && !mc.rackHidden) mem.push_back(mc.id);
+            int pad = std::clamp(pitch - 48, 0, 63); if (pad >= 0 && pad < (int)mem.size()) return mem[(size_t)pad];
+            return ch;
+          };
+          ObjectId livePlay = live;
+          std::vector<ObjectId> alsoPlay = also;
           for (int p : on) {
-            app.engine.noteOn(live, p, app.typing.velocity / 127.0f);
+            livePlay = routeDr(live, p);
+            app.engine.noteOn(livePlay, p, app.typing.velocity / 127.0f);
+            alsoPlay.clear();
             for (ObjectId o : also) {
-              app.engine.noteOn(o, p, app.typing.velocity / 127.0f);
+              ObjectId ro = routeDr(o, p);
+              alsoPlay.push_back(ro);
+              app.engine.noteOn(ro, p, app.typing.velocity / 127.0f);
               midiarm::layerNote(app, o, p, app.typing.velocity, true, app.recordTick(stamp));
             }
             app.playedNoteOn(live, p, app.typing.velocity, stamp);
           }
-          if (!on.empty()) held[sc] = {live, 0, 0, also};
+          if (!on.empty()) held[sc] = {livePlay, 0, 0, alsoPlay};
 
         }
       }

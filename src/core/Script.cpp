@@ -409,6 +409,18 @@ bool Vm::exec(const std::string& code, const std::string& chunkName, std::string
   return ok;
 }
 
+bool Vm::checkSyntax(const std::string& code, const std::string& chunkName, std::string* err) {
+  if (!L_) {
+    if (err) *err = "scripting unavailable";
+    return false;
+  }
+  int top = lua_gettop(L_);
+  int st = luaL_loadbufferx(L_, code.data(), code.size(), ("=" + chunkName).c_str(), "t");
+  bool ok = finish(st, 0, err);
+  lua_settop(L_, top);
+  return ok;
+}
+
 // Raw lookup in the globals table: a script may give _G an __index
 // metamethod, and running Lua code (or raising) outside a protected call
 // would abort the process (J-36).

@@ -10,10 +10,11 @@ Writes <dir> (the package's "tools" folder):
     yt-dlp.version      its version (Gridline's daily update compares it)
     ffmpeg[.exe], ffprobe[.exe]
                         built here from the official FFmpeg source tarball: audio only, LGPL
-                        (no GPL or nonfree parts, no network protocols)
-    LICENSES/           yt-dlp's licence, FFmpeg's LGPL text and its other notices
+                        (no GPL or nonfree parts, no network protocols), with the LAME MP3
+                        encoder (LGPL) built from its official source
+    LICENSES/           yt-dlp's licence, FFmpeg's LGPL text and its other notices, LAME's
     SOURCES.txt         where everything comes from: URLs, versions, SHA-256, the exact
-                        configure line (what the LGPL asks of anyone shipping FFmpeg binaries)
+                        configure lines (what the LGPL asks of anyone shipping these binaries)
 --zip also writes the folder as Gridline's media-tools archive (ffmpeg, ffprobe, LICENSES,
 SOURCES.txt; no yt-dlp: Gridline fetches that from yt-dlp's own releases), which Gridline
 installs on first use where a package has no tools folder (docs/import-url.md).
@@ -55,7 +56,7 @@ AUDIO_DECODERS = ",".join([
     "ra_288", "sipr", "tak", "truehd", "tta", "vorbis", "wavpack", "wmalossless", "wmapro", "wmav1", "wmav2",
     "wmavoice", "amrnb", "amrwb", "speex", "qcelp", "evrc", "ilbc", "comfortnoise",
 ])
-ENCODERS = "pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,flac,aac,opus,libopus"
+ENCODERS = "pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,flac,aac,opus,libopus,libmp3lame"
 MUXERS = "wav,w64,flac,mp4,ipod,mov,matroska,webm,ogg,opus,adts,mp3,mpegts,null"
 FILTERS = "aresample,aformat,anull,atrim,asetpts,abuffer,abuffersink,volume,amix,aselect,null,format"
 
@@ -124,7 +125,7 @@ def configure_flags(extra):
         "--disable-manpages", "--disable-podpages", "--disable-txtpages", "--disable-ffplay", "--disable-debug",
         "--disable-shared", "--enable-static", "--enable-ffmpeg", "--enable-ffprobe", "--enable-swresample",
         "--disable-avdevice", "--disable-swscale", "--enable-small",
-        "--enable-demuxers", "--enable-parsers", "--enable-bsfs",
+        "--enable-demuxers", "--enable-parsers", "--enable-bsfs", "--enable-libmp3lame",
         f"--enable-decoder={AUDIO_DECODERS}", f"--enable-encoder={ENCODERS.replace(',libopus', '')}",
         f"--enable-muxer={MUXERS}", f"--enable-filter={FILTERS}", "--enable-protocol=file,pipe",
     ] + extra
@@ -137,6 +138,37 @@ def build_ffmpeg(src, build, prefix, extra, env=None, jobs=None):
     run(["make", f"-j{jobs or os.cpu_count() or 4}"], cwd=build, env=env)
     run(["make", "install"], cwd=build, env=env)
     return flags
+
+
+# The MP3 encoder FFmpeg links in (libmp3lame): built from LAME's official source as a static
+# library, the same for every target (macOS: once per architecture, then joined).
+def build_lame(src, build, prefix, env=None, host=None, cflags=None, jobs=None):
+    os.makedirs(build, exist_ok=True)
+    e = dict(os.environ)
+    if env:
+        e.update(env)
+    if cflags:
+        e["CFLAGS"] = (e.get("CFLAGS", "") + " " + cflags).strip()
+    flags = ["--disable-gtktest", "--disable-frontend", "--disable-decoder", "--disable-shared", "--enable-static"]
+    if host:
+        flags.append(f"--host={host}")
+    run([os.path.join(src, "configure"), f"--prefix={prefix}"] + flags, cwd=build, env=e)
+    run(["make", f"-j{jobs or os.cpu_count() or 4}"], cwd=build, env=e)
+    run(["make", "install"], cwd=build, env=e)
+    return flags
+
+
+def add_lame(extra, prefix):
+    """FFmpeg's flags to find the static LAME built at prefix (the library itself is enabled in
+    configure_flags)."""
+    def add(flag, value):
+        for i, x in enumerate(extra):
+            if x.startswith(flag + "="):
+                extra[i] = x + " " + value
+                return
+        extra.append(flag + "=" + value)
+    add("--extra-cflags", f"-I{os.path.join(prefix, 'include')}")
+    add("--extra-ldflags", f"-L{os.path.join(prefix, 'lib')}")
 
 
 def x86_asm(extra, arch):
@@ -182,6 +214,15 @@ def main():
         shutil.rmtree(srcroot)
     untar(tarball, srcroot)
     src = os.path.join(srcroot, f"ffmpeg-{ff['version']}")
+    # LAME: the MP3 encoder (LGPL), from its official source.
+    lame = m["lame"]
+    lameTar = fetch(lame["url"], os.path.join(work, os.path.basename(lame["url"])), lame["sha256"])
+    lameRoot = os.path.join(work, "lame-src")
+    if os.path.exists(lameRoot):
+        shutil.rmtree(lameRoot)
+    untar(lameTar, lameRoot)
+    lameSrc = os.path.join(lameRoot, f"lame-{lame['version']}")
+    lameConfigures = []
     host = platform.machine().lower()
     configures = []
     if a.target == "macos-universal":
@@ -191,8 +232,12 @@ def main():
         for arch in ("arm64", "x86_64"):
             prefix = os.path.join(work, f"install-{arch}")
             cflags = f"-arch {arch} -mmacosx-version-min={MACOS_MIN}"
+            lamePrefix = os.path.join(work, f"lame-install-{arch}")
+            lameConfigures.append(build_lame(lameSrc, os.path.join(work, f"lame-build-{arch}"), lamePrefix, env={"CC": "clang"},
+                                             host=f"{arch}-apple-darwin", cflags=cflags, jobs=a.jobs))
             extra = [f"--arch={arch}", "--target-os=darwin", "--enable-cross-compile", "--cc=clang", f"--extra-cflags={cflags}",
                      f"--extra-ldflags={cflags}", "--enable-zlib"]
+            add_lame(extra, lamePrefix)
             if arch == "x86_64":
                 extra = x86_asm(extra, arch)
             configures.append(build_ffmpeg(src, os.path.join(work, f"build-{arch}"), prefix, extra, jobs=a.jobs))
@@ -206,7 +251,10 @@ def main():
         if not sys.platform.startswith("linux") or host not in (arch, "amd64" if arch == "x86_64" else arch, "arm64" if arch == "aarch64" else arch):
             sys.exit(f"{a.target} is built on Linux {arch}")
         prefix = os.path.join(work, "install")
+        lamePrefix = os.path.join(work, "lame-install")
+        lameConfigures.append(build_lame(lameSrc, os.path.join(work, "lame-build"), lamePrefix, cflags="-fPIC", jobs=a.jobs))
         extra = x86_asm(["--enable-zlib", "--extra-ldflags=-static-libgcc"], arch)
+        add_lame(extra, lamePrefix)
         configures.append(build_ffmpeg(src, os.path.join(work, "build"), prefix, extra, jobs=a.jobs))
         for prog in ("ffmpeg", "ffprobe"):
             shutil.copy2(os.path.join(prefix, "bin", prog), os.path.join(out, prog))
@@ -224,8 +272,12 @@ def main():
         arch = "aarch64" if a.target == "windows-arm64" else "x86_64"
         triple = f"{arch}-w64-mingw32"
         prefix = os.path.join(work, "install")
+        lamePrefix = os.path.join(work, "lame-install")
+        lameEnv = {"CC": f"{triple}-clang", "AR": f"{triple}-ar", "RANLIB": f"{triple}-ranlib", "STRIP": f"{triple}-strip"}
+        lameConfigures.append(build_lame(lameSrc, os.path.join(work, "lame-build"), lamePrefix, env=lameEnv, host=triple, jobs=a.jobs))
         extra = [f"--arch={arch}", "--target-os=mingw32", "--enable-cross-compile", f"--cross-prefix={triple}-", f"--cc={triple}-clang",
                  f"--cxx={triple}-clang++", "--extra-ldflags=-static"]
+        add_lame(extra, lamePrefix)
         extra = x86_asm(extra, arch)
         configures.append(build_ffmpeg(src, os.path.join(work, "build"), prefix, extra, env=env, jobs=a.jobs))
         for prog in ("ffmpeg", "ffprobe"):
@@ -234,6 +286,9 @@ def main():
     for f in ("COPYING.LGPLv2.1", "LICENSE.md", "CREDITS"):
         if os.path.exists(os.path.join(src, f)):
             shutil.copy2(os.path.join(src, f), os.path.join(out, "LICENSES", "ffmpeg-" + f + ("" if f.endswith(".md") else ".txt")))
+    for f in ("COPYING", "LICENSE"):
+        if os.path.exists(os.path.join(lameSrc, f)):
+            shutil.copy2(os.path.join(lameSrc, f), os.path.join(out, "LICENSES", "lame-" + f + ".txt"))
     for prog in ("ffmpeg", "ffprobe"):
         p = os.path.join(out, prog + exe)
         os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -249,8 +304,13 @@ def main():
         f.write("  The same source is available from https://ffmpeg.org/download.html; the licence text is in LICENSES/.\n")
         for c in configures:
             f.write("  configure " + " ".join(c) + "\n")
+        f.write(f"\nLAME {lame['version']} ({lame['license']}), the MP3 encoder in FFmpeg (libmp3lame)\n")
+        f.write(f"  {lame['source']}\n  source: {lame['url']}\n  sha256: {lame['sha256']}\n")
+        f.write("  Built from the unmodified source as a static library; its licence text is in LICENSES/.\n")
+        for c in lameConfigures:
+            f.write("  configure " + " ".join(c) + "\n")
         f.write("\nFFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project. Gridline is not affiliated with\n"
-                "the FFmpeg or yt-dlp projects.\n")
+                "the FFmpeg, yt-dlp or LAME projects.\n")
 
     # Sanity: the programs answer their version (where they can run here).
     native = (a.target == "macos-universal" and sys.platform == "darwin") or (a.target.startswith("linux") and sys.platform.startswith("linux"))
@@ -266,7 +326,7 @@ def main():
             for name in ("ffmpeg" + exe, "ffprobe" + exe, "SOURCES.txt"):
                 zf.write(os.path.join(out, name), name)
             for lic in sorted(os.listdir(os.path.join(out, "LICENSES"))):
-                if lic.startswith("ffmpeg-"):
+                if lic.startswith("ffmpeg-") or lic.startswith("lame-"):
                     zf.write(os.path.join(out, "LICENSES", lic), "LICENSES/" + lic)
         log(f"wrote {z}")
     log(f"wrote {out}")

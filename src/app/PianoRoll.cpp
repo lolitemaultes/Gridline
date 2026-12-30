@@ -353,6 +353,30 @@ void commit(App& a, ObjectId pat, ObjectId ch, std::vector<Note> notes, std::vec
     a.doc.beginGroup(label);
   }
   stepnotes::write(a.doc, pat, ch, notes, label, key);  // K-22: the first edit moves rack steps in
+  // Mirror group drum rack piano-roll notes into member channel patterns.
+  {
+    const Channel* src = a.doc.song().channel(ch);
+    if (src && src->plugin.type == "gl.drumrack" && src->group >= 0) {
+      std::vector<ObjectId> members;
+      for (const auto& mc : a.doc.song().channels)
+        if (mc.group == src->group && mc.id != ch && !mc.rackHidden) members.push_back(mc.id);
+      std::map<ObjectId, std::vector<Note>> byCh;
+      for (const auto& n : notes) {
+        int pad = std::clamp(n.pitch - 48, 0, 63);
+        if (pad < 0 || pad >= (int)members.size()) continue;
+        Note mn = n;
+        // keep pitch as-is so the member instrument receives the note
+        byCh[members[(size_t)pad]].push_back(std::move(mn));
+      }
+      // Write exact mirrored set for every mapped member (so deletes/moves mirror too).
+      for (ObjectId mid : members) {
+        auto it = byCh.find(mid);
+        const std::vector<Note> empty;
+        const std::vector<Note>& mnotes = (it == byCh.end()) ? empty : it->second;
+        stepnotes::write(a.doc, pat, mid, mnotes, label, 0);
+      }
+    }
+  }
   if (!placed) {
     const Song& s = a.doc.song();
     int tr = logicplug::focusTrack(a);
@@ -408,10 +432,25 @@ void multiApply(App& a, ObjectId pat, ObjectId ch, const std::function<void(Note
   splitSel(a, ch, std::move(out));
 }
 
+static ObjectId routeGroupDrum(const App& a, ObjectId ch, int pitch, int& outPitch) {
+  const Channel* c = a.doc.song().channel(ch);
+  if (!c || c->plugin.type != "gl.drumrack" || c->group < 0) { outPitch = pitch; return ch; }
+  const int g = c->group;
+  std::vector<ObjectId> members;
+  for (const auto& mc : a.doc.song().channels) if (mc.group == g && mc.id != ch && !mc.rackHidden) members.push_back(mc.id);
+  int pad = std::clamp(pitch - 48, 0, 63); // C3 base
+  if (pad < 0 || pad >= (int)members.size()) { outPitch = pitch; return ch; }
+  outPitch = pitch; // keep pitch (or could map)
+  return members[(size_t)pad];
+}
 void previewOn(App& a, ObjectId ch, int pitch, int vel) {
   if (g.previewPitch == pitch) return;
-  if (g.previewPitch >= 0) a.engine.noteOff(ch, g.previewPitch);
-  a.engine.noteOn(ch, pitch, vel / 127.0f);
+  if (g.previewPitch >= 0) {
+    int rp = g.previewPitch; ObjectId rc = routeGroupDrum(a, ch, g.previewPitch, rp);
+    a.engine.noteOff(rc, rp);
+  }
+  int p2 = pitch; ObjectId c2 = routeGroupDrum(a, ch, pitch, p2);
+  a.engine.noteOn(c2, p2, vel / 127.0f);
   g.previewPitch = pitch;
 }
 // K-422: note editing previews play only when stopped unless the user opted in.
@@ -422,7 +461,10 @@ void previewNoteOn(App& a, ObjectId ch, int pitch, int vel) {
   if (canPreviewNote(a)) previewOn(a, ch, pitch, vel);
 }
 void previewOff(App& a, ObjectId ch) {
-  if (g.previewPitch >= 0) a.engine.noteOff(ch, g.previewPitch);
+  if (g.previewPitch >= 0) {
+    int rp = g.previewPitch; ObjectId rc = routeGroupDrum(a, ch, g.previewPitch, rp);
+    a.engine.noteOff(rc, rp);
+  }
   g.previewPitch = -1;
 }
 
@@ -1110,6 +1152,13 @@ void drawPianoRoll(App& a) {
           st.editChannels = std::set<ObjectId>(with.begin(), with.end());
         }
         if (ImGui::MenuItem(i18n::tr("Edit the target channel only"), nullptr, false, !st.editChannels.empty())) st.editChannels.clear();
+        ImGui::Separator();
+        // The '+' row: insert a channel in the rack and edit its notes here. The channel is added at
+        // the start of the next frame (adding it mid-draw would invalidate the song pointers).
+        if (const std::string addLabel = std::string("+ ") + i18n::tr("New channel"); ImGui::BeginMenu(addLabel.c_str())) {
+          addChannelMenuLater(a);
+          ImGui::EndMenu();
+        }
         ImGui::EndPopup();
       }
     }

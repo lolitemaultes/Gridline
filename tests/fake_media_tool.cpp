@@ -5,7 +5,9 @@
 //     otherwise     "downloads": writes <-o template with %(ext)s = webm> in 10 steps, printing
 //                   "GLPROG <got> <total> NA NA" progress lines
 //   ffmpeg mode (argument -i): writes a 32-bit float WAV (2 s of 440 Hz, or -t seconds) to the
-//                   last argument, prints "Duration:" on stderr and -progress lines on stdout
+//                   last argument, prints "Duration:" on stderr and -progress lines on stdout;
+//                   when the last argument ends in .mp3 it writes a short MP3 instead (and
+//                   GL_FAKE_SCENARIO=nomp3 refuses it as an FFmpeg without libmp3lame would)
 //   --version / -version: a version line (ffmpeg's from GL_FAKE_FFMPEG_VERSION when set).
 // GL_FAKE_SCENARIO picks a case: ok (default), playlist, error, drm, signin, slow, live, noaudio,
 // convertfail, stall, slowdl (only the download is slow), killed (ends by a signal before writing
@@ -64,6 +66,19 @@ bool writeWav(const std::string& path, double seconds) {
     const float v = 0.5f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 440.0 * i / sr));
     for (uint32_t c = 0; c < ch; ++c) f.write(reinterpret_cast<const char*>(&v), 4);
   }
+  return static_cast<bool>(f);
+}
+
+bool writeMp3(const std::string& path) {
+  // Enough of an MP3 for the tests: an ID3v2 tag and one silent MPEG-1 Layer III frame.
+  std::ofstream f(path, std::ios::binary);
+  if (!f) return false;
+  const unsigned char id3[10] = {'I', 'D', '3', 4, 0, 0, 0, 0, 0, 0};
+  f.write(reinterpret_cast<const char*>(id3), sizeof id3);
+  const unsigned char frame[4] = {0xFF, 0xFB, 0x90, 0x64};  // MPEG-1 Layer III, 128 kbps, 44.1 kHz
+  f.write(reinterpret_cast<const char*>(frame), sizeof frame);
+  const std::string body(413, '\0');  // the rest of a 417-byte frame
+  f.write(body.data(), static_cast<std::streamsize>(body.size()));
   return static_cast<bool>(f);
 }
 
@@ -215,7 +230,13 @@ int main(int argc, char** argv) {
     if (const std::string t = after(a, "-t"); !t.empty()) secs = std::min(secs, std::atof(t.c_str()));
     std::printf("out_time_us=%lld\nprogress=continue\n", static_cast<long long>(secs * 500000));
     std::fflush(stdout);
-    if (!writeWav(a.back(), secs)) return 1;
+    const std::string outp = a.back();
+    const bool mp3 = outp.size() > 4 && outp.compare(outp.size() - 4, 4, ".mp3") == 0;
+    if (mp3 && sc == "nomp3") {
+      std::fprintf(stderr, "Unknown encoder 'libmp3lame'\n");
+      return 1;
+    }
+    if (mp3 ? !writeMp3(outp) : !writeWav(outp, secs)) return 1;
     std::printf("out_time_us=%lld\nout_time=00:00:%09.6f\nprogress=end\n", static_cast<long long>(secs * 1000000), secs);
     return 0;
   }

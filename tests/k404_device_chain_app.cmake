@@ -9,6 +9,7 @@
 #   4. Scrolling devices off-screen skips their editor draw calls (skippedOffscreen > 0).
 #   5. Resizing the panel dynamically re-fits device height and vector scale.
 #   6. Reordering and removing effects update the chain cleanly.
+#   7. Built-in instruments use the same Plugin / Misc page switch inline (624 px Misc card).
 #   cmake -DAPP=<gridline-app> -DDEMO=<song> -DOUT=<dir> -P k404_device_chain_app.cmake
 cmake_minimum_required(VERSION 3.16)
 file(REMOVE_RECURSE "${OUT}")
@@ -116,6 +117,73 @@ if(snapCount EQUAL 6)
   set(d5 "${CMAKE_MATCH_1}")
   math(EXPR expectD5 "${d4} - 1")
   check("removing effect slot 2 drops device count (${d4} -> ${d5})" d5 EQUAL expectD5)
+endif()
+
+# Run 2: built-in instrument (Kick) uses the same inline Plugin / Misc page switch as hosted plugins.
+# Plugin shows its own editor; Misc shows the channel's Misc page in a 624 px card; Plugin restores it.
+set(script2 "4 toasts clear
+10 layout open Device chain
+14 parts chain resize 1200 420
+22 parts chain stats
+26 atitem \"Misc\"
+28 down 0
+29 up 0
+42 parts chain stats
+46 idconflicts
+50 atitem \"Plugin\"
+52 down 0
+53 up 0
+66 parts chain stats
+70 quit discard
+")
+file(WRITE "${OUT}/input2.txt" "${script2}")
+execute_process(COMMAND "${APP}" "${OUT}/song.gridline.json" --hidden --no-ui-sounds --size 1440x900 --fixed-dt 16
+                        --dev-input "${OUT}/input2.txt" --frames 82
+                RESULT_VARIABLE rc2 OUTPUT_VARIABLE out2 ERROR_VARIABLE err2 TIMEOUT 300)
+file(WRITE "${OUT}/run2.log" "${out2}\n---- stderr ----\n${err2}")
+check("run 2: gridline-app exited cleanly (${rc2})" rc2 EQUAL 0)
+
+set(snaps2 "")
+set(cur2 "")
+set(in2 FALSE)
+string(REPLACE "\r\n" "\n" norm2 "${out2}")
+string(REPLACE ";" "\\;" safe2 "${norm2}")
+string(REPLACE "\n" ";" lines2 "${safe2}")
+foreach(ln IN LISTS lines2)
+  if(ln MATCHES "^devchain frame [0-9]+:")
+    if(in2)
+      list(APPEND snaps2 "${cur2}")
+    endif()
+    set(cur2 "${ln}")
+    set(in2 TRUE)
+  elseif(in2 AND ln MATCHES "^  dev ")
+    set(cur2 "${cur2}\n${ln}")
+  elseif(in2)
+    list(APPEND snaps2 "${cur2}")
+    set(cur2 "")
+    set(in2 FALSE)
+  endif()
+endforeach()
+if(in2)
+  list(APPEND snaps2 "${cur2}")
+endif()
+list(LENGTH snaps2 n2)
+check("run 2: collected all 3 devchain snapshots (${n2})" n2 EQUAL 3)
+if(n2 EQUAL 3)
+  list(GET snaps2 0 sb0)
+  list(GET snaps2 1 sb1)
+  list(GET snaps2 2 sb2)
+  check("built-in instrument Plugin page draws its own editor"
+        sb0 MATCHES "dev 0 \"Kick\" type gl.kick slot -1[^\n]* drawn 1[^\n]* rect [0-9]+ [0-9]+ [0-9]+"
+        AND NOT sb0 MATCHES "page misc")
+  check("built-in instrument Misc page uses the channel content width (624 px card, scale 1, page misc)"
+        sb1 MATCHES "dev 0 \"Kick\" type gl.kick slot -1[^\n]* drawn 1 scale 1\\.000 rect [0-9]+ 624 [0-9]+ page misc")
+  check("built-in instrument Misc page has no ImGui ID conflicts"
+        out2 MATCHES "idconflicts frame 46 conflicts 0")
+  string(REGEX MATCH "rect [0-9]+ [0-9]+ [0-9]+" rect0 "${sb0}")
+  string(REGEX MATCH "rect [0-9]+ [0-9]+ [0-9]+" rect2 "${sb2}")
+  check("built-in instrument returns to its own editor geometry after choosing Plugin (${rect0} == ${rect2})"
+        rect0 STREQUAL rect2 AND NOT sb2 MATCHES "page misc")
 endif()
 
 if(failures GREATER 0)

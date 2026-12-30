@@ -28,6 +28,10 @@ int applyToClips(App& a, const std::set<ObjectId>& clips, bool remove);
 bool channelItems(App& a, ObjectId channel);
 // Trim or Remove on a channel's sample (one undo step). False with a notice when nothing changed.
 bool applyToChannel(App& a, ObjectId channel, bool remove);
+// Keep only the given spans of a channel sample (one undo step). True when it changed.
+bool applyChannelKeep(App& a, ObjectId channel, const std::vector<silence::Span>& keep, const std::string& label, const std::string& undoName);
+// Reverse [startFrame,endFrame) in a channel sample (one undo step). True when it changed.
+bool reverseChannelRange(App& a, ObjectId channel, int64_t startFrame, int64_t endFrame);
 
 }  // namespace silenceui
 }  // namespace gl

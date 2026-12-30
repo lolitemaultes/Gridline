@@ -211,6 +211,7 @@ class Engine {
   std::array<int, 128> cycle_{};
   uint64_t rng_ = 0x2545F4914F6CDD1Dull;
   double modX_ = 0.5, modY_ = 0.5;
+  int loopMode_ = 0;  // 0 one-shot, 1 loop slice, 2 ping-pong
   size_t next_ = 0;
   RegionActivity* act_ = nullptr;
   void publish();

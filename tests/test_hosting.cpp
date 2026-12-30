@@ -1149,6 +1149,167 @@ void testStopReleasesHosted() {
   expect(eng.panicsDone() == 1 && !eng.panicking(), "J-109: the panic completed");
 }
 
+// Cut groups on hosted plugins: CC 123 (All Notes Off) + CC 120 (All Sound Off) on used MIDI
+// channels plus a 4 ms choke fade on main and aux outputs (also for already-released notes in
+// AudioEngine's gone list), reopened cleanly on the next NoteOn, and spared on partial cuts.
+void testCutGroupsHosted() {
+  auto* cp = probe<GridlineClapProbe>(clapBinary(), "gridline_clap_probe");
+  expect(cp != nullptr, "hosted cut groups: CLAP probe reachable");
+  if (!cp) return;
+  auto makeSong = []() {
+    Song s = makeEmptySong();
+    s.tempo = 120;
+    s.patterns[0].bars = 4;
+    Clip cl;
+    cl.id = s.allocateId();
+    cl.pattern = s.patterns[0].id;
+    s.playlist.push_back(cl);
+    return s;
+  };
+  auto runBlocks = [](AudioEngine& eng, int blocks, std::vector<float>& outL, std::vector<float>& outR) {
+    outL.assign(static_cast<size_t>(blocks) * 256, 0.0f);
+    outR.assign(static_cast<size_t>(blocks) * 256, 0.0f);
+    for (int b = 0; b < blocks; ++b) eng.process(outL.data() + b * 256, outR.data() + b * 256, 256);
+  };
+  auto pk = [](const std::vector<float>& v, size_t a, size_t b) {
+    float p = 0;
+    for (size_t i = a; i < b && i < v.size(); ++i) p = std::max(p, std::fabs(v[i]));
+    return p;
+  };
+
+  // 1. Cross-channel cut (CLAP): held note sends CC 123 + CC 120 once on used channel, fades to 0, reopens on next noteOn.
+  {
+    Song s = makeSong();
+    Document d(s);
+    ObjectId victim = d.addChannel("victim", kClapSynth);
+    ObjectId cutter = d.addChannel("cutter", kClapSynth);
+    d.editChannel(victim, "cutBy", [](Channel& c) { c.cutBy = 2; });
+    d.editChannel(cutter, "cutGroup", [](Channel& c) {
+      c.cutGroup = 2;
+      c.muted = true;
+    });
+    ProgramBuilder builder;
+    builder.setSampleRate(48000);
+    AudioEngine eng{48000};
+    eng.setProgram(builder.build(d.song()));
+    std::vector<float> L, R;
+    eng.noteOn(victim, 69, 0.9f);
+    runBlocks(eng, 4, L, R);
+    expect(pk(L, 256, L.size()) > 0.05f, "hosted cut groups: victim sounds before cut");
+    const int ano0 = cp->allNotesOff, aso0 = cp->allSoundOff;
+    eng.noteOn(cutter, 60, 0.9f);
+    runBlocks(eng, 4, L, R);
+    expect(cp->allNotesOff - ano0 == 1 && cp->allSoundOff - aso0 == 1,
+           "hosted cut groups: sends CC 123 and CC 120 once on the used MIDI channel");
+    expect(pk(L, 0, L.size()) < 1e-6f, "hosted cut groups: victim is silent after cut");
+    // Reopens cleanly on a new note.
+    eng.noteOn(victim, 72, 0.9f);
+    runBlocks(eng, 4, L, R);
+    expect(pk(L, 0, 256) > 0.05f, "hosted cut groups: next noteOn reopens output cleanly");
+  }
+
+  // 2. Released note (gone list): cut still sends CC 123 + CC 120 once and chokes output.
+  {
+    Song s = makeSong();
+    Document d(s);
+    ObjectId victim = d.addChannel("victim", kClapSynth);
+    ObjectId cutter = d.addChannel("cutter", kClapSynth);
+    d.editChannel(victim, "cutBy", [](Channel& c) { c.cutBy = 3; });
+    d.editChannel(cutter, "cutGroup", [](Channel& c) {
+      c.cutGroup = 3;
+      c.muted = true;
+    });
+    ProgramBuilder builder;
+    builder.setSampleRate(48000);
+    AudioEngine eng{48000};
+    eng.setProgram(builder.build(d.song()));
+    std::vector<float> L, R;
+    eng.noteOn(victim, 60, 0.9f);
+    runBlocks(eng, 2, L, R);
+    eng.noteOff(victim, 60);
+    runBlocks(eng, 1, L, R);
+    const int ano0 = cp->allNotesOff, aso0 = cp->allSoundOff;
+    eng.noteOn(cutter, 64, 0.9f);
+    runBlocks(eng, 4, L, R);
+    expect(cp->allNotesOff - ano0 == 1 && cp->allSoundOff - aso0 == 1,
+           "hosted cut groups: already-released note (gone) still triggers CC 123 + CC 120");
+    // Reopens cleanly on raw MIDI NoteOn as well.
+    eng.setMidiTarget(victim);
+    eng.midiEvent(0x90, 69, 100);
+    runBlocks(eng, 4, L, R);
+    expect(pk(L, 0, 256) > 0.05f, "hosted cut groups: raw MIDI NoteOn reopens output cleanly");
+  }
+
+  // 3. Partial cut (polyphony = 2, 3rd note cuts oldest): surviving note keeps sounding, no CC 120/123.
+  {
+    Song s = makeSong();
+    Document d(s);
+    ObjectId ch = d.addChannel("poly", kClapSynth);
+    d.editChannel(ch, "poly2", [](Channel& c) { c.polyphony = 2; });
+    ProgramBuilder builder;
+    builder.setSampleRate(48000);
+    AudioEngine eng{48000};
+    eng.setProgram(builder.build(d.song()));
+    std::vector<float> L, R;
+    eng.noteOn(ch, 60, 0.9f);
+    runBlocks(eng, 2, L, R);
+    eng.noteOn(ch, 64, 0.9f);
+    runBlocks(eng, 2, L, R);
+    const int ano0 = cp->allNotesOff, aso0 = cp->allSoundOff;
+    eng.noteOn(ch, 67, 0.9f);  // cuts note 60, keeps note 64
+    runBlocks(eng, 4, L, R);
+    expect(cp->allNotesOff == ano0 && cp->allSoundOff == aso0,
+           "hosted cut groups: partial cut (surviving note held) sends no CC 123/120");
+    expect(pk(L, 256, L.size()) > 0.05f, "hosted cut groups: partial cut leaves surviving note sounding");
+  }
+
+  // 4. Plugin that ignores NoteOff and CC 120/123 (VST2 test synth with raw MIDI note, mimicking a
+  //    one-shot / long-release sampler whose note is already in AudioEngine's gone list):
+  //    main and aux outputs fade out over 4 ms to exact 0, and same-offset self-cut keeps the new note.
+  {
+    auto g = host::createHostedGenerator(kVst2Synth);
+    expect(g != nullptr, "hosted cut groups: VST2 synth created");
+    if (g) {
+      PluginState st = defaultPluginState(kVst2Synth);
+      ChannelAux aux;
+      ProcessContext ctx = ctx48();
+      g->prepareHost(st, 48000);
+      std::vector<float> L(256, 0.0f), R(256, 0.0f);
+      // Raw MIDI NoteOn leaves HostedGenerator::notes_ empty while the plugin rings continuously,
+      // and kVst2Synth ignores CC 120/123.
+      g->midi(0x90, 69, 100, 0);
+      g->process(st, aux, ctx, L.data(), R.data(), 256);
+      expect(pk(L, 0, 256) > 0.05f, "hosted cut groups: VST2 sounds before cut");
+      g->cut(999, 0);
+      std::vector<float> outL, outR;
+      float lastAuxPeak = 0;
+      for (int b = 0; b < 3; ++b) {
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        g->process(st, aux, ctx, L.data(), R.data(), 256);
+        outL.insert(outL.end(), L.begin(), L.end());
+        outR.insert(outR.end(), R.begin(), R.end());
+        const float *aL = nullptr, *aR = nullptr;
+        float ap = 0;
+        if (g->auxOutputCount() > 0 && g->auxOutput(0, aL, aR) && aL && aR)
+          for (int i = 0; i < 256; ++i) ap = std::max(ap, std::fabs(aL[i]));
+        lastAuxPeak = ap;
+      }
+      expect(pk(outL, 0, 24) > 0.02f && pk(outL, 256, outL.size()) < 1e-6f,
+             "hosted cut groups: VST2 tail choked over 4 ms even when plugin ignores NoteOff and CC 120");
+      if (g->auxOutputCount() > 0)
+        expect(lastAuxPeak < 1e-6f, "hosted cut groups: VST2 aux output choked together with main");
+      // Self-cut: cut(999) + noteOn(2) at the exact same offset keeps the new note sounding.
+      g->cut(999, 0);
+      g->noteOn(2, 72, 0.9f, 0);
+      std::fill(L.begin(), L.end(), 0.0f);
+      std::fill(R.begin(), R.end(), 0.0f);
+      g->process(st, aux, ctx, L.data(), R.data(), 256);
+      expect(pk(L, 0, 256) > 0.05f, "hosted cut groups: same-offset self-cut keeps new note sounding");
+    }
+  }
+}
+
 // Two clips of one pattern back to back: the new note sounds in every format, and what the plugin
 // receives leaves it held for an instrument that goes by the key alone.
 void testNoteRetrigger() {
@@ -2782,6 +2943,7 @@ int main() {
   testRenderWorker();
   testSidechainRender();
   testStopReleasesHosted();
+  testCutGroupsHosted();
   testNoteRetrigger();
   testMidiOutRouting();
   testSequencersToHosted();

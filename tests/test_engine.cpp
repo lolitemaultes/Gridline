@@ -360,6 +360,32 @@ int main() {
     }
   }
 
+  // 9f. A pattern layer auditioned alone: only its channel's notes play; letting go plays all.
+  {
+    gl::Document d = makeDoc();
+    const gl::ObjectId pat = d.song().patterns[0].id;
+    const gl::ObjectId empty = d.addChannel("empty", "gl.synth");  // a layer with no notes
+    gl::ProgramBuilder builder;
+    gl::AudioEngine eng(44100);
+    eng.setProgram(builder.build(d.song()));
+    eng.setMode(gl::PlayMode::Pattern);
+    eng.setPattern(pat, empty);
+    eng.play();
+    std::vector<float> L(22050), R(22050);
+    eng.process(L.data(), R.data(), 22050);
+    float pk = 0;
+    for (size_t i = 0; i < L.size(); ++i) pk = std::max(pk, std::fabs(L[i]));
+    expect(pk < 1e-4f, "layer audition plays only its channel (an empty layer stays silent)");
+    eng.stop();
+    eng.process(L.data(), R.data(), 512);
+    eng.setPattern(pat);
+    eng.play();
+    eng.process(L.data(), R.data(), 22050);
+    pk = 0;
+    for (size_t i = 0; i < L.size(); ++i) pk = std::max(pk, std::fabs(L[i]));
+    expect(pk > 0.01f, "with no layer listened to, the whole pattern plays");
+  }
+
   // 10. Realtime engine: pattern mode loops; live notes; stop.
   {
     gl::ProgramBuilder builder;

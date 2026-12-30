@@ -25,6 +25,7 @@
 #include "MixerMeters.h"
 #include "StageView.h"
 #include "../core/StageRoomOps.h"
+#include "../core/GroupBus.h"
 #include "Look.h"
 #include "../../third_party/imgui/imgui.h"
 #include "../../third_party/imgui/imgui_internal.h"
@@ -716,10 +717,29 @@ void drawStrip(App& a, size_t i, ImVec2 p, float stripW, float stripH, const Str
     dl->AddRect(ImVec2(p.x + 0.5f, p.y + 0.5f), ImVec2(p.x + stripW - 0.5f, p.y + stripH - 0.5f), theme::withAlpha(P.hot, 0.3f), theme::kRadius);
   if (ImU32 fc = 0; const float fl = collabui::flash(a, "mixer/#" + std::to_string(t.id), &fc))  // J-111: a collaborator's change
     dl->AddRect(ImVec2(p.x + 1, p.y + 1), ImVec2(p.x + stripW - 1, p.y + stripH - 1), theme::withAlpha(fc, fl), theme::kRadius, 0, 2.0f);
+  // The channel rack's mixer track box dragged: outline the track it would route to (red), gone on release.
+  if (t.id == v.routePreview && v.routePreviewFrame >= ImGui::GetFrameCount() - 1)
+    dl->AddRect(ImVec2(p.x + 1, p.y + 1), ImVec2(p.x + stripW - 1, p.y + stripH - 1), P.danger, theme::kRadius, 0, 2.0f);
   const float plateH = 36.0f;
   dl->AddRectFilled(ImVec2(p.x + 2, p.y + 2), ImVec2(p.x + stripW - 2, p.y + plateH), theme::mix(P.field, tc, 0.22f), theme::kRadiusSm);
   dl->AddRectFilled(ImVec2(p.x + 2, p.y + 2), ImVec2(p.x + stripW - 2, p.y + 4), tc, theme::kRadiusSm, ImDrawFlags_RoundCornersTop);
 
+  // A group bus can expand to show the member mixer tracks nested underneath it.
+  const bool isBus = i > 0 && groupBus::isBus(s, t.id);
+  const bool nested = v.nestedTracks.count(i) > 0;
+  if (nested)  // nested layer marker on the strip's left edge
+    dl->AddRectFilled(ImVec2(p.x + 1, p.y + 2), ImVec2(p.x + 3, p.y + stripH - 2), theme::withAlpha(P.accent, 0.75f), 1.0f);
+  if (isBus) {
+    ImGui::SetCursorScreenPos(ImVec2(p.x + stripW - 18, p.y + 17));
+    const std::string foldLabel = "busfold " + std::to_string(i) + "##busfold";
+    ImGui::InvisibleButton(foldLabel.c_str(), ImVec2(14, 14));
+    devMenuItem("busfold " + std::to_string(i));
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+      if (a.mixerView.expandedBuses.count(t.id)) a.mixerView.expandedBuses.erase(t.id);
+      else a.mixerView.expandedBuses.insert(t.id);
+    }
+    if (ImGui::IsItemHovered()) ui::Hint(v.expandedBuses.count(t.id) ? i18n::tr("Hide the group's mixer tracks") : i18n::tr("Show the group's mixer tracks nested under this bus"));
+  }
   // Header (click: select, Ctrl/Shift: multi-select, right-click: menu, drop target for effects).
   ImGui::SetCursorScreenPos(p);
   gStripRects.push_back({i, p, ImVec2(p.x + stripW, p.y + stripH)});
@@ -817,8 +837,14 @@ void drawStrip(App& a, size_t i, ImVec2 p, float stripW, float stripH, const Str
     const float w = a.fontMono->CalcTextSizeA(theme::kFontLabel, 1e9f, 0, in.c_str()).x;
     if (x0 + w <= rightX) dl->AddText(a.fontMono, theme::kFontLabel, ImVec2(x0, p.y + 6), t.armed ? P.danger : P.textDim, in.c_str());
   }
-  theme::textEllipsis(dl, a.fontBold, theme::kFontCaption, ImVec2(p.x + 6, p.y + 19), stripW - 10, isSel && P.dark ? P.paper : P.text,
-                      mixerTrackName(s, i).c_str());
+  if (isBus) {  // fold arrow on the bus name plate
+    const bool expanded = v.expandedBuses.count(t.id) > 0;
+    const float ax = p.x + stripW - 14.0f, ay = p.y + 24.0f;
+    if (expanded) dl->AddTriangleFilled(ImVec2(ax - 1.0f, ay - 3.0f), ImVec2(ax + 6.0f, ay - 3.0f), ImVec2(ax + 2.5f, ay + 3.0f), P.text);
+    else dl->AddTriangleFilled(ImVec2(ax, ay - 4.0f), ImVec2(ax, ay + 4.0f), ImVec2(ax + 6.0f, ay), P.text);
+  }
+  theme::textEllipsis(dl, a.fontBold, theme::kFontCaption, ImVec2(p.x + 6, p.y + 19), stripW - (isBus ? 22.0f : 10.0f),
+                      isSel && P.dark ? P.paper : P.text, mixerTrackName(s, i).c_str());
   // CPU bar under the name (insert + its effects). Square-root scale, full at
   // 10% of a core, so small loads still show.
   if (a.engine.profiling()) {
@@ -1003,6 +1029,9 @@ void drawSlimStrip(App& a, const mixhide::Entry& e, ImVec2 p, float stripW, floa
   if (ImU32 fc = 0; !group)
     if (const float fl = collabui::flash(a, "mixer/#" + std::to_string(t.id), &fc))
       dl->AddRect(ImVec2(p.x + 1, p.y + 1), ImVec2(p.x + bw - 1, p.y + stripH - 1), theme::withAlpha(fc, fl), theme::kRadius, 0, 2.0f);
+  // The channel rack's mixer track box dragged: the narrow track it would route to is outlined too.
+  if (!group && t.id == v.routePreview && v.routePreviewFrame >= ImGui::GetFrameCount() - 1)
+    dl->AddRect(ImVec2(p.x + 1, p.y + 1), ImVec2(p.x + bw - 1, p.y + stripH - 1), P.danger, theme::kRadius, 0, 2.0f);
   // The plate: the colour along its top, the number (a group: its arrow, which expands it).
   const float plateH = 22.0f;
   dl->AddRectFilled(ImVec2(p.x + 2, p.y + 2), ImVec2(p.x + bw - 2, p.y + plateH), theme::mix(P.field, tc, 0.22f), theme::kRadiusSm);
@@ -1890,7 +1919,36 @@ void drawMixer(App& a) {
   const bool groups = !mixops::groupNames(s).empty();
   // K-224: with the room filter applied. GitHub #58: hidden tracks left out, a folded group as one
   // slim strip where its first member stands, narrow tracks slim.
-  const std::vector<mixhide::Entry> entries = mixhide::arrange(s, visibleOrder(a));
+  std::vector<mixhide::Entry> entries = mixhide::arrange(s, visibleOrder(a));
+  // Group bus members are nested under their bus; visible only when the bus is expanded.
+  v.nestedTracks.clear();
+  {
+    std::set<ObjectId> nestedIds;
+    for (size_t i = 1; i < s.mixer.size(); ++i) {
+      const ObjectId bid = s.mixer[i].id;
+      const int g = groupBus::groupForBus(s, bid);
+      if (g < 0) continue;
+      for (ObjectId m : groupBus::memberTracks(s, g)) if (m != bid) nestedIds.insert(m);
+    }
+    std::vector<mixhide::Entry> withNested;
+    for (const mixhide::Entry& e : entries) {
+      if (e.index != 0 && nestedIds.count(s.mixer[e.index].id)) continue;
+      withNested.push_back(e);
+      if (e.index == 0) continue;
+      const ObjectId bid = s.mixer[e.index].id;
+      const int g = groupBus::groupForBus(s, bid);
+      if (g < 0) continue;
+      if (!a.mixerView.expandedBuses.count(bid)) continue;
+      for (ObjectId m : groupBus::memberTracks(s, g)) {
+        if (m == bid) continue;
+        const int mi = s.mixerIndex(m);
+        if (mi <= 0 || mixhide::trackHidden(s, static_cast<size_t>(mi))) continue;
+        withNested.push_back(mixhide::Entry{static_cast<size_t>(mi), mixhide::Show::Strip, {}, 0});
+        v.nestedTracks.insert(static_cast<size_t>(mi));
+      }
+    }
+    entries = std::move(withNested);
+  }
   std::vector<size_t> order;
   std::map<size_t, mixhide::Entry> slim;  // mixer index -> its slim strip
   for (const mixhide::Entry& e : entries) {
@@ -2067,11 +2125,28 @@ void drawMixer(App& a) {
         x += w + gap;
       }
     }
+    // The master stays docked at the pane's left edge: the other strips scroll under it. It keeps
+    // its place in the flow (nothing moves at scroll 0) but is drawn last, at the content origin,
+    // and the strips it covers are clipped to its right so its controls keep the clicks.
+    const float pinX = o.x + ImGui::GetScrollX();
+    const Placed* masterPl = nullptr;
+    for (const Placed& pl : placed)
+      if (pl.i == 0) masterPl = &pl;
+    const float pinRight = masterPl ? pinX + masterPl->w + gap : 0.0f;
+    const ImVec2 winPos = ImGui::GetWindowPos(), winSize = ImGui::GetWindowSize();
+    auto underMaster = [&](const ImVec2& p, float w) {
+      return masterPl && p.x < pinRight && p.x + w > pinX;
+    };
+    auto pushUnderMasterClip = [&] {
+      ImGui::PushClipRect(ImVec2(pinRight, winPos.y), ImVec2(winPos.x + winSize.x, winPos.y + winSize.y), true);
+    };
     // Group bands above the strips: one label per run of neighbours.
     if (groups)
       for (size_t k = 0; k < placed.size(); ++k) {
         const MixerTrack& t = s.mixer[placed[k].i];
         if (t.group.empty()) continue;
+        const bool clipped = placed[k].i != 0 && underMaster(placed[k].p, placed[k].w);
+        if (clipped) dl->PushClipRect(ImVec2(pinRight, placed[k].p.y - bandH), ImVec2(winPos.x + winSize.x, placed[k].p.y), true);
         const bool startRun = k == 0 || s.mixer[placed[k - 1].i].group != t.group || placed[k - 1].p.y != placed[k].p.y;
         const ImVec2 p(placed[k].p.x, placed[k].p.y - bandH);
         const ImU32 gc = theme::mix(P.textDim, theme::rgb(t.color), 0.5f);
@@ -2087,19 +2162,26 @@ void drawMixer(App& a) {
           dl->AddText(a.fontMono, 9.0f, ImVec2(p.x + 4, p.y), t.groupLink ? P.hot : P.text, t.group.c_str());  // K-238: lit when linked
           dl->PopClipRect();
         }
+        if (clipped) dl->PopClipRect();
       }
     // Strips scrolled out of view are skipped (hundreds of inserts: J-25) unless
     // a menu is open (it may belong to one of them) or a drag is under way.
     const bool cull = !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && !ImGui::GetDragDropPayload();
     for (size_t k = 0; k < placed.size(); ++k) {
       const auto& pl = placed[k];
+      if (pl.i == 0 && masterPl) continue;  // the master, pinned, drawn last
       const float h = k < leftCount ? zoneH : rowH;
+      const bool clipped = underMaster(pl.p, pl.w);
+      if (clipped) pushUnderMasterClip();
       if (!cull || ImGui::IsRectVisible(pl.p, ImVec2(pl.p.x + pl.w, pl.p.y + h))) {
         drawAny(pl.i, pl.p, pl.w, h);
 
-        if (rooms && pl.i != 0) roomLine(a, pl.i, pl.p, pl.w, h);
+        if (rooms) roomLine(a, pl.i, pl.p, pl.w, h);
       }
+      if (clipped) ImGui::PopClipRect();
     }
+    if (masterPl)  // on top of the strips that scrolled under it
+      drawAny(masterPl->i, ImVec2(pinX, masterPl->p.y), masterPl->w, zoneH);
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(x - o.x + 8, static_cast<float>(rows) * (rowH + bandH + 6.0f) - 6.0f));
     }
@@ -2568,7 +2650,7 @@ void drawEffectEditor(App& a) {
   bool vis = false;
   {
     const layoutui::BaseBorderScope border;
-    const ImGuiWindowFlags winFlags = loupeFree ? ImGuiWindowFlags_NoDocking
+    const ImGuiWindowFlags winFlags = loupeFree ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
                                                 : (gameDock ? ImGuiWindowFlags_HorizontalScrollbar
                                                             : (ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | fitFlags));
     vis = ImGui::Begin(title.c_str(), &open, winFlags);

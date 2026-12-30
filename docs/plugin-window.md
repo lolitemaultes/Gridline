@@ -150,7 +150,11 @@ is drawn by Gridline in the channel window and slides like any built-in editor.
 An installed plugin's own interface sits inside Gridline, as a built-in editor does: in its plugin
 window inside the main window (the channel window's Plugin page for an instrument, the effect window
 for an effect), under that window's header (the same plugin header as every built-in plugin: the
-window menu, the plugin's name, presets, A/B, and for effects On and the mix knob). Settings > Interface, **Open installed plugins**, chooses
+window menu, the plugin's name, presets, A/B, and for effects On and the mix knob). In Studio's
+Device chain every instrument's inline card (built-in or hosted) has the same **Plugin** / **Misc**
+page switch in its header (see [the Device chain](device-chain.md#studios-device-chain)): **Misc**
+shows the channel's Misc page in the card and detaches a hosted plugin's native interface until
+**Plugin** is chosen again. Settings > Interface, **Open installed plugins**, chooses
 **Inside Gridline** (the default) or **In their own windows** (each interface in a window of its own
 above Gridline, with Gridline's bar under it, as before 0.7.8).
 

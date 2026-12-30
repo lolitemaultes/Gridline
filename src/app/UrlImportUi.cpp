@@ -65,6 +65,13 @@ struct SetupJob {
   std::string error;
 };
 
+// A browser folder's "Paste a link to download audio...": its own job, apart from the pop-up.
+struct FolderDownload {
+  std::shared_ptr<ul::Job> job;
+  std::string folder, workDir;
+  uint64_t toast = 0;  // the progress card's serial
+};
+
 
 struct State {
   Screen screen = Screen::Closed;
@@ -82,6 +89,9 @@ struct State {
   // jobs
   std::shared_ptr<ul::Job> job;
   std::string workDir;
+  // a browser folder's link download (independent of the pop-up's job)
+  std::shared_ptr<FolderDownload> folderDl;
+  std::string folderState;  // dev output: running / done <file> / cancelled / error <text>
   ul::Info info;
   std::vector<char> picked;  // playlist items to import
   int playlistMode = 0;      // 0 first item, 1 the items picked
@@ -596,10 +606,74 @@ std::string withRuntimeHint(const std::string& lead) {
   return lead + " " + tr("No JavaScript runtime was found: installing deno or Node.js helps the downloader with YouTube.");
 }
 
+// A browser folder's link download: its progress card, then its outcome. Runs every frame, also
+// while the Import from URL pop-up is closed.
+void pollFolderDownload(App& a) {
+  State& s = S();
+  if (!s.folderDl) return;
+  FolderDownload& fd = *s.folderDl;
+  Toast* card = nullptr;
+  for (Toast& t : a.toasts)
+    if (t.serial == fd.toast) card = &t;
+  if (!fd.job->done) {
+    if (card) {
+      const ul::Phase ph = fd.job->get();
+      std::string line = ph == ul::Phase::Converting ? tr("Converting to MP3") : tr("Downloading audio from the link");
+      const double f = fd.job->fraction.load();
+      if (f >= 0) {
+        char b[32];
+        std::snprintf(b, sizeof b, "  %d%%", static_cast<int>(std::lround(f * 100)));
+        line += b;
+      }
+      card->text = line;
+      card->until = a.now + 30;  // stays while the download runs (the actions offer Cancel)
+    }
+    return;
+  }
+  ul::Phase end = fd.job->get();
+  std::string error, lead, log;
+  std::vector<ul::Result> results;
+  {
+    std::lock_guard<std::mutex> lk(fd.job->mu);
+    results = fd.job->results;
+    error = fd.job->error;
+    lead = fd.job->lead;
+    log = fd.job->log;
+  }
+  const std::string folder = fd.folder;
+  const std::string workDir = fd.workDir;
+  const uint64_t toastSerial = fd.toast;
+  s.folderDl.reset();
+  std::error_code ec;
+  fs::remove_all(fs::u8path(workDir), ec);
+  if (card) {  // the progress card goes: the outcome is a plain notification
+    a.toasts.erase(std::remove_if(a.toasts.begin(), a.toasts.end(), [&](const Toast& t) { return t.serial == toastSerial; }), a.toasts.end());
+  }
+  if (end == ul::Phase::Done) {
+    const std::string path = results.empty() ? std::string() : results[0].wav;
+    const std::string name = path.empty() ? std::string() : fs::u8path(path).filename().u8string();
+    s.folderState = "done " + path;
+    if (name.empty()) a.notify("Downloaded the audio into the folder", false, path);
+    else a.notify("Downloaded into the folder: " + name, false, path);
+    a.uiSound(uisound::Event::Import);
+    browserui::refreshFolderListings(a);
+    devsig::reach("urlimport-folder-done");
+  } else if (end == ul::Phase::Cancelled) {
+    s.folderState = "cancelled";
+    a.notify("Download cancelled");
+    devsig::reach("urlimport-folder-cancelled");
+  } else {
+    s.folderState = "error " + error;
+    a.notify(lead.empty() ? error : lead, true, log.empty() ? folder : error + "\n" + log);
+    devsig::reach("urlimport-folder-error");
+  }
+}
+
 void poll(App& a) {
   State& s = S();
   collectUpdate(a);
   collectReinstall();
+  pollFolderDownload(a);
   if (s.setup && s.setup->done) {
     std::string err;
     {
@@ -1074,6 +1148,50 @@ std::string importedDir(const App& a) {
   return (fs::u8path(a.configDir()) / "Imported").u8string();
 }
 
+bool downloadLinkToFolder(App& a, const std::string& dir) {
+  State& s = S();
+  readEnv();
+  if (s.folderDl) {
+    a.notify("A download into a folder is already running", true);
+    return false;
+  }
+  const std::string link = ul::linkInText(clipboardText());
+  if (link.empty()) {
+    a.notify("The clipboard holds no link", true);
+    return false;
+  }
+  locate();
+  if (!s.yt.found() || !s.ff.found()) {
+    a.notify("yt-dlp or FFmpeg is missing: set up the tools in Settings > File > Import from URL", true);
+    return false;
+  }
+  std::error_code ec;
+  if (!fs::is_directory(fs::u8path(dir), ec)) {
+    a.notify("This folder is not there any more", true, dir);
+    return false;
+  }
+  if (!platform::writable(dir)) {
+    a.notify("This folder is read-only", true, dir);
+    return false;
+  }
+  auto fd = std::make_shared<FolderDownload>();
+  fd->folder = dir;
+  fd->workDir = workRoot() + "-folder";
+  fs::remove_all(fs::u8path(fd->workDir), ec);
+  ul::Request rq;
+  rq.item.url = link;
+  rq.site = ul::hostOf(link);
+  fd->job = ul::startFolderDownload(ul::Tools{ytdlpArgv(), s.ff.path}, {rq}, dir, fd->workDir);
+  s.folderDl = fd;
+  s.folderState = "running";
+  devsig::forget("urlimport-folder-done");
+  devsig::forget("urlimport-folder-error");
+  devsig::forget("urlimport-folder-cancelled");
+  a.notifyAction(i18n::N_("Downloading audio from the link"), {{"Cancel", [job = fd->job] { job->cancel = true; }}}, 120.0);
+  fd->toast = a.toasts.empty() ? 0 : a.toasts.back().serial;
+  return true;
+}
+
 void openFor(App& a, Target target) {
   State& s = S();
   (void)a;
@@ -1406,11 +1524,13 @@ void clipSourceInfo(App& a, const std::string& audioPath) {
 void shutdown() {
   State& s = S();
   stopJobs();
-  for (int i = 0; i < 40 && ((s.job && !s.job->done) || (s.setup && !s.setup->done)); ++i)
+  if (s.folderDl && !s.folderDl->job->done) s.folderDl->job->cancel = true;
+  for (int i = 0; i < 40 && ((s.job && !s.job->done) || (s.setup && !s.setup->done) || (s.folderDl && !s.folderDl->job->done)); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   s.upd.reset();  // a tools update in progress is cancelled (nothing is replaced; tried again at the next start)
   std::error_code ec;
   if (!s.workDir.empty()) fs::remove_all(fs::u8path(s.workDir), ec);
+  if (s.folderDl) fs::remove_all(fs::u8path(s.folderDl->workDir), ec);
 }
 
 void start(bool automated) { S().automated = automated; }
@@ -1481,6 +1601,13 @@ void devCommand(App& a, const std::vector<std::string>& args) {
   } else if (cmd == "clipboard") {
     s.devClipboard = arg;
     s.devClipboardSet = true;
+  } else if (cmd == "folder") {  // a browser folder's "Paste a link to download audio..."
+    downloadLinkToFolder(a, arg);
+  } else if (cmd == "foldercancel") {
+    if (s.folderDl) s.folderDl->job->cancel = true;
+  } else if (cmd == "folderstate") {
+    std::printf("urlimport folder \"%s\" job \"%s\"\n", s.folderState.c_str(), s.folderDl ? ul::phaseName(s.folderDl->job->get()) : "-");
+    std::fflush(stdout);
   } else if (cmd == "paste") {
     paste();
   } else if (cmd == "url") {

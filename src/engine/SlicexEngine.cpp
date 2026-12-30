@@ -627,6 +627,7 @@ void Engine::configure(const PluginState& s, const ChannelAux& aux, const Proces
   const double nBlk = hq ? 4.0 : 48.0;
   block_ = std::max(4, static_cast<int>(std::lround(ctx.sampleRate * nBlk / 44100.0 / 4.0)) * 4);
   modX_ = prm(s, pp::SlModX, 0.5f), modY_ = prm(s, pp::SlModY, 0.5f);
+  loopMode_ = std::clamp(static_cast<int>(std::lround(prm(s, pp::SlLoopMode, 0))), 0, 2);
 }
 
 bool Engine::active() const {
@@ -733,7 +734,8 @@ void Engine::startVoice(int deck, int region, double layerGain, double tune, flo
   v.deck = deck, v.region = region, v.cut = cut;
   v.reverse = props.color > 13;
   v.start = static_cast<double>(s0), v.end = static_cast<double>(e0);
-  if (md.opt(OLoopHalf)) v.loopStart = v.start + (v.end - v.start) * 0.5;
+  if (loopMode_ == 1) v.loopStart = v.start;
+  else if (loopMode_ == 0 && md.opt(OLoopHalf)) v.loopStart = v.start + (v.end - v.start) * 0.5;
   v.layerGain = layerGain, v.regionGain = gain, v.velocity = velocity, v.notePan = props.pan;
   v.ampAmt = rec[RAmpAmt] / 12800.0, v.filtAmt = rec[RFiltAmt] / 12800.0, v.speedAmt = 8.0 * rec[RSpeedAmt] / 12800.0;
   v.startAmt = 2.0 * rec[RStartAmt] / 12800.0;
@@ -1018,7 +1020,33 @@ void Engine::render(float* L, float* R, int n) {
       L[i] += static_cast<float>(l * v.gl);
       R[i] += static_cast<float>(r * v.gr);
       v.pos += v.reverse ? -v.rate : v.rate;
-      if (!v.reverse && v.pos >= v.end) {
+      const double span = std::max(1.0, v.end - v.start);
+      if (loopMode_ == 2 && ((!v.reverse && v.pos >= v.end) || (v.reverse && v.pos < v.start))) {
+        if (!v.reverse) {
+          const double over = v.pos - v.end;
+          v.reverse = true;
+          v.pos = v.end - over;
+          if (v.pos >= v.end) v.pos = v.end - 1.0;
+          if (v.pos < v.start) v.pos = v.start;
+        } else {
+          const double over = v.start - v.pos;
+          v.reverse = false;
+          v.pos = v.start + over;
+          if (v.pos >= v.end) v.pos = v.end - 1.0;
+          if (v.pos < v.start) v.pos = v.start;
+        }
+      } else if (loopMode_ == 1 && ((!v.reverse && v.pos >= v.end) || (v.reverse && v.pos < v.start))) {
+        if (!v.reverse) {
+          double d = std::fmod(v.pos - v.start, span);
+          if (d < 0) d += span;
+          v.pos = v.start + d;
+        } else {
+          double d = std::fmod(v.start - v.pos, span);
+          if (d < 0) d += span;
+          v.pos = v.end - d;
+          if (d < 1e-9 || v.pos >= v.end) v.pos = v.end - 1.0;
+        }
+      } else if (!v.reverse && v.pos >= v.end) {
         if (v.loopStart >= 0) v.pos = v.loopStart + std::fmod(v.pos - v.loopStart, std::max(1.0, v.end - v.loopStart));
         else v.on = false;
       } else if (v.reverse && v.pos < v.start) {

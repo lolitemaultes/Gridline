@@ -428,6 +428,9 @@ void toolTests() {
   expect(s.markers.size() == marks, "remove_marker: removed");
   Json sc = f.edit("run_script", jobj({{"code", jstr("project.song.setTempo(120)\nprint('hi from lua')")}}), "run_script");
   expect(s.tempo == 120 && contains(dump(sc), "hi from lua"), "run_script: edits and log");
+  expect(sc.find("changed") && sc.find("changed")->boolean, "run_script: reports that it changed the project");
+  Json rd = f.call("run_script", jobj({{"code", jstr("print(project.channels.name(1))")}}));
+  expect(!Fixture::isError(rd) && contains(Fixture::text(rd), s.channels[0].name), "run_script: top-level code reads the real project");
   f.edit("remove_pattern", jobj({{"pattern", jnum(pat)}}), "remove_pattern");
   f.edit("remove_channel", jobj({{"channel", jnum(newCh)}}), "remove_channel");
   expect(s.channels.size() == nch, "remove_channel: removed");

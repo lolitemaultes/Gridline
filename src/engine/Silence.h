@@ -88,5 +88,12 @@ bool channelHasSample(const Channel& ch);
 // names, kept) and its positions move with the audio: the Sampler's start, end and loop points,
 // Kerf's slice markers and ends. Returns the new file, "" when nothing changed (`why` says why).
 std::string applyToChannel(Song& song, ObjectId channel, bool remove, const Options& o, const std::string& dir, std::string* why = nullptr);
+// Keep only the given frame spans of the channel's sample (spans in order, apart), written as a
+// new file into `dir`. Marker/region positions move with the kept audio. Returns the new file, or
+// "" on failure (`why` says why).
+std::string applyChannelKeep(Song& song, ObjectId channel, const std::vector<Span>& keep, const std::string& dir,
+                             const std::string& label, std::string* why = nullptr);
+// Reverse [a,b) in the channel sample and write a new file. Returns the new file, or "" on failure.
+std::string reverseChannelRange(Song& song, ObjectId channel, int64_t a, int64_t b, const std::string& dir, std::string* why = nullptr);
 
 }  // namespace gl::silence

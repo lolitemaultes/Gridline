@@ -455,4 +455,109 @@ std::string applyToChannel(Song& song, ObjectId id, bool remove, const Options& 
   return out;
 }
 
+std::string applyChannelKeep(Song& song, ObjectId id, const std::vector<Span>& keep, const std::string& dir,
+                             const std::string& label, std::string* why) {
+  Channel* ch = song.channel(id);
+  if (!ch || !channelHasSample(*ch)) {
+    if (why) *why = "The channel plays no sample";
+    return "";
+  }
+  const std::string path = kerfmarks::pathOf(ch->plugin.data);
+  SamplePtr smp = sampleCache().get(path);
+  if (!smp || smp->frames() < 2) {
+    if (why) *why = "The sample cannot be read";
+    return "";
+  }
+  const ed::Content before = ed::makeContent(ed::fromSample(*smp));
+  const int64_t n = before.frames();
+  std::vector<Span> ksp;
+  for (const Span& s : keep) {
+    const int64_t a = std::clamp<int64_t>(s.a, 0, n);
+    const int64_t b = std::clamp<int64_t>(s.b, 0, n);
+    if (b > a) ksp.push_back({a, b});
+  }
+  if (ksp.empty()) {
+    if (why) *why = "Nothing left to keep";
+    return "";
+  }
+  if (ksp.size() == 1 && ksp[0].a == 0 && ksp[0].b == n) {
+    if (why) *why = "Nothing changed";
+    return "";
+  }
+  // Delete the gaps (complement of keep) from the end, then fade the cut points.
+  std::vector<Span> gaps;
+  int64_t at = 0;
+  for (const Span& s : ksp) {
+    if (s.a > at) gaps.push_back({at, s.a});
+    at = s.b;
+  }
+  if (at < n) gaps.push_back({at, n});
+  ed::Content after = before;
+  for (auto it = gaps.rbegin(); it != gaps.rend(); ++it) after = ed::deleteRange(after, {it->a, it->b});
+  const int64_t f0 = fadeFrames(before, Options{});
+  int64_t pos = 0;
+  for (size_t i = 0; i < ksp.size(); ++i) {
+    const Span& s = ksp[i];
+    const int64_t f = std::min(f0, s.len() / 2);
+    if (f > 0 && s.a > 0) after = ed::fadeIn(after, {pos, pos + f});
+    if (f > 0 && s.b < n) after = ed::fadeOut(after, {pos + s.len() - f, pos + s.len()});
+    pos += s.len();
+  }
+  if (after.frames() < 1 || after.frames() == before.frames()) {
+    if (why) *why = "Nothing changed";
+    return "";
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  const std::string stem = std::filesystem::u8path(path).stem().u8string() + " " + label;
+  const std::string out = ed::renderPath(dir, cleanFileName(stem), ed::audioHash(after.a()));
+  if (!ed::writeWavFile(out, after, 32)) {
+    if (why) *why = "The new file could not be written";
+    return "";
+  }
+  const double n0 = static_cast<double>(before.frames()), n1 = static_cast<double>(std::max<int64_t>(1, after.frames()));
+  auto move = [&](float v) { return static_cast<float>(static_cast<double>(mapFrame(ksp, std::llround(static_cast<double>(v) * n0))) / n1); };
+  auto& P = ch->plugin.params;
+  auto par = [&](int k) -> float* { return k >= 0 && static_cast<size_t>(k) < P.size() ? &P[static_cast<size_t>(k)] : nullptr; };
+  if (ch->plugin.type == "gl.sampler") {
+    for (int k : {static_cast<int>(pp::SmpStart), static_cast<int>(pp::SmpLoopStart)})
+      if (float* v = par(k)) *v = std::clamp(move(*v), 0.0f, 1.0f);
+    for (int k : {static_cast<int>(pp::SmpEnd), static_cast<int>(pp::SmpLoopEnd)})
+      if (float* v = par(k); v && *v < 1.0f) *v = std::clamp(move(*v), 0.0f, 1.0f);
+  } else if (ch->plugin.type == "gl.slicer") {
+    for (int k = 0; k < pp::kMaxSlices; ++k) {
+      if (float* v = par(pp::slMarker(k)); v && *v >= 0) *v = std::clamp(move(*v), 0.0f, 1.0f);
+      if (float* v = par(pp::layerPid(1, pp::slMarker(k))); v && *v >= 0) *v = std::clamp(move(*v), 0.0f, 1.0f);
+      for (int layer = 0; layer < 2; ++layer)
+        if (float* v = par(pp::layerPid(layer, pp::slParam2(k, pp::SliceEnd))); v && *v >= 0) *v = std::clamp(move(*v), 0.0f, 1.0f);
+    }
+  }
+  const size_t nl = ch->plugin.data.find('\n');
+  ch->plugin.data = nl == std::string::npos ? out : out + ch->plugin.data.substr(nl);
+  return out;
+}
+
+std::string reverseChannelRange(Song& song, ObjectId id, int64_t a, int64_t b, const std::string& dir, std::string* why) {
+  Channel* ch = song.channel(id);
+  if (!ch || !channelHasSample(*ch)) { if (why) *why = "The channel plays no sample"; return ""; }
+  const std::string path = kerfmarks::pathOf(ch->plugin.data);
+  SamplePtr smp = sampleCache().get(path);
+  if (!smp || smp->frames() < 2) { if (why) *why = "The sample cannot be read"; return ""; }
+  const ed::Content before = ed::makeContent(ed::fromSample(*smp));
+  const int64_t n = before.frames();
+  a = std::clamp<int64_t>(a, 0, n); b = std::clamp<int64_t>(b, 0, n);
+  if (b - a < 2) { if (why) *why = "Nothing to reverse"; return ""; }
+  ed::Content after = ed::reverse(before, {a, b});
+  if (after.frames() < 1) { if (why) *why = "Nothing changed"; return ""; }
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  const std::string stem = std::filesystem::u8path(path).stem().u8string() + " reversed";
+  const std::string out = ed::renderPath(dir, cleanFileName(stem), ed::audioHash(after.a()));
+  if (!ed::writeWavFile(out, after, 32)) { if (why) *why = "The new file could not be written"; return ""; }
+  // Positions unchanged (reverse keeps length) but keep same mapping for safety.
+  const size_t nl = ch->plugin.data.find('\n');
+  ch->plugin.data = nl == std::string::npos ? out : out + ch->plugin.data.substr(nl);
+  return out;
+}
+
 }  // namespace gl::silence

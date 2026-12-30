@@ -1562,14 +1562,12 @@ bool showInPanel(App& a, const PluginTarget& t) {
 }
 
 bool claimEffectEditor(App& a, const PluginTarget& t) {
-  if (!pinned(a)) return false;
-  const PluginState* sp = t.state(a.doc.song());
-  if (!sp || sp->type != kType) return false;
-  Session& s = sessionFor(a, t);
-  if (panelKey() != s.key) a.focusWindow = "Loupe";
-  panelKey() = s.key;
-  a.fxEditor = {kNoId, -1};
-  return true;
+  // The Loupe panel is a standalone dockable window (separate from the plugin
+  // editor). Do not redirect a mixer effect slot into it; the slot opens as its
+  // own editor window.
+  (void)a;
+  (void)t;
+  return false;
 }
 
 DockDev& dockDev() {
@@ -1866,7 +1864,8 @@ void drawWindows(App& a) {
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.45f), ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.5f));
     bool open = true;
-    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoDocking)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
       ui::KeepWindowInViewport();
       const ImVec2 avail = ImGui::GetContentRegionAvail();
       const dock::Layout lo = dock::scaledLayout(avail.x, avail.y, uiScale(a));
@@ -1877,6 +1876,7 @@ void drawWindows(App& a) {
         rememberWindowSize(a, curSz.x, curSz.y);
       }
     }
+    ImGui::PopStyleVar();
     ImGui::End();
     if (!open) {
       stopPlay(a, s);

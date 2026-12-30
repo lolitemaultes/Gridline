@@ -40,6 +40,13 @@ as it did. Tracks you never named show their new number (Insert 5 dragged to the
 Insert 1). Each move is one undo step, is saved with the project, reaches collaborators, and an FL
 Studio export writes the new order with the same routing.
 
+## Routing a channel while you drag its number
+
+Drag the mixer track number up or down on a channel's row in the channel rack to route it. While
+you hold it, the mixer outlines the track it would go to in red, following the number as it
+changes, so you can see where the channel lands before letting go; the outline goes away on
+release. A narrow track's slim strip is outlined too.
+
 ## Resetting a control on several tracks
 
 When the track you act on is one of several selected tracks, a reset covers all of them, in one
@@ -61,10 +68,11 @@ The right-click menu of a track, and the mixer's own menu, have **Reset selected
 
 ## The master zone, the strips and the inspector
 
-In the normal, wide mixer the master and the tracks docked to the left form the master zone. With
-the tracks in two or more rows (the **1 2 3 4** buttons in the toolbar), the strips of the master
-zone run the full height of every row, so their faders are longer and nothing is left empty under
-them.
+In the normal, wide mixer the master and the tracks docked to the left form the master zone. The
+master stays at the left edge of the mixer while the strips scroll sideways: the other tracks slide
+under it, and its controls keep their clicks. With the tracks in two or more rows (the **1 2 3 4**
+buttons in the toolbar), the strips of the master zone run the full height of every row, so their
+faders are longer and nothing is left empty under them.
 
 The strips keep to their own width. When there are only a few tracks, the inspector on the right
 takes the rest of the window instead of leaving a gap between the last strip and the inspector.

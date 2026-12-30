@@ -4,6 +4,8 @@
 #include "../core/Platform.h"
 #include "../core/DawProject.h"
 #include "HostedUi.h"
+#include "../webbrowser/WebAudio.h"
+#include "../webbrowser/WebBrowserUi.h"
 #include "LogicPlugins.h"
 #include "McpUi.h"
 #include "OscUi.h"
@@ -15,6 +17,7 @@
 #include "RecordRowsUi.h"
 #include "../core/ChromeOs.h"
 #include "LayoutPresets.h"
+#include "DeviceChainUi.h"
 #include "LiveLook.h"
 #include "WorkspacesUi.h"
 #include "../core/SelectionFollow.h"
@@ -83,6 +86,7 @@ App* setCurrentApp(App* a) {
 
 App::App() {
   gApp = this;
+  webAudio = std::make_unique<web::WebAudio>();
   std::string err;
   {
     std::error_code ec;
@@ -133,6 +137,9 @@ App::App() {
     // K-112b: a height saved before the flag existed was the person's own if it is not the old default.
     if (std::isfinite(h) && std::fabs(h - 46.0) > 1e-3) settings.set("ui.playlistTrackHeightSet", true);
   }
+  // J-11: the channel rack's graph / keyboard editor as it was left, its lane too.
+  rack.showGraph = settings.getBool("rack.showGraph");
+  rack.graphLane = std::clamp(static_cast<int>(settings.getNumber("rack.graphLane")), 0, static_cast<int>(tools::StepLane::Count) - 1);
   BackupPolicy pol;
   pol.frequency = static_cast<BackupFrequency>(static_cast<int>(settings.getNumber("backup.frequency")));
   pol.maxCount = static_cast<int>(settings.getNumber("backup.maxCount"));
@@ -400,6 +407,7 @@ Song App::playedSong(const Song& s) {
 
 void App::tick(double t) {
   pollPresetImport();
+  webbrowserui::pump(*this);  // the Web Browser panel: stops when it closes, sample/analysis jobs
   now = t;
   pollProjectLoad();  // J-167: a slice of the project load, the swap once it is ready
   cacheui::tick(*this);  // K-45: what a crash left in the unpacked cache
@@ -1096,9 +1104,8 @@ ObjectId App::addInstrument(const std::string& pluginType, const std::string& sa
   if (!info) return kNoId;
   std::string name = info->name;
   if (!samplePath.empty()) name = fs::path(samplePath).stem().string();
-  int index = doc.song().channelIndex(selChannel);
   doc.beginGroup("add channel");
-  ObjectId id = doc.addChannel(name, pluginType, index >= 0 ? index + 1 : -1);
+  ObjectId id = doc.addChannel(name, pluginType, -1);
   if (!samplePath.empty()) doc.editChannel(id, "", [&](Channel& c) { c.plugin.data = samplePath; });
   doc.endGroup();
   selectChannel(id);
@@ -1123,6 +1130,10 @@ void App::openChannelWindow(ObjectId channel) {
   const Channel* c = doc.song().channel(channel);
   if (!c) return;
   selectChannel(channel);
+  if (settings.getBool("ui.pluginsInDeviceChain") && devchainui::isInView()) {
+    devchainui::openChannelInChain(*this, channel);
+    return;
+  }
   settingsChannel = channel;  // routePluginWindows opens an installed plugin's own window
   if (!isHostedType(c->plugin.type)) focusWindow = "###channelsettings";  // already open for another channel: to the front
 }

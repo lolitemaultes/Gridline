@@ -616,6 +616,14 @@ void settingsPageBody(App& a, int& page, float fieldW) {
                "like the built-in plugins, and its pop-out button puts it in a window of its own. In their own windows: each one opens "
                "in a window of its own above Gridline. A plugin's window menu keeps a choice for that plugin");
     }
+    {
+      bool inChain = st.getBool("ui.pluginsInDeviceChain");
+      formLabel("Device chain");
+      if (ImGui::Checkbox(i18n::tr("Open channel plugins in the Device chain when it is in view"), &inChain))
+        st.set("ui.pluginsInDeviceChain", inChain);
+      ui::Hint("On: clicking or adding a channel plugin shows it inline in the Device chain instead of opening a floating window, "
+               "while the Device chain is in view. Show its window in the Device chain still opens the floating window");
+    }
     // J-113: windows dragged out of the main window become windows of their own.
     bool detach = st.getBool("ui.detachWindows") && viewports::available();
     formLabel("Windows");
@@ -2066,6 +2074,13 @@ void handleGlobalShortcuts(App& a) {
     }
   }
   if (typed("view.browser") && !smoothPanes) toggle(a.showBrowser, "Browser");
+#if GRIDLINE_WEB_BROWSER
+  if (typed("view.webBrowser"))
+    if (bool* flag = layoutui::windowOpenFlag(a, "Web Browser")) {
+      *flag = !*flag;
+      if (*flag) a.focusWindow = "Web Browser";
+    }
+#endif
   if (typed("view.channelSettings") && layoutui::active() != layout::Preset::Tracker) a.settingsChannel = a.settingsChannel != kNoId ? kNoId : a.selChannel;
   if (typed("view.audioEditor") && layoutui::active() != layout::Preset::Tracker) {  // the Tracker's key opens its own page (above)
     if (layoutui::active() == layout::Preset::Logic && layoutui::shellBuilt(a, layout::Preset::Logic)) toggleTracksAudioEditor(a);  // R01-15

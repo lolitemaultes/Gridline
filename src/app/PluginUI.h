@@ -42,6 +42,13 @@ struct PluginTarget {
   const ScopeTap* inputTap(App& a) const;  // live input (effects only; nullptr otherwise)
 };
 
+struct SampleDropTarget { PluginTarget target; std::string name; };
+
+// Open plugin windows that can accept an audio/sample file dropped onto them.
+using SamplePluginWindowTargetsFn = std::vector<SampleDropTarget>(*)();
+void setSamplePluginWindowTargetsFn(SamplePluginWindowTargetsFn fn);
+std::vector<SampleDropTarget> samplePluginWindowTargets();
+
 // Replaces the whole plugin state as one undo step (mergeKey folds drags).
 // A stand-in (core/PluginStandIn.h) keeps the plugin it replaces while its
 // type stays the same: presets and edits of the stand-in keep the original.

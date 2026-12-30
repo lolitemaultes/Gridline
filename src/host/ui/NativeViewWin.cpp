@@ -250,6 +250,8 @@ void destroyDockedContainer(const Window&, void* container) {
   DestroyWindow(clip);
 }
 
+void armFileDrag(const std::string&) {}
+
 bool dockedHolesCut() { return true; }
 bool takeDockedPress(void*) { return false; }
 void releaseKeyFocus(void* container) {

@@ -135,7 +135,7 @@ class WaveProgramGen final : public Generator {
   void configure(const PluginState& st, const ChannelAux& aux, const ProcessContext& ctx) override {
     const double sr = ctx.sampleRate > 0 ? ctx.sampleRate : 44100.0;
     tempo_ = ctx.tempo > 1 ? ctx.tempo : 120.0;
-    a_ = dynamic_cast<const WpAux*>(aux.custom.get());
+    a_ = std::dynamic_pointer_cast<const WpAux>(aux.custom);
     for (int i = 0; i < DwCount; ++i) t_[i] = i < static_cast<int>(st.params.size()) ? st.params[static_cast<size_t>(i)] : 0.f;
     if (sr != sr_ || dl_[0].empty()) {
       sr_ = sr;
@@ -691,7 +691,7 @@ class WaveProgramGen final : public Generator {
   }
 
  private:
-  const WpAux* a_ = nullptr;
+  std::shared_ptr<const WpAux> a_;
   double sr_ = 0, tempo_ = 120;
   float t_[DwCount] = {};
   int block_ = 256, grid_ = 0;

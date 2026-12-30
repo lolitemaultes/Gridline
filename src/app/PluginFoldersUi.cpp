@@ -14,6 +14,7 @@
 #include "../core/Platform.h"
 #include "../host/HostedPlugins.h"
 #include "../host/PluginFolders.h"
+#include "../host/PluginGroups.h"
 #include "../host/PluginPrefs.h"
 #include "../host/PluginScan.h"
 #include "App.h"
@@ -159,7 +160,6 @@ void openPluginFolderSettings(App& a) {
 }
 
 void pluginFoldersSettingsPage(App& a, float fieldW) {
-  (void)fieldW;
   const auto& P = pal();
   const std::string exe = host::selfExecutablePath();
   const host::ScanStatus ss = host::scanStatus();
@@ -201,6 +201,52 @@ void pluginFoldersSettingsPage(App& a, float fieldW) {
     ImGui::EndDisabled();
     ImGui::SameLine(0, theme::kS2);
     if (ui::TextButton("Plugin Manager", false, 0, "Every plugin found: formats, favourites, sandbox, failed scans")) a.showPluginManager = true;
+  }
+  ui::EndSection();
+
+  // ---- dropped audio ----
+  ui::BeginSection(tr("DROPPED AUDIO"));
+  {
+    struct Choice {
+      std::string type, name, vendor;
+    };
+    std::vector<Choice> hosted;
+    if (auto snap = host::pluginGroups()) {
+      for (const auto& c : snap->classes) {
+        if (!c || !c->instrument || c->format != "vst3") continue;  // only VST3 states can carry the sample path
+        if (host::normaliseCategory(c->subCategories, true, c->name) != "Sampler") continue;
+        if (!host::listedInBrowser(c->type)) continue;
+        hosted.push_back({c->type, c->name, c->vendor});
+      }
+    }
+    const std::string key = "browser.dropSampler";
+    const std::string cur = a.settings.getString(key);
+    const bool builtin = cur.empty() || cur == "gl.sampler";
+    std::string preview = tr("Gridline Sampler (built in)");
+    bool found = builtin;
+    for (const auto& c : hosted)
+      if (c.type == cur) {
+        preview = c.vendor.empty() ? c.name : c.name + "  (" + c.vendor + ")";
+        found = true;
+        break;
+      }
+    if (!found) {
+      const auto cls = host::hostedClass(cur);
+      preview = (cls ? cls->name : cur) + std::string(" (") + tr("not available") + ")";
+    }
+    ui::FormLabelFit(tr("Sampler for dropped audio"), 168.0f, P.textDim);
+    if (ui::BeginCombo("##dropsampler", preview.c_str(), fieldW)) {
+      if (ImGui::Selectable(tr("Gridline Sampler (built in)"), builtin)) a.settings.set(key, std::string());
+      if (!hosted.empty()) ImGui::Separator();
+      for (const auto& c : hosted) {
+        const std::string label = (c.vendor.empty() ? c.name : c.name + "  (" + c.vendor + ")") + "##" + c.type;
+        if (ImGui::Selectable(label.c_str(), cur == c.type)) a.settings.set(key, c.type);
+      }
+      ImGui::EndCombo();
+    }
+    ui::Hint("Audio dropped on the channel rack or workspace loads into this sampler. Sliced loops still use the Slicer. "
+             "Hosted VST3 samplers work when their saved state has a sample-path field (such as Lemon Sampler); "
+             "otherwise the drop uses the built-in Sampler.");
   }
   ui::EndSection();
 

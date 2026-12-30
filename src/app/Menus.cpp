@@ -22,6 +22,7 @@
 #include "../core/MenuOps.h"
 #include "../core/TrackOrder.h"
 #include "../core/MenuOpsExtra.h"
+#include "../core/GroupBus.h"
 #include "ChannelRoute.h"
 #include "App.h"
 #include "EditTools.h"
@@ -35,6 +36,7 @@
 #include "Theme.h"
 #include "UpdateUi.h"
 #include "UrlImportUi.h"
+#include "WindowRaise.h"
 #include "Widgets.h"
 #include "MeterUi.h"
 #include "LayoutPresets.h"
@@ -740,6 +742,12 @@ const md::Menu& viewDef() {
       md::toggle(N_("Channel rack"), "view.channelRack", [](App& a) { return &a.showRack; }).only(studioNotTracks),
       md::toggle(N_("Piano roll"), "view.pianoRoll", [](App& a) { return &a.showPiano; }).only(studioWindows),
       md::toggle(N_("Mixer"), "view.mixer", [](App& a) { return &a.showMixer; }),  // K-77: with the other main editors
+      md::item(N_("Loupe"), [](App& a) {
+        const bool on = !a.settings.getBool("ui.loupePinned");
+        a.settings.set("ui.loupePinned", on);
+        if (on && !ui::bringTabForward("Loupe")) a.focusWindow = "Loupe";
+      }).check([](App& a) { return a.settings.getBool("ui.loupePinned"); })
+          .tip(N_("The audio editor (dockable panel window)")),
       md::toggle(N_("LFO board"), "view.lfoBoard", [](App& a) { return &a.showLfoBoard; }),  // K-247
       // hunt-clips4-1119: Clips has no Mix menu, so its Stage sits here beside the Mixer (it was reached
       // only through the command palette). The other layouts keep theirs further down.
@@ -1216,7 +1224,40 @@ bool menuShortcuts(App& a) {
     if (key("rack.delete")) menus::deleteChannels(a, sel);  // Alt+Delete or Shift+Delete (Keymap)
     if (key("rack.moveUp")) ops::moveChannels(a.doc, sel, -1);
     if (key("rack.moveDown")) ops::moveChannels(a.doc, sel, 1);
-    if (key("rack.routeFree")) chanroute::routeToFree(a, sel);  // J-195: says where they went
+    if (key("rack.routeFree")) {
+      // A focused group (or a selection entirely inside one group) auto-routes to its bus;
+      // otherwise Ctrl+L keeps routing the selected channels to free mixer tracks (J-195).
+      int g = a.rack.focusedGroup;
+      if (g >= 0 && !sel.empty()) {
+        int common = -1;
+        bool same = true;
+        for (ObjectId c : sel) {
+          const Channel* ch = a.doc.song().channel(c);
+          if (!ch || ch->group != g) { same = false; break; }
+        }
+        if (!same) g = -1;
+      }
+      if (g < 0 && !sel.empty() && a.rack.focusedGroup < 0) {
+        int common = -1;
+        bool same = true;
+        for (ObjectId c : sel) {
+          const Channel* ch = a.doc.song().channel(c);
+          const int cg = ch ? ch->group : -1;
+          if (cg < 0) { same = false; break; }
+          if (common < 0) common = cg;
+          else if (common != cg) { same = false; break; }
+        }
+        if (same) g = common;
+      }
+      if (g >= 0 && g < static_cast<int>(a.doc.song().channelGroups.size())) {
+        const ObjectId b = groupBus::autoRoute(a.doc, g);
+        a.rack.focusedGroup = g;
+        a.selMixer = b;
+        if (b != kNoId) a.notify(std::string("Group routed to bus: ") + mixerTrackName(a.doc.song(), std::max(0, a.doc.song().mixerIndex(b))));
+      } else {
+        chanroute::routeToFree(a, sel);  // J-195: says where they went
+      }
+    }
     if (key("rack.zip"))
       for (ObjectId c : sel) a.rack.zipped.insert(c);
     if (key("rack.unzipAll")) a.rack.zipped.clear();

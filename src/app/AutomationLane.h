@@ -21,8 +21,10 @@ enum class Tool;
 // Target shown in the piano roll's lower lane (owner kNoId: note properties).
 ParamId& pianoAutomationLane();
 // Lane-selector popup section (lanes of the pattern, add a lane, the lane's
-// point commands, open in the editor, delete).
-void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel);
+// point commands, open in the editor, delete). `openInPianoRoll` false (the
+// channel rack's graph editor): adding a lane keeps the view where it is, the
+// lane showing in place.
+void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel, bool openInPianoRoll = true);
 // Short label for the lane selector.
 std::string patternLaneLabel(App& a);
 // Draws and edits the lane inside [min, max]. `xOf`/`tickAt` map pattern ticks
@@ -31,12 +33,17 @@ std::string patternLaneLabel(App& a);
 // `tool` is the piano roll's tool (Delete erases points, Select selects, the
 // drawing tools draw; Zoom and Playback leave the lane alone). `overlay` (K-112, Live): drawn over
 // the notes as a plain line with hollow points (no fill or stems, so the notes show through).
+// `surface` says which view is drawing (the piano roll's lane and the channel rack's graph editor
+// share the lane's gesture state): only the surface that started a gesture acts on it, and only it
+// draws its popups.
 void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 min, ImVec2 max, ObjectId pattern,
                                const std::function<float(double)>& xOf, const std::function<double(float)>& tickAt,
-                               Tick grid, bool canvasHovered, bool canvasActive, Tool tool, bool overlay = false);
+                               Tick grid, bool canvasHovered, bool canvasActive, Tool tool, bool overlay = false,
+                               const void* surface = nullptr);
 // The draw-curve chip in the key column under the lane name ([min, max]); opens
-// its menu on a click. Returns true when it took the click.
-bool drawLaneCurveChip(App& a, ImDrawList* dl, ImVec2 min, ImVec2 max, ObjectId pattern, bool canvasHovered, bool clicked);
+// its menu on a click. Returns true when it took the click. `surface` as above.
+bool drawLaneCurveChip(App& a, ImDrawList* dl, ImVec2 min, ImVec2 max, ObjectId pattern, bool canvasHovered, bool clicked,
+                       const void* surface = nullptr);
 // K-112 (Live): the envelope choosers at the foot of the notes editor, in [min, max]: the device
 // (the channel, its note processors, its mixer track and effects, the song) and its parameter.
 // Picking a parameter shows its lane, or adds one. Returns true when it took the click.

@@ -1056,6 +1056,20 @@ void patternExtrasToJson(const Pattern& p, Json& jp) {
       if (n > 0) loops.object[std::to_string(ch)] = num(n);
     if (!loops.object.empty()) jp.object["stepLoop"] = std::move(loops);
   }
+  if (!p.layerMeta.empty()) {  // Hierarchical pattern layers: custom name, colour, independent mute
+    Json lm = Json::makeObject();
+    for (const auto& [ch, m] : p.layerMeta) {
+      if (m.isDefault()) continue;
+      Json jm = Json::makeObject();
+      if (!m.name.empty()) jm.object["name"] = str(m.name);
+      if (m.hasColor) jm.object["color"] = num(m.color);
+      if (m.muted) jm.object["muted"] = boolean(true);
+      lm.object[std::to_string(ch)] = std::move(jm);
+    }
+    if (!lm.object.empty()) jp.object["layerMeta"] = std::move(lm);
+  }
+  if (p.expanded) jp.object["expanded"] = boolean(true);
+  if (p.showEmptyLayers) jp.object["showEmptyLayers"] = boolean(true);
   if (p.automation.empty()) return;
   Json arr = Json::makeArray();
   for (const auto& lane : p.automation) {
@@ -1110,6 +1124,22 @@ void patternExtrasFromJson(const Json& jp, Pattern& p, const Song& s) {
       const int n = jsonInt<int>(std::clamp(v.number, 0.0, 4096.0));
       if (n > 0) p.stepLoop[ch] = n;
     }
+  p.layerMeta.clear();
+  if (const Json* lm = jp.find("layerMeta"); lm && lm->is(Json::Type::Object))
+    for (const auto& [k, v] : lm->object) {
+      const ObjectId ch = static_cast<ObjectId>(std::strtoul(k.c_str(), nullptr, 10));
+      if (!s.channel(ch) || !v.is(Json::Type::Object)) continue;
+      PatternLayerMeta m;
+      m.name = v.text("name", "");
+      if (const Json* c = v.find("color"); c && c->is(Json::Type::Number) && c->number >= 0 && c->number <= 0xFFFFFF) {
+        m.hasColor = true;
+        m.color = static_cast<Rgb>(c->number);
+      }
+      m.muted = flag(v, "muted", false);
+      if (!m.isDefault()) p.layerMeta[ch] = std::move(m);
+    }
+  p.expanded = flag(jp, "expanded", false);
+  p.showEmptyLayers = flag(jp, "showEmptyLayers", false);
   const Json* arr = jp.find("automation");
   if (!arr || !arr->is(Json::Type::Array)) return;
   for (const auto& jl : arr->array) {
@@ -1331,6 +1361,7 @@ Json clipToJson(const Clip& c) {
   Json jc = Json::makeObject();
   jc.object["id"] = num(c.id);
   jc.object["pattern"] = num(c.pattern);
+  if (c.layerChannel != kNoId) jc.object["layerChannel"] = num(c.layerChannel);
   jc.object["track"] = num(c.track);
   jc.object["start"] = num(static_cast<double>(c.start));
   jc.object["length"] = num(static_cast<double>(c.length));
@@ -1339,6 +1370,20 @@ Json clipToJson(const Clip& c) {
 }
 
 void songExtrasToJson(const Song& s, Json& j) {
+  if (!s.liveLayers.empty()) {
+    Json jl = Json::makeObject();
+    for (const auto& [ch, st] : s.liveLayers) {
+      if (st.isDefault()) continue;
+      Json js = Json::makeObject();
+      if (st.style != LiveLayerStyle::Loop) js.object["style"] = num(static_cast<int>(st.style));
+      if (st.quant != LaunchGrid::ClipLength) js.object["quant"] = num(static_cast<int>(st.quant));
+      if (st.fx.transpose != 0) js.object["transpose"] = num(st.fx.transpose);
+      if (st.fx.reverse) js.object["reverse"] = boolean(true);
+      if (st.fx.subdiv != 1) js.object["subdiv"] = num(st.fx.subdiv);
+      jl.object[std::to_string(ch)] = std::move(js);
+    }
+    if (!jl.object.empty()) j.object["liveLayers"] = std::move(jl);
+  }
   if (s.cycleEnd > s.cycleStart) {  // K-112b (R02-04)
     Json jc = Json::makeObject();
     jc.object["start"] = num(static_cast<double>(s.cycleStart));
@@ -1391,9 +1436,10 @@ void songExtrasToJson(const Song& s, Json& j) {
     }
     if (!jl.array.empty()) j.object["portLinks"] = std::move(jl);
   }
-  if (s.live.areaEnd > 0 || !s.keptSends.empty() || !s.live.scenes.empty() || s.live.sceneLen > 0) {
+  if (s.live.areaEnd > 0 || s.live.launch != LaunchGrid::Bar || !s.keptSends.empty() || !s.live.scenes.empty() || s.live.sceneLen > 0) {
     Json jl = Json::makeObject();
     if (s.live.areaEnd > 0) jl.object["areaEnd"] = num(static_cast<double>(s.live.areaEnd));
+    if (s.live.launch != LaunchGrid::Bar) jl.object["launch"] = num(static_cast<double>(static_cast<int>(s.live.launch)));
     if (s.live.sceneLen > 0) {  // grid2-1118
       jl.object["sceneLen"] = num(static_cast<double>(s.live.sceneLen));
     }
@@ -1509,6 +1555,23 @@ void songExtrasToJson(const Song& s, Json& j) {
 // After patterns, channels, automation clips and the current playlist: parked
 // clips get unique ids; clips whose content is gone are dropped.
 bool songExtrasFromJson(const Json& j, Song& s, const std::function<bool(const Json&, ObjectId&)>& takeId, std::string* err) {
+  s.liveLayers.clear();
+  if (const Json* jl = j.find("liveLayers"); jl && jl->is(Json::Type::Object)) {
+    for (const auto& [k, v] : jl->object) {
+      const ObjectId ch = static_cast<ObjectId>(std::strtoul(k.c_str(), nullptr, 10));
+      if (!s.channel(ch) || !v.is(Json::Type::Object)) continue;
+      LiveChannelSettings st;
+      const int sty = jsonInt<int>(std::clamp(v.num("style", 0), 0.0, static_cast<double>(static_cast<int>(LiveLayerStyle::Count) - 1)));
+      st.style = static_cast<LiveLayerStyle>(sty);
+      const int q = jsonInt<int>(std::clamp(v.num("quant", static_cast<double>(LaunchGrid::ClipLength)), 0.0, static_cast<double>(static_cast<int>(LaunchGrid::Count) - 1)));
+      st.quant = static_cast<LaunchGrid>(q);
+      st.fx.transpose = jsonInt<int>(std::clamp(v.num("transpose", 0), -48.0, 48.0));
+      st.fx.reverse = flag(v, "reverse", false);
+      const int sd = jsonInt<int>(v.num("subdiv", 1));
+      st.fx.subdiv = (sd == 2 || sd == 4 || sd == 8) ? sd : 1;
+      if (!st.isDefault()) s.liveLayers[ch] = st;
+    }
+  }
   // K-237: the opt-in workspaces copy; only the four layouts, each a JSON text of reasonable size.
   if (const Json* jw = j.find("workspaces"); jw && jw->is(Json::Type::Object))
     for (const auto& [lay, v] : jw->object)
@@ -1553,6 +1616,9 @@ bool songExtrasFromJson(const Json& j, Song& s, const std::function<bool(const J
   }
   if (const Json* jl = j.find("live"); jl && jl->is(Json::Type::Object)) {
     s.live.areaEnd = std::max<Tick>(0, jsonTick(jl->num("areaEnd", 0)));
+    const int lq = jsonInt<int>(std::clamp(jl->num("launch", static_cast<double>(static_cast<int>(LaunchGrid::Bar))), 0.0,
+                                          static_cast<double>(static_cast<int>(LaunchGrid::Count) - 1)));
+    s.live.launch = static_cast<LaunchGrid>(lq);
     s.live.sceneLen = std::max<Tick>(0, jsonTick(jl->num("sceneLen", 0)));  // grid2-1118
     s.live.view = jl->text("view", "");  // checkpoint 59: read once (0.7.7 dev saves), never written again
     s.live.scenes = scenesFromJson(jl->find("scenes"));  // checkpoint 59 (N58-03)
@@ -1636,6 +1702,8 @@ bool songExtrasFromJson(const Json& j, Song& s, const std::function<bool(const J
           Clip c;
           if (!takeId(jc, c.id)) return fail(err, "arrangement clip has missing or duplicate id");
           c.pattern = jsonInt<ObjectId>(jc.num("pattern", 0));
+          c.layerChannel = jsonInt<ObjectId>(std::max(0.0, jc.num("layerChannel", 0)));
+          if (c.layerChannel != kNoId && !s.channel(c.layerChannel)) c.layerChannel = kNoId;
           c.track = jsonInt<int>(std::clamp(jc.num("track", 0), 0.0, static_cast<double>(kMaxPlaylistTracks - 1)));
           c.start = std::max<Tick>(0, jsonTick(jc.num("start", 0)));
           c.length = std::max<Tick>(0, jsonTick(jc.num("length", 0)));
@@ -2102,6 +2170,7 @@ Json songToJson(const Song& s, bool withFlOrigin) {
     Json jc = Json::makeObject();
     jc.object["id"] = num(c.id);
     jc.object["pattern"] = num(c.pattern);
+    if (c.layerChannel != kNoId) jc.object["layerChannel"] = num(c.layerChannel);
     jc.object["track"] = num(c.track);
     jc.object["start"] = num(static_cast<double>(c.start));
     jc.object["length"] = num(static_cast<double>(c.length));
@@ -2195,9 +2264,18 @@ Json songToJson(const Song& s, bool withFlOrigin) {
     }
     j.object["lfos"] = std::move(lfos);
   }
-  if (!s.channelGroups.empty()) {  // channel rack display groups (written only when used)
+  if (!s.channelGroups.empty()) {  // channel rack groups (written only when used)
     Json groups = Json::makeArray();
-    for (const auto& g : s.channelGroups) groups.array.push_back(str(g));
+    for (const auto& g : s.channelGroups) {
+      Json jg = Json::makeObject();
+      jg.object["name"] = str(g.name);
+      if (g.color != 0) jg.object["color"] = num(static_cast<double>(g.color));
+      if (g.mixerBus != kNoId) jg.object["mixerBus"] = num(static_cast<double>(g.mixerBus));
+      if (g.routeMode != GroupRouteMode::Bus) jg.object["routeMode"] = str(g.routeMode == GroupRouteMode::Send ? "send" : "bus");
+      if (g.parent >= 0) jg.object["parent"] = num(static_cast<double>(g.parent));
+      if (g.drumRack) jg.object["drumRack"] = boolean(true);
+      groups.array.push_back(std::move(jg));
+    }
     j.object["channelGroups"] = std::move(groups);
   }
   if (!s.patternGroups.empty()) {  // J-31 pattern groups
@@ -2512,6 +2590,8 @@ bool patternFromJson(const Json& jp, Pattern& p, const Song& s) {
 
 int clipFromJson(const Json& jc, Clip& c, const Song& s) {
   c.pattern = jsonInt<ObjectId>(jc.num("pattern", 0));
+  c.layerChannel = jsonInt<ObjectId>(std::max(0.0, jc.num("layerChannel", 0)));
+  if (c.layerChannel != kNoId && !s.channel(c.layerChannel)) c.layerChannel = kNoId;
   c.track = jsonInt<int>(jc.num("track", 0));
   c.start = jsonTick(jc.num("start", 0));
   c.length = jsonTick(jc.num("length", 0));
@@ -2678,9 +2758,39 @@ bool songFromJson(const Json& src, Song& out, std::string* err) {
     }
   }
 
-  if (const Json* groups = j.find("channelGroups"); groups && groups->is(Json::Type::Array))
-    for (const auto& g : groups->array)
-      if (g.is(Json::Type::String)) s.channelGroups.push_back(g.str);
+  if (const Json* groups = j.find("channelGroups"); groups && groups->is(Json::Type::Array)) {
+    for (const auto& g : groups->array) {
+      if (g.is(Json::Type::String)) {
+        s.channelGroups.push_back(ChannelGroup{g.str, 0, kNoId});
+      } else if (g.is(Json::Type::Object)) {
+        ChannelGroup cg;
+        cg.name = g.text("name", "Group");
+        cg.color = jsonInt<uint32_t>(g.num("color", 0));
+        cg.mixerBus = jsonInt<ObjectId>(g.num("mixerBus", static_cast<double>(kNoId)));
+        if (cg.mixerBus != kNoId && !s.mixerTrack(cg.mixerBus)) cg.mixerBus = kNoId;
+        const std::string mode = g.text("routeMode", "");
+        cg.routeMode = (mode == "send" || mode == "layered") ? GroupRouteMode::Send : GroupRouteMode::Bus;
+        cg.parent = static_cast<int>(g.num("parent", -1));
+        cg.drumRack = flag(g, "drumRack", false);
+        s.channelGroups.push_back(std::move(cg));
+      }
+    }
+    for (size_t i = 0; i < s.channelGroups.size(); ++i) {
+      int p = s.channelGroups[i].parent;
+      if (p < 0 || static_cast<size_t>(p) >= s.channelGroups.size() || p == static_cast<int>(i)) {
+        s.channelGroups[i].parent = -1;
+        continue;
+      }
+      // Break cycles.
+      int cur = p;
+      bool cycle = false;
+      for (size_t step = 0; step < s.channelGroups.size() && cur >= 0; ++step) {
+        if (cur == static_cast<int>(i)) { cycle = true; break; }
+        cur = s.channelGroups[static_cast<size_t>(cur)].parent;
+      }
+      if (cycle) s.channelGroups[i].parent = -1;
+    }
+  }
   if (const Json* chans = j.find("channels")) {
     if (!chans->is(Json::Type::Array)) return fail(err, "channels not array");
     for (const auto& jc : chans->array) {

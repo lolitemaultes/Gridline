@@ -58,6 +58,11 @@ bool createPatternAutomationClip(App& a, ParamId pid, ObjectId pattern = kNoId);
 // Shows the parameter's pattern-automation lane of the current pattern in the
 // piano roll (created at the current value when missing).
 void editPatternEvents(App& a, ParamId pid);
+// The same lane without opening the piano roll (the channel rack's graph editor
+// shows it there): created at the current value when missing, and kept in the
+// rack's automation rows. False when the current pattern or the parameter is
+// missing.
+bool ensurePatternEvents(App& a, ParamId pid);
 // Knob / control context-menu section: create clip, edit clips, edit events,
 // start the song from this value.
 void automationMenuItems(App& a, ParamId pid);

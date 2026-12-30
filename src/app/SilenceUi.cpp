@@ -119,6 +119,25 @@ bool applyToChannel(App& a, ObjectId channel, bool remove) {
   return true;
 }
 
+bool applyChannelKeep(App& a, ObjectId channel, const std::vector<silence::Span>& keep, const std::string& label, const std::string& undoName) {
+  const std::string dir = editedDir(a);
+  std::string why;
+  Song next = a.doc.song();
+  const std::string out = silence::applyChannelKeep(next, channel, keep, dir, label, &why);
+  if (out.empty()) {
+    a.notify(why.empty() ? std::string("Nothing changed") : why);
+    return false;
+  }
+  const Channel* nc = next.channel(channel);
+  if (!nc) return false;
+  const Channel after = *nc;
+  a.doc.editChannel(channel, undoName, [&](Channel& x) {
+    x.plugin.data = after.plugin.data;
+    x.plugin.params = after.plugin.params;
+  });
+  return true;
+}
+
 bool channelItems(App& a, ObjectId channel) {
   const Channel* ch = a.doc.song().channel(channel);
   if (!ch || !silence::channelHasSample(*ch)) return false;
@@ -137,6 +156,19 @@ bool channelItems(App& a, ObjectId channel) {
     ImGui::EndMenu();
   }
   return false;
+}
+
+bool reverseChannelRange(App& a, ObjectId channel, int64_t startFrame, int64_t endFrame) {
+  const std::string dir = editedDir(a);
+  std::string why;
+  Song next = a.doc.song();
+  const std::string out = silence::reverseChannelRange(next, channel, startFrame, endFrame, dir, &why);
+  if (out.empty()) { a.notify(why.empty() ? std::string("Nothing changed") : why); return false; }
+  const Channel* nc = next.channel(channel);
+  if (!nc) return false;
+  const Channel after = *nc;
+  a.doc.editChannel(channel, "reverse audio", [&](Channel& x) { x.plugin.data = after.plugin.data; x.plugin.params = after.plugin.params; });
+  return true;
 }
 
 }  // namespace gl::silenceui

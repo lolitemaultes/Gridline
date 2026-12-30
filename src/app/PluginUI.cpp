@@ -47,6 +47,16 @@
 
 namespace gl {
 
+namespace {
+SamplePluginWindowTargetsFn gSamplePluginWindowTargetsFn = nullptr;
+} // namespace
+
+void setSamplePluginWindowTargetsFn(SamplePluginWindowTargetsFn fn) { gSamplePluginWindowTargetsFn = fn; }
+std::vector<SampleDropTarget> samplePluginWindowTargets() {
+  return gSamplePluginWindowTargetsFn ? gSamplePluginWindowTargetsFn() : std::vector<SampleDropTarget>{};
+}
+
+
 using theme::pal;
 namespace fs = std::filesystem;
 

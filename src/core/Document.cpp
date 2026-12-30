@@ -910,33 +910,59 @@ bool Document::removeChannel(ObjectId id) {
   std::vector<std::pair<ObjectId, std::vector<StepProps>>> props;
   std::vector<std::pair<ObjectId, int>> loops;  // J-36: J-31 step loops went missing on reload when left behind
   std::vector<std::pair<ObjectId, PatternLane>> laneSpecs;  // K-255
+  std::vector<std::pair<ObjectId, PatternLayerMeta>> layerMetas;
+  LiveChannelSettings savedLiveLayer;
+  bool hadLiveLayer = false;
+  if (auto lit = song_.liveLayers.find(id); lit != song_.liveLayers.end()) {
+    savedLiveLayer = lit->second;
+    hadLiveLayer = true;
+  }
+  std::vector<std::pair<int, Clip>> layerClips;
+  std::vector<Arrangement> parkedArr = song_.arrangements;
   for (const auto& p : song_.patterns) {
     if (auto it = p.steps.find(id); it != p.steps.end()) steps.push_back({p.id, it->second});
     if (auto it = p.notes.find(id); it != p.notes.end()) notes.push_back({p.id, it->second});
     if (auto it = p.stepProps.find(id); it != p.stepProps.end()) props.push_back({p.id, it->second});
     if (auto it = p.stepLoop.find(id); it != p.stepLoop.end()) loops.push_back({p.id, it->second});
     if (auto it = p.lanes.find(id); it != p.lanes.end()) laneSpecs.push_back({p.id, it->second});
+    if (auto it = p.layerMeta.find(id); it != p.layerMeta.end()) layerMetas.push_back({p.id, it->second});
   }
+  for (size_t i = 0; i < song_.playlist.size(); ++i)
+    if (song_.playlist[i].kind == ClipKind::Pattern && song_.playlist[i].layerChannel == id)
+      layerClips.push_back({static_cast<int>(i), song_.playlist[i]});
   beginGroup("delete channel");
   exec(std::make_unique<LambdaCommand>(
       "delete channel",
       [id](Song& s) {
         s.channels.erase(s.channels.begin() + s.channelIndex(id));
+        s.liveLayers.erase(id);
         for (auto& p : s.patterns) {
           p.steps.erase(id);
           p.notes.erase(id);
           p.stepProps.erase(id);
           p.stepLoop.erase(id);
           p.lanes.erase(id);
+          p.layerMeta.erase(id);
         }
+        s.playlist.erase(std::remove_if(s.playlist.begin(), s.playlist.end(),
+                                        [id](const Clip& c) { return c.kind == ClipKind::Pattern && c.layerChannel == id; }),
+                         s.playlist.end());
+        for (auto& arr : s.arrangements)
+          arr.playlist.erase(std::remove_if(arr.playlist.begin(), arr.playlist.end(),
+                                            [id](const Clip& c) { return c.kind == ClipKind::Pattern && c.layerChannel == id; }),
+                             arr.playlist.end());
       },
-      [saved, idx, steps, notes, props, loops, laneSpecs](Song& s) {
+      [saved, idx, steps, notes, props, loops, laneSpecs, layerMetas, savedLiveLayer, hadLiveLayer, layerClips, parkedArr](Song& s) {
         insertAt(s.channels, idx, saved);
+        if (hadLiveLayer) s.liveLayers[saved.id] = savedLiveLayer;
         for (const auto& [pid, row] : steps) s.pattern(pid)->steps[saved.id] = row;
         for (const auto& [pid, ns] : notes) s.pattern(pid)->notes[saved.id] = ns;
         for (const auto& [pid, pr] : props) s.pattern(pid)->stepProps[saved.id] = pr;
         for (const auto& [pid, n] : loops) s.pattern(pid)->stepLoop[saved.id] = n;
         for (const auto& [pid, l] : laneSpecs) s.pattern(pid)->lanes[saved.id] = l;
+        for (const auto& [pid, m] : layerMetas) s.pattern(pid)->layerMeta[saved.id] = m;
+        for (const auto& [i, c] : layerClips) insertAt(s.playlist, i, c);
+        s.arrangements = parkedArr;
       }));
   {
     std::vector<ModLink> links = song_.modLinks;
@@ -1393,6 +1419,115 @@ ObjectId Document::addClip(ObjectId pattern, int track, Tick start, Tick length)
   return id;
 }
 
+bool Document::setPatternLayerMuted(ObjectId pattern, ObjectId channel, bool muted) {
+  if (!song_.pattern(pattern) || !song_.channel(channel)) return false;
+  return editPattern(pattern, muted ? "mute pattern layer" : "unmute pattern layer", [&](Pattern& p) {
+    auto& m = p.layerMeta[channel];
+    m.muted = muted;
+    if (m.isDefault()) p.layerMeta.erase(channel);
+  });
+}
+
+bool Document::setPatternLayerName(ObjectId pattern, ObjectId channel, const std::string& name) {
+  if (!song_.pattern(pattern) || !song_.channel(channel)) return false;
+  return editPattern(pattern, "rename pattern layer", [&](Pattern& p) {
+    auto& m = p.layerMeta[channel];
+    m.name = name;
+    if (m.isDefault()) p.layerMeta.erase(channel);
+  });
+}
+
+bool Document::setPatternLayerColor(ObjectId pattern, ObjectId channel, Rgb color, bool hasColor) {
+  if (!song_.pattern(pattern) || !song_.channel(channel)) return false;
+  return editPattern(pattern, "recolour pattern layer", [&](Pattern& p) {
+    auto& m = p.layerMeta[channel];
+    m.hasColor = hasColor;
+    m.color = hasColor ? color : 0;
+    if (m.isDefault()) p.layerMeta.erase(channel);
+  });
+}
+
+bool Document::setPatternExpanded(ObjectId pattern, bool expanded) {
+  const Pattern* p = song_.pattern(pattern);
+  if (!p || p->expanded == expanded) return false;
+  return editPattern(pattern, expanded ? "expand pattern layers" : "collapse pattern layers",
+                     [&](Pattern& q) { q.expanded = expanded; });
+}
+
+bool Document::setPatternShowEmptyLayers(ObjectId pattern, bool show) {
+  const Pattern* p = song_.pattern(pattern);
+  if (!p || p->showEmptyLayers == show) return false;
+  return editPattern(pattern, show ? "show empty pattern layers" : "hide empty pattern layers",
+                     [&](Pattern& q) { q.showEmptyLayers = show; });
+}
+
+bool Document::removePatternLayer(ObjectId pattern, ObjectId channel) {
+  const Pattern* p = song_.pattern(pattern);
+  if (!p || channel == kNoId) return false;
+  bool any = p->steps.count(channel) || p->notes.count(channel) || p->stepProps.count(channel) ||
+             p->stepLoop.count(channel) || p->lanes.count(channel) || p->layerMeta.count(channel);
+  for (const auto& a : p->automation)
+    if (a.owner == channel) any = true;
+  for (const auto& c : song_.playlist)
+    if (c.kind == ClipKind::Pattern && c.pattern == pattern && c.layerChannel == channel) any = true;
+  for (const auto& arr : song_.arrangements)
+    for (const auto& c : arr.playlist)
+      if (c.kind == ClipKind::Pattern && c.pattern == pattern && c.layerChannel == channel) any = true;
+  if (!any) return false;
+  editSong("delete pattern layer", [&](Song& s) {
+    if (Pattern* q = s.pattern(pattern)) {
+      q->steps.erase(channel);
+      q->notes.erase(channel);
+      q->stepProps.erase(channel);
+      q->stepLoop.erase(channel);
+      q->lanes.erase(channel);
+      q->layerMeta.erase(channel);
+      q->automation.erase(
+          std::remove_if(q->automation.begin(), q->automation.end(),
+                         [channel](const PatternAutomation& a) { return a.owner == channel; }),
+          q->automation.end());
+    }
+    auto drop = [pattern, channel](const Clip& c) {
+      return c.kind == ClipKind::Pattern && c.pattern == pattern && c.layerChannel == channel;
+    };
+    s.playlist.erase(std::remove_if(s.playlist.begin(), s.playlist.end(), drop), s.playlist.end());
+    for (auto& arr : s.arrangements)
+      arr.playlist.erase(std::remove_if(arr.playlist.begin(), arr.playlist.end(), drop), arr.playlist.end());
+  });
+  return true;
+}
+
+bool Document::setLiveChannelSettings(ObjectId channel, const LiveChannelSettings& settings) {
+  if (!song_.channel(channel)) return false;
+  LiveChannelSettings clean = settings;
+  clean.fx.transpose = std::clamp(clean.fx.transpose, -48, 48);
+  clean.fx.subdiv = (clean.fx.subdiv == 2 || clean.fx.subdiv == 4 || clean.fx.subdiv == 8) ? clean.fx.subdiv : 1;
+  if (song_.liveLayerSettings(channel) == clean) return false;
+  editSong("edit live layer settings", [&](Song& s) {
+    if (clean.isDefault()) s.liveLayers.erase(channel);
+    else s.liveLayers[channel] = clean;
+  });
+  return true;
+}
+
+bool Document::setLiveLayerStyle(ObjectId channel, LiveLayerStyle style) {
+  LiveChannelSettings st = song_.liveLayerSettings(channel);
+  st.style = style;
+  return setLiveChannelSettings(channel, st);
+}
+
+bool Document::setLiveLayerQuant(ObjectId channel, LaunchGrid quant) {
+  LiveChannelSettings st = song_.liveLayerSettings(channel);
+  st.quant = quant;
+  return setLiveChannelSettings(channel, st);
+}
+
+bool Document::setLiveLayerFx(ObjectId channel, const LiveLayerFx& fx) {
+  LiveChannelSettings st = song_.liveLayerSettings(channel);
+  st.fx = fx;
+  return setLiveChannelSettings(channel, st);
+}
+
 bool Document::removeClip(ObjectId id) {
   int idx = song_.clipIndex(id);
   if (idx < 0) return false;
@@ -1554,6 +1689,8 @@ bool Document::removeMixerTrack(ObjectId id) {
     // number keep naming them (core/TrackOrder.h).
     trackorder::reorderMixer(s, trackorder::mixerOrderAfterMove(s, {id}, static_cast<int>(s.mixer.size())));
     s.mixer.erase(s.mixer.begin() + s.mixerIndex(id));
+    for (auto& g : s.channelGroups)
+      if (g.mixerBus == id) g.mixerBus = kNoId;
     s.modLinks.erase(std::remove_if(s.modLinks.begin(), s.modLinks.end(),
                                     [&](const ModLink& l) { return l.owner == id || (l.sourceOwner == id && l.sourceSlot >= 0); }),
                      s.modLinks.end());

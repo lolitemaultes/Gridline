@@ -198,6 +198,39 @@ dump(4)
 dump(61)
 check("nothing added after cancel" clips_61 EQUAL clips_4)
 
+# ---- a folder's "Paste a link to download audio..." ----
+# The link on the clipboard becomes an MP3 in that folder (named by the item's own title), with its
+# source file beside it; the browser's listings are refreshed.
+set(ENV{GL_FAKE_SCENARIO} "ok")
+file(MAKE_DIRECTORY "${OUT}/Music")
+run(folder 60 "4 urlimport clipboard ${link}
+5 urlimport folder ${OUT}/Music
+6 waitfor urlimport-folder-done 60
+10 urlimport folderstate
+")
+check("the MP3 is in the folder" EXISTS "${OUT}/Music/Named Track.mp3")
+check("its source file is beside it" EXISTS "${OUT}/Music/Named Track.mp3.source.json")
+file(READ "${OUT}/Music/Named Track.mp3.source.json" fsrc)
+check("the source keeps the link and uploader" "${fsrc}" MATCHES "abc123.*Set Owner|Set Owner.*abc123")
+check("the folder download reports done" "${out}" MATCHES "urlimport folder \"done [^\"]*Named Track\\.mp3\"")
+
+# Progress card with Cancel: the action stops the download and nothing is placed.
+set(ENV{GL_FAKE_SCENARIO} "slowdl")
+file(MAKE_DIRECTORY "${OUT}/Music2")
+run(foldercancel 80 "4 urlimport clipboard ${link}
+5 urlimport folder ${OUT}/Music2
+30 toastlist
+31 toastaction 0
+32 waitfor urlimport-folder-cancelled 30
+40 urlimport folderstate
+")
+check("the progress card offers Cancel" "${out}" MATCHES "toast \"Downloading audio from the link\" \\[Cancel\\]")
+check("the action ran" "${out}" MATCHES "toastaction 0 frame [0-9]+: ran")
+check("it reports the cancel" "${out}" MATCHES "urlimport folder \"cancelled\"")
+file(GLOB left "${OUT}/Music2/*")
+list(LENGTH left nleft)
+check("nothing was placed after cancel" nleft EQUAL 0)
+
 # ---- error ----
 set(ENV{GL_FAKE_SCENARIO} "error")
 run(error 30 "6 urlimport open

@@ -51,6 +51,7 @@ struct Lane {
   int simplifyShape = 0;  // 0 linear, 1 smooth
   std::optional<ae::Points> preview;
   ImVec2 mn, mx, chip0, chip1;  // last drawn rects (dev check)
+  const void* owner = nullptr;  // the surface that started the gesture (the piano roll's lane, the rack's graph editor)
 } L;
 uint64_t counter = 1;
 
@@ -343,7 +344,7 @@ std::string patternLaneLabel(App& a) {
   return d ? d->name : "?";
 }
 
-void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel) {
+void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel, bool openInPianoRoll) {
   const Song& s = a.doc.song();
   const Pattern* p = s.pattern(pattern);
   if (!p) return;
@@ -359,9 +360,14 @@ void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel) {
     if (ImGui::Selectable(patternAutoName(s, tmp).c_str(), laneTarget == pid)) laneTarget = pid;
     ImGui::PopID();
   }
+  bool picked = false;
   if (ImGui::BeginMenu(i18n::tr("Add lane for"))) {
     auto add = [&](ParamId pid) {
-      if (ImGui::MenuItem(paramDisplayName(s, pid).c_str(), nullptr, findPatternLane(*p, pid.owner, pid.index) != nullptr)) editPatternEvents(a, pid);
+      if (ImGui::MenuItem(paramDisplayName(s, pid).c_str(), nullptr, findPatternLane(*p, pid.owner, pid.index) != nullptr)) {
+        if (openInPianoRoll) editPatternEvents(a, pid);
+        else ensurePatternEvents(a, pid);
+        picked = true;
+      }
     };
     int shown = 0;
     for (ParamId pid : listParams(s))
@@ -378,6 +384,7 @@ void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel) {
       }
     ImGui::EndMenu();
   }
+  if (picked) return;  // the song may have been replaced: `p` is not read again this frame
   const PatternAutomation* lane = laneTarget.owner != kNoId ? findPatternLane(*p, laneTarget.owner, laneTarget.index) : nullptr;
   if (lane) {
     // K-171: the lane's points, as in the automation clip editor.
@@ -413,7 +420,8 @@ void patternLaneMenu(App& a, ObjectId pattern, ObjectId channel) {
   }
 }
 
-bool drawLaneCurveChip(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, ObjectId pattern, bool canvasHovered, bool clicked) {
+bool drawLaneCurveChip(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, ObjectId pattern, bool canvasHovered, bool clicked,
+                       const void* surface) {
   L.chip0 = mn, L.chip1 = mx;
   const AutoShape ds = laneDrawShape(a);
   const ImVec2 m = ImGui::GetIO().MousePos;
@@ -423,10 +431,11 @@ bool drawLaneCurveChip(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, ObjectId pa
                      i18n::tr("(click: choose; also sets the curve of selected points)"));
   bool took = false;
   if (hov && clicked) {
+    L.owner = surface;  // the view whose chip opened the menu draws it
     ImGui::OpenPopup("##lanecurve");
     took = true;
   }
-  if (ImGui::BeginPopup("##lanecurve")) {
+  if (L.owner == surface && ImGui::BeginPopup("##lanecurve")) {
     const Song& s = a.doc.song();
     const ae::Points pts = lanePoints(s, pattern, laneTarget);
     syncSelection(pattern, pts.size());
@@ -639,7 +648,7 @@ bool automationLaneKeys(App& a, ObjectId pattern, Tick grid) {
 
 void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, ObjectId pattern, const std::function<float(double)>& xOf,
                                const std::function<double(float)>& tickAt, Tick grid, bool canvasHovered, bool canvasActive, Tool tool,
-                               bool overlay) {
+                               bool overlay, const void* surface) {
   const auto& P = pal();
   const Song& s = a.doc.song();
   const Pattern* p = s.pattern(pattern);
@@ -761,6 +770,7 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
   const bool rClick = canvasHovered && inLane && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
   if ((lClick || rClick) && !L.preview) {
     L.focus = true;
+    L.owner = surface;  // this view acts on the gesture and its popups
     L.g = Lane::None;
     L.start = m;
     L.tickA = tickAt(m.x);
@@ -795,7 +805,7 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
   }
 
   // ---- drag ----
-  if (canvasActive && L.g != Lane::None) {
+  if (canvasActive && L.g != Lane::None && L.owner == surface) {
     switch (L.g) {
       case Lane::RightPending:
         if (std::fabs(m.x - L.start.x) + std::fabs(m.y - L.start.y) > 3.0f) L.g = Lane::Line, L.sel.clear();
@@ -882,7 +892,7 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
       default: break;
     }
   }
-  if (L.g == Lane::Line && canvasActive) {  // line tool preview
+  if (L.g == Lane::Line && canvasActive && L.owner == surface) {  // line tool preview
     const ImVec2 pa(xOf(L.tickA), std::clamp(L.yA, mn.y, mx.y)), pb(m.x, std::clamp(m.y, mn.y, mx.y));
     dl->PushClipRect(ImVec2(mn.x, mn.y - 4), ImVec2(mx.x, mx.y + 4), true);
     dl->AddLine(pa, pb, theme::withAlpha(P.ink, 0.6f), 3.0f);
@@ -893,7 +903,7 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
   }
 
   // ---- release ----
-  if (!canvasActive && L.g != Lane::None) {
+  if (!canvasActive && L.g != Lane::None && L.owner == surface) {
     if (L.g == Lane::RightPending && L.menuPoint >= 0) {  // a right click on a point: its menu
       if (!L.sel.count(L.menuPoint)) L.sel = {L.menuPoint};
       L.openPointMenu = true;
@@ -911,8 +921,10 @@ void drawPatternAutomationLane(App& a, ImDrawList* dl, ImVec2 mn, ImVec2 mx, Obj
     L.g = Lane::None;
     a.doc.endGesture();
   }
-  pointMenu(a, pattern, pts, rng);
-  simplifyPopup(a, pattern, pts);
+  if (L.owner == surface) {
+    pointMenu(a, pattern, pts, rng);
+    simplifyPopup(a, pattern, pts);
+  }
 }
 
 void simplifyAutomationLane(App& a, ObjectId pattern, double tolerance, AutoShape result) {

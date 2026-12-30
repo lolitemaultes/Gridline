@@ -314,6 +314,51 @@ bool prepareBuiltinAux(const PluginState& st, ChannelAux& aux) {
     }
     return true;
   }
+  if (st.type == "gl.drumrack") {
+    aux.samples.assign(static_cast<size_t>(pp::kDrumRackPads), nullptr);
+    auto unesc = [](const std::string& in) {
+      std::string out; out.reserve(in.size());
+      for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '%' && i + 2 < in.size()) {
+          auto hex = [&](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return 10 + c - 'a';
+            if (c >= 'A' && c <= 'F') return 10 + c - 'A';
+            return -1;
+          };
+          int h1 = hex(in[i + 1]), h2 = hex(in[i + 2]);
+          if (h1 >= 0 && h2 >= 0) { out += static_cast<char>((h1 << 4) | h2); i += 2; continue; }
+        }
+        out += in[i];
+      }
+      return out;
+    };
+    size_t pos = 0;
+    while (pos < st.data.size()) {
+      size_t eol = st.data.find('\n', pos);
+      if (eol == std::string::npos) eol = st.data.size();
+      std::string line = st.data.substr(pos, eol - pos);
+      pos = eol + 1;
+      if (line.rfind("P\t", 0) != 0) continue;
+      std::vector<std::string> parts;
+      size_t start = 0;
+      while (start <= line.size()) {
+        size_t tab = line.find('\t', start);
+        if (tab == std::string::npos) { parts.push_back(line.substr(start)); break; }
+        parts.push_back(line.substr(start, tab - start));
+        start = tab + 1;
+      }
+      if (parts.size() < 4) continue;
+      int idx = std::atoi(parts[1].c_str());
+      if (idx < 0 || idx >= pp::kDrumRackPads) continue;
+      std::string type = parts[2];
+      std::string childData = unesc(parts[3]);
+      if ((type == "gl.sampler" || type == "gl.synth") && !childData.empty() && childData.find('\n') == std::string::npos) {
+        aux.samples[static_cast<size_t>(idx)] = sampleCache().get(childData);
+      }
+    }
+    return true;
+  }
   return false;
 }
 

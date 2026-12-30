@@ -14,6 +14,7 @@
 
 namespace gl {
 class RegionActivity;  // J-186 (RegionActivity.h)
+class GrainActivity;   // Kerf's granular cloud activity (RegionActivity.h)
 
 struct AutomationLane;
 
@@ -364,6 +365,8 @@ class Generator {
   // J-186: slicing instruments (Kerf) publish which regions their voices play
   // (RegionActivity.h), for the editor's lit regions; read on the UI thread.
   virtual const RegionActivity* regionActivity() const { return nullptr; }
+  // Kerf's grain cloud: the grains sounding now (GrainActivity.h), read on the UI thread.
+  virtual const GrainActivity* grainActivity() const { return nullptr; }
   // A raw MIDI channel message for the instrument (controllers, pitch bend,
   // channel / poly pressure from a MIDI keyboard). Hosted plugins and the
   // instruments that override onMidi read it.

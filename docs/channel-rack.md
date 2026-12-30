@@ -109,6 +109,12 @@ or straight from the playlist: move an audio clip with the pointer out of the pl
 - **On any other row** (a synth, a drum machine, a plugin): that channel stays as it is and
   the audio goes into a new Sampler channel right below it. The row shows **New channel below**.
 
+**Sampler for dropped audio** sets which sampler a dropped file loads into. The default is
+Gridline's own Sampler; **Settings > Plugins > DROPPED AUDIO** can choose an installed VST3
+sampler instead (for example Lemon Sampler). It receives the file in its saved state, and if
+the plugin cannot take a sample path that way the drop uses the built-in Sampler and says so.
+Sliced loops keep using the built-in Slicer.
+
 Several files make one channel each, in the order they were dropped. The new channel is named after
 the file or the clip, and joins the display group the rack shows. An audio clip from the playlist
 brings its sound: the Sampler starts and ends where the clip does (its trimmed edges), plays

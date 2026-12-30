@@ -804,7 +804,7 @@ int groupLayerChildren(Document& d, ObjectId layer, const std::string& name) {
   int g = -1;
   d.editSong("group layer children", [&](Song& s) {
     g = static_cast<int>(s.channelGroups.size());
-    s.channelGroups.push_back(name.empty() ? std::string("Layer") : name);
+    s.channelGroups.push_back(ChannelGroup{name.empty() ? std::string("Layer") : name, 0, kNoId});
     for (auto& c : s.channels)
       if (kids.count(c.id)) c.group = g;
   });

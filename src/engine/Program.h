@@ -535,6 +535,7 @@ void renderAudioClips(const std::vector<ProgAudioClip>& clips, const TempoMap& m
 
 struct ProgChannel {
   ObjectId id = kNoId;
+  LiveChannelSettings liveLayer;
   bool restable = false;  // K-64: an idle channel with nothing near may be left out of a block
   // K-277: Rest silent instruments: the instrument may rest once silent with nothing playing it
   // (an instrument channel, not kept running, nothing reads its outputs or drives its parameters).
@@ -851,8 +852,17 @@ struct ProgPattern {
   Tick bar = 384, beat = 96;  // K-179: the pattern's own meter (pattern mode metronome and transport)
   int group = 0;              // compound meter: beats per accent group (else 0)
   std::vector<std::vector<NoteEv>> perChannel;  // index = channel index, sorted by `on`
+  std::vector<Tick> perChannelLen;              // independent natural loop length per channel (stepLoop or pp.length)
   std::vector<ProgAutoLane> autos;              // pattern automation (pattern mode), pattern ticks
+  // Live layer grid (Clip Sources in Live mode): the same notes, seen one layer at a time.
+  std::vector<std::vector<ProgAutoLane>> perChannelAutos;  // index = channel index, its own lanes
+  std::vector<ProgAutoLane> globalAutos;                   // lanes of no channel (a parent launch plays them once)
+  std::vector<std::vector<NoteEv>> reversed;               // index = channel index; only where the row reverses
 };
+
+// The Live layer grid's Reverse: the same notes, their order in the loop mirrored (note lengths kept,
+// clamped to the loop). A view for playback; the pattern itself is never changed.
+std::vector<NoteEv> reversedLayerEvents(const std::vector<NoteEv>& in, Tick loopLen);
 
 // Live mode: a clip of the live area compiled for launching. Content ticks
 // run from 0 (the clip's start, its offset applied) to `length`.
@@ -1024,6 +1034,8 @@ struct Program {
   // Live mode: the live area's clips and the tracks they sit on.
   std::vector<ProgLiveClip> liveClips;
   std::vector<ProgLiveTrack> liveTracks;
+  // The Live layer grid's launch quantisation (Song::live.launch).
+  LaunchGrid liveLaunch = LaunchGrid::Bar;
   // grid2-1118: the Clips grid's scenes (every scene up to the last one with a clip or settings), the live
   // area's end (where the Clips Arrangement starts) and the project it was built for (ProgramBuilder::
   // setOriginEpoch; 0: a render). A new program of the same project whose live area ends elsewhere moved

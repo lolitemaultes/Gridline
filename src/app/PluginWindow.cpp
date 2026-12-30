@@ -58,6 +58,9 @@
 #include "IdlePace.h"
 #include "LayoutPresets.h"
 #include "PluginWindowBar.h"
+#include "PluginUI.h"
+#include "../core/ExternalDrop.h"
+#include "PluginUI.h"
 #include "ToastText.h"
 #include "VideoDriver.h"
 #include "Viewports.h"
@@ -577,6 +580,30 @@ std::map<uint64_t, std::unique_ptr<PluginWindow>>& windows() {
   static std::map<uint64_t, std::unique_ptr<PluginWindow>> m;
   return m;
 }
+
+namespace gl {
+static std::vector<SampleDropTarget> samplePluginWindowTargetsImpl() {
+  std::vector<SampleDropTarget> out;
+  for (auto& [k, w] : windows()) {
+    if (!w || w->dead) continue;
+    const PluginInfo* pi = findPlugin(w->type);
+    const bool takes = pi && (pi->usesSample || xdrop::sampleSlot(w->type) != xdrop::SampleSlot::None);
+    if (!takes) continue;
+    SampleDropTarget t;
+    t.target = w->target;
+    t.name = w->name.empty() ? (pi ? pi->name : w->type) : w->name;
+    out.push_back(std::move(t));
+  }
+  return out;
+}
+
+namespace {
+struct RegSampleTargets {
+  RegSampleTargets() { setSamplePluginWindowTargetsFn(&samplePluginWindowTargetsImpl); }
+} gRegSampleTargets;
+} // namespace
+} // namespace gl
+
 
 // K-37: windows whose bridged plugin is still closing its interface (never destroyed: outlives the
 // other statics, whose destruction at exit must not call a plugin).
@@ -2591,6 +2618,23 @@ void hostedui::pluginWindowsIdle(App& a) {
   }
   pluginbar::reopenPending(a);  // windows to show again on new instances
   routePluginWindows(a);
+#if defined(__APPLE__)
+  // On macOS, SDL2's active text input (SDLTranslatorResponder / fieldEdit) intercepts every
+  // keyDown via interpretKeyEvents: before delivering the NSEvent to the plugin's NSView, which
+  // breaks text boxes in hosted plugins (doubled characters, dead backspace, raw PUA arrows).
+  // Pause SDL text input while a hosted plugin view holds keyboard focus, and resume when focus
+  // returns to Gridline.
+  bool pluginHasKeys = false;
+  for (const auto& [k, w] : windows()) {
+    if (!w || w->dead || !w->container) continue;
+    if (native::keyFocus(w->container) != native::KeyFocus::Host) {
+      pluginHasKeys = true;
+      break;
+    }
+  }
+  if (pluginHasKeys && SDL_IsTextInputActive()) SDL_StopTextInput();
+  else if (!pluginHasKeys && !SDL_IsTextInputActive()) SDL_StartTextInput();
+#endif
 }
 
 }  // namespace gl

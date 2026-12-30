@@ -57,11 +57,13 @@ bool sourceValid(const Song& s, const Source& src) {
   switch (src.kind) {
     case ClipKind::Audio: return s.channel(src.id) != nullptr;
     case ClipKind::Automation: return s.automation(src.id) != nullptr;
-    default: return s.pattern(src.id) != nullptr;
+    default: return s.pattern(src.id) != nullptr && (src.layerChannel == kNoId || s.channel(src.layerChannel) != nullptr);
   }
 }
 
-Source sourceOf(const Clip& c) { return {c.kind, c.kind == ClipKind::Pattern ? c.pattern : c.source}; }
+Source sourceOf(const Clip& c) {
+  return {c.kind, c.kind == ClipKind::Pattern ? c.pattern : c.source, c.kind == ClipKind::Pattern ? c.layerChannel : kNoId};
+}
 
 Clip makeClip(const Song& s, const Source& src, int track, Tick start) {
   Clip c;
@@ -70,6 +72,7 @@ Clip makeClip(const Song& s, const Source& src, int track, Tick start) {
   c.start = std::max<Tick>(0, start);
   if (src.kind == ClipKind::Pattern) {
     c.pattern = src.id;
+    c.layerChannel = src.layerChannel;
   } else {
     c.source = src.id;
   }

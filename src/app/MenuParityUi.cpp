@@ -491,7 +491,7 @@ void channelLayerItems(App& a, ObjectId channel) {
     if (ImGui::MenuItem(i18n::tr("Put its channels in a new group")))
       a.later([&a, channel, name = c->name] {
         int g = ops::groupLayerChildren(a.doc, channel, name);
-        if (g >= 0) a.notify("Group \"" + a.doc.song().channelGroups[static_cast<size_t>(g)] + "\" created");
+        if (g >= 0) a.notify("Group \"" + a.doc.song().channelGroups[static_cast<size_t>(g)].name + "\" created");
       });
     if (ImGui::MenuItem(i18n::tr("Delete its channels")))
       a.later([&a, channel] { report(a, ops::deleteLayerChildren(a.doc, channel), "Deleted the layer's channels", "No channels to delete"); });

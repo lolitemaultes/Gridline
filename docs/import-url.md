@@ -3,6 +3,9 @@
 **File > Import > Import from URL...** (Ctrl+Shift+U) brings the audio of a web page (a video or
 music page on most sites, or a playlist) into the project as a lossless WAV file.
 
+A browser folder's right-click menu has **Paste a link to download audio...** too: the link on the
+clipboard is downloaded straight into that folder as an MP3 (see [Into a folder](#into-a-folder)).
+
 Import only media you have the rights to use. Gridline does not sign in to sites, does not read
 your browser's cookies and does not get around copy protection (DRM): such links stop with a
 clear message.
@@ -71,11 +74,26 @@ with the title, uploader, length, the link and the date; the clip's properties s
 **Copy link**). File names come from the title, made safe for every system; a name that is taken
 gets a number.
 
+## Into a folder
+
+Right-click a folder in the browser (a tree row, a section's title, a folder you added, or a place
+in the sidebar) and choose **Paste a link to download audio...**: the link on the clipboard is
+downloaded into that folder.
+
+* The file is an **MP3** (the best VBR quality, encoded once from the site's best audio), named
+  after the item's own title, made safe; a taken name gets a number.
+* Its `<file>.source.json` is written beside it, as for the popup's imports.
+* A notification card shows the progress with **Cancel**; the browser's listing and search index
+  refresh when the file is there.
+* The same errors and explanations as the popup apply (`The clipboard holds no link`, a missing
+  yt-dlp or FFmpeg, a read-only folder, a refused download...).
+
 ## The programs it runs
 
 Gridline runs two separate programs for this:
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) (reads the page, downloads the audio; public domain)
-and [FFmpeg](https://ffmpeg.org) (converts it; LGPL). Gridline uses the first copy it finds:
+and [FFmpeg](https://ffmpeg.org) (converts it; LGPL, with the LAME MP3 encoder for folder downloads,
+also LGPL). Gridline uses the first copy it finds:
 
 1. The copy that came with Gridline: the release packages carry both, in
    `Gridline.app/Contents/Resources/tools` (macOS), `tools\` beside `gridline-app.exe` (Windows)
@@ -173,9 +191,10 @@ clipboard, for a bug report. Nothing is sent anywhere.
 ## For packagers
 
 `tools/release/fetch-media-tools.py --target <target> --out <dir> [--zip <file>]` makes the
-`tools` folder: it downloads yt-dlp's release binary and FFmpeg's source tarball, checks both
-against `tools/release/media-tools.json`, builds `ffmpeg` and `ffprobe` audio only without GPL or
-nonfree parts (for Windows with the pinned llvm-mingw toolchain), and writes the licences and
-`SOURCES.txt`. CMake installs such a folder with `-DGRIDLINE_MEDIA_TOOLS_DIR=<dir>`; the macOS
-disk image takes it from `GRIDLINE_MEDIA_TOOLS` (`tools/release/package-macos.sh`). It runs only
-in the release workflow; normal CI and builds never download anything.
+`tools` folder: it downloads yt-dlp's release binary, FFmpeg's source tarball and LAME's (the MP3
+encoder), checks them against `tools/release/media-tools.json`, builds `ffmpeg` and `ffprobe`
+audio only without GPL or nonfree parts (for Windows with the pinned llvm-mingw toolchain), and
+writes the licences and `SOURCES.txt`. CMake installs such a folder with
+`-DGRIDLINE_MEDIA_TOOLS_DIR=<dir>`; the macOS disk image takes it from `GRIDLINE_MEDIA_TOOLS`
+(`tools/release/package-macos.sh`). It runs only in the release workflow; normal CI and builds
+never download anything.

@@ -16,6 +16,9 @@
 #include <sstream>
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/Json.h"
+
+#include "../host/ui/NativeView.h"
+
 #include "../core/LayerRack.h"
 #include "../core/TrackModes.h"
 #include "../core/I18n.h"
@@ -28,6 +31,7 @@
 #include "../core/Presets.h"
 #include "../core/Platform.h"
 #include "../host/HostedPlugins.h"
+#include "../host/ui/NativeView.h"
 #include "../host/PresetFormats.h"
 #include "../packs/plasma/plasma.h"
 #include "../core/SoundAnalysis.h"
@@ -529,6 +533,88 @@ ObjectId addChannelAt(App& a, const std::string& type, const std::string& sample
   return id;
 }
 
+// The hosted sampler chosen in Settings > Plugins for audio dropped on the rack
+// ("" = the built-in Sampler).
+std::string dropSamplerPreference(App& a) {
+  const std::string type = a.settings.getString("browser.dropSampler");
+  return type == "gl.sampler" ? std::string() : type;
+}
+
+void notifyDropSamplerFallback(App& a, const std::string& type, const std::string& why) {
+  const auto cls = host::hostedClass(type);
+  std::string msg = std::string(i18n::tr("Dropped sample loaded in the built-in Sampler: ")) + (cls ? cls->name : type);
+  if (!why.empty()) msg += " (" + why + ")";
+  a.notify(msg);
+}
+
+// Replaces `ch`'s instrument with the hosted state `state`, keeping its routing,
+// volume, pan, colour, steps and notes. A name the user gave stays; an automatic
+// name becomes `newName` (the sample's stem).
+bool replaceChannelWithState(App& a, ObjectId ch, const PluginState& state, const std::string& newName, const std::string& label) {
+  const Channel* c = a.doc.song().channel(ch);
+  if (!c || !findPlugin(state.type)) return false;
+  const bool rename = !newName.empty() && newName != c->name && channelNameIsAutomatic(*c);
+  const bool newType = c->plugin.type != state.type;
+  a.doc.beginGroup(label);
+  bool ok = !newType || a.doc.setChannelPlugin(ch, state.type);
+  if (ok)
+    ok = a.doc.editChannel(ch, label, [&](Channel& x) {
+      x.plugin = state;
+      if (rename) x.name = newName;
+    });
+  a.doc.endGroup();
+  return ok;
+}
+
+// Adds a channel with the hosted sampler state `state` (named after the sample) at `at`.
+ObjectId addHostedSamplerChannelAt(App& a, const std::string& type, const PluginState& state, const std::string& name, int at) {
+  a.doc.beginGroup("add channel");
+  const ObjectId id = a.addInstrument(type, "");
+  if (id != kNoId) {
+    a.doc.editChannel(id, "load sample", [&](Channel& c) {
+      c.plugin = state;
+      if (!name.empty()) c.name = name;
+    });
+    if (at >= 0) a.doc.moveChannel(id, std::min(at, static_cast<int>(a.doc.song().channels.size()) - 1));
+  }
+  a.doc.endGroup();
+  return id;
+}
+
+// Adds the sampler channel for audio `path` dropped on the rack: the hosted sampler chosen in
+// Settings > Plugins when it takes the sample, else the built-in Sampler. `hosted` says the new
+// channel is the hosted plugin (its parameters are not the built-in Sampler's).
+ObjectId addDroppedSamplerChannelAt(App& a, const std::string& path, int at, bool& hosted) {
+  hosted = false;
+  const std::string pref = dropSamplerPreference(a);
+  if (!pref.empty()) {
+    PluginState state;
+    std::string why;
+    if (host::hostedSampleState(pref, path, state, why)) {
+      hosted = true;
+      return addHostedSamplerChannelAt(a, pref, state, fs::path(path).stem().string(), at);
+    }
+    notifyDropSamplerFallback(a, pref, why);
+  }
+  return addChannelAt(a, "gl.sampler", path, at);
+}
+
+// Replaces a non-sample channel's instrument with the sampler for dropped audio `path`.
+bool replaceWithDroppedSampler(App& a, ObjectId ch, const std::string& path, const std::string& label, bool& hosted) {
+  hosted = false;
+  const std::string pref = dropSamplerPreference(a);
+  if (!pref.empty()) {
+    PluginState state;
+    std::string why;
+    if (host::hostedSampleState(pref, path, state, why)) {
+      hosted = replaceChannelWithState(a, ch, state, fs::path(path).stem().string(), label);
+      return hosted;
+    }
+    notifyDropSamplerFallback(a, pref, why);
+  }
+  return replaceChannel(a, ch, "gl.sampler", nullptr, path, fs::path(path).stem().string(), label);
+}
+
 }  // namespace
 
 bool loadChannelSample(App& a, ObjectId channel, const std::string& path, const char* label, bool keepSampleInstrument) {
@@ -541,7 +627,14 @@ bool loadChannelSample(App& a, ObjectId channel, const std::string& path, const 
 
 void fileDragSource(const std::string& path, const char* label) {
   if (!ImGui::BeginDragDropSource()) return;
+
   const bool audio = browse::kindOf(path) == Kind::Audio;
+
+#if defined(__APPLE__)
+  gl::host::native::armFileDrag(audio ? path : std::string{});
+#endif
+
+
   ImGui::SetDragDropPayload(audio ? "GL_FILE" : "GL_ITEM", path.data(), path.size());
   const std::string name = label ? std::string(label) : fs::path(path).filename().string();
   const Kind k = browse::kindOf(path);
@@ -1274,12 +1367,13 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
         a.showNewInstrument(a.selChannel);
         return true;
       }
-      const ObjectId id = addChannelAt(a, "gl.sampler", path, rackInsertAt(a, target, place));
-      if (id != kNoId && facts && li.loop && li.bpm > 0) {  // K-161: a loop that states its tempo follows the song's
+      bool hosted = false;
+      const ObjectId id = addDroppedSamplerChannelAt(a, path, rackInsertAt(a, target, place), hosted);
+      if (id != kNoId && !hosted && facts && li.loop && li.bpm > 0) {  // K-161: a loop that states its tempo follows the song's
         a.doc.editChannel(id, "follow the song tempo", [&](Channel& c) { loopimport::followTempo(c.plugin, li.bpm); });
         notifyFollows(a, li.bpm);
       }
-      if (id != kNoId && previewCarryPitch() && std::fabs(previewPitchSt()) > 1e-4f) {  // K-417: carry preview transpose
+      if (id != kNoId && !hosted && previewCarryPitch() && std::fabs(previewPitchSt()) > 1e-4f) {  // K-417: carry preview transpose
         const float cents = std::clamp(previewPitchSt() * 100.0f, -1200.0f, 1200.0f);
         a.doc.editChannel(id, "apply preview pitch", [cents](Channel& c) {
           if (c.plugin.params.size() > static_cast<size_t>(pp::SmpStretchMode)) c.plugin.params[pp::SmpStretchMode] = 1.0f;
@@ -1289,9 +1383,10 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       a.showNewInstrument(id);
       return id != kNoId;
     }
-    case DropAction::ReplaceInstrument:  // J-97: another instrument's row becomes a sampler with the file
-      if (!replaceChannel(a, place.channel, "gl.sampler", nullptr, path, fs::path(path).stem().string(), "replace with sampler")) return false;
-      if (previewCarryPitch() && std::fabs(previewPitchSt()) > 1e-4f) {
+    case DropAction::ReplaceInstrument: {  // J-97: another instrument's row becomes a sampler with the file
+      bool hosted = false;
+      if (!replaceWithDroppedSampler(a, place.channel, path, "replace with sampler", hosted)) return false;
+      if (!hosted && previewCarryPitch() && std::fabs(previewPitchSt()) > 1e-4f) {
         const float cents = std::clamp(previewPitchSt() * 100.0f, -1200.0f, 1200.0f);
         a.doc.editChannel(place.channel, "apply preview pitch", [cents](Channel& c) {
           if (c.plugin.params.size() > static_cast<size_t>(pp::SmpStretchMode)) c.plugin.params[pp::SmpStretchMode] = 1.0f;
@@ -1300,6 +1395,7 @@ bool runAction(App& a, const std::string& path, DropAction act, DropTarget targe
       }
       a.showNewInstrument(place.channel);  // K-125
       return true;
+    }
     case DropAction::ReplaceFromPreset: {  // J-97: the row's instrument from a preset (FL "Replace")
       if (d.item.pluginType.empty() || !replaceChannel(a, place.channel, d.item.pluginType, &d.state, "", d.name, "replace instrument")) return false;
       pui::presetLoaded(PluginTarget{place.channel, -1}, d.item.pluginType, d.name);  // J-213: the plugin view shows that preset

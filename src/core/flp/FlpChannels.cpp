@@ -222,7 +222,7 @@ void importChannels(Context& c) {
       if (e.id == 159) nativeExport = e.value() == mark;
   // Display groups: names (231, project-wide, in order) indexed by 145 per channel.
   for (const auto& e : c.sec.project)
-    if (e.id == 231) s.channelGroups.push_back(e.text());
+    if (e.id == 231) s.channelGroups.push_back(ChannelGroup{e.text(), 0, kNoId});
   int switchedOff = 0;
   int cutGroups = 0, selfCutIgnored = 0, echoes = 0, arps = 0, monos = 0, portas = 0, timeShifts = 0;
   std::map<int, std::vector<int>> layerKids;  // FL layer channel → FL child indices

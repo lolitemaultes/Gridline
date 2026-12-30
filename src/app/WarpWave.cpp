@@ -235,11 +235,13 @@ EditResult edit(const char* id, std::vector<WarpMarker>& m, const Map& map, ImVe
   if (!inside) return r;
   if (r.hot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
   const bool dbl = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-  if ((dbl || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) && r.hot) {
-    if (sampleWarpRemove(m, r.hot)) {
-      r.changed = r.released = true, r.label = "remove warp marker";
-      if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) gRightRemoved = me;  // (its release opens no menu)
-    }
+  if (dbl && r.hot) {
+    if (sampleWarpRemove(m, r.hot)) { r.changed = r.released = true, r.label = "remove warp marker"; }
+    return r;
+  }
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && r.hot) {
+    r.contextMarker = r.hot;
+    gRightRemoved = me;  // its release opens no menu
     return r;
   }
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !dbl) {
@@ -349,6 +351,7 @@ bool sampleWell(App& a, ObjectId channel, const char* id, ImVec2 p0, ImVec2 p1, 
   const float sw = std::max(1.0f, p1.x - p0.x);
   uint32_t hot = 0;
   bool edited = false, menuClick = false;
+  static uint32_t ctxMarker = 0;
   if (smp && fileSec > 0 && (w.on || (!w.markers.empty() && o.laneH <= 0))) {
     Map m;
     m.xOf = o.xOf ? o.xOf : std::function<float(double)>([&](double t) { return p0.x + static_cast<float>(t / len) * sw; });
@@ -370,13 +373,26 @@ bool sampleWell(App& a, ObjectId channel, const char* id, ImVec2 p0, ImVec2 p1, 
     menuClick = r.menuClick;
     if (r.changed) changed = true, label = r.label;
     if (r.released) a.doc.endGesture();
+    if (r.contextMarker) { ctxMarker = r.contextMarker; ImGui::OpenPopup("##warpmarker"); }
   }
-  // The right-click menu (a right-click on a marker removes it instead).
+  // The right-click menu (a right-click on a marker opens a marker menu; elsewhere opens the warp menu).
   bool slice = false;
+  if (o.contextMarker && *o.contextMarker) { ctxMarker = *o.contextMarker; *o.contextMarker = 0; ImGui::OpenPopup("##warpmarker"); }
   // (in warp mode the markers say: a right-click that removed one opens no menu on its release)
   const bool rightUp = edited ? menuClick : ImGui::IsMouseReleased(ImGuiMouseButton_Right);
   if (o.menu && overMenuArea && !overButton && !hot && rightUp && ImGui::GetIO().MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] < 16)
     ImGui::OpenPopup("##warpwell");
+  if (ImGui::BeginPopup("##warpmarker")) {
+    ImGui::TextDisabled("%s", i18n::tr("Warp marker"));
+    if (ImGui::MenuItem(i18n::tr("Remove warp marker"))) {
+      if (sampleWarpRemove(w.markers, ctxMarker)) changed = true, label = "remove warp marker";
+    }
+    if (o.deleteAudioAtMarker && ImGui::MenuItem(i18n::tr("Delete audio at this marker"), nullptr, false, smp && fileSec > 0)) {
+      *o.deleteAudioAtMarker = true;
+      if (o.contextMarker) *o.contextMarker = ctxMarker; // pass back which marker
+    }
+    ImGui::EndPopup();
+  }
   if (ImGui::BeginPopup("##warpwell")) {
     if (ImGui::BeginMenu(i18n::tr("Warp"))) {
       MenuOpts mo;

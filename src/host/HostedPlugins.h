@@ -110,6 +110,11 @@ std::string lastError();
 
 std::string encodeState(const std::string& component, const std::string& controller);
 bool decodeState(const std::string& data, std::string& component, std::string& controller);
+// The default state of a hosted instrument with `samplePath` loaded, for samplers whose
+// VST3 component state is JSON with a "fields" object holding a "sample-path" string (the
+// path as a JSON string literal, as Lemon Sampler has). False with `error` for any other
+// plugin or state format.
+bool hostedSampleState(const std::string& type, const std::string& samplePath, PluginState& state, std::string& error);
 
 // What a hosted instance asks the UI to apply to the song (see pumpUi).
 struct UiUpdate {

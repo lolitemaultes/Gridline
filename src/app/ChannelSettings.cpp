@@ -554,13 +554,13 @@ void drawNoteSettingsPart(App& a, ObjectId id, int part, const NoteGrid* grid) {
     ImGui::Dummy(ImVec2(0, 2));
     ui::Label("DISPLAY GROUP");
   }
-  const char* gname = c->group >= 0 && static_cast<size_t>(c->group) < s.channelGroups.size() ? s.channelGroups[static_cast<size_t>(c->group)].c_str() : "None";
+  const char* gname = c->group >= 0 && static_cast<size_t>(c->group) < s.channelGroups.size() ? s.channelGroups[static_cast<size_t>(c->group)].name.c_str() : "None";
   float gw = 150;
   const std::string gpv = listAt(i18n::tr("Group"), gname, gw);
   if (ui::BeginCombo("##dgroup", gpv.c_str(), gw)) {
     if (ImGui::Selectable(i18n::tr("None"), c->group < 0)) a.doc.editChannel(id, "ungroup channel", [](Channel& ch) { ch.group = -1; });
     for (size_t g = 0; g < s.channelGroups.size(); ++g)
-      if (ImGui::Selectable((s.channelGroups[g] + "##dg" + std::to_string(g)).c_str(), c->group == static_cast<int>(g)))
+      if (ImGui::Selectable((s.channelGroups[g].name + "##dg" + std::to_string(g)).c_str(), c->group == static_cast<int>(g)))
         a.doc.editChannel(id, "group channel", [&](Channel& ch) { ch.group = static_cast<int>(g); });
     ImGui::EndCombo();
   }

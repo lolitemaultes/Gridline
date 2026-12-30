@@ -3,6 +3,13 @@
 The piano roll shows the notes of one channel in one pattern. These are the ways to move through
 the notes and zoom in and out.
 
+## Choosing the channel
+
+The channel picker in the toolbar (the colour chip and name) sets the target channel: new notes go
+to it. Tick another channel's box in its list to edit that channel's notes here too. At the bottom
+of the list, **+ New channel** opens the instrument menu: the channel is added to the channel rack
+after the target channel and becomes the target here, ready for its notes.
+
 ## Drawing notes
 
 With the Draw tool, a click adds a note at the default length. **Shift+click and drag** adds the

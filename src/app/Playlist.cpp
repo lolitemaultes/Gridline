@@ -65,6 +65,7 @@
 #include "ExternalDragUi.h"
 #include "LiveLook.h"
 #include "LiveTakes.h"
+#include "MacroUi.h"
 #include "PlaylistWarp.h"
 #include "PixelGrid.h"
 #include "../core/NoteTools.h"
@@ -353,6 +354,14 @@ void syncEditToggles(App& a) {
   if (!loaded) st.patternPreview = std::clamp(static_cast<int>(a.settings.getNumber("playlist.patternPreview")), 0, 2);
   else if (st.patternPreview != lastPreview) a.settings.set("playlist.patternPreview", st.patternPreview);
   lastPreview = st.patternPreview;
+  static bool lastPickerFloat = false;
+  if (!loaded) st.pickerFloating = a.settings.getBool("playlist.pickerFloating");
+  else if (st.pickerFloating != lastPickerFloat) a.settings.set("playlist.pickerFloating", st.pickerFloating);
+  lastPickerFloat = st.pickerFloating;
+  static float lastPickerWidth = 0;
+  if (!loaded) st.pickerWidth = static_cast<float>(a.settings.getNumber("playlist.pickerWidth"));
+  else if (st.pickerWidth > 0 && st.pickerWidth != lastPickerWidth) a.settings.set("playlist.pickerWidth", static_cast<double>(st.pickerWidth));
+  lastPickerWidth = st.pickerWidth;
   loaded = true;
 }
 
@@ -402,13 +411,16 @@ struct DrawnClip {
 // and a looping pattern (loop > 0, Q-1) repeats them. Returns the content end
 // (clip ticks) of a pattern that does not loop and ends inside the clip, else -1.
 Tick drawClipPreview(ImDrawList* dl, const Song& s, const Pattern& p, ImVec2 a, ImVec2 b, Tick clipLen, Tick offset, Tick loop, Tick loopFrom,
-                     ImU32 col, float visX0, float visX1, bool notes = true) {
+                     ImU32 col, float visX0, float visX1, bool notes = true, ObjectId layerChannel = kNoId) {
   const Tick patLen = std::max<Tick>(1, s.patternContentLength(p));
   const float w = b.x - a.x;
   if (w < 6 || clipLen <= 0) return -1;
+  auto skipCh = [&](ObjectId ch) { return (layerChannel != kNoId && ch != layerChannel) || p.isLayerMuted(ch); };
   int lo = 127, hi = 0;
-  for (const auto& [ch, ns] : p.notes)
+  for (const auto& [ch, ns] : p.notes) {
+    if (skipCh(ch)) continue;
     for (const auto& n : ns) lo = std::min(lo, n.pitch), hi = std::max(hi, n.pitch);
+  }
   const float h = b.y - a.y;
   const float span = static_cast<float>(std::max(hi - lo, 8));
   auto xAt = [&](Tick t) { return a.x + w * static_cast<float>(t) / static_cast<float>(clipLen); };  // clip ticks
@@ -419,7 +431,8 @@ Tick drawClipPreview(ImDrawList* dl, const Song& s, const Pattern& p, ImVec2 a, 
     if (xAt(ps.at + ps.len) < visX0) continue;                              // this one ends left of it
     const Tick c0 = ps.content, c1 = ps.content + ps.len;                   // content shown by the pass
     auto xc = [&](Tick t) { return xAt(ps.at + (t - c0)); };
-    for (const auto& [ch, ns] : p.notes)
+    for (const auto& [ch, ns] : p.notes) {
+      if (skipCh(ch)) continue;
       for (const auto& n : ns) {
         if (n.start >= c1 || n.start + n.length <= c0) continue;
         const float x0 = xc(std::max(n.start, c0)), x1 = xc(std::min(c1, n.start + n.length));
@@ -427,9 +440,11 @@ Tick drawClipPreview(ImDrawList* dl, const Song& s, const Pattern& p, ImVec2 a, 
         const float y = a.y + 2 + (h - 6) * (1.0f - (n.pitch - lo) / span);
         dl->AddRectFilled(ImVec2(x0, y), ImVec2(std::max(x0 + 1.5f, x1), y + 2), col);
       }
+    }
     if (stepT > 0) {
       int rowIdx = 0;
       for (const auto& [ch, row] : p.steps) {
+        if (skipCh(ch)) continue;
         for (size_t k = 0; k < row.size(); ++k) {
           if (!row[k]) continue;
           const Tick t = static_cast<Tick>(k) * stepT;
@@ -465,7 +480,7 @@ ImU32 patternCurveColor(const AutomationClip& c, size_t k, ImU32 body) {
   return theme::mix(theme::rgb(patautoui::curveRgb(c, k)), theme::contrastText(body), 0.22f);
 }
 void drawPatternCurves(ImDrawList* dl, const Pattern& p, ImVec2 a, ImVec2 b, Tick clipLen, Tick offset, Tick loop, Tick loopFrom, ImU32 body, float visX0,
-                       float visX1, ImVec2 mouse, bool mouseIn, float hitR, PatCurveHit* out) {
+                       float visX1, ImVec2 mouse, bool mouseIn, float hitR, PatCurveHit* out, ObjectId layerChannel = kNoId) {
   const float w = b.x - a.x, h = b.y - a.y;
   if (p.automation.empty() || w < 4 || h < 4 || clipLen <= 0) return;
   const std::vector<ClipPass> passes = loopPasses(offset, clipLen, loop, loopFrom);
@@ -478,6 +493,8 @@ void drawPatternCurves(ImDrawList* dl, const Pattern& p, ImVec2 a, ImVec2 b, Tic
   for (size_t k = 0; k < p.automation.size(); ++k) {
     const AutomationClip& ac = p.automation[k];
     if (ac.points.empty() || ac.owner == kNoId) continue;
+    if (layerChannel != kNoId && ac.owner != layerChannel) continue;
+    if (p.isLayerMuted(ac.owner)) continue;
     const ImU32 col = patternCurveColor(ac, k, body);
     size_t pi = 0;
     pts.clear();
@@ -824,6 +841,16 @@ const ClipCache& clipCache(const App& a) {
       if (cc.valid[i]) {
         const Pattern& pp = s.patterns[it->second];
         cc.color[i] = pp.color, cc.name[i] = &pp.name;
+        if (c.layerChannel != kNoId) {
+          if (auto cit = chan.find(c.layerChannel); cit != chan.end()) {
+            const Channel& lc = s.channels[cit->second];
+            cc.color[i] = pp.layerColor(c.layerChannel, lc.color);
+            if (auto mit = pp.layerMeta.find(c.layerChannel); mit != pp.layerMeta.end() && !mit->second.name.empty())
+              cc.name[i] = &mit->second.name;
+            else
+              cc.name[i] = &lc.name;
+          }
+        }
         Tick& pl = patLen[it->second];
         if (pl < 0) pl = s.patternContentLength(pp);
         cc.len[i] = c.length > 0 ? c.length : pl;
@@ -1273,12 +1300,631 @@ using browserui::ClipSrcPayload;
 
 bool isAudioSource(const Channel& ch) { return ops::isAudioClipSource(ch); }
 
-// K-278: the channel the piano roll shows for a pattern clip: the selected channel when it has
-// notes in the pattern, else the clip track's linked instrument, else the first channel with
-// notes there (kNoId: the pattern has no notes).
+bool patternLayerHasData(const Pattern& p, ObjectId ch) {
+  if (auto it = p.notes.find(ch); it != p.notes.end() && !it->second.empty()) return true;
+  if (auto it = p.steps.find(ch); it != p.steps.end())
+    for (uint8_t v : it->second)
+      if (v > 0) return true;
+  for (const auto& a : p.automation)
+    if (a.owner == ch && !a.points.empty()) return true;
+  return false;
+}
+
+// MIDI/instrument channels shown under an expanded pattern (pure audio clip channels excluded).
+std::vector<ObjectId> patternLayerChannels(const Song& s, const Pattern& p, bool includeEmpty) {
+  std::vector<ObjectId> out;
+  for (const auto& ch : s.channels) {
+    if (isAudioSource(ch)) continue;
+    if (includeEmpty || patternLayerHasData(p, ch.id)) out.push_back(ch.id);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------- Live layer grid ----
+// Clip Sources in Live mode: columns are parent patterns, rows child channel layers. A parent
+// cell launches the whole group; a child cell one layer. The engine owns what plays (and at which
+// loop position); this draws it and reads the playheads from the transport.
+constexpr int kLiveRowsCap = 1024;
+constexpr int kLiveParentsCap = 64;
+
+bool liveGridMode(const App& a) { return a.engine.mode() == PlayMode::Live && !livelook::active(a); }
+
+struct LiveSnapshot {
+  std::vector<AudioEngine::LiveLayerView> rows;
+  std::vector<AudioEngine::LiveParentView> parents;
+  std::map<ObjectId, const AudioEngine::LiveLayerView*> byChannel;
+  std::map<ObjectId, const AudioEngine::LiveParentView*> byPattern;
+  const AudioEngine::LiveLayerView* row(ObjectId ch) const {
+    auto it = byChannel.find(ch);
+    return it == byChannel.end() ? nullptr : it->second;
+  }
+  const AudioEngine::LiveParentView* parent(ObjectId pat) const {
+    auto it = byPattern.find(pat);
+    return it == byPattern.end() ? nullptr : it->second;
+  }
+  bool anyQueuedFrom(ObjectId parent) const {
+    for (const auto& r : rows)
+      if (r.queuedParent == parent && r.queued != kNoId) return true;
+    return false;
+  }
+  bool anyActiveFrom(ObjectId parent) const {
+    for (const auto& r : rows)
+      if (r.active == parent) return true;
+    return false;
+  }
+};
+
+LiveSnapshot liveSnapshot(App& a) {
+  LiveSnapshot g;
+  g.rows.resize(kLiveRowsCap);
+  g.rows.resize(static_cast<size_t>(std::max(0, a.engine.liveLayers(g.rows.data(), kLiveRowsCap))));
+  g.parents.resize(kLiveParentsCap);
+  g.parents.resize(static_cast<size_t>(std::max(0, a.engine.liveParents(g.parents.data(), kLiveParentsCap))));
+  for (const auto& r : g.rows) g.byChannel[r.channel] = &r;
+  for (const auto& p : g.parents) g.byPattern[p.pattern] = &p;
+  return g;
+}
+
+float liveFraction(const App& a, Tick origin, Tick length) {
+  if (length <= 0) return 0.0f;
+  double local = std::fmod(a.engine.position() - static_cast<double>(origin), static_cast<double>(length));
+  if (local < 0) local += static_cast<double>(length);
+  return static_cast<float>(local / static_cast<double>(length));
+}
+
+void livePlayhead(ImDrawList* dl, const ImVec2& q, const ImVec2& q1, float frac, ImU32 col) {
+  const float x = q.x + 2.0f + std::max(0.0f, q1.x - q.x - 4.0f) * std::clamp(frac, 0.0f, 1.0f);
+  dl->AddRectFilled(ImVec2(q.x, q1.y - 2), ImVec2(x, q1.y), theme::withAlpha(col, 0.35f));
+  dl->AddLine(ImVec2(x, q.y + 1), ImVec2(x, q1.y - 1), col, 1.6f);
+}
+
+// A pattern's notes and steps as the playlist clips draw them, at the same scale, under a row's
+// or cell's name (a layer shows only its own). What is scrolled out of view is skipped.
+void drawMidiPreview(ImDrawList* dl, const Song& s, const Pattern& pat, ImVec2 p0, ImVec2 p1, ObjectId layer, ImU32 col) {
+  const ImVec2 c0 = dl->GetClipRectMin(), c1 = dl->GetClipRectMax();
+  if (p1.y < c0.y || p0.y > c1.y || p1.x < c0.x || p0.x > c1.x) return;
+  drawClipPreview(dl, s, pat, p0, p1, std::max<Tick>(1, s.patternContentLength(pat)), 0, 0, 0, col, p0.x, p1.x, true, layer);
+}
+
+// A channel column's header in the Live grid: fold it, or pick the channel (the rack and piano
+// roll follow the selection). Its controls are in the strip below.
+void liveChannelHeader(App& a, ObjectId ch, float colW, bool collapsed, bool globalCompact, const LiveSnapshot& g) {
+  const auto& P = pal();
+  const Song& s = a.doc.song();
+  const Channel* c = s.channel(ch);
+  if (!c) return;
+  ImGui::PushID(static_cast<int>(ch));
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 q = ImGui::GetCursorScreenPos();
+  const float h = 20.0f;
+  const bool selected = a.selChannels.count(ch) > 0;
+  const ImU32 cc = theme::content(c->color);
+  if (collapsed) {
+    const float chevW = globalCompact ? 0.0f : 12.0f;
+    if (chevW > 0) {
+      ImGui::InvisibleButton("##expand", ImVec2(chevW, h));
+      if (ImGui::IsItemClicked()) a.playlist.liveCollapsed.erase(ch);
+      const ImVec2 m(q.x + chevW * 0.5f, q.y + h * 0.5f);
+      dl->AddTriangleFilled(ImVec2(m.x - 1.5f, m.y - 3.5f), ImVec2(m.x + 2.5f, m.y), ImVec2(m.x - 1.5f, m.y + 3.5f), P.textDim);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr("Unfold this column"));
+      ImGui::SameLine(0, 0);
+    }
+    ImGui::InvisibleButton("##pick", ImVec2(std::max(8.0f, colW - chevW), h));
+    if (ImGui::IsItemClicked()) {
+      a.selectChannel(ch);
+      if (const auto* v = g.row(ch); v && v->active != kNoId) a.selectPattern(v->active);
+    }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) a.selectChannel(ch);
+    dl->AddRectFilled(q, ImVec2(q.x + colW, q.y + h), theme::withAlpha(cc, selected ? 0.55f : 0.28f), 3);
+    theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption - 1, ImVec2(q.x + chevW + 2, std::round(q.y + (h - 11) * 0.5f)),
+                        std::max(4.0f, colW - chevW - 4), P.text, c->name.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", c->name.c_str(), i18n::tr("Click: select it in the channel rack and piano roll"));
+  } else {
+    ImGui::InvisibleButton("##fold", ImVec2(14, h));
+    if (ImGui::IsItemClicked()) a.playlist.liveCollapsed.insert(ch);
+    const ImVec2 m(q.x + 7, q.y + h * 0.5f);
+    dl->AddTriangleFilled(ImVec2(m.x - 4, m.y - 2), ImVec2(m.x + 4, m.y - 2), ImVec2(m.x, m.y + 3), P.textDim);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr("Fold this column to a compact strip"));
+    ImGui::SameLine(0, 2);
+    ImGui::InvisibleButton("##pick", ImVec2(std::max(10.0f, colW - 20.0f), h));
+    if (ImGui::IsItemClicked()) {
+      a.selectChannel(ch);
+      if (const auto* v = g.row(ch); v && v->active != kNoId) a.selectPattern(v->active);
+    }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) a.selectChannel(ch);
+    if (selected) dl->AddRectFilled(ImVec2(q.x + 16, q.y), ImVec2(q.x + colW, q.y + h), theme::withAlpha(P.surface700, 0.8f), 2);
+    theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption, ImVec2(q.x + 18, std::round(q.y + (h - 12) * 0.5f)),
+                        std::max(8.0f, colW - 20.0f), selected ? P.text : theme::withAlpha(P.text, 0.85f), c->name.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", c->name.c_str(), i18n::tr("Click: select it in the channel rack and piano roll"));
+  }
+  ImGui::PopID();
+}
+
+// The Live MIDI transformations of one channel (its FX popup).
+void liveChannelFxPopup(App& a, ObjectId ch, const LiveChannelSettings& st) {
+  if (!ImGui::BeginPopup("##lafx")) return;
+  const auto& P2 = pal();
+  ImGui::TextColored(theme::vec(P2.textDim), "%s", i18n::tr("Live MIDI transformations (not saved into the pattern)"));
+  ImGui::Separator();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(i18n::tr("Transpose"));
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(120);
+  int tr = st.fx.transpose;
+  if (ImGui::SliderInt("##tr", &tr, -48, 48, "%+d st")) {
+    LiveChannelSettings ns = st;
+    ns.fx.transpose = tr;
+    a.later([&a, ch, ns] { a.doc.setLiveChannelSettings(ch, ns); });
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("-12")) {
+    LiveChannelSettings ns = st;
+    ns.fx.transpose = std::clamp(ns.fx.transpose - 12, -48, 48);
+    a.later([&a, ch, ns] { a.doc.setLiveChannelSettings(ch, ns); });
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+12")) {
+    LiveChannelSettings ns = st;
+    ns.fx.transpose = std::clamp(ns.fx.transpose + 12, -48, 48);
+    a.later([&a, ch, ns] { a.doc.setLiveChannelSettings(ch, ns); });
+  }
+  bool rev = st.fx.reverse;
+  if (ImGui::Checkbox(i18n::tr("Reverse note order"), &rev)) {
+    LiveChannelSettings ns = st;
+    ns.fx.reverse = rev;
+    a.later([&a, ch, ns] { a.doc.setLiveChannelSettings(ch, ns); });
+  }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(i18n::tr("Subdivision"));
+  ImGui::SameLine();
+  static const char* const kSub[] = {"1x", "2x", "4x", "8x"};
+  int sub = st.fx.subdiv == 8 ? 3 : st.fx.subdiv == 4 ? 2 : st.fx.subdiv == 2 ? 1 : 0;
+  ImGui::SetNextItemWidth(80);
+  if (ImGui::Combo("##sub", &sub, kSub, 4)) {
+    LiveChannelSettings ns = st;
+    ns.fx.subdiv = sub == 3 ? 8 : sub == 2 ? 4 : sub == 1 ? 2 : 1;
+    a.later([&a, ch, ns] { a.doc.setLiveChannelSettings(ch, ns); });
+  }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(i18n::tr("Launch"));
+  ImGui::SameLine();
+  if (ImGui::BeginCombo("##quant", livelook::gridName(st.quant))) {
+    LaunchGrid picked = st.quant;
+    if (livelook::gridItems(st.quant, picked, true)) {
+      LiveChannelSettings ns = st;
+      ns.quant = picked;
+      a.later([&a, ch, ns] { a.doc.setLiveChannelSettings(ch, ns); });
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::Separator();
+  if (ImGui::Button(i18n::tr("Reset"))) {
+    LiveChannelSettings ns = st;
+    ns.fx = LiveLayerFx{};
+    a.later([&a, ch, ns] { a.doc.setLiveChannelSettings(ch, ns); });
+  }
+  ImGui::EndPopup();
+}
+
+// One parent pattern's cell (the start of its row): launch / stop the group, its playhead.
+void liveParentCell(App& a, const Pattern& pat, const LiveSnapshot& g) {
+  const auto& P = pal();
+  const float h = 22.0f;
+  const ImVec2 q = ImGui::GetCursorScreenPos();
+  const float w = std::max(12.0f, ImGui::GetContentRegionAvail().x);
+  ImGui::PushID(static_cast<int>(pat.id));
+  ImGui::InvisibleButton("##parent", ImVec2(w, h));
+  const bool hov = ImGui::IsItemHovered();
+  const AudioEngine::LiveParentView* pv = g.parent(pat.id);
+  const bool started = pv && a.engine.position() + 1e-6 >= static_cast<double>(pv->origin);
+  const bool playing = pv && started;
+  const bool queued = g.anyQueuedFrom(pat.id) || (pv && !started);
+  bool partial = false;
+  for (const auto& r : g.rows)
+    if (r.active == pat.id) partial = true;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 q1(q.x + w, q.y + h);
+  const ImU32 pc = theme::rgb(pat.color);
+  dl->AddRectFilled(q, q1, playing ? theme::mix(P.surface700, pc, 0.42f) : hov ? P.surface700 : P.surface800, 4);
+  dl->AddRectFilled(q, ImVec2(q.x + 3, q1.y), pc, 4, ImDrawFlags_RoundCornersLeft);
+  if (queued) dl->AddRect(q, q1, P.danger, 4, 0, 2.0f);
+  else if (playing) dl->AddRect(q, q1, theme::withAlpha(P.hot, 0.7f), 4);
+  theme::textEllipsis(dl, a.fontBold, theme::kFontCaption, ImVec2(q.x + 8, std::round(q.y + (h - 13) * 0.5f) - 1), w - 14, P.text,
+                      pat.name.c_str());
+  if (playing) livePlayhead(dl, q, q1, liveFraction(a, pv->origin, pv->length), theme::rgb(theme::role::kPlay));
+  else if (partial) {
+    const ImU32 col = theme::withAlpha(P.hot, 0.8f);
+    for (int k = 0; k < 3; ++k) dl->AddCircleFilled(ImVec2(q.x + 9 + static_cast<float>(k) * 6, q1.y - 5), 1.8f, col);
+  }
+  if (hov) {
+    ImGui::SetTooltip("%s\n%s", pat.name.c_str(),
+                      i18n::tr(playing ? "Playing: click to stop the group" : "Click to launch every layer of this pattern"));
+  }
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+    if (playing) a.engine.stopLiveParent(pat.id);
+    else a.engine.launchLiveParent(pat.id);
+  }
+  if (ImGui::BeginPopupContextItem("##pmenu")) {
+    ImGui::TextDisabled("%s", theme::fitText(pat.name.c_str(), 240));
+    if (ImGui::MenuItem(i18n::tr("Launch the group"))) a.engine.launchLiveParent(pat.id);
+    if (ImGui::MenuItem(i18n::tr("Stop the group"), nullptr, false, playing)) a.engine.stopLiveParent(pat.id);
+    if (ImGui::MenuItem(i18n::tr("Stop every layer"))) a.engine.stopAllLiveLayers();
+    ImGui::EndPopup();
+  }
+  ImGui::PopID();
+}
+
+// One child layer cell.
+void liveChildCell(App& a, const Pattern& pat, ObjectId ch, const LiveSnapshot& g, bool compact) {
+  const auto& P = pal();
+  const Song& song = a.doc.song();
+  const Channel* chan = song.channel(ch);
+  const float h = 20.0f;
+  const ImVec2 q = ImGui::GetCursorScreenPos();
+  const float w = std::max(12.0f, ImGui::GetContentRegionAvail().x);
+  ImGui::PushID(static_cast<int>(pat.id));
+  ImGui::PushID(static_cast<int>(ch));
+  ImGui::InvisibleButton("##layer", ImVec2(w, h));
+  const bool hov = ImGui::IsItemHovered();
+  const bool has = patternLayerHasData(pat, ch);
+  const bool muted = pat.isLayerMuted(ch);
+  const AudioEngine::LiveLayerView* v = g.row(ch);
+  const bool playing = has && v && v->active == pat.id;
+  const bool queued = has && v && v->queued == pat.id;
+  const bool stopping = playing && v->stopping;
+  const bool fill = playing && v->fill;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 q1(q.x + w, q.y + h);
+  const ImU32 pc = theme::rgb(pat.color);
+  const ImU32 bg = !has ? theme::withAlpha(P.surface800, 0.30f)
+                   : playing ? theme::mix(P.surface700, pc, 0.55f)
+                   : queued ? theme::mix(P.surface800, pc, 0.22f)
+                   : hov ? P.surface700
+                         : theme::withAlpha(P.surface800, 0.65f);
+  dl->AddRectFilled(q, q1, bg, 3);
+  if (has) dl->AddRectFilled(q, ImVec2(q.x + 3, q1.y), theme::withAlpha(pc, muted ? 0.35f : 0.9f), 3, ImDrawFlags_RoundCornersLeft);
+  // This layer's name in the compact view, else its notes (an empty layer keeps only its line).
+  if (has) {
+    if (compact) {
+      const std::string lname = pat.layerName(ch, chan ? chan->name : std::string());
+      theme::textEllipsis(dl, a.fontRegular, theme::kFontCaption - 1, ImVec2(q.x + 6, std::round(q.y + (h - 11) * 0.5f)),
+                          std::max(4.0f, w - 10), muted ? P.textDim : P.text, lname.c_str());
+    } else {
+      drawMidiPreview(dl, song, pat, ImVec2(q.x + 5, q.y + 2), ImVec2(q1.x - 3, q1.y - 2), ch,
+                      theme::withAlpha(theme::clipInk(pc), muted ? 0.30f : 0.55f));
+    }
+  }
+  if (queued) dl->AddRect(q, q1, P.danger, 3, 0, 2.0f);        // red outline
+  else if (stopping) dl->AddRect(q, q1, P.accent, 3, 0, 1.6f);  // amber: stopping
+  else if (playing) dl->AddRect(q, q1, theme::withAlpha(P.hot, 0.6f), 3);
+  if (!has) {
+    dl->AddLine(ImVec2(q.x + 6, q.y + h * 0.5f), ImVec2(q1.x - 6, q.y + h * 0.5f), theme::withAlpha(P.line, 0.5f), 1);
+  } else if (muted) {
+    for (float x = q.x + 5; x < q1.x - 2; x += 6)
+      dl->AddLine(ImVec2(x, q1.y - 3), ImVec2(x + 4, q.y + 3), theme::withAlpha(P.textDim, 0.25f), 1);
+  }
+  if (playing) {
+    const int sub = a.doc.song().liveLayerSettings(ch).fx.subdiv;
+    const Tick viewLen = std::max<Tick>(1, v->length / std::max(1, sub == 2 || sub == 4 || sub == 8 ? sub : 1));
+    livePlayhead(dl, q, q1, liveFraction(a, v->origin, viewLen), theme::rgb(theme::role::kPlay));
+  }
+  if (fill) theme::textEllipsis(dl, a.fontBold, theme::kFontLabel, ImVec2(q1.x - 14, q.y + 4), 12, P.hot, "F");
+  if (queued) {
+    const ImU32 col = P.danger;
+    const ImVec2 cc(q1.x - 9, q.y + 8);
+    dl->AddCircle(cc, 3.5f, col, 12, 1.2f);
+    dl->AddLine(ImVec2(cc.x, cc.y), ImVec2(cc.x, cc.y - 2), col, 1.2f);
+    dl->AddLine(ImVec2(cc.x, cc.y), ImVec2(cc.x + 2, cc.y), col, 1.2f);
+  }
+  if (hov) {
+    const std::string lname = pat.layerName(ch, chan ? chan->name : std::string());
+    std::string tip = std::string(pat.name) + "  \xC2\xB7  " + lname + "\n";
+    if (!has) tip += i18n::tr("No layer data here");
+    else if (queued) tip += i18n::tr("Queued: click to cancel");
+    else if (playing) tip += i18n::tr("Playing: click to stop at the loop end");
+    else tip += i18n::tr("Click to launch this layer");
+    if (v && v->length > 0) {
+      char b[64];
+      std::snprintf(b, sizeof b, i18n::tr("\nLoop: %lld ticks"), static_cast<long long>(v->length));
+      tip += b;
+    }
+    ImGui::SetTooltip("%s", tip.c_str());
+  }
+  if (has && !muted && ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+    if (queued) a.engine.cancelLiveLayer(ch);
+    else if (playing) a.engine.stopLiveLayer(ch);
+    else a.engine.launchLiveLayer(pat.id, ch);
+  }
+  if (ImGui::BeginPopupContextItem("##lmenu")) {
+    ImGui::TextDisabled("%s \xC2\xB7 %s", pat.name.c_str(), a.doc.song().channel(ch) ? a.doc.song().channel(ch)->name.c_str() : "?");
+    if (ImGui::MenuItem(i18n::tr("Launch"), nullptr, false, has && !muted)) a.engine.launchLiveLayer(pat.id, ch);
+    if (ImGui::MenuItem(i18n::tr("Cancel the queued launch"), nullptr, false, queued)) a.engine.cancelLiveLayer(ch);
+    if (ImGui::MenuItem(i18n::tr("Stop this row"), nullptr, false, playing)) a.engine.stopLiveLayer(ch);
+    ImGui::Separator();
+    if (ImGui::MenuItem(i18n::tr("Open in Piano roll"), nullptr, false, has)) {
+      a.selectPattern(pat.id);
+      a.openPianoRoll(ch);
+    }
+    ImGui::EndPopup();
+  }
+  ImGui::PopID();
+  ImGui::PopID();
+}
+
+// Copies one channel's layer of a pattern into a new pattern: a variation of that column.
+ObjectId newLayerVariation(App& a, ObjectId srcPattern, ObjectId ch) {
+  ObjectId nid = kNoId;
+  a.doc.editSong("new layer variation", [&](Song& sg) {
+    const Pattern* src = sg.pattern(srcPattern);
+    const Channel* c = sg.channel(ch);
+    if (!src || !c) return;
+    nid = sg.allocateId();
+    Pattern np;
+    np.id = nid;
+    std::string base = src->name + " " + c->name, name = base;
+    for (int n = 2;; ++n) {
+      bool used = false;
+      for (const auto& q : sg.patterns) used = used || q.name == name;
+      if (!used) break;
+      name = base + " " + std::to_string(n);
+    }
+    np.name = name;
+    np.color = src->color;
+    np.stepsPerBar = src->stepsPerBar;
+    np.bars = src->bars;
+    np.meterNum = src->meterNum;
+    np.meterDen = src->meterDen;
+    np.loop = src->loop;
+    np.expanded = true;
+    auto one = [&](auto& dst, const auto& map) {
+      auto it = map.find(ch);
+      if (it != map.end()) dst[ch] = it->second;
+    };
+    one(np.steps, src->steps);
+    one(np.notes, src->notes);
+    one(np.stepProps, src->stepProps);
+    one(np.stepLoop, src->stepLoop);
+    one(np.lanes, src->lanes);
+    one(np.layerMeta, src->layerMeta);
+    for (const auto& pa : src->automation)
+      if (pa.owner == ch) np.automation.push_back(pa);
+    sg.patterns.push_back(std::move(np));
+  });
+  if (nid != kNoId) {
+    a.selectPattern(nid);
+    a.selectChannel(ch);
+  }
+  return nid;
+}
+
+// A channel's strip: its volume fader (vertical), the meter of the track it plays through, the
+// peak in dB and its controls (mute, stop, macros, style, FX).
+void liveChannelLevel(App& a, ObjectId ch, bool collapsed) {
+  const auto& P = pal();
+  const Song& s = a.doc.song();
+  const Channel* c = s.channel(ch);
+  if (!c) return;
+  ImGui::PushID(static_cast<int>(ch));
+  constexpr float kFaderH = 82.0f;
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  const float availW = ImGui::GetContentRegionAvail().x;
+  const ObjectId tid = c->mixerTrack != kNoId ? c->mixerTrack : s.masterId();
+  const mixmeters::Reading r = mixmeters::get(a, tid);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->AddLine(ImVec2(at.x, at.y - 1), ImVec2(at.x + availW, at.y - 1), P.lineStrong);  // grid above, controls below
+  if (collapsed) {  // compact: volume and meter stay
+    const float stripW = 16.0f + 3.0f + 8.0f;
+    const float x0 = at.x + std::max(0.0f, (availW - stripW) * 0.5f);
+    ImGui::SetCursorScreenPos(ImVec2(x0, at.y));
+    ui::setFaderDb(0.8);
+    ui::ParamFader("##livevol", channelParam(ch, ChannelParam::Volume), ImVec2(16.0f, kFaderH));
+    ui::setFaderDb(-1.0);
+    ui::DrawMeter(dl, ImVec2(x0 + 19.0f, at.y), ImVec2(8.0f, kFaderH), r.peakL, r.peakR, r.peakL, r.peakR);
+    const float pk = std::max(r.peakL, r.peakR);
+    const float db = pk > 1e-6f ? 20.0f * std::log10(pk) : -60.0f;
+    char b[16];
+    if (db <= -59.9f) std::snprintf(b, sizeof b, "-\xE2\x88\x9E");
+    else std::snprintf(b, sizeof b, "%.0f", db);
+    const std::string text = std::string(b) + " dB";
+    const float tw = ImGui::CalcTextSize(text.c_str()).x;
+    ImGui::SetCursorScreenPos(ImVec2(x0 + (stripW - tw) * 0.5f, at.y + kFaderH + 2));
+    ImGui::TextColored(theme::vec(P.textFaint), "%s", text.c_str());
+    ImGui::PopID();
+    return;
+  }
+  const float stripW = 18.0f + 4.0f + 9.0f;
+  const float x0 = at.x + std::max(0.0f, (availW - stripW) * 0.5f);
+  ImGui::SetCursorScreenPos(ImVec2(x0, at.y));
+  ui::setFaderDb(0.8);
+  ui::ParamFader("##livevol", channelParam(ch, ChannelParam::Volume), ImVec2(18.0f, kFaderH));
+  ui::setFaderDb(-1.0);
+  ui::DrawMeter(dl, ImVec2(x0 + 22.0f, at.y), ImVec2(9.0f, kFaderH), r.peakL, r.peakR, r.peakL, r.peakR);
+  const float pk = std::max(r.peakL, r.peakR);
+  const float db = pk > 1e-6f ? 20.0f * std::log10(pk) : -60.0f;
+  char b[24];
+  if (db <= -59.9f) std::snprintf(b, sizeof b, "-\xE2\x88\x9E");
+  else std::snprintf(b, sizeof b, "%.0f", db);
+  const std::string text = std::string(b) + " dB";
+  const float tw = ImGui::CalcTextSize(text.c_str()).x;
+  ImGui::SetCursorScreenPos(ImVec2(x0 + (stripW - tw) * 0.5f, at.y + kFaderH + 2));
+  ImGui::TextColored(theme::vec(P.textFaint), "%s", text.c_str());
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr("Peak level of this channel's mixer track"));
+  const LiveChannelSettings st = s.liveLayerSettings(ch);
+  const float cy = at.y + kFaderH + 16.0f;
+  ImGui::SetCursorScreenPos(ImVec2(at.x, cy));
+  if (ui::IconButton("##lmute", ui::Icon::Mute, c->muted, 18, c->muted ? i18n::N_("Unmute this channel") : i18n::N_("Mute this channel")))
+    a.doc.setParam(channelParam(ch, ChannelParam::Mute), c->muted ? 0 : 1, false);
+  ImGui::SameLine(0, theme::kS1);
+  if (ui::IconButton("##lstop", ui::Icon::Stop, false, 18, i18n::N_("Stop this row at its loop end"))) a.engine.stopLiveLayer(ch);
+  ImGui::SameLine(0, theme::kS1);
+  if (ui::IconButton("##lmac", ui::Icon::Ring, false, 18, i18n::N_("Macros of this channel's mixer track: map them to its parameters")))
+    ImGui::OpenPopup("##macros");
+  if (ImGui::BeginPopup("##macros")) {
+    macroui::drawPanel(a, tid, 340.0f);
+    ImGui::EndPopup();
+  }
+  ImGui::SetCursorScreenPos(ImVec2(at.x, cy + 20.0f));
+  int style = static_cast<int>(st.style);
+  const char* styles[] = {"L", "F"};
+  if (ui::Segmented("##lstyle", styles, 2, &style, 28.0f, 18))
+    a.later([&a, ch, style] { a.doc.setLiveLayerStyle(ch, static_cast<LiveLayerStyle>(style)); });
+  ImGui::SameLine(0, theme::kS1);
+  if (ui::IconButton("##lfx", ui::Icon::TrackEffects, false, 18, i18n::N_("MIDI transformations and launch quantisation")))
+    ImGui::OpenPopup("##lafx");
+  liveChannelFxPopup(a, ch, st);
+  ImGui::PopID();
+}
+
+// The Live toolbar and the grid of Clip Sources in Live mode.
+void drawLiveGrid(App& a, float bandH, bool floating) {
+  const auto& P = pal();
+  const Song& song = a.doc.song();
+  PlaylistGeometry& dg = devGeom;
+  dg.liveGrid = true;
+  dg.liveRows = dg.liveCols = 0;
+  // Toolbar: the launch quantisation, stop all, dock state (a small inset; the table below is
+  // edge to edge, so its scrollbars sit against the window's sides).
+  ImGui::SetCursorPosX(theme::kS2);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(theme::vec(P.hot), "%s", "LIVE");
+  ImGui::SameLine(0, theme::kS2);
+  ImGui::SetNextItemWidth(88.0f);  // a fixed field: the toolbar's other controls stay in view
+  if (ImGui::BeginCombo("##livequant", livelook::gridName(song.live.launch), ImGuiComboFlags_HeightSmall)) {
+    LaunchGrid picked = song.live.launch;
+    if (livelook::gridItems(song.live.launch, picked, true))
+      a.doc.editSong("live launch quantisation", [picked](Song& s) { s.live.launch = picked; });
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr("Where a queued pattern or layer starts"));
+  ImGui::SameLine(0, theme::kS2);
+  if (ui::TextButton("Stop all", false, 0, "Stop every live layer at its loop end")) a.engine.stopAllLiveLayers();
+  ImGui::SameLine(0, theme::kS2);
+  {
+    bool compact = a.playlist.liveCompactAll;
+    if (ImGui::Checkbox(i18n::tr("Compact"), &compact)) a.playlist.liveCompactAll = compact;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr("Compact every channel column, names still shown"));
+  }
+  ImGui::SameLine(0, theme::kS2);
+  if (ui::TextButton(floating ? "Dock" : "Undock", false, 0, floating ? "Dock back into Playlist" : "Undock into its own window"))
+    a.later([&a, floating] { a.playlist.pickerFloating = !floating; });
+  (void)bandH;
+
+  const LiveSnapshot g = liveSnapshot(a);
+  auto addVariation = [&](ObjectId ch) {
+    const ObjectId src = [&] {
+      if (const auto* v = g.row(ch); v && v->active != kNoId) return v->active;
+      return a.curPattern;
+    }();
+    newLayerVariation(a, src, ch);
+  };
+  std::vector<ObjectId> channels;
+  for (const auto& ch : song.channels) {
+    if (isAudioSource(ch)) continue;
+    bool any = false;
+    for (const auto& p : song.patterns)
+      if (patternLayerHasData(p, ch.id)) {
+        any = true;
+        break;
+      }
+    if (any) channels.push_back(ch.id);
+  }
+  dg.liveRows = static_cast<int>(song.patterns.size());
+  dg.liveCols = static_cast<int>(channels.size());
+  if (song.patterns.empty()) {
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("No patterns"));
+    return;
+  }
+  if (channels.empty()) {
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("No channel layers yet"));
+    return;
+  }
+  const float avail = ImGui::GetContentRegionAvail().x;
+  float titleW = 0;
+  for (const auto& lp : song.patterns) titleW = std::max(titleW, ImGui::CalcTextSize(lp.name.c_str()).x);
+  const float parentW = std::clamp(titleW + 18.0f, 48.0f, std::min(260.0f, std::max(48.0f, avail * 0.45f)));
+  const float channelW = std::max(96.0f, std::min(144.0f, avail - parentW - 24.0f));
+  auto colFolded = [&](size_t i) {
+    return a.playlist.liveCompactAll || a.playlist.liveCollapsed.count(channels[i]) > 0;
+  };
+  auto colW = [&](size_t i) { return colFolded(i) ? 60.0f : channelW; };
+  const ImGuiTableFlags flags = ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV |
+                                ImGuiTableFlags_BordersOuterV | ImGuiTableFlags_SizingFixedFit;
+  const float tableH = ImGui::GetContentRegionAvail().y;
+  if (!ImGui::BeginTable("##livegrid", 1 + static_cast<int>(channels.size()), flags, ImVec2(0, std::max(80.0f, tableH)))) return;
+  ImGui::TableSetupColumn("patterns", ImGuiTableColumnFlags_WidthFixed, parentW);
+  for (size_t i = 0; i < channels.size(); ++i) {
+    const std::string id = "##lc" + std::to_string(i);
+    ImGui::TableSetupColumn(id.c_str(), ImGuiTableColumnFlags_WidthFixed, colW(i));
+  }
+  ImGui::TableSetupScrollFreeze(1, 1);
+  ImGui::TableNextRow(ImGuiTableRowFlags_Headers, 24.0f);
+  ImGui::TableSetColumnIndex(0);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(theme::vec(P.textDim), "%s", theme::fitText(i18n::tr("Pattern"), parentW - 6.0f));
+  for (size_t i = 0; i < channels.size(); ++i) {
+    ImGui::TableSetColumnIndex(1 + static_cast<int>(i));
+    liveChannelHeader(a, channels[i], colW(i), colFolded(i), a.playlist.liveCompactAll, g);
+  }
+  ImGuiListClipper clip;
+  clip.Begin(static_cast<int>(song.patterns.size()), 24.0f);
+  while (clip.Step()) {
+    for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+      ImGui::TableNextRow(0, 24.0f);
+      ImGui::TableSetColumnIndex(0);
+      liveParentCell(a, song.patterns[static_cast<size_t>(i)], g);
+      for (size_t c = 0; c < channels.size(); ++c) {
+        ImGui::TableSetColumnIndex(1 + static_cast<int>(c));
+        liveChildCell(a, song.patterns[static_cast<size_t>(i)], channels[c], g, colFolded(c));
+      }
+    }
+  }
+  // A new variation of each column, right under the pattern cells.
+  ImGui::TableNextRow(0, 22.0f);
+  ImGui::TableSetColumnIndex(0);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(theme::vec(P.textFaint), "%s", i18n::tr("Variations"));
+  for (size_t c = 0; c < channels.size(); ++c) {
+    ImGui::TableSetColumnIndex(1 + static_cast<int>(c));
+    ImGui::PushID(static_cast<int>(channels[c]));
+    const float cw = colW(c);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (cw - 18.0f) * 0.5f));
+    if (ImGui::Button("+##newvar", ImVec2(18, 18))) addVariation(channels[c]);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr("New variation of this channel's layer"));
+    ImGui::PopID();
+  }
+  // Keep the strip at the bottom of the window (not right under the last clip): a spacer row
+  // takes whatever room the pattern rows left.
+  constexpr float kFooterH = 150.0f;
+  const float rowsEnd = ImGui::GetCursorPosY();
+  const float gap = std::max(10.0f, tableH - kFooterH - rowsEnd - 4.0f);
+  ImGui::TableNextRow(0, gap);
+  ImGui::TableSetColumnIndex(0);
+  ImGui::Dummy(ImVec2(0, gap));
+  // The level strip of every channel: volume and meter, mute, stop, style and FX.
+  ImGui::TableNextRow(0, kFooterH);
+  ImGui::TableSetColumnIndex(0);
+  {
+    const ImVec2 q = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(q.x, q.y - 1), ImVec2(q.x + ImGui::GetContentRegionAvail().x, q.y - 1), P.lineStrong);
+  }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(theme::vec(P.textDim), "%s", i18n::tr("Level"));
+  for (size_t c = 0; c < channels.size(); ++c) {
+    ImGui::TableSetColumnIndex(1 + static_cast<int>(c));
+    liveChannelLevel(a, channels[c], colFolded(c));
+  }
+  ImGui::EndTable();
+}
+
+// K-278: the channel the piano roll shows for a pattern clip: the clip's own layer channel when set,
+// else the selected channel when it has notes in the pattern, else the clip track's linked instrument,
+// else the first channel with notes there (kNoId: the pattern has no notes).
 ObjectId patternNoteChannel(const App& a, const Song& s, const Clip& c) {
   const Pattern* p = c.kind == ClipKind::Pattern ? s.pattern(c.pattern) : nullptr;
   if (!p) return kNoId;
+  if (c.layerChannel != kNoId && s.channel(c.layerChannel)) return c.layerChannel;
   auto has = [&](ObjectId ch) {
     const auto it = p->notes.find(ch);
     return it != p->notes.end() && !it->second.empty();
@@ -1296,6 +1942,7 @@ namespace pickeraudition {
 struct State {
   bool on = false;
   ClipKind kind = ClipKind::Pattern;
+  ObjectId layer = kNoId;   // Pattern: the layer channel listened to alone (kNoId: the whole pattern)
   bool transport = false;  // a pattern: the transport was started for it
   PlayMode mode = PlayMode::Pattern;
   double seek = 0;
@@ -1309,7 +1956,7 @@ void stop(App& a) {
   if (!au.on) return;
   if (au.kind == ClipKind::Audio) a.stopPreview();
   else if (au.transport) {
-    a.engine.stop();
+    a.engine.stop();  // also lets go of the layer filter
     a.engine.setPattern(a.curPattern);
     if (a.engine.mode() != au.mode) a.engine.setMode(au.mode);
     if (au.seek > 0) a.engine.setPosition(static_cast<Tick>(std::llround(au.seek)), true);
@@ -1322,7 +1969,8 @@ void toggleItem(App& a) {
   if (ImGui::MenuItem(i18n::tr("Play sources while pressed"), nullptr, on)) a.settings.set("playlist.pickerAudition", !on);
   ui::Hint(i18n::tr("Pressing a pattern or audio source in this list plays it until the button is let go"));
 }
-void start(App& a, ClipKind kind, ObjectId id) {
+// `layer` (a pattern's child layer channel): listen to that layer alone; kNoId: the whole source.
+void start(App& a, ClipKind kind, ObjectId id, ObjectId layer = kNoId) {
   stop(a);
   if (!a.settings.getBool("playlist.pickerAudition")) return;
   const Song& s = a.doc.song();
@@ -1333,9 +1981,9 @@ void start(App& a, ClipKind kind, ObjectId id) {
     a.previewSample(ch->plugin.data);
     au.on = true, au.kind = kind;
   } else if (kind == ClipKind::Pattern && s.pattern(id) && !a.engine.playing()) {
-    au.on = true, au.kind = kind, au.transport = true, au.mode = a.engine.mode(), au.seek = a.engine.seekPosition();
+    au.on = true, au.kind = kind, au.layer = layer, au.transport = true, au.mode = a.engine.mode(), au.seek = a.engine.seekPosition();
     if (a.engine.mode() != PlayMode::Pattern) a.engine.setMode(PlayMode::Pattern);
-    a.engine.setPattern(id);
+    a.engine.setPattern(id, layer);
     a.engine.setPosition(0, false);
     a.engine.play();
   }
@@ -1349,14 +1997,18 @@ pltools::Source currentSource(App& a) {
     pltools::Source s{st.srcKind, st.srcId};
     if (pltools::sourceValid(a.doc.song(), s)) return s;
   }
-  return {ClipKind::Pattern, a.curPattern};
+  return {ClipKind::Pattern, a.curPattern, st.selLayerChannel};
 }
 
 void setSource(App& a, const pltools::Source& src) {
   a.playlist.srcKind = src.kind;
   a.playlist.srcId = src.id;
+  a.playlist.selLayerChannel = src.kind == ClipKind::Pattern ? src.layerChannel : kNoId;
   a.playlist.brushId = kNoId;  // J-118: a source picked by itself places its natural clip
-  if (src.kind == ClipKind::Pattern) a.selectPattern(src.id);
+  if (src.kind == ClipKind::Pattern) {
+    a.selectPattern(src.id);
+    if (src.layerChannel != kNoId) a.selectChannel(src.layerChannel);
+  }
   if (src.kind == ClipKind::Audio) a.selectChannel(src.id);
 }
 
@@ -1384,6 +2036,10 @@ void openSource(App& a, const pltools::Source& src) {
   }
   if (src.kind == ClipKind::Pattern) {
     a.selectPattern(src.id);
+    if (src.layerChannel != kNoId && a.doc.song().channel(src.layerChannel)) {
+      a.openPianoRoll(src.layerChannel);
+      return;
+    }
     a.showRack = true;
     a.focusWindow = "Channel rack";
   } else if (src.kind == ClipKind::Audio) {
@@ -1396,7 +2052,13 @@ void openSource(App& a, const pltools::Source& src) {
 std::string sourceName(const Song& s, const pltools::Source& src) {
   if (src.kind == ClipKind::Audio) return s.channel(src.id) ? s.channel(src.id)->name : "Audio";
   if (src.kind == ClipKind::Automation) return s.automation(src.id) ? s.automation(src.id)->name : "Automation";
-  return s.pattern(src.id) ? s.pattern(src.id)->name : "(none)";
+  const Pattern* p = s.pattern(src.id);
+  if (!p) return "(none)";
+  if (src.layerChannel != kNoId) {
+    const Channel* ch = s.channel(src.layerChannel);
+    return p->layerName(src.layerChannel, ch ? ch->name : "Layer");
+  }
+  return p->name;
 }
 
 // Pattern: step bars; audio: a wave; automation: a ramp with points. Each fitted by its ink into
@@ -2004,8 +2666,578 @@ bool devMenuTake(const char* id) {
   return true;
 }
 
+namespace {
+
+// Reusable clip source picker body (used both embedded inside Playlist and in the dockable "Clip sources" window).
+bool drawClipSourcePickerContent(App& a, float bandH, bool floating) {
+  if (liveGridMode(a)) {  // Live transport: the layer sequencer replaces the source list
+    drawLiveGrid(a, bandH, floating);
+    return ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+  }
+  const auto& P = pal();
+  const Song& s = a.doc.song();
+  PlaylistState& st = a.playlist;
+  const ImGuiIO& io = ImGui::GetIO();
+  // The pattern playing in Pattern mode (the transport, or a held audition): its rows carry a
+  // moving playhead, as the Live layer grid's cells do. A layer audition narrows it to one layer.
+  const bool patternPlaying = a.engine.mode() == PlayMode::Pattern && a.engine.playing();
+  const ObjectId playingPattern = patternPlaying ? a.engine.pattern() : kNoId;
+  const Pattern* playingPat = playingPattern != kNoId ? s.pattern(playingPattern) : nullptr;
+  const Tick playingLen = playingPat ? std::max<Tick>(1, s.patternContentLength(*playingPat)) : 0;
+  const pickeraudition::State& audition = pickeraudition::state();
+  const ObjectId auditionLayer = audition.on && audition.kind == ClipKind::Pattern ? audition.layer : kNoId;
+  const ImU32 playCol = theme::rgb(theme::role::kPlay);
+  // The playhead's place in a row showing `length` ticks (the engine's position wraps at the pattern).
+  auto playFraction = [&](Tick length) {
+    if (playingPattern == kNoId || length <= 0) return 0.0f;
+    double local = std::fmod(a.engine.position(), static_cast<double>(length));
+    if (local < 0) local += static_cast<double>(length);
+    return static_cast<float>(local / static_cast<double>(length));
+  };
+  {  // three filter tabs (J-38) + undock/dock button
+    ImDrawList* pdl = ImGui::GetWindowDrawList();
+    const ImVec2 q0 = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x, th = 22.0f, ty = std::round(q0.y + (bandH - th) * 0.5f) - 1;
+    const float dockBtnW = 20.0f;
+    const float segW = std::max(48.0f, w - dockBtnW - 3.0f);
+    const float tw = std::floor((segW - 4) / 3.0f);
+    pdl->AddRectFilled(ImVec2(q0.x, ty), ImVec2(q0.x + segW, ty + th), P.dark ? P.well : P.surface950, 5.0f);
+    pdl->AddRect(ImVec2(q0.x, ty), ImVec2(q0.x + segW, ty + th), theme::withAlpha(P.ink, P.dark ? 0.55f : 0.18f), 5.0f);
+    static const char* const tabHints[] = {"Pattern clip sources", "Audio clip sources (sample channels)", "Automation clip sources"};
+    static const ClipKind tabKinds[] = {ClipKind::Pattern, ClipKind::Audio, ClipKind::Automation};
+    bool openOpts = false;
+    for (int k = 0; k < 3; ++k) {
+      ImGui::PushID(k);
+      const ImVec2 c0(q0.x + 2 + static_cast<float>(k) * tw, ty + 2), c1(c0.x + tw, ty + th - 2);
+      devGeom.tabX[k] = (c0.x + c1.x) * 0.5f, devGeom.tabY = (c0.y + c1.y) * 0.5f;
+      ImGui::SetCursorScreenPos(c0);
+      if (ImGui::InvisibleButton("##tab", ImVec2(tw, th - 4))) st.pickerTab = k;
+      if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) openOpts = true;  // K-235: the list's options
+      const bool hov = ImGui::IsItemHovered(), on = st.pickerTab == k;
+      ui::Hint(tabHints[k]);
+      if (hov) ImGui::SetTooltip("%s", tabHints[k]);
+      if (on) pdl->AddRectFilled(c0, c1, P.dark ? P.surface600 : P.surface700, 3.5f);
+      else if (hov) pdl->AddRectFilled(c0, c1, theme::withAlpha(P.paper, P.dark ? 0.06f : 0.5f), 3.5f);
+      drawKindGlyph(pdl, tabKinds[k], ImVec2(std::round((c0.x + c1.x) * 0.5f), std::round((c0.y + c1.y) * 0.5f)), 12, on ? P.hot : hov ? P.text : P.textDim);
+      ImGui::PopID();
+    }
+    // Undock / dock-back button next to the tabs.
+    const ImVec2 d0(q0.x + segW + 3.0f, ty + 1.0f), d1(d0.x + dockBtnW, ty + th - 1.0f);
+    ImGui::SetCursorScreenPos(d0);
+    if (ImGui::InvisibleButton("##pickdock", ImVec2(d1.x - d0.x, d1.y - d0.y))) {
+      a.later([&a, floating] { a.playlist.pickerFloating = !floating; });
+    }
+    const bool dhov = ImGui::IsItemHovered();
+    pdl->AddRectFilled(d0, d1, dhov ? P.surface700 : (P.dark ? P.well : P.surface950), 4.0f);
+    pdl->AddRect(d0, d1, theme::withAlpha(P.ink, P.dark ? 0.45f : 0.16f), 4.0f);
+    const ImVec2 dc(std::round((d0.x + d1.x) * 0.5f), std::round((d0.y + d1.y) * 0.5f));
+    const ImU32 dcol = dhov ? P.hot : P.textDim;
+    pdl->AddRect(ImVec2(dc.x - 4.5f, dc.y - 3.5f), ImVec2(dc.x + 2.5f, dc.y + 4.0f), dcol, 1.0f, 0, 1.1f);
+    if (!floating) {  // pop-out arrow (undock into dockable "Clip sources" window)
+      pdl->AddLine(ImVec2(dc.x - 0.5f, dc.y + 0.5f), ImVec2(dc.x + 5.0f, dc.y - 5.0f), dcol, 1.3f);
+      pdl->AddLine(ImVec2(dc.x + 1.5f, dc.y - 5.0f), ImVec2(dc.x + 5.0f, dc.y - 5.0f), dcol, 1.3f);
+      pdl->AddLine(ImVec2(dc.x + 5.0f, dc.y - 5.0f), ImVec2(dc.x + 5.0f, dc.y - 1.5f), dcol, 1.3f);
+    } else {  // arrow inward (dock back into Playlist)
+      pdl->AddLine(ImVec2(dc.x + 5.0f, dc.y - 5.0f), ImVec2(dc.x - 0.5f, dc.y + 0.5f), dcol, 1.3f);
+      pdl->AddLine(ImVec2(dc.x - 0.5f, dc.y - 3.0f), ImVec2(dc.x - 0.5f, dc.y + 0.5f), dcol, 1.3f);
+      pdl->AddLine(ImVec2(dc.x - 0.5f, dc.y + 0.5f), ImVec2(dc.x + 3.0f, dc.y + 0.5f), dcol, 1.3f);
+    }
+    if (dhov) ImGui::SetTooltip("%s", i18n::tr(floating ? "Dock back into Playlist" : "Undock Clip sources window (can be floated or docked anywhere)"));
+    if (openOpts) ImGui::OpenPopup("##pickopts");
+    if (ImGui::BeginPopup("##pickopts")) {
+      pickeraudition::toggleItem(a);
+      ImGui::Separator();
+      if (ImGui::MenuItem(i18n::tr(floating ? "Dock in Playlist" : "Undock to separate window")))
+        a.later([&a, floating] { a.playlist.pickerFloating = !floating; });
+      ImGui::EndPopup();
+    }
+    // The corner's bottom rule continues under the tabs.
+    pdl->AddLine(ImVec2(q0.x - theme::kS1, q0.y + bandH - 1), ImVec2(q0.x + w + theme::kS1, q0.y + bandH - 1), P.dark ? P.ink : P.lineStrong);
+    ImGui::SetCursorScreenPos(q0);
+    ImGui::Dummy(ImVec2(w, bandH - ImGui::GetStyle().ItemSpacing.y));
+  }
+  const float rowH = 22.0f;
+  // Rows: a mini clip (colour strip + name) like the clips they place.
+  // J-82: the selection belongs to one tab.
+  static int selTab = -1;
+  if (selTab != st.pickerTab) st.pickerSel.clear(), selTab = st.pickerTab;
+  static ObjectId anchor = kNoId;  // Shift+click range start
+  const std::vector<ObjectId> rows = pickerRows(s, st.pickerTab);
+  devGeom.rows.clear();
+  devGeom.layerRows.clear();
+  // `name` is a copy: a row's menu may make a whole-song edit that replaces the list it came from.
+  auto pickerRow = [&](const pltools::Source& ps, const std::string name, Rgb color, const char* hint, const std::function<void()>& menu) {
+    ImVec2 q = ImGui::GetCursorScreenPos();
+    const bool sel = currentSource(a) == ps || st.pickerSel.count(ps.id) > 0;
+    float w = ImGui::GetContentRegionAvail().x;
+    const float chevPad = ps.kind == ClipKind::Pattern ? 16.0f : 0.0f;
+    bool exp = false;
+    bool chov = false;
+    ImVec2 cv0(q.x + 4, q.y), cv1(q.x + 4 + chevPad, q.y + rowH);
+    if (ps.kind == ClipKind::Pattern) {
+      const Pattern* patPtr = s.pattern(ps.id);
+      exp = patPtr && patPtr->expanded;
+      ImGui::SetCursorScreenPos(cv0);
+      if (ImGui::InvisibleButton("##pexp", ImVec2(chevPad, rowH))) {
+        a.doc.setPatternExpanded(ps.id, !exp);
+      }
+      chov = ImGui::IsItemHovered();
+      if (chov) ImGui::SetTooltip("%s", i18n::tr(exp ? "Collapse pattern layers" : "Expand pattern layers"));
+    }
+    ImGui::SetCursorScreenPos(ImVec2(q.x + chevPad, q.y));
+    const size_t rowIdx = devGeom.rows.size();
+    devGeom.rows.push_back({static_cast<unsigned>(ps.id), q.x + w * 0.5f, q.y + rowH * 0.5f});
+    if (ps.kind == ClipKind::Pattern) devGeom.rows.back().chevX = (cv0.x + cv1.x) * 0.5f, devGeom.rows.back().chevY = (cv0.y + cv1.y) * 0.5f;
+    if (ImGui::InvisibleButton("##pp", ImVec2(std::max(1.0f, w - chevPad), rowH))) {
+      st.pickerFocus = true;
+      if (io.KeyShift && anchor != kNoId) {  // range from the anchor
+        auto i0 = std::find(rows.begin(), rows.end(), anchor), i1 = std::find(rows.begin(), rows.end(), ps.id);
+        if (i0 != rows.end() && i1 != rows.end()) {
+          if (i0 > i1) std::swap(i0, i1);
+          st.pickerSel = std::set<ObjectId>(i0, i1 + 1);
+        }
+      } else if (io.KeyCtrl || io.KeySuper) {  // add / remove one row
+        const pltools::Source cur = currentSource(a);
+        if (st.pickerSel.empty() && cur.kind == ps.kind) st.pickerSel.insert(cur.id);
+        if (!st.pickerSel.erase(ps.id)) st.pickerSel.insert(ps.id);
+        anchor = ps.id;
+      } else {
+        st.pickerSel = {ps.id};
+        anchor = ps.id;
+        setSource(a, ps);
+      }
+    }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+      st.pickerFocus = true;
+      if (!st.pickerSel.count(ps.id)) st.pickerSel = {ps.id}, anchor = ps.id;
+    }
+    // K-235: pressing a row auditions its source until the button is let go (or another row
+    // is pressed): an audio source plays its sample, a pattern plays from its start while the
+    // transport is stopped (the transport's mode and position come back after).
+    if (ImGui::IsItemActivated() && !io.KeyShift && !io.KeyCtrl && !io.KeySuper) pickeraudition::start(a, ps.kind, ps.id);
+    if (ImGui::IsItemDeactivated()) pickeraudition::stop(a);
+    const bool hov = ImGui::IsItemHovered();
+
+    if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) openSource(a, ps);
+    if (ImGui::BeginDragDropSource()) {
+      const ClipSrcPayload pl{static_cast<int>(ps.kind), ps.id};
+      ImGui::SetDragDropPayload("GL_CLIPSRC", &pl, sizeof pl);
+      ui::DragPreview(ps.kind == ClipKind::Audio ? ui::Icon::Wave : ui::Icon::Pattern, name.c_str(), theme::content(color));
+      ImGui::EndDragDropSource();
+    }
+    if (ImGui::BeginPopupContextItem("##pmenu")) {
+      menu();
+      if (ps.kind != ClipKind::Automation) ImGui::Separator(), pickeraudition::toggleItem(a);  // K-235
+      ImGui::EndPopup();
+    }
+    ImDrawList* pdl = ImGui::GetWindowDrawList();
+    const ImU32 pc = theme::rgb(color);
+    pdl->AddRectFilled(q, ImVec2(q.x + w, q.y + rowH), sel ? theme::mix(P.surface700, pc, 0.18f) : hov ? P.surface700 : theme::withAlpha(P.surface800, 0.55f),
+                       theme::kRadiusSm);
+    pdl->AddRectFilled(q, ImVec2(q.x + 4, q.y + rowH), pc, theme::kRadiusSm, ImDrawFlags_RoundCornersLeft);
+    // The pattern's notes under the name, as its playlist clips draw them (a faint ink, so the
+    // name stays the row's first read).
+    if (ps.kind == ClipKind::Pattern)
+      if (const Pattern* pp = s.pattern(ps.id))
+        drawMidiPreview(pdl, s, *pp, ImVec2(q.x + 6, q.y + 2), ImVec2(q.x + w - 3, q.y + rowH - 2), kNoId,
+                        theme::withAlpha(theme::clipInk(pc), 0.55f));
+    if (sel) pdl->AddRect(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(P.hot, 0.55f), theme::kRadiusSm);
+    if (ps.kind == ClipKind::Pattern) {
+      if (ImU32 fc = 0; const float fl = collabui::hasFlash(a) ? collabui::flash(a, collabchat::patternFlashKey(ps.id), &fc) : 0.0f) {
+        pdl->AddRectFilled(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(fc, 0.24f * fl), theme::kRadiusSm);
+        pdl->AddRect(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(fc, 0.90f * fl), theme::kRadiusSm, 0, 2.0f);
+      }
+      // The playhead of the pattern playing now (an audition or the transport): a moving line and
+      // a light trail along the row's foot.
+      if (playingPattern == ps.id) {
+        const float frac = playFraction(playingLen);
+        livePlayhead(pdl, q, ImVec2(q.x + w, q.y + rowH), frac, playCol);
+        devGeom.rows[rowIdx].play = frac;
+      }
+    }
+    // Draw the expandable/collapsible chevron triangle (hit-tested above, non-overlapping with ##pp).
+    if (ps.kind == ClipKind::Pattern) {
+      const ImVec2 cc((cv0.x + cv1.x) * 0.5f, (cv0.y + cv1.y) * 0.5f);
+      const ImU32 ccol = chov ? P.hot : P.textDim;
+      if (exp) {
+        pdl->AddTriangleFilled(ImVec2(cc.x - 3.5f, cc.y - 2.0f), ImVec2(cc.x + 3.5f, cc.y - 2.0f), ImVec2(cc.x, cc.y + 3.0f), ccol);
+      } else {
+        pdl->AddTriangleFilled(ImVec2(cc.x - 2.0f, cc.y - 3.5f), ImVec2(cc.x + 3.0f, cc.y), ImVec2(cc.x - 2.0f, cc.y + 3.5f), ccol);
+      }
+    }
+    theme::textEllipsis(pdl, a.fontRegular, theme::kFontCaption + 1, ImVec2(q.x + 8 + chevPad, std::round(q.y + (rowH - 13) * 0.5f) - 1),
+                        w - 14 - chevPad, sel && P.dark ? P.paper : P.text, name.c_str());
+    ui::Hint(hint);
+  };
+  const float childRowH = 20.0f;
+  const float eyeRowH = 18.0f;
+  static ObjectId gRenameLayerPat = kNoId, gRenameLayerCh = kNoId;
+  static char gRenameLayerBuf[128] = "";
+  auto layerRow = [&](const Pattern& p, const Channel& ch, bool hasData, bool lastRow) {
+    const ObjectId pid = p.id, cid = ch.id;
+    const std::string lname = p.layerName(cid, ch.name);
+    const std::string shownName = lname + " (" + p.name + ")";  // the layer, and the pattern it belongs to
+    const Rgb lcolor = p.layerColor(cid, ch.color);
+    const bool lmuted = p.isLayerMuted(cid);
+    const bool gmuted = ch.muted;
+    const bool effMuted = lmuted || gmuted;
+    const pltools::Source lps{ClipKind::Pattern, pid, cid};
+    const bool sel = currentSource(a) == lps;
+    const ImVec2 q = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float indent = 16.0f;
+    const float x0 = q.x + indent, rw = std::max(24.0f, w - indent);
+    const float muteW = 18.0f;
+    ImDrawList* pdl = ImGui::GetWindowDrawList();
+    // Subtle hierarchy guide line linking child rows to their parent pattern.
+    const ImU32 guideCol = theme::withAlpha(P.lineStrong, 0.55f);
+    const float gx = q.x + 9.5f;
+    pdl->AddLine(ImVec2(gx, q.y - 2.0f), ImVec2(gx, lastRow ? q.y + childRowH * 0.5f : q.y + childRowH + 2.0f), guideCol, 1.0f);
+    pdl->AddLine(ImVec2(gx, q.y + childRowH * 0.5f), ImVec2(x0 - 1.0f, q.y + childRowH * 0.5f), guideCol, 1.0f);
+    ImGui::SetCursorScreenPos(ImVec2(x0, q.y));
+    if (ImGui::InvisibleButton("##plrow", ImVec2(std::max(12.0f, rw - muteW - 2.0f), childRowH))) {
+      st.pickerFocus = true;
+      st.pickerSel = {pid};
+      anchor = pid;
+      setSource(a, lps);
+    }
+    // As a parent source: holding the row listens to this layer alone until the button is let go.
+    if (ImGui::IsItemActivated() && !io.KeyShift && !io.KeyCtrl && !io.KeySuper) pickeraudition::start(a, ClipKind::Pattern, pid, cid);
+    if (ImGui::IsItemDeactivated()) pickeraudition::stop(a);
+    const size_t layerIdx = devGeom.layerRows.size();
+    devGeom.layerRows.push_back({static_cast<unsigned>(pid), static_cast<unsigned>(cid),
+                                 x0 + std::max(12.0f, rw - muteW - 2.0f) * 0.5f, q.y + childRowH * 0.5f});
+    const bool hov = ImGui::IsItemHovered();
+    if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      a.selectPattern(pid);
+      a.openPianoRoll(cid);
+    }
+    if (ImGui::BeginDragDropSource()) {
+      const ClipSrcPayload pl{static_cast<int>(ClipKind::Pattern), pid, cid};
+      ImGui::SetDragDropPayload("GL_CLIPSRC", &pl, sizeof pl);
+      ui::DragPreview(ui::Icon::Pattern, lname.c_str(), theme::content(lcolor));
+      ImGui::EndDragDropSource();
+    }
+    if (ImGui::BeginPopupContextItem("##plmenu")) {
+      if (ImGui::MenuItem(i18n::tr("Open in Piano roll"))) {
+        a.selectPattern(pid);
+        a.openPianoRoll(cid);
+      }
+      if (ImGui::MenuItem(i18n::tr(lmuted ? "Unmute layer" : "Mute layer"))) {
+        a.doc.setPatternLayerMuted(pid, cid, !lmuted);
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem(i18n::tr("Rename layer..."))) {
+        gRenameLayerPat = pid;
+        gRenameLayerCh = cid;
+        std::snprintf(gRenameLayerBuf, sizeof gRenameLayerBuf, "%s", lname.c_str());
+        ImGui::OpenPopup("##lrenpop");
+      }
+      if (ImGui::BeginMenu(i18n::tr("Layer colour"))) {
+        static const Rgb kSwatches[] = {0xE05A47, 0xE8943A, 0xE0C341, 0x6E9F4B, 0x3FA38E, 0x4E8CD6, 0x8C6AD6, 0xD662A2};
+        for (int k = 0; k < 8; ++k) {
+          ImGui::PushID(k);
+          ImVec4 col = ImGui::ColorConvertU32ToFloat4(theme::rgb(kSwatches[k]));
+          if (ImGui::ColorButton("##sw", col, ImGuiColorEditFlags_NoTooltip, ImVec2(18, 18))) {
+            a.doc.setPatternLayerColor(pid, cid, kSwatches[k], true);
+            ImGui::CloseCurrentPopup();
+          }
+          if (k != 3 && k != 7) ImGui::SameLine();
+          ImGui::PopID();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(i18n::tr("Reset to channel colour"))) {
+          a.doc.setPatternLayerColor(pid, cid, 0, false);
+        }
+        ImGui::EndMenu();
+      }
+      if (hasData) {
+        ImGui::Separator();
+        if (ImGui::MenuItem(i18n::tr("Delete layer"))) {
+          a.later([&a, pid, cid] { a.doc.removePatternLayer(pid, cid); });
+        }
+        ui::Hint("Removes only this layer's pattern data and clips. The channel and instrument are kept.");
+      }
+      ImGui::EndPopup();
+    }
+    // Direct rename popup for the layer (never modifies Channel::name).
+    if (gRenameLayerPat == pid && gRenameLayerCh == cid && !ImGui::IsPopupOpen("##lrenpop")) {
+      ImGui::OpenPopup("##lrenpop");
+    }
+    if (ImGui::BeginPopup("##lrenpop")) {
+      ImGui::TextUnformatted(i18n::tr("Layer name (leave empty for channel name)"));
+      if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+      const bool enter = ImGui::InputText("##lname", gRenameLayerBuf, sizeof gRenameLayerBuf, ImGuiInputTextFlags_EnterReturnsTrue);
+      if (enter || ImGui::Button(i18n::tr("OK"))) {
+        a.doc.setPatternLayerName(pid, cid, gRenameLayerBuf);
+        gRenameLayerPat = gRenameLayerCh = kNoId;
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();
+      if (ImGui::Button(i18n::tr("Cancel"))) {
+        gRenameLayerPat = gRenameLayerCh = kNoId;
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::EndPopup();
+    }
+    const ImU32 pc = theme::rgb(lcolor);
+    const float dimAlpha = !hasData ? 0.38f : effMuted ? 0.48f : 1.0f;
+    pdl->AddRectFilled(ImVec2(x0, q.y), ImVec2(x0 + rw, q.y + childRowH),
+                       sel ? theme::mix(P.surface700, pc, 0.16f) : hov ? P.surface700 : theme::withAlpha(P.surface800, 0.42f * dimAlpha),
+                       theme::kRadiusSm);
+    pdl->AddRectFilled(ImVec2(x0, q.y), ImVec2(x0 + 3.5f, q.y + childRowH), theme::withAlpha(pc, dimAlpha), theme::kRadiusSm,
+                       ImDrawFlags_RoundCornersLeft);
+    // This layer's notes under its name, in the parent pattern's time (the same scale as the
+    // parent row and the playlist's clips).
+    drawMidiPreview(pdl, s, p, ImVec2(x0 + 4, q.y + 1), ImVec2(x0 + rw - muteW - 3, q.y + childRowH - 1), cid,
+                    theme::withAlpha(theme::clipInk(pc), hasData ? 0.55f : 0.28f));
+    if (sel) pdl->AddRect(ImVec2(x0, q.y), ImVec2(x0 + rw, q.y + childRowH), theme::withAlpha(P.hot, 0.55f), theme::kRadiusSm);
+    // The playhead on the layer's own loop (its step loop when it has one), while it sounds:
+    // the whole pattern playing, or this layer held for an audition.
+    if (playingPattern == p.id && (auditionLayer == kNoId || auditionLayer == cid)) {
+      Tick layerLen = playingLen;
+      const size_t layerSteps = static_cast<size_t>(p.bars) * static_cast<size_t>(p.stepsPerBar);
+      if (auto it = p.stepLoop.find(cid); it != p.stepLoop.end() && it->second > 0 && static_cast<size_t>(it->second) < layerSteps)
+        layerLen = std::max<Tick>(1, static_cast<Tick>(it->second) * std::max<Tick>(1, s.ticksPerStep(p)));
+      const float frac = playFraction(layerLen);
+      livePlayhead(pdl, ImVec2(x0, q.y), ImVec2(x0 + rw, q.y + childRowH), frac, playCol);
+      devGeom.layerRows[layerIdx].play = frac;
+    }
+    const ImU32 tcol = !hasData ? theme::withAlpha(P.textDim, 0.65f) : effMuted ? P.textDim : (sel && P.dark ? P.paper : P.text);
+    theme::textEllipsis(pdl, a.fontRegular, theme::kFontCaption, ImVec2(x0 + 9, std::round(q.y + (childRowH - 12) * 0.5f) - 1),
+                        rw - muteW - 14.0f, tcol, shownName.c_str());
+    // Direct mute/unmute toggle right on the row (no context menu required).
+    const ImVec2 mb0(x0 + rw - muteW - 1.0f, q.y + 2.0f), mb1(x0 + rw - 2.0f, q.y + childRowH - 2.0f);
+    ImGui::SetCursorScreenPos(mb0);
+    if (ImGui::InvisibleButton("##plmute", ImVec2(mb1.x - mb0.x, mb1.y - mb0.y))) {
+      a.doc.setPatternLayerMuted(pid, cid, !lmuted);
+    }
+    const bool mhov = ImGui::IsItemHovered();
+    const ImU32 mbg = lmuted ? theme::withAlpha(0xD85040, mhov ? 0.95f : 0.80f)
+                      : gmuted ? theme::withAlpha(P.surface600, mhov ? 0.95f : 0.75f)
+                      : mhov ? P.surface600 : theme::withAlpha(P.surface800, 0.35f);
+    pdl->AddRectFilled(mb0, mb1, mbg, 3.0f);
+    const ImU32 mfg = lmuted ? IM_COL32(255, 255, 255, 255) : gmuted ? P.hot : P.textDim;
+    const ImVec2 msz = a.fontBold->CalcTextSizeA(theme::kFontLabel - 1.0f, FLT_MAX, 0.0f, "M");
+    pdl->AddText(a.fontBold, theme::kFontLabel - 1.0f,
+                 ImVec2(std::round((mb0.x + mb1.x - msz.x) * 0.5f), std::round((mb0.y + mb1.y - msz.y) * 0.5f)), mfg, "M");
+    if (mhov) {
+      if (lmuted && gmuted)
+        ImGui::SetTooltip("%s", i18n::tr("Layer muted & channel globally muted — click to unmute this layer (channel stays muted)"));
+      else if (lmuted)
+        ImGui::SetTooltip("%s", i18n::tr("Layer muted in this pattern — click to unmute"));
+      else if (gmuted)
+        ImGui::SetTooltip("%s", i18n::tr("Channel globally muted in Channel rack — click to also mute this layer"));
+      else
+        ImGui::SetTooltip("%s", i18n::tr("Mute layer in this pattern"));
+    }
+    ImGui::SetCursorScreenPos(ImVec2(q.x, q.y + childRowH + ImGui::GetStyle().ItemSpacing.y));
+    ui::Hint(hasData ? "Click: select layer · hold: listen to it alone · drag into playlist · double-click: Piano roll · M: mute layer · right-click: options"
+                     : "Empty layer · double-click: open Piano roll to add notes · M: mute layer");
+  };
+  int shown = 0;
+  // J-208: on the pattern tab a centred "+" follows the last pattern and makes a new one,
+  // as the New pattern command does. When the rows run past the panel it stays on the
+  // panel's bottom edge (submitted first there, so it takes the pointer over the rows).
+  devGeom.plusX = devGeom.plusY = 0;
+  const float plusS = rowH - 2;
+  auto plusButton = [&](ImVec2 at, bool pinned) {
+    const float w = ImGui::GetContentRegionAvail().x;
+    ImDrawList* pdl = ImGui::GetWindowDrawList();
+    const ImVec2 back = ImGui::GetCursorScreenPos();
+    if (pinned) {  // a footer band in the panel's colour, so the rows pass under it
+      pdl->AddRectFilled(ImVec2(at.x - theme::kS1, at.y - 3), ImVec2(at.x + w + theme::kS1, at.y + plusS + theme::kS1), P.surface900);
+      pdl->AddLine(ImVec2(at.x, at.y - 3), ImVec2(at.x + w, at.y - 3), theme::withAlpha(P.line, 0.8f));
+    }
+    const ImVec2 c(std::round(at.x + w * 0.5f), std::round(at.y + plusS * 0.5f));
+    devGeom.plusX = c.x, devGeom.plusY = c.y;
+    ImGui::SetCursorScreenPos(ImVec2(c.x - plusS * 0.5f, at.y));
+    if (ui::IconButton("##newpat", ui::Icon::Plus, false, plusS, "New pattern: adds one after the last and selects it")) {
+      const ObjectId id = a.doc.addPattern(ops::nextPatternName(a.doc.song()));
+      if (id) {
+        setSource(a, {ClipKind::Pattern, id});
+        st.pickerSel = {id};
+        anchor = id;
+        st.pickerFocus = true;
+      }
+    }
+    if (pinned) {  // the band's sides take the clicks too (no row under them)
+      ImGui::SetCursorScreenPos(ImVec2(at.x, at.y - 3));
+      ImGui::SetNextItemAllowOverlap();
+      ImGui::InvisibleButton("##newpatband", ImVec2(w, plusS + 3));
+    }
+    if (pinned) ImGui::SetCursorScreenPos(back);
+  };
+  bool plusPinned = false;
+  if (st.pickerTab == 0 && !s.patterns.empty()) {
+    const float sp = ImGui::GetStyle().ItemSpacing.y;
+    const float top = ImGui::GetCursorScreenPos().y;
+    float totalH = 2.0f;
+    for (const auto& p : s.patterns) {
+      totalH += rowH + sp;
+      if (p.expanded) {
+        const auto lch = patternLayerChannels(s, p, p.showEmptyLayers);
+        totalH += static_cast<float>(lch.size()) * (childRowH + sp) + (eyeRowH + sp);
+      }
+    }
+    const float end = top + totalH;
+    const float bottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y - ImGui::GetStyle().WindowPadding.y;
+    if (end + plusS > bottom) {
+      plusPinned = true;
+      ImDrawList* pdl = ImGui::GetWindowDrawList();
+      pdl->ChannelsSplit(2);  // the footer is drawn over the rows that follow
+      pdl->ChannelsSetCurrent(1);
+      plusButton(ImVec2(ImGui::GetCursorScreenPos().x, std::max(top, bottom - plusS)), true);
+      pdl->ChannelsSetCurrent(0);
+    }
+  }
+  const uint64_t pickRev = a.doc.revision();
+  if (st.pickerTab == 0) {
+    for (size_t i = 0, n = s.patterns.size(); i < n && a.doc.revision() == pickRev; ++i) {  // a menu's edit: the rest next frame
+      const auto& p = s.patterns[i];
+      ImGui::PushID(static_cast<int>(p.id));
+      const ObjectId pid = p.id;
+      pickerRow({ClipKind::Pattern, p.id}, p.name, p.color,
+                "Click: current source \xC2\xB7 chevron: expand layers \xC2\xB7 drag into the playlist \xC2\xB7 double-click: edit \xC2\xB7 right-click: menu",
+                [&a, pid]() { patternSourceMenu(a, pid); });
+      if (p.expanded && a.doc.revision() == pickRev) {
+        const std::vector<ObjectId> lch = patternLayerChannels(s, p, p.showEmptyLayers);
+        for (size_t j = 0; j < lch.size() && a.doc.revision() == pickRev; ++j) {
+          const Channel* ch = s.channel(lch[j]);
+          if (!ch) continue;
+          ImGui::PushID(static_cast<int>(ch->id));
+          layerRow(p, *ch, patternLayerHasData(p, ch->id), j + 1 == lch.size());
+          ImGui::PopID();
+        }
+        // Eye visibility control at the bottom of the expanded child list.
+        if (a.doc.revision() == pickRev) {
+          const ImVec2 eq = ImGui::GetCursorScreenPos();
+          const float ew = ImGui::GetContentRegionAvail().x;
+          const float ex0 = eq.x + 16.0f, erw = std::max(24.0f, ew - 16.0f);
+          ImGui::SetCursorScreenPos(ImVec2(ex0, eq.y));
+          if (ImGui::InvisibleButton("##peye", ImVec2(erw, eyeRowH))) {
+            a.doc.setPatternShowEmptyLayers(pid, !p.showEmptyLayers);
+          }
+          const bool ehov = ImGui::IsItemHovered();
+          ImDrawList* pdl = ImGui::GetWindowDrawList();
+          if (ehov) pdl->AddRectFilled(ImVec2(ex0, eq.y), ImVec2(ex0 + erw, eq.y + eyeRowH), theme::withAlpha(P.surface700, 0.65f), theme::kRadiusSm);
+          // Draw minimal eye / crossed-out eye glyph.
+          const ImVec2 ec(ex0 + 11.0f, eq.y + eyeRowH * 0.5f);
+          const ImU32 ecol = ehov ? P.hot : (p.showEmptyLayers ? P.text : P.textDim);
+          pdl->AddBezierQuadratic(ImVec2(ec.x - 6.0f, ec.y), ImVec2(ec.x, ec.y - 5.0f), ImVec2(ec.x + 6.0f, ec.y), ecol, 1.2f);
+          pdl->AddBezierQuadratic(ImVec2(ec.x - 6.0f, ec.y), ImVec2(ec.x, ec.y + 5.0f), ImVec2(ec.x + 6.0f, ec.y), ecol, 1.2f);
+          pdl->AddCircleFilled(ec, 1.8f, ecol);
+          if (!p.showEmptyLayers) pdl->AddLine(ImVec2(ec.x - 5.5f, ec.y + 4.5f), ImVec2(ec.x + 5.5f, ec.y - 4.5f), ecol, 1.3f);
+          const char* elabel = p.showEmptyLayers ? i18n::tr("Hide unused layers") : i18n::tr("Show all channels");
+          theme::textEllipsis(pdl, a.fontRegular, theme::kFontLabel, ImVec2(ex0 + 22.0f, std::round(eq.y + (eyeRowH - 11.0f) * 0.5f) - 1.0f),
+                              erw - 24.0f, ecol, elabel);
+          if (ehov)
+            ImGui::SetTooltip("%s", i18n::tr(p.showEmptyLayers ? "Showing all MIDI channels (click to show only active layers)"
+                                                               : "Unused layers hidden (click to show all MIDI channels)"));
+          ImGui::SetCursorScreenPos(ImVec2(eq.x, eq.y + eyeRowH + ImGui::GetStyle().ItemSpacing.y));
+        }
+      }
+      ImGui::PopID();
+      ++shown;
+    }
+  } else if (st.pickerTab == 1) {
+    for (size_t i = 0, n = s.channels.size(); i < n && a.doc.revision() == pickRev; ++i) {  // a menu's edit: the rest next frame
+      const auto& ch = s.channels[i];
+      if (!isAudioSource(ch)) continue;
+      ImGui::PushID(static_cast<int>(ch.id));
+      const ObjectId cid = ch.id;
+      pickerRow({ClipKind::Audio, ch.id}, ch.name, ch.color,
+                "Click: current source \xC2\xB7 Ctrl / Shift+click: select several \xC2\xB7 drag into the playlist \xC2\xB7 double-click: channel settings \xC2\xB7 right-click: menu",
+                [&a, cid]() { audioSourceMenu(a, cid); });
+      ImGui::PopID();
+      ++shown;
+    }
+  } else {
+    for (size_t i = 0, n = s.automations.size(); i < n && a.doc.revision() == pickRev; ++i) {  // a menu's edit: the rest next frame
+      const auto& ac = s.automations[i];
+      ImGui::PushID(static_cast<int>(ac.id));
+      const ObjectId aid = ac.id;
+      pickerRow({ClipKind::Automation, ac.id}, ac.name, ac.color,
+                "Click: current source \xC2\xB7 Ctrl / Shift+click: select several \xC2\xB7 drag into the playlist \xC2\xB7 double-click: edit \xC2\xB7 right-click: menu",
+                [&a, aid]() { automationSourceMenu(a, aid); });
+      ImGui::PopID();
+      ++shown;
+    }
+  }
+  if (shown == 0) {
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(theme::vec(P.textFaint), "%s",
+                       st.pickerTab == 1 ? "No audio yet: drop samples from the browser onto the playlist"
+                                         : st.pickerTab == 2 ? "No automation yet: right-click a control \xE2\x86\x92 Create automation clip"
+                                                             : "No patterns");
+    ImGui::PopTextWrapPos();
+  }
+  if (st.pickerTab == 0) {
+    if (plusPinned) {
+      ImGui::GetWindowDrawList()->ChannelsMerge();
+      ImGui::Dummy(ImVec2(0, plusS + 4));  // scrolled to the end, the last row sits above the "+"
+    } else {
+      ImGui::Dummy(ImVec2(0, 2));
+      plusButton(ImGui::GetCursorScreenPos(), false);
+    }
+  }
+  return ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+}
+
+}  // namespace
+
+void drawClipSourcesWindow(App& a) {
+  PlaylistState& st = a.playlist;
+  syncEditToggles(a);
+  // Live in Studio is the layer grid: the live area's old pads cannot launch over it.
+  a.engine.setLiveLayerOnly(liveGridMode(a));
+  // Live takes the Clip Sources window: entering it opens the window (and it goes back to the
+  // list when another transport mode comes).
+  {
+    static PlayMode last = PlayMode::Pattern;
+    const PlayMode now = a.engine.mode();
+    if (now == PlayMode::Live && last != PlayMode::Live) {
+      st.pickerOpen = true;
+      st.pickerFocus = true;
+      if (!livelook::active(a)) {  // Studio: the layer grid is Live
+        a.showLivePads = false;
+        if (!a.showPlaylist) st.pickerFloating = true;  // the Clip Sources window is the surface: show it on its own
+      }
+    }
+    last = now;
+  }
+  if (!st.pickerOpen || !st.pickerFloating) return;
+  const auto& P = pal();
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, liveGridMode(a) ? ImVec2(0, 0) : ImVec2(theme::kS1, theme::kS1));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(theme::kS2, 2));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::vec(P.surface900));
+  const bool vis = ui::BeginDockWindow("Clip sources", &st.pickerOpen, ImVec2(220, 480));
+  ImGui::PopStyleColor();
+  if (!vis) {
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    return;
+  }
+  if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) st.pickerFocus = true;
+  drawClipSourcePickerContent(a, 28.0f, true);
+  if (keys::pressed("playlist.delete") && st.pickerFocus && !st.pickerSel.empty() && !ImGui::GetIO().WantTextInput) {
+    const std::vector<ObjectId> sel(st.pickerSel.begin(), st.pickerSel.end());
+    a.later([&a, tab = st.pickerTab, sel] { requestDeleteSources(a, pickerKind(tab), sel); });
+  }
+  if (ImGui::BeginDragDropTarget()) {
+    browserui::acceptFileDrop(a, browse::DropTarget::Rack, {});
+    browserui::acceptPluginDrop(a, browse::DropTarget::Rack, {});
+    ImGui::EndDragDropTarget();
+  }
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+}
+
 void drawPlaylist(App& a) {
   ImVec4 clipsArrDrop(0, 0, 0, 0);  // K-406: where Clips' arrangement switcher goes (x, y, width, height), drawn last
+  devGeom.liveGrid = false;
+  devGeom.liveRows = devGeom.liveCols = 0;
   logicplug::autoFold(a);  // K-112B (checkpoint 46): the fold follows the layout every frame
   // C44-01: a selection never names a clip that is gone (an undone duplicate's id is handed out again
   // by the next new clip, which then started out selected).
@@ -2689,226 +3921,24 @@ void drawPlaylist(App& a) {
   }
 
   // ---------------- clip source picker (patterns / audio / automation) ----------------
-  const bool showPicker = st.pickerOpen && winW >= 560 && !liveLook && !lg;
+  const bool showPicker = st.pickerOpen && !st.pickerFloating && winW >= 560 && !liveLook && !lg;
   if (showPicker) {
-    const float pickerW = std::clamp(winW * 0.14f, 124.0f, 172.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(theme::kS1, theme::kS1));
+    // Live's layer grid needs room for its columns and strips; the source list stays narrow.
+    // The divider at its right edge resizes it (double-click: undock it).
+    const bool liveWide = liveGridMode(a);
+    const float pickMin = liveWide ? 220.0f : 124.0f;
+    const float pickMax = std::max(pickMin, winW * (liveWide ? 0.62f : 0.35f));
+    const float pickAuto = liveWide ? std::clamp(winW * 0.32f, 280.0f, 460.0f) : std::clamp(winW * 0.14f, 124.0f, 172.0f);
+    const float pickerW = std::clamp(st.pickerWidth > 0 ? st.pickerWidth : pickAuto, pickMin, pickMax);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, liveWide ? ImVec2(0, 0) : ImVec2(theme::kS1, theme::kS1));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(theme::kS2, 2));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::vec(P.surface900));
     ImGui::BeginChild("##picker", ImVec2(pickerW, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleColor();
-    {  // three filter tabs (J-38): one segmented control in the ruler band, so
-       // the list starts level with the first track and the corner's divider runs on
-      ImDrawList* pdl = ImGui::GetWindowDrawList();
-      const float bandH = 14.0f + 26.0f + meterui::laneHeight(a.doc.song()) + harmonyui::laneHeight(a, a.doc.song()) - theme::kS1;  // the ruler band (rulerH below) minus the child padding
-      const ImVec2 q0 = ImGui::GetCursorScreenPos();
-      const float w = ImGui::GetContentRegionAvail().x, th = 22.0f, ty = std::round(q0.y + (bandH - th) * 0.5f) - 1;
-      const float tw = std::floor((w - 4) / 3.0f);
-      pdl->AddRectFilled(ImVec2(q0.x, ty), ImVec2(q0.x + w, ty + th), P.dark ? P.well : P.surface950, 5.0f);
-      pdl->AddRect(ImVec2(q0.x, ty), ImVec2(q0.x + w, ty + th), theme::withAlpha(P.ink, P.dark ? 0.55f : 0.18f), 5.0f);
-      static const char* const tabHints[] = {"Pattern clip sources", "Audio clip sources (sample channels)", "Automation clip sources"};
-      static const ClipKind tabKinds[] = {ClipKind::Pattern, ClipKind::Audio, ClipKind::Automation};
-      bool openOpts = false;
-      for (int k = 0; k < 3; ++k) {
-        ImGui::PushID(k);
-        const ImVec2 c0(q0.x + 2 + static_cast<float>(k) * tw, ty + 2), c1(c0.x + tw, ty + th - 2);
-        devGeom.tabX[k] = (c0.x + c1.x) * 0.5f, devGeom.tabY = (c0.y + c1.y) * 0.5f;
-        ImGui::SetCursorScreenPos(c0);
-        if (ImGui::InvisibleButton("##tab", ImVec2(tw, th - 4))) st.pickerTab = k;
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) openOpts = true;  // K-235: the list's options
-        const bool hov = ImGui::IsItemHovered(), on = st.pickerTab == k;
-        ui::Hint(tabHints[k]);
-        if (hov) ImGui::SetTooltip("%s", tabHints[k]);
-        if (on) pdl->AddRectFilled(c0, c1, P.dark ? P.surface600 : P.surface700, 3.5f);
-        else if (hov) pdl->AddRectFilled(c0, c1, theme::withAlpha(P.paper, P.dark ? 0.06f : 0.5f), 3.5f);
-        drawKindGlyph(pdl, tabKinds[k], ImVec2(std::round((c0.x + c1.x) * 0.5f), std::round((c0.y + c1.y) * 0.5f)), 12, on ? P.hot : hov ? P.text : P.textDim);
-        ImGui::PopID();
-      }
-      if (openOpts) ImGui::OpenPopup("##pickopts");
-      if (ImGui::BeginPopup("##pickopts")) {
-        pickeraudition::toggleItem(a);
-        ImGui::EndPopup();
-      }
-      // The corner's bottom rule continues under the tabs.
-      pdl->AddLine(ImVec2(q0.x - theme::kS1, q0.y + bandH - 1), ImVec2(q0.x + w + theme::kS1, q0.y + bandH - 1), P.dark ? P.ink : P.lineStrong);
-      ImGui::SetCursorScreenPos(q0);
-      ImGui::Dummy(ImVec2(w, bandH - ImGui::GetStyle().ItemSpacing.y));
-    }
-    const float rowH = 22.0f;
-    // Rows: a mini clip (colour strip + name) like the clips they place.
-    // J-82: the selection belongs to one tab.
-    static int selTab = -1;
-    if (selTab != st.pickerTab) st.pickerSel.clear(), selTab = st.pickerTab;
-    static ObjectId anchor = kNoId;  // Shift+click range start
-    const std::vector<ObjectId> rows = pickerRows(s, st.pickerTab);
-    devGeom.rows.clear();
-    // `name` is a copy: a row's menu may make a whole-song edit that replaces the list it came from.
-    auto pickerRow = [&](const pltools::Source& ps, const std::string name, Rgb color, const char* hint, const std::function<void()>& menu) {
-      ImVec2 q = ImGui::GetCursorScreenPos();
-      const bool sel = currentSource(a) == ps || st.pickerSel.count(ps.id) > 0;
-      float w = ImGui::GetContentRegionAvail().x;
-      devGeom.rows.push_back({static_cast<unsigned>(ps.id), q.x + w * 0.5f, q.y + rowH * 0.5f});
-      if (ImGui::InvisibleButton("##pp", ImVec2(w, rowH))) {
-        st.pickerFocus = true;
-        if (io.KeyShift && anchor != kNoId) {  // range from the anchor
-          auto i0 = std::find(rows.begin(), rows.end(), anchor), i1 = std::find(rows.begin(), rows.end(), ps.id);
-          if (i0 != rows.end() && i1 != rows.end()) {
-            if (i0 > i1) std::swap(i0, i1);
-            st.pickerSel = std::set<ObjectId>(i0, i1 + 1);
-          }
-        } else if (io.KeyCtrl || io.KeySuper) {  // add / remove one row
-          const pltools::Source cur = currentSource(a);
-          if (st.pickerSel.empty() && cur.kind == ps.kind) st.pickerSel.insert(cur.id);
-          if (!st.pickerSel.erase(ps.id)) st.pickerSel.insert(ps.id);
-          anchor = ps.id;
-        } else {
-          st.pickerSel = {ps.id};
-          anchor = ps.id;
-          setSource(a, ps);
-        }
-      }
-      if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-        st.pickerFocus = true;
-        if (!st.pickerSel.count(ps.id)) st.pickerSel = {ps.id}, anchor = ps.id;
-      }
-      // K-235: pressing a row auditions its source until the button is let go (or another row
-      // is pressed): an audio source plays its sample, a pattern plays from its start while the
-      // transport is stopped (the transport's mode and position come back after).
-      if (ImGui::IsItemActivated() && !io.KeyShift && !io.KeyCtrl && !io.KeySuper) pickeraudition::start(a, ps.kind, ps.id);
-      if (ImGui::IsItemDeactivated()) pickeraudition::stop(a);
-      const bool hov = ImGui::IsItemHovered();
-
-      if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) openSource(a, ps);
-      if (ImGui::BeginDragDropSource()) {
-        const ClipSrcPayload pl{static_cast<int>(ps.kind), ps.id};
-        ImGui::SetDragDropPayload("GL_CLIPSRC", &pl, sizeof pl);
-        ui::DragPreview(ps.kind == ClipKind::Audio ? ui::Icon::Wave : ui::Icon::Pattern, name.c_str(), theme::content(color));
-        ImGui::EndDragDropSource();
-      }
-      if (ImGui::BeginPopupContextItem("##pmenu")) {
-        menu();
-        if (ps.kind != ClipKind::Automation) ImGui::Separator(), pickeraudition::toggleItem(a);  // K-235
-        ImGui::EndPopup();
-      }
-      ImDrawList* pdl = ImGui::GetWindowDrawList();
-      const ImU32 pc = theme::rgb(color);
-      pdl->AddRectFilled(q, ImVec2(q.x + w, q.y + rowH), sel ? theme::mix(P.surface700, pc, 0.18f) : hov ? P.surface700 : theme::withAlpha(P.surface800, 0.55f),
-                         theme::kRadiusSm);
-      pdl->AddRectFilled(q, ImVec2(q.x + 4, q.y + rowH), pc, theme::kRadiusSm, ImDrawFlags_RoundCornersLeft);
-      if (sel) pdl->AddRect(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(P.hot, 0.55f), theme::kRadiusSm);
-      if (ps.kind == ClipKind::Pattern) {
-        if (ImU32 fc = 0; const float fl = collabui::hasFlash(a) ? collabui::flash(a, collabchat::patternFlashKey(ps.id), &fc) : 0.0f) {
-          pdl->AddRectFilled(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(fc, 0.24f * fl), theme::kRadiusSm);
-          pdl->AddRect(q, ImVec2(q.x + w, q.y + rowH), theme::withAlpha(fc, 0.90f * fl), theme::kRadiusSm, 0, 2.0f);
-        }
-      }
-      theme::textEllipsis(pdl, a.fontRegular, theme::kFontCaption + 1, ImVec2(q.x + 12, std::round(q.y + (rowH - 13) * 0.5f) - 1), w - 18,
-                          sel && P.dark ? P.paper : P.text, name.c_str());
-      ui::Hint(hint);
-    };
-    int shown = 0;
-    // J-208: on the pattern tab a centred "+" follows the last pattern and makes a new one,
-    // as the New pattern command does. When the rows run past the panel it stays on the
-    // panel's bottom edge (submitted first there, so it takes the pointer over the rows).
-    devGeom.plusX = devGeom.plusY = 0;
-    const float plusS = rowH - 2;
-    auto plusButton = [&](ImVec2 at, bool pinned) {
-      const float w = ImGui::GetContentRegionAvail().x;
-      ImDrawList* pdl = ImGui::GetWindowDrawList();
-      const ImVec2 back = ImGui::GetCursorScreenPos();
-      if (pinned) {  // a footer band in the panel's colour, so the rows pass under it
-        pdl->AddRectFilled(ImVec2(at.x - theme::kS1, at.y - 3), ImVec2(at.x + w + theme::kS1, at.y + plusS + theme::kS1), P.surface900);
-        pdl->AddLine(ImVec2(at.x, at.y - 3), ImVec2(at.x + w, at.y - 3), theme::withAlpha(P.line, 0.8f));
-      }
-      const ImVec2 c(std::round(at.x + w * 0.5f), std::round(at.y + plusS * 0.5f));
-      devGeom.plusX = c.x, devGeom.plusY = c.y;
-      ImGui::SetCursorScreenPos(ImVec2(c.x - plusS * 0.5f, at.y));
-      if (ui::IconButton("##newpat", ui::Icon::Plus, false, plusS, "New pattern: adds one after the last and selects it")) {
-        const ObjectId id = a.doc.addPattern(ops::nextPatternName(a.doc.song()));
-        if (id) {
-          setSource(a, {ClipKind::Pattern, id});
-          st.pickerSel = {id};
-          anchor = id;
-          st.pickerFocus = true;
-        }
-      }
-      if (pinned) {  // the band's sides take the clicks too (no row under them)
-        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y - 3));
-        ImGui::SetNextItemAllowOverlap();
-        ImGui::InvisibleButton("##newpatband", ImVec2(w, plusS + 3));
-      }
-      if (pinned) ImGui::SetCursorScreenPos(back);
-    };
-    bool plusPinned = false;
-    if (st.pickerTab == 0 && !s.patterns.empty()) {
-      const float sp = ImGui::GetStyle().ItemSpacing.y;
-      const float top = ImGui::GetCursorScreenPos().y;
-      const float end = top + static_cast<float>(s.patterns.size()) * (rowH + sp) + 2;
-      const float bottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y - ImGui::GetStyle().WindowPadding.y;
-      if (end + plusS > bottom) {
-        plusPinned = true;
-        ImDrawList* pdl = ImGui::GetWindowDrawList();
-        pdl->ChannelsSplit(2);  // the footer is drawn over the rows that follow
-        pdl->ChannelsSetCurrent(1);
-        plusButton(ImVec2(ImGui::GetCursorScreenPos().x, std::max(top, bottom - plusS)), true);
-        pdl->ChannelsSetCurrent(0);
-      }
-    }
-    const uint64_t pickRev = a.doc.revision();
-    if (st.pickerTab == 0) {
-      for (size_t i = 0, n = s.patterns.size(); i < n && a.doc.revision() == pickRev; ++i) {  // a menu's edit: the rest next frame
-        const auto& p = s.patterns[i];
-        ImGui::PushID(static_cast<int>(p.id));
-        const ObjectId pid = p.id;
-        pickerRow({ClipKind::Pattern, p.id}, p.name, p.color, "Click: current source \xC2\xB7 drag into the playlist \xC2\xB7 double-click: edit \xC2\xB7 right-click: menu",
-                  [&a, pid]() { patternSourceMenu(a, pid); });
-        ImGui::PopID();
-        ++shown;
-      }
-    } else if (st.pickerTab == 1) {
-      for (size_t i = 0, n = s.channels.size(); i < n && a.doc.revision() == pickRev; ++i) {  // a menu's edit: the rest next frame
-        const auto& ch = s.channels[i];
-        if (!isAudioSource(ch)) continue;
-        ImGui::PushID(static_cast<int>(ch.id));
-        const ObjectId cid = ch.id;
-        pickerRow({ClipKind::Audio, ch.id}, ch.name, ch.color,
-                  "Click: current source \xC2\xB7 Ctrl / Shift+click: select several \xC2\xB7 drag into the playlist \xC2\xB7 double-click: channel settings \xC2\xB7 right-click: menu",
-                  [&a, cid]() { audioSourceMenu(a, cid); });
-        ImGui::PopID();
-        ++shown;
-      }
-    } else {
-      for (size_t i = 0, n = s.automations.size(); i < n && a.doc.revision() == pickRev; ++i) {  // a menu's edit: the rest next frame
-        const auto& ac = s.automations[i];
-        ImGui::PushID(static_cast<int>(ac.id));
-        const ObjectId aid = ac.id;
-        pickerRow({ClipKind::Automation, ac.id}, ac.name, ac.color,
-                  "Click: current source \xC2\xB7 Ctrl / Shift+click: select several \xC2\xB7 drag into the playlist \xC2\xB7 double-click: edit \xC2\xB7 right-click: menu",
-                  [&a, aid]() { automationSourceMenu(a, aid); });
-        ImGui::PopID();
-        ++shown;
-      }
-    }
-    if (shown == 0) {
-      ImGui::Dummy(ImVec2(0, 4));
-      ImGui::PushTextWrapPos(0);
-      ImGui::TextColored(theme::vec(P.textFaint), "%s",
-                         st.pickerTab == 1 ? "No audio yet: drop samples from the browser onto the playlist"
-                                           : st.pickerTab == 2 ? "No automation yet: right-click a control \xE2\x86\x92 Create automation clip"
-                                                               : "No patterns");
-      ImGui::PopTextWrapPos();
-    }
-    if (st.pickerTab == 0) {
-      if (plusPinned) {
-        ImGui::GetWindowDrawList()->ChannelsMerge();
-        ImGui::Dummy(ImVec2(0, plusS + 4));  // scrolled to the end, the last row sits above the "+"
-      } else {
-        ImGui::Dummy(ImVec2(0, 2));
-        plusButton(ImGui::GetCursorScreenPos(), false);
-      }
-    }
-    const bool pickerHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+    const float bandH = 14.0f + 26.0f + meterui::laneHeight(a.doc.song()) + harmonyui::laneHeight(a, a.doc.song()) - theme::kS1;
+    const bool pickerHovered = drawClipSourcePickerContent(a, bandH, false);
     ImGui::EndChild();
+    const ImVec2 pickRect0 = ImGui::GetItemRectMin(), pickRect1 = ImGui::GetItemRectMax();
     // J-97: browser items dropped on the picker become clip sources, as on the
     // rack's free area: samples / presets / instruments a new channel, MIDI a pattern.
     if (ImGui::BeginDragDropTarget()) {
@@ -2917,13 +3947,20 @@ void drawPlaylist(App& a) {
       ImGui::EndDragDropTarget();
     }
     ImGui::PopStyleVar(2);
+    // The divider: drag it to give the picker more (or less) room, double-click to undock it.
+    ImGui::SameLine(0, 0);
+    ImGui::InvisibleButton("##pickersplit", ImVec2(5, std::max(20.0f, ImGui::GetContentRegionAvail().y)));
+    const bool splitHov = ImGui::IsItemHovered(), splitAct = ImGui::IsItemActive();
+    if (splitAct) st.pickerWidth = std::clamp(pickerW + ImGui::GetIO().MouseDelta.x, pickMin, pickMax);
+    if (splitHov || splitAct) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    if (splitHov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) st.pickerFloating = true;
+    if (splitHov) ImGui::SetTooltip("%s", i18n::tr("Drag: resize the Clip sources; double-click: undock it"));
     // J-82: a click anywhere else in the playlist takes the focus from the picker.
     if (!pickerHovered && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
         (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
       st.pickerFocus = false;
     // Divider between picker and arrangement.
-    ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(r1.x, r0.y), ImVec2(r1.x, r1.y), P.line);
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(pickRect1.x, pickRect0.y), ImVec2(pickRect1.x, pickRect1.y), P.line);
     ImGui::SameLine(0, 1);
   }
 
@@ -3584,7 +4621,7 @@ void drawPlaylist(App& a) {
     if (c.kind == ClipKind::Pattern) {
       if (const Pattern* pat = s.pattern(c.pattern))
         if (st.patternPreview != 2 || pat->automation.empty())
-          drawClipPreview(dl, s, *pat, pb0, pb1, p.len, c.offset, p.loop, p.loopFrom, ghostInk, x0, x1, true);
+          drawClipPreview(dl, s, *pat, pb0, pb1, p.len, c.offset, p.loop, p.loopFrom, ghostInk, x0, x1, true, c.layerChannel);
     } else if (c.kind == ClipKind::Audio) {
       if (pb1.y - pb0.y > 4)
         if (const Channel* pch = s.channel(c.source)) drawClipWave(dl, s, *pch, c, tempoMap, pb0, pb1, p.clipX0, st.pxPerTick, x0, x1, ghostInk);
@@ -4079,11 +5116,11 @@ void drawPlaylist(App& a) {
       // content starts on its loop point.
       const ImVec2 t0(timeX0, b0.y), t1(timeX1, b1.y);
       dl->PushClipRect(ImVec2(b0.x, a0.y), ImVec2(b1.x, a1.y), true);
-      const Tick contentEnd = drawClipPreview(dl, s, pat, t0, t1, len, c.offset, loopLen, loopFrom, ink, gMin.x, gMax.x, pv != 2 || pat.automation.empty());
+      const Tick contentEnd = drawClipPreview(dl, s, pat, t0, t1, len, c.offset, loopLen, loopFrom, ink, gMin.x, gMax.x, pv != 2 || pat.automation.empty(), c.layerChannel);
       if (pv != 1 && !pat.automation.empty() && b1.y - b0.y >= (pv == 2 ? 4.0f : 7.0f)) {
         PatCurveHit ph;
         const bool inBody = inside && io.MousePos.y > a0.y + headH;
-        drawPatternCurves(dl, pat, t0, t1, len, c.offset, loopLen, loopFrom, theme::mix(base, P.well, 0.43f), gMin.x, gMax.x, io.MousePos, inBody, 5.0f, &ph);
+        drawPatternCurves(dl, pat, t0, t1, len, c.offset, loopLen, loopFrom, theme::mix(base, P.well, 0.43f), gMin.x, gMax.x, io.MousePos, inBody, 5.0f, &ph, c.layerChannel);
         if (ph.hit >= 0) curveHit = ParamId{pat.automation[static_cast<size_t>(ph.hit)].owner, pat.automation[static_cast<size_t>(ph.hit)].index};
         for (const auto& [k, pt] : ph.sample)
           devGeom.curves.push_back({static_cast<unsigned>(c.id), static_cast<unsigned>(pat.automation[static_cast<size_t>(k)].owner),
@@ -9007,7 +10044,7 @@ void drawPlaylist(App& a) {
     }
     if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("GL_CLIPSRC")) {
       const ClipSrcPayload ps = *static_cast<const ClipSrcPayload*>(pl->Data);
-      const pltools::Source dsrc{static_cast<ClipKind>(ps.kind), ps.id};
+      const pltools::Source dsrc{static_cast<ClipKind>(ps.kind), ps.id, ps.layerChannel};
       const int tr = trackAt(m.y);
       const Tick at = std::max<Tick>(0, timeline::snapTick(mm, tickAt(m.x), snapG, Snap::Cell));
       if (pltools::sourceValid(s, dsrc) && !trackLocked(tr) && !clipAllowed(pltools::makeClip(s, dsrc, tr, at).kind, tr)) {

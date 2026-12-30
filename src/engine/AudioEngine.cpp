@@ -846,9 +846,10 @@ void AudioEngine::setMode(PlayMode m) {
   if (mode_.load() != m) seekTick_.store(0, std::memory_order_relaxed);  // the new mode starts over at 0
   mode_ = m;
 }
-void AudioEngine::setPattern(ObjectId pattern) {
+void AudioEngine::setPattern(ObjectId pattern, ObjectId auditionChannel) {
   Cmd c{Cmd::Pattern};
   c.id = pattern;
+  c.id2 = auditionChannel;
   send(c);
   pattern_ = pattern;
 }
@@ -971,6 +972,10 @@ void AudioEngine::stopLiveTrack(int track) {
   send(c);
 }
 void AudioEngine::stopAllLive() { send({Cmd::LiveStopAll}); }
+void AudioEngine::setLiveLayerOnly(bool on) {
+  if (layerOnly_.exchange(on, std::memory_order_relaxed) == on) return;
+  if (on) stopAllLive();  // the old pads give way to the layer grid
+}
 void AudioEngine::launchScene(int scene) {
   Cmd c{Cmd::LaunchScene};
   c.pitch = scene;
@@ -991,6 +996,72 @@ ObjectId AudioEngine::liveQueued(int track) const {
 }
 Tick AudioEngine::liveOrigin(int track) const {
   return track >= 0 && track < kMaxPlaylistTracks ? liveOriginUi_[track].load(std::memory_order_relaxed) : 0;
+}
+
+void AudioEngine::launchLiveParent(ObjectId pattern) {
+  Cmd c{Cmd::LiveParentLaunch};
+  c.id = pattern;
+  send(c);
+  playing_ = true;
+  activity_.fetch_add(1, std::memory_order_relaxed);
+}
+void AudioEngine::stopLiveParent(ObjectId pattern) {
+  Cmd c{Cmd::LiveParentStop};
+  c.id = pattern;
+  send(c);
+}
+void AudioEngine::launchLiveLayer(ObjectId pattern, ObjectId channel) {
+  Cmd c{Cmd::LiveLayerLaunch};
+  c.id = pattern;
+  c.id2 = channel;
+  send(c);
+  playing_ = true;
+  activity_.fetch_add(1, std::memory_order_relaxed);
+}
+void AudioEngine::cancelLiveLayer(ObjectId channel) {
+  Cmd c{Cmd::LiveLayerCancel};
+  c.id2 = channel;
+  send(c);
+}
+void AudioEngine::stopLiveLayer(ObjectId channel) {
+  Cmd c{Cmd::LiveLayerStop};
+  c.id2 = channel;
+  send(c);
+}
+void AudioEngine::stopAllLiveLayers() { send({Cmd::LiveLayerStopAll}); }
+
+int AudioEngine::liveLayers(LiveLayerView* out, int max) const {
+  int n = 0;
+  for (int i = 0; i < kMaxLiveRows && n < max; ++i) {
+    const ObjectId ch = lrChannelUi_[i].load(std::memory_order_relaxed);
+    if (ch == kNoId) continue;
+    LiveLayerView& v = out[n++];
+    v.channel = ch;
+    v.active = lrActiveUi_[i].load(std::memory_order_relaxed);
+    v.queued = lrQueuedUi_[i].load(std::memory_order_relaxed);
+    v.queuedParent = lrQueuedParentUi_[i].load(std::memory_order_relaxed);
+    v.previous = lrPreviousUi_[i].load(std::memory_order_relaxed);
+    v.origin = static_cast<Tick>(lrOriginUi_[i].load(std::memory_order_relaxed));
+    v.length = std::max<Tick>(1, static_cast<Tick>(lrLengthUi_[i].load(std::memory_order_relaxed)));
+    v.queuedAt = static_cast<Tick>(lrQueuedAtUi_[i].load(std::memory_order_relaxed));
+    v.previousOrigin = static_cast<Tick>(lrPrevOriginUi_[i].load(std::memory_order_relaxed));
+    v.previousLength = std::max<Tick>(1, static_cast<Tick>(lrPrevLengthUi_[i].load(std::memory_order_relaxed)));
+    const uint8_t f = lrFlagsUi_[i].load(std::memory_order_relaxed);
+    v.stopping = (f & 1) != 0;
+    v.fill = (f & 2) != 0;
+  }
+  return n;
+}
+
+int AudioEngine::liveParents(LiveParentView* out, int max) const {
+  int n = 0;
+  for (int i = 0; i < kMaxLiveParents && n < max; ++i) {
+    const ObjectId pat = lpPatternUi_[i].load(std::memory_order_relaxed);
+    if (pat == kNoId) continue;
+    out[n++] = {pat, static_cast<Tick>(lpOriginUi_[i].load(std::memory_order_relaxed)),
+                std::max<Tick>(1, static_cast<Tick>(lpLengthUi_[i].load(std::memory_order_relaxed)))};
+  }
+  return n;
 }
 
 void AudioEngine::midiEvent(uint8_t status, uint8_t d1, uint8_t d2) {
@@ -2557,6 +2628,7 @@ void AudioEngine::drain(const Program* p) {
         jumpPendingUi_.store(false);
         countInLeft_ = 0;
         countingIn_.store(false);
+        auditionCh_ = kNoId;  // a held layer audition never outlives its transport
         if (p) releaseAll(p, 0, true);
         clearLive();
         tPlaying_ = false;
@@ -2575,6 +2647,7 @@ void AudioEngine::drain(const Program* p) {
       case Cmd::Mode:
         if (p) releaseAll(p, 0);
         tMode_ = c.value > 1.5f ? PlayMode::Live : c.value > 0.5f ? PlayMode::Song : PlayMode::Pattern;
+        auditionCh_ = kNoId;
         clearLive();
         std::fill(std::begin(arrOff_), std::end(arrOff_), uint8_t{0});  // grid-1118
         publishArrangementOff();
@@ -2585,6 +2658,7 @@ void AudioEngine::drain(const Program* p) {
       case Cmd::Pattern:
         if (tPattern_ != c.id && p && tMode_ == PlayMode::Pattern) releaseAll(p, 0);
         tPattern_ = c.id;
+        auditionCh_ = c.id2;
         break;
       case Cmd::Position:
         if (p) releaseAll(p, 0);
@@ -2756,6 +2830,22 @@ void AudioEngine::drain(const Program* p) {
           liveCommand(p, c);
         }
         break;
+      case Cmd::LiveLayerLaunch:
+      case Cmd::LiveParentLaunch:
+      case Cmd::LiveLayerStop:
+      case Cmd::LiveLayerCancel:
+      case Cmd::LiveParentStop:
+      case Cmd::LiveLayerStopAll:
+        if (p) {
+          if ((c.kind == Cmd::LiveLayerLaunch || c.kind == Cmd::LiveParentLaunch) && !tPlaying_) {  // a launch starts the transport
+            startTick_ = here();
+            anchorTick_ = startTick_;
+            clock_ = 0;
+            tPlaying_ = true;
+          }
+          liveLayerCommand(p, c);
+        }
+        break;
       case Cmd::Panic:
         if (c.value > 0.5f)
           beginPanic();
@@ -2775,7 +2865,9 @@ void AudioEngine::dispatch(const Program* p, int from, int to) {
   const double tLo = tickAt(p, anchorTick_, static_cast<double>(c0 - 1));
   const double tHi = tickAt(p, anchorTick_, static_cast<double>(c1)) + 1.0;
   const ProgPattern* pat = tMode_ == PlayMode::Pattern ? p->pattern(tPattern_) : nullptr;
+  const ObjectId auditionCh = tMode_ == PlayMode::Pattern ? auditionCh_ : kNoId;  // a layer listened to alone
   if (liveOn()) dispatchLive(p, from, to);  // launched clips (note-offs below)
+  if (tMode_ == PlayMode::Live) dispatchLiveLayers(p, from, to);  // the Clip Sources layer grid
   const bool overSong = tMode_ == PlayMode::Song && sessionOver_.load(std::memory_order_relaxed);  // grid-1118
   // Live swing (an internal link on the song's swing): the amount the previous block placed notes
   // with, when this block follows it on the same timeline (< 0: none, notes are placed as compiled).
@@ -2790,6 +2882,7 @@ void AudioEngine::dispatch(const Program* p, int from, int to) {
   int nStarts = 0;
   for (size_t ci = 0; ci < p->channels.size(); ++ci) {
     const ProgChannel& ch = p->channels[ci];
+    if (auditionCh != kNoId && ch.id != auditionCh) continue;  // only the layer listened to
     ChannelRuntime* rt = ch.rt.get();
     if (!rt || !rt->gen) continue;
     const std::vector<NoteEv>* evs = nullptr;
@@ -2869,8 +2962,10 @@ void AudioEngine::announceAhead(const Program* p, int from, int64_t c0, int64_t 
   const int64_t hi1 = std::min(c1 + ahead, endS);
   const bool wraps = tLoop_ && !pendJump_ && c1 + ahead > endS && endS >= c1;
   const double ls = wraps ? loopStart(p) : 0.0;
+  const ObjectId auditionCh = tMode_ == PlayMode::Pattern ? auditionCh_ : kNoId;  // a layer listened to alone
   for (size_t ci = 0; ci < p->channels.size(); ++ci) {
     const ProgChannel& ch = p->channels[ci];
+    if (auditionCh != kNoId && ch.id != auditionCh) continue;
     ChannelRuntime* rt = ch.rt.get();
     if (!rt || !rt->gen || !rt->gen->wantsNoteLookahead()) continue;
     bool chain = false;
@@ -3768,6 +3863,7 @@ void AudioEngine::clearLive() {
     liveOriginUi_[t].store(0, std::memory_order_relaxed);
     liveStopUi_[t].store(0, std::memory_order_relaxed);
   }
+  clearLiveLayers();
 }
 
 Tick AudioEngine::barAt(const Program* p, Tick t) const {
@@ -4082,6 +4178,7 @@ void AudioEngine::shiftTransport(double d) {
     shiftLive(static_cast<Tick>(std::llround(d)));
     liveLastTick_ = std::max(0.0, liveLastTick_ + d);
   }
+  shiftLiveLayers(static_cast<Tick>(std::llround(d)));
   anchorTick_ = std::max(0.0, anchorTick_ + d);
   curTick_ = std::max(0.0, curTick_ + d);
   startTick_ = std::max(0.0, startTick_ + d);
@@ -4101,6 +4198,7 @@ void AudioEngine::shiftTransport(double d) {
 void AudioEngine::liveCommand(const Program* p, const Cmd& c) {
   const double here = tPlaying_ ? tickAt(p, anchorTick_, static_cast<double>(clock_)) : anchorTick_;
   const Tick now = std::max<Tick>(0, static_cast<Tick>(std::ceil(here - 1e-6)));
+  if (layerOnly_.load(std::memory_order_relaxed) && (c.kind == Cmd::Launch || c.kind == Cmd::LaunchScene)) return;
   if (c.kind == Cmd::LaunchScene) {  // grid2-1118
     launchSceneNow(p, c.pitch, now, -1);
     return;
@@ -4322,6 +4420,447 @@ void AudioEngine::dispatchLive(const Program* p, int from, int to) {
       liveStopUi_[lt.track].store(liveTracks_[lt.track].stopQueued ? 1 : 0, std::memory_order_relaxed);
     }
   if (offChanged) publishArrangementOff();
+}
+
+// ---------------------------------------------------------- live layer grid ----
+int AudioEngine::liveRowFor(ObjectId channel, bool create) {
+  if (channel == kNoId) return -1;
+  for (int i = 0; i < kMaxLiveRows; ++i)
+    if (liveRows_[i].channel == channel) return i;
+  if (!create) return -1;
+  for (int i = 0; i < kMaxLiveRows; ++i) {
+    const LiveRowState& r = liveRows_[i];
+    // An idle row of another channel may be handed over: its state is over.
+    const bool free = r.channel == kNoId || (r.active == kNoId && r.queued == kNoId && !r.stopQueued && !r.fill && r.ownerParent == kNoId && r.previous == kNoId);
+    if (free) {
+      liveRows_[i] = LiveRowState{};
+      liveRows_[i].channel = channel;
+      liveRowsUsed_ = std::max(liveRowsUsed_, i + 1);
+      return i;
+    }
+  }
+  return -1;
+}
+
+Tick AudioEngine::liveLayerBoundary(const Program* p, const LiveRowState& row, Tick now, LaunchGrid quant, Tick incomingLen) {
+  const MeterOv ov{meterOv_, meterOvAt_, meterOvBar_, meterOvBeat_};
+  if (row.active == kNoId) {
+    if (quant == LaunchGrid::Now) return now;
+    return liveGridLine(p, quant, std::max<Tick>(1, incomingLen), now, true, ov);
+  }
+  if (quant == LaunchGrid::Now) return now;
+  const Tick len = std::max<Tick>(1, row.length);
+  Tick loopEnd = row.origin;
+  if (now > row.origin) loopEnd = row.origin + ((now - row.origin + len - 1) / len) * len;
+  if (row.fill && row.fillEnd > loopEnd) loopEnd = row.fillEnd;
+  const Tick grid = liveGridLine(p, quant, len, now, true, ov);
+  // The Loop style never cuts the loop that plays: wait for its end too.
+  return std::max(grid, loopEnd);
+}
+
+void AudioEngine::liveLayerCommand(const Program* p, const Cmd& c) {
+  const double hereTick = tPlaying_ ? tickAt(p, anchorTick_, static_cast<double>(clock_)) : anchorTick_;
+  const Tick now = std::max<Tick>(0, static_cast<Tick>(std::ceil(hereTick - 1e-6)));
+  const MeterOv ov{meterOv_, meterOvAt_, meterOvBar_, meterOvBeat_};
+  auto rowQuant = [&](int ci) {
+    return ci >= 0 && static_cast<size_t>(ci) < p->channels.size() ? p->channels[static_cast<size_t>(ci)].liveLayer.quant
+                                                                   : LaunchGrid::ClipLength;
+  };
+  auto layerLen = [&](const ProgPattern& pat, int ci) -> Tick {
+    return ci >= 0 && static_cast<size_t>(ci) < pat.perChannelLen.size() ? std::max<Tick>(1, pat.perChannelLen[static_cast<size_t>(ci)])
+                                                                        : std::max<Tick>(1, pat.length);
+  };
+  auto queueStop = [&](LiveRowState& row) {
+    if (row.active == kNoId) {
+      row.queued = kNoId;
+      row.queuedParent = kNoId;
+      row.stopQueued = false;
+      row.fill = false;
+      row.previous = kNoId;
+      return;
+    }
+    if (!tPlaying_) {  // nothing runs while the transport is stopped: stop now
+      row.active = kNoId;
+      row.queued = kNoId;
+      row.queuedParent = kNoId;
+      row.stopQueued = false;
+      row.fill = false;
+      row.previous = kNoId;
+      return;
+    }
+    const int ci = p->channelIndex(row.channel);
+    row.queued = kNoId;
+    row.queuedParent = kNoId;
+    row.stopAt = liveLayerBoundary(p, row, now, rowQuant(ci));
+    row.stopQueued = true;
+  };
+  if (c.kind == Cmd::LiveLayerStopAll) {
+    for (LiveRowState& row : liveRows_)
+      if (row.channel != kNoId) queueStop(row), row.ownerParent = kNoId;
+    for (LiveParentRun& pr : liveParents_) pr.pattern = kNoId;
+    publishLiveLayers();
+    return;
+  }
+  if (c.kind == Cmd::LiveLayerCancel) {
+    const int ri = liveRowFor(c.id2, false);
+    if (ri >= 0) {
+      liveRows_[ri].queued = kNoId;
+      liveRows_[ri].queuedParent = kNoId;
+    }
+    publishLiveLayers();
+    return;
+  }
+  if (c.kind == Cmd::LiveLayerStop) {
+    const int ri = liveRowFor(c.id2, false);
+    if (ri >= 0) {
+      queueStop(liveRows_[ri]);
+      liveRows_[ri].ownerParent = kNoId;
+    }
+    publishLiveLayers();
+    return;
+  }
+  if (c.kind == Cmd::LiveParentStop) {
+    for (LiveRowState& row : liveRows_) {
+      if (row.channel == kNoId) continue;
+      if (row.ownerParent != c.id && row.active != c.id && row.queued != c.id && row.queuedParent != c.id) continue;
+      queueStop(row);
+      row.ownerParent = kNoId;
+    }
+    for (LiveParentRun& pr : liveParents_)
+      if (pr.pattern == c.id) pr.pattern = kNoId;
+    publishLiveLayers();
+    return;
+  }
+  if (c.kind == Cmd::LiveLayerLaunch) {
+    const ProgPattern* pat = p->pattern(c.id);
+    const int ci = p->channelIndex(c.id2);
+    if (!pat || ci < 0) return;
+    const int ri = liveRowFor(c.id2, true);
+    if (ri < 0) return;
+    LiveRowState& row = liveRows_[ri];
+    const Tick len = layerLen(*pat, ci);
+    if (row.queued == c.id) {  // the queued clip again: its launch is cancelled
+      row.queued = kNoId;
+      row.queuedParent = kNoId;
+      publishLiveLayers();
+      return;
+    }
+    if (row.active == c.id && !row.stopQueued) {  // it plays: nothing to do (the UI stops it instead)
+      row.ownerParent = kNoId;
+      publishLiveLayers();
+      return;
+    }
+    const Tick at = liveLayerBoundary(p, row, now, rowQuant(ci), len);
+    if (row.active == kNoId && at <= now) {  // at once
+      row.active = c.id;
+      row.origin = at;
+      row.length = len;
+      row.queued = kNoId;
+      row.queuedParent = kNoId;
+      row.stopQueued = false;
+      row.fill = false;
+      row.previous = kNoId;
+    } else if (row.active == kNoId) {  // waits for its line: queued, not playing yet
+      row.queued = c.id;
+      row.queuedParent = kNoId;
+      row.queuedAt = at;
+      row.stopQueued = false;
+    } else {
+      row.queued = c.id;
+      row.queuedParent = kNoId;
+      row.queuedAt = at;
+      row.stopQueued = false;
+    }
+    row.ownerParent = kNoId;
+    publishLiveLayers();
+    return;
+  }
+  if (c.kind != Cmd::LiveParentLaunch) return;
+  const ProgPattern* pat = p->pattern(c.id);
+  if (!pat) return;
+  // A second click on a parent whose launch waits cancels it.
+  bool pending = false;
+  for (const LiveRowState& row : liveRows_)
+    pending = pending || (row.queued != kNoId && row.queuedParent == c.id);
+  if (pending) {
+    for (LiveRowState& row : liveRows_)
+      if (row.queuedParent == c.id) row.queued = kNoId, row.queuedParent = kNoId;
+    bool active = false;
+    for (const LiveRowState& row : liveRows_) active = active || row.active == c.id;
+    if (!active)
+      for (LiveParentRun& pr : liveParents_)
+        if (pr.pattern == c.id) pr.pattern = kNoId;
+    publishLiveLayers();
+    return;
+  }
+  const Tick at = liveGridLine(p, p->liveLaunch, 1, now, true, ov);
+  auto member = [&](const ProgPattern& q, int ci) {
+    return ci >= 0 && static_cast<size_t>(ci) < q.perChannel.size() &&
+           (!q.perChannel[static_cast<size_t>(ci)].empty() ||
+            (static_cast<size_t>(ci) < q.perChannelAutos.size() && !q.perChannelAutos[static_cast<size_t>(ci)].empty()));
+  };
+  // Rows a previous parent owns that this parent does not hold are retired.
+  bool anyMember = false;
+  for (LiveRowState& row : liveRows_) {
+    if (row.channel == kNoId || row.ownerParent == kNoId || row.ownerParent == c.id) continue;
+    const int ci = p->channelIndex(row.channel);
+    if (!member(*pat, ci)) {
+      queueStop(row);
+      row.ownerParent = kNoId;
+    }
+  }
+  for (int ci = 0; ci < static_cast<int>(p->channels.size()); ++ci) {
+    if (!member(*pat, ci)) continue;
+    anyMember = true;
+    const ObjectId chId = p->channels[static_cast<size_t>(ci)].id;
+    const int ri = liveRowFor(chId, true);
+    if (ri < 0) continue;
+    LiveRowState& row = liveRows_[ri];
+    row.ownerParent = c.id;
+    if (row.active == c.id && !row.stopQueued) {  // the exact source plays on: no restart, same playhead
+      row.queued = kNoId;
+      row.queuedParent = kNoId;
+      continue;
+    }
+    if (row.active == kNoId && at <= now) {
+      row.active = c.id;
+      row.origin = at;
+      row.length = layerLen(*pat, ci);
+      row.queued = kNoId;
+      row.queuedParent = kNoId;
+      row.stopQueued = false;
+      row.fill = false;
+      row.previous = kNoId;
+    } else if (row.active == kNoId) {  // waits for the parent's line
+      row.queued = c.id;
+      row.queuedParent = c.id;
+      row.queuedAt = at;
+      row.stopQueued = false;
+    } else {
+      row.queued = c.id;
+      row.queuedParent = c.id;
+      row.queuedAt = liveLayerBoundary(p, row, now, rowQuant(ci), layerLen(*pat, ci));
+      row.stopQueued = false;
+    }
+  }
+  bool run = false;
+  int free = -1;
+  Tick runAt = at;
+  for (const LiveRowState& row : liveRows_)
+    if (row.active == c.id && !row.stopQueued) runAt = std::min(runAt, row.origin);
+  for (LiveParentRun& pr : liveParents_) {
+    if (pr.pattern == c.id) run = true;
+    else if (pr.pattern == kNoId && free < 0) free = static_cast<int>(&pr - liveParents_);
+  }
+  if (!run && free >= 0 && anyMember) {
+    liveParents_[free] = LiveParentRun{c.id, runAt, std::max<Tick>(1, pat->length)};
+    liveParentsUsed_ = std::max(liveParentsUsed_, free + 1);
+  }
+  publishLiveLayers();
+}
+
+void AudioEngine::playLiveLayer(const Program* p, const ProgPattern& pat, int ci, const LiveRowState& row, Tick base, double a, double b,
+                                int from, int64_t c0, int64_t c1, double spt) {
+  if (ci < 0 || static_cast<size_t>(ci) >= p->channels.size()) return;
+  const ProgChannel& ch = p->channels[static_cast<size_t>(ci)];
+  if (!ch.rt || !ch.rt->gen) return;
+  const LiveLayerFx fx = ch.liveLayer.fx;
+  const std::vector<NoteEv>& src = fx.reverse && static_cast<size_t>(ci) < pat.reversed.size() && !pat.reversed[static_cast<size_t>(ci)].empty()
+                                       ? pat.reversed[static_cast<size_t>(ci)]
+                                       : pat.perChannel[static_cast<size_t>(ci)];
+  if (src.empty()) return;
+  const Tick len = std::max<Tick>(1, row.length);
+  const int sub = fx.subdiv == 2 || fx.subdiv == 4 || fx.subdiv == 8 ? fx.subdiv : 1;
+  const Tick win = std::max<Tick>(1, len / sub);  // the repeat window: 1x the loop, 2x half, 4x a quarter ...
+  const double ca = a - static_cast<double>(base), cb = b - static_cast<double>(base);
+  if (cb <= ca) return;
+  for (double x = ca; x < cb;) {
+    const Tick pass = static_cast<Tick>(x / static_cast<double>(win));
+    const double segEnd = std::min(cb, static_cast<double>((pass + 1) * win));
+    const double la = x - static_cast<double>(pass * win), lb = segEnd - static_cast<double>(pass * win);
+    if (lb > la) {
+      const Tick shift = base + pass * win;
+      auto it = std::lower_bound(src.begin(), src.end(), static_cast<Tick>(std::floor(la)) - 1,
+                                [](const NoteEv& e, Tick t) { return e.on < t; });
+      for (; it != src.end() && static_cast<double>(it->on) < lb + 1.0; ++it) {
+        if (static_cast<double>(it->on) < la) continue;
+        const int64_t sm = sampleAt(p, anchorTick_, static_cast<double>(shift) + static_cast<double>(it->on));
+        if (sm < c0 || sm >= c1) continue;
+        if (ch.rt->pendingCount >= kMaxPendingNotes) continue;
+        NoteEv e = *it;
+        e.pitch = std::clamp(e.pitch + static_cast<float>(fx.transpose), 0.0f, 127.0f);
+        if (sub > 1) e.off = std::min(e.off, win);  // the repeat window: a note never rings past it
+        if (e.off <= e.on) e.off = e.on + 1;
+        startNote(p, ch, e, from + static_cast<int>(sm - c0), absClock_ + from + (sm - c0), spt, shift);
+        liveLayerNotes_.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+    x = segEnd;
+  }
+}
+
+void AudioEngine::dispatchLiveLayers(const Program* p, int from, int to) {
+  const int len = to - from;
+  if (!tPlaying_ || len <= 0) return;
+  bool any = false;
+  for (int i = 0; i < liveRowsUsed_; ++i) {
+    const LiveRowState& row = liveRows_[i];
+    any = any || row.active != kNoId || row.queued != kNoId || row.stopQueued;
+  }
+  for (int i = 0; i < liveParentsUsed_; ++i) any = any || liveParents_[i].pattern != kNoId;
+  if (!any) return;
+  const int64_t c0 = clock_, c1 = clock_ + len;
+  const double t0 = tickAt(p, anchorTick_, static_cast<double>(c0));
+  const double t1 = tickAt(p, anchorTick_, static_cast<double>(c1));
+  const double spt = sr_ * 60.0 / (flatBpm(p) * p->ppq);
+  for (LiveRowState& row : liveRows_) {
+    if (row.channel == kNoId) continue;
+    if (row.active == kNoId && row.queued == kNoId && !row.stopQueued) continue;
+    if (row.active != kNoId && !p->pattern(row.active)) {  // its pattern is gone
+      row.active = kNoId;
+      row.fill = false;
+      row.previous = kNoId;
+    }
+    double cur = t0;
+    for (int guard = 0; guard < 128 && cur < t1; ++guard) {
+      double next = t1;
+      if (row.queued != kNoId) next = std::min(next, std::max(cur, static_cast<double>(row.queuedAt)));
+      if (row.stopQueued) next = std::min(next, std::max(cur, static_cast<double>(row.stopAt)));
+      if (row.fill) next = std::min(next, std::max(cur, static_cast<double>(row.fillEnd)));
+      if (row.active != kNoId && next > cur) {
+        const ProgPattern* pat = p->pattern(row.active);
+        const int ci = p->channelIndex(row.channel);
+        if (pat && ci >= 0) {  // play the range, split at the row's loop boundaries
+          double pc = cur;
+          for (int passGuard = 0; passGuard < 4096 && pc < next; ++passGuard) {
+            if (pc < static_cast<double>(row.origin)) {  // the row starts later in this block: play it from its start
+              const double pe = std::min(next, static_cast<double>(row.origin));
+              pc = pe > pc ? pe : std::min(next, pc + 1.0);
+              continue;
+            }
+            const Tick pass = static_cast<Tick>((pc - static_cast<double>(row.origin)) / row.length);
+            const Tick base = row.origin + pass * row.length;
+            double pe = std::min(next, static_cast<double>(base + row.length));
+            if (pe <= pc) pe = std::min(next, pc + 1.0);
+            playLiveLayer(p, *pat, ci, row, base, pc, pe, from, c0, c1, spt);
+            pc = pe;
+          }
+        }
+      }
+      cur = next;
+      if (cur >= t1) break;
+      const double eps = 1e-9;
+      if (row.queued != kNoId && static_cast<double>(row.queuedAt) <= cur + eps) {
+        // The queued layer starts here; a Fill plays once, then the loop it replaced comes back.
+        const ObjectId np = row.queued;
+        const ProgPattern* npat = p->pattern(np);
+        const int nci = p->channelIndex(row.channel);
+        const Tick nlen = npat && nci >= 0 && static_cast<size_t>(nci) < npat->perChannelLen.size()
+                              ? std::max<Tick>(1, npat->perChannelLen[static_cast<size_t>(nci)])
+                              : npat ? std::max<Tick>(1, npat->length) : 1;
+        const LiveLayerStyle style = nci >= 0 ? p->channels[static_cast<size_t>(nci)].liveLayer.style : LiveLayerStyle::Loop;
+        const ObjectId qp = row.queuedParent;
+        const Tick qat = row.queuedAt;
+        if (style == LiveLayerStyle::Fill) {
+          if (!row.fill) {  // a fill during a fill keeps the loop the first one replaced
+            row.previous = row.active;
+            row.previousOrigin = row.origin;
+            row.previousLength = row.length;
+          }
+          row.fill = true;
+          row.fillEnd = row.queuedAt + nlen;
+        } else {
+          row.fill = false;
+          row.previous = kNoId;
+        }
+        row.active = np;
+        row.origin = row.queuedAt;
+        row.length = nlen;
+        row.queued = kNoId;
+        row.queuedParent = kNoId;
+        if (qp != kNoId) {  // the parent run starts with its first layer
+          bool found = false;
+          int free = -1;
+          for (int k = 0; k < kMaxLiveParents; ++k) {
+            if (liveParents_[k].pattern == qp) found = true;
+            else if (liveParents_[k].pattern == kNoId && free < 0) free = k;
+          }
+          if (!found && free >= 0) {
+            liveParents_[free] = LiveParentRun{qp, qat, npat ? std::max<Tick>(1, npat->length) : 1};
+            liveParentsUsed_ = std::max(liveParentsUsed_, free + 1);
+          }
+        }
+      } else if (row.fill && static_cast<double>(row.fillEnd) <= cur + eps) {
+        row.active = row.previous;
+        if (row.previous != kNoId) {
+          row.origin = row.previousOrigin;
+          row.length = row.previousLength;
+        } else {
+          row.ownerParent = kNoId;
+        }
+        row.previous = kNoId;
+        row.fill = false;
+      } else if (row.stopQueued && static_cast<double>(row.stopAt) <= cur + eps) {
+        row.active = kNoId;
+        row.stopQueued = false;
+        row.fill = false;
+        row.previous = kNoId;
+        row.ownerParent = kNoId;
+      }
+    }
+  }
+  // A parent run ends with its last row.
+  for (LiveParentRun& pr : liveParents_) {
+    if (pr.pattern == kNoId) continue;
+    bool any = false;
+    for (const LiveRowState& row : liveRows_)
+      if (row.channel != kNoId && (row.ownerParent == pr.pattern || row.active == pr.pattern || row.queuedParent == pr.pattern)) any = true;
+    if (!any) pr.pattern = kNoId;
+  }
+  publishLiveLayers();
+}
+
+void AudioEngine::publishLiveLayers() {
+  for (int i = 0; i < liveRowsUsed_; ++i) {
+    const LiveRowState& r = liveRows_[i];
+    lrChannelUi_[i].store(r.channel, std::memory_order_relaxed);
+    lrActiveUi_[i].store(r.active, std::memory_order_relaxed);
+    lrQueuedUi_[i].store(r.queued, std::memory_order_relaxed);
+    lrQueuedParentUi_[i].store(r.queuedParent, std::memory_order_relaxed);
+    lrPreviousUi_[i].store(r.previous, std::memory_order_relaxed);
+    lrOriginUi_[i].store(static_cast<double>(r.origin), std::memory_order_relaxed);
+    lrLengthUi_[i].store(static_cast<double>(r.length), std::memory_order_relaxed);
+    lrQueuedAtUi_[i].store(static_cast<double>(r.queuedAt), std::memory_order_relaxed);
+    lrPrevOriginUi_[i].store(static_cast<double>(r.previousOrigin), std::memory_order_relaxed);
+    lrPrevLengthUi_[i].store(static_cast<double>(r.previousLength), std::memory_order_relaxed);
+    lrFlagsUi_[i].store(static_cast<uint8_t>((r.stopQueued ? 1 : 0) | (r.fill ? 2 : 0)), std::memory_order_relaxed);
+  }
+  for (int i = 0; i < liveParentsUsed_; ++i) {
+    lpPatternUi_[i].store(liveParents_[i].pattern, std::memory_order_relaxed);
+    lpOriginUi_[i].store(static_cast<double>(liveParents_[i].origin), std::memory_order_relaxed);
+    lpLengthUi_[i].store(static_cast<double>(liveParents_[i].length), std::memory_order_relaxed);
+  }
+}
+
+void AudioEngine::clearLiveLayers() {
+  for (int i = 0; i < liveRowsUsed_; ++i) liveRows_[i] = LiveRowState{};
+  for (int i = 0; i < liveParentsUsed_; ++i) liveParents_[i] = LiveParentRun{};
+  publishLiveLayers();  // the interface sees them gone
+  liveRowsUsed_ = liveParentsUsed_ = 0;
+}
+
+void AudioEngine::shiftLiveLayers(Tick d) {
+  if (d == 0) return;
+  for (LiveRowState& row : liveRows_) {
+    if (row.channel == kNoId) continue;
+    row.origin += d;
+    row.queuedAt += d;
+    row.stopAt += d;
+    row.previousOrigin += d;
+    row.fillEnd += d;
+  }
+  for (LiveParentRun& pr : liveParents_)
+    if (pr.pattern != kNoId) pr.origin += d;
 }
 
 void AudioEngine::evaluateLink(const Program* p, const ProgLink& l, int n, double* vars) {
@@ -4578,6 +5117,28 @@ void AudioEngine::applyAutomation(const Program* p, double blockTick, double eve
       const double rel = blockTick - static_cast<double>(st.origin);
       if (rel < 0) continue;
       for (const ProgAutoLane& a : p->liveClips[static_cast<size_t>(li)].autos) apply(a, rel);
+    }
+  }
+  // The Live layer grid: each row's own lanes at its loop position; a parent's global lanes once.
+  if (tMode_ == PlayMode::Live && tPlaying_) {
+    for (const LiveRowState& row : liveRows_) {
+      if (row.active == kNoId) continue;
+      const ProgPattern* pat = p->pattern(row.active);
+      const int ci = p->channelIndex(row.channel);
+      if (!pat || ci < 0 || static_cast<size_t>(ci) >= pat->perChannelAutos.size()) continue;
+      const Tick len = std::max<Tick>(1, row.length);
+      double rel = std::fmod(blockTick - static_cast<double>(row.origin), static_cast<double>(len));
+      if (rel < 0) rel += static_cast<double>(len);
+      for (const ProgAutoLane& a : pat->perChannelAutos[static_cast<size_t>(ci)]) apply(a, rel);
+    }
+    for (const LiveParentRun& pr : liveParents_) {
+      if (pr.pattern == kNoId) continue;
+      const ProgPattern* pat = p->pattern(pr.pattern);
+      if (!pat) continue;
+      const Tick len = std::max<Tick>(1, pat->length);
+      double rel = std::fmod(blockTick - static_cast<double>(pr.origin), static_cast<double>(len));
+      if (rel < 0) rel += static_cast<double>(len);
+      for (const ProgAutoLane& a : pat->globalAutos) apply(a, rel);
     }
   }
 }

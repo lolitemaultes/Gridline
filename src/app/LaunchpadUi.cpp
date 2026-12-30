@@ -172,7 +172,7 @@ class AppModel : public lp::Model {
     if (const Channel* c = s().channel(a_.selChannel)) {
       k.colour = c->color;
       const std::string& t = c->plugin.type;
-      k.drums = t == "gl.drumkit" || t == "gl.membranekit" || t == "gl.seltmann" || t == "gl.pads" || t == "gl.slicer";
+      k.drums = t == "gl.drumkit" || t == "gl.membranekit" || t == "gl.seltmann" || t == "gl.pads" || t == "gl.slicer" || t == "gl.drumrack";
     }
     return k;
   }

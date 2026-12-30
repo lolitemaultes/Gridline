@@ -344,6 +344,87 @@ check("frame 318: narrow portrait sidebar auto-switches to Vertical Stack mode (
 check("frame 330: closing docked Device chain immediately detaches all inline native views (0 windows)"
       out MATCHES "plugwin frame 330: 0 windows")
 
+# Run 2: hosted instrument Plugin / Misc page switch in Studio's inline Device chain card.
+# Choosing Misc detaches the native view and shows the channel's Misc page at its 600 px content
+# width (624 px card); choosing Plugin brings the native view back inline.
+set(script2 "4 toasts clear
+8 plugwin scan vst3 ${VST3}
+10 layout open Device chain
+14 parts chain resize 1200 420
+18 parts chain inst ${VST3_SYNTH}
+30 parts chain scroll 0
+44 parts chain stats
+44 plugwin info
+48 atitem \"Misc\"
+50 down 0
+51 up 0
+62 parts chain stats
+62 plugwin info
+66 idconflicts
+70 atitem \"Plugin\"
+72 down 0
+73 up 0
+90 parts chain stats
+90 plugwin info
+94 quit discard
+")
+file(WRITE "${OUT}/script2.txt" "${script2}")
+
+execute_process(COMMAND "${APP}" "${OUT}/song.gridline.json" --hidden --no-ui-sounds --no-update-check --size 1440x900 --fixed-dt 16
+                        --dev-input "${OUT}/script2.txt"
+                RESULT_VARIABLE rc2 OUTPUT_VARIABLE out2 ERROR_VARIABLE err2 TIMEOUT 300)
+file(WRITE "${OUT}/run2.log" "${out2}\n---- stderr ----\n${err2}")
+check("run 2: gridline-app exited cleanly (${rc2})" rc2 EQUAL 0)
+
+set(snaps2 "")
+set(cur2 "")
+set(in2 FALSE)
+string(REPLACE "\r\n" "\n" norm2 "${out2}")
+string(REPLACE ";" "\\;" safe2 "${norm2}")
+string(REPLACE "\n" ";" lines2 "${safe2}")
+foreach(ln IN LISTS lines2)
+  if(ln MATCHES "^devchain frame [0-9]+:")
+    if(in2)
+      list(APPEND snaps2 "${cur2}")
+    endif()
+    set(cur2 "${ln}")
+    set(in2 TRUE)
+  elseif(in2 AND ln MATCHES "^  dev ")
+    set(cur2 "${cur2}\n${ln}")
+  elseif(in2)
+    list(APPEND snaps2 "${cur2}")
+    set(cur2 "")
+    set(in2 FALSE)
+  endif()
+endforeach()
+if(in2)
+  list(APPEND snaps2 "${cur2}")
+endif()
+list(LENGTH snaps2 n2)
+check("run 2: collected all 3 devchain snapshots (${n2})" n2 EQUAL 3)
+if(NOT n2 EQUAL 3)
+  message(FATAL_ERROR "Expected 3 devchain snapshots in run 2, got ${n2}:\n${out2}")
+endif()
+list(GET snaps2 0 s2_0)
+list(GET snaps2 1 s2_1)
+list(GET snaps2 2 s2_2)
+
+check("frame 44: hosted VST3 instrument starts inline on its Plugin page (1 window, native 360x220)"
+      out2 MATCHES "plugwin frame 44: 1 windows"
+      AND s2_0 MATCHES "native 1 showninwin 0 deepIdle 0"
+      AND s2_0 MATCHES "dev 0 \"[^\"]*\" type ${VST3_SYNTH} slot -1[^\n]* rect [0-9]+ 368 [0-9]+ mode native reason none attached 1 embed 360x220 page plugin")
+check("frame 62: choosing Misc detaches the native view (0 windows, native 0, deepIdle 1)"
+      out2 MATCHES "plugwin frame 62: 0 windows"
+      AND s2_1 MATCHES "native 0 showninwin 0 deepIdle 1")
+check("frame 62: inline Misc card is 624 px wide and renders the Misc page as a compact card"
+      s2_1 MATCHES "dev 0 \"[^\"]*\" type ${VST3_SYNTH} slot -1[^\n]* rect [0-9]+ 624 [0-9]+ mode compact reason none attached 0 embed 0x0 page misc")
+check("frame 66: no ImGui ID conflicts on the inline Misc page"
+      out2 MATCHES "idconflicts frame 66 conflicts 0")
+check("frame 90: choosing Plugin re-embeds the native view inline (1 window, native 360x220)"
+      out2 MATCHES "plugwin frame 90: 1 windows"
+      AND s2_2 MATCHES "native 1 showninwin 0 deepIdle 0"
+      AND s2_2 MATCHES "dev 0 \"[^\"]*\" type ${VST3_SYNTH} slot -1[^\n]* rect [0-9]+ 368 [0-9]+ mode native reason none attached 1 embed 360x220 page plugin")
+
 if(failures GREATER 0)
   message(FATAL_ERROR "${failures} failure(s)")
 endif()

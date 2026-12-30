@@ -45,6 +45,12 @@ namespace gl {
 namespace collab {
 class Controller;
 }
+namespace web {
+class WebAudio;
+}
+namespace webbrowserui {
+class Panel;
+}
 
 // Grid snap choices shared by the piano roll and playlist.
 
@@ -108,9 +114,12 @@ struct PianoRollState {
 // the step under the pointer (insert / delete step).
 struct RackState {
   std::set<ObjectId> zipped;
+  std::set<int> collapsedGroups;  // channel-group indices collapsed into a folder in the rack
+  int focusedGroup = -1;          // group whose row was last clicked (Ctrl+L auto-routes its bus)
   bool showGraph = false;
   int graphLane = 0;           // tools::StepLane
   ObjectId hoverChannel = kNoId;
+  ObjectId hoverPattern = kNoId;  // the pattern the hovered step belongs to (Live shows a layer's own)
   int hoverStep = -1;
   // J-84: the step area scrolls sideways (long patterns, narrow racks).
   float stepScroll = 0;          // px into the step content (drawn, may be elastically past an edge)
@@ -169,9 +178,14 @@ struct PlaylistState {
   Clip brush;
   int pickerTab = 0;                     // clip source picker: 0 patterns, 1 audio, 2 automation
   bool pickerOpen = true;                // picker panel shown (Alt+P)
+  bool pickerFloating = false;           // true = separate dockable "Clip sources" window; false = embedded in Playlist
+  float pickerWidth = 0;                // embedded picker width (0 = by the window's share); dragged at its edge
   // J-82: picker selection (Ctrl+click adds, Shift+click a range) of the
   // current tab; Delete deletes it while the picker has the focus.
   std::set<ObjectId> pickerSel;
+  std::set<ObjectId> liveCollapsed;       // Live grid: channel columns folded to a compact strip
+  bool liveCompactAll = false;           // Live grid: every channel column compact at once
+  ObjectId selLayerChannel = kNoId;      // selected child layer inside the current pattern (kNoId = parent pattern)
   bool pickerFocus = false;              // last click landed in the picker
   bool stretchResize = false;            // Shift+M: resizing audio clips stretches them
   bool showFades = true;                 // Shift+F: fade handles on audio clips
@@ -242,6 +256,12 @@ class App {
   AudioEngine engine{44100.0};
   ProgramBuilder builder;
   Settings settings;
+  // The Web Browser panel's audio (webbrowser/WebAudio.h): the browser's sound, pulled on the audio
+  // thread and mixed into the output in main.cpp's callback, with the recorder and BPM/key taps.
+  // Declared after Settings so it is destroyed before it (its panel saves settings as it closes).
+  std::unique_ptr<web::WebAudio> webAudio;
+  // The Web Browser panel (webbrowser/WebBrowserUi.h): made when the panel first opens.
+  std::unique_ptr<webbrowserui::Panel> webBrowser;
   std::unique_ptr<BackupManager> backups;
   std::string projectPath;  // "" = never saved
   SaveFormat projectFormat = SaveFormat::Gridline;  // what Save writes to projectPath (J-52)

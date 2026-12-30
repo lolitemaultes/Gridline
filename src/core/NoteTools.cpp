@@ -1292,7 +1292,7 @@ bool channelHasSequence(const Pattern& p, ObjectId channel) {
 
 bool renameChannelGroup(Document& d, int group, const std::string& name) {
   if (group < 0 || group >= static_cast<int>(d.song().channelGroups.size()) || name.empty()) return false;
-  d.editSong("rename channel group", [&](Song& x) { x.channelGroups[static_cast<size_t>(group)] = name; });
+  d.editSong("rename channel group", [&](Song& x) { x.channelGroups[static_cast<size_t>(group)].name = name; });
   return true;
 }
 

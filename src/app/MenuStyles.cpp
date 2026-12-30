@@ -318,6 +318,15 @@ const md::Menu& windowDef() {
       md::item(N_("Smart controls"), [](App& a) { showLower(a, 3); }),
       // K-100, c080-pads-polish: the Pads take the main area, in front of the arrangement
       md::item(N_("Pads"), "view.pads", [](App& a) { layoutui::showPads(a); }).check([](App& a) { return layoutui::padsInFront(a); }),
+      md::item(N_("Loupe"), [](App& a) {
+        const bool on = !a.settings.getBool("ui.loupePinned");
+        a.settings.set("ui.loupePinned", on);
+        if (on) {
+          layoutui::setRegionVisible(a, "logic.lower", true);
+          a.focusWindow = "Loupe";
+        }
+      }).check([](App& a) { return a.settings.getBool("ui.loupePinned"); })
+          .tip(N_("The audio editor (dockable panel window)")),
       md::separator(),
       md::toggle(N_("Undo history"), "edit.history", [](App& a) { return &a.showHistory; }),
       md::toggle(N_("History timeline"), nullptr, [](App& a) { return &a.showHistoryTimeline; }),  // K-98

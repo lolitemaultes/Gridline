@@ -59,6 +59,22 @@ cleanup:
   - '*.la'
 
 modules:
+  # LAME: the MP3 encoder FFmpeg links in (libmp3lame), as the release tools do.
+  - name: lame
+    buildsystem: autotools
+    config-opts:
+      - --disable-gtktest
+      - --disable-frontend
+      - --disable-decoder
+      - --disable-shared
+      - --enable-static
+    post-install:
+      - install -Dm644 COPYING /app/share/gridline/tools/LICENSES/LAME-COPYING
+    sources:
+      - type: archive
+        url: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+        sha256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+
   # FFmpeg for Import from URL: ffmpeg and ffprobe in /app/share/gridline/tools, audio only, LGPL.
   - name: ffmpeg-tools
     buildsystem: autotools
@@ -86,8 +102,9 @@ modules:
       - --enable-demuxers
       - --enable-parsers
       - --enable-bsfs
+      - --enable-libmp3lame
       - --enable-decoder=aac,aac_fixed,aac_latm,ac3,ac3_fixed,eac3,alac,als,ape,atrac*,cook,dca,dolby_e,dsd_*,flac,g723_1,g729,gsm,gsm_ms,mlp,mp1,mp1float,mp2,mp2float,mp3,mp3float,mp3adu,mp3adufloat,mp3on4,mp3on4float,nellymoser,opus,pcm_*,adpcm_*,qdm2,ra_144,ra_288,sipr,tak,truehd,tta,vorbis,wavpack,wmalossless,wmapro,wmav1,wmav2,wmavoice,amrnb,amrwb,speex,qcelp,evrc,ilbc,comfortnoise
-      - --enable-encoder=pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,flac,aac,opus
+      - --enable-encoder=pcm_f32le,pcm_s16le,pcm_s24le,pcm_s32le,flac,aac,opus,libmp3lame
       - --enable-muxer=wav,w64,flac,mp4,ipod,mov,matroska,webm,ogg,opus,adts,mp3,mpegts,null
       - --enable-filter=aresample,aformat,anull,atrim,asetpts,abuffer,abuffersink,volume,amix,aselect,null,format
       - --enable-protocol=file,pipe

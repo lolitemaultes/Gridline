@@ -258,6 +258,9 @@ std::string toolError(const std::string& errText) {
 
 std::string errorLead(const std::string& e) {
   const std::string l = lower(e);
+  // This FFmpeg was built without an MP3 encoder (the tools are LGPL builds: libmp3lame).
+  if (contains(l, "libmp3lame") || contains(l, "encoder (codec mp3) not found") || contains(l, "unknown encoder 'mp3"))
+    return "This FFmpeg cannot make MP3 files. Update the tools in Settings > File > Import from URL.";
   if (contains(l, "drm")) return "This media is protected (DRM) and cannot be imported.";
   // A site's check for automated downloads (often after many requests from one address).
   if (contains(l, "not a bot"))
@@ -398,8 +401,13 @@ std::vector<std::string> downloadArgs(const std::vector<std::string>& ytdlp, con
   return a;
 }
 
-std::vector<std::string> convertArgs(const std::string& ffmpeg, const std::string& in, const std::string& out, const Trim& trim,
-                                     const Tags& tags, const std::string& progressFile) {
+namespace {
+
+// The converter's command line: the common input / trim / channel / metadata handling, then the
+// codec's own options.
+std::vector<std::string> encodeArgs(const std::string& ffmpeg, const std::string& in, const std::string& out, const Trim& trim,
+                                   const Tags& tags, const std::string& progressFile, const char* codec,
+                                   const std::vector<std::string>& codecArgs) {
   std::vector<std::string> a = {ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-y", "-i", in};
   if (trim.start > 0) {
     a.push_back("-ss");
@@ -411,9 +419,11 @@ std::vector<std::string> convertArgs(const std::string& ffmpeg, const std::strin
   }
   // Mono and stereo are kept as they are; more channels (surround) are mixed down to stereo, which
   // the sampler and clips play in full (they use two channels).
-  for (const char* x : {"-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-af", "aformat=channel_layouts=mono|stereo", "-c:a", "pcm_f32le",
-                        "-rf64", "auto"})
+  for (const char* x : {"-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1", "-af", "aformat=channel_layouts=mono|stereo"})
     a.push_back(x);
+  a.push_back("-c:a");
+  a.push_back(codec);
+  a.insert(a.end(), codecArgs.begin(), codecArgs.end());
   auto meta = [&](const char* key, const std::string& v) {
     if (v.empty()) return;
     a.push_back("-metadata");
@@ -426,6 +436,20 @@ std::vector<std::string> convertArgs(const std::string& ffmpeg, const std::strin
   a.push_back(progressFile.empty() ? std::string("pipe:1") : progressFile);
   a.push_back(out);
   return a;
+}
+
+}  // namespace
+
+std::vector<std::string> convertArgs(const std::string& ffmpeg, const std::string& in, const std::string& out, const Trim& trim,
+                                     const Tags& tags, const std::string& progressFile) {
+  return encodeArgs(ffmpeg, in, out, trim, tags, progressFile, "pcm_f32le", {"-rf64", "auto"});
+}
+
+std::vector<std::string> mp3Args(const std::string& ffmpeg, const std::string& in, const std::string& out, const Trim& trim,
+                                const Tags& tags, const std::string& progressFile) {
+  // The best VBR quality keeps the source's detail; -f mp3 makes the output an MP3 whatever its
+  // extension says.
+  return encodeArgs(ffmpeg, in, out, trim, tags, progressFile, "libmp3lame", {"-q:a", "0", "-f", "mp3"});
 }
 
 // ---------------------------------------------------------------- files ----
@@ -743,11 +767,32 @@ std::shared_ptr<Job> startFetch(const Tools& t, const std::string& url, const st
   return job;
 }
 
-std::shared_ptr<Job> startImport(const Tools& t, const std::vector<Request>& reqs, const std::string& workDir, const Limits& lim) {
+namespace {
+
+// A file into another folder: rename, or copy then remove across volumes.
+bool moveFilePath(const fs::path& from, const fs::path& to) {
+  std::error_code ec;
+  fs::rename(from, to, ec);
+  if (!ec) return true;
+  fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+  if (ec) return false;
+  fs::remove(from, ec);
+  return true;
+}
+
+}  // namespace
+
+namespace {
+
+// The worker behind startImport and startFolderDownload: `folder` empty = a WAV in the work folder,
+// else an MP3 (unique name) and its source file in that folder.
+std::shared_ptr<Job> startJob(const Tools& t, const std::vector<Request>& reqs, const std::string& workDir, const Limits& lim,
+                             const std::string& folder) {
   auto job = std::make_shared<Job>();
   job->phase = static_cast<int>(Phase::Downloading);
   job->items = static_cast<int>(reqs.size());
-  std::thread([job, t, reqs, workDir, lim] { gl::threads::setName("gl-urlimport");
+  const bool toFolder = !folder.empty();
+  std::thread([job, t, reqs, workDir, lim, folder, toFolder] { gl::threads::setName("gl-urlimport");
     for (size_t i = 0; i < reqs.size(); ++i) {
       Request rq = reqs[i];
       job->item = static_cast<int>(i);
@@ -817,7 +862,7 @@ std::shared_ptr<Job> startImport(const Tools& t, const std::vector<Request>& req
         jf.close();
         fs::remove(dir / "item.info.json", ec);
       }
-      // 2. decoded once into a float WAV (the decoder's output exactly)
+      // 2. decoded once (WAV: the decoder's output exactly) or encoded to MP3.
       job->phase = static_cast<int>(Phase::Converting);
       job->fraction = -1;
       {
@@ -825,10 +870,11 @@ std::shared_ptr<Job> startImport(const Tools& t, const std::vector<Request>& req
         job->detail.clear();
       }
       double total = rq.trim.end > 0 ? rq.trim.end - std::max(0.0, rq.trim.start) : rq.item.duration - std::max(0.0, rq.trim.start);
-      const std::string wav = (dir / "audio.wav").u8string();
+      const std::string audio = (dir / (toFolder ? "audio.mp3" : "audio.wav")).u8string();
       double seconds = 0;
       Tags tags{rq.item.title, rq.item.uploader, rq.item.url};
-      const std::vector<std::string> cvArgv = convertArgs(t.ffmpeg, media, wav, rq.trim, tags, "");
+      const std::vector<std::string> cvArgv = toFolder ? mp3Args(t.ffmpeg, media, audio, rq.trim, tags, "")
+                                                       : convertArgs(t.ffmpeg, media, audio, rq.trim, tags, "");
       r = run(cvArgv, (fs::u8path(workDir) / "cv").u8string(), &job->cancel, 0, lim.stallSeconds,
               dir.u8string(), [&](const std::string& line) {
                 double s = 0;
@@ -843,7 +889,8 @@ std::shared_ptr<Job> startImport(const Tools& t, const std::vector<Request>& req
                 }
               });
       std::error_code e3;
-      if (!r.ok || !fs::exists(fs::u8path(wav), e3) || fs::file_size(fs::u8path(wav), e3) <= 44) {
+      const uintmax_t audioSize = fs::exists(fs::u8path(audio), e3) ? fs::file_size(fs::u8path(audio), e3) : 0;
+      if (!r.ok || audioSize == 0 || (!toFolder && audioSize <= 44)) {
         if (r.ok) {
           std::lock_guard<std::mutex> lk(job->mu);
           job->error = "The converter wrote no audio";
@@ -855,15 +902,56 @@ std::shared_ptr<Job> startImport(const Tools& t, const std::vector<Request>& req
         job->done = true;
         return;
       }
-      fs::remove(fs::u8path(media), e3);  // the WAV holds it all now
+      fs::remove(fs::u8path(media), e3);  // the converted file holds it all now
+      std::string resultPath = audio;
+      if (toFolder) {
+        // The MP3 goes into the folder itself: a safe, unique name, and where it came from beside it.
+        const std::string title = rq.item.title.empty() ? std::string("Imported audio") : rq.item.title;
+        fs::create_directories(fs::u8path(folder), ec);
+        resultPath = uniquePath(folder, safeFileName(title), ".mp3");
+        if (!moveFilePath(fs::u8path(audio), fs::u8path(resultPath))) {
+          std::lock_guard<std::mutex> lk(job->mu);
+          job->error = "Could not save the MP3 into the folder";
+          job->lead = "Check that the folder can be written to, then try again.";
+          job->phase = static_cast<int>(Phase::Failed);
+          job->done = true;
+          return;
+        }
+        Source src;
+        src.title = title;
+        src.uploader = rq.item.uploader;
+        src.site = rq.site.empty() ? hostOf(rq.item.url) : rq.site;
+        src.url = rq.item.url;
+        src.duration = rq.item.duration;
+        if (!writeSource(resultPath, src)) {
+          fs::remove(fs::u8path(resultPath), ec);
+          std::lock_guard<std::mutex> lk(job->mu);
+          job->error = "Could not write the source information beside the MP3";
+          job->lead = "Check that the folder can be written to, then try again.";
+          job->phase = static_cast<int>(Phase::Failed);
+          job->done = true;
+          return;
+        }
+      }
       std::lock_guard<std::mutex> lk(job->mu);
-      job->results.push_back(Result{wav, rq, seconds});
+      job->results.push_back(Result{resultPath, rq, seconds});
     }
     job->fraction = 1;
     job->phase = static_cast<int>(Phase::Done);
     job->done = true;
   }).detach();
   return job;
+}
+
+}  // namespace
+
+std::shared_ptr<Job> startImport(const Tools& t, const std::vector<Request>& reqs, const std::string& workDir, const Limits& lim) {
+  return startJob(t, reqs, workDir, lim, "");
+}
+
+std::shared_ptr<Job> startFolderDownload(const Tools& t, const std::vector<Request>& reqs, const std::string& folder,
+                                        const std::string& workDir, const Limits& lim) {
+  return startJob(t, reqs, workDir, lim, folder);
 }
 
 }  // namespace gl::urlimport

@@ -41,6 +41,8 @@ constexpr float kPortraitAspect = 1.25f;    // height > width * 1.25 triggers Ve
 constexpr float kScrollbarH = 16.0f;    // dedicated Gridline horizontal scrollbar strip height
 constexpr float kScrollbarW = 16.0f;    // dedicated Gridline vertical scrollbar strip width
 constexpr float kScrollbarMinThumb = 28.0f;  // minimum draggable thumb length (px)
+constexpr float kMiscPageW = 600.0f;  // channel Misc page content width (matches the channel window)
+constexpr float kMiscPageCardW = kMiscPageW + kScrollbarW + 2.0f * kPadX;  // content + scroll rail + card padding
 constexpr int kMinNativeW = 64;         // smallest valid embedded native view width (window units)
 constexpr int kMinNativeH = 48;         // smallest valid embedded native view height (window units)
 constexpr int kNativeFitTolerance = 2;  // rounding tolerance when checking if native view fits panel
@@ -228,6 +230,7 @@ struct DeviceSpec {
   float nativeW = 0.0f;        // K-404 part 2: negotiated native view width (logical ImGui px)
   float nativeH = 0.0f;        // K-404 part 2: negotiated native view height (logical ImGui px)
   bool nativeEmbedded = false; // K-404 part 2: true when real native view embeds inline
+  bool miscPage = false;       // instrument showing the channel's Misc page in its inline card
 };
 
 struct DeviceBox {
@@ -274,7 +277,9 @@ inline float naturalRowCardHeight(const std::vector<DeviceSpec>& specs, float pa
   float maxNatH = 0.0f;
   for (const DeviceSpec& sp : specs) {
     if (sp.collapsed) continue;
-    if (sp.hosted) {
+    if (sp.miscPage) {
+      maxNatH = avail;  // the instrument's Misc page fills the panel and scrolls inside
+    } else if (sp.hosted) {
       if (sp.nativeEmbedded && sp.nativeH > 0.0f)
         maxNatH = std::max(maxNatH, kHeaderH + 2.0f * kPadY + std::ceil(sp.nativeH));
       else
@@ -315,6 +320,12 @@ inline RowLayout computeRow(const std::vector<DeviceSpec>& specs, float panelH, 
       b.scale = 1.0f;
       b.scaledW = 0.0f;
       b.scaledH = 0.0f;
+    } else if (sp.miscPage) {
+      b.w = std::max(kMinExpandedW, kMiscPageCardW);
+      b.bodyW = std::max(40.0f, b.w - 2.0f * kPadX);
+      b.scale = 1.0f;
+      b.scaledW = std::min(b.bodyW, kMiscPageW);
+      b.scaledH = bodyH;
     } else if (sp.hosted) {
       if (sp.nativeEmbedded && sp.nativeW > 0.0f && sp.nativeH > 0.0f) {
         const float nw = std::ceil(sp.nativeW);
@@ -394,6 +405,13 @@ inline RowLayout computeVerticalStack(const std::vector<DeviceSpec>& specs, floa
       b.scale = 1.0f;
       b.scaledW = 0.0f;
       b.scaledH = 0.0f;
+    } else if (sp.miscPage) {
+      const float fitH = viewH > 0.0f ? viewH - kHeaderH - 2.0f * kPadY : 420.0f;
+      b.bodyH = std::clamp(fitH, 220.0f, kMaxChainNativeH);
+      b.h = kHeaderH + 2.0f * kPadY + b.bodyH;
+      b.scale = 1.0f;
+      b.scaledW = std::min(bodyW, kMiscPageW);
+      b.scaledH = b.bodyH;
     } else if (sp.hosted) {
       if (sp.nativeEmbedded && sp.nativeW > 0.0f && sp.nativeH > 0.0f && sp.nativeW <= bodyW + kNativeFitTolerance) {
         b.bodyH = std::min(kMaxChainNativeH, std::ceil(sp.nativeH));

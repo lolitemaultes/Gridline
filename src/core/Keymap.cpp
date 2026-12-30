@@ -99,6 +99,7 @@ std::vector<Command> buildCommands() {
       {"view.pianoRoll", G, N_("Piano roll"), {ch(K::F7)}},
       {"view.pluginPicker", G, N_("Plugin picker"), {ch(K::F8)}},
       {"view.browser", G, N_("Browser"), {ch(K::F8, A)}},
+      {"view.webBrowser", G, N_("Web Browser"), {}},  // the CEF browser panel (no default key)
       {"view.mixer", G, N_("Mixer"), {ch(K::F9)}},
       {"view.lfoBoard", G, N_("LFO board"), {ch(K::F9, A)}},  // K-247
       {"view.stage", G, N_("Stage (place the mixer tracks in a room)"), {}},  // no default key (bind one in the shortcut editor)

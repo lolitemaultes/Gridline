@@ -102,7 +102,10 @@ class AudioEngine {
   void pause();
   void togglePlay();
   void setMode(PlayMode m);
-  void setPattern(ObjectId pattern);
+  // `auditionChannel` (a channel id, kNoId = none): while set, Pattern mode plays only that
+  // channel's layer of the pattern (the clip sources list's hold-to-listen on a nested layer).
+  // Cleared by Stop, a mode change, or the next setPattern without one.
+  void setPattern(ObjectId pattern, ObjectId auditionChannel = kNoId);
   void setPosition(Tick tick, bool seek = true);
   void setReturnToSeek(bool on) { returnToSeek_.store(on, std::memory_order_relaxed); }
   bool returnToSeek() const { return returnToSeek_.load(std::memory_order_relaxed); }
@@ -174,6 +177,8 @@ class AudioEngine {
   // notes there were so far: the app wakes a frozen or hibernating channel that is played by hand.
   ObjectId lastLiveNoteChannel() const { return lastLiveChannel_.load(std::memory_order_relaxed); }
   uint64_t liveNoteCount() const { return liveNotes_.load(std::memory_order_relaxed); }
+  // grid: notes started by the Live layer sequencer so far (tests / dev checks).
+  uint64_t liveLayerNoteCount() const { return liveLayerNotes_.load(std::memory_order_relaxed); }
   // GitHub #88: how many noteOff() calls there were so far (the checks count a held key's note-ons and offs).
   uint64_t liveNoteOffCount() const { return liveNoteOffs_.load(std::memory_order_relaxed); }
   // J-112: a key an editor's own Play holds (Seltmann's pattern button, Kerf's
@@ -260,6 +265,35 @@ class AudioEngine {
   void releaseClip(ObjectId clip);
   void stopLiveTrack(int track);
   void stopAllLive();
+  // While on (Studio's Live mode, where the Clip Sources layer grid is the Live surface), the live
+  // area's clip launches are ignored: the old pads cannot play over the layer sequencer. Stops still
+  // work. The Clips layout leaves it off.
+  void setLiveLayerOnly(bool on);
+  bool liveLayerOnly() const { return layerOnly_.load(std::memory_order_relaxed); }
+  // Live layer grid (Clip Sources in Live mode): a parent pattern launches every applicable
+  // layer of it, reconciling with what plays: an exact source keeps playing (no restart), a
+  // different layer in the same channel row is queued, a missing one starts. A channel launch
+  // queues its pattern behind the row's playing one (one pending launch per row).
+  void launchLiveParent(ObjectId pattern);
+  void stopLiveParent(ObjectId pattern);
+  void launchLiveLayer(ObjectId pattern, ObjectId channel);
+  void cancelLiveLayer(ObjectId channel);
+  void stopLiveLayer(ObjectId channel);
+  void stopAllLiveLayers();
+  // What the grid shows (UI thread): the rows that play, wait or stop, and the parent runs.
+  struct LiveLayerView {
+    ObjectId channel = kNoId, active = kNoId, queued = kNoId, queuedParent = kNoId;
+    Tick origin = 0, length = 1, queuedAt = 0;
+    bool stopping = false, fill = false;
+    ObjectId previous = kNoId;  // Fill: the loop it returns to
+    Tick previousOrigin = 0, previousLength = 1;
+  };
+  int liveLayers(LiveLayerView* out, int max) const;
+  struct LiveParentView {
+    ObjectId pattern = kNoId;
+    Tick origin = 0, length = 1;
+  };
+  int liveParents(LiveParentView* out, int max) const;
   // grid2-1118: launches scene k of the Clips grid (Program::scenes) as one: each track's clip on its own
   // launch grid, its empty slots with a stop button stop their tracks (the others are left alone); the
   // scene's tempo and time signature apply at its launch point (the first of its clips' start, else the
@@ -669,8 +703,9 @@ class AudioEngine {
  private:
   struct Cmd {
     enum Kind { Play, Stop, Pause, Mode, Pattern, Position, NoteOn, NoteOff, Panic, Loop, Preview, PreviewSeek, LoopRange,
-                Launch, Release, LiveStop, LiveStopAll, Jump, ReleaseAll, ReleaseLive, StopOwn, BackToArrangement, LaunchScene } kind;
-    ObjectId id = kNoId;
+                Launch, Release, LiveStop, LiveStopAll, Jump, ReleaseAll, ReleaseLive, StopOwn, BackToArrangement, LaunchScene,
+                LiveLayerLaunch, LiveLayerStop, LiveLayerCancel, LiveParentLaunch, LiveParentStop, LiveLayerStopAll } kind;
+    ObjectId id = kNoId, id2 = kNoId;
     int pitch = 0;
     float value = 0;
     double tick = 0, tick2 = 0;
@@ -815,6 +850,19 @@ class AudioEngine {
   void dispatchLive(const Program* p, int from, int to);
   void liveCommand(const Program* p, const Cmd& c);
   void clearLive();
+  // The Live layer grid (Clip Sources in Live mode): its commands, notes, automation and the
+  // state published to the interface.
+  struct LiveRowState;
+  struct LiveParentRun;
+  void liveLayerCommand(const Program* p, const Cmd& c);
+  void dispatchLiveLayers(const Program* p, int from, int to);
+  void playLiveLayer(const Program* p, const ProgPattern& pat, int ci, const LiveRowState& row, Tick base, double a, double b, int from,
+                     int64_t c0, int64_t c1, double spt);
+  void publishLiveLayers();
+  void clearLiveLayers();
+  void shiftLiveLayers(Tick d);
+  int liveRowFor(ObjectId channel, bool create);
+  Tick liveLayerBoundary(const Program* p, const LiveRowState& row, Tick now, LaunchGrid quant, Tick incomingLen = 1);
   // grid2-1118 (audio thread): a clip queued on its track (its own launch settings over the track's; `at`
   // >= 0: exactly then, as a follow action); a track's stop; a scene launched; the follow action tick of
   // a clip starting at `at`; one of a follow spec's actions picked by chance; the clip a follow action
@@ -1050,6 +1098,7 @@ class AudioEngine {
   std::atomic<uint32_t> activity_{0};
   std::atomic<ObjectId> lastLiveChannel_{kNoId};  // K-87
   std::atomic<uint64_t> liveNotes_{0};
+  std::atomic<uint64_t> liveLayerNotes_{0};  // the Live layer sequencer's started notes
   std::atomic<uint64_t> liveNoteOffs_{0};  // GitHub #88
   uint32_t stopActivity_ = 0;
   bool stopArmed_ = false;
@@ -1106,6 +1155,7 @@ class AudioEngine {
   bool stopsAtEnd() const;  // (audio thread) the transport stops at the song / Arrangement end now
   PlayMode tMode_ = PlayMode::Pattern;
   ObjectId tPattern_ = kNoId;
+  ObjectId auditionCh_ = kNoId;  // Pattern mode plays only this channel's layer (setPattern; audio thread)
   double anchorTick_ = 0;   // tick at sample clock 0
   bool stepNext_ = false;     // K-317: the next processBlock is a stepped block (settledGridBlock)
   double lastGridTick_ = -1;  // R08-01: song tick of the last control-grid link evaluation (-1: none yet)
@@ -1157,10 +1207,47 @@ class AudioEngine {
     ObjectId repeat = kNoId;  // grid-1118: a Repeat clip held down: it starts again on every launch grid line
   };
   LiveTrack liveTracks_[kMaxPlaylistTracks];
+  // The Live layer grid (Clip Sources in Live mode): one row per channel, kept by channel id
+  // across program rebuilds, and the parent runs whose playheads the grid shows.
+  static constexpr int kMaxLiveRows = 1024;
+  static constexpr int kMaxLiveParents = 64;
+  struct LiveRowState {
+    ObjectId channel = kNoId;
+    ObjectId active = kNoId, queued = kNoId, queuedParent = kNoId, ownerParent = kNoId;
+    Tick origin = 0, length = 1, queuedAt = 0;
+    bool stopQueued = false;
+    Tick stopAt = 0;
+    bool fill = false;
+    ObjectId previous = kNoId;
+    Tick previousOrigin = 0, previousLength = 1, fillEnd = 0;
+  };
+  struct LiveParentRun {
+    ObjectId pattern = kNoId;
+    Tick origin = 0, length = 1;
+  };
+  LiveRowState liveRows_[kMaxLiveRows];
+  LiveParentRun liveParents_[kMaxLiveParents];
+  int liveRowsUsed_ = 0, liveParentsUsed_ = 0;  // the entries ever made (publishing only walks these)
+  // Their copies for the interface.
+  std::atomic<ObjectId> lrChannelUi_[kMaxLiveRows] = {};
+  std::atomic<ObjectId> lrActiveUi_[kMaxLiveRows] = {};
+  std::atomic<ObjectId> lrQueuedUi_[kMaxLiveRows] = {};
+  std::atomic<ObjectId> lrQueuedParentUi_[kMaxLiveRows] = {};
+  std::atomic<ObjectId> lrPreviousUi_[kMaxLiveRows] = {};
+  std::atomic<double> lrOriginUi_[kMaxLiveRows] = {};
+  std::atomic<double> lrLengthUi_[kMaxLiveRows] = {};
+  std::atomic<double> lrQueuedAtUi_[kMaxLiveRows] = {};
+  std::atomic<double> lrPrevOriginUi_[kMaxLiveRows] = {};
+  std::atomic<double> lrPrevLengthUi_[kMaxLiveRows] = {};
+  std::atomic<uint8_t> lrFlagsUi_[kMaxLiveRows] = {};  // 1 stopping, 2 fill
+  std::atomic<ObjectId> lpPatternUi_[kMaxLiveParents] = {};
+  std::atomic<double> lpOriginUi_[kMaxLiveParents] = {};
+  std::atomic<double> lpLengthUi_[kMaxLiveParents] = {};
   // grid-1118: the clip grid over the arrangement (setSessionOverArrangement): per track, its arrangement
   // clips are silenced (a launched clip started there); the song tick the last live dispatch ended at
   // (a jump of the song position moves the launched clips' times by as much).
   std::atomic<bool> sessionOver_{false};
+  std::atomic<bool> layerOnly_{false};  // Studio Live: the layer grid owns Live, legacy launches ignored
   uint8_t arrOff_[kMaxPlaylistTracks] = {};
   std::atomic<uint8_t> arrOffUi_[kMaxPlaylistTracks] = {};
   std::atomic<bool> arrOffAny_{false};

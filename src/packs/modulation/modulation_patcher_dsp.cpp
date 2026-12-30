@@ -39,21 +39,22 @@ bool hostable(const std::string& type, bool fxOnly) {
 
 PatchGraph defaultGraph(bool fx) {
   PatchGraph g;
+  // A fresh Junction FX is a plain Audio in → Audio out patch: no modules, so the input
+  // reaches the output untouched.
+  if (fx) return g;
   auto node = [](const char* type) {
     PatchNode n;
     n.plugin = defaultPluginState(type);
     return n;
   };
-  if (!fx) g.nodes.push_back(node("gl.synth"));
+  g.nodes.push_back(node("gl.synth"));
   g.nodes.push_back(node("gl.filter"));
   PatchNode dly = node("gl.delay");
-  dly.parallel = fx;
-  dly.mix = fx ? 0.5f : 0.35f;
+  dly.mix = 0.35f;
   g.nodes.push_back(dly);
-  int filt = fx ? 0 : 1;
-  g.macros[0].push_back({filt, pp::FltCutoff, 0.15f, 1.0f});
-  g.macros[1].push_back({filt, pp::FltReso, 0.0f, 0.8f});
-  g.macros[2].push_back({fx ? 1 : 2, pp::DlyFeedback, 0.0f, 0.85f});
+  g.macros[0].push_back({1, pp::FltCutoff, 0.15f, 1.0f});
+  g.macros[1].push_back({1, pp::FltReso, 0.0f, 0.8f});
+  g.macros[2].push_back({2, pp::DlyFeedback, 0.0f, 0.85f});
   g.macroNames[0] = "Tone";
   g.macroNames[1] = "Bite";
   g.macroNames[2] = "Echoes";

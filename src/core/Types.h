@@ -234,8 +234,9 @@ struct ClipLayer {
 // One arrangement clip: a pattern, audio or automation clip placed on a playlist track.
 struct Clip {
   ObjectId id = kNoId;
-  ObjectId pattern = kNoId;  // Pattern::id
-  int track = 0;             // playlist track lane
+  ObjectId pattern = kNoId;       // Pattern::id
+  ObjectId layerChannel = kNoId;  // kNoId = whole parent pattern; otherwise plays/displays only this channel layer
+  int track = 0;                  // playlist track lane
   Tick start = 0;            // ticks from song start
   Tick length = 0;           // ticks (0 = pattern natural length)
   // --- arrangement: clip kinds, offsets, mute, audio clip settings ---
@@ -329,7 +330,7 @@ struct Clip {
   std::vector<ClipLayer> layers;
 
   bool operator==(const Clip& o) const {
-    return id == o.id && pattern == o.pattern && track == o.track && start == o.start && length == o.length &&
+    return id == o.id && pattern == o.pattern && layerChannel == o.layerChannel && track == o.track && start == o.start && length == o.length &&
            kind == o.kind && source == o.source && offset == o.offset && loop == o.loop && loopStart == o.loopStart &&
            loopLength == o.loopLength && muted == o.muted && audioStart == o.audioStart &&
            audioEnd == o.audioEnd && fadeIn == o.fadeIn && fadeOut == o.fadeOut && gain == o.gain && pan == o.pan && pitch == o.pitch &&

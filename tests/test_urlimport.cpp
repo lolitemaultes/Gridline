@@ -121,6 +121,7 @@ void testProgressAndErrors() {
              std::string::npos,
          "lead: offline");
   expect(ul::errorLead("something odd").empty(), "lead: none for unknown errors");
+  expect(ul::errorLead("Unknown encoder 'libmp3lame'").find("MP3") != std::string::npos, "lead: no MP3 encoder");
   expect(std::fabs(ul::parseTime("83") - 83) < 1e-9 && std::fabs(ul::parseTime("1:23") - 83) < 1e-9 &&
              std::fabs(ul::parseTime("1:02:03.5") - 3723.5) < 1e-9,
          "times parsed");
@@ -210,6 +211,13 @@ void testArgsAndFiles(const fs::path& dir) {
   expect(at("-ss") != cv.end() && *(at("-ss") + 1) == "10.000" && at("-t") != cv.end() && *(at("-t") + 1) == "10.000", "convert: trim");
   expect(at("title=T") != cv.end() && at("artist=A") != cv.end() && at("comment=https://u") != cv.end(), "convert: metadata");
   expect(cv.back() == "out.wav", "convert: output last");
+  const auto mp = ul::mp3Args("ff", "in.webm", "out.mp3", ul::Trim{10, 20}, ul::Tags{"T", "A", "https://u"}, "");
+  auto mpat = [&](const std::string& k) { return std::find(mp.begin(), mp.end(), k); };
+  expect(mpat("libmp3lame") != mp.end() && mpat("pcm_f32le") == mp.end(), "MP3: the MP3 encoder");
+  expect(mpat("-f") != mp.end() && *(mpat("-f") + 1) == "mp3" && mpat("-q:a") != mp.end(), "MP3: forced format, best VBR quality");
+  expect(mpat("-rf64") == mp.end(), "MP3: no WAV-only options");
+  expect(mpat("-ss") != mp.end() && *(mpat("-ss") + 1) == "10.000" && mpat("title=T") != mp.end(), "MP3: trim and metadata");
+  expect(mp.back() == "out.mp3", "MP3: output last");
   expect(ul::safeFileName("a/b\\c:d*e?\"f<g>h|i") == "a b c d e f g h i", "file name: reserved characters");
   expect(ul::safeFileName("  ..hidden.  ") == "hidden", "file name: dots and spaces trimmed");
   expect(ul::safeFileName("CON") == "CON_" && ul::safeFileName("aux.txt") == "aux.txt_", "file name: Windows reserved names");
@@ -380,6 +388,44 @@ void testWorker(const fs::path& dir) {
   expect(job->attempt == lim.downloadTries, "import: a stalled download is tried again before it is given up");
   std::printf("# stall: phase %s, done %d, try %d, %.1f s, error \"%s\"\n", ul::phaseName(job->get()), job->done ? 1 : 0, job->attempt.load(),
               stallTook, stallError.c_str());
+  scenario("ok");
+}
+
+// A folder's "Paste a link to download audio...": an MP3 into the folder, a unique name, its
+// source file, and the same errors / cancel as an import.
+void testFolderDownload(const fs::path& dir) {
+  fs::create_directories(dir);
+  const fs::path dest = dir / "Music";
+  fs::create_directories(dest);
+  ul::Request rq;
+  rq.item.url = "https://example.com/watch?v=abc123";
+  scenario("ok");
+  auto job = waitJob(ul::startFolderDownload(tools(), {rq}, dest.u8string(), (dir / "w1").u8string()));
+  expect(job->get() == ul::Phase::Done && job->results.size() == 1, "folder: done, one result");
+  const fs::path mp3 = job->results.empty() ? fs::path() : fs::u8path(job->results[0].wav);
+  expect(!mp3.empty() && fs::exists(mp3) && mp3.extension() == ".mp3" && mp3.parent_path() == dest, "folder: the MP3 is in the folder");
+  expect(mp3.filename() == fs::u8path("Named Track.mp3"), "folder: named by the item's own title");
+  ul::Source src;
+  expect(ul::readSource(mp3.u8string(), src) && src.title == "Named Track" && src.uploader == "Set Owner" && src.url == rq.item.url,
+         "folder: its source file");
+  job = waitJob(ul::startFolderDownload(tools(), {rq}, dest.u8string(), (dir / "w2").u8string()));
+  const fs::path mp3b = job->results.empty() ? fs::path() : fs::u8path(job->results[0].wav);
+  expect(job->get() == ul::Phase::Done && mp3b.filename() == fs::u8path("Named Track (2).mp3"), "folder: a taken name gets a number");
+  expect(!fs::exists(dir / "w2" / "1" / "media.webm"), "folder: the downloaded stream is removed");
+  // A converter without an MP3 encoder is explained.
+  scenario("nomp3");
+  job = waitJob(ul::startFolderDownload(tools(), {rq}, (dir / "Music2").u8string(), (dir / "w3").u8string()));
+  expect(job->get() == ul::Phase::Failed && job->lead.find("MP3") != std::string::npos && job->log.find("libmp3lame") != std::string::npos,
+         "folder: a converter without an MP3 encoder is explained");
+  // Cancel stops the download at once and leaves the folder empty.
+  scenario("slowdl");
+  job = ul::startFolderDownload(tools(), {rq}, (dir / "Music3").u8string(), (dir / "w4").u8string());
+  std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  job->cancel = true;
+  waitJob(job, 10);
+  expect(job->get() == ul::Phase::Cancelled, "folder: cancel");
+  std::error_code ec;
+  expect(!fs::exists(dir / "Music3", ec) || fs::is_empty(dir / "Music3", ec), "folder: nothing placed after cancel");
   scenario("ok");
 }
 
@@ -982,6 +1028,7 @@ int main(int argc, char** argv) {
   testArgsAndFiles(dir / "files");
   testProcess(dir);
   testWorker(dir / "work");
+  testFolderDownload(dir / "folder");
   testTools(dir);
   testFixes(dir / "fixes");
   testToolsUpdate(dir / "toolsupdate");

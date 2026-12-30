@@ -584,6 +584,8 @@ void destroyDockedContainer(const Window& w, void* container) {
   x.flush(w.display);
 }
 
+void armFileDrag(const std::string&) {}
+
 bool dockedHolesCut() { return false; }
 bool takeDockedPress(void*) { return false; }
 void releaseKeyFocus(void*) {}

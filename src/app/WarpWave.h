@@ -57,6 +57,7 @@ struct EditResult {
   bool changed = false;  // the markers changed (the host stores them: one step per gesture)
   bool released = false; // a gesture ended this frame
   uint32_t hot = 0;      // the marker under the pointer
+  uint32_t contextMarker = 0; // a warp marker right-clicked (host may show a menu)
   std::string label;     // the undo label of the change
   bool menuClick = false; // a right-click ended over the rect that removed no marker (the host's menu may open)
 };
@@ -95,6 +96,8 @@ struct WellOpts {
   std::function<double(float)> wOf;
   float laneH = 0;              // > 0: the markers live in a lane this tall at the well's bottom (Kerf)
   float buttonRight = 44;       // the mode button's gap from the well's right edge
+  uint32_t* contextMarker = nullptr;  // set when a warp marker is right-clicked (host can show a menu)
+  bool* deleteAudioAtMarker = nullptr; // set when user asks to delete audio at the context warp marker
 };
 bool sampleWell(App& a, ObjectId channel, const char* id, ImVec2 p0, ImVec2 p1, const std::shared_ptr<const Sample>& smp, ImU32 ink,
                 const WellOpts& o = {});

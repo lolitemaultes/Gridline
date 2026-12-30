@@ -17,6 +17,15 @@ own editor, scaled to the height of the panel. Make the panel taller for bigger 
 sideways with the scroll bar or Shift+wheel. An installed plugin shows a compact card: **Show its
 window** opens its own interface, and controls you move in that window can be pinned to the card.
 
+An instrument's inline card (built-in or hosted) has a **Plugin** / **Misc** page switch in its header
+(also in the card's menu). **Plugin** shows the instrument's own editor, embedding a hosted plugin's
+interface. **Misc** shows the channel's Misc page in the card instead: tuning, polyphony, cut groups,
+expression, echo, layering, MIDI, macros and the channel's note processors, the same controls as the
+channel window's Misc tab. While **Misc** is shown a hosted plugin's interface detaches (one editor
+at a time); choosing **Plugin** embeds it again. The Misc page keeps its 600 px content width and
+scrolls inside the card when the panel is shorter or the card narrower. Effects keep their own
+editors and have no page switch.
+
 Each device has a header:
 
 - **The power light**: turns an effect on or off (on the instrument: mutes or unmutes the channel).

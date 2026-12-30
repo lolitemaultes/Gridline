@@ -16,6 +16,13 @@ namespace devchainui {
 // Draws the Studio inline Device chain inside the current window/child region.
 void draw(App& a);
 
+// True when Studio's inline Device chain is currently visible and drawn.
+bool isInView();
+
+// Selects and reveals `channel`'s instrument inline in the Device chain (closing any floating
+// window for it so it appears in the chain).
+void openChannelInChain(App& a, unsigned long long channel);
+
 // Dev/test commands (`parts chain stats|collapse|expand|add|remove|move|bypass|scroll ...`).
 // Returns true if the command was handled.
 bool devCommand(App& a, const std::vector<std::string>& args);

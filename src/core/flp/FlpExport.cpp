@@ -572,7 +572,7 @@ void Exporter::writeHeader() {
   for (size_t i = 0; i < s.channelGroups.size(); ++i) {
     const RawEvent* e = same ? raw(231, static_cast<int>(i)) : nullptr;
     if (e) w.raw(*e);
-    else w.text(231, s.channelGroups[i]);
+    else w.text(231, s.channelGroups[i].name);
   }
   w.dword(146, pv(146, 0xFFFFFFFFu));
   if (const RawEvent* e = raw(216)) w.raw(*e);

@@ -3991,8 +3991,13 @@ bool sdlKey(App& a, int sc, int kc, int mods, bool down, bool repeat) {
       const int pitch = a.typing.baseNote() + off;
       const ObjectId ch = a.settingsChannel;
       if (ch != kNoId && pitch >= 0 && pitch <= 127) {
-        a.engine.noteOn(ch, pitch, std::clamp(a.typing.velocity, 1, 127) / 127.0f);
-        s.held[sc] = {ch, pitch};
+        ObjectId rch = ch; int rp = pitch;
+        if (const Channel* rc = a.doc.song().channel(ch); rc && rc->plugin.type == "gl.drumrack" && rc->group >= 0) {
+          std::vector<ObjectId> mem; for (const auto& mc : a.doc.song().channels) if (mc.group == rc->group && mc.id != ch && !mc.rackHidden) mem.push_back(mc.id);
+          int pad = std::clamp(pitch - 48, 0, 63); if (pad >= 0 && pad < (int)mem.size()) rch = mem[(size_t)pad];
+        }
+        a.engine.noteOn(rch, rp, std::clamp(a.typing.velocity, 1, 127) / 127.0f);
+        s.held[sc] = {rch, rp};
       }
       return true;
     }
@@ -4016,8 +4021,13 @@ bool sdlKey(App& a, int sc, int kc, int mods, bool down, bool repeat) {
       const int pitch = a.typing.baseNote() + off;
       const ObjectId ch = a.settingsChannel;
       if (ch != kNoId && pitch >= 0 && pitch <= 127) {
-        a.engine.noteOn(ch, pitch, std::clamp(a.typing.velocity, 1, 127) / 127.0f);
-        s.held[sc] = {ch, pitch};
+        ObjectId rch = ch; int rp = pitch;
+        if (const Channel* rc = a.doc.song().channel(ch); rc && rc->plugin.type == "gl.drumrack" && rc->group >= 0) {
+          std::vector<ObjectId> mem; for (const auto& mc : a.doc.song().channels) if (mc.group == rc->group && mc.id != ch && !mc.rackHidden) mem.push_back(mc.id);
+          int pad = std::clamp(pitch - 48, 0, 63); if (pad >= 0 && pad < (int)mem.size()) rch = mem[(size_t)pad];
+        }
+        a.engine.noteOn(rch, rp, std::clamp(a.typing.velocity, 1, 127) / 127.0f);
+        s.held[sc] = {rch, rp};
       }
       return true;
     }
@@ -4089,8 +4099,13 @@ bool sdlKey(App& a, int sc, int kc, int mods, bool down, bool repeat) {
       const int pitch = a.typing.baseNote() + off;
       const ObjectId ch = a.settingsChannel;
       if (ch != kNoId && pitch >= 0 && pitch <= 127) {
-        a.engine.noteOn(ch, pitch, std::clamp(a.typing.velocity, 1, 127) / 127.0f);
-        s.held[sc] = {ch, pitch};
+        ObjectId rch = ch; int rp = pitch;
+        if (const Channel* rc = a.doc.song().channel(ch); rc && rc->plugin.type == "gl.drumrack" && rc->group >= 0) {
+          std::vector<ObjectId> mem; for (const auto& mc : a.doc.song().channels) if (mc.group == rc->group && mc.id != ch && !mc.rackHidden) mem.push_back(mc.id);
+          int pad = std::clamp(pitch - 48, 0, 63); if (pad >= 0 && pad < (int)mem.size()) rch = mem[(size_t)pad];
+        }
+        a.engine.noteOn(rch, rp, std::clamp(a.typing.velocity, 1, 127) / 127.0f);
+        s.held[sc] = {rch, rp};
         tp::memory(PluginTarget{ch, -1}.key()).playNote = std::clamp(pitch - trk::kPitchOffset, 1, 96);
       }
       return true;

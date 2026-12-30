@@ -2231,15 +2231,12 @@ bool createPatternAutomationClip(App& a, ParamId pid, ObjectId pattern) {
   return true;
 }
 
-void editPatternEvents(App& a, ParamId pid) {
+bool ensurePatternEvents(App& a, ParamId pid) {
   const Song& s = a.doc.song();
   const Pattern* p = s.pattern(a.curPattern);
   auto d = describeParam(s, pid);
   auto v = getParam(s, pid);
-  if (!p || !d || !v) {
-    a.notify("Select a pattern first", true);
-    return;
-  }
+  if (!p || !d || !v) return false;
   if (!findPatternLane(*p, pid.owner, pid.index)) {
     AutoPoint pt{0, static_cast<float>(d->toNormalized(*v)), 0, AutoShape::Hold};
     const ObjectId patId = p->id;
@@ -2249,6 +2246,15 @@ void editPatternEvents(App& a, ParamId pid) {
     });
   }
   pianoAutomationLane() = pid;
+  return true;
+}
+
+void editPatternEvents(App& a, ParamId pid) {
+  if (!ensurePatternEvents(a, pid)) {
+    a.notify("Select a pattern first", true);
+    return;
+  }
+  const Song& s = a.doc.song();
   if (s.channel(pid.owner)) a.openPianoRoll(pid.owner);
   a.showPiano = true;
   a.focusWindow = "Piano roll";

@@ -64,9 +64,14 @@ void draw(App& a);                // per frame (drawDialogs)
 void settingsSection(App& a);     // Settings > Files: IMPORT FROM URL
 void clipSourceInfo(App& a, const std::string& audioPath);  // clip / plugin properties: where the audio came from
 std::string importedDir(const App& a);  // "<project>/Imported" (unsaved: the config folder's)
+// A browser folder's "Paste a link to download audio...": the link on the clipboard is downloaded
+// into `dir` as an MP3 (a unique name, its source file beside it). Progress and Cancel are a
+// notification card; the browser's listings and index follow. False when it cannot start (no
+// link on the clipboard, the tools missing, a read-only folder, one already running).
+bool downloadLinkToFolder(App& a, const std::string& dir);
 void shutdown();                  // at exit: running tools are stopped
 // Dev scripts (--dev-input): "urlimport open | forplugin <ch> [sub] | newsampler | has <ch> <text> | audiopath <ch> | clipboard <text> | paste | url <text> | fetch |
-// import | cancel | close | placement clip|browser|plugin | playlist first|all | trim <from> <to> | state".
+// import | cancel | close | placement clip|browser|plugin | playlist first|all | trim <from> <to> | folder <dir> | foldercancel | folderstate | state".
 void devCommand(App& a, const std::vector<std::string>& args);
 
 }  // namespace gl::urlimportui

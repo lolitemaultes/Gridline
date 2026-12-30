@@ -23,6 +23,7 @@
 namespace gl {
 
 bool drawInstrumentEditorJ2(App& a, const PluginTarget& t, float width);
+bool drawDrumRackEditorJ2(App& a, const PluginTarget& t, float width);
 bool drawPadsEditorJ2(App& a, const PluginTarget& t, float width);      // PluginEditorsInstrPads.cpp
 bool drawSlicerEditorJ2(App& a, const PluginTarget& t, float width);    // PluginEditorsInstrSlicer.cpp
 bool drawMultiEditorJ2(App& a, const PluginTarget& t, float width);     // PluginEditorsInstrMulti.cpp
@@ -1165,6 +1166,7 @@ bool drawInstrumentEditorJ2(App& a, const PluginTarget& t, float width) {
   }
   if (ty == "gl.pads") return drawPadsEditorJ2(a, t, width);
   if (ty == "gl.slicer") return drawSlicerEditorJ2(a, t, width);
+  if (ty == "gl.drumrack") return drawDrumRackEditorJ2(a, t, width);
   return false;
 }
 

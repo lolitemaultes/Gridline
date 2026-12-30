@@ -633,7 +633,10 @@ void mapPointer() {
   };
   auto map = [&](ImVec2 q) {
     Member m;
-    if (downMask != 0) return captured ? mapIn(capture, q) : q;
+    if (downMask != 0) {
+      if (captured) return mapIn(capture, q);
+      return hit(q, m) ? mapIn(m, q) : q;  // dragging from outside into a zoomed editor
+    }
     return hit(q, m) ? mapIn(m, q) : q;
   };
   bool released = false;

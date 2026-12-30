@@ -30,6 +30,14 @@ ditto "$SRC/assets" "$app/Contents/Resources/assets"
 rm -rf "$app/Contents/Resources/assets/sounds/src"
 cp "$SRC/assets/icons/Gridline.icns" "$app/Contents/Resources/Gridline.icns"
 
+# The Web Browser helper (the CEF browser process behind the Web Browser panel) goes into the
+# app as a real nested app: the build tree's bundle only links to it.
+if [ -d "$BUILD/GridlineWebHelper.app" ]; then
+  rm -rf "$app/Contents/Frameworks/GridlineWebHelper.app"
+  mkdir -p "$app/Contents/Frameworks"
+  ditto "$BUILD/GridlineWebHelper.app" "$app/Contents/Frameworks/GridlineWebHelper.app"
+fi
+
 # The Gridline Suite (Gridline's instruments and effects as plugins for other music programs)
 # travels inside the app: Gridline installs it into ~/Library/Audio/Plug-Ins on first launch
 # (with the user's consent), and `gridline suite install` does the same from a terminal.
@@ -66,6 +74,11 @@ for t in yt-dlp ffmpeg ffprobe; do
   if [ -f "$app/Contents/Resources/tools/$t" ]; then codesign --force --sign - --timestamp=none "$app/Contents/Resources/tools/$t"; fi
 done
 for p in "${SUITE_BUNDLES[@]}"; do codesign --force --sign - --timestamp=none "$app/Contents/Resources/Suite/$p"; done
+if [ -d "$app/Contents/Frameworks/GridlineWebHelper.app" ]; then
+  codesign --force --sign - --timestamp=none \
+    "$app/Contents/Frameworks/GridlineWebHelper.app/Contents/Frameworks/Chromium Embedded Framework.framework"
+  codesign --force --sign - --timestamp=none "$app/Contents/Frameworks/GridlineWebHelper.app"
+fi
 codesign --force --sign - --timestamp=none "$app"  # no hardened runtime: it would refuse unsigned plugins
 for p in Gridline.vst3 Gridline.clap Gridline.component; do codesign --force --sign - --timestamp=none "$ROOT/Plugins/$p"; done
 codesign --force --sign - --timestamp=none "$ROOT/gridline"

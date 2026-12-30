@@ -5,6 +5,10 @@ what plays next and holds the crossfader, eight performance macros and the loop 
 selected clip. It uses the same clip grid as the Clips layout (its look, launch keys, follow actions,
 selection, slot edits and drag and drop), and while it shows, launched clips play over the song.
 
+The Studio Playlist's Live transport has its own sequencer in the Clip sources window: pattern
+layers launched per channel, with loop/fill styles and MIDI transformations. See
+[Live sequencer](live-sequencer.md).
+
 ## Where it is
 
 - **Studio**: **View > Pads**. It opens as a tab beside the Playlist and the Piano roll. Drag the tab

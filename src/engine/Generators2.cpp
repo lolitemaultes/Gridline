@@ -9,10 +9,12 @@
 #include <vector>
 #include <cmath>
 #include "SlicexEngine.h"
+#include "RegionActivity.h"
 #include "../core/PluginParams.h"
 #include "Dsp.h"
 #include "EffectRest.h"
 #include "Generators.h"
+#include "Effects.h"
 #include "Slicing.h"
 #include "KerfMarks.h"
 
@@ -1190,6 +1192,7 @@ class SlicerGen final : public Generator {
     return param(s, SlFitTempo) >= 0.5f && param(s, SlFitKeepPitch) >= 0.5f && param(s, SlEngine, 0) < 0.5f;
   }
   const RegionActivity* regionActivity() const override { return &ra_; }  // J-186
+  const GrainActivity* grainActivity() const override { return &ga_; }
   bool active() const override {
     if (sx_) return sxe_.active();
     for (const auto& v : voices_)
@@ -1202,6 +1205,11 @@ class SlicerGen final : public Generator {
   // K-193: the slice voices respond per note; the region engine keeps the channel-wide response.
   bool perVoiceExpression() const override { return !sx_; }
   struct Voice {
+    struct Grain {
+      bool on = false;
+      double pos = 0, rate = 1, t = 0, len = 1;
+      float gl = 1, gr = 1;
+    };
     bool on = false, held = false;
     uint32_t id = 0;
     int slice = 0, cut = 0;
@@ -1232,6 +1240,13 @@ class SlicerGen final : public Generator {
     double fitPart = 1, sliceSpeed = 1;
     float sb[2][16] = {};
     int sbPos = 16;
+    // Granular cloud: grains scattered around a scan head moving through the slice.
+    static constexpr int kGrains = 20;
+    std::array<Grain, kGrains> grains{};
+    double gScan = 0, gSpawn = 0, gLen = 2048, gAmount = 6, gSpeed = 1, gSpread = 0.2, gPan = 0.5;
+    int gDir = 1;
+    bool gDrain = false;
+    Noise grng;
   };
   void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
     using namespace pp;
@@ -1271,6 +1286,30 @@ class SlicerGen final : public Generator {
     }
     // K-239 / K-431: atomically claim pending_ with exchange() to prevent UAF on UI pool swap.
     keepPitch_ = !proc_ && keepsPitch(s);
+    granOn_ = param(s, SlGranOn, 0) >= 0.5f;
+    granSizeMs_ = std::clamp(static_cast<int>(std::lround(param(s, SlGranSize, 80))), 5, 500);
+    granAmount_ = std::clamp(static_cast<double>(param(s, SlGranAmount, 6)), 1.0, 16.0);
+    granSpeed_ = std::clamp(static_cast<double>(param(s, SlGranSpeed, 1)), 0.1, 4.0);
+    loopMode_ = std::clamp(static_cast<int>(std::lround(param(s, SlLoopMode, 0))), 0, 2);
+    // K-186: the LFO grain routes (SlLfoGranSize/Amount/Speed/Spread/Pan).
+    lfoGranSize_ = param(s, SlLfoGranSize);
+    lfoGranAmount_ = param(s, SlLfoGranAmount);
+    lfoGranSpeed_ = param(s, SlLfoGranSpeed);
+    lfoGranSpread_ = param(s, SlLfoGranSpread);
+    lfoGranPan_ = param(s, SlLfoGranPan);
+    for (auto& v : voices_) {  // the granular cloud's per-voice defaults (SlGranSpread / SlGranPan)
+      v.gSpread = std::clamp(static_cast<double>(param(s, SlGranSpread, 0.2f)), 0.0, 1.0);
+      v.gPan = std::clamp(static_cast<double>(param(s, SlGranPan, 0.5f)), 0.0, 1.0);
+      v.gLen = std::max(32, static_cast<int>(sr_ * static_cast<double>(granSizeMs_) / 1000.0));
+      v.gAmount = granAmount_;
+      v.gSpeed = granSpeed_;
+      v.gScan = 0;
+      v.gDir = loopMode_ == 2 ? -1 : 1;
+      v.gDrain = false;
+      for (auto& gr : v.grains) gr.on = false;
+    }
+    if (loopMode_ != 0)
+      for (auto& v : voices_) v.sv = -1;  // looping reads directly (boundary wrap/reverse)
     if (!active_ || retired_.load(std::memory_order_acquire) == nullptr) {
       if (StretchPool* p = pending_.exchange(nullptr, std::memory_order_acq_rel)) {
         StretchPool* old = active_;
@@ -1443,13 +1482,20 @@ class SlicerGen final : public Generator {
     v.sv = -1;
     v.sliceSpeed = sliceSpeed != 1 ? std::clamp(sliceSpeed, 0.25, 4.0) : 1.0;
     v.fitPart = smp->sampleRate / sr_ * speed_;
+    // the granular cloud's per-voice defaults
+    v.gScan = 0;
+    v.gDir = loopMode_ == 2 ? -1 : 1;
+    v.gLen = std::max(32, static_cast<int>(sr_ * static_cast<double>(granSizeMs_) / 1000.0));
+    v.gAmount = granAmount_;
+    v.gSpeed = granSpeed_;
+    for (auto& gr : v.grains) gr.on = false;
     const auto slot = static_cast<size_t>(&v - voices_.data());
-    if (keepPitch_ && active_ && active_->rate == sr_ && slot < active_->voices.size()) {
+    if (!granOn_ && loopMode_ == 0 && keepPitch_ && active_ && active_->rate == sr_ && slot < active_->voices.size()) {
       v.sv = static_cast<int>(slot);
       v.si = static_cast<int64_t>(std::llround(v.pos));
       v.sdir = v.reverse ? -1 : 1;
       v.sbPos = 16;
-      ReadCtx rc{smp.get(), &v};
+      ReadCtx rc{smp.get(), &v, false, 2048, 1024};
       active_->voices[slot]->start(&SlicerGen::readSlice, &rc, stretchSpeed(v), stretchPitch(v, 1.0));
     }
     if (tap::active() && !proc_ && smp->sampleRate > 0) {  // K-321: Track Receipt: a resampled slice (pitch follows speed)
@@ -1534,6 +1580,7 @@ class SlicerGen final : public Generator {
   void render(float* L, float* R, int n) override {
     if (sx_) {
       sxe_.render(L, R, n);
+      ga_.clear();
       return;
     }
     SamplePtr smp = aux_ ? aux_->sample() : nullptr;
@@ -1541,6 +1588,7 @@ class SlicerGen final : public Generator {
     lfoPhase_ -= std::floor(lfoPhase_);
     if (!smp) {
       for (int i = 0; i < RegionActivity::kSlots; ++i) ra_.off(i);
+      ga_.clear();
       return;
     }
     const bool tapOn = tap::active();  // J-219: Track Receipt coverage
@@ -1562,9 +1610,44 @@ class SlicerGen final : public Generator {
           if (!v.on) break;
           continue;
         }
-        if ((!v.reverse && v.pos >= v.end) || (v.reverse && v.pos < v.start) || v.fade <= 0) {
+        if (v.fade <= 0) {
           v.on = false;
           break;
+        }
+        if ((!v.reverse && v.pos >= v.end) || (v.reverse && v.pos < v.start)) {
+          if (granOn_) {
+            // Granular cloud manages its own scan head / looping; keep pos inside.
+            v.pos = std::clamp(v.pos, v.start, std::max(v.start, v.end - 1.0));
+          } else if (loopMode_ == 1) {  // loop the slice from its start
+            if (!v.reverse) {
+              double d = std::fmod(v.pos - v.start, span);
+              if (d < 0) d += span;
+              v.pos = v.start + d;
+            } else {
+              double d = std::fmod(v.start - v.pos, span);
+              if (d < 0) d += span;
+              v.pos = v.end - d;
+              if (d < 1e-9 || v.pos >= v.end) v.pos = v.end - 1.0;
+            }
+          } else if (loopMode_ == 2) {  // ping-pong: forward then backward
+            if (!v.reverse) {
+              const double over = v.pos - v.end;
+              v.reverse = true;
+              v.pos = v.end - over;
+              if (v.pos >= v.end) v.pos = v.end - 1.0;
+              if (v.pos < v.start) v.pos = v.start;
+            } else {
+              const double over = v.start - v.pos;
+              v.reverse = false;
+              v.pos = v.start + over;
+              if (v.pos >= v.end) v.pos = v.end - 1.0;
+              if (v.pos < v.start) v.pos = v.start;
+            }
+          } else {
+            v.on = false;
+            break;
+          }
+          if (v.sv >= 0) { v.si = std::llround(v.pos); v.sdir = v.reverse ? -1 : 1; }
         }
         double a = v.env.next();
         if (!v.env.active()) {
@@ -1597,12 +1680,19 @@ class SlicerGen final : public Generator {
           control(v, m);
         }
         double rate = v.rate * v.modRate;
-        if (v.sv >= 0 && active_ && static_cast<size_t>(v.sv) < active_->voices.size()) {
+        if (granOn_) {
+          // Granular cloud: overlapping grains scattered around a scan head.
+          granularStep(v, *smp, bl, br);
+          v.pos = std::clamp(v.gScan, v.start, std::max(v.start, v.end - 1.0));
+          if (loopMode_ == 0 && v.gDrain) {
+            // one-shot: let grains ring out; granularStep sets v.on=false when empty
+          }
+        } else if (v.sv >= 0 && active_ && static_cast<size_t>(v.sv) < active_->voices.size()) {
           // K-239: the slice through its stretch voice, 16 frames at a time (the control rate):
           // its time follows the tempo, the pitch stays the note's (and the slice's own speed).
           if (v.sbPos >= 16) {
             float* o[2] = {v.sb[0], v.sb[1]};
-            ReadCtx rc{smp.get(), &v};
+            ReadCtx rc{smp.get(), &v, false, 2048, 1024};
             active_->voices[static_cast<size_t>(v.sv)]->render(o, 16, stretchSpeed(v), stretchPitch(v, v.modRate), &SlicerGen::readSlice, &rc);
             v.sbPos = 0;
           }
@@ -1630,7 +1720,7 @@ class SlicerGen final : public Generator {
           L[i] += static_cast<float>(l * g * v.gl);
           R[i] += static_cast<float>(r * g * v.gr);
         }
-        v.pos += v.reverse ? -rate : rate;
+        if (!granOn_) v.pos += v.reverse ? -rate : rate;
         v.fade -= v.fadeStep;
       }
       if (procSlot && procHi >= procLo && v.slice >= 0 && v.slice < nProcFrac_) {
@@ -1639,6 +1729,8 @@ class SlicerGen final : public Generator {
       }
     }
     publish();
+    if (granOn_) publishGrains();
+    else ga_.clear();
   }
 
  private:
@@ -1700,7 +1792,8 @@ class SlicerGen final : public Generator {
     if (lfoRetrig_) v.lfoPh += lfoRate_ * 16.0 / sr_;
     else v.lfoPh = lfoPhase_;
     v.lfoAge += 16;
-    if (lfoVol_ == 0 && lfoPan_ == 0 && lfoPitch_ == 0 && lfoCut_ == 0) return;
+    if (lfoVol_ == 0 && lfoPan_ == 0 && lfoPitch_ == 0 && lfoCut_ == 0 &&
+        lfoGranSize_ == 0 && lfoGranAmount_ == 0 && lfoGranSpeed_ == 0 && lfoGranSpread_ == 0 && lfoGranPan_ == 0) return;
     const double depth = lfoDelay_ > 0 ? std::min(1.0, static_cast<double>(v.lfoAge) / lfoDelay_) : 1.0;
     const double w = lfoWave(v.lfoPh) * depth;
     if (lfoVol_ != 0) m.db += 20.0 * std::log10(std::max(1e-4, 1.0 - lfoVol_ * depth * (0.5 - 0.5 * lfoWave(v.lfoPh))));
@@ -1752,6 +1845,148 @@ class SlicerGen final : public Generator {
     }
     for (int i = n; i < RegionActivity::kSlots; ++i) ra_.off(i);
   }
+  // ---- K-186: the granular cloud (SlGranOn)
+  // Effective grain params (modulated by the Kerf LFO grain routes).
+  struct GranEff { double size = 0, amount = 0, speed = 0, spread = 0, pan = 0; };
+  GranEff effectiveGran(const Voice& v) const {
+    GranEff e;
+    e.size = std::max(32.0, sr_ * static_cast<double>(granSizeMs_) / 1000.0);
+    e.amount = granAmount_;
+    e.speed = granSpeed_;
+    e.spread = v.gSpread;
+    e.pan = v.gPan;
+    if (lfoGranSize_ != 0 || lfoGranAmount_ != 0 || lfoGranSpeed_ != 0 || lfoGranSpread_ != 0 || lfoGranPan_ != 0) {
+      const double depth = lfoDelay_ > 0 ? std::min(1.0, static_cast<double>(v.lfoAge) / lfoDelay_) : 1.0;
+      const double w = lfoWave(v.lfoPh) * depth;  // -1..1
+      if (lfoGranSize_ != 0) e.size += w * lfoGranSize_ * e.size;
+      if (lfoGranAmount_ != 0) e.amount += w * lfoGranAmount_ * e.amount;
+      if (lfoGranSpeed_ != 0) e.speed += w * lfoGranSpeed_ * e.speed;
+      if (lfoGranSpread_ != 0) e.spread += w * lfoGranSpread_;
+      if (lfoGranPan_ != 0) e.pan += w * lfoGranPan_;
+    }
+    e.size = std::clamp(e.size, 32.0, std::max(32.0, sr_ * 2.0));
+    e.amount = std::clamp(e.amount, 1.0, 16.0);
+    e.speed = std::clamp(e.speed, 0.05, 8.0);
+    e.spread = std::clamp(e.spread, 0.0, 2.0);
+    e.pan = std::clamp(e.pan, 0.0, 1.0);
+    return e;
+  }
+
+  // Advance the scan head and keep it inside the slice for the current loop mode.
+  void advanceGrainScan(Voice& v, double step) {
+    const double lo = v.start;
+    const double hi = v.end;
+    const double span = std::max(1.0, hi - lo);
+    if (loopMode_ == 2) {  // ping-pong
+      v.gScan += step * static_cast<double>(v.gDir);
+      if (v.gDir > 0 && v.gScan >= hi) { v.gScan = hi - std::fmod(v.gScan - hi, span); v.gDir = -1; v.reverse = true; }
+      if (v.gDir < 0 && v.gScan <= lo) { v.gScan = lo + std::fmod(lo - v.gScan, span); v.gDir = 1; v.reverse = false; }
+    } else if (loopMode_ == 1) {  // loop
+      v.gScan += step;
+      if (v.gScan >= hi) { double d = std::fmod(v.gScan - lo, span); if (d < 0) d += span; v.gScan = lo + d; }
+      else if (v.gScan < lo) { double d = std::fmod(lo - v.gScan, span); if (d < 0) d += span; v.gScan = hi - d; }
+    } else {  // one-shot
+      v.gScan += step;
+      if (v.gScan >= hi || v.gScan < lo) v.gDrain = true;  // let active grains ring out
+    }
+    v.gScan = std::clamp(v.gScan, 0.0, std::max(0.0, hi));
+  }
+
+  // One-sample grain-cloud render for a voice. Real overlapping grains: a pool of
+  // kGrains grains, spawned at the scan head with start-position spread (can land
+  // before the slice start, clamped to sample bounds) and random pan spread.
+  void granularStep(Voice& v, const Sample& smp, float& bl, float& br) {
+    bl = 0.0f; br = 0.0f;
+    const GranEff eff = effectiveGran(v);
+    const double lo = v.start;
+    const double hi = v.end;
+    const double span = std::max(1.0, hi - lo);
+    const int64_t nFrames = static_cast<int64_t>(smp.frames());
+    const int want = static_cast<int>(std::clamp(std::floor(eff.amount + 0.5), 1.0, static_cast<double>(Voice::kGrains)));
+
+    // Spawn grains around the scan head.
+    if (!v.gDrain) {
+      const double hop = std::max(1.0, eff.size / std::max(1.0, static_cast<double>(want)));
+      v.gSpawn -= 1.0;
+      while (v.gSpawn <= 0.0) {
+        v.gSpawn += hop;
+        // find a free grain slot
+        Voice::Grain* g = nullptr;
+        for (auto& gg : v.grains) { if (!gg.on) { g = &gg; break; } }
+        if (!g) {
+          // steal the oldest (largest t)
+          g = &v.grains[0];
+          for (auto& gg : v.grains) { if (gg.t > g->t) g = &gg; }
+        }
+        const double jitter = static_cast<double>(v.grng.next()) * span * eff.spread; // next() is [-1,1]
+        // start can be before slice start (spread beyond marker), but stay in sample.
+        double startPos = v.gScan + jitter;
+        // clamp to sample bounds; allow before slice start but not before 0
+        startPos = std::clamp(startPos, 0.0, static_cast<double>(std::max<int64_t>(0, nFrames - 1)));
+        g->on = true;
+        g->pos = startPos;
+        g->t = 0.0;
+        g->len = std::max(32.0, eff.size);
+        g->rate = 1.0; // playback rate (normal)
+        const double pdev = static_cast<double>(v.grng.next()) * eff.pan; // [-pan, pan]
+        const double pan = std::clamp(v.pan0 + pdev, -1.0, 1.0);
+        // stash pan in gl/gr sign via a second field? reuse t? no. store pan in pos? no.
+        // encode pan: store in gr as (pan mapped) by keeping separate. simplest: stash in g.gl sign isn't possible.
+        // We'll store pan in the unused 'rate' meaning? no rate used. Store pan in g.rate as (1.0 + panOffset) hack is ugly.
+        // Better: keep pan in g.gl/g.gr and derive; also store pan in g.rate as pan value (we don't use rate for pitch).
+        g->rate = pan; // store pan (-1..1) for publish; playback rate is fixed 1.0
+        double glg = 1.0, grg = 1.0;
+        panGains(pan, glg, grg);
+        g->gl = static_cast<float>(glg);
+        g->gr = static_cast<float>(grg);
+      }
+      advanceGrainScan(v, eff.speed);
+    }
+
+    // Mix active grains.
+    int active = 0;
+    for (auto& g : v.grains) {
+      if (!g.on) continue;
+      if (g.t >= g.len) { g.on = false; continue; }
+      const double phase = g.t / g.len; // 0..1
+      const double w = 0.5 * (1.0 - std::cos(2.0 * 3.14159265358979323846 * phase)); // Hann
+      const double srcPos = g.pos + g.t; // forward playback at normal speed
+      if (srcPos >= 0.0 && srcPos < static_cast<double>(nFrames - 1)) {
+        float sl, sr;
+        interpBl(smp, srcPos, 1.0, sl, sr);
+        bl += sl * static_cast<float>(w) * g.gl;
+        br += sr * static_cast<float>(w) * g.gr;
+        ++active;
+      }
+      g.t += 1.0;
+      if (g.t >= g.len) g.on = false;
+    }
+    // One-shot drain: when head finished and no grains remain, signal end.
+    if (v.gDrain && active == 0) v.on = false;
+
+    // Normalize by overlap to avoid clipping (balanced gain like GranularGen).
+    const double norm = 1.0 / std::sqrt(std::max(1.0, static_cast<double>(want) * 0.5));
+    bl = static_cast<float>(static_cast<double>(bl) * norm);
+    br = static_cast<float>(static_cast<double>(br) * norm);
+  }
+
+  void publishGrains() {
+    ga_.begin();
+    int pushed = 0;
+    for (const auto& v : voices_) {
+      if (!v.on || !granOn_) continue;
+      for (const auto& g : v.grains) {
+        if (!g.on || g.len <= 0.0) continue;
+        const double phase = std::clamp(g.t / g.len, 0.0, 1.0);
+        const float pan = static_cast<float>(std::clamp(g.rate, -1.0, 1.0));
+        const float level = static_cast<float>(std::clamp(v.env.level * static_cast<double>(v.fade), 0.0, 1.0)) * std::max(g.gl, g.gr);
+        ga_.push(static_cast<int64_t>(std::llround(g.pos + g.t)), static_cast<float>(phase), pan, std::clamp(level, 0.0f, 1.0f), static_cast<int64_t>(g.len));
+        ++pushed;
+      }
+    }
+    if (pushed > 0) ga_.finish();
+    else ga_.clear();
+  }
   // ---- K-239 stretch voices
   struct StretchPool {
     double rate = 0;
@@ -1760,6 +1995,9 @@ class SlicerGen final : public Generator {
   struct ReadCtx {
     const Sample* smp;
     Voice* v;
+    bool gran = false;
+    int grainFrames = 2048;
+    int grainHop = 1024;
   };
   // Input frames per output frame (the source's own frames) and the pitch (frequency ratio):
   // the read rate is pitch x fit x slice speed; the fit becomes time only (the slice's own speed
@@ -1787,6 +2025,10 @@ class SlicerGen final : public Generator {
   bool uiPool_ = false;
   double uiRate_ = 0, uiSrcRate_ = 0;
   bool keepPitch_ = false;
+  bool granOn_ = false;
+  int granSizeMs_ = 80;
+  double granAmount_ = 6;
+  double granSpeed_ = 1;
   std::array<Voice, 16> voices_{};
   double procFrac_[pp::kMaxSlices] = {};  // J-219
   int nProcFrac_ = 0;
@@ -1804,13 +2046,16 @@ class SlicerGen final : public Generator {
   int lfoShape_ = 0;  // K-217: the LFO
   bool lfoRetrig_ = true;
   double lfoRate_ = 4, lfoDelay_ = 0, lfoVol_ = 0, lfoPan_ = 0, lfoPitch_ = 0, lfoCut_ = 0, lfoPhase_ = 0;
+  double lfoGranSize_ = 0, lfoGranAmount_ = 0, lfoGranSpeed_ = 0, lfoGranSpread_ = 0, lfoGranPan_ = 0;
   double xAmt_ = 1, yAmt_ = 1;
   bool reverse_ = false, playToEnd_ = false, hold_ = false, mono_ = false, declick_ = true;
+  int loopMode_ = 0;  // 0 one-shot, 1 loop slice, 2 ping-pong
   float vol_ = 0.8f;
   size_t next_ = 0;
   bool sx_ = false, proc_ = false;
   slicex::Engine sxe_;
   RegionActivity ra_;  // J-186
+  GrainActivity ga_;  // granular cloud activity (Kerf)
 };
 
 // ============================================================ Granular
@@ -2303,7 +2548,437 @@ class MidiOutGen final : public Generator {
   float velScale_ = 1;
 };
 
+
+// ============================================================ Drum Rack (gl.drumrack)
+// 16-pad container rack: each pad hosts one child Generator. Clean-room
+// implementation (no Nota code copied); behavior reference: note-to-pad routing,
+// choke groups, per-pad gain/pan/tune/decay, mute/solo, child instrument per pad.
+static std::string drEsc(const std::string& in) {
+  std::string out; out.reserve(in.size());
+  for (char c : in) {
+    if (c == '%') { out += "%25"; }
+    else if (c == '\n') { out += "%0A"; }
+    else if (c == '\r') { out += "%0D"; }
+    else if (c == '\t') { out += "%09"; }
+    else out += c;
+  }
+  return out;
+}
+static std::string drUnesc(const std::string& in) {
+  std::string out; out.reserve(in.size());
+  for (size_t i = 0; i < in.size(); ++i) {
+    if (in[i] == '%' && i + 2 < in.size()) {
+      auto hex = [&](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + c - 'a';
+        if (c >= 'A' && c <= 'F') return 10 + c - 'A';
+        return -1;
+      };
+      int h1 = hex(in[i + 1]), h2 = hex(in[i + 2]);
+      if (h1 >= 0 && h2 >= 0) { out += static_cast<char>((h1 << 4) | h2); i += 2; continue; }
+    }
+    out += in[i];
+  }
+  return out;
+}
+
+struct DrumRackFxSlot {
+  std::string type;
+  PluginState state;
+};
+struct DrumRackPadState {
+  std::string type = "gl.sampler";
+  PluginState state = defaultPluginState("gl.sampler");
+  std::vector<DrumRackFxSlot> fx; // slot 0 also synced to legacy fields
+};
+
+static std::vector<DrumRackPadState> drParseData(const std::string& data) {
+  std::vector<DrumRackPadState> pads(static_cast<size_t>(pp::kDrumRackPads));
+  if (data.rfind("DR1", 0) != 0) return pads;
+  size_t pos = 0;
+  while (pos < data.size()) {
+    size_t eol = data.find('\n', pos);
+    if (eol == std::string::npos) eol = data.size();
+    std::string line = data.substr(pos, eol - pos);
+    pos = eol + 1;
+    if (line.rfind("FX\t", 0) == 0) {
+      std::vector<std::string> parts; size_t start=0; while(start<=line.size()){ size_t tab=line.find('\t',start); if(tab==std::string::npos){ parts.push_back(line.substr(start)); break;} parts.push_back(line.substr(start,tab-start)); start=tab+1; }
+      if (parts.size() >= 7) {
+        int pidx = std::atoi(parts[1].c_str()); int slot = std::atoi(parts[2].c_str());
+        if (pidx>=0 && pidx<pp::kDrumRackPads && slot>=0 && slot<8) {
+          DrumRackFxSlot fx; fx.type=drUnesc(parts[3]); fx.state.type=fx.type; fx.state.data=drUnesc(parts[4]); fx.state.ins=drUnesc(parts[5]);
+          std::vector<float> fxp; const std::string& fxpstr = parts[6]; size_t fp=0; while(fp<fxpstr.size()){ while(fp<fxpstr.size()&&fxpstr[fp]==' ')++fp; if(fp>=fxpstr.size())break; size_t fq=fp; while(fq<fxpstr.size()&&fxpstr[fq]!=' ')++fq; fxp.push_back(std::strtof(fxpstr.substr(fp,fq-fp).c_str(),nullptr)); fp=fq; }
+          fx.state.params=std::move(fxp); if(!fx.type.empty()) normalizePluginState(fx.state);
+          auto &psp = pads[(size_t)pidx]; if ((size_t)slot >= psp.fx.size()) psp.fx.resize((size_t)slot+1); psp.fx[(size_t)slot]=std::move(fx);
+        }
+      }
+      continue;
+    }
+    if (line.rfind("P\t", 0) != 0) continue;
+    // P<ignored>\t<idx>\t<type>\t<dataEsc>\t<insEsc>\t<params...>
+    // but simpler: P\tidx\ttype\tdataEsc\tinsEsc\tp0 p1 ...
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (start <= line.size()) {
+      size_t tab = line.find('\t', start);
+      if (tab == std::string::npos) { parts.push_back(line.substr(start)); break; }
+      parts.push_back(line.substr(start, tab - start));
+      start = tab + 1;
+    }
+    if (parts.size() < 6) continue;
+    int idx = std::atoi(parts[1].c_str());
+    if (idx < 0 || idx >= pp::kDrumRackPads) continue;
+    DrumRackPadState ps;
+    ps.type = parts[2].empty() ? "gl.sampler" : parts[2];
+    ps.state.type = ps.type;
+    ps.state.data = drUnesc(parts[3]);
+    ps.state.ins = drUnesc(parts[4]);
+    // params space-separated
+    const std::string& pstr = parts[5];
+    std::vector<float> params;
+    size_t p = 0;
+    while (p < pstr.size()) {
+      while (p < pstr.size() && pstr[p] == ' ') ++p;
+      if (p >= pstr.size()) break;
+      size_t q = p;
+      while (q < pstr.size() && pstr[q] != ' ') ++q;
+      params.push_back(std::strtof(pstr.substr(p, q - p).c_str(), nullptr));
+      p = q;
+    }
+    ps.state.params = std::move(params);
+    normalizePluginState(ps.state);
+    if (parts.size() >= 10) {
+      DrumRackFxSlot fx;
+      fx.type = drUnesc(parts[6]);
+      fx.state.type = fx.type;
+      fx.state.data = drUnesc(parts[7]);
+      fx.state.ins = drUnesc(parts[8]);
+      std::vector<float> fxp; const std::string& fxpstr = parts[9];
+      size_t fp = 0;
+      while (fp < fxpstr.size()) {
+        while (fp < fxpstr.size() && fxpstr[fp] == ' ') ++fp;
+        if (fp >= fxpstr.size()) break;
+        size_t fq = fp; while (fq < fxpstr.size() && fxpstr[fq] != ' ') ++fq;
+        fxp.push_back(std::strtof(fxpstr.substr(fp, fq-fp).c_str(), nullptr)); fp = fq;
+      }
+      fx.state.params = std::move(fxp);
+      if (!fx.type.empty()) { normalizePluginState(fx.state); ps.fx.push_back(std::move(fx)); }
+    }
+    pads[static_cast<size_t>(idx)] = std::move(ps);
+  }
+  // ensure defaults
+  for (auto& ps : pads) { if (ps.type.empty()) { ps.type = "gl.sampler"; ps.state = defaultPluginState("gl.sampler"); } if (ps.state.type.empty()) ps.state.type = ps.type; }
+  return pads;
+}
+
+static std::string drSerializeData(const std::vector<DrumRackPadState>& pads) {
+  std::string out = "DR1\n";
+  for (int i = 0; i < static_cast<int>(pads.size()) && i < pp::kDrumRackPads; ++i) {
+    const auto& ps = pads[static_cast<size_t>(i)];
+    out += "P\t"; out += std::to_string(i); out += '\t';
+    out += ps.state.type.empty() ? ps.type : ps.state.type;
+    out += '\t';
+    out += drEsc(ps.state.data);
+    out += '\t';
+    out += drEsc(ps.state.ins);
+    out += '\t';
+    for (size_t k = 0; k < ps.state.params.size(); ++k) {
+      if (k) out += ' ';
+      out += std::to_string(ps.state.params[k]);
+    }
+    // legacy slot 0
+    const DrumRackFxSlot emptyFx;
+    const auto& fx0 = ps.fx.empty() ? emptyFx : ps.fx[0];
+    out += '\t'; out += drEsc(fx0.type);
+    out += '\t'; out += drEsc(fx0.state.data);
+    out += '\t'; out += drEsc(fx0.state.ins);
+    out += '\t';
+    for (size_t k = 0; k < fx0.state.params.size(); ++k) { if (k) out += ' '; out += std::to_string(fx0.state.params[k]); }
+    out += '\n';
+    for (size_t si=1; si<ps.fx.size(); ++si) {
+      const auto& fx = ps.fx[si]; if (fx.type.empty()) continue;
+      out += "FX\t" + std::to_string(i) + "\t" + std::to_string(si) + "\t" + drEsc(fx.type) + "\t" + drEsc(fx.state.data) + "\t" + drEsc(fx.state.ins) + "\t";
+      for (size_t k=0;k<fx.state.params.size();++k){ if(k) out+=' '; out+=std::to_string(fx.state.params[k]); }
+      out += '\n';
+    }
+  }
+  return out;
+}
+
+class DrumRackGen final : public Generator {
+ public:
+  DrumRackGen() {
+    pads_.resize(pp::kDrumRackPads);
+    for (auto& p : pads_) {
+      p.cfg.type = "gl.sampler";
+      p.cfg.state = defaultPluginState("gl.sampler");
+      p.child = createGenerator("gl.sampler");
+    }
+  }
+
+  void prepareHost(const PluginState& state, double sampleRate) override {
+    sr_ = sampleRate > 0 ? sampleRate : sr_;
+    auto cfgs = drParseData(state.data);
+    for (int i = 0; i < pp::kDrumRackPads && i < static_cast<int>(pads_.size()); ++i) {
+      auto& pad = pads_[static_cast<size_t>(i)];
+      const auto& cfg = cfgs[static_cast<size_t>(i)];
+      std::vector<std::string> oldFxTypes;
+      oldFxTypes.reserve(pad.cfg.fx.size());
+      for (const auto& fx : pad.cfg.fx) oldFxTypes.push_back(fx.type);
+      const std::string want = cfg.type.empty() ? "gl.sampler" : cfg.type;
+      const bool needRebuild = !pad.child || pad.childType != want;
+      pad.cfg = cfg;
+      if (needRebuild) {
+        auto child = createGenerator(want);
+        pad.childType = want;
+        if (!child) {
+          child = createGenerator("gl.sampler");
+          pad.childType = "gl.sampler";
+          pad.cfg.type = "gl.sampler";
+          pad.cfg.state = defaultPluginState("gl.sampler");
+        }
+        pad.child = std::move(child);
+      }
+      if (pad.child) pad.child->prepareHost(pad.cfg.state, sampleRate);
+      // fx
+      pad.fx.resize(cfg.fx.size());
+      for (size_t si=0; si<cfg.fx.size(); ++si) {
+        const auto& slot = cfg.fx[si];
+        if (slot.type.empty()) { pad.fx[si].reset(); continue; }
+        if (!pad.fx[si] || si >= oldFxTypes.size() || oldFxTypes[si] != slot.type) {
+          pad.fx[si] = createEffect(slot.type);
+        }
+        if (pad.fx[si]) pad.fx[si]->prepareHost(slot.state, sampleRate);
+      }
+    }
+  }
+
+  void configure(const PluginState& s, const ChannelAux& aux, const ProcessContext& ctx) override {
+    state_ = &s;
+    hostAux_ = &aux;
+    ctx_ = ctx;
+    sr_ = ctx.sampleRate > 0 ? ctx.sampleRate : 44100.0;
+    vol_ = param(s, pp::DRVolume, 0.8f);
+    macroVals_.fill(0.0f);
+    // parse macros
+    {
+      size_t pos=0; while(pos<s.data.size()){ size_t eol=s.data.find('\n',pos); if(eol==std::string::npos) eol=s.data.size(); std::string line=s.data.substr(pos,eol-pos); pos=eol+1;
+        if (line.rfind("M\t",0)==0){ const std::string pstr=line.substr(2); size_t p2=0; int mi=0; while(p2<pstr.size()&&mi<8){ while(p2<pstr.size()&&pstr[p2]==' ')++p2; if(p2>=pstr.size())break; size_t q=p2; while(q<pstr.size()&&pstr[q]!=' ')++q; macroVals_[mi++]=std::strtof(pstr.substr(p2,q-p2).c_str(),nullptr); p2=q; } }
+      }
+    }
+    auto cfgs = drParseData(s.data);
+    bool anySolo = false;
+    for (int i = 0; i < pp::kDrumRackPads; ++i) if (param(s, pp::drPad(i, pp::DRSolo)) >= 0.5f) anySolo = true;
+    anySolo_ = anySolo;
+    for (int i = 0; i < pp::kDrumRackPads; ++i) {
+      auto& pad = pads_[static_cast<size_t>(i)];
+      pad.note = padNote(s, i);
+      pad.gain = param(s, pp::drPad(i, pp::DRGain), 0.8f);
+      pad.pan = param(s, pp::drPad(i, pp::DRPan), 0.0f);
+      pad.tune = param(s, pp::drPad(i, pp::DRTune), 0.0f);
+      pad.decaySec = param(s, pp::drPad(i, pp::DRDecay), 10.0f);
+      pad.choke = static_cast<int>(std::lround(param(s, pp::drPad(i, pp::DRChoke), 0.0f)));
+      pad.mute = param(s, pp::drPad(i, pp::DRMute)) >= 0.5f;
+      pad.solo = param(s, pp::drPad(i, pp::DRSolo)) >= 0.5f;
+      const auto& cfg = cfgs[static_cast<size_t>(i)];
+      const bool needRebuild = !pad.child || pad.cfg.type != cfg.type;
+      pad.cfg = cfg;
+      if (needRebuild) {
+        // Defer heavy creation to prepareHost (UI/program-build thread). Keep old child until then.
+        // But ensure there's at least a sampler so pad can still play.
+        if (!pad.child) {
+          pad.child = createGenerator("gl.sampler");
+          if (pad.child) pad.child->prepareHost(pad.cfg.state, sr_);
+        }
+      }
+      // fx: do not rebuild/create here (audio thread); prepareHost handles rebuild.
+      // Just keep cfg in sync (pad.cfg already set).
+      pad.childAux = makeChildAux(i, aux, pad.cfg.state);
+    }
+    // Apply macro mappings: MAP\tmacro\tpad\tfield\tmin\tmax
+    {
+      size_t pos=0; while(pos<s.data.size()){ size_t eol=s.data.find('\n',pos); if(eol==std::string::npos) eol=s.data.size(); std::string line=s.data.substr(pos,eol-pos); pos=eol+1;
+        if (line.rfind("MAP\t",0)!=0) continue;
+        std::vector<std::string> parts; size_t st=0; while(st<=line.size()){ size_t tab=line.find('\t',st); if(tab==std::string::npos){ parts.push_back(line.substr(st)); break; } parts.push_back(line.substr(st,tab-st)); st=tab+1; }
+        if (parts.size()<6) continue;
+        int m=std::atoi(parts[1].c_str()), p=std::atoi(parts[2].c_str()), f=std::atoi(parts[3].c_str());
+        float mn=std::strtof(parts[4].c_str(),nullptr), mx=std::strtof(parts[5].c_str(),nullptr);
+        if (m<0||m>=8||p<0||p>=pp::kDrumRackPads) continue;
+        float v = mn + (mx-mn)*std::clamp(macroVals_[(size_t)m],0.0f,1.0f);
+        auto& pad = pads_[(size_t)p];
+        if (f==0) pad.gain = v;
+        else if (f==1) pad.pan = std::clamp(v,-1.0f,1.0f);
+        else if (f==2) pad.tune = v;
+        else if (f==3) pad.decaySec = v;
+        else if (f>=100 && f<200) {
+          int pi = f-100; if (pi >= 0) { if ((size_t)pi >= pad.cfg.state.params.size()) pad.cfg.state.params.resize((size_t)pi+1); pad.cfg.state.params[(size_t)pi]=v; }
+        } else if (f>=200 && f<300) {
+          int pi = f-200; if (pi >= 0 && !pad.cfg.fx.empty()) { if ((size_t)pi >= pad.cfg.fx[0].state.params.size()) pad.cfg.fx[0].state.params.resize((size_t)pi+1); pad.cfg.fx[0].state.params[(size_t)pi]=v; }
+        } else if (f>=300) {
+          int rel = f-300; int slot = rel/100; int pi = rel%100;
+          if (slot>=0 && (size_t)slot < pad.cfg.fx.size()) { if ((size_t)pi >= pad.cfg.fx[slot].state.params.size()) pad.cfg.fx[slot].state.params.resize((size_t)pi+1); pad.cfg.fx[slot].state.params[(size_t)pi]=v; }
+        }
+      }
+    }
+  }
+
+  void onNoteOnEx(uint32_t id, double pitch, float vel, const NoteProps& np) override {
+    int note = static_cast<int>(std::lround(pitch - static_cast<double>(np.detune)));
+    for (int i = 0; i < pp::kDrumRackPads; ++i) triggerPad(i, note, id, pitch, vel, np);
+  }
+  void onNoteOn(uint32_t id, double pitch, float vel) override {
+    int note = static_cast<int>(std::lround(pitch));
+    NoteProps np{};
+    for (int i = 0; i < pp::kDrumRackPads; ++i) triggerPad(i, note, id, pitch, vel, np);
+  }
+  void onNoteOff(uint32_t id) override {
+    for (auto& pad : pads_) {
+      if (pad.child) pad.child->noteOff(id, 0);
+    }
+  }
+
+  bool active() const override {
+    for (const auto& p : pads_) {
+      if (p.envOn) return true;
+      if (p.child && p.child->active()) return true;
+    }
+    return false;
+  }
+
+  void onAllOff() override {
+    for (auto& p : pads_) if (p.child) p.child->allNotesOff(0);
+  }
+  void onKill() override {
+    for (auto& p : pads_) { if (p.child) p.child->kill(); for (auto& fx : p.fx) if (fx) fx->reset(); p.env = 0.0f; p.envOn = false; }
+  }
+
+  void render(float* L, float* R, int n) override {
+    if (n <= 0) return;
+    const int nn = n;
+    if (static_cast<int>(mixL_.size()) < nn) { mixL_.assign(static_cast<size_t>(nn), 0.0f); mixR_.assign(static_cast<size_t>(nn), 0.0f); tmpL_.assign(static_cast<size_t>(nn), 0.0f); tmpR_.assign(static_cast<size_t>(nn), 0.0f); }
+    std::fill(mixL_.begin(), mixL_.begin() + nn, 0.0f);
+    std::fill(mixR_.begin(), mixR_.begin() + nn, 0.0f);
+    for (auto& pad : pads_) {
+      if (!pad.child) continue;
+      if (!pad.envOn && !pad.child->active()) continue;
+      std::fill(tmpL_.begin(), tmpL_.begin() + nn, 0.0f);
+      std::fill(tmpR_.begin(), tmpR_.begin() + nn, 0.0f);
+      // configure child with current pad state / aux mapping
+      // (note: configure already called in configure(); we call lightweight per-block only when needed)
+      pad.child->process(pad.cfg.state, pad.childAux, ctx_, tmpL_.data(), tmpR_.data(), nn);
+      for (size_t si=0; si<pad.fx.size() && si<pad.cfg.fx.size(); ++si) {
+        if (pad.fx[si] && !pad.cfg.fx[si].type.empty()) {
+          ChannelAux fxAux;
+          pad.fx[si]->processAux(pad.cfg.fx[si].state, fxAux, ctx_, tmpL_.data(), tmpR_.data(), nn);
+        }
+      }
+      const float g = pad.gain * vol_;
+      const float pan = std::clamp(pad.pan, -1.0f, 1.0f);
+      const float lg = g * (pan > 0.0f ? 1.0f - pan : 1.0f);
+      const float rg = g * (pan < 0.0f ? 1.0f + pan : 1.0f);
+      float peak = 0.0f;
+      bool silentPad = pad.mute || (anySolo_ && !pad.solo);
+      for (int i = 0; i < nn; ++i) {
+        float env = pad.env;
+        if (pad.envOn) {
+          env *= pad.envCoef;
+          if (env < 1e-5f) { env = 0.0f; pad.envOn = false; pad.child->allNotesOff(0); }
+          pad.env = env;
+        }
+        const float sl = tmpL_[static_cast<size_t>(i)] * env;
+        const float sr = tmpR_[static_cast<size_t>(i)] * env;
+        const float a = std::max(std::fabs(sl), std::fabs(sr));
+        if (a > peak) peak = a;
+        if (!silentPad) {
+          mixL_[static_cast<size_t>(i)] += sl * lg;
+          mixR_[static_cast<size_t>(i)] += sr * rg;
+        }
+      }
+      pad.meter = silentPad ? 0.0f : peak * g;
+      // if decay envelope finished and child inactive, mark off
+      if (!pad.envOn && !pad.child->active()) pad.env = 0.0f;
+    }
+    for (int i = 0; i < nn; ++i) { L[i] += mixL_[static_cast<size_t>(i)]; R[i] += mixR_[static_cast<size_t>(i)]; }
+  }
+
+ private:
+  struct PadRt {
+    DrumRackPadState cfg;
+    std::string childType = "gl.sampler";
+    std::unique_ptr<Generator> child;
+    std::vector<std::unique_ptr<Effect>> fx;
+    ChannelAux childAux;
+    int note = 36;
+    float gain = 0.8f, pan = 0.0f, tune = 0.0f, decaySec = 10.0f;
+    int choke = 0;
+    bool mute = false, solo = false;
+    float env = 0.0f;
+    float envCoef = 1.0f;
+    bool envOn = false;
+    float meter = 0.0f;
+  };
+
+  static float param(const PluginState& s, int i, float dflt = 0.0f) {
+    return i >= 0 && i < static_cast<int>(s.params.size()) ? s.params[static_cast<size_t>(i)] : dflt;
+  }
+  static int padNote(const PluginState& s, int pad) {
+    const int n = static_cast<int>(std::lround(param(s, pp::drPad(pad, pp::DRNote), -1)));
+    if (n >= 0) return std::clamp(n, 0, 127);
+    return std::clamp(48 + pad, 0, 127); // 64 unique pads: C3 upward, 16 per bank
+  }
+  static ChannelAux makeChildAux(int pad, const ChannelAux& host, const PluginState& childState) {
+    ChannelAux a;
+    // Map sample(0) to this pad's sample slot for sampler-like children.
+    a.samples.resize(1);
+    a.samples[0] = host.sample(static_cast<size_t>(pad));
+    a.ins = host.ins;
+    // Keep custom null; child-specific custom aux (if any) is not proxied in v1.
+    (void)childState;
+    return a;
+  }
+  void triggerPad(int padIdx, int note, uint32_t id, double pitch, float vel, const NoteProps& np) {
+    auto& pad = pads_[static_cast<size_t>(padIdx)];
+    if (note != pad.note || !pad.child) return;
+    if (pad.mute) return;
+    if (anySolo_ && !pad.solo) return;
+    if (pad.choke > 0) {
+      for (int j = 0; j < pp::kDrumRackPads; ++j) {
+        if (j == padIdx) continue;
+        auto& o = pads_[static_cast<size_t>(j)];
+        if (o.choke == pad.choke && o.child) {
+          o.child->allNotesOff(0);
+          o.env = 0.0f;
+          o.envOn = false;
+        }
+      }
+    }
+    pad.env = 1.0f;
+    pad.envOn = pad.decaySec < 29.9f;
+    if (pad.envOn) {
+      const double tau = std::max(0.001, static_cast<double>(pad.decaySec));
+      pad.envCoef = static_cast<float>(std::exp(-6.90775527898 / (tau * sr_))); // decay to ~0.001
+    } else {
+      pad.envCoef = 1.0f;
+    }
+    pad.child->allNotesOff(0);
+    NoteProps cnp = np;
+    cnp.detune = static_cast<float>(static_cast<double>(np.detune) + pad.tune);
+    pad.child->noteOn(id, pitch + pad.tune, vel, 0, cnp);
+  }
+
+  std::vector<PadRt> pads_;
+  const PluginState* state_ = nullptr;
+  const ChannelAux* hostAux_ = nullptr;
+  ProcessContext ctx_{};
+  double sr_ = 44100.0;
+  float vol_ = 0.8f;
+  bool anySolo_ = false;
+  std::vector<float> mixL_, mixR_, tmpL_, tmpR_;
+  std::array<float,8> macroVals_{};
+};
 }  // namespace
+
+std::unique_ptr<Generator> createGenerator(const std::string& type);  // Generators.cpp
 
 std::unique_ptr<Generator> createGeneratorW2(const std::string& type) {
   if (type == "gl.pads") return std::make_unique<PadsGen>();
@@ -2313,6 +2988,7 @@ std::unique_ptr<Generator> createGeneratorW2(const std::string& type) {
   if (type == "gl.slicer") return std::make_unique<SlicerGen>();
   if (type == "gl.granular") return std::make_unique<GranularGen>();
   if (type == "gl.midiout") return std::make_unique<MidiOutGen>();
+  if (type == "gl.drumrack") return std::make_unique<DrumRackGen>();
   return nullptr;
 }
 

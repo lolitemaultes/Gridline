@@ -809,7 +809,7 @@ msgstr ""
 msgid "Automation clip for"
 msgstr ""
 
-#: src/app/AutomationEditor.cpp src/app/AutomationLane.cpp src/app/Browser.cpp src/app/ChopUi.cpp src/app/ChordEditorUi.cpp src/app/ClipEditor.cpp src/app/ClipToolsUi.cpp src/app/CollabChatUi.cpp src/app/CollabUi.cpp src/app/CollabUiTracker.inc src/app/ContextMenus.cpp src/app/Dialogs.cpp src/app/EditTools.cpp src/app/ExportUi.cpp src/app/FileDialogUi.cpp src/app/FlpExportUi.cpp src/app/GuidedTourUi.cpp src/app/HarmonyUi.cpp src/app/HistoryTimelineUi.cpp src/app/LayerEditor.cpp src/app/LfoUi.cpp src/app/LogicNewTracks.cpp src/app/McpUi.cpp src/app/MidiUi.cpp src/app/NoteEdit.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/ProjectLoadUi.cpp src/app/RecordCard.cpp src/app/RenderSheetUi.cpp src/app/SampleToMidiUi.cpp src/app/SamplerRenderUi.cpp src/app/ScriptUi.cpp src/app/SettingsKeysTheme.cpp src/app/SettingsPages.cpp src/app/StagePanel.cpp src/app/StageRoomsUi.cpp src/app/StageTrackerUi.cpp src/app/StemsUi.cpp src/app/TemplateUi.cpp src/app/TrackReceiptUi.cpp src/app/TrackerEditors.cpp src/app/UpdateUi.cpp src/app/UrlImportUi.cpp src/app/XmExportUi.cpp src/packs/edison/edison_repair_ui.cpp src/packs/edison/edison_script_ui.cpp src/packs/edison/edison_tools_ui.cpp src/packs/flex/flex_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/platter/platter_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/tracker/tracker_rail.inc src/packs/tracker/tracker_ui.cpp
+#: src/app/AutomationEditor.cpp src/app/AutomationLane.cpp src/app/Browser.cpp src/app/ChopUi.cpp src/app/ChordEditorUi.cpp src/app/ClipEditor.cpp src/app/ClipToolsUi.cpp src/app/CollabChatUi.cpp src/app/CollabUi.cpp src/app/CollabUiTracker.inc src/app/ContextMenus.cpp src/app/Dialogs.cpp src/app/EditTools.cpp src/app/ExportUi.cpp src/app/FileDialogUi.cpp src/app/FlpExportUi.cpp src/app/GuidedTourUi.cpp src/app/HarmonyUi.cpp src/app/HistoryTimelineUi.cpp src/app/LayerEditor.cpp src/app/LfoUi.cpp src/app/LogicNewTracks.cpp src/app/McpUi.cpp src/app/MidiUi.cpp src/app/NoteEdit.cpp src/app/Playlist.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/ProjectLoadUi.cpp src/app/RecordCard.cpp src/app/RenderSheetUi.cpp src/app/SampleToMidiUi.cpp src/app/SamplerRenderUi.cpp src/app/ScriptUi.cpp src/app/SettingsKeysTheme.cpp src/app/SettingsPages.cpp src/app/StagePanel.cpp src/app/StageRoomsUi.cpp src/app/StageTrackerUi.cpp src/app/StemsUi.cpp src/app/TemplateUi.cpp src/app/TrackReceiptUi.cpp src/app/TrackerEditors.cpp src/app/UpdateUi.cpp src/app/UrlImportUi.cpp src/app/XmExportUi.cpp src/packs/edison/edison_repair_ui.cpp src/packs/edison/edison_script_ui.cpp src/packs/edison/edison_tools_ui.cpp src/packs/flex/flex_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/platter/platter_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/tracker/tracker_rail.inc src/packs/tracker/tracker_ui.cpp
 msgid "Cancel"
 msgstr ""
 
@@ -2433,7 +2433,7 @@ msgstr ""
 msgid "Manage"
 msgstr ""
 
-#: src/app/Browser.cpp
+#: src/app/Browser.cpp src/app/DeviceChainUi.cpp
 msgid "Misc"
 msgstr ""
 
@@ -2583,6 +2583,10 @@ msgstr ""
 
 #: src/app/Browser.cpp
 msgid "Pads and strings"
+msgstr ""
+
+#: src/app/Browser.cpp
+msgid "Paste a link to download audio..."
 msgstr ""
 
 #: src/app/Browser.cpp
@@ -2933,7 +2937,7 @@ msgstr ""
 msgid "This folder is one of the browser's own folders"
 msgstr ""
 
-#: src/app/Browser.cpp
+#: src/app/Browser.cpp src/app/UrlImportUi.cpp
 msgid "This folder is read-only"
 msgstr ""
 
@@ -3179,6 +3183,10 @@ msgstr ""
 
 #: src/app/BrowserDrop.cpp
 msgid "Drop to replace %s with %s"
+msgstr ""
+
+#: src/app/BrowserDrop.cpp
+msgid "Dropped sample loaded in the built-in Sampler: "
 msgstr ""
 
 #: src/app/BrowserDrop.cpp
@@ -3657,6 +3665,10 @@ msgstr ""
 msgid "Audio clips"
 msgstr ""
 
+#: src/app/ChannelRack.cpp
+msgid "Automation lane (the piano roll's): draw events with the curve below (stepped, linear or smooth)"
+msgstr ""
+
 #: src/app/ChannelRack.cpp src/app/CommandPaletteUi.cpp src/app/DisplayConfirmUi.cpp src/app/Menus.cpp src/app/TopBar.cpp src/core/Keymap.cpp src/core/SetupTour.cpp
 msgid "Channel rack"
 msgstr ""
@@ -3679,6 +3691,10 @@ msgstr ""
 
 #: src/app/ChannelRack.cpp
 msgid "Display group: show all channels or one group (groups are saved with the project)"
+msgstr ""
+
+#: src/app/ChannelRack.cpp
+msgid "Drag to resize the graph editor · double-click: automatic height"
 msgstr ""
 
 #: src/app/ChannelRack.cpp
@@ -3997,7 +4013,7 @@ msgstr ""
 msgid "Layer: this channel's notes also play on the checked channels"
 msgstr ""
 
-#: src/app/ChannelSettings.cpp src/app/LayoutParts.cpp src/app/PluginEditorsFlSynth2.cpp src/app/PluginEditorsInstr.cpp src/app/PluginEditorsInstrPads.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/StagePanel.cpp src/app/StageTrackerUi.cpp src/app/TrackerEditors.cpp src/app/XmExportUi.cpp src/packs/autox/autox_ui.cpp src/packs/dynamics/dist_ui.cpp src/packs/edison/edison_form_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/terrace/terrace_columns.inc src/packs/terrace/terrace_ui.cpp src/packs/tracker/tracker_ui.cpp
+#: src/app/ChannelSettings.cpp src/app/LayoutParts.cpp src/app/Playlist.cpp src/app/PluginEditorsFlSynth2.cpp src/app/PluginEditorsInstr.cpp src/app/PluginEditorsInstrPads.cpp src/app/PluginEditorsInstrSlicer.cpp src/app/StagePanel.cpp src/app/StageTrackerUi.cpp src/app/TrackerEditors.cpp src/app/XmExportUi.cpp src/packs/autox/autox_ui.cpp src/packs/dynamics/dist_ui.cpp src/packs/edison/edison_form_ui.cpp src/packs/scribe/scribe_canvas_ui.cpp src/packs/terrace/terrace_columns.inc src/packs/terrace/terrace_ui.cpp src/packs/tracker/tracker_ui.cpp
 msgid "Level"
 msgstr ""
 
@@ -9585,7 +9601,7 @@ msgstr ""
 msgid "Nudge right"
 msgstr ""
 
-#: src/app/ContextMenus.cpp src/app/DrumKitUi.cpp src/app/ExportUi.cpp src/app/UpdateUi.cpp
+#: src/app/ContextMenus.cpp src/app/DrumKitUi.cpp src/app/ExportUi.cpp src/app/Playlist.cpp src/app/UpdateUi.cpp
 msgid "OK"
 msgstr ""
 
@@ -11057,6 +11073,10 @@ msgstr ""
 msgid "Detect automatically"
 msgstr ""
 
+#: src/app/Dialogs.cpp src/core/SetupTour.cpp
+msgid "Device chain"
+msgstr ""
+
 #: src/app/Dialogs.cpp
 msgid "Don't save"
 msgstr ""
@@ -11370,11 +11390,19 @@ msgid "On: a small plugin window grows to suit a large workspace. Plugins you in
 msgstr ""
 
 #: src/app/Dialogs.cpp
+msgid "On: clicking or adding a channel plugin shows it inline in the Device chain instead of opening a floating window, while the Device chain is in view. Show its window in the Device chain still opens the floating window"
+msgstr ""
+
+#: src/app/Dialogs.cpp
 msgid "On: the interface size is multiplied by the scale set in your system's display settings. Off: the size above is used as it is"
 msgstr ""
 
 #: src/app/Dialogs.cpp
 msgid "Open a plugin's window when it is put on a track"
+msgstr ""
+
+#: src/app/Dialogs.cpp
+msgid "Open channel plugins in the Device chain when it is in view"
 msgstr ""
 
 #: src/app/Dialogs.cpp
@@ -13089,7 +13117,7 @@ msgstr ""
 msgid "This folder cannot be read"
 msgstr ""
 
-#: src/app/FileDialogUi.cpp
+#: src/app/FileDialogUi.cpp src/app/UrlImportUi.cpp
 msgid "This folder is not there any more"
 msgstr ""
 
@@ -15589,7 +15617,7 @@ msgstr ""
 msgid "Open..."
 msgstr ""
 
-#: src/app/LauncherUi.cpp src/app/LayoutParts.cpp src/app/LayoutShellUi.cpp src/app/MenuStyles.cpp src/app/Menus.cpp src/app/NoteRefs.cpp src/app/PianoRoll.cpp src/app/PluginEditorsMisc.cpp src/app/RenderSheetUi.cpp src/app/SampleToMidiUi.cpp src/app/TopBar.cpp src/app/TrackerFrame.cpp src/app/TrackerPages.cpp src/app/TrackerView.cpp src/core/MenuStyle.cpp src/packs/creative/creative_ui.cpp src/packs/mini/mini_ui.cpp src/packs/models/membranekit_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/seltmann/seltmann_cards_ui.cpp src/packs/seltmann/seltmann_column_ui.cpp src/packs/seltmann/seltmann_tracker_ui.cpp
+#: src/app/LauncherUi.cpp src/app/LayoutParts.cpp src/app/LayoutShellUi.cpp src/app/MenuStyles.cpp src/app/Menus.cpp src/app/NoteRefs.cpp src/app/PianoRoll.cpp src/app/Playlist.cpp src/app/PluginEditorsMisc.cpp src/app/RenderSheetUi.cpp src/app/SampleToMidiUi.cpp src/app/TopBar.cpp src/app/TrackerFrame.cpp src/app/TrackerPages.cpp src/app/TrackerView.cpp src/core/MenuStyle.cpp src/packs/creative/creative_ui.cpp src/packs/mini/mini_ui.cpp src/packs/models/membranekit_ui.cpp src/packs/platter/platter_console_ui.cpp src/packs/seltmann/seltmann_cards_ui.cpp src/packs/seltmann/seltmann_column_ui.cpp src/packs/seltmann/seltmann_tracker_ui.cpp
 msgid "Pattern"
 msgstr ""
 
@@ -16969,7 +16997,7 @@ msgstr ""
 msgid "Click: how this target moves (amount, direction, curve), or remove it"
 msgstr ""
 
-#: src/app/LfoUi.cpp src/app/Menus.cpp src/app/MixerView.cpp src/app/PluginEditorsInstrSlicer.cpp src/packs/seltmann/seltmann_column_ui.cpp src/packs/seltmann/seltmann_ui.cpp
+#: src/app/LfoUi.cpp src/app/Menus.cpp src/app/MixerView.cpp src/app/Playlist.cpp src/app/PluginEditorsInstrSlicer.cpp src/packs/seltmann/seltmann_column_ui.cpp src/packs/seltmann/seltmann_ui.cpp
 msgid "Compact"
 msgstr ""
 
@@ -16985,7 +17013,7 @@ msgstr ""
 msgid "Direction"
 msgstr ""
 
-#: src/app/LfoUi.cpp
+#: src/app/LfoUi.cpp src/app/Playlist.cpp
 msgid "Dock"
 msgstr ""
 
@@ -18037,7 +18065,7 @@ msgstr ""
 msgid "Last"
 msgstr ""
 
-#: src/app/LiveLook.cpp src/app/PadsView.cpp
+#: src/app/LiveLook.cpp src/app/PadsView.cpp src/app/Playlist.cpp
 msgid "Launch"
 msgstr ""
 
@@ -22597,7 +22625,7 @@ msgstr ""
 msgid "Select a pad"
 msgstr ""
 
-#: src/app/PadsView.cpp src/app/TrackerPages.cpp
+#: src/app/PadsView.cpp src/app/Playlist.cpp src/app/TrackerPages.cpp
 msgid "Stop all"
 msgstr ""
 
@@ -23067,6 +23095,10 @@ msgstr ""
 
 #: src/app/PianoRoll.cpp
 msgid "More: follow, quantize, ghost notes, slide, note colour, meter, zoom"
+msgstr ""
+
+#: src/app/PianoRoll.cpp src/app/SamplerRenderUi.cpp
+msgid "New channel"
 msgstr ""
 
 #: src/app/PianoRoll.cpp
@@ -23554,6 +23586,10 @@ msgid "this instrument has no per-note pitch: the vibrato goes out as channel pi
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "\nLoop: %lld ticks"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid " to extend instead)"
 msgstr ""
 
@@ -23734,6 +23770,10 @@ msgid "Back to the defaults: automatic length (a crossfade where the clip overla
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Cancel the queued launch"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Catch is off: the view stays where you put it while the song plays (click to follow the playhead)"
 msgstr ""
 
@@ -23742,11 +23782,23 @@ msgid "Catch is on: the view follows the playhead while the song plays (click to
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Channel globally muted in Channel rack — click to also mute this layer"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Click or drag to move the song position (snaps to the grid, Alt = free)  ·  Ctrl+drag or right-drag: time selection  ·  the loop brace below the numbers: drag it, drag its ends, click it to switch Loop  ·  %s: loop the selection"
 msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "Click to close the folder"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Click to launch every layer of this pattern"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Click to launch this layer"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -23766,6 +23818,14 @@ msgid "Click: monitor the track's input (hear what is played through it)"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Click: select it in the channel rack and piano roll"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Click: select layer · hold: listen to it alone · drag into playlist · double-click: Piano roll · M: mute layer · right-click: options"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Click: solo the track (mute every other track) or end the solo"
 msgstr ""
 
@@ -23782,7 +23842,19 @@ msgid "Clip source picker panel (%s)"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Clip sources"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Collapse pattern layers"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Command-click tool"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Compact every channel column, names still shown"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -23830,6 +23902,10 @@ msgid "Delete all automation on this track"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Delete layer"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Delete unused audio clips"
 msgstr ""
 
@@ -23843,6 +23919,14 @@ msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "Deleted clip sources"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Dock back into Playlist"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Dock in Playlist"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -23878,6 +23962,10 @@ msgid "Drag up / down: pan · double-click: centre"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Drag: resize the Clip sources; double-click: undock it"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Draw one with the Pencil, record, or drag audio files and patches in from the Browser"
 msgstr ""
 
@@ -23894,11 +23982,19 @@ msgid "Empty arrangement"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Empty layer · double-click: open Piano roll to add notes · M: mute layer"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Eraser"
 msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "Every clip of it leaves the playlist, in every arrangement."
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Expand pattern layers"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -23922,6 +24018,10 @@ msgid "Flex"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Fold this column to a compact strip"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Follow the project tempo"
 msgstr ""
 
@@ -23935,6 +24035,10 @@ msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "Hide the take lanes"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Hide unused layers"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -23970,6 +24074,30 @@ msgid "Latch: while playing, the first move starts writing, and the last value g
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Launch the group"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Layer colour"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Layer muted & channel globally muted — click to unmute this layer (channel stays muted)"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Layer muted in this pattern — click to unmute"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Layer name (leave empty for channel name)"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Live MIDI transformations (not saved into the pattern)"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Looping from the cut point: the part the clip showed repeats as far as you drag"
 msgstr ""
 
@@ -23983,6 +24111,14 @@ msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "MIDI clips go on MIDI tracks and audio clips on audio tracks"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "MIDI transformations and launch quantisation"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Macros of this channel's mixer track: map them to its parameters"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -24002,6 +24138,18 @@ msgid "Move into pattern"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Mute layer"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Mute layer in this pattern"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Mute this channel"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "New marker at the playhead"
 msgstr ""
 
@@ -24010,7 +24158,19 @@ msgid "New pattern: adds one after the last and selects it"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "New variation of this channel's layer"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "No channel layers yet"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "No fade"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "No layer data here"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -24019,6 +24179,10 @@ msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "No pattern clips to make unique"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "No patterns"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -24034,6 +24198,10 @@ msgid "Off: the track's automation does not play (it is kept)"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Open in Piano roll"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Opens the curve in the automation editor. It drives:"
 msgstr ""
 
@@ -24043,6 +24211,10 @@ msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "Overlap another audio clip on the track to crossfade with it"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Peak level of this channel's mixer track"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -24062,6 +24234,14 @@ msgid "Play sources while pressed"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Playing: click to stop at the loop end"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Playing: click to stop the group"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Pressing a pattern or audio source in this list plays it until the button is let go"
 msgstr ""
 
@@ -24074,7 +24254,15 @@ msgid "Project End:"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Queued: click to cancel"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Read: the automation plays; moving a control writes nothing"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Removes only this layer's pattern data and clips. The channel and instrument are kept."
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -24090,6 +24278,10 @@ msgid "Removes the parts of the takes that are not in the comp; what plays stays
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Rename layer..."
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Renders the parts that play into one audio clip and removes the takes"
 msgstr ""
 
@@ -24098,11 +24290,19 @@ msgid "Reset to 0 dB"
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Reset to channel colour"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Resizing audio clips stretches them"
 msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "Resizing audio clips trims them"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Reverse note order"
 msgstr ""
 
 #: src/app/Playlist.cpp src/app/PluginManager.cpp
@@ -24150,6 +24350,14 @@ msgid "Shorter than the cut point: the clip does not loop (drag past it to loop)
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Show all channels"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Showing all MIDI channels (click to show only active layers)"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Slice: snapped to transient (click to cut; Ctrl+Alt toggles transient snap)"
 msgstr ""
 
@@ -24170,7 +24378,31 @@ msgid "Sources no clip in any arrangement uses (audio: channels that play no pat
 msgstr ""
 
 #: src/app/Playlist.cpp
+msgid "Stop every layer"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Stop every live layer at its loop end"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Stop the group"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Stop this row"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Stop this row at its loop end"
+msgstr ""
+
+#: src/app/Playlist.cpp
 msgid "Stretching keeps the pitch: the clip's channel now time-stretches"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Subdivision"
 msgstr ""
 
 #: src/app/Playlist.cpp src/packs/platter/platter_console_ui.cpp src/packs/seltmann/seltmann_cards_ui.cpp
@@ -24235,6 +24467,46 @@ msgstr ""
 
 #: src/app/Playlist.cpp
 msgid "Under this region:"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Undock"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Undock Clip sources window (can be floated or docked anywhere)"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Undock into its own window"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Undock to separate window"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Unfold this column"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Unmute layer"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Unmute this channel"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Unused layers hidden (click to show all MIDI channels)"
+msgstr ""
+
+#: src/app/Playlist.cpp src/packs/samplers/patchplayer_ui.cpp
+msgid "Variations"
+msgstr ""
+
+#: src/app/Playlist.cpp
+msgid "Where a queued pattern or layer starts"
 msgstr ""
 
 #: src/app/Playlist.cpp
@@ -27310,6 +27582,10 @@ msgid "Allow internet access"
 msgstr ""
 
 #: src/app/PluginFoldersUi.cpp
+msgid "Audio dropped on the channel rack or workspace loads into this sampler. Sliced loops still use the Slicer. Hosted VST3 samplers work when their saved state has a sample-path field (such as Lemon Sampler); otherwise the drop uses the built-in Sampler."
+msgstr ""
+
+#: src/app/PluginFoldersUi.cpp
 msgid "Block internet access"
 msgstr ""
 
@@ -27319,6 +27595,10 @@ msgstr ""
 
 #: src/app/PluginFoldersUi.cpp
 msgid "Blocks their internet access again without waiting for Gridline to close"
+msgstr ""
+
+#: src/app/PluginFoldersUi.cpp
+msgid "DROPPED AUDIO"
 msgstr ""
 
 #: src/app/PluginFoldersUi.cpp
@@ -27339,6 +27619,10 @@ msgstr ""
 
 #: src/app/PluginFoldersUi.cpp
 msgid "Finds new and changed plugins in every folder that is on (each plugin is loaded in its own process)"
+msgstr ""
+
+#: src/app/PluginFoldersUi.cpp
+msgid "Gridline Sampler (built in)"
 msgstr ""
 
 #: src/app/PluginFoldersUi.cpp src/app/PluginManager.cpp
@@ -27410,6 +27694,10 @@ msgid "SCANNING"
 msgstr ""
 
 #: src/app/PluginFoldersUi.cpp
+msgid "Sampler for dropped audio"
+msgstr ""
+
+#: src/app/PluginFoldersUi.cpp
 msgid "Scan all"
 msgstr ""
 
@@ -27451,6 +27739,10 @@ msgstr ""
 
 #: src/app/PluginFoldersUi.cpp
 msgid "The standard folders for this format on this computer (switch off to search only your own folders)"
+msgstr ""
+
+#: src/app/PluginFoldersUi.cpp
+msgid "not available"
 msgstr ""
 
 #: src/app/PluginFoldersUi.cpp
@@ -29659,10 +29951,6 @@ msgstr ""
 
 #: src/app/SamplerRenderUi.cpp
 msgid "Lowest note"
-msgstr ""
-
-#: src/app/SamplerRenderUi.cpp
-msgid "New channel"
 msgstr ""
 
 #: src/app/SamplerRenderUi.cpp
@@ -32911,6 +33199,18 @@ msgstr ""
 
 #: src/app/TopBar.cpp
 msgid "Library: instruments and effects"
+msgstr ""
+
+#: src/app/TopBar.cpp
+msgid "Live mode: launch the clips of the live area by hand"
+msgstr ""
+
+#: src/app/TopBar.cpp
+msgid "Live mode: launch the clips of the live area by hand (playlist or pads)"
+msgstr ""
+
+#: src/app/TopBar.cpp
+msgid "Live mode: the Clip Sources layer sequencer"
 msgstr ""
 
 #: src/app/TopBar.cpp
@@ -37110,6 +37410,10 @@ msgid ", trying again (%d of %d)"
 msgstr ""
 
 #: src/app/UrlImportUi.cpp
+msgid "A download into a folder is already running"
+msgstr ""
+
+#: src/app/UrlImportUi.cpp
 msgid "A link to a video or audio page (most video and music sites). Its best audio is imported as a lossless WAV."
 msgstr ""
 
@@ -37142,6 +37446,10 @@ msgid "Clip on a new track"
 msgstr ""
 
 #: src/app/UrlImportUi.cpp
+msgid "Converting to MP3"
+msgstr ""
+
+#: src/app/UrlImportUi.cpp
 msgid "Converting to WAV"
 msgstr ""
 
@@ -37170,6 +37478,10 @@ msgid "Deck B"
 msgstr ""
 
 #: src/app/UrlImportUi.cpp
+msgid "Download cancelled"
+msgstr ""
+
+#: src/app/UrlImportUi.cpp
 msgid "Download yt-dlp and FFmpeg again into Gridline's own folder and check them, for example when imports stop with a program that cannot run"
 msgstr ""
 
@@ -37178,7 +37490,19 @@ msgid "Download yt-dlp and FFmpeg now and check them against their published che
 msgstr ""
 
 #: src/app/UrlImportUi.cpp
+msgid "Downloaded into the folder"
+msgstr ""
+
+#: src/app/UrlImportUi.cpp
+msgid "Downloaded the audio into the folder"
+msgstr ""
+
+#: src/app/UrlImportUi.cpp
 msgid "Downloading and checking"
+msgstr ""
+
+#: src/app/UrlImportUi.cpp
+msgid "Downloading audio from the link"
 msgstr ""
 
 #: src/app/UrlImportUi.cpp
@@ -37351,6 +37675,10 @@ msgstr ""
 
 #: src/app/UrlImportUi.cpp
 msgid "this computer's own, updated by your system, not by Gridline"
+msgstr ""
+
+#: src/app/UrlImportUi.cpp
+msgid "yt-dlp or FFmpeg is missing: set up the tools in Settings > File > Import from URL"
 msgstr ""
 
 #: src/app/Viewports.cpp
@@ -40243,10 +40571,6 @@ msgstr ""
 
 #: src/core/SetupTour.cpp
 msgid "Darker panels for dim rooms"
-msgstr ""
-
-#: src/core/SetupTour.cpp
-msgid "Device chain"
 msgstr ""
 
 #: src/core/SetupTour.cpp
@@ -48075,10 +48399,6 @@ msgstr ""
 
 #: src/packs/samplers/patchplayer_ui.cpp
 msgid "Up and down step through the list."
-msgstr ""
-
-#: src/packs/samplers/patchplayer_ui.cpp
-msgid "Variations"
 msgstr ""
 
 #: src/packs/samplers/patchplayer_ui.cpp

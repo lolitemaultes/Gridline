@@ -17,8 +17,10 @@ namespace gl::pltools {
 // What clicks with the draw / paint tools place ("current clip source").
 struct Source {
   ClipKind kind = ClipKind::Pattern;
-  ObjectId id = kNoId;  // Pattern::id, Channel::id (audio) or AutomationClip::id
-  bool operator==(const Source& o) const { return kind == o.kind && id == o.id; }
+  ObjectId id = kNoId;            // Pattern::id, Channel::id (audio) or AutomationClip::id
+  ObjectId layerChannel = kNoId;  // Pattern only: kNoId = whole parent pattern, else single channel layer
+  bool operator==(const Source& o) const { return kind == o.kind && id == o.id && layerChannel == o.layerChannel; }
+  bool operator!=(const Source& o) const { return !(*this == o); }
 };
 bool sourceValid(const Song& s, const Source& src);
 // A new clip of `src` at (track, start) with its natural length (id unset).

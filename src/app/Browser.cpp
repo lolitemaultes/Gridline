@@ -1182,6 +1182,7 @@ void folderRowExtras(App& a, const fs::path& dir) {
     }
     if (live) {
       if (opItem("New folder", lockedWhy(a, d, true))) newFolderIn(a, d);
+      if (opItem(i18n::N_("Paste a link to download audio..."), lockedWhy(a, d, true))) urlimportui::downloadLinkToFolder(a, d);
       if (ImGui::MenuItem(i18n::tr("Add as a place"))) addFolderTabNow(a, d);  // GitHub #74: the folder among the places
       revealItem(a, d);  // K-445
       hideMenuItem(a, d);  // GitHub #58
@@ -1191,6 +1192,7 @@ void folderRowExtras(App& a, const fs::path& dir) {
       return;
     }
     if (opItem("New folder", lockedWhy(a, d, true))) newFolderIn(a, d);
+    if (opItem(i18n::N_("Paste a link to download audio..."), lockedWhy(a, d, true))) urlimportui::downloadLinkToFolder(a, d);
     if (opItem("Rename", why)) startRename(d);
     if (opItem("Move to the trash...", why)) fops.trashAsk = d, fops.trashOpen = true;
     ImGui::Separator();
@@ -2170,6 +2172,7 @@ void folderSection(App& a, const char* title, const fs::path& dir, uint32_t role
   if (rootHeaderMenu(hh, "##rootctx")) {
     ImGui::TextDisabled("%s", theme::fitText(dir.string().c_str(), 300));
     if (opItem("New folder", lockedWhy(a, dir.string(), true))) newFolderIn(a, dir.string());
+    if (opItem(i18n::N_("Paste a link to download audio..."), lockedWhy(a, dir.string(), true))) urlimportui::downloadLinkToFolder(a, dir.string());
     revealItem(a, dir.string());  // K-445: where Gridline keeps it, in the system's file manager
     ImGui::Separator();
     hideMenuItem(a, dir.string());  // GitHub #58
@@ -2216,10 +2219,10 @@ void sectionUserFolders(App& a) {
     if (rootHeaderMenu(hh, "##fmenu")) {
       ImGui::TextDisabled("%s", folders[i].c_str());
       if (opItem("New folder", lockedWhy(a, folders[i], true))) newFolderIn(a, folders[i]);
+      if (opItem(i18n::N_("Paste a link to download audio..."), lockedWhy(a, folders[i], true))) urlimportui::downloadLinkToFolder(a, folders[i]);
       revealItem(a, folders[i]);  // K-445
       if (ImGui::MenuItem(i18n::tr("Refresh"))) {
-        dirCache.clear();
-        browserui::refreshIndex(a);
+        browserui::refreshFolderListings(a);
       }
       if (ImGui::MenuItem(i18n::tr("Remove from browser"))) {
         folders.erase(folders.begin() + static_cast<long>(i));
@@ -3156,6 +3159,7 @@ void liveSidebar(App& a, bool twoPane) {
       if (ImGui::MenuItem(i18n::tr("Remove from places"))) removeAsk = ti;
       ImGui::Separator();
       if (ImGui::MenuItem(i18n::tr("Add a folder as a place..."))) askFolderTab(a);
+      if (opItem(i18n::N_("Paste a link to download audio..."), lockedWhy(a, t.path, true))) urlimportui::downloadLinkToFolder(a, t.path);
       ImGui::EndPopup();
     }
     ImGui::PopID();
@@ -3844,8 +3848,7 @@ void drawBrowser(App& a) {
       browserui::previewSync() = !browserui::previewSync();
     ImGui::SameLine(0, gap);
     if (iconButton("refresh", ui::Icon::Loop, false, fh, i18n::N_("Refresh: re-read folders and index new or changed files"))) {
-      dirCache.clear();
-      browserui::refreshIndex(a);
+      browserui::refreshFolderListings(a);
     }
     const browse::Index& ix = browserui::index();
     if (ix.busy()) {
@@ -3969,6 +3972,12 @@ void addBrowserFolder(App& a, const std::string& dir) {
   refreshIndex(a);
   a.showBrowser = true;
   a.notify(std::string(i18n::tr("Added to the browser: ")) + fs::path(dir).filename().string());
+}
+
+void refreshFolderListings(App& a) {
+  dirCache.clear();
+  dirFlags.clear();
+  refreshIndex(a);
 }
 
 void browserDropTarget(App& a) {

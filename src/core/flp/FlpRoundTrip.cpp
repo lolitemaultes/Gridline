@@ -206,7 +206,10 @@ std::vector<std::string> compareSongs(const Song& a0, const Song& b0, bool ignor
   c.f("masterPitch", a.masterPitch, b.masterPitch);
   c.v("autoCrossfades", a.autoCrossfades, b.autoCrossfades);  // J-43
   c.v("channelGroups.size", a.channelGroups.size(), b.channelGroups.size());
-  for (size_t i = 0; i < a.channelGroups.size() && i < b.channelGroups.size(); ++i) c.v("channelGroups[" + std::to_string(i) + "]", a.channelGroups[i], b.channelGroups[i]);
+  for (size_t i = 0; i < a.channelGroups.size() && i < b.channelGroups.size(); ++i) {
+    c.v("channelGroups[" + std::to_string(i) + "].name", a.channelGroups[i].name, b.channelGroups[i].name);
+    c.v("channelGroups[" + std::to_string(i) + "].color", a.channelGroups[i].color, b.channelGroups[i].color);
+  }
   c.v("channels.size", a.channels.size(), b.channels.size());
   for (size_t i = 0; i < a.channels.size() && i < b.channels.size(); ++i) {
     const Channel &x = a.channels[i], &y = b.channels[i];

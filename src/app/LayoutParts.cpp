@@ -36,6 +36,9 @@
 #include "../packs/PacksUi.h"
 #include "App.h"
 #include "BrowserUi.h"
+#if GRIDLINE_WEB_BROWSER
+#include "../webbrowser/WebBrowserUi.h"
+#endif
 #include "ClipEditor.h"
 #include "ContextMenus.h"
 #include "BraidUi.h"
@@ -2999,6 +3002,9 @@ const PartDef kParts[] = {
     {"Pattern editor", {960, 560}, trackerview::patternEditor}, {"Order list", {300, 360}, trackerview::orderList},
     {"Seltmann", {1200, 420}, packs::seltmannPane},
     {"Chop", {1200, 640}, packs::seltmannChopPage},  // K-347: Seltmann's page in the Tracker
+#if GRIDLINE_WEB_BROWSER
+    {"Web Browser", {900, 620}, webbrowserui::draw},  // the CEF browser panel (webbrowser/)
+#endif
 };
 // K-112b: built for the Tracks layout so far; the other layouts' menus do not list it yet.
 bool partListed(const char* window) {

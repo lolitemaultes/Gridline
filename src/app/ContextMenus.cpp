@@ -929,8 +929,17 @@ bool menus::replaceInstrumentPick(App& a, ObjectId channel, const std::string& t
   return true;
 }
 
-void addChannelMenu(App& a) {
-  instrumentItems([&a](const std::string& t) { addInstrumentPick(a, t); });  // K-125: its editor opens
+namespace {
+
+// addChannelMenu's rows, shared by its two entry points. `defer` queues the instrument pick for
+// the start of the next frame: the piano roll keeps pointers into the song while it draws.
+void addChannelItems(App& a, bool defer) {
+  instrumentItems([&a, defer](const std::string& t) {
+    if (defer)
+      a.later([&a, t] { addInstrumentPick(a, t); });
+    else
+      addInstrumentPick(a, t);  // K-125: its editor opens
+  });
   ImGui::Separator();
   if (ImGui::MenuItem(i18n::tr("Audio file as sampler..."))) {
     fileDialog(a, "Load audio file into a new sampler", false, {".wav", ".flac", ".mp3", ".ogg", ".aif", ".aiff", ".m4a", ".aac"}, "",
@@ -939,6 +948,13 @@ void addChannelMenu(App& a) {
   if (ImGui::MenuItem(i18n::tr("Audio from URL as sampler..."))) urlimportui::openForNewSampler(a);  // each imported file a new sampler channel
   if (ImGui::MenuItem(i18n::tr("Speech..."))) speechui::open(a);  // K-107
 }
+
+}  // namespace
+
+void addChannelMenu(App& a) { addChannelItems(a, false); }
+
+// The piano roll's '+' beside its channel picker: the same menu, adding after this frame.
+void addChannelMenuLater(App& a) { addChannelItems(a, true); }
 
 // GitHub #58: hides channels from the rack (one undo step, saved with the song); the selection
 // leaves them, and the selected channel moves to the nearest one still shown.
@@ -1000,9 +1016,9 @@ void channelContextMenu(App& a, ObjectId id) {
   if (ImGui::MenuItem(i18n::tr("Channel settings"))) a.settingsChannel = id;
   if (p) {
     if (ImGui::MenuItem(i18n::tr("Graph editor"), keys::label("rack.graphEditor"), a.rack.showGraph && a.rack.graphLane != static_cast<int>(tools::StepLane::Pitch)))
-      a.rack.showGraph = true, a.rack.graphLane = 0, a.selectChannel(id);
+      a.rack.showGraph = true, a.rack.graphLane = 0, pianoAutomationLane() = ParamId{}, a.selectChannel(id);
     if (ImGui::MenuItem(i18n::tr("Keyboard editor"), nullptr, a.rack.showGraph && a.rack.graphLane == static_cast<int>(tools::StepLane::Pitch)))
-      a.rack.showGraph = true, a.rack.graphLane = static_cast<int>(tools::StepLane::Pitch), a.selectChannel(id);
+      a.rack.showGraph = true, a.rack.graphLane = static_cast<int>(tools::StepLane::Pitch), pianoAutomationLane() = ParamId{}, a.selectChannel(id);
   }
   if (hasSample && ImGui::MenuItem(i18n::tr("Edit sample in Loupe"))) packs::openAudioEditor(a, kerfmarks::pathOf(c->plugin.data), id);
   if (hasSample && ImGui::MenuItem(i18n::tr("Convert to MIDI..."))) a.later([&a, id] { s2mui::openForChannel(a, id); });

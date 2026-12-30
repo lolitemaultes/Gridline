@@ -172,6 +172,9 @@ std::set<std::string> drawnWindows();
 bool regionHolds(App& a, Preset p, const std::string& region, const std::set<std::string>& drawn);
 bool keepsShown(App& a, Preset p, const layout::Region& r);
 void noteOpenedNow(const std::string& window);
+std::string regionOf(const ImGuiWindow* w);
+std::map<std::string, std::string> freeDockedWindows();
+void dockFreeWindows(const std::map<std::string, std::string>& docks);
 // gap-1118: `region` is `top` or a region inside it (the info corner inside the Clips browser).
 bool withinRegion(Preset p, const std::string& region, const std::string& top) {
   std::string r = region;
@@ -329,6 +332,9 @@ void buildShell(App& a, Preset p, ImGuiID dockspace, ImVec2 size) {
   if (p == Preset::Tracker && gBuiltFor == p)
     if (const ImGuiDockNode* n = ImGui::DockBuilderGetNode(regionNode("tracker.pages")); n && n->VisibleWindow)
       if (const layout::Item* it = layout::findWindow(ui::stableWindowName(n->VisibleWindow->Name)); it && *it->window) trackerFront = it->window;
+  // Windows that are not the shell's own (the clip sources, a plugin editor) docked by the person stay
+  // in their region across the rebuild: the tree they were docked in is taken down below.
+  const std::map<std::string, std::string> freeDocks = gBuiltFor == p ? freeDockedWindows() : std::map<std::string, std::string>();
   ImGui::DockBuilderRemoveNode(dockspace);
   ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
   ImGui::DockBuilderSetNodeSize(dockspace, size);
@@ -410,6 +416,7 @@ void buildShell(App& a, Preset p, ImGuiID dockspace, ImVec2 size) {
     const ImGuiID node = regionNode(h.region);
     if (node) ImGui::DockBuilderDockWindow(it.window, node);
   }
+  dockFreeWindows(freeDocks);
   ImGui::DockBuilderFinish(dockspace);
   // K-112c: Live's panels show no tab bar while they hold one part; a second window docked there
   // (the master chain beside the device band) brings the tabs back so both stay reachable. The
@@ -624,6 +631,10 @@ void savePanes(App& a) {
     if (*it.window && keptAcrossRuns(a, it, p))
       if (const bool* f = windowOpenFlag(a, it.window); f && *f && !gClosedByGroup.count(it.window)) s += std::string("\n") + it.window;
   for (const std::string& w : frontTabs(a, p)) s += std::string("\nfront:") + w;
+  // A window outside the table (the clip sources, a plugin editor) the person docked in a region:
+  // the shell is built again at start, so its region is kept here with the panes.
+  if (shellBuilt(a, p))
+    for (const auto& [window, region] : freeDockedWindows()) s += "\ndock:" + region + ":" + window;
   a.settings.set(panesKey(p), s);
 }
 
@@ -632,12 +643,16 @@ bool restorePanes(App& a, Preset p) {
   if (s.empty() || s[0] != '1') return false;
   std::set<std::string> open;
   std::vector<std::string> fronts;
+  std::vector<std::pair<std::string, std::string>> docks;  // window, region
   for (size_t i = 0, j; i < s.size(); i = j + 1) {
     j = s.find('\n', i);
     if (j == std::string::npos) j = s.size();
     const std::string w = s.substr(i, j - i);
     if (!w.compare(0, 6, "front:")) fronts.push_back(w.substr(6));
-    else open.insert(w);
+    else if (!w.compare(0, 5, "dock:")) {
+      const size_t c = w.find(':', 5);
+      if (c != std::string::npos) docks.emplace_back(w.substr(c + 1), w.substr(5, c - 5));
+    } else open.insert(w);
   }
   // trackerband (0.7.8): the Tracker's header band always opens (0.7.7 could save its panes without it,
   // the Browser alone in its place). The Browser saved open comes back in the side panel, its home now.
@@ -648,6 +663,9 @@ bool restorePanes(App& a, Preset p) {
     if (*it.window && keptAcrossRuns(a, it, p))
       if (bool* f = windowOpenFlag(a, it.window)) *f = open.count(it.window) > 0;
   bringFronts(p, fronts, &open, true);
+  // The windows outside the table, docked where the person left them (a region the build has).
+  for (const auto& [window, region] : docks)
+    if (const ImGuiID node = regionNode(region)) ImGui::DockBuilderDockWindow(window.c_str(), node);
   return true;
 }
 
@@ -711,6 +729,9 @@ const StripName kStripNames[] = {
     {"Smart controls", i18n::N_("Smart controls"), false}, {"Pattern editor", i18n::N_("Pattern"), false},
     {"LFO board", i18n::N_("LFO board"), false},  // K-247: its segment shows while it is open
     {"Seltmann", i18n::N_("Seltmann"), false},
+#if GRIDLINE_WEB_BROWSER
+    {"Web Browser", i18n::N_("Web Browser"), false},  // the CEF browser panel (webbrowser/)
+#endif
 };
 
 // K-237: tabs the person closed in a pane (this run; their window can come back from the menu, the
@@ -2507,6 +2528,28 @@ std::string regionOf(const ImGuiWindow* w) {
     for (const auto& [rid, nid] : gNodes)
       if (nid == n->ID) return rid;
   return "?";
+}
+
+// The windows docked in a region now, by stable name (taken before a rebuild takes the tree down).
+// The shell's own windows are placed by the build; its strips and internal windows are no places.
+std::map<std::string, std::string> freeDockedWindows() {
+  std::map<std::string, std::string> out;
+  for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+    if (((w->Flags & ImGuiWindowFlags_ChildWindow) && !w->DockNode) || !w->WasActive || !w->DockIsActive || !w->DockNode) continue;
+    const std::string name = ui::stableWindowName(w->Name);
+    if (name.empty() || name[0] == '#' || layout::findWindow(name)) continue;
+    const std::string region = regionOf(w);
+    if (region.empty() || region == "-" || region == "?") continue;
+    out[name] = region;
+  }
+  return out;
+}
+
+// Docks them again in their regions (the ones the tree has): before DockBuilderFinish in a build,
+// or after it once the tree is done.
+void dockFreeWindows(const std::map<std::string, std::string>& docks) {
+  for (const auto& [window, region] : docks)
+    if (const ImGuiID node = regionNode(region)) ImGui::DockBuilderDockWindow(window.c_str(), node);
 }
 
 // A window the person opens with a selection or its own command rather than a flag (the instrument

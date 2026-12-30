@@ -492,9 +492,22 @@ class Core final : public HostedInstance {
     // work on the interface thread, not a freeze.
     crash::BusyScope busy("a plugin taking its state", 120);
     suspend();
-    if (needPrepare) b_->prepare(sr, AudioEngine::kMaxBlock);
+    // VST3 requires component state to be set while inactive (before first activation). When loading
+    // into a not-yet-prepared plugin, apply state before prepare() activates it to avoid a spurious
+    // activate -> deactivate -> setState cycle that some plugins (e.g. Decent Sampler) crash on.
+    const bool loadBeforePrepare = needLoad && needPrepare && !st.data.empty() && !isPendingPluginData(st.data);
+    bool tookEarly = false;
+    if (loadBeforePrepare) {
+      crash::BusyScope step("plugin setState before prepare", 120);
+      tookEarly = b_->setState(st.data);
+    }
+    if (needPrepare) {
+      crash::BusyScope step("plugin prepare", 120);
+      b_->prepare(sr, AudioEngine::kMaxBlock);
+    }
     if (needLoad) {
-      const bool took = st.data.empty() || b_->setState(st.data);
+      crash::BusyScope step(loadBeforePrepare ? "plugin state readback" : "plugin setState", 120);
+      const bool took = loadBeforePrepare ? tookEarly : (st.data.empty() || b_->setState(st.data));
       lastData_ = st.data;
       loaded_ = true;
       // K-78: a state moved from another format of the plugin: its parameters must read back as saved,
@@ -515,9 +528,9 @@ class Core final : public HostedInstance {
         }
         readbackPending_ = true;  // reports the song's own values (nothing changes)
         readbackFromSong_ = true;
-        if (offline) takeRestartsNow();
-        syncLatencyNow();
-        noteTail();
+        if (offline) { crash::BusyScope s("plugin take restarts", 120); takeRestartsNow(); }
+        { crash::BusyScope s("plugin sync latency", 120); syncLatencyNow(); }
+        { crash::BusyScope s("plugin note tail", 120); noteTail(); }
         resetSchedule();
         resume();
         return;
@@ -557,7 +570,9 @@ class Core final : public HostedInstance {
   void noteTail() {
     int tail = 0;
     try {
-      tail = uiBlocked() || !b_->active() ? 0 : b_->tailNow();
+      // Use the cached tail (set during prepare). Querying getTailSamples() live can crash some
+      // plugins (e.g. Decent Sampler VST3) when called right after activation/state load.
+      tail = uiBlocked() || !b_->active() ? 0 : b_->tailSamples();
     } catch (...) {
       b_->markLost();
     }
@@ -568,6 +583,9 @@ class Core final : public HostedInstance {
   // interface thread (which an export's build does not wait for), and some never do.
   void syncLatencyNow() {
     if (!b_->active()) return;
+    // Only force a live latency query for offline renders (export builds need the post-state-load
+    // latency). Some plugins crash on getLatencySamples() when queried right after activation.
+    if (!tOfflineBuild) return;
     const int now = b_->latencyNow();
     if (now >= 0 && now != b_->latency()) b_->restart(kRestartLatency);
   }
@@ -1263,7 +1281,17 @@ class HostedGenerator final : public Generator {
   void onNoteOnEx(uint32_t id, double pitch, float velocity, const NoteProps& props) override {
     startNote(id, pitch, velocity, std::clamp(props.color, 0, 15), &props);
   }
-  void onCut(uint32_t id) override { stopNote(id, 0.0f); }
+  void onCut(uint32_t id) override {
+    stopNote(id, 0.0f);
+    if (anyNoteHeld()) return;
+    const int64_t at = blockStart_ + eventOffset();
+    if (lastAllCutAt_ != at) {
+      lastAllCutAt_ = at;
+      chokeMessages();
+      forgetBends();
+    }
+    choke_.push(eventOffset(), true);
+  }
   // GitHub #87: slide notes glide a note's volume through the plugin's per-note volume (VST3's
   // volume note expression) where it has one; otherwise the base class scales the plugin's output.
   bool ownVelocityGlide() const override { return core_->backend()->supportsNoteVolume(); }
@@ -1330,6 +1358,11 @@ class HostedGenerator final : public Generator {
     }
     // Q-13: a raw MIDI NoteOn arriving after an earlier detuned sequenced note has already ended
     // must not inherit that finished note's residual fine-pitch bend.
+    if (st == 0x90 && b > 0) {
+      usedChannelsMask_ |= static_cast<uint16_t>(1u << ch);
+      lastAllCutAt_ = -1;
+      choke_.push(eventOffset(), false);
+    }
     if (st == 0x90 && b > 0 && bendMerge() && lastNote_[ch].on) {
       bool anyHeld = false;
       for (const auto& n : notes_)
@@ -1401,6 +1434,7 @@ class HostedGenerator final : public Generator {
   void render(float* L, float* R, int n) override {
     blockStart_ += n;
     if (!entered_) {
+      choke_.apply(nullptr, nullptr, nullptr, 0, n, sampleRate_);
       clearAux(0, n);
       return;
     }
@@ -1411,6 +1445,7 @@ class HostedGenerator final : public Generator {
       core_->backend()->markLost();
       clearAux(0, n);
     }
+    choke_.apply(L, R, aux_.data(), auxCount_, n, sampleRate_);
     entered_ = false;
     core_->leave();
   }
@@ -1437,6 +1472,11 @@ class HostedGenerator final : public Generator {
     for (auto& n : notes_)
       if (n.used && n.id == id) return &n;
     return nullptr;
+  }
+  bool anyNoteHeld() const {
+    for (const auto& n : notes_)
+      if (n.used) return true;
+    return false;
   }
   void queue(const NoteEvent& e, int offset) {
     if (entered_)
@@ -1496,6 +1536,9 @@ class HostedGenerator final : public Generator {
     slot->key = static_cast<int16_t>(key);
     slot->channel = static_cast<int8_t>(channel);
     slot->base = slot->cur = slot->glideTo = pitch;
+    usedChannelsMask_ |= static_cast<uint16_t>(1u << (channel & 15));
+    lastAllCutAt_ = -1;
+    choke_.push(eventOffset(), false);
     NoteEvent e;
     e.type = NoteEvent::NoteOn;
     e.noteId = slot->noteId;
@@ -1562,6 +1605,23 @@ class HostedGenerator final : public Generator {
         e.midi[1] = 120;  // All Sound Off
         queue(e, eventOffset());
       }
+    }
+  }
+  // Cut group / mono / voice-limit choke: All Notes Off + All Sound Off on the channels
+  // that have received notes (before any new NoteOn at the same sample offset).
+  void chokeMessages() {
+    if (!core_->backend()->hasEventInput() || usedChannelsMask_ == 0) return;
+    for (int ch = 0; ch < 16; ++ch) {
+      if (!(usedChannelsMask_ & (1u << ch))) continue;
+      NoteEvent e;
+      e.type = NoteEvent::Midi;
+      e.channel = static_cast<int8_t>(ch);
+      e.midi[0] = static_cast<uint8_t>(0xB0 | ch);
+      e.midi[1] = 123;  // All Notes Off
+      e.midi[2] = 0;
+      queue(e, eventOffset());
+      e.midi[1] = 120;  // All Sound Off
+      queue(e, eventOffset());
     }
   }
   // Glides: one tuning value every 32 samples of the block (render span n).
@@ -1705,6 +1765,84 @@ class HostedGenerator final : public Generator {
   Note notes_[256];
   int32_t nextNoteId_ = 1;
   int64_t blockStart_ = 0;  // frames this instrument has run
+  // Cut-group / mono / voice-limit output choke fade (~4 ms, matching built-in instruments).
+  // Silences one-shot and long-release tails (including already-released notes in AudioEngine's
+  // gone list) even when the plugin ignores NoteOff and CC 120.
+  struct Choke {
+    static constexpr int kMaxEvents = 64;
+    struct Ev {
+      int offset = 0;
+      bool cut = false;  // true: fade to 0 over 4 ms; false: reopen to 1.0 (new note)
+    };
+    float gain = 1.0f;
+    float step = 0.0f;
+    Ev evs[kMaxEvents];
+    int count = 0;
+    void push(int offset, bool cut) {
+      if (count > 0 && evs[count - 1].offset == offset) {
+        evs[count - 1].cut = cut;
+        return;
+      }
+      if (count < kMaxEvents) evs[count++] = {offset, cut};
+    }
+    void apply(float* L, float* R, float* aux, int auxCount, int n, double sr) {
+      if (count == 0 && step == 0.0f && gain >= 1.0f) return;
+      const float fadeStep = static_cast<float>(1.0 / std::max(1.0, 0.004 * (sr > 0 ? sr : 44100.0)));
+      int ei = 0;
+      for (int i = 0; i < n; ++i) {
+        while (ei < count && evs[ei].offset <= i) {
+          if (evs[ei].cut) {
+            if (gain > 0.0f) step = fadeStep;
+          } else {
+            gain = 1.0f;
+            step = 0.0f;
+          }
+          ++ei;
+        }
+        if (step > 0.0f) {
+          gain -= step;
+          if (gain <= 0.0f) {
+            gain = 0.0f;
+            step = 0.0f;
+          }
+        }
+        if (L && R && gain != 1.0f) {
+          if (gain == 0.0f) {
+            L[i] = 0.0f;
+            R[i] = 0.0f;
+          } else {
+            L[i] *= gain;
+            R[i] *= gain;
+          }
+          for (int k = 0; k < auxCount; ++k) {
+            float* al = aux + static_cast<size_t>(k) * 2 * AudioEngine::kMaxBlock;
+            float* ar = al + AudioEngine::kMaxBlock;
+            if (gain == 0.0f) {
+              al[i] = 0.0f;
+              ar[i] = 0.0f;
+            } else {
+              al[i] *= gain;
+              ar[i] *= gain;
+            }
+          }
+        }
+      }
+      while (ei < count) {
+        if (evs[ei].cut) {
+          if (gain > 0.0f) step = fadeStep;
+        } else {
+          gain = 1.0f;
+          step = 0.0f;
+        }
+        ++ei;
+      }
+      count = 0;
+    }
+  };
+  Choke choke_;
+  uint16_t usedChannelsMask_ = 0;
+  int64_t lastAllCutAt_ = -1;
+
   int auxCount_ = 0;
   std::vector<float> aux_;  // [output][L, R][kMaxBlock]
 };
@@ -1847,6 +1985,78 @@ HostedInstance* hostedInstance(Generator* g) {
 HostedInstance* hostedInstance(Effect* fx) {
   auto* h = dynamic_cast<HostedEffect*>(fx);
   return h ? &h->core() : nullptr;
+}
+
+bool hostedSampleState(const std::string& type, const std::string& samplePath, PluginState& state, std::string& error) {
+  error.clear();
+  state = PluginState{};
+  if (samplePath.empty()) {
+    error = "no sample path";
+    return false;
+  }
+  auto cls = hostedClass(type);
+  if (!cls) {
+    error = "the plugin is not installed or not scanned";
+    return false;
+  }
+  if (!cls->instrument) {
+    error = "it is not an instrument";
+    return false;
+  }
+  if (cls->format != "vst3") {
+    error = "its state is not a VST3 state";
+    return false;
+  }
+  PluginState base = defaultPluginState(type);
+  std::unique_ptr<Generator> g = createHostedGenerator(type);
+  if (!g) {
+    error = lastError();
+    if (error.empty()) error = "the plugin could not be loaded";
+    return false;
+  }
+  HostedInstance* hi = hostedInstance(g.get());
+  if (!hi) {
+    error = "it is not an instrument";
+    return false;
+  }
+  g->prepareHost(base, 48000.0);
+  UiUpdate u;
+  hi->pumpUi(u);
+  if (hi->crashed()) {
+    error = hi->crashReason();
+    return false;
+  }
+  std::string data;
+  if (!hi->captureState(data)) {
+    error = hi->crashed() ? hi->crashReason() : std::string("the plugin did not give its state");
+    return false;
+  }
+  std::string component, controller;
+  if (!decodeState(data, component, controller)) {
+    error = "its state is not a VST3 state";
+    return false;
+  }
+  Json root;
+  if (!jsonParse(component, root) || !root.is(Json::Type::Object)) {
+    error = "its state is not JSON";
+    return false;
+  }
+  auto fit = root.object.find("fields");
+  if (fit == root.object.end() || !fit->second.is(Json::Type::Object)) {
+    error = "its state has no fields";
+    return false;
+  }
+  auto pit = fit->second.object.find("sample-path");
+  if (pit == fit->second.object.end() || !pit->second.is(Json::Type::String)) {
+    error = "its state has no sample-path field";
+    return false;
+  }
+  pit->second = Json::makeString(jsonCompact(Json::makeString(samplePath)));
+  PluginState out = base;
+  out.type = type;
+  out.data = encodeState(jsonCompact(root), controller);
+  state = std::move(out);
+  return true;
 }
 
 // ---------------------------------------------------------------- scanning service

@@ -150,7 +150,7 @@ Role fromWords(const std::string& text) {
 const std::map<std::string, Role>& typeRoles() {
   static const std::map<std::string, Role> m = {
       {"gl.kick", Role::Kick}, {"gl.kicksculpt", Role::Kick}, {"gl.sweepkick", Role::Kick}, {"gl.snare", Role::Snare},
-      {"gl.hat", Role::Hats}, {"gl.clap", Role::Clap}, {"gl.pads", Role::Drums}, {"gl.drumkit", Role::Drums},
+      {"gl.hat", Role::Hats}, {"gl.clap", Role::Clap}, {"gl.pads", Role::Drums}, {"gl.drumkit", Role::Drums}, {"gl.drumrack", Role::Drums},
       {"gl.membranekit", Role::Drums}, {"gl.membranepad", Role::Perc}, {"gl.slicer", Role::Loop}, {"gl.keys", Role::Keys},
       {"gl.samplekeys", Role::Keys}, {"gl.acid", Role::Bass}, {"gl.fingerbass", Role::Bass}, {"gl.stepbass", Role::Bass},
       {"gl.pluck", Role::Guitar}, {"gl.plucker", Role::Guitar}, {"gl.twinstring", Role::Strings}, {"gl.string", Role::Strings}};

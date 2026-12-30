@@ -147,7 +147,7 @@ void storeState(App& a, const PluginTarget& t, const std::string& data) {
   takeOver(a, t, ns, "plugin state", t.key() ^ 0x7374617465ull);
 }
 
-std::map<uint64_t, double> gCaptureDue;  // target key → time of the pending state capture
+// (0.8.0: a plugin's state is no longer read after each of its edits: what needs it reads it)
 
 // k078-collabplug: in a collaborative project a plugin's state is written to the project only from
 // the computer where someone works in the plugin: a collaborator's parameter edits make the plugin
@@ -175,7 +175,7 @@ bool mayStore(App& a, const PluginTarget& t) {
   auto it = gTouch.find(t.key());
   return it != gTouch.end() && it->second.dirty;
 }
-// 0.7.8: a plugin whose state took longer than a frame to read is not read after each edit any more
+// 0.7.8: a plugin whose state took longer than a frame to read is not read on its own again
 // (it held the interface every time); saving, reloading and closing still read it.
 SlowCallGate gSlowState;
 
@@ -388,11 +388,17 @@ void pumpHostedPlugins(App& a) {
         CollabTouch& c = it->second;
         const bool closed = c.open && !open, stale = a.now - c.at >= kTouchSec;
         const bool idle = open && !stale && a.now - c.checked >= kIdleCheckSec && !idleRead;
-        if (c.dirty && (closed || stale || idle) && !gSlowState.slow(t.key())) {
+        if (c.dirty && (closed || stale || idle)) {
           std::string data;
+          bool got = false;
+          double ms = 0;
           if (idle) idleRead = true;  // one plugin read per frame
           c.checked = a.now;
-          if (hi->captureState(data)) storeState(a, t, data);
+          if (gSlowState.run(t.key(), [&] { got = hi->captureState(data); }, &ms) && gSlowState.slow(t.key())) {
+            std::fprintf(stderr, "plugin state: %s took %.0f ms to give its state; it is read when saving from now on\n", hi->hostedClass().name.c_str(), ms);
+            a.notify(hi->hostedClass().name + ": " + i18n::tr("slow to give its state, so Gridline reads it when saving, not after each edit."), false);
+          }
+          if (got) storeState(a, t, data);
           if (stale || closed) c.dirty = false;
         }
         c.open = open;
@@ -409,26 +415,11 @@ void pumpHostedPlugins(App& a) {
         takeOver(a, t, ns, "plugin parameters", t.key() ^ 0x706172616d73ull);
       }
     }
-    if (u.captureState && !gCaptureDue.count(t.key()) && mayStore(a, t)) gCaptureDue[t.key()] = a.now + 0.4;
-  }
-  for (auto it = gCaptureDue.begin(); it != gCaptureDue.end();) {
-    if (a.now < it->second) {
-      ++it;
-      continue;
-    }
-    for (const PluginTarget& t : targets)
-      if (t.key() == it->first)
-        if (host::HostedInstance* hi = mayStore(a, t) ? hostedInstanceFor(a, t) : nullptr) {
-          std::string data;
-          bool got = false;
-          double ms = 0;
-          if (gSlowState.run(t.key(), [&] { got = hi->captureState(data); }, &ms) && gSlowState.slow(t.key())) {
-            std::fprintf(stderr, "plugin state: %s took %.0f ms to give its state; it is read when saving from now on\n", hi->hostedClass().name.c_str(), ms);
-            a.notify(hi->hostedClass().name + ": " + i18n::tr("slow to give its state, so Gridline reads it when saving, not after each edit."), false);
-          }
-          if (got) storeState(a, t, data);
-        }
-    it = gCaptureDue.erase(it);
+    // u.captureState (the plugin's own state changed outside its parameters: its dirty flag, a
+    // preset loaded in its interface) is not read here. Reading a plugin's whole state can take
+    // it seconds, and it held the interface: the person's next click waited for it. It is read
+    // when it is needed: saving, exporting, freezing, presets, a shared project, the interface
+    // closing (captureHostedStates, collabFlushStates).
   }
 }
 
@@ -439,7 +430,6 @@ void captureHostedStates(App& a) {
       std::string data;
       if (hi->captureState(data)) storeState(a, t, data);
     }
-  gCaptureDue.clear();
   araui::captureArchives(a);  // K-91: ARA plug-ins' edits of audio clips
 }
 
@@ -471,7 +461,6 @@ void hostedui::collabFlushStates(App& a) {
       std::string data;
       if (hi->captureState(data)) storeState(a, t, data);
     }
-    gCaptureDue.erase(t.key());
   }
 }
 

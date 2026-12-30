@@ -130,6 +130,17 @@ inline constexpr int padLayerSampleX(int pad, int layer) {
   return pad < kPads && layer < kPadLayers ? padLayerSample(pad, layer) : kPads * kPadLayers + pad * kPadMaxLayers + layer;
 }
 inline constexpr int kPadSampleSlots = kPads * kPadLayers + kPadsAll * kPadMaxLayers;
+
+// "gl.drumrack" — 16-pad drum rack container. One child instrument per pad.
+// Child instrument type/state lives in PluginState::data (clean-room implementation).
+enum DrumRackField { DRNote, DRGain, DRPan, DRTune, DRDecay, DRChoke, DRMute, DRSolo, DRFields };
+inline constexpr int kDrumRackPads = 64;
+inline constexpr int drPad(int pad, int field) { return pad * DRFields + field; }
+inline constexpr int DRBaseNote = kDrumRackPads * DRFields;
+inline constexpr int DRVolume = DRBaseNote + 1;
+inline constexpr int DRSwing = DRBaseNote + 2;
+inline constexpr int DRHumanize = DRBaseNote + 3;
+inline constexpr int DRCount = DRHumanize + 1;
 // "gl.fm" — four-operator FM synth. Per operator: ratio, fine, level, A, D, S, R, velocity.
 enum FmOpField { FmRatio, FmFine, FmLevel, FmAttack, FmDecay, FmSustain, FmRelease, FmVel, FmOpFields };
 inline constexpr int kFmOps = 4;
@@ -287,7 +298,24 @@ inline constexpr int SlBSlice3 = SlBMarkers + kLayerBlock;
 // and keeps its pitch (off: it plays faster or slower, its pitch following, as before). K-351: on
 // for new instances; states saved before it load with it off (legacyDefaults).
 inline constexpr int SlFitKeepPitch = SlBSlice3 + kMaxSlices * SliceFields3;
-inline constexpr int SlCount = SlFitKeepPitch + 1;
+// Granular slice playback (optional): a cloud of grains scanning the slice with
+// scattered start positions (spread) and stereo grain panning (pan).
+inline constexpr int SlGranOn = SlFitKeepPitch + 1;
+inline constexpr int SlGranSize = SlGranOn + 1;    // grain size (ms)
+inline constexpr int SlGranAmount = SlGranSize + 1; // number of grains / overlap
+inline constexpr int SlGranSpeed = SlGranAmount + 1; // grain scan speed
+// Playback mode on MIDI note-on: 0 = one-shot to slice end, 1 = loop the slice
+// (back to its start), 2 = ping-pong (forward, then reverse, repeating).
+inline constexpr int SlLoopMode = SlGranSpeed + 1;
+inline constexpr int SlGranSpread = SlLoopMode + 1;  // grain start spread (share of slice)
+inline constexpr int SlGranPan = SlGranSpread + 1;   // stereo grain pan spread (share)
+// K-217: the Kerf LFO's routes to the granular cloud (0..1 depth each).
+inline constexpr int SlLfoGranSize = SlGranPan + 1;
+inline constexpr int SlLfoGranAmount = SlLfoGranSize + 1;
+inline constexpr int SlLfoGranSpeed = SlLfoGranAmount + 1;
+inline constexpr int SlLfoGranSpread = SlLfoGranSpeed + 1;
+inline constexpr int SlLfoGranPan = SlLfoGranSpread + 1;
+inline constexpr int SlCount = SlLfoGranPan + 1;
 // Layer `layer`'s copy of layer A's per-slice parameter `pid` (other parameters: `pid`).
 inline constexpr int layerPid(int layer, int pid) {
   return layer == 0 ? pid

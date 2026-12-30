@@ -140,6 +140,18 @@ class Document {
   bool setNotes(ObjectId pattern, ObjectId channel, std::vector<Note> notes, const std::string& label = "edit notes",
                 uint64_t mergeKey = 0);
   bool addNote(ObjectId pattern, ObjectId channel, const Note& note);
+  // Hierarchical pattern layers (never touches Channel, plugin, or mixer insert).
+  bool setPatternLayerMuted(ObjectId pattern, ObjectId channel, bool muted);
+  bool setPatternLayerName(ObjectId pattern, ObjectId channel, const std::string& name);
+  bool setPatternLayerColor(ObjectId pattern, ObjectId channel, Rgb color, bool hasColor = true);
+  bool setPatternExpanded(ObjectId pattern, bool expanded);
+  bool setPatternShowEmptyLayers(ObjectId pattern, bool show);
+  bool removePatternLayer(ObjectId pattern, ObjectId channel);
+  // Live Layer Matrix: per-channel style, launch quantization, and non-destructive MIDI FX (undoable).
+  bool setLiveLayerStyle(ObjectId channel, LiveLayerStyle style);
+  bool setLiveLayerQuant(ObjectId channel, LaunchGrid quant);
+  bool setLiveLayerFx(ObjectId channel, const LiveLayerFx& fx);
+  bool setLiveChannelSettings(ObjectId channel, const LiveChannelSettings& settings);
 
   // --- playlist -----------------------------------------------------------
   ObjectId addClip(ObjectId pattern, int track, Tick start, Tick length = 0);

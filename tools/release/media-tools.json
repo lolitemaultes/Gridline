@@ -1,5 +1,5 @@
 {
-  "comment": "J-192: the programs Import from URL runs, as the release packages carry them (tools/release/fetch-media-tools.py; docs/import-url.md). Every download is checked against the SHA-256 here. To move to newer versions: change the version, URLs and digests (yt-dlp: its release's SHA2-256SUMS; FFmpeg: sha256 of the tarball from ffmpeg.org; llvm-mingw: the digest GitHub shows for the asset), run the script for one target, then a release dry run.",
+  "comment": "J-192: the programs Import from URL runs, as the release packages carry them (tools/release/fetch-media-tools.py; docs/import-url.md). Every download is checked against the SHA-256 here. To move to newer versions: change the version, URLs and digests (yt-dlp: its release's SHA2-256SUMS; FFmpeg: sha256 of the tarball from ffmpeg.org; LAME: sha256 of the tarball from its release; llvm-mingw: the digest GitHub shows for the asset), run the script for one target, then a release dry run.",
   "yt-dlp": {
     "version": "2026.10.26",
     "license": "Unlicense (public domain)",
@@ -18,6 +18,14 @@
     "license": "LGPL-2.1-or-later (built without GPL or nonfree parts)",
     "url": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
     "sha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"
+  },
+  "lame": {
+    "comment": "the MP3 encoder (libmp3lame) FFmpeg links in: built from LAME's official source as a static library",
+    "version": "3.100",
+    "license": "LGPL-2.0-or-later",
+    "source": "https://lame.sourceforge.io/",
+    "url": "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
+    "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
   },
   "llvm-mingw": {
     "comment": "the Windows builds of ffmpeg are cross-compiled on Linux with this toolchain",

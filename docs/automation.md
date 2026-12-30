@@ -110,6 +110,23 @@ Points copied in the lane paste in the automation clip editor and the other way 
 controller moves are thinned as they are written (within 0.4 %, which you cannot hear), so a
 take holds a few points instead of one per message.
 
+### The automation lane in the channel rack's graph editor
+
+The channel rack's graph editor (the wave button in its toolbar, or Ctrl+K) shows the same
+pattern automation lane under the channel rows, beside its step parameters:
+
+- Its lane menu lists the step parameters, then the pattern's automation lanes (with **Add lane
+  for** a control, the lane's point commands, and **Open in the automation editor** / **Delete
+  this lane**). Picking an automation lane shows it here and in the piano roll's lane; picking a
+  step parameter gives the lane back to the steps.
+- The lane spans the pattern's ticks across the step area, with the bar lines and the playhead
+  while the pattern plays.
+- Drawing, selecting, moving, erasing, the point menus and the editing keys work as in the
+  piano roll's lane (see above), with the same draw-curve chip under the lane's name:
+  **Stepped**, **Linear** or **Smooth**. **Add lane for** keeps the view in the rack.
+- Drag the splitter above the graph to make it taller or shorter; double-click it for the
+  automatic height. The height is remembered, as the piano roll lane's is.
+
 ### Drawing curves
 
 The automation clip editor and the piano roll's automation lane share one curve chooser: in the

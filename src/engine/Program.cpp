@@ -1191,7 +1191,7 @@ std::vector<NoteEv> compileChannelNotes(const Song& song, const Pattern& p, cons
 
 std::vector<NoteEv> compilePatternChannel(const Song& song, const Pattern& p, ObjectId channel) {
   const Channel* c = song.channel(channel);
-  if (!c) return {};
+  if (!c || p.isLayerMuted(channel)) return {};
   std::vector<NoteEv> out = compileChannelNotes(song, p, *c);
   size_t own = out.size();
   addLayerNotes(song, p, *c, 0, out);
@@ -1204,6 +1204,23 @@ std::vector<NoteEv> compilePatternChannel(const Song& song, const Pattern& p, Ob
                              }),
               out.end());
   }
+  return out;
+}
+
+std::vector<NoteEv> reversedLayerEvents(const std::vector<NoteEv>& in, Tick loopLen) {
+  std::vector<NoteEv> out;
+  const Tick len = std::max<Tick>(1, loopLen);
+  out.reserve(in.size());
+  for (const NoteEv& e : in) {
+    if (e.on >= len) continue;
+    NoteEv r = e;
+    const Tick off = std::min<Tick>(std::max<Tick>(e.off, e.on + 1), len);
+    const Tick noteLen = std::max<Tick>(1, off - e.on);
+    r.on = std::max<Tick>(0, len - e.on - noteLen);
+    r.off = std::min<Tick>(len, r.on + noteLen);
+    out.push_back(r);
+  }
+  std::sort(out.begin(), out.end(), [](const NoteEv& a, const NoteEv& b) { return a.on != b.on ? a.on < b.on : a.off < b.off; });
   return out;
 }
 
@@ -1560,6 +1577,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   for (const auto& c : song.channels) {
     ProgChannel pc;
     pc.id = c.id;
+    pc.liveLayer = song.liveLayerSettings(c.id);
     auto it = channels_.find(c.id);
     if (it != channels_.end() && it->second->type == c.plugin.type && !(it->second->gen && it->second->gen->stale()) &&
         (it->second->gen || !installedNow(c.plugin.type))) {  // (a missing plugin installed since: made again)
@@ -1884,7 +1902,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     const Tick len = std::max<Tick>(1, song.clipLength(c));
     if (c.kind == ClipKind::Pattern) {
       if (const Pattern* p = song.pattern(c.pattern))
-        for (auto& lane : singlePatternLanes(*p, len, c.offset, clipLoopWindow(song, c).len, clipLoopWindow(song, c).from))
+        for (auto& lane : singlePatternLanes(*p, len, c.offset, clipLoopWindow(song, c).len, clipLoopWindow(song, c).from, c.layerChannel))
           prog->hasPatternAutos |= compileLane(std::move(lane), lanes);
     } else if (c.kind == ClipKind::Automation) {
       if (const AutomationClip* a = song.automation(c.source); a && !a->points.empty() && a->owner != kNoId) {
@@ -1942,7 +1960,26 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     pp.bar = std::max<Tick>(1, song.patternBarTicks(p));
     pp.beat = std::max<Tick>(1, song.patternBeatTicks(p));
     pp.group = meterGroup(song.patternMeterNum(p), song.patternMeterDen(p));
-    for (const auto& c : song.channels) pp.perChannel.push_back(compilePatternChannel(song, p, c.id));
+    for (const auto& c : song.channels) {
+      pp.perChannel.push_back(compilePatternChannel(song, p, c.id));
+      Tick chLen = pp.length;
+      if (auto lit = p.stepLoop.find(c.id); lit != p.stepLoop.end() && lit->second > 0) {
+        const Tick tps = std::max<Tick>(1, song.ticksPerStep(p));
+        chLen = std::max<Tick>(1, static_cast<Tick>(lit->second) * tps);
+      }
+      pp.perChannelLen.push_back(chLen);
+      // The Live layer grid plays one channel at a time: its own automation, at its own loop.
+      std::vector<ProgAutoLane> chAutos;
+      for (auto& lane : singlePatternLanes(p, chLen, 0, chLen, 0, c.id)) compileLane(std::move(lane), chAutos);
+      pp.perChannelAutos.push_back(std::move(chAutos));
+      // Reverse is a view of the same notes, built only where a row uses it.
+      pp.reversed.push_back(song.liveLayerSettings(c.id).fx.reverse ? reversedLayerEvents(pp.perChannel.back(), chLen)
+                                                                     : std::vector<NoteEv>{});
+    }
+    // Lanes that belong to no channel play once per parent launch.
+    for (auto& lane : singlePatternLanes(p, pp.length)) {
+      if (!song.channel(lane.owner)) compileLane(std::move(lane), pp.globalAutos);
+    }
     if (auto it = patternAutos.find(p.id); it != patternAutos.end()) pp.autos = std::move(it->second);
     prog->patterns.push_back(std::move(pp));
   }
@@ -2089,7 +2126,8 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
         const auto* v = variant(clip.pattern, qs, qa, lp);
         if (v->size() == pp->perChannel.size()) per = v;
       }
-      for (size_t ci = 0; ci < per->size(); ++ci)
+      for (size_t ci = 0; ci < per->size(); ++ci) {
+        if (clip.layerChannel != kNoId && (ci >= song.channels.size() || song.channels[ci].id != clip.layerChannel)) continue;
         for (const auto& e : (*per)[ci]) {
           if (e.on < ps.content || e.on >= ps.content + ps.len) continue;
           NoteEv x = e;
@@ -2100,6 +2138,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
           x.track = static_cast<int16_t>(clip.track);  // grid-1118
           prog->channels[ci].song.push_back(x);
         }
+      }
     }
   }
   // --- live area: clips compiled for launching (content ticks from 0) ---
@@ -2118,7 +2157,8 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
     lc.autos = std::move(liveAutos[k]);
     if (clip.kind == ClipKind::Pattern) {
       if (const ProgPattern* pp = prog->pattern(clip.pattern))
-        for (size_t ci = 0; ci < pp->perChannel.size(); ++ci)
+        for (size_t ci = 0; ci < pp->perChannel.size(); ++ci) {
+          if (clip.layerChannel != kNoId && (ci >= song.channels.size() || song.channels[ci].id != clip.layerChannel)) continue;
           for (const ClipPass& ps : clipPasses(song, clip))  // Q-1: repeats of a looping pattern
             for (const auto& e : [&]() -> const std::vector<NoteEv>& {  // K-255: lanes that run on, from the launch
                    const int64_t lp = lanePassOf(clip, ps);
@@ -2136,6 +2176,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
               if (noteOffTick(x.e) > static_cast<double>(lc.length)) x.e.off = lc.length, x.e.offFrac = 0;
               lc.notes.push_back(x);
             }
+        }
       std::stable_sort(lc.notes.begin(), lc.notes.end(), [](const ProgLiveClip::Ev& a, const ProgLiveClip::Ev& b) { return noteOnTick(a.e) < noteOnTick(b.e); });
     } else if (clip.kind == ClipKind::Audio) {
       int ci = song.channelIndex(clip.source);
@@ -2221,6 +2262,7 @@ std::shared_ptr<const Program> ProgramBuilder::build(const Song& song) {
   // grid2-1118: the Clips grid's scenes: each track's slot (its first clip; a deactivated one is no clip),
   // its stop button, and the scene's own tempo, time signature and follow actions.
   prog->liveOrigin = song.live.areaEnd;
+  prog->liveLaunch = song.live.launch;
   prog->originEpoch = originEpoch_;
   if (song.live.areaEnd > 0) {
     const int nTracks = static_cast<int>(std::min<size_t>(song.tracks.size(), static_cast<size_t>(kMaxPlaylistTracks)));

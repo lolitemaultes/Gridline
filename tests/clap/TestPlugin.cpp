@@ -64,6 +64,7 @@ struct Gain {
   clap_id timer = CLAP_INVALID_ID;
   std::chrono::steady_clock::time_point shownAt{};
   bool shown = false, busyDone = false;
+  bool dirtyAsked = false;  // GRIDLINE_TEST_STATE_MS: its state was marked dirty once
   int ticks = 0;
 };
 
@@ -311,7 +312,17 @@ void synthFlush(const clap_plugin_t* p, const clap_input_events_t* in, const cla
 }
 const clap_plugin_params_t kSynthParams = {synthParamCount, synthParamInfo, synthParamValue, synthParamText, synthTextParam, synthFlush};
 
+// GRIDLINE_TEST_STATE_MS: giving the state takes that long (a big instrument serializing its
+// samples: the host reads it on its interface thread).
+void slowState(const char* name) {
+  const char* e = std::getenv(name);
+  if (e) {
+    std::fprintf(stderr, "testgui slow state %s ms\n", e);
+    std::this_thread::sleep_for(std::chrono::milliseconds(std::max(0, std::atoi(e))));
+  }
+}
 bool synthSave(const clap_plugin_t* p, const clap_ostream_t* st) {
+  slowState("GRIDLINE_TEST_STATE_MS");
   Synth* s = synthOf(p);
   const double g = s->gain, w = s->wave, m = s->mode;
   const int32_t n = s->notes;
@@ -578,6 +589,7 @@ void gainFlush(const clap_plugin_t* p, const clap_input_events_t* in, const clap
 }
 const clap_plugin_params_t kGainParams = {gainParamCount, gainParamInfo, gainParamValue, gainParamText, synthTextParam, gainFlush};
 bool gainSave(const clap_plugin_t* p, const clap_ostream_t* st) {
+  slowState("GRIDLINE_TEST_STATE_MS");
   const double l = gainOf(p)->level, s = gainOf(p)->side;
   return writeAll(st, l) && writeAll(st, s);
 }
@@ -613,6 +625,8 @@ const clap_plugin_latency_t kGainLatency = {gainLatency};
 //   GRIDLINE_TEST_GUI_RESIZE=echo   resizable; each size the host sets is asked for again (request_resize
 //                                   from inside set_size, as some plugin frameworks do);
 //   GRIDLINE_TEST_GUI_RESIZE=loop   resizable; it asks for another size on every timer tick (20 a second);
+//   GRIDLINE_TEST_STATE_MS=<ms>     giving its state takes that long, and after a moment the interface
+//                                   marks the state dirty (an edit of its own);
 //   GRIDLINE_TEST_LOG_GUI           each set_size and request_resize to stderr ("testgui ...").
 int envMs(const char* name) {
   const char* e = std::getenv(name);
@@ -647,6 +661,14 @@ void gainTimer(const clap_plugin_t* p, clap_id) {
     std::fprintf(stderr, "testgui busy %d ms\n", busy);
     std::this_thread::sleep_for(std::chrono::milliseconds(busy));
     std::fprintf(stderr, "testgui busy over\n");
+  }
+  // GRIDLINE_TEST_STATE_MS: an edit that changes the plugin's own state (as many make on every
+  // knob move): the host reads the state back after a moment.
+  if (envMs("GRIDLINE_TEST_STATE_MS") > 0 && !g->dirtyAsked && std::chrono::steady_clock::now() - g->shownAt > std::chrono::milliseconds(300)) {
+    g->dirtyAsked = true;
+    std::fprintf(stderr, "testgui state dirty\n");
+    if (g->host && g->host->get_extension)
+      if (const clap_host_state_t* hs = static_cast<const clap_host_state_t*>(g->host->get_extension(g->host, CLAP_EXT_STATE))) hs->mark_dirty(g->host);
   }
   if (resizeMode("loop")) gainAskSize(g, (g->ticks & 1) ? 360 : 320, (g->ticks & 1) ? 230 : 200);
 }

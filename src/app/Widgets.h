@@ -371,7 +371,8 @@ void FocusRing();
 
 // Combo box with a slim chevron instead of the square arrow button. Same
 // contract as ImGui::BeginCombo (call ImGui::EndCombo when it returns true).
-bool BeginCombo(const char* id, const char* preview, float width);
+// `flags` adds ImGui combo flags (the height ones: a long list opens taller).
+bool BeginCombo(const char* id, const char* preview, float width, ImGuiComboFlags flags = 0);
 
 // ---- floating windows ----
 // Fixed-width floating editor (instrument / effect windows): the height grows

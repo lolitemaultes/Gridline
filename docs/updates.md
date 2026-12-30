@@ -84,10 +84,10 @@ in the background, without holding up the start:
   system's python3 on FreeBSD, OpenBSD and NetBSD). FFmpeg from the newest Gridline release that
   has a media-tools archive for this computer (`Gridline-<version>-media-tools-macos-universal.zip`,
   `-windows-x64.zip` / `-windows-arm64.zip`, `-linux-x86_64.zip` / `-linux-aarch64.zip`), built by
-  the release workflow from the official FFmpeg source. Systems without such an archive (the BSDs)
-  use the system's FFmpeg. FFmpeg is downloaded only when a Gridline release newer than the one
-  your copy came with appears, and is used only when its own version is newer than the one you
-  have; a release with the same FFmpeg is noted and not downloaded again.
+  the release workflow from the official FFmpeg and LAME sources. Systems without such an archive
+  (the BSDs) use the system's FFmpeg. FFmpeg is downloaded only when a Gridline release newer than
+  the one your copy came with appears, and is used only when its own version is newer than the one
+  you have; a release with the same FFmpeg is noted and not downloaded again.
 * **Checks**: every file must match its published SHA-256 (yt-dlp's `SHA2-256SUMS`, Gridline's
   `SHA256SUMS`, which must also carry a valid signature when this build has a release key, as
   above) and the size its release lists, with an upper limit (200 MB for yt-dlp, 400 MB for the

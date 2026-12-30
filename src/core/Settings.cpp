@@ -70,6 +70,8 @@ Settings::Settings() {
       {"rack.selectionFollows", b(true)},  // K-234: rack and mixer selections follow each other
       {"ui.channelHeader", b(true)},  // K-279: the channel window's header row (colour, name, instrument, route)
       {"playlist.pickerAudition", b(true)},  // K-235: pressing a clip source in the picker auditions it
+      {"playlist.pickerFloating", b(false)},  // the clip source picker as its own dockable window (not in the Playlist)
+      {"browser.dropSampler", Json::makeString("")},  // sampler for audio dropped on the rack ("" = built-in gl.sampler, else a hosted type)
       {"smooth.libraryPreview", b(true)},  // Smooth's Library: a click on a patch plays a C5 note of it (the header's speaker)
       {"freeze.restSilent", b(true)},  // K-277: silent instruments rest (Options > Rest silent instruments)
       {"audio.threads", Json::makeNumber(0)},  // mixer processing threads (0 = automatic)
@@ -173,6 +175,7 @@ Settings::Settings() {
       {"ui.scaleAuto", b(true)},             // J-91: ui.scale is multiplied by the desktop's scale (core/UiScale.h)
       {"ui.detachWindows", b(true)},         // J-113: windows can be dragged out of the main window
       {"ui.pluginsInside", b(true)},         // 0.7.8: installed plugins' interfaces open inside Gridline (off: in windows of their own)
+      {"ui.pluginsInDeviceChain", b(false)}, // open channel plugins inline in the Device chain when it is in view
       {"ui.editorZoom", Json::makeString("")},  // K-19: plugin editor sizes per type ("gl.eq=1.5;..."), core/EditorZoom.h
       {"ui.pluginWindowSize", Json::makeNumber(1.0)},   // K-136, K-147: built-in plugin editors' size, 0.6 .. 1.5 (edzoom::kGlobalDefault)
       {"ui.pluginWindowFit", b(false)},                 // K-136: small editors open larger on a large screen (K-19's automatic size)
@@ -254,6 +257,9 @@ Settings::Settings() {
       {"ui.autoScroll", b(true)},              // the playlist follows the song position while playing
       {"ui.autoScrollPattern", b(true)},       // K-4: the piano roll and channel rack follow the pattern position
       {"rack.laneColumn", b(false)},           // K-255: the channel rack shows each row's grid and length (also shown while a row has one)
+      {"rack.showGraph", b(false)},            // J-11: the channel rack's graph / keyboard editor open (kept between runs)
+      {"rack.graphLane", Json::makeNumber(0)},  //   its lane (tools::StepLane)
+      {"rack.graphHeight", Json::makeNumber(0)},  //   its height in px (0 = automatic, as the piano roll's lane)
       {"ui.smoothSnap", b(true)},              // J-37: snapped drags glide from cell to cell (drawing only)
       // K-405: the Device chain shows Braid (the graph board) instead of Row view, per layout.
       {"ui.braid.studio", b(false)},
@@ -387,6 +393,15 @@ Settings::Settings() {
       {"clips.midiMonitor", Json::makeString("")},  // checkpoint 56 (N55-10): MIDI tracks' Monitor In / Off ("<set>\t<instrument>\t<mode>" lines)
       {"clips.showIO", b(false)},  // checkpoint 55 (gap 2): View > In/Out, the I/O section on strips and headers (Clips)
       {"ui.menuStyle", Json::makeString("studio")},
+      // The Web Browser panel (macOS CEF build, webbrowser/): the last page open, the bookmarks and
+      // sample folders (JSON), the zoom level and the sizes of its parts. Per person, never in a project.
+      {"webBrowser.url", Json::makeString("")},
+      {"webBrowser.bookmarks", Json::makeString("")},
+      {"webBrowser.folders", Json::makeString("")},
+      {"webBrowser.activeFolder", Json::makeString("")},
+      {"webBrowser.zoom", Json::makeNumber(0)},
+      {"webBrowser.bottomHeight", Json::makeNumber(200)},
+      {"webBrowser.recordAuto", b(false)},
       {"keys.profile", Json::makeString("studio")},
       {"keys.bindings.live", Json::makeString("")},  // shortcut overrides of the other shortcut sets
       {"keys.bindings.logic", Json::makeString("")},

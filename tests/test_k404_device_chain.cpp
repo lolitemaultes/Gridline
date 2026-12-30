@@ -57,6 +57,51 @@ int main() {
     expect(std::fabs((rSmall.addX + kAddCardW) - rSmall.totalW) < 0.01f, "totalW includes Add effect card");
   }
 
+  // 2b. Instrument Misc page geometry (hosted VST3/CLAP and built-in instruments): channel-window
+  // content width, fills the row height, stays 600 px content wide in narrow vertical stacks.
+  {
+    DeviceSpec inst{600.0f, 360.0f, false, true, true};
+    inst.miscPage = true;
+    DeviceSpec eq{780.0f, 420.0f, false, false, false};
+    std::vector<DeviceSpec> specs{inst, eq};
+    const RowLayout r = computeRow(specs, 420.0f, 0.0f, 1000.0f, true);
+    expect(std::fabs(r.boxes[0].w - kMiscPageCardW) < 0.01f, "hosted Misc card uses channel-window content width + scroll rail + padding");
+    expect(std::fabs(r.boxes[0].bodyW - (kMiscPageCardW - 2.0f * kPadX)) < 0.01f, "hosted Misc body width fits the card");
+    expect(std::fabs(r.boxes[0].scaledW - kMiscPageW) < 0.01f, "hosted Misc content keeps the 600 px channel width");
+    expect(std::fabs(r.cardH - 420.0f) < 0.5f, "hosted Misc card fills the available panel height");
+    expect(std::fabs(r.boxes[0].h - r.cardH) < 0.01f, "hosted Misc card height matches the row");
+    expect(r.boxes[0].visible && r.boxes[1].x > r.boxes[0].x + r.boxes[0].w, "hosted Misc card sits in signal order");
+
+    std::vector<DeviceSpec> plain{DeviceSpec{600.0f, 360.0f, false, true, true}};
+    const RowLayout rp = computeRow(plain, 420.0f, 0.0f, 1000.0f, false);
+    expect(std::fabs(rp.cardH - kCompactNaturalH) < 0.5f, "ordinary hosted card keeps its compact natural height");
+
+    const RowLayout v = computeVerticalStack(specs, 300.0f, 0.0f, 260.0f, true);
+    expect(std::fabs(v.boxes[0].w - 300.0f) < 0.01f, "hosted Misc card fills a narrow column width");
+    expect(std::fabs(v.boxes[0].bodyW - 292.0f) < 0.01f, "hosted Misc body fits the narrow column");
+    expect(std::fabs(v.boxes[0].scaledW - 292.0f) < 0.01f, "hosted Misc content scrolls sideways when narrower than 600 px");
+    expect(v.boxes[0].bodyH > 0.0f && v.boxes[0].bodyH <= kMaxChainNativeH, "vertical hosted Misc body is capped");
+    expect(std::fabs(v.boxes[0].h - (kHeaderH + 2.0f * kPadY + v.boxes[0].bodyH)) < 0.01f, "vertical hosted Misc card height wraps its body");
+    const RowLayout vs = computeVerticalStack(specs, 300.0f, 0.0f, 180.0f, true);
+    expect(std::fabs(vs.boxes[0].bodyH - 220.0f) < 0.01f, "a short vertical panel keeps the hosted Misc body at least 220 px");
+
+    // Built-in instruments use the same Misc page geometry whether hosted or not.
+    DeviceSpec builtin{420.0f, 320.0f, false, false, true};
+    builtin.miscPage = true;
+    std::vector<DeviceSpec> builtinSpecs{builtin, eq};
+    const RowLayout rb = computeRow(builtinSpecs, 420.0f, 0.0f, 1000.0f, true);
+    expect(std::fabs(rb.boxes[0].w - kMiscPageCardW) < 0.01f, "built-in instrument Misc card uses the channel-window content width");
+    expect(std::fabs(rb.boxes[0].bodyW - (kMiscPageCardW - 2.0f * kPadX)) < 0.01f, "built-in instrument Misc body width fits the card");
+    expect(std::fabs(rb.boxes[0].scaledW - kMiscPageW) < 0.01f, "built-in instrument Misc content keeps the 600 px channel width");
+    expect(std::fabs(rb.cardH - 420.0f) < 0.5f, "built-in instrument Misc card fills the available panel height");
+    const RowLayout rbp = computeRow(std::vector<DeviceSpec>{DeviceSpec{420.0f, 320.0f, false, false, true}}, 420.0f, 0.0f, 1000.0f, false);
+    expect(std::fabs(rbp.cardH - (kHeaderH + 2.0f * kPadY + 320.0f)) < 0.5f, "built-in instrument Plugin page keeps its own natural height");
+    const RowLayout vb = computeVerticalStack(builtinSpecs, 300.0f, 0.0f, 260.0f, true);
+    expect(std::fabs(vb.boxes[0].w - 300.0f) < 0.01f, "built-in instrument Misc card fills a narrow column width");
+    expect(std::fabs(vb.boxes[0].scaledW - 292.0f) < 0.01f, "built-in instrument Misc content scrolls sideways when narrower than 600 px");
+    expect(vb.boxes[0].bodyH > 0.0f && vb.boxes[0].bodyH <= kMaxChainNativeH, "vertical built-in instrument Misc body is capped");
+  }
+
   // 3. Horizontal viewport culling (CPU guard: off-screen devices marked visible = false)
   {
     std::vector<DeviceSpec> many;

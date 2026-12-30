@@ -643,7 +643,7 @@ float drawTopBar(App& a) {
   const float wMaster = kPanelPad * 2 + 26 + kInner + 26 + theme::kS2 + kBtn * 2 + kInner;
   const float wMonitor = kPanelPad * 2 + 96.0f;
   float breathing = theme::kS6;  // room between the left and right clusters
-  const float wWindows = kPanelPad * 2 + kBtn * 5 + kInner * 4;
+  const float wWindows = kPanelPad * 2 + kBtn * 6 + kInner * 5;
   const float wMark = kBtn;
   const float wMore = kBtn;
   // K-112: menus in the system menu bar (macOS, a Linux global menu) leave the top bar.
@@ -802,7 +802,8 @@ float drawTopBar(App& a) {
     int mode = a.engine.mode() == PlayMode::Song ? 1 : a.engine.mode() == PlayMode::Live ? 2 : 0;
     const char* labels[] = {"PAT", "SONG", "LIVE"};
     const char* hints[] = {keys::withKeys(i18n::N_("Pattern mode: play the selected pattern (%s)"), {keys::cmdKey("transport.songMode", "L")}), keys::withKeys(i18n::N_("Song mode: play the playlist arrangement (%s)"), {keys::cmdKey("transport.songMode", "L")}),
-                           "Live mode: launch the clips of the playlist's live area by hand (playlist or pads)"};
+                           livelook::active(a) ? i18n::N_("Live mode: launch the clips of the live area by hand (playlist or pads)")
+                                               : i18n::N_("Live mode: the Clip Sources layer sequencer")};
     ImGui::PushFont(a.fontBold, theme::kFontCaption);
     if (ui::Segmented("mode", labels, 3, &mode, segW, kBtn, hints))
       a.engine.setMode(mode == 2 ? PlayMode::Live : mode == 1 ? PlayMode::Song : PlayMode::Pattern);
@@ -999,6 +1000,18 @@ float drawTopBar(App& a) {
         if (!*w.flag || !ui::bringTabForward(w.name)) {  // K-297: a tab hidden behind another comes forward
           *w.flag = !*w.flag;
           if (*w.flag) a.focusWindow = w.name;
+        }
+      }
+      cx += kBtn + kInner;
+    }
+    {
+      const bool showLoupe = a.settings.getBool("ui.loupePinned");
+      ImGui::SetCursorScreenPos(ImVec2(cx, btnTop));
+      const std::string hint = std::string(i18n::tr("Loupe"));
+      if (ui::ToggleIcon("w_lp", ui::Icon::Wave, showLoupe, kBtn, hint.c_str())) {
+        if (!showLoupe || !ui::bringTabForward("Loupe")) {
+          a.settings.set("ui.loupePinned", !showLoupe);
+          if (!showLoupe) a.focusWindow = "Loupe";
         }
       }
       cx += kBtn + kInner;
@@ -1221,6 +1234,13 @@ float drawTopBar(App& a) {
       if (ImGui::MenuItem(i18n::tr("Piano roll"), keys::label("view.pianoRoll"), a.showPiano)) a.showPiano = !a.showPiano;
       if (ImGui::MenuItem(i18n::tr("Mixer"), keys::label("view.mixer"), a.showMixer)) a.showMixer = !a.showMixer;
       if (ImGui::MenuItem(i18n::tr("Browser"), keys::label("view.browser"), a.showBrowser)) a.showBrowser = !a.showBrowser;
+      {
+        const bool showLoupe = a.settings.getBool("ui.loupePinned");
+        if (ImGui::MenuItem(i18n::tr("Loupe"), nullptr, showLoupe)) {
+          a.settings.set("ui.loupePinned", !showLoupe);
+          if (!showLoupe) a.focusWindow = "Loupe";
+        }
+      }
     }
     ImGui::EndPopup();
   }
@@ -1493,7 +1513,9 @@ static float drawTopBarLogic(App& a) {
     ImGui::SetCursorScreenPos(ImVec2(cx, btnTop));
     int mode = a.engine.mode() == PlayMode::Song ? 1 : a.engine.mode() == PlayMode::Live ? 2 : 0;
     const char* labels[] = {"PAT", "SONG", "LIVE"};
-    const char* hints[] = {"Pattern mode: play the selected pattern", "Song mode: play the playlist arrangement", "Live mode: launch the clips of the live area by hand"};
+    const char* hints[] = {"Pattern mode: play the selected pattern", "Song mode: play the playlist arrangement",
+                           livelook::active(a) ? i18n::N_("Live mode: launch the clips of the live area by hand")
+                                               : i18n::N_("Live mode: the Clip Sources layer sequencer")};
     ImGui::PushFont(a.fontBold, theme::kFontCaption);
     if (ui::Segmented("mode", labels, 3, &mode, segW, kBtn, hints))
       a.engine.setMode(mode == 2 ? PlayMode::Live : mode == 1 ? PlayMode::Song : PlayMode::Pattern);

@@ -635,6 +635,13 @@ target_link_libraries(gridline_tests_grid1118_session PRIVATE gridline_core)
 target_include_directories(gridline_tests_grid1118_session PRIVATE src tests)
 target_compile_options(gridline_tests_grid1118_session PRIVATE ${GL_WARN})
 add_test(NAME launcher_grid1118_session COMMAND gridline_tests_grid1118_session WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# The Live layer grid (Clip Sources in Live mode): parent reconciliation, one queued launch per
+# channel row, Fill restoring the loop, independent loop lengths.
+add_executable(gridline_tests_live_layers_engine tests/test_live_layers_engine.cpp)
+target_link_libraries(gridline_tests_live_layers_engine PRIVATE gridline_core)
+target_include_directories(gridline_tests_live_layers_engine PRIVATE src tests)
+target_compile_options(gridline_tests_live_layers_engine PRIVATE ${GL_WARN})
+add_test(NAME live_layers_engine COMMAND gridline_tests_live_layers_engine WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # grid2-1118: clip / scene launch settings, follow actions, scene tempo and time signature, the transport
 # moving with the Arrangement, and the version 10 format (one clip a grid slot, the migration).
 add_executable(gridline_tests_grid2_1118 tests/test_grid2_1118.cpp)
@@ -2550,6 +2557,14 @@ target_link_libraries(gridline_tests_k401_drum_model PRIVATE gridline_core)
 target_include_directories(gridline_tests_k401_drum_model PRIVATE tests src)
 target_compile_options(gridline_tests_k401_drum_model PRIVATE ${GL_WARN})
 add_test(NAME k401_drum_model COMMAND gridline_tests_k401_drum_model WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# Drum Rack: a pad loaded with an instrument plays it from the pad's note (pad click / typing keyboard).
+add_executable(gridline_tests_drumrack tests/test_drumrack.cpp)
+target_link_libraries(gridline_tests_drumrack PRIVATE gridline_core)
+target_include_directories(gridline_tests_drumrack PRIVATE tests src)
+target_compile_options(gridline_tests_drumrack PRIVATE ${GL_WARN})
+target_compile_definitions(gridline_tests_drumrack PRIVATE GRIDLINE_CLAP_TESTPLUG="${GRIDLINE_CLAP_TESTPLUG}")
+add_dependencies(gridline_tests_drumrack gridline_clap_testplug)
+add_test(NAME drumrack COMMAND gridline_tests_drumrack WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # K-308: the update check shared by the app and the plugins, and the plugin installer picked from a release.
 add_executable(gridline_tests_k308 tests/test_k308_update_shared.cpp)
 target_link_libraries(gridline_tests_k308 PRIVATE gridline_core)
@@ -2845,6 +2860,12 @@ target_link_libraries(gridline_tests_clip_sources PRIVATE gridline_core)
 target_include_directories(gridline_tests_clip_sources PRIVATE tests src)
 target_compile_options(gridline_tests_clip_sources PRIVATE ${GL_WARN})
 add_test(NAME clip_sources COMMAND gridline_tests_clip_sources WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+# Hierarchical Patterns / Nested Pattern Layers.
+add_executable(gridline_tests_pattern_layers tests/test_pattern_layers.cpp)
+target_link_libraries(gridline_tests_pattern_layers PRIVATE gridline_core)
+target_include_directories(gridline_tests_pattern_layers PRIVATE tests src)
+target_compile_options(gridline_tests_pattern_layers PRIVATE ${GL_WARN})
+add_test(NAME pattern_layers COMMAND gridline_tests_pattern_layers WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 # K-349: every way the engine places audio on the playlist leaves a channel the rack lists.
 add_executable(gridline_tests_k349_audio_rack tests/test_k349_audio_rack.cpp)
 target_link_libraries(gridline_tests_k349_audio_rack PRIVATE gridline_core)
@@ -3270,9 +3291,109 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
   target_include_directories(gridline_tests_app_icon PRIVATE src tests)
   target_compile_options(gridline_tests_app_icon PRIVATE ${GL_WARN})
   add_test(NAME k14_app_icon COMMAND gridline_tests_app_icon WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  # ---- the Web Browser panel (macOS) ----
+  # A real Chromium page inside Gridline: a CEF helper process of its own (a macOS app,
+  # cloned out of Gridline.app before launch because CEF resolves its framework against the
+  # outermost bundle) draws the page off screen into shared memory and streams its audio
+  # there; the app draws the frames and pulls the audio (src/webbrowser). CEF is not part of
+  # the tree: point GRIDLINE_CEF_ROOT at a CEF binary distribution.
+  option(GRIDLINE_WEB_BROWSER "Build the Web Browser panel (macOS; needs a CEF binary distribution)" OFF)
+  if(GRIDLINE_WEB_BROWSER)
+    if(NOT APPLE)
+      message(FATAL_ERROR "GRIDLINE_WEB_BROWSER is macOS only for now: the CEF helper is a macOS application.")
+    endif()
+    set(GRIDLINE_CEF_ROOT "" CACHE PATH "CEF binary distribution (cef_binary_<version>_macos<arch>)")
+    if(NOT GRIDLINE_CEF_ROOT OR NOT EXISTS "${GRIDLINE_CEF_ROOT}/cmake/FindCEF.cmake")
+      message(FATAL_ERROR "Set GRIDLINE_CEF_ROOT to a CEF binary distribution (webbrowser/README.md).")
+    endif()
+    set(_glDeploymentTarget "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(CEF_ROOT "${GRIDLINE_CEF_ROOT}" CACHE PATH "CEF binary distribution")
+    list(APPEND CMAKE_MODULE_PATH "${GRIDLINE_CEF_ROOT}/cmake")
+    set(USE_SANDBOX OFF CACHE BOOL "Use the CEF sandbox on macOS" FORCE)
+    find_package(CEF REQUIRED)
+    add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} ${CMAKE_CURRENT_BINARY_DIR}/cef_wrapper EXCLUDE_FROM_ALL)
+    find_library(CEF_FRAMEWORK "Chromium Embedded Framework" HINTS "${GRIDLINE_CEF_ROOT}/Release" REQUIRED)
+
+    # The transport shared by the app and the helper: shared-memory audio / video, the
+    # framed Unix-socket IPC, the protocol, ad blocking and BPM / key analysis. No CEF, no UI.
+    file(GLOB GRIDLINE_WEB_COMMON_SRC CONFIGURE_DEPENDS src/webbrowser/common/*.cpp)
+    add_library(gridline_web_common STATIC ${GRIDLINE_WEB_COMMON_SRC})
+    target_include_directories(gridline_web_common PUBLIC src/webbrowser/common)
+    target_compile_options(gridline_web_common PRIVATE ${GL_WARN})
+    set_target_properties(gridline_web_common PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+    # The CEF helper process: a macOS app of its own that carries a copy of the CEF framework.
+    add_executable(GridlineWebHelper MACOSX_BUNDLE
+      src/webbrowser/helper/BrowserClient.cpp
+      src/webbrowser/helper/ControlServer.cpp
+      src/webbrowser/helper/HelperApp.cpp
+      src/webbrowser/helper/HelperContext.cpp
+      src/webbrowser/helper/HelperMain.mm
+      src/webbrowser/helper/HelperOptions.cpp)
+    target_link_libraries(GridlineWebHelper PRIVATE gridline_web_common libcef_dll_wrapper ${CEF_FRAMEWORK} ${CEF_STANDARD_LIBS})
+    target_sources(GridlineWebHelper PRIVATE src/webbrowser/helper/Resources/adblock_hosts.txt)
+    set_source_files_properties(src/webbrowser/helper/Resources/adblock_hosts.txt PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    SET_EXECUTABLE_TARGET_PROPERTIES(GridlineWebHelper)
+    # CEF's headers use C++20 concepts; its flags set that for C and C++ sources, and this does
+    # for the Objective-C++ entry point (and pins both whatever the global standard is).
+    set_target_properties(GridlineWebHelper PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+                                                      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
+    target_compile_options(GridlineWebHelper PRIVATE -Wno-deprecated-declarations -Wno-unused-parameter)
+    set_target_properties(GridlineWebHelper PROPERTIES
+      MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/src/webbrowser/helper/Info.plist"
+      INSTALL_RPATH "@executable_path/../Frameworks"
+      BUILD_WITH_INSTALL_RPATH TRUE)
+    add_custom_command(TARGET GridlineWebHelper POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:GridlineWebHelper>/Frameworks"
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+              "${GRIDLINE_CEF_ROOT}/Release/Chromium Embedded Framework.framework"
+              "$<TARGET_BUNDLE_CONTENT_DIR:GridlineWebHelper>/Frameworks/Chromium Embedded Framework.framework"
+      VERBATIM)
+    # CEF's own cmake raises the deployment target; the app keeps its own.
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "${_glDeploymentTarget}")
+
+    # The app side: the helper's host (process, IPC, shared memory), the audio bridge and the
+    # panel. Linked into the app and the plugin builds (the panel is a layout part everywhere).
+    add_library(gridline_webbrowser STATIC
+      src/webbrowser/AudioFileAnalysis.cpp
+      src/webbrowser/RealtimeAnalyzer.cpp
+      src/webbrowser/SampleDownloader.cpp
+      src/webbrowser/SampleLibrary.cpp
+      src/webbrowser/SampleRecorder.cpp
+      src/webbrowser/WebAudio.cpp
+      src/webbrowser/WebBrowserHost.cpp
+      src/webbrowser/WebBrowserUi.cpp)
+    target_include_directories(gridline_webbrowser PUBLIC src src/webbrowser PRIVATE src/webbrowser/common)
+    target_link_directories(gridline_webbrowser PRIVATE)
+    target_link_libraries(gridline_webbrowser PUBLIC gridline_core imgui_core gridline_web_common gridline_sdl_headers)
+    target_compile_definitions(gridline_webbrowser PUBLIC GRIDLINE_WEB_BROWSER=1)
+    target_compile_options(gridline_webbrowser PRIVATE ${GL_WARN_LOOSE})
+    # The interface library (LayoutParts.cpp, LayoutShellUi.cpp, Dialogs.cpp) knows the panel.
+    target_compile_definitions(gridline_ui PRIVATE GRIDLINE_WEB_BROWSER=1)
+
+    # The transport tested without CEF or a window: audio ring, shared memory, video hand-over,
+    # ad blocking, media URLs, BPM / key analysis, IPC.
+    add_executable(gridline_tests_webbrowser tests/test_webbrowser.cpp)
+    target_link_libraries(gridline_tests_webbrowser PRIVATE gridline_web_common gridline_core)
+    target_include_directories(gridline_tests_webbrowser PRIVATE src tests src/webbrowser/common)
+    target_compile_options(gridline_tests_webbrowser PRIVATE ${GL_WARN})
+    add_test(NAME webbrowser COMMAND gridline_tests_webbrowser WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    # End to end (development): starts the helper against a test page and checks OSR frames and
+    # the captured audio (440 Hz tone) at the given rate:
+    #   build/GridlineWebHelperHarness build/GridlineWebHelper.app/Contents/MacOS/GridlineWebHelper --media --rate=44100
+    add_executable(GridlineWebHelperHarness tools/webhelper-harness.cpp)
+    target_link_libraries(GridlineWebHelperHarness PRIVATE gridline_web_common)
+    add_dependencies(GridlineWebHelperHarness GridlineWebHelper)
+  endif()
+
   add_executable(gridline-app src/app/main.cpp src/app/PluginWindow.cpp src/app/Viewports.cpp src/app/LiveResize.cpp src/app/GlRecovery.cpp src/app/VideoDriver.cpp src/app/OpenDocuments.cpp src/app/WindowActivate.cpp src/app/GamepadSdl.cpp src/app/AraWindowSdl.cpp src/app/CpuReport.cpp src/app/EndlessDragSdl.cpp $<TARGET_OBJECTS:gridline_ui> ${GRIDLINE_ICON_OBJS}
                               src/app/AppIcon.cpp src/app/LinuxGestures.cpp $<TARGET_OBJECTS:gridline_appicon>)
   target_link_libraries(gridline-app PRIVATE gridline_core imgui rtmidi)
+  if(GRIDLINE_WEB_BROWSER)
+    target_link_libraries(gridline-app PRIVATE gridline_webbrowser)
+    add_dependencies(gridline-app GridlineWebHelper)
+  endif()
   if(GL_EXECINFO_LIB)
     target_link_libraries(gridline-app PRIVATE ${GL_EXECINFO_LIB})  # backtrace() for the drag log lives in libexecinfo on the BSDs
   endif()
@@ -3303,6 +3424,16 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
       COMMAND ${CMAKE_COMMAND} -E create_hardlink $<TARGET_FILE:gridline-app> ${GRIDLINE_APP_BUNDLE}/Contents/MacOS/gridline-app
       COMMAND touch ${GRIDLINE_APP_BUNDLE}
       COMMENT "Assembling Gridline.app")
+    if(GRIDLINE_WEB_BROWSER)
+      # The helper stays in the build tree (a packaged release copies it in): the bundle points
+      # at it, so a run of Gridline.app finds the same helper a run of gridline-app does.
+      add_custom_command(TARGET gridline-app POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${GRIDLINE_APP_BUNDLE}/Contents/Frameworks
+        COMMAND ${CMAKE_COMMAND} -E rm -f ${GRIDLINE_APP_BUNDLE}/Contents/Frameworks/GridlineWebHelper.app
+        COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_BUNDLE_DIR:GridlineWebHelper>
+                ${GRIDLINE_APP_BUNDLE}/Contents/Frameworks/GridlineWebHelper.app
+        COMMENT "Pointing Gridline.app at the web browser helper")
+    endif()
   endif()
 
   if(GRIDLINE_GUI_TESTS)
@@ -3474,6 +3605,14 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -P ${CMAKE_SOURCE_DIR}/tests/k232_rack_select_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k232_rack_select_app PROPERTIES TIMEOUT 600)
+    # The rack's mixer track number dragged: its target is previewed in the mixer while held and
+    # the preview clears on release.
+    add_test(NAME rack_route_preview_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/rack_route_preview
+                     -P ${CMAKE_SOURCE_DIR}/tests/rack_route_preview_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(rack_route_preview_app PROPERTIES TIMEOUT 600)
     # K-235: pressing a row of the playlist's clip sources list auditions it while held.
     add_test(NAME k235_picker_audition_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
@@ -3481,6 +3620,14 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -P ${CMAKE_SOURCE_DIR}/tests/k235_picker_audition_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k235_picker_audition_app PROPERTIES TIMEOUT 600)
+    # The Live layer grid in Clip Sources: Live mode's grid, launches, queue / cancel, parent
+    # reconciliation, the row's style and MIDI transformations, and the list back in Song / Pattern.
+    add_test(NAME live_layer_grid_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/live_layer_grid
+                     -P ${CMAKE_SOURCE_DIR}/tests/live_layer_grid_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(live_layer_grid_app PROPERTIES TIMEOUT 600)
     # K-278: a click on a pattern clip selects its note channel; a double-click opens the piano roll.
     add_test(NAME k278_pattern_clip_app
              COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
@@ -3547,6 +3694,17 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k297_region_collapse_app.py $<TARGET_FILE:gridline-app>
                        ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k297_region_collapse)
       set_tests_properties(k297_region_collapse PROPERTIES TIMEOUT 900)
+      # K-297: a window outside the layout table (the Clip sources) docked in a region stays there across
+      # a rebuild of the shell's dock tree and a restart.
+      add_test(NAME k297_free_dock
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/k297_free_dock_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/k297_free_dock)
+      set_tests_properties(k297_free_dock PROPERTIES TIMEOUT 900)
+      # J-11: the channel rack's graph / keyboard editor stays open (or closed) and on its lane across a restart.
+      add_test(NAME rack_graph_kept
+               COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tests/rack_graph_kept_app.py $<TARGET_FILE:gridline-app>
+                       ${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json ${CMAKE_BINARY_DIR}/rack_graph_kept)
+      set_tests_properties(rack_graph_kept PROPERTIES TIMEOUT 600)
       # 0.7.9: the Tracker's Strict .xm switch in Settings > Miscellaneous and its .xm export in File > Export,
       # clicked with the pointer (Dark, Light, 100 % and 200 %); the page tabs' row holds neither button any more.
       add_test(NAME c080_tracker_xm_menus
@@ -4619,6 +4777,25 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/k173_rack_separator -P ${CMAKE_SOURCE_DIR}/tests/k173_rack_separator_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k173_rack_separator_app PROPERTIES TIMEOUT 600)
+    # Channel rack folder groups: the "Add to group" button, naming/colouring a new group, nesting the
+    # selected instruments and expanding/collapsing the folder without touching playback or edits.
+    add_test(NAME rack_groups_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/assets/demo/Gridline.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/rack_groups_app -P ${CMAKE_SOURCE_DIR}/tests/rack_groups_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(rack_groups_app PROPERTIES TIMEOUT 300)
+    # Channel rack group bus: Ctrl+L routes a group through its own mixer bus (members keep their
+    # inserts, master send replaced by bus send) and the mixer can expand the bus nested.
+    add_test(NAME rack_group_bus_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/assets/demo/Gridline.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/rack_group_bus_app -P ${CMAKE_SOURCE_DIR}/tests/rack_group_bus_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(rack_group_bus_app PROPERTIES TIMEOUT 300)
+    add_test(NAME rack_group_bus_send_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/assets/demo/Gridline.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/rack_group_bus_send_app -P ${CMAKE_SOURCE_DIR}/tests/rack_group_bus_send_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(rack_group_bus_send_app PROPERTIES TIMEOUT 300)
 
     # K-172: the button language (primary / toggle on / pressed) in every control style and both
     # themes, read from the dev gallery's pixels.
@@ -4635,6 +4812,15 @@ if((SDL2_FOUND OR SDL2PC_FOUND) AND OPENGL_FOUND)
                      -DOUT=${CMAKE_BINARY_DIR}/k171_auto_lane_app -P ${CMAKE_SOURCE_DIR}/tests/k171_auto_lane_app.cmake
              WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(k171_auto_lane_app PROPERTIES TIMEOUT 300)
+
+    # The channel rack's graph editor shows the piano roll's pattern automation lane: paint,
+    # box select + Delete, the stepped / linear / smooth draw curve and the curve chip's menu,
+    # while the piano roll draws the same lane.
+    add_test(NAME rack_graph_auto_app
+             COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:gridline-app> -DDEMO=${CMAKE_SOURCE_DIR}/tests/fixtures/test_song.gridline.json
+                     -DOUT=${CMAKE_BINARY_DIR}/rack_graph_auto_app -P ${CMAKE_SOURCE_DIR}/tests/rack_graph_auto_app.cmake
+             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(rack_graph_auto_app PROPERTIES TIMEOUT 300)
 
     # K-202: the automation clip editor's draw-curve chooser (shared with the piano roll's lane,
     # remembered) and its menu's "set the selected points to".

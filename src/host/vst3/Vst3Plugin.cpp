@@ -401,6 +401,13 @@ bool Plugin::getState(std::string& component, std::string& controller) {
 bool Plugin::setState(const std::string& component, const std::string& controller) {
   if (!component_) return false;
   bool ok = true;
+  // VST3 spec: component state must be set while the component is inactive (before setActive(true)
+  // or after setActive(false)). Decent Sampler (and other JUCE VST3s) can crash if state is set
+  // while processing is active. Suspend processing, apply state, then restore the active state.
+  const bool wasActive = active_;
+  const double sr = sampleRate_;
+  const int mb = maxBlock_;
+  if (wasActive) deactivate();
   if (!component.empty()) {
     MemoryStream cs(component);
     ok = component_->setState(&cs) == sb::kResultOk;
@@ -413,6 +420,7 @@ bool Plugin::setState(const std::string& component, const std::string& controlle
     MemoryStream es(controller);
     controller_->setState(&es);
   }
+  if (wasActive && sr > 0 && mb > 0) prepare(sr, mb);
   return ok;
 }
 

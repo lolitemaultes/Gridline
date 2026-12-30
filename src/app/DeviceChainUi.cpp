@@ -23,13 +23,16 @@
 #include "EditorZoomUi.h"
 #include "HostedUi.h"
 #include "HostedUiPages.h"
+#include "LayoutPresets.h"
 #include "LayerEditor.h"
+#include "MacroUi.h"
 #include "PluginFavsUi.h"
 #include "PluginIcons.h"
 #include "PluginUI.h"
 #include "Theme.h"
 #include "Widgets.h"
 #include "Windows.h"
+#include "../packs/modulation/modulation_ui.h"
 
 namespace gl::devchainui {
 
@@ -66,6 +69,7 @@ struct DrawnInfo {
   bool visible = false;
   bool drawn = false;
   bool hosted = false;
+  bool miscPage = false;
   devchain::HostedSlotMode hostedMode = devchain::HostedSlotMode::CompactCard;
   devchain::EmbedFallbackReason fallbackReason = devchain::EmbedFallbackReason::None;
   bool nativeAttached = false;
@@ -97,6 +101,8 @@ struct State {
   uint64_t selected = 0;
   std::set<uint64_t> collapsed;
   std::set<uint64_t> configuring;
+  std::set<uint64_t> miscPages;  // instruments showing the channel's Misc page inline
+  bool miscBodyHovered = false;  // this frame the pointer is over a Misc page body (its wheel scrolls it)
   std::map<uint64_t, int> seenTouched;
   PluginState clipboard;
   // Track focus memory: switching channel shows that channel + its mixer track; switching to an
@@ -122,6 +128,8 @@ struct State {
   int devInlineIdx = -1;     // >= 0: bring floating window back inline for device index
   int devSandboxIdx = -1;    // >= 0: toggle sandbox for device index
   bool devSandboxOn = false;
+  int devPageIdx = -1;          // >= 0: set device index's page (next frame)
+  bool devPageMisc = false;
   bool devPrintStats = false;
   ImVec2 devResize{0, 0};
   ChainStats lastStats;
@@ -140,7 +148,7 @@ void followMove(ObjectId owner, int from, int to) {
       if (PluginTarget{owner, sl}.key() == k) return PluginTarget{owner, devchain::remapSlotOnMove(sl, from, to)}.key();
     return k;
   };
-  for (std::set<uint64_t>* set : {&st.collapsed, &st.configuring}) {
+  for (std::set<uint64_t>* set : {&st.collapsed, &st.configuring, &st.miscPages}) {
     std::set<uint64_t> next;
     for (uint64_t k : *set) next.insert(remap(k));
     *set = std::move(next);
@@ -416,6 +424,14 @@ void deviceContextMenu(App& a, const Entry& e) {
   if (ImGui::MenuItem(collapsed ? i18n::tr("Expand") : i18n::tr("Collapse"))) {
     if (collapsed) st.collapsed.erase(key);
     else st.collapsed.insert(key);
+  }
+  if (e.isInstrument) {
+    const bool miscOn = st.miscPages.count(key) > 0;
+    if (ImGui::MenuItem(i18n::tr("Plugin"), nullptr, !miscOn) && miscOn) st.miscPages.erase(key);
+    if (ImGui::MenuItem(i18n::tr("Misc"), nullptr, miscOn) && !miscOn) {
+      st.miscPages.insert(key);
+      if (e.hosted) hostedui::detachChainEmbed(e.target, "Device chain showing the Misc page");
+    }
   }
   if (ImGui::MenuItem(i18n::tr("Show its window"), nullptr, floatingWindowOpen(a, e))) toggleFloatingWindow(a, e);
   ImGui::Separator();
@@ -853,12 +869,72 @@ void drawCollapsedBarHorizontal(App& a, ImDrawList* dl, const Entry& e, ImVec2 p
   dl->AddRect(p0, p1, selected ? P.hot : P.line, theme::kRadius, 0, selected ? 1.5f : 1.0f);
 }
 
+bool miscPageOn(const State& st, const Entry& e) {
+  return e.isInstrument && st.miscPages.count(e.target.key()) > 0;
+}
+
+// A small header page tab ("Plugin" / "Misc") in the card's 26 px row, matching the channel
+// window's own page switch without taking a second strip from the editor's height.
+bool headerPageTab(App& a, ImDrawList* dl, const char* id, const char* label, ImVec2 p0, float w, float h, bool active, const char* hint) {
+  const auto& P = pal();
+  ImGui::SetCursorScreenPos(p0);
+  const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h));
+  const bool hov = ImGui::IsItemHovered();
+  const bool held = ImGui::IsItemActive();
+  const ImVec2 p1(p0.x + w, p0.y + h);
+  const ImU32 bg = active ? theme::withAlpha(P.hot, held ? 0.38f : 0.22f)
+                          : held ? P.surface600
+                                 : hov ? theme::withAlpha(P.surface600, 0.7f) : theme::withAlpha(P.surface700, 0.45f);
+  dl->AddRectFilled(p0, p1, bg, theme::kRadiusSm);
+  if (active) dl->AddRect(p0, p1, theme::withAlpha(P.hot, 0.55f), theme::kRadiusSm);
+  const float fs = theme::kFontLabel;
+  const char* tr = i18n::tr(label);
+  const ImVec2 ts = a.fontRegular->CalcTextSizeA(fs, 1e9f, 0, tr);
+  dl->AddText(a.fontRegular, fs, ImVec2(std::round(p0.x + (w - ts.x) * 0.5f), std::round(p0.y + (h - ts.y) * 0.5f)),
+              active ? P.text : hov ? P.text : P.textDim, tr);
+  if (hint) ui::Hint(hint);
+  return clicked;
+}
+
+// The channel's Misc page (tuning, expression, cut groups, echo, layer/MIDI, macros and note
+// processors) drawn inline in an instrument's Device chain card, the same content its channel
+// window shows under the Misc tab. Content keeps the channel window's 600 px width and scrolls
+// inside the card when the panel is shorter or narrower.
+void drawInstrumentMiscBody(App& a, const Entry& e, ImVec2 b0, ImVec2 b1) {
+  State& st = state();
+  const float w = std::max(40.0f, b1.x - b0.x);
+  const float h = std::max(40.0f, b1.y - b0.y);
+  const ObjectId id = e.target.owner;
+  ImGui::SetCursorScreenPos(b0);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::BeginChild("##hostedmisc", ImVec2(w, h), ImGuiChildFlags_None,
+                    ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysVerticalScrollbar);
+  ImGui::PopStyleVar();
+  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) st.miscBodyHovered = true;
+  const float contentW = devchain::kMiscPageW;
+  // Establish the content width so a narrow card (portrait stack) gets a horizontal scrollbar.
+  if (ImGui::GetContentRegionAvail().x < contentW) ImGui::Dummy(ImVec2(contentW, 0.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(theme::kS2, theme::kS2));
+  drawNoteSettingsPart(a, id, -1);
+  ImGui::Dummy(ImVec2(0.0f, theme::kS2));
+  macroui::drawPanel(a, id, contentW);
+  const Song& s = a.doc.song();
+  const Channel* c = s.channel(id);
+  if (!e.info || e.info->noteFxPanel || (c && !c->noteFx.empty())) {
+    ImGui::Dummy(ImVec2(0.0f, theme::kS1));
+    packs::modulation::drawChannelNoteFx(a, id, contentW);
+  }
+  ImGui::PopStyleVar();
+  ImGui::EndChild();
+}
+
 devchain::HostedSlotMode drawExpandedCard(App& a, ImDrawList* dl, const Entry& e, const devchain::DeviceBox& box, ImVec2 p0, ImRect scrollClip,
                                           float maxEmbedBodyW) {
   const auto& P = pal();
   State& st = state();
   const uint64_t key = e.target.key();
   const bool selected = st.selected == key;
+  bool miscPage = miscPageOn(st, e);
   const float w = box.w, h = box.h;
   const ImVec2 p1(p0.x + w, p0.y + h);
   const float hdrH = devchain::kHeaderH;
@@ -956,8 +1032,15 @@ devchain::HostedSlotMode drawExpandedCard(App& a, ImDrawList* dl, const Entry& e
   host::HostedInstance* hi = e.hosted ? hostedInstanceFor(a, e.target) : nullptr;
   const bool compactHasBodyPresets = e.hosted && e.embed.mode == devchain::HostedSlotMode::CompactCard;
   const bool hasPresets = e.hosted ? (hi && hostedui::presetCount(hi) > 0 && !compactHasBodyPresets) : (e.info != nullptr);
+  const bool pageSwitch = e.isInstrument;
+  float pageTabsW = 0.0f;
+  if (pageSwitch) {
+    const float pfs = theme::kFontLabel;
+    pageTabsW = std::round(a.fontRegular->CalcTextSizeA(pfs, 1e9f, 0, i18n::tr("Plugin")).x + 12.0f) +
+                std::round(a.fontRegular->CalcTextSizeA(pfs, 1e9f, 0, i18n::tr("Misc")).x + 12.0f) + 2.0f + 4.0f;
+  }
   const float minTitleRoom = e.hosted ? 96.0f : 52.0f;
-  if (hasPresets && rx - 52.0f - lx >= minTitleRoom) {
+  if (hasPresets && rx - 52.0f - pageTabsW - lx >= minTitleRoom) {
     rx -= 16.0f;
     if (headerIconBtn(dl, "##pnext", ui::Icon::Right, ImVec2(rx, by), 16, bh, false, "Next preset")) stepDevicePreset(a, e, 1);
     rx -= 17.0f;
@@ -969,6 +1052,28 @@ devchain::HostedSlotMode drawExpandedCard(App& a, ImDrawList* dl, const Entry& e
   if (ImGui::BeginPopup("##presets")) {
     presetPopupBody(a, e);
     ImGui::EndPopup();
+  }
+  if (pageSwitch) {
+    const float pfs = theme::kFontLabel;
+    const float pw = std::round(a.fontRegular->CalcTextSizeA(pfs, 1e9f, 0, i18n::tr("Plugin")).x + 12.0f);
+    const float mw = std::round(a.fontRegular->CalcTextSizeA(pfs, 1e9f, 0, i18n::tr("Misc")).x + 12.0f);
+    rx -= pw + mw + 2.0f;
+    if (headerPageTab(a, dl, "Plugin##pageplugin", "Plugin", ImVec2(rx, by), pw, bh, !miscPage,
+                      "The plugin's own interface")) {
+      if (miscPage) {
+        st.miscPages.erase(key);
+        miscPage = false;
+      }
+    }
+    if (headerPageTab(a, dl, "Misc##pagemisc", "Misc", ImVec2(rx + pw + 2.0f, by), mw, bh, miscPage,
+                      "This channel's Misc page: tuning, polyphony, cut groups, echo, layering, MIDI, macros and note processors")) {
+      if (!miscPage) {
+        st.miscPages.insert(key);
+        miscPage = true;
+        if (e.hosted) hostedui::detachChainEmbed(e.target, "Device chain showing the Misc page");
+      }
+    }
+    rx -= 4.0f;
   }
 
   // ---- Header title (fills remaining [lx, rx]) ----
@@ -990,6 +1095,7 @@ devchain::HostedSlotMode drawExpandedCard(App& a, ImDrawList* dl, const Entry& e
     deviceContextMenu(a, e);
     ImGui::EndPopup();
   }
+  miscPage = miscPageOn(st, e);
   const float fs = theme::kFontCaption + 1.0f;
   const float ty = theme::textTop(a.fontBold, fs, p0.y + 1.0f, hdrH - 1.0f);
   dl->PushClipRect(ImVec2(lx, p0.y + 1.0f), ImVec2(lx + nameW, p0.y + hdrH), true);
@@ -1009,7 +1115,10 @@ devchain::HostedSlotMode drawExpandedCard(App& a, ImDrawList* dl, const Entry& e
   const ImVec2 b0(p0.x + devchain::kPadX, p0.y + hdrH + devchain::kPadY);
   const ImVec2 b1(p1.x - devchain::kPadX, p1.y - devchain::kPadY);
   devchain::HostedSlotMode renderedMode = devchain::HostedSlotMode::CompactCard;
-  if (e.hosted) {
+  if (miscPage) {
+    drawInstrumentMiscBody(a, e, b0, b1);
+    renderedMode = devchain::HostedSlotMode::CompactCard;
+  } else if (e.hosted) {
     renderedMode = drawHostedBody(a, dl, e, box, b0, b1, scrollClip, maxEmbedBodyW);
   } else {
     // Centre horizontally & vertically inside the snapped wrapper body.
@@ -1387,6 +1496,16 @@ void draw(App& a) {
       else st.collapsed.erase(k);
     }
   }
+  if (st.devPageIdx >= 0) {
+    const int idx = std::exchange(st.devPageIdx, -1);
+    if (idx >= 0 && idx < static_cast<int>(entries.size())) {
+      const Entry& e = entries[static_cast<size_t>(idx)];
+      if (e.isInstrument) {
+        if (st.devPageMisc) st.miscPages.insert(e.target.key());
+        else st.miscPages.erase(e.target.key());
+      }
+    }
+  }
   if (st.devFloatIdx >= 0) {
     const int idx = std::exchange(st.devFloatIdx, -1);
     if (idx < static_cast<int>(entries.size()) && !floatingWindowOpen(a, entries[static_cast<size_t>(idx)]))
@@ -1456,7 +1575,14 @@ void draw(App& a) {
     sp.collapsed = st.collapsed.count(e.target.key()) > 0;
     sp.hosted = e.hosted;
     sp.isInstrument = e.isInstrument;
-    if (e.hosted && !sp.collapsed) {
+    sp.miscPage = !sp.collapsed && miscPageOn(st, e);
+    if (sp.miscPage) {
+      // The card shows the channel's Misc page, never the native interface: detach any live embed.
+      if (e.hosted) {
+        hostedui::detachChainEmbed(e.target, "Device chain showing the Misc page");
+        e.embed = hostedui::ChainEmbedInfo{};
+      }
+    } else if (e.hosted && !sp.collapsed) {
       e.embed = hostedui::probeChainEmbed(a, e.target, probeBodyH, maxEmbedBodyW);
       if (e.embed.mode == devchain::HostedSlotMode::NativeEmbed && e.embed.logicalW > 0.0f && e.embed.logicalH > 0.0f) {
         if (!vertical || e.embed.logicalW <= maxEmbedBodyW + devchain::kNativeFitTolerance) {
@@ -1528,6 +1654,7 @@ void draw(App& a) {
   stats.items.reserve(entries.size());
 
   const ImRect scrollClip = win->InnerClipRect;
+  st.miscBodyHovered = false;
 
   for (size_t i = 0; i < entries.size(); ++i) {
     const Entry& e = entries[i];
@@ -1585,17 +1712,24 @@ void draw(App& a) {
       ++stats.skippedOffscreen;
     } else {
       di.drawn = true;
+      di.miscPage = miscPageOn(st, e);
       ImGui::PushID(static_cast<int>(i));
       const devchain::HostedSlotMode rendered = drawExpandedCard(a, dl, e, box, p0, scrollClip, maxEmbedBodyW);
       ImGui::PopID();
       if (e.hosted) {
         ++stats.drawnHosted;
         di.hostedMode = rendered;
-        const auto post = hostedui::probeChainEmbed(a, e.target, box.bodyH, maxEmbedBodyW);
-        di.fallbackReason = post.reason;
-        di.nativeAttached = post.attached;
-        di.nativeShown = post.shown;
-        if (post.nativeW > 0 && post.nativeH > 0) di.embedW = post.nativeW, di.embedH = post.nativeH;
+        if (di.miscPage) {
+          di.fallbackReason = devchain::EmbedFallbackReason::None;
+          di.nativeAttached = false;
+          di.nativeShown = false;
+        } else {
+          const auto post = hostedui::probeChainEmbed(a, e.target, box.bodyH, maxEmbedBodyW);
+          di.fallbackReason = post.reason;
+          di.nativeAttached = post.attached;
+          di.nativeShown = post.shown;
+          if (post.nativeW > 0 && post.nativeH > 0) di.embedW = post.nativeW, di.embedH = post.nativeH;
+        }
         if (rendered == devchain::HostedSlotMode::NativeEmbed) ++stats.drawnNativeEmbeds;
         else if (rendered == devchain::HostedSlotMode::ShownInWindow) ++stats.drawnShownInWindow;
       } else {
@@ -1643,7 +1777,7 @@ void draw(App& a) {
   ImGui::Dummy(ImVec2(childW, childH));
 
   // Mouse wheel scrolling: direct vertical wheel in Vertical Stack mode; horizontal / Shift+wheel in Horizontal Row mode.
-  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+  if (!st.miscBodyHovered && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
     const ImGuiIO& io = ImGui::GetIO();
     if (vertical) {
       if (io.MouseWheel != 0.0f) activeScroll = std::clamp(activeScroll - io.MouseWheel * 56.0f, 0.0f, maxScroll);
@@ -1768,18 +1902,47 @@ void draw(App& a) {
     for (size_t i = 0; i < cs.items.size(); ++i) {
       const DrawnInfo& di = cs.items[i];
       if (di.hosted) {
-        std::printf("  dev %zu \"%s\" type %s slot %d collapsed %d visible %d drawn %d scale %.3f rect %.0f %.0f %.0f mode %s reason %s attached %d embed %dx%d\n",
+        std::printf("  dev %zu \"%s\" type %s slot %d collapsed %d visible %d drawn %d scale %.3f rect %.0f %.0f %.0f mode %s reason %s attached %d embed %dx%d page %s\n",
                     i, di.name.c_str(), di.type.c_str(), di.slot, di.collapsed ? 1 : 0, di.visible ? 1 : 0, di.drawn ? 1 : 0,
                     static_cast<double>(di.scale), static_cast<double>(di.x), static_cast<double>(di.w), static_cast<double>(di.h),
-                    modeTag(di.hostedMode), reasonTag(di.fallbackReason), di.nativeAttached ? 1 : 0, di.embedW, di.embedH);
+                    modeTag(di.hostedMode), reasonTag(di.fallbackReason), di.nativeAttached ? 1 : 0, di.embedW, di.embedH,
+                    di.miscPage ? "misc" : "plugin");
       } else {
-        std::printf("  dev %zu \"%s\" type %s slot %d collapsed %d visible %d drawn %d scale %.3f rect %.0f %.0f %.0f\n",
-                    i, di.name.c_str(), di.type.c_str(), di.slot, di.collapsed ? 1 : 0, di.visible ? 1 : 0, di.drawn ? 1 : 0,
-                    static_cast<double>(di.scale), static_cast<double>(di.x), static_cast<double>(di.w), static_cast<double>(di.h));
+        if (di.miscPage)
+          std::printf("  dev %zu \"%s\" type %s slot %d collapsed %d visible %d drawn %d scale %.3f rect %.0f %.0f %.0f page misc\n",
+                      i, di.name.c_str(), di.type.c_str(), di.slot, di.collapsed ? 1 : 0, di.visible ? 1 : 0, di.drawn ? 1 : 0,
+                      static_cast<double>(di.scale), static_cast<double>(di.x), static_cast<double>(di.w), static_cast<double>(di.h));
+        else
+          std::printf("  dev %zu \"%s\" type %s slot %d collapsed %d visible %d drawn %d scale %.3f rect %.0f %.0f %.0f\n",
+                      i, di.name.c_str(), di.type.c_str(), di.slot, di.collapsed ? 1 : 0, di.visible ? 1 : 0, di.drawn ? 1 : 0,
+                      static_cast<double>(di.scale), static_cast<double>(di.x), static_cast<double>(di.w), static_cast<double>(di.h));
       }
     }
     std::fflush(stdout);
   }
+}
+
+bool isInView() {
+  const int cur = ImGui::GetFrameCount();
+  const int last = state().lastStats.frame;
+  return layoutui::active() == layout::Preset::Studio && last >= 0 && cur - last <= 1;
+}
+
+void openChannelInChain(App& a, unsigned long long channel) {
+  const ObjectId id = static_cast<ObjectId>(channel);
+  const Channel* c = a.doc.song().channel(id);
+  if (!c) return;
+  a.selectChannel(id);
+  State& st = state();
+  st.busFocus = kNoId;
+  const PluginTarget t{id, -1};
+  const uint64_t key = t.key();
+  st.collapsed.erase(key);
+  st.miscPages.erase(key);
+  st.selected = key;
+  st.scrollToKey = key;
+  if (a.settingsChannel == id) a.settingsChannel = kNoId;
+  if (isHostedType(c->plugin.type) && hostedui::standaloneWindowOpen(a, t)) hostedui::closeStandaloneWindow(a, t);
 }
 
 bool devCommand(App& a, const std::vector<std::string>& args) {
@@ -1844,6 +2007,11 @@ bool devCommand(App& a, const std::vector<std::string>& args) {
   if (op == "sandbox" && args.size() > 3) {
     st.devSandboxIdx = std::atoi(args[2].c_str());
     st.devSandboxOn = args[3] == "on" || args[3] == "1";
+    return true;
+  }
+  if (op == "page" && args.size() > 3) {
+    st.devPageIdx = std::atoi(args[2].c_str());
+    st.devPageMisc = args[3] == "misc";
     return true;
   }
   const Channel* ch = nullptr;

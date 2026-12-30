@@ -6,6 +6,7 @@
 #include <vector>
 #include "../../third_party/imgui/imgui_internal.h"
 #include "../core/DockPlan.h"
+#include "../core/LayoutHomes.h"
 #include "App.h"
 #include "LayoutPresets.h"
 #include "LayoutShellUi.h"
@@ -30,7 +31,13 @@ bool dialogWindow(const char* w) {
   return false;
 }
 
-bool known(App& a, const std::string& w) { return layoutui::windowOpenFlag(a, w) != nullptr && !dialogWindow(w.c_str()); }
+bool known(App& a, const std::string& w) {
+  if (dialogWindow(w.c_str())) return false;
+  if (layoutui::windowOpenFlag(a, w) != nullptr) return true;
+  // A window outside the layout table (the clip sources, a plugin editor) has no open flag of the
+  // arrangement's to set: its place is kept with it all the same (a workspace keeps where it is docked).
+  return layout::findWindow(w) == nullptr;
+}
 
 ImGuiDockNode* rootNode() {
   ImGuiWindow* host = ImGui::FindWindowByName("##dockhost");

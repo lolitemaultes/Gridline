@@ -6,6 +6,7 @@
 #      stayed busy), in a window of its own;
 #   2. an interface that asks for a new size twenty times a second: Gridline follows, stays responsive,
 #      closes it;
+#   2b. a plugin slow to give its state: an edit that changes its state does not make Gridline read it;
 #   3. in the sandbox, an interface whose thread is busy for 4 s: no frame waits for it, it shows as not
 #      responding (bar, panel, notice), its window still closes, and it answers again afterwards;
 #   4. in the sandbox, an interface that takes 4 s to open: no frame waits for it, it opens then;
@@ -124,6 +125,23 @@ must(loop "plugwin frame 60: 0 windows" "it closes")
 unset(ENV{GRIDLINE_TEST_GUI_RESIZE})
 unset(ENV{GRIDLINE_TEST_LOG_GUI})
 unset(ENV{GRIDLINE_PLUGIN_WINDOWS})
+
+# 2b. A plugin slow to give its state: an edit that changes its own state does not make Gridline
+# read the whole state back (that held the interface for as long as the plugin took); a save does.
+set(ENV{GRIDLINE_TEST_STATE_MS} "2000")
+run(slowstate "10 plugwin scan clap ${CLAP}
+14 plugwin pick 1 0 clap:org.gridline.test.gain
+20 plugwin stalls
+24 waitfor never 3
+40 plugwin stalls
+44 save \"${OUT}/slowstate.gridline.json\"
+46 waitfor never 1
+48 quit discard
+")
+must(slowstate "testgui state dirty" "the interface changed the plugin's own state")
+idle_below(slowstate 40 400 "a slow state is not read after an edit: no frame waits for it")
+must(slowstate "testgui slow state 2000 ms" "a save still reads the plugin's state")
+unset(ENV{GRIDLINE_TEST_STATE_MS})
 
 if(NOT SANDBOX_UI)
   message(STATUS "SKIP: sandboxed interfaces are Gridline's panel on this system (1, 2 checked)")

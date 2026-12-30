@@ -1609,14 +1609,14 @@ bool OptionRow(const char* id, const char* const* labels, int count, int* index,
   return changed;
 }
 
-bool BeginCombo(const char* id, const char* preview, float width) {
+bool BeginCombo(const char* id, const char* preview, float width, ImGuiComboFlags flags) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetCursorScreenPos();
   float h = ImGui::GetFrameHeight();
   ImGui::SetNextItemWidth(width);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(theme::kS2, ImGui::GetStyle().FramePadding.y));
   std::string pv = theme::fitText(preview, width - theme::kS2 * 2 - 14);
-  bool open = ImGui::BeginCombo(id, pv.c_str(), ImGuiComboFlags_NoArrowButton);
+  bool open = ImGui::BeginCombo(id, pv.c_str(), ImGuiComboFlags_NoArrowButton | flags);
   ImGui::PopStyleVar();
   drawIcon(dl, Icon::ChevronDown, ImVec2(std::round(p.x + width - 12), std::round(p.y + h * 0.5f)), 10, pal().textDim);
   return open;

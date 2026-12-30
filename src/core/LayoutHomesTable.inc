@@ -142,6 +142,7 @@
 {"N14", "Chop page (Seltmann in the Tracker, 0.7.8)", "Chop", "", "", {{HomeKind::Part, "", false}, {HomeKind::Float, "", false}, {HomeKind::Float, "", false}, {HomeKind::Part, "tracker.pages", false}}},
 {"N12", "Smart controls", "Smart controls", "", "", {{HomeKind::Part, "", false}, {HomeKind::Part, "live.device", false}, {HomeKind::Part, "logic.lower", false}, {HomeKind::Part, "tracker.lower", false}}},
 {"N15", "Score editor", "Score", "", "", {{HomeKind::Part, "", false}, {HomeKind::Part, "live.clip", false}, {HomeKind::Part, "logic.lower", false}, {HomeKind::Part, "tracker.pages", false}}},
+{"N16", "Web browser (CEF)", "Web Browser", "", "", {{HomeKind::Part, "", false}, {HomeKind::Part, "live.browser", false}, {HomeKind::Part, "logic.right", false}, {HomeKind::Part, "tracker.side", false}}},
 {"E1", "Channel (rack row)", "", "", "", {{HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}}},
 {"E2", "Rack options", "", "", "", {{HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}}},
 {"E3", "Add channel (instruments by category)", "", "", "", {{HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}, {HomeKind::Menu, "", false}}},

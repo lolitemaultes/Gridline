@@ -24,6 +24,8 @@ std::vector<AutomationLane> patternAutomationLanes(const Song& song) {
     for (size_t k = 0; k < p->automation.size(); ++k) {
       const PatternAutomation& pa = p->automation[k];
       if (pa.points.empty() || pa.owner == kNoId) continue;
+      if (c.layerChannel != kNoId && pa.owner != c.layerChannel) continue;
+      if (p->isLayerMuted(pa.owner)) continue;
       auto& cv = curves[{p->id, k}];
       if (!cv) cv = patternLaneCurve(pa);
       AutomationLane& l = lanes[{pa.owner, pa.index}];
@@ -41,10 +43,13 @@ std::vector<AutomationLane> patternAutomationLanes(const Song& song) {
   return out;
 }
 
-std::vector<AutomationLane> singlePatternLanes(const Pattern& p, Tick length, Tick offset, Tick loop, Tick loopFrom) {
+std::vector<AutomationLane> singlePatternLanes(const Pattern& p, Tick length, Tick offset, Tick loop, Tick loopFrom,
+                                               ObjectId layerChannel) {
   std::vector<AutomationLane> out;
   for (const auto& pa : p.automation) {
     if (pa.points.empty() || pa.owner == kNoId) continue;
+    if (layerChannel != kNoId && pa.owner != layerChannel) continue;
+    if (p.isLayerMuted(pa.owner)) continue;
     AutomationLane l;
     l.owner = pa.owner;
     l.index = pa.index;

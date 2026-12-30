@@ -440,8 +440,13 @@ void audition(App& a, int sc, ObjectId ch, int pitch, int velocity) {
   if (a.engine.playing() && !a.settings.getBool("piano.previewWhilePlaying")) return;
   State& s = st();
   if (const auto it = s.held.find(sc); it != s.held.end()) a.engine.noteOff(it->second.channel, it->second.pitch);
-  a.engine.noteOn(ch, pitch, static_cast<float>(std::clamp(velocity, 1, 127)) / 127.0f);
-  s.held[sc] = {ch, pitch};
+  ObjectId rch = ch; int rp = pitch;
+  if (const Channel* rc = a.doc.song().channel(ch); rc && rc->plugin.type == "gl.drumrack" && rc->group >= 0) {
+    std::vector<ObjectId> mem; for (const auto& mc : a.doc.song().channels) if (mc.group == rc->group && mc.id != ch && !mc.rackHidden) mem.push_back(mc.id);
+    int pad = std::clamp(pitch - 48, 0, 63); if (pad >= 0 && pad < (int)mem.size()) rch = mem[(size_t)pad];
+  }
+  a.engine.noteOn(rch, rp, static_cast<float>(std::clamp(velocity, 1, 127)) / 127.0f);
+  s.held[sc] = {rch, rp};
 }
 
 // Multichannel edit: a note key other than `sc` still held (the notes are a chord).

@@ -49,6 +49,19 @@ if(px STREQUAL "")
   fail(geom "no picker row other than the current pattern ${cur}")
 endif()
 
+# The first row, its chevron (to expand its layers) and the first child row under it (the picker's
+# layout: a 22 px parent row, 2 px spacing, a 20 px child row).
+string(REGEX MATCH "\n  row ([0-9]+) x ([0-9]+)[0-9.]* y ([0-9]+)[0-9.]* chevron ([0-9]+)[0-9.]* ([0-9]+)" _ "${geom_out}")
+set(lpid "${CMAKE_MATCH_1}")
+set(lpx "${CMAKE_MATCH_2}")
+set(lpy "${CMAKE_MATCH_3}")
+set(lcx "${CMAKE_MATCH_4}")
+set(lcy "${CMAKE_MATCH_5}")
+if(lpid STREQUAL "")
+  fail(geom "no picker row with a chevron")
+endif()
+math(EXPR lly "${lpy} + 23")
+
 set(script "5 toasts clear
 6 closeplugins
 10 sound
@@ -74,6 +87,47 @@ if(NOT s0 MATCHES "playing 0$" OR NOT s1 MATCHES "playing 1$" OR NOT s2 MATCHES 
 endif()
 string(REGEX MATCH " pattern ([0-9]+) channel [0-9]+" _ "${press_out}")
 message(STATUS "k235: pressing pattern ${pid} in the picker plays it while held; current pattern ${cur} -> ${CMAKE_MATCH_1}")
+
+# Holding a nested child layer listens to that layer alone, and both its row and the parent's show
+# a playhead that moves while it plays.
+set(lscript "5 toasts clear
+6 closeplugins
+10 move ${lcx} ${lcy}
+12 down 0
+13 up 0
+20 move ${lpx} ${lly}
+22 down 0
+28 plgeom
+36 plgeom
+40 sound
+44 up 0
+48 sound
+52 quit discard
+")
+run(layer 56 "${lscript}")
+string(REGEX MATCH "plgeom frame 28:[^\n]*\n(  [^\n]*\n)*" b28 "${layer_out}")
+string(REGEX MATCH "plgeom frame 36:[^\n]*\n(  [^\n]*\n)*" b36 "${layer_out}")
+string(REGEX MATCH "layer ${lpid} [0-9]+ x [0-9.]+ y [0-9.]+ play ([-0-9.]+)" _ "${b28}")
+set(f28 "${CMAKE_MATCH_1}")
+string(REGEX MATCH "layer ${lpid} [0-9]+ x [0-9.]+ y [0-9.]+ play ([-0-9.]+)" _ "${b36}")
+set(f36 "${CMAKE_MATCH_1}")
+if(f28 MATCHES "^-" OR f36 MATCHES "^-")
+  fail(layer "no playhead on the held layer's row: ${f28} / ${f36}")
+endif()
+if(f28 STREQUAL f36)
+  fail(layer "the layer's playhead did not move: ${f28} / ${f36}")
+endif()
+string(REGEX MATCH "row ${lpid} x [0-9.]+ y [0-9.]+ chevron [0-9.]+ [0-9.]+ play ([-0-9.]+)" _ "${b28}")
+if(CMAKE_MATCH_1 MATCHES "^-")
+  fail(layer "no playhead on the parent row while its layer plays")
+endif()
+string(REGEX MATCHALL "sound frame [0-9]+: [^\n]* playing ([01])" snd "${layer_out}")
+list(GET snd 0 s0)
+list(GET snd 1 s1)
+if(NOT s0 MATCHES "playing 1$" OR NOT s1 MATCHES "playing 0$")
+  fail(layer "holding the layer row did not play it until let go: ${s0} / ${s1}")
+endif()
+message(STATUS "k235: a nested layer plays while held (playhead ${f28} -> ${f36}) and stops when let go")
 
 file(MAKE_DIRECTORY "${OUT}/off/cfg/gridline")
 file(WRITE "${OUT}/off/cfg/gridline/settings.json" "{\"version\": 1, \"values\": {\"playlist.pickerAudition\": false}}\n")

@@ -137,6 +137,7 @@ struct PianoLaneGeometry {
 };
 const PianoLaneGeometry& pianoLaneGeometry();
 void drawPlaylist(App& a);
+void drawClipSourcesWindow(App& a);
 // J-118 dev check (--dev-input "plgeom"): the playlist as drawn last frame, in
 // logical pixels: x of tick t = x0 + t * pxPerTick; track i spans
 // [trackTop[i], trackTop[i] + trackH[i]); the picker's tabs and rows
@@ -148,8 +149,18 @@ struct PlaylistGeometry {
   struct Row {
     unsigned id;
     float x, y;
+    float chevX = 0, chevY = 0;  // the expand / collapse chevron's centre (pattern rows)
+    float play = -1;            // the playhead drawn on it (0..1; -1: none)
   };
   std::vector<Row> rows;
+  // A child layer row under an expanded pattern: its channel and clickable centre, and the
+  // playhead drawn on it.
+  struct LayerRow {
+    unsigned pattern, channel;
+    float x, y;
+    float play = -1;
+  };
+  std::vector<LayerRow> layerRows;
   // J-142: every clip drawn, with its title strip's menu arrow and name box.
   struct ClipHead {
     unsigned id;
@@ -186,6 +197,8 @@ struct PlaylistGeometry {
   float scrollY = 0, trackHeight = 0, gridX0 = 0, gridY0 = 0, gridY1 = 0;
   float headX0 = 0, headX1 = 0;  // GitHub #46: the track headers' column (screen x)
   int dragBefore = -1;           // ... and where a header drag would drop now (-1: none)
+  bool liveGrid = false;        // Live mode: the Clip Sources layer grid was drawn this frame
+  int liveRows = 0, liveCols = 0;  // its channel rows and parent pattern columns
   bool valid = false;
 };
 const PlaylistGeometry& playlistGeometry();
@@ -309,6 +322,9 @@ void hiddenChannelItems(App& a);
 // roll's and channel rack's (ui.autoScrollPattern).
 void autoScrollItem(App& a, bool pattern);
 void addChannelMenu(App& a);       // instruments by category
+// The same menu, adding the picked instrument at the start of the next frame (the piano roll's
+// '+' beside its channel picker: the roll keeps pointers into the song while it draws).
+void addChannelMenuLater(App& a);
 void patternContextMenu(App& a, ObjectId pattern);
 // J-82 (Playlist.cpp): playlist picker source menus and deleting sources.
 // Used sources ask first (App::confirm); unused ones are deleted at once.

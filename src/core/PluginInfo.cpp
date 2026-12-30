@@ -467,6 +467,31 @@ GL_NOINLINE void addInfo8(std::vector<PluginInfo>& v) {
   v.push_back(p);
 }
 
+GL_NOINLINE void addInfoDrumRack(std::vector<PluginInfo>& v) {
+  using namespace pp;
+  PluginInfo p{"gl.drumrack", "Drum Rack", "Drums", PluginKind::Generator, {}, false, {}};
+  p.params.resize(DRCount);
+  p.params[DRBaseNote] = lin("Base note", "note", 0, 112, 36);
+  p.params[DRVolume] = lin("Volume", "%", 0, 1, 0.8);
+  p.params[DRSwing] = lin("Swing", "%", 0, 1, 0.0);
+  p.params[DRHumanize] = lin("Humanize", "%", 0, 1, 0.0);
+  const std::vector<std::string> groups = {"None", "1", "2", "3", "4", "5", "6", "7", "8"};
+  for (int k = 0; k < kDrumRackPads; ++k) {
+    std::string n = "Pad " + std::to_string(k + 1);
+    p.params[drPad(k, DRNote)] = lin((n + " note").c_str(), "note-auto", -1, 127, -1);
+    p.params[drPad(k, DRGain)] = lin((n + " gain").c_str(), "%", 0, 2, 0.8);
+    p.params[drPad(k, DRPan)] = lin((n + " pan").c_str(), "pan", -1, 1, 0);
+    p.params[drPad(k, DRTune)] = lin((n + " tune").c_str(), "st", -48, 48, 0);
+    p.params[drPad(k, DRDecay)] = lg((n + " decay").c_str(), "s", 0.01, 30, 10);
+    p.params[drPad(k, DRChoke)] = ch((n + " choke group").c_str(), groups, 0);
+    p.params[drPad(k, DRMute)] = tog((n + " mute").c_str(), 0);
+    p.params[drPad(k, DRSolo)] = tog((n + " solo").c_str(), 0);
+  }
+  p.presets = {{"Empty Rack", {}}};
+  p.editorWidth = 660;
+  v.push_back(p);
+}
+
 GL_NOINLINE void addInfo9(std::vector<PluginInfo>& v) {
   using namespace pp;
   PluginInfo p{"gl.fm", "FM Synth", "Synth", PluginKind::Generator, {}, false, {}};
@@ -613,6 +638,18 @@ GL_NOINLINE void addInfo12(std::vector<PluginInfo>& v) {
   p.params[SlFitTempo] = tog("Fit to tempo", 0);
   p.params[SlLoopBeats] = lin("Loop length", "beats", 1, 64, 4);
   p.params[SlFitKeepPitch] = tog("Keep pitch", 1);  // K-239: fitted through the stretch, the pitch kept (K-351: on for new instances)
+  p.params[SlGranOn] = tog("Granular", 0);
+  p.params[SlGranSize] = lin("Grain size", "ms", 5, 500, 80);
+  p.params[SlGranAmount] = lin("Grain amount", "", 1, 16, 6);
+  p.params[SlGranSpeed] = lin("Grain speed", "x", 0.1, 4, 1);
+  p.params[SlLoopMode] = ch("Playback mode", {"One-shot", "Loop", "Ping-pong"}, 0);
+  p.params[SlGranSpread] = lin("Grain spread", "%", 0, 1, 0.2);
+  p.params[SlGranPan] = lin("Grain pan", "%", 0, 1, 0.5);
+  p.params[SlLfoGranSize] = lin("LFO to grain size", "%", 0, 1, 0);
+  p.params[SlLfoGranAmount] = lin("LFO to grain amount", "%", 0, 1, 0);
+  p.params[SlLfoGranSpeed] = lin("LFO to grain speed", "%", 0, 1, 0);
+  p.params[SlLfoGranSpread] = lin("LFO to grain spread", "%", 0, 1, 0);
+  p.params[SlLfoGranPan] = lin("LFO to grain pan", "%", 0, 1, 0);
   p.params[SlFilterType] = ch("Filter", {"Off", "Low pass", "High pass", "Band pass"}, 0);
   p.params[SlCutoff] = lg("Cutoff", "Hz", 20, 20000, 20000);
   p.params[SlReso] = lin("Resonance", "%", 0, 1, 0);
@@ -1777,6 +1814,7 @@ std::vector<PluginInfo> build() {
   addInfo6(v);
   addInfo7(v);
   addInfo8(v);
+  addInfoDrumRack(v);
   addInfo9(v);
   addInfo10(v);
   addInfo11(v);

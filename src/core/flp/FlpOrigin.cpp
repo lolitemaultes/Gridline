@@ -178,7 +178,7 @@ uint64_t fingerprintProject(const Song& s) {
     for (float v : s.groove.shape.velocity) h.f(v);
   }
   h.s(s.info.title).s(s.info.author).s(s.info.genre).s(s.info.url).s(s.info.comments).i(s.info.created).i(s.info.workTime);
-  for (const auto& g : s.channelGroups) h.s(g);
+  for (const auto& g : s.channelGroups) { h.s(g.name).i(static_cast<int64_t>(g.color)).i(static_cast<int64_t>(g.mixerBus)); }
   return h.h;
 }
 

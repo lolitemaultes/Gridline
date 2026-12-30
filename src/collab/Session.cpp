@@ -182,6 +182,7 @@ void copyRest(Song& t, const Song& c) {
   t.channelGroups = c.channelGroups;
   t.patternGroups = c.patternGroups;
   t.live = c.live;
+  t.liveLayers = c.liveLayers;  // the Live layer grid's per-channel style, quantisation and MIDI transformations
   t.perform = c.perform;  // K-100: the Pads view's crossfader, its curve and the performance macros (shared as any fader)
   t.keptSends = c.keptSends;  // K-112c checkpoint 57 (N56-01): Clips' kept sends are song data
   t.arrangements = c.arrangements;

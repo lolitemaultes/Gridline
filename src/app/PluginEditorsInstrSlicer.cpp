@@ -79,34 +79,29 @@ std::string withLayerNames(const std::string& data, const std::map<int, std::str
 }
 
 // J-110: the deck's Play (one region played at a time, whichever instance);
-// J-181: Loop plays it again each time it ends.
+// loop/ping-pong are per-instance engine parameters now (SlLoopMode).
 struct SlicerPlay {
   RunLatch latch;
   ObjectId ch = kNoId;
   int key = -1;
-  bool loop = false;
 };
 SlicerPlay& slicerPlay() {
   static SlicerPlay p;
   return p;
+}
+keyglide::Held& slicerKbGlide() {
+  static keyglide::Held h;
+  return h;
 }
 bool slicerSounding(App& a, ObjectId ch) {
   const auto rt = a.builder.channelRuntime(ch);
   return rt && rt->sounding.load(std::memory_order_relaxed);
 }
 // Stop / panic / focus loss: off at once (the engine released the key); the
-// region came to its end: off and its key let go, or (Loop) played again.
+// region came to its end: off and its key let go.
 void syncSlicerPlay(App& a) {
   SlicerPlay& pl = slicerPlay();
   const RunLatch::End end = pl.latch.sync(a.engine, slicerSounding(a, pl.ch));
-  if (end == RunLatch::End::Finished && pl.key >= 0) {
-    a.engine.noteOff(pl.ch, pl.key);
-    if (pl.loop && pl.latch.seen) {
-      a.engine.ownNoteOn(pl.ch, pl.key, 0.9f);
-      pl.latch.start(a.engine);
-      return;
-    }
-  }
   if (end != RunLatch::End::None) pl.key = -1;
 }
 
@@ -114,6 +109,7 @@ void syncSlicerPlay(App& a) {
 struct SlicerUi {
   int slice = 0;
   int drag = -1;                     // marker being dragged (slice index)
+  int64_t dragApplied = -1;          // last frame applied during a drag (for realtime playback)
   bool pressInWarpLane = false;      // K-248: the wave's press began in the warp lane (the markers take it)
   double viewFrom = 0, viewTo = 1;   // the wave view shown (fractions of the sample)
   double goFrom = 0, goTo = 1;       // where it glides to (smooth zoom / scroll)
@@ -458,7 +454,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
   const bool classic = !rv.on;
   const bool manual = classic && lMode(st) == SlModeManual;
   // A loop that brought its own regions plays them as stored: only the Sound page applies to it.
-  ui.tab = rv.on ? 0 : std::clamp(ui.tab, 0, 5);
+  ui.tab = rv.on ? 0 : std::clamp(ui.tab, 0, 6);
   // Keys of every region (region engine: from the key map, one pass).
   std::vector<int> keyOf(static_cast<size_t>(nSl), -1);
   if (rv.on) {
@@ -800,6 +796,63 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
     ns.data = withLayerNames(ns.data, names);
     setPluginState(a, t, ns, "remove slice marker");
   };
+  auto duplicateRegion = [&](int s) {
+    if (!smp || s < 0 || s >= nSl) return;
+    if (nSl >= kMaxSlices) { a.notify(i18n::tr("Every marker is in use (64)"), true); return; }
+    const int64_t s0 = starts[static_cast<size_t>(s)];
+    const int64_t s1 = (s + 1 < nSl) ? starts[static_cast<size_t>(s + 1)] : static_cast<int64_t>(frames);
+    const int64_t mid = s0 + std::max<int64_t>(1, (s1 - s0) / 2);
+    if (mid <= s0 || mid >= s1) { a.notify(i18n::tr("Not enough room to duplicate this region"), true); return; }
+    if (rv.on) {
+      slicex::Model md = rv.md;
+      auto& regs = md.decks[0].regions;
+      if (s >= static_cast<int>(regs.size())) return;
+      slicex::Region r = regs[static_cast<size_t>(s)];
+      r.start = mid;
+      if (r.length >= 0) r.length = std::max<int64_t>(1, s1 - mid);
+      if (!r.name.empty()) r.name += " copy";
+      regs.insert(regs.begin() + s + 1, r);
+      PluginState ns = st;
+      for (int i = kMaxSlices - 2; i >= s + 1; --i) {  // shift per-slice params up
+        ns.params[static_cast<size_t>(lParam2(i + 1, SliceEnd))] = ed::val(st, lParam2(i, SliceEnd), -1);
+        for (int f = 0; f < SliceFields; ++f) ns.params[static_cast<size_t>(lParam(i + 1, f))] = ed::val(st, lParam(i, f));
+        for (int f = 0; f < SliceFields2; ++f) ns.params[static_cast<size_t>(lParam2(i + 1, f))] = ed::val(st, lParam2(i, f));
+        for (int f = 0; f < SliceFields3; ++f) ns.params[static_cast<size_t>(lParam3(i + 1, f))] = ed::val(st, lParam3(i, f));
+      }
+      // copy source params to new slot
+      for (int f = 0; f < SliceFields; ++f) ns.params[static_cast<size_t>(lParam(s + 1, f))] = ed::val(st, lParam(s, f));
+      for (int f = 0; f < SliceFields2; ++f) ns.params[static_cast<size_t>(lParam2(s + 1, f))] = ed::val(st, lParam2(s, f));
+      for (int f = 0; f < SliceFields3; ++f) ns.params[static_cast<size_t>(lParam3(s + 1, f))] = ed::val(st, lParam3(s, f));
+      ns.params[static_cast<size_t>(lParam2(s + 1, SliceEnd))] = ed::val(st, lParam2(s, SliceEnd), -1);
+      ns.data = slicex::sampleOf(st.data) + "\n" + slicex::writeText(md);
+      setPluginState(a, t, ns, "duplicate region");
+      ui.slice = s + 1;
+      return;
+    }
+    // Classic: normalize to manual (marker slot == slice index), then insert a copy after s.
+    PluginState ns = manualState(st, starts, smp.get());
+    auto names = layerNames(ns.data);
+    for (int i = std::min(nSl, kMaxSlices - 1); i > s + 1; --i) {
+      ns.params[static_cast<size_t>(lMarker(i))] = ns.params[static_cast<size_t>(lMarker(i - 1))];
+      for (int f = 0; f < SliceFields; ++f) ns.params[static_cast<size_t>(lParam(i, f))] = ns.params[static_cast<size_t>(lParam(i - 1, f))];
+      for (int f = 0; f < SliceFields2; ++f) ns.params[static_cast<size_t>(lParam2(i, f))] = ns.params[static_cast<size_t>(lParam2(i - 1, f))];
+      for (int f = 0; f < SliceFields3; ++f) ns.params[static_cast<size_t>(lParam3(i, f))] = ns.params[static_cast<size_t>(lParam3(i - 1, f))];
+    }
+    // rebuild names with shifted slots
+    std::map<int, std::string> shifted;
+    for (const auto& [slot, nm] : names) {
+      if (slot <= s) shifted[slot] = nm;
+      else if (slot + 1 < kMaxSlices) shifted[slot + 1] = nm;
+    }
+    if (names.count(s)) shifted[s + 1] = names[s] + " copy";
+    ns.params[static_cast<size_t>(lMarker(s + 1))] = static_cast<float>(static_cast<double>(mid) / frames);
+    for (int f = 0; f < SliceFields; ++f) ns.params[static_cast<size_t>(lParam(s + 1, f))] = ns.params[static_cast<size_t>(lParam(s, f))];
+    for (int f = 0; f < SliceFields2; ++f) ns.params[static_cast<size_t>(lParam2(s + 1, f))] = ns.params[static_cast<size_t>(lParam2(s, f))];
+    for (int f = 0; f < SliceFields3; ++f) ns.params[static_cast<size_t>(lParam3(s + 1, f))] = ns.params[static_cast<size_t>(lParam3(s, f))];
+    ns.data = withLayerNames(ns.data, shifted);
+    setPluginState(a, t, ns, "duplicate region");
+    ui.slice = s + 1;
+  };
   auto beginRename = [&](int s) {
     if (!canRename(s)) return;
     ui.edit = s, ui.openRename = true;
@@ -822,7 +875,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
   //   Region card (300 wide) and the page card beside it (268 high);
   //   keyboard card (52 high). Display modes hide the wave card or the region row; compact keeps one row.
   constexpr float W = kFormW, L = 12, R = kFormW - 12, kIn = 10;
-  constexpr float kTopH = 26, kWaveMinH = 262, kPanelH = 268, kKeysH = 52, kCompactH = 78, kGap = 8, kRegionW = 300;
+  constexpr float kTopH = 26, kWaveMinH = 262, kPanelH = 304, kKeysH = 52, kCompactH = 78, kGap = 8, kRegionW = 300;
   const bool waveOn = ui.display == 0 || ui.display == 2;
   const bool panelOn = ui.display == 0 || ui.display == 1;
   const bool compactOnly = ui.display == 3;
@@ -1022,9 +1075,26 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
           ImGui::Separator();
           if (ImGui::MenuItem(i18n::tr("Edit the cuts by hand"), nullptr, manual, classic && smp)) makeManual(a, t, st, starts, smp.get());
           if (ImGui::MenuItem(i18n::tr("Clear the markers"), nullptr, false, manual)) clearMarkers();
-          if (t.isChannel() && smp) {  // K-253: the loop's silence (a new file; the markers move with the audio)
+          if (t.isChannel() && smp) {
             ImGui::Separator();
-            silenceui::channelItems(a, t.owner);
+            if (ImGui::MenuItem(i18n::tr("Crop audio to selected region"), nullptr, false, nSl > 0)) {
+              const int64_t a0 = starts[static_cast<size_t>(k)];
+              const int64_t a1 = static_cast<int64_t>(std::llround(sliceEnd(k)));
+              const ObjectId ch = t.owner;
+              a.later([&a, ch, a0, a1] { silenceui::applyChannelKeep(a, ch, {silence::Span{a0, a1}}, "trimmed", "crop audio to region"); });
+            }
+            if (ImGui::MenuItem(i18n::tr("Delete selected region audio"), nullptr, false, nSl > 0)) {
+              const int64_t a0 = starts[static_cast<size_t>(k)];
+              const int64_t a1 = static_cast<int64_t>(std::llround(sliceEnd(k)));
+              const int64_t n = static_cast<int64_t>(smp->frames());
+              std::vector<silence::Span> keep;
+              if (a0 > 0) keep.push_back(silence::Span{0, a0});
+              if (a1 < n) keep.push_back(silence::Span{a1, n});
+              const ObjectId ch = t.owner;
+              a.later([&a, ch, keep] { silenceui::applyChannelKeep(a, ch, keep, "cut", "delete audio section"); });
+            }
+
+            silenceui::channelItems(a, t.owner);  // K-253: silence tools (new file; markers move)
           }
           break;
         case 3:  // Tools: the macros
@@ -1046,6 +1116,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
           ImGui::Separator();
           if (ImGui::MenuItem(i18n::tr("Edit markers by hand"), nullptr, manual, classic)) makeManual(a, t, st, starts, smp.get());
           if (ImGui::MenuItem(i18n::tr("Add a marker in the selected region"), nullptr, false, classic && nSl > 0 && smp)) addMarkerMid();
+          if (ImGui::MenuItem(i18n::tr("Duplicate selected region"), nullptr, false, smp && nSl > 0 && nSl < kMaxSlices)) duplicateRegion(k);
           if (ImGui::MenuItem(i18n::tr("Clear markers"), nullptr, false, manual)) clearMarkers();
           {  // K-248: the slices at the warp markers (the warp lane under the wave)
             const bool haveWarp = !regionModel && sampleWarpOf(st).markers.size() >= 2;
@@ -1108,9 +1179,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       pl.latch.stop();
       pl.key = -1;
     };
-    if (iconBtn(cv, "##loop", x, y, bw, h, ui::Icon::LoopArrows, pl.loop, true, i18n::N_("Loop: play the region again each time it ends"))) pl.loop = !pl.loop;
-    ctl("##loop", x, y, bw, h);
-    const float px = x + bw + 3;
+    const float px = x;
     if (iconBtn(cv, "##play", px, y, bw, h, ui::Icon::Play, playing, t.isChannel() && (playing || nSl > 0), i18n::N_("Play the selected region / stop")) &&
         (playing || sliceKey(k) >= 0)) {
       if (playing) {
@@ -1124,17 +1193,6 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       }
     }
     ctl("##play", px, y, bw, h);
-    if (trace) {  // J-110 dev check: the play button's place and state (printed when it changes)
-      static std::string last;
-      const ImVec2 pc = cv.p(px + bw * 0.5f, y + h * 0.5f);
-      char b[96];
-      std::snprintf(b, sizeof b, "kerf: play %.0f %.0f on %d", static_cast<double>(pc.x), static_cast<double>(pc.y), pl.latch.on && pl.ch == t.owner ? 1 : 0);
-      if (last != b) {
-        last = b;
-        std::printf("%s\n", b);
-        std::fflush(stdout);
-      }
-    }
     if (iconBtn(cv, "##stop", px + bw + 3, y, bw, h, ui::Icon::Stop, false, true, i18n::N_("Stop")) && playing && t.isChannel()) stopPlay();
     ctl("##stop", px + bw + 3, y, bw, h);
   };
@@ -1164,7 +1222,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
     constexpr float cellW = 46, bw = 28, dispW = 4 * kTopH + 6 + kTopH;
     menuBar(L, y, cellW, kTopH);
     displaySeg(R - dispW, y, kTopH, kTopH);
-    const float trX = R - dispW - 16 - (3 * bw + 6);
+    const float trX = R - dispW - 16 - (2 * bw + 3);
     transport(trX, y, bw, kTopH);
     const float nx = L + 9 * cellW + 8;  // the loop between the menus and the transport (click: load another)
     const std::string nm = smp ? fs::path(file).filename().string() : std::string(i18n::tr("No loop"));
@@ -1448,6 +1506,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
           dl->PopClipRect();
         }
       }
+
       for (int h = 0; h < play.headCount; ++h) {  // J-186: the read position of each voice, in its region
         const auto& hd = play.heads[h];
         if (hd.region >= nSl || static_cast<double>(hd.frame) < f0 || static_cast<double>(hd.frame) > f1) continue;
@@ -1491,12 +1550,11 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       ImGui::InvisibleButton("##wave", ImVec2(p1.x - top.x, p1.y - top.y));
       traceRect("wave", p0, p1);
       ctl("##wave", x + 2, y + ovH + 1, ww - 4, wh - rulerH - ovH - 1);
-      // K-248: in warp mode the warp lane at the wave's bottom belongs to the warp markers: a click,
-      // double-click or right-click there never selects, adds or removes a region.
-      const bool warpLaneOn = smpLoaded && !regionModel && t.isChannel() && sampleWarpOf(st).on;
+      // Warp mode: warp markers own the whole wave (add/drag/slide/remove) so they don't fight slice edits.
+      const bool warpModeOn = smpLoaded && !regionModel && t.isChannel() && sampleWarpOf(st).on;
       const float warpLaneH = cv.d(12);
-      const bool inWarpLane = warpLaneOn && m.y >= p1.y - warpLaneH && m.y < p1.y;
-      if (warpLaneOn) traceRect("warplane", ImVec2(p0.x, p1.y - warpLaneH), p1);
+      const bool inWarpLane = warpModeOn && m.y >= p0.y && m.y < p1.y;
+      if (warpModeOn) traceRect("warplane", p0, p1);
       const bool hov = ImGui::IsItemHovered();
       const bool hovRegions = hov && !inWarpLane;  // the pointer over the regions (not the warp lane)
       // This item's state now: the warp lane's own button comes after it.
@@ -1506,6 +1564,38 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       // J-182: a dragged marker is shown where it will land (snapped unless Alt is held) and moves on release (one undo step).
       const bool dragging = ui.drag >= 0 && ui.drag < nSl && ImGui::IsItemActive();
       const int64_t dragTo = dragging ? snapped(frameAt(m.x), io.KeyAlt) : -1;
+      // Realtime drag: apply marker moves while dragging so playback hears the new start immediately.
+      if (dragging && dragTo >= 0 && dragTo != ui.dragApplied) {
+        const int ds = ui.drag;
+        const int64_t prev = starts[static_cast<size_t>(ds)];
+        if (std::fabs(fx(static_cast<double>(dragTo)) - fx(static_cast<double>(prev))) >= 1.0f) {
+          if (manual && canMove(ds)) {
+            const int mp = nearestMarkerParam(st, static_cast<double>(prev) / frames);
+            if (mp >= 0) {
+              const int64_t clamped = std::clamp<int64_t>(dragTo, 0, static_cast<int64_t>(frames) - 1);
+              a.doc.setParam(t.pid(lMarker(mp)), static_cast<float>(static_cast<double>(clamped) / frames), false);
+              ui.dragApplied = clamped;
+              ui.follow = clamped;
+              const int sk = sliceKey(ds);
+              // If this slice is playing via the transport, retrigger from the new start.
+              SlicerPlay& pl = slicerPlay();
+              if (pl.latch.on && pl.ch == t.owner && pl.key >= 0 && pl.key == sk) {
+                a.engine.noteOff(pl.ch, pl.key);
+                a.engine.ownNoteOn(pl.ch, pl.key, 0.9f);
+                pl.latch.start(a.engine);
+              }
+              // If the on-screen keyboard is holding this slice's key, retrigger so it plays from the new start.
+              keyglide::Held& gk = slicerKbGlide();
+              if (t.isChannel() && sk >= 0 && gk.note == sk && gk.ch == t.owner) {
+                a.engine.noteOff(t.owner, sk);
+                a.engine.noteOn(t.owner, sk, 0.85f);
+              }
+            }
+          } else {
+            ui.dragApplied = dragTo;  // non-manual: commit on release (avoids undo spam)
+          }
+        }
+      }
       dl->PushClipRect(top, p1, true);
       for (int s = 0; s < nSl; ++s) {
         float mx = std::round(fx(static_cast<double>(starts[static_cast<size_t>(s)]))) + 0.5f;
@@ -1550,6 +1640,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       }
       if (waveActivated && !ui.pressInWarpLane) {
         ui.drag = hoverMarker;
+        ui.dragApplied = (ui.drag >= 0 && ui.drag < nSl) ? starts[static_cast<size_t>(ui.drag)] : -1;
         if (ui.drag < 0) {
           const int s = regionAt(frameAt(m.x));
           if (s >= 0 && s < nSl) {
@@ -1559,14 +1650,28 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
         }
       }
       if (ui.drag >= 0 && waveDeactivated && ui.drag < nSl) {
-        // Released: the marker moves (one undo step; classic slicing becomes hand-set markers); a click without moving selects.
+        // Released: commit the move (manual was applied live; others commit once here for a single undo step).
         const int64_t to = snapped(frameAt(m.x), io.KeyAlt);
-        if (std::fabs(fx(static_cast<double>(to)) - fx(static_cast<double>(starts[static_cast<size_t>(ui.drag)]))) >= 2.0f)
-          moveMarker(ui.drag, to);
-        else
+        const bool moved = std::fabs(fx(static_cast<double>(to)) - fx(static_cast<double>(starts[static_cast<size_t>(ui.drag)]))) >= 2.0f;
+        if (moved) {
+          if (manual) {
+            if (canMove(ui.drag) && to != ui.dragApplied) {
+              const int mp = nearestMarkerParam(st, static_cast<double>(starts[static_cast<size_t>(ui.drag)]) / frames);
+              if (mp >= 0)
+                a.doc.setParam(t.pid(lMarker(mp)),
+                               static_cast<float>(static_cast<double>(std::clamp<int64_t>(to, 0, static_cast<int64_t>(frames) - 1)) / frames), false);
+            }
+            ui.follow = to;
+            ui.slice = ui.drag;
+          } else {
+            moveMarker(ui.drag, to);
+          }
+        } else {
           ui.slice = ui.drag;
+        }
       }
-      if (waveDeactivated) ui.drag = -1, ui.pressInWarpLane = false;
+
+      if (waveDeactivated) ui.drag = -1, ui.dragApplied = -1, ui.pressInWarpLane = false;
       if (hovRegions && classic && m.y >= p0.y && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) addMarkerAt(snapped(frameAt(m.x), io.KeyAlt));
       if (hovRegions && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         if (m.y < p0.y) {  // a flag: the region's menu
@@ -1594,7 +1699,26 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
           ImGui::Separator();
           if (ImGui::MenuItem(i18n::tr("Select"), nullptr, s == k)) selectRegion(s);
           if (ImGui::MenuItem(i18n::tr("Play"), nullptr, false, sliceKey(s) >= 0)) audition(s);
+          if (ImGui::MenuItem(i18n::tr("Duplicate region"), nullptr, false, smp && nSl < kMaxSlices)) duplicateRegion(s);
           if (ImGui::MenuItem(i18n::tr("Show the whole region"))) fitRegion(s);
+          if (t.isChannel() && smp) {
+            if (ImGui::MenuItem(i18n::tr("Crop audio to this region"))) {
+              const int64_t a0 = starts[static_cast<size_t>(s)];
+              const int64_t a1 = static_cast<int64_t>(std::llround(sliceEnd(s)));
+              const ObjectId ch = t.owner;
+              a.later([&a, ch, a0, a1] { silenceui::applyChannelKeep(a, ch, {silence::Span{a0, a1}}, "trimmed", "crop audio to region"); });
+            }
+            if (ImGui::MenuItem(i18n::tr("Delete this region's audio"))) {
+              const int64_t a0 = starts[static_cast<size_t>(s)];
+              const int64_t a1 = static_cast<int64_t>(std::llround(sliceEnd(s)));
+              const int64_t n = static_cast<int64_t>(smp->frames());
+              std::vector<silence::Span> keep;
+              if (a0 > 0) keep.push_back(silence::Span{0, a0});
+              if (a1 < n) keep.push_back(silence::Span{a1, n});
+              const ObjectId ch = t.owner;
+              a.later([&a, ch, keep] { silenceui::applyChannelKeep(a, ch, keep, "cut", "delete audio section"); });
+            }
+          }
           if (ImGui::MenuItem(i18n::tr("Remove the marker"), nullptr, false, manual && canMove(s))) removeMarker(s);
         }
         ImGui::EndPopup();
@@ -1604,19 +1728,41 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) nudge(k, -1);
         if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) nudge(k, 1);
       }
-      if (smpLoaded && !regionModel && t.isChannel()) {  // K-248: the warp lane under the wave, its Warp button at the top right
+      if (smpLoaded && !regionModel && t.isChannel()) {  // Warp button + warp markers (full wave when warp mode is on)
         // (after the wave's own item checks: the button is the last item from here)
         const double srate = std::max(1.0, smp->sampleRate);
         warpwave::WellOpts wo;
         wo.slicer = true;
         bool sliceNow = false;
+        bool deleteWarpAudio = false;
+        uint32_t warpCtx = 0;
         wo.sliceAtMarkers = &sliceNow;
+        wo.deleteAudioAtMarker = &deleteWarpAudio;
+        wo.contextMarker = &warpCtx;
         wo.xOf = [&](double sec) { return fx(sec * srate); };
         wo.wOf = [&](float px) { return frameAt(px) / srate; };
-        wo.laneH = warpLaneH;
+        wo.laneH = warpModeOn ? 0.0f : warpLaneH;  // full-wave editing when warp mode is on
         wo.buttonRight = cv.d(8);
         warpwave::sampleWell(a, t.owner, "##kerfwarp", p0, p1, smpLoaded, cWarp, wo);
         if (sliceNow) setMode(SlModeWarp);
+        if (deleteWarpAudio && warpCtx && smp) {
+          const SampleWarp sw = sampleWarpOf(st);
+          std::vector<WarpMarker> ms = sw.markers;
+          std::sort(ms.begin(), ms.end(), [](const WarpMarker& ma, const WarpMarker& mb) { return ma.at < mb.at; });
+          int idx = -1;
+          for (int i = 0; i < static_cast<int>(ms.size()); ++i) if (ms[static_cast<size_t>(i)].id == warpCtx) idx = i;
+          if (idx >= 0) {
+            const int64_t a0 = std::clamp<int64_t>(static_cast<int64_t>(std::llround(ms[static_cast<size_t>(idx)].at * srate)), 0, static_cast<int64_t>(smp->frames()));
+            const int64_t a1 = (idx + 1 < static_cast<int>(ms.size()))
+                                   ? std::clamp<int64_t>(static_cast<int64_t>(std::llround(ms[static_cast<size_t>(idx + 1)].at * srate)), 0, static_cast<int64_t>(smp->frames()))
+                                   : static_cast<int64_t>(smp->frames());
+            std::vector<silence::Span> keep;
+            if (a0 > 0) keep.push_back(silence::Span{0, a0});
+            if (a1 < static_cast<int64_t>(smp->frames())) keep.push_back(silence::Span{a1, static_cast<int64_t>(smp->frames())});
+            const ObjectId ch = t.owner;
+            a.later([&a, ch, keep] { silenceui::applyChannelKeep(a, ch, keep, "cut", "delete audio section"); });
+          }
+        }
       }
       if (hov && rv.on)
         a.setHint(std::to_string(nSl) + " " +
@@ -1978,24 +2124,64 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
     ctl("##ftype", x, fy, hw, 24);
     const auto fw = dusk::well(cv, x + hw + 6, fy, hw, 24);
     filterCurve(fw.first, fw.second);
-    const float py = y + 128, g = 6, bw = (pw - 3 * g) / 4, ph = 24;
+    const float py = y + 124, g = 6, bw = (pw - g) * 0.5f, ph = 20;
+    const float c1 = x, c2 = x + bw + g;
+    const float r1 = py + 14, r2 = py + 38, r3 = py + 62, r4 = py + 86, r5 = py + 110;
     caps(x, py, pw, i18n::tr("PLAYBACK"));
-    pill("##hold", SlHold, x, py + 16, bw, ph, i18n::N_("Hold key"));
-    pill("##toend", SlPlayToEnd, x + (bw + g), py + 16, bw, ph, i18n::N_("Play to end"));
-    pill("##mono", SlMono, x + 2 * (bw + g), py + 16, bw, ph, i18n::N_("Mono"));
-    pill("##declick", SlDeclick, x + 3 * (bw + g), py + 16, bw, ph, i18n::N_("Declick"));
-    pill("##revall", SlReverse, x, py + 46, bw, ph, i18n::N_("Reverse all"));
-    pill("##fittempo", SlFitTempo, x + (bw + g), py + 46, bw, ph, i18n::N_("Fit tempo"));
+    pill("##hold", SlHold, c1, r1, bw, ph, i18n::N_("Hold key"));
+    pill("##toend", SlPlayToEnd, c2, r1, bw, ph, i18n::N_("Play to end"));
+    pill("##mono", SlMono, c1, r2, bw, ph, i18n::N_("Mono"));
+    pill("##declick", SlDeclick, c2, r2, bw, ph, i18n::N_("Declick"));
+    pill("##revall", SlReverse, c1, r3, bw, ph, i18n::N_("Reverse all"));
+    pill("##fittempo", SlFitTempo, c2, r3, bw, ph, i18n::N_("Fit tempo"));
     ImGui::BeginDisabled(!ed::bval(st, SlFitTempo));  // K-239: the fit through the stretch (the pitch stays), or by speed
-    pill("##keeppitch", SlFitKeepPitch, x + 2 * (bw + g), py + 46, bw, ph, i18n::N_("Keep pitch"));
+    pill("##keeppitch", SlFitKeepPitch, c1, r4, bw, ph, i18n::N_("Keep pitch"));
     ImGui::EndDisabled();
-    kd::valueBar(a, t, cv, SlLoopBeats, x + 3 * (bw + g), py + 46, bw, ph, i18n::N_("Beats"), cv.c.hot, [](double v) {
+    kd::valueBar(a, t, cv, SlLoopBeats, c2, r4, bw, ph, i18n::N_("Beats"), cv.c.hot, [](double v) {
       char b[16];
       std::snprintf(b, sizeof b, "%.0f", v);
       return std::string(b);
     });
-    ctl("##beats", x + 3 * (bw + g), py + 46, bw, ph);
-    ImGui::EndDisabled();
+    ctl("##beats", c2, r4, bw, ph);
+    ImGui::EndDisabled(); // end rv.on disable (filter/playback params)
+    auto statePill = [&](const char* id, float bx, float by, float ww, float hh, const char* label, bool on, bool enabled, const char* hint) -> bool {
+      ImGui::PushID(id);
+      const ImVec2 p0 = cv.p(bx, by), p1 = cv.p(bx + ww, by + hh);
+      ImGui::SetCursorScreenPos(p0);
+      const bool clicked = ImGui::InvisibleButton("##sp", cv.sz(ww, hh)) && enabled;
+      const bool hov = ImGui::IsItemHovered();
+      duskfree::face(cv, p0, p1, on, hov && enabled, false);
+      const ImVec2 lc(p0.x + cv.d(10.0f), (p0.y + p1.y) * 0.5f);
+      const float lr = cv.d(3.0f);
+      if (on) {
+        if (cv.c.dark) cv.dl->AddCircleFilled(lc, lr * 2.0f, theme::withAlpha(cv.c.led, 0.25f), 14);
+        cv.dl->AddCircleFilled(lc, lr, cv.c.led, 14);
+      } else {
+        cv.dl->AddCircleFilled(lc, lr, cv.c.fieldBg, 14);
+        cv.dl->AddCircle(lc, lr, cv.c.textFaint, 14, 1.0f);
+      }
+      constexpr float pt = 10.0f;
+      const char* lbl = i18n::tr(label);
+      ImGui::PushFont(on ? app().fontBold : nullptr, cv.font(pt));
+      cv.dl->PushClipRect(ImVec2(p0.x + cv.d(17.0f), p0.y), ImVec2(p1.x - cv.d(4.0f), p1.y), true);
+      ImU32 tc = on ? cv.c.textHi : (hov && enabled) ? cv.c.text : cv.c.textDim;
+      if (!enabled) tc = theme::withAlpha(cv.c.textFaint, 0.55f);
+      cv.dl->AddText(ImVec2(p0.x + cv.d(19.0f), kd::top(cv, ImGui::GetFont(), pt, p0, p1)), tc, lbl);
+      cv.dl->PopClipRect();
+      ImGui::PopFont();
+      if (hov && hint) a.setHint(i18n::tr(hint));
+      ImGui::PopID();
+      return clicked;
+    };
+    const int loopMode = std::clamp(ed::ival(st, pp::SlLoopMode), 0, 2);
+    if (statePill("##sndloop", c1, r5, bw, ph, i18n::N_("Loop"), loopMode == 1, t.isChannel(), i18n::N_("Loop the slice: play to the next marker and restart"))) {
+      if (t.isChannel()) a.doc.setParam(t.pid(pp::SlLoopMode), loopMode == 1 ? 0.0f : 1.0f, false);
+    }
+    ctl("##sndloop", c1, r5, bw, ph);
+    if (statePill("##sndpp", c2, r5, bw, ph, i18n::N_("Ping-pong"), loopMode == 2, t.isChannel(), i18n::N_("Play the slice forward, then backward, repeating"))) {
+      if (t.isChannel()) a.doc.setParam(t.pid(pp::SlLoopMode), loopMode == 2 ? 0.0f : 2.0f, false);
+    }
+    ctl("##sndpp", c2, r5, bw, ph);
     if (rv.on) {  // the loop's own regions play as stored: the classic engine's settings are veiled
       veil(x + cw, y + 14, cw * 2, 66);
       veil(x + 4 * cw, y + 14, cw * 2, 66);
@@ -2215,24 +2401,23 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       if (f == 4 && kind == 0) veil(x + cw * 4, y + kKnobY, cw, 64);
     }
   };
-  auto pageLfo = [&](float x, float y, float pw) {  // K-217: the LFO: shape, sync, per note; two cycles; rate, delay, depths
-    static const char* const shapes[SlLfoShapeCount] = {i18n::N_("Sine"), i18n::N_("Tri"), i18n::N_("Saw up"), i18n::N_("Saw dn"), i18n::N_("Square"),
-                                                        i18n::N_("Random")};
-    kd::segSwitch(a, t, cv, SlLfoShape, x, y, pw, 24, shapes, SlLfoShapeCount);
+  auto pageLfo = [&](float x, float y, float pw) {  // the slice LFO (K-217): shape, rate, restart, and depths (incl. grain cloud)
+    constexpr float kGraphH = 48, kKnobY = 114;
+    static const char* const shapes[6] = {i18n::N_("Sine"), i18n::N_("Triangle"), i18n::N_("Saw up"), i18n::N_("Saw down"), i18n::N_("Square"), i18n::N_("Random")};
+    static const char* const shapesShort[6] = {i18n::N_("Sine"), i18n::N_("Tri"), i18n::N_("Saw up"), i18n::N_("Saw dn"), i18n::N_("Sqr"), i18n::N_("Rand")};
+    kd::segSwitch(a, t, cv, SlLfoShape, x, y, pw, 24, shapes, 6);
     ctl("##lfoshape", x, y, pw, 24);
     const float hw = (pw - 6) * 0.5f;
-    kd::valueBar(a, t, cv, SlLfoSync, x, y + 32, hw, 24, i18n::N_("Sync"), cLfo, [](double v) {
-      static const char* const n[9] = {i18n::N_("Free (rate)"), i18n::N_("4 bars"), i18n::N_("2 bars"), i18n::N_("1 bar"), "1/2", "1/4", "1/8", "1/16", "1/32"};
-      return std::string(i18n::tr(n[std::clamp(static_cast<int>(std::lround(v)), 0, 8)]));
-    });
-    ctl("##lfosync", x, y + 32, hw, 24);
+    pill("##lfosync", SlLfoSync, x, y + 32, hw, 24, i18n::N_("Tempo sync"));
     pill("##lforetrig", SlLfoRetrig, x + hw + 6, y + 32, hw, 24, i18n::N_("Restart with each note"));
     // Two cycles of the wave, faded in over the delay (as a share of the view: 2 s).
     const int shape = std::clamp(ed::ival(st, SlLfoShape), 0, SlLfoShapeCount - 1);
-    const auto gw = dusk::well(cv, x, y + 64, pw, kGraphH - 64);
+    const auto gw = dusk::well(cv, x, y + 64, pw, kGraphH);
     const ImVec2 g0(gw.first.x + cv.d(6), gw.first.y + cv.d(4)), g1(gw.second.x - cv.d(6), gw.second.y - cv.d(4));
     const double delay = ed::val(st, SlLfoDelay);
-    const bool on = ed::val(st, SlLfoVol) > 0 || ed::val(st, SlLfoPan) > 0 || ed::val(st, SlLfoPitch) > 0 || ed::val(st, SlLfoCut) > 0;
+    const bool on = ed::val(st, SlLfoVol) > 0 || ed::val(st, SlLfoPan) > 0 || ed::val(st, SlLfoPitch) > 0 || ed::val(st, SlLfoCut) > 0 ||
+                    ed::val(st, SlLfoGranSize) > 0 || ed::val(st, SlLfoGranAmount) > 0 || ed::val(st, SlLfoGranSpeed) > 0 ||
+                    ed::val(st, SlLfoGranSpread) > 0 || ed::val(st, SlLfoGranPan) > 0;
     std::vector<ImVec2> pts;
     const float cyM = (g0.y + g1.y) * 0.5f;
     for (int i = 0; i <= 160; ++i) {
@@ -2252,22 +2437,66 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
     dl->AddLine(ImVec2(g0.x, cyM), ImVec2(g1.x, cyM), cv.c.gridLine);
     graphPoly(pts, g1, on ? cLfo : cv.c.textFaint, false);
     if (!on) text(x + 6, y + 66, pw - 12, 14, i18n::tr("Off (every depth 0)"), cv.c.textFaint, 9.6f, 0, app().fontMonoBold);
-    const float cw = pw / 6;
+    const float cw = pw / 6.0f;
     const int ps[6] = {SlLfoRate, SlLfoDelay, SlLfoVol, SlLfoPan, SlLfoPitch, SlLfoCut};
     static const char* const ids[6] = {"##lforate", "##lfodelay", "##lfovol", "##lfopan", "##lfopitch", "##lfocut"};
     static const char* const ls[6] = {i18n::N_("Rate"), i18n::N_("Delay"), i18n::N_("Volume"), i18n::N_("Pan"), i18n::N_("Pitch"), i18n::N_("Cutoff")};
-    for (int i = 0; i < 6; ++i) knob(ids[i], ps[i], x + cw * (static_cast<float>(i) + 0.5f), y + kKnobY, 34, cw, ls[i], cLfo);
+    for (int i = 0; i < 6; ++i) knob(ids[i], ps[i], x + cw * (static_cast<float>(i) + 0.5f), y + kKnobY, 28, cw, ls[i], cLfo);
+    // Grain LFO depths: second compact row.
+    const float cw2 = pw / 5.0f;
+    const int pgs[5] = {SlLfoGranSize, SlLfoGranAmount, SlLfoGranSpeed, SlLfoGranSpread, SlLfoGranPan};
+    static const char* const ids2[5] = {"##lfogsize", "##lfogamt", "##lfogspd", "##lfogspread", "##lfogpan"};
+    static const char* const ls2[5] = {i18n::N_("Grain size"), i18n::N_("Grain amt"), i18n::N_("Grain spd"), i18n::N_("Grain spread"), i18n::N_("Grain pan")};
+    for (int i = 0; i < 5; ++i) knob(ids2[i], pgs[i], x + cw2 * (static_cast<float>(i) + 0.5f), y + kKnobY + 50, 26, cw2, ls2[i], cLfo);
   };
-  // The page card: six tabs (with a loop's own regions only Sound applies) and the page.
+
+  auto pageGran = [&](float x, float y, float pw) {
+    caps(x, y, pw, i18n::tr("GRANULAR"));
+    const float g = 6, bw = (pw - 3 * g) / 4, ph = 24;
+    pill("##gron", SlGranOn, x, y + 16, bw, ph, i18n::N_("Granular on"));
+    ImGui::BeginDisabled(!ed::bval(st, SlGranOn));
+    const float cw = pw / 5;
+    knob("##grsize", SlGranSize, x + cw * 0.5f, y + 56, 34, cw, i18n::N_("Grain size"), cEnv);
+    knob("##gramt", SlGranAmount, x + cw * 1.5f, y + 56, 34, cw, i18n::N_("Grain amount"), cEnv);
+    knob("##grspd", SlGranSpeed, x + cw * 2.5f, y + 56, 34, cw, i18n::N_("Grain speed"), cEnv);
+    knob("##grspread", SlGranSpread, x + cw * 3.5f, y + 56, 34, cw, i18n::N_("Grain spread"), cEnv);
+    knob("##grpan", SlGranPan, x + cw * 4.5f, y + 56, 34, cw, i18n::N_("Grain pan"), cEnv);
+    ImGui::EndDisabled();
+    // Realtime grain cloud: the grains the engine is sounding now (frame, phase, pan, level, length).
+    const gl::GrainActivity* ga = nullptr;
+    if (t.isChannel())
+      if (auto rt = a.builder.channelRuntime(t.owner); rt && rt->gen) ga = rt->gen->grainActivity();
+    const int nGrains = ga ? ga->count() : 0;
+    const float py0 = y + 150, py1 = y + 216;
+    dl->PushClipRect(cv.p(x, py0), cv.p(x + pw, py1), true);
+    for (int i = 0; i < nGrains; ++i) {
+      const int64_t fr = ga->frame(i);
+      if (fr < 0) continue;  // not a grain of this block
+      const float u = frames > 0.0 ? std::clamp(static_cast<double>(fr) / frames, 0.0, 1.0) : 0.5;
+      const float gx = x + pw * 0.5f + (u - 0.5f) * pw + ga->pan(i) * (pw * 0.2f);  // pan shifts horizontally about the centre
+      const float vy = py0 + ga->phase(i) * (py1 - py0);      // phase 0..1: top..bottom
+      const float r = frames > 0.0 ? cv.d(std::clamp(static_cast<double>(ga->len(i)) / frames, 0.0, 1.0) * (py1 - py0) * 0.5f) : cv.d(2.0f);
+      const ImU32 col = theme::withAlpha(cv.c.hot, std::clamp(ga->level(i), 0.0f, 1.0f));
+      dl->AddCircleFilled(ImVec2(gx, vy), std::max(cv.d(1.0f), r), col, 12);
+    }
+    dl->PopClipRect();
+    {
+      char nb[32];
+      std::snprintf(nb, sizeof nb, "%d grains", nGrains);
+      caps(x + 6, py0, 90, nb);
+    }
+  };
+
   auto pageCard = [&](float x, float y, float cw, float ch) {
     dusk::card(cv, x, y, cw, ch);
-    static const char* const tabs[6] = {i18n::N_("Sound"), i18n::N_("Amp"), i18n::N_("Detect"), i18n::N_("Mod"), i18n::N_("Env"), i18n::N_("LFO")};
-    static const char* const tabIds[6] = {"tab_sound", "tab_amp", "tab_detect", "tab_mod", "tab_env", "tab_lfo"};
-    static const char* const tabHints[6] = {i18n::N_("Master level, tune and pan; the filter; how regions play"), i18n::N_("Amp envelope, fades and velocity"),
+    static const char* const tabs[7] = {i18n::N_("Sound"), i18n::N_("Amp"), i18n::N_("Detect"), i18n::N_("Mod"), i18n::N_("Env"), i18n::N_("LFO"), i18n::N_("Gran")};
+    static const char* const tabIds[7] = {"tab_sound", "tab_amp", "tab_detect", "tab_mod", "tab_env", "tab_lfo", "tab_gran"};
+    static const char* const tabHints[7] = {i18n::N_("Master level, tune and pan; the filter; how regions play"), i18n::N_("Amp envelope, fades and velocity"),
                                             i18n::N_("How the loop is sliced"), i18n::N_("Where Mod X, Mod Y and velocity go"),
-                                            i18n::N_("Envelope sets: volume, pan, pitch and filter"), i18n::N_("The LFO: shape, rate and where it goes")};
-    const float tx = x + kIn, ty = y + 8, tw = cw - 2 * kIn, tcw = tw / 6;
-    for (int i = 0; i < 6; ++i) {
+                                            i18n::N_("Envelope sets: volume, pan, pitch and filter"), i18n::N_("The LFO: shape, rate and where it goes"),
+                                            i18n::N_("Granular synthesis controls")};
+    const float tx = x + kIn, ty = y + 8, tw = cw - 2 * kIn, tcw = tw / 7;
+    for (int i = 0; i < 7; ++i) {
       const bool en = i == 0 || classic;
       const ImVec2 p0 = cv.p(tx + tcw * static_cast<float>(i), ty), p1 = cv.p(tx + tcw * static_cast<float>(i + 1) - (i < 5 ? 1.0f : 0.0f), ty + 24);
       ImGui::PushID(i);
@@ -2292,6 +2521,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
       case 3: pageMod(px, py, pw); break;
       case 4: pageEnv(px, py, pw); break;
       case 5: pageLfo(px, py, pw); break;
+      case 6: pageGran(px, py, pw); break;
       default: pageSound(px, py, pw); break;
     }
   };
@@ -2345,7 +2575,7 @@ void editorSlicex(App& a, const PluginTarget& t, float width) {
           selectRegion(s);
           break;
         }
-    static keyglide::Held glide;
+    keyglide::Held& glide = slicerKbGlide();
     const int playing = keyglide::followItem(a, t.isChannel() ? t.owner : kNoId, hv, glide, 0.85f);
     keyglide::devNote("kerf", p, q, ui.kbLow, whites, playing);
     const theme::Palette& tp = theme::pal();

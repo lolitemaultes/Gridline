@@ -173,7 +173,7 @@ void setContainerFrame(const Window& w, void* container, const layout::Rect& r) 
 
 namespace {
 struct Docked {
-  NSView* clip = nil;  // retained
+  NSView* clip = nil;
   bool pressed = false;
   layout::Rect visible;
   size_t holes = 0;
@@ -183,24 +183,103 @@ std::map<void*, Docked>& docked() {
   static std::map<void*, Docked> m;
   return m;
 }
-// A press on a docked interface is noted for Gridline (its window comes to the front); the event goes on.
+
+std::string& pendingFileDragPath() {
+  static std::string path;
+  return path;
+}
+
+Class fileDragSourceClass() {
+  static RuntimeClass rc("GridlineFileDragSource", [NSObject class]);
+  static Class c =
+      rc.method(@selector(draggingSession:sourceOperationMaskForDraggingContext:),
+                +[](id, SEL, NSDraggingSession*, NSDraggingContext) -> NSDragOperation {
+                  return NSDragOperationCopy;
+                })
+        .method(@selector(ignoreModifierKeysForDraggingSession:),
+                +[](id, SEL, NSDraggingSession*) -> BOOL {
+                  return YES;
+                })
+        .method(@selector(draggingSession:endedAtPoint:operation:),
+                +[](id self, SEL, NSDraggingSession*, NSPoint, NSDragOperation) {
+                  [self release];
+                })
+        .conforms(@protocol(NSDraggingSource))
+        .done();
+  return c;
+}
+
+void beginNativeFileDrag(NSView* view, NSEvent* event, const std::string& path) {
+  if (!view || !event || path.empty()) return;
+
+  NSString* filePath = [NSString stringWithUTF8String:path.c_str()];
+  if (!filePath) return;
+
+  NSURL* url = [NSURL fileURLWithPath:filePath];
+  NSPasteboardItem* pasteboardItem = [[[NSPasteboardItem alloc] init] autorelease];
+  if (![pasteboardItem setString:[url absoluteString] forType:NSPasteboardTypeFileURL]) return;
+
+  NSDraggingItem* item = [[[NSDraggingItem alloc] initWithPasteboardWriter:pasteboardItem] autorelease];
+  NSPoint point = [view convertPoint:[event locationInWindow] fromView:nil];
+  [item setDraggingFrame:NSMakeRect(point.x, point.y, 1, 1) contents:nil];
+
+  id source = [[fileDragSourceClass() alloc] init];
+  NSDraggingSession* session = [view beginDraggingSessionWithItems:@[item] event:event source:source];
+  if (!session) [source release];
+}
+
 void installPressMonitor() {
   static id monitor = nil;
   if (monitor) return;
-  const NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown;
+
+  const NSEventMask mask = NSEventMaskLeftMouseDown |
+                           NSEventMaskRightMouseDown |
+                           NSEventMaskOtherMouseDown |
+                           NSEventMaskLeftMouseDragged |
+                           NSEventMaskLeftMouseUp;
+
   monitor = [[NSEvent addLocalMonitorForEventsMatchingMask:mask
                                                    handler:^NSEvent*(NSEvent* e) {
-                                                     NSWindow* win = [e window];
-                                                     NSView* content = win ? [win contentView] : nil;
-                                                     if (!content) return e;
-                                                     NSView* hit = [content hitTest:[content convertPoint:[e locationInWindow] fromView:nil]];
-                                                     if (!hit) return e;
-                                                     for (auto& [c, d] : docked())
-                                                       if ([d.clip window] == win && [hit isDescendantOf:d.clip]) d.pressed = true;
-                                                     return e;
-                                                   }] retain];
+    if ([e type] == NSEventTypeLeftMouseUp) {
+      pendingFileDragPath().clear();
+      return e;
+    }
+
+    NSWindow* win = [e window];
+    NSView* content = win ? [win contentView] : nil;
+    if (!content) return e;
+
+    NSView* hit = [content hitTest:[content convertPoint:[e locationInWindow] fromView:nil]];
+    if (!hit) return e;
+
+    if ([e type] == NSEventTypeLeftMouseDown) {
+      for (auto& [c, d] : docked())
+        if ([d.clip window] == win && [hit isDescendantOf:d.clip]) d.pressed = true;
+      return e;
+    }
+
+    if ([e type] == NSEventTypeLeftMouseDragged) {
+      const std::string path = pendingFileDragPath();
+      if (path.empty()) return e;
+
+      NSView* target = hit;
+      while (target && ![target isKindOfClass:containerClass()])
+        target = [target superview];
+
+      if (target) {
+        pendingFileDragPath().clear();
+        beginNativeFileDrag(target, e, path);
+      }
+    }
+
+    return e;
+  }] retain];
 }
 }  // namespace
+
+void armFileDrag(const std::string& path) {
+  pendingFileDragPath() = path;
+}
 
 void* createDockedContainer(const Window& w, const layout::Rect& full) {
   NSView* content = contentOf(w);
@@ -558,6 +637,7 @@ long windowNumber(const Window& w) {
 void watchKeys(void* container) {
   if (!container) return;
   installKeyUpMonitor();
+  installPressMonitor();
   watches()[container];
 }
 

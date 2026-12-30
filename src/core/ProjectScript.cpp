@@ -1980,7 +1980,13 @@ bool ProjectScript::loadSource(const std::string& source, const std::string& nam
   Vm vm(lim);
   if (!vm.ok() || !vm.exec(formPrelude(), "form", err)) return false;
   openProjectApi(vm, dummy);
-  if (!vm.exec(source, name_, err)) return false;
+  // Syntax errors are always reported now; runtime errors at top level are not,
+  // because that code runs against the empty scratch project (existing channels,
+  // patterns and so on are missing there). It runs again against the real
+  // project in run(), where the error is reported with the same line number.
+  if (!vm.checkSyntax(source, name_, err)) return false;
+  std::string ignored;
+  vm.exec(source, name_, &ignored);
   if (!buildForm(vm, form_, err)) return false;
   if (form_.description.empty()) form_.description = header_.get("description");
   source_ = source;
@@ -2006,6 +2012,7 @@ ProjectRunResult ProjectScript::run(ProjectHost& h, const std::vector<FormParam>
   const std::string label = "script: " + name_;
   const uint64_t serialBefore = h.doc.history().stateSerial();
   const size_t posBefore = h.doc.history().position();
+  const uint64_t revisionBefore = h.doc.revision();
   h.doc.endGesture();
   const Document::QuietPlacements quiet(h.doc);  // K-112: a script never opens plugin windows
   h.doc.beginGroup(label);
@@ -2025,7 +2032,10 @@ ProjectRunResult ProjectScript::run(ProjectHost& h, const std::vector<FormParam>
     r.limitHit = !vm.abortReason().empty();
   }
   r.ok = ok;
-  r.changed = h.doc.history().stateSerial() != serialBefore || h.doc.history().position() != posBefore;
+  // The revision also moves while an outer group (an MCP tool call) holds the
+  // step, when the history serial has not changed yet.
+  r.changed = h.doc.revision() != revisionBefore || h.doc.history().stateSerial() != serialBefore ||
+              h.doc.history().position() != posBefore;
   r.log = vm.log();
   return r;
 }

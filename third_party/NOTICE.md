@@ -84,6 +84,7 @@ package has none (`docs/import-url.md`). Each package's `tools` folder holds the
 |---|---|---|---|
 | yt-dlp | 2026.10.26 (official release binary) | Unlicense (public domain) | https://github.com/yt-dlp/yt-dlp |
 | FFmpeg (`ffmpeg`, `ffprobe`) | 9.0.2, built from the unmodified source, audio only, without GPL or nonfree parts | LGPL-2.1-or-later | https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz |
+| LAME (`libmp3lame`, linked into FFmpeg) | 3.100, built from the unmodified source as a static library (the MP3 encoder) | LGPL-2.0-or-later | https://lame.sourceforge.io/ |
 
 On Linux and the BSDs Gridline also runs this `ffmpeg` (or the system's) to decode M4A and AAC
 samples, as a separate program; on macOS and Windows the system's own decoders (AudioToolbox,

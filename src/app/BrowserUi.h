@@ -27,6 +27,7 @@ namespace browserui {
 struct ClipSrcPayload {
   int kind;
   ObjectId id;
+  ObjectId layerChannel = kNoId;  // Pattern only: kNoId = whole parent pattern, else single channel layer
 };
 
 // Audio clips carried from the arrangement onto the channel rack ("GL_AUDIOCLIP": the count; the
@@ -50,6 +51,8 @@ browse::Index& index();
 void ensureIndex(App& a);
 // Walks the roots again (new / changed / removed files).
 void refreshIndex(App& a);
+// A file was written into a folder: forgets the cached folder listings and walks the index again.
+void refreshFolderListings(App& a);
 // Per frame: re-walks the roots every few minutes while idle (file watching).
 void tickIndex(App& a);
 // GitHub #66: the roots the index walks (Gridline's own content folders and the folders the user

@@ -100,6 +100,7 @@ const std::vector<InstrumentEntry>& instruments() {
        N_("correcting and rewriting sung or played melodies")},
       // Drums.
       {"gl.pads", kDrum, N_("32 sample pads with velocity layers, choke groups and envelopes"), N_("drum kits from your own samples")},
+      {"gl.drumrack", kDrum, N_("16-pad drum rack: one instrument per pad with choke groups and per-pad controls"), N_("building custom drum kits from any instruments")},
       {"gl.drumkit", kDrum, N_("16 pads of modal drums struck by a mallet, with a noise layer"), N_("synthesized acoustic and electronic kits")},
       {"gl.membranepad", kDrum, N_("One keyboard-pitched membrane drum"), N_("tuned toms, hand drums and percussion")},
       {"gl.membranekit", kDrum, N_("16 membrane drums with a step sequencer, an EQ and a limiter"), N_("whole synthesized kits and grooves")},

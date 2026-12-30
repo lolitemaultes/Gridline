@@ -92,6 +92,10 @@ struct Tags {
 };
 std::vector<std::string> convertArgs(const std::string& ffmpeg, const std::string& in, const std::string& out, const Trim& trim,
                                      const Tags& tags, const std::string& progressFile);
+// Encodes to MP3 (libmp3lame, the best VBR quality) with the same trim, channel handling and
+// metadata as convertArgs. The output is a real MP3 whatever its extension says.
+std::vector<std::string> mp3Args(const std::string& ffmpeg, const std::string& in, const std::string& out, const Trim& trim,
+                                const Tags& tags, const std::string& progressFile);
 
 // ---- files ----
 // A file name from a title: no path separators, reserved characters or names, trimmed, at most
@@ -128,7 +132,7 @@ struct Request {
   Trim trim;
 };
 struct Result {
-  std::string wav;  // the converted file (in the work folder)
+  std::string wav;  // the converted file (in the work folder; a folder download: the MP3, in its folder)
   Request request;
   double seconds = 0;
 };
@@ -152,6 +156,11 @@ std::shared_ptr<Job> startFetch(const Tools& t, const std::string& url, const st
 // Downloads and converts each request in turn into `workDir`/<n>/ (Downloading / Converting ->
 // Done with results / Failed / Cancelled). A cancel kills the running tool and everything it started.
 std::shared_ptr<Job> startImport(const Tools& t, const std::vector<Request>& reqs, const std::string& workDir, const Limits& lim = {});
+// Downloads each request and writes it as an MP3 into `folder`: a unique name from the title, and
+// "<file>.source.json" beside it. The work folder holds the download and the encode until then.
+// Same phases, progress, errors and cancel as startImport; each Result's `wav` is the MP3's path.
+std::shared_ptr<Job> startFolderDownload(const Tools& t, const std::vector<Request>& reqs, const std::string& folder,
+                                        const std::string& workDir, const Limits& lim = {});
 
 // Runs a program to its end with stdout / stderr in files (read while it runs). `onLine` sees each
 // complete line of both. Gives up after `seconds` (> 0), or when nothing was written to either
